@@ -128,10 +128,7 @@ static class Setup
 
     public static string DefaultInstallDir()
     {
-        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        if (!string.IsNullOrEmpty(programFiles))
-            return Path.Combine(programFiles, FolderName);
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AurigaDesktop");
+        return Path.Combine(SpecialDirectory(Environment.SpecialFolder.LocalApplicationData), "Programs", "AurigaDesktop");
     }
 
     public static string DefaultDataHome()
@@ -141,49 +138,14 @@ static class Setup
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AurigaDesktop", "home");
     }
 
-    static int RelaunchElevated(string[] args)
-    {
-        try
-        {
-            string exe = Assembly.GetExecutingAssembly().Location;
-            var forwarded = new List<string>();
-            foreach (string a in args) forwarded.Add(Quote(a));
-            forwarded.Add("/ELEVATED");
-            var info = new ProcessStartInfo(exe, string.Join(" ", forwarded.ToArray()))
-            {
-                UseShellExecute = true,
-                Verb = "runas",
-            };
-            using (var p = Process.Start(info))
-            {
-                if (p == null) return 1;
-                p.WaitForExit();
-                return p.ExitCode;
-            }
-        }
-        catch (System.ComponentModel.Win32Exception e)
-        {
-            // ERROR_CANCELLED (1223): user declined the UAC prompt.
-            if (e.NativeErrorCode == 1223) return 2;
-            MessageBox.Show("无法请求管理员权限：" + e.Message, Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return 1;
-        }
-        catch (Exception e)
-        {
-            MessageBox.Show("无法请求管理员权限：" + e.Message, Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return 1;
-        }
-    }
-
     static int Start(string[] args)
     {
         bool silent = Array.Exists(args, a => a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase));
         if (!silent)
         {
-            bool triedElevate = Array.Exists(args, a => a.Equals("/ELEVATED", StringComparison.OrdinalIgnoreCase));
-            bool noElevate = Array.Exists(args, a => a.Equals("/NOELEVATE", StringComparison.OrdinalIgnoreCase));
-            if (!IsElevated() && !triedElevate && !noElevate)
-                return RelaunchElevated(args);
+            // Writable per-user installations must not be pushed into the
+            // elevated staging lane. An explicit OS Run as administrator still
+            // uses that lane with all its privilege checks.
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (var wizard = new Wizard()) { Application.Run(wizard); return wizard.ExitCode; }
@@ -621,7 +583,7 @@ static class Setup
             "2. 本安装包内嵌的第三方运行时及组件（包括 Node.js、只读 Python 运行环境、DSH 运行时等）分别遵循其各自的开源许可证，完整许可文本随安装包部署在程序目录中。",
             "",
             "二、管理员权限与系统变更说明",
-            "1. 本安装程序以管理员权限运行，用于支持安装至系统程序目录（如 C:\\Program Files\\Auriga DSH）或您指定的其他本地磁盘路径。",
+            "1. 本安装程序默认以当前用户身份运行，新安装默认位于个人应用目录；已安装的可写目录可以原位升级。受系统保护的位置须由管理员按组织策略处理。",
             "2. 安装过程中会执行以下操作：",
             "   - 将本软件程序文件及内置运行环境部署到您选择的目标目录，并为当前用户授予该目录的必要维护权限（内置 Python 运行时目录保持只读防篡改保护）；",
             "   - 创建开始菜单快捷方式（含卸载入口），并按您的选择创建桌面快捷方式或设置开机自动启动；",
@@ -835,7 +797,7 @@ sealed class Wizard : Form
                 string current = folder.Text.Trim();
                 dialog.SelectedPath = Directory.Exists(current)
                     ? current
-                    : Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                    : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
                     string selected = dialog.SelectedPath;
@@ -1203,11 +1165,18 @@ sealed class Wizard : Form
         {
             return Fail(Setup.IsElevated()
                 ? "当前已以管理员身份运行，但无法访问目标位置：" + path + "\n\n（" + e.Message + "）请检查目录权限或更换其他路径。"
-                : "没有足够权限访问目标位置：" + path + "\n\n请以管理员身份重新运行安装程序，或更换其他路径。");
+                : "当前用户无法访问目标位置：" + path + "\n\n新安装请选择个人可写目录；升级现有安装请保留原路径并联系管理员处理权限。");
         }
         catch (Exception e) { return Fail("无法使用该安装位置：" + e.Message); }
 
         folder.Text = path;
+        // A legacy installation may lack this user's shell registration.
+        if (existingRoot == null && File.Exists(Path.Combine(path, ".auriga-desktop-install")) &&
+            File.Exists(Path.Combine(path, "install.json")))
+        {
+            existingRoot = path;
+            existingVersion = "";
+        }
         if (stopRunning && existingRoot != null && !Setup.StopRunning(existingRoot, 120))
             return Fail(Setup.Brand + " 正在运行，无法自动退出。请先关闭 " + Setup.Brand + "（托盘菜单“退出”，旧版本请关闭其命令行窗口）后再点击“升级”。");
         return true;

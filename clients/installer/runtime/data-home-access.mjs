@@ -5,6 +5,7 @@
  * unwritable and turn a keep-data reinstall into a smoke failure.
  */
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -123,8 +124,8 @@ function probeRewrite(file) {
 
 /**
  * Make a previously kept data home usable before profile seed / smoke.
- * Preserves contents; only clears read-only bits, grants the current user
- * Modify on Windows, and probes the upstream cordis.yml rewrite path.
+ * Probe effective access before any ACL repair. Modify includes ordinary
+ * writes but not the permission to change an administrator-owned ACL.
  */
 export function ensureDataHomeWritable(dataHome) {
   dataHome = resolve(dataHome);
@@ -152,8 +153,20 @@ export function ensureDataHomeWritable(dataHome) {
     }
   }
 
-  if (process.platform === 'win32') grantCurrentUserModify(dataHome);
-
-  if (hadProfile) probeRewrite(join(profile, 'cordis.yml'));
-  return { repaired: true };
+  const checkAccess = () => {
+    probeRewrite(join(dataHome, `auriga-write-probe-${randomUUID()}`));
+    if (hadProfile) probeRewrite(join(profile, 'cordis.yml'));
+  };
+  try {
+    checkAccess();
+    return { repaired: true };
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'desktop.data_home_not_writable')
+      throw error;
+    // Preserve the existing repair path for a genuinely inaccessible kept
+    // home, but never require WRITE_DAC to use a healthy one.
+    grantCurrentUserModify(dataHome);
+    checkAccess();
+    return { repaired: true };
+  }
 }

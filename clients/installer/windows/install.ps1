@@ -1,8 +1,8 @@
-﻿# Installs or upgrades Auriga Desktop from this package.
-# Setup .exe runs elevated (requireAdministrator) by default so users can install to
-# Program Files or any local drive. Defaults can also come from AURIGA_* environment variables.
+# Installs or upgrades Auriga Desktop from this package.
+# Setup normally runs as the signed-in user. Managed installs may explicitly
+# supply a different writable root with -InstallDir or AURIGA_INSTALL_DIR.
 param(
-  [string]$InstallDir = $(if ($env:AURIGA_INSTALL_DIR) { $env:AURIGA_INSTALL_DIR } elseif ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Auriga DSH' } else { Join-Path $env:LOCALAPPDATA 'Programs\AurigaDesktop' }),
+  [string]$InstallDir = $(if ($env:AURIGA_INSTALL_DIR) { $env:AURIGA_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\AurigaDesktop' }),
   [string]$DataHome = $(if ($env:AURIGA_DATA_HOME) { $env:AURIGA_DATA_HOME } else { Join-Path $env:LOCALAPPDATA 'AurigaDesktop\home' }),
   [string]$PlatformOrigin = $env:AURIGA_PLATFORM_ORIGIN,
   [string]$PlatformAccessMode,
