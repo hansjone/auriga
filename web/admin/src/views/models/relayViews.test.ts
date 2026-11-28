@@ -75,7 +75,7 @@ const global = {
       props: ['disabled', 'type', 'nativeType'],
       emits: ['click'],
       template:
-        '<button :disabled="disabled" :type="nativeType === \'submit\' ? \'submit\' : \'button\'" @click="$emit(\'click\')"><slot /></button>',
+        "<button :disabled=\"disabled\" :type=\"nativeType === 'submit' ? 'submit' : 'button'\" @click=\"$emit('click')\"><slot /></button>",
     },
     ElSwitch: {
       props: ['modelValue', 'name', 'disabled'],
@@ -92,7 +92,8 @@ const global = {
       template: '<p class="empty-stub">{{ message }}</p>',
     },
     ElDropdown: {
-      template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
+      template:
+        '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
     },
     ElDropdownMenu: { template: '<div><slot /></div>' },
     ElDropdownItem: {

@@ -329,8 +329,7 @@ async function distribute() {
       instanceId: target,
       selections: [
         ...(existing?.data.selections.filter(
-          (s) =>
-            s.identity.kind !== props.kind || s.identity.packageId !== p,
+          (s) => s.identity.kind !== props.kind || s.identity.packageId !== p,
         ) ?? []),
         {
           identity: {
@@ -521,7 +520,9 @@ onBeforeUnmount(() => {
         <ElTableColumn :label="t('name')" min-width="240">
           <template #default="{ row }">
             <p
-              v-for="(line, idx) in selectionSummary(row as CatalogDistribution)"
+              v-for="(line, idx) in selectionSummary(
+                row as CatalogDistribution,
+              )"
               :key="idx"
               class="resource-attr"
             >
@@ -552,11 +553,7 @@ onBeforeUnmount(() => {
                   <ElDropdownItem command="detail">
                     {{ t('viewDetail') }}
                   </ElDropdownItem>
-                  <ElDropdownItem
-                    v-if="allowed"
-                    command="register"
-                    divided
-                  >
+                  <ElDropdownItem v-if="allowed" command="register" divided>
                     {{ t('registerFromRecord') }}
                   </ElDropdownItem>
                 </ElDropdownMenu>
@@ -663,15 +660,15 @@ onBeforeUnmount(() => {
             </label>
           </div>
 
-          <p class="distribution-form__note">{{ t('distributeRegisterNote') }}</p>
+          <p class="distribution-form__note">
+            {{ t('distributeRegisterNote') }}
+          </p>
 
           <details
             class="distribution-advanced-fold"
             data-testid="distribute-advanced"
             :open="advancedOpen"
-            @toggle="
-              advancedOpen = ($event.target as HTMLDetailsElement).open
-            "
+            @toggle="advancedOpen = ($event.target as HTMLDetailsElement).open"
           >
             <summary>{{ t('advancedConfig') }}</summary>
             <label>
@@ -752,9 +749,7 @@ onBeforeUnmount(() => {
             />
           </dd>
           <dt>{{ t('distributionRevision') }}</dt>
-          <dd>
-            {{ detail.selectionRevision }} / {{ detail.generation }}
-          </dd>
+          <dd>{{ detail.selectionRevision }} / {{ detail.generation }}</dd>
         </dl>
         <h3>{{ t('name') }}</h3>
         <ul>
@@ -763,9 +758,7 @@ onBeforeUnmount(() => {
             :key="s.identity.packageId + s.identity.versionId"
           >
             {{ t(s.identity.kind) }} ·
-            {{
-              packageNames[s.identity.packageId] || s.identity.packageId
-            }}
+            {{ packageNames[s.identity.packageId] || s.identity.packageId }}
             · v{{ s.identity.version }} · {{ t(s.action) }}
           </li>
         </ul>

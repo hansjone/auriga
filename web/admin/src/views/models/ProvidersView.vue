@@ -25,7 +25,12 @@ import { useRelayI18n } from './relayMessages';
 import { useRelayUi } from './relayUi';
 import { useRelayWriteIntent, type RelayWriteAction } from './relayWriteIntent';
 import { formatUsd } from './relayFormat';
-import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import {
+  ElButton,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+} from 'element-plus';
 import './modelUsage.css';
 import './relayManagement.css';
 import '../../admin/org-module.css';
@@ -708,9 +713,9 @@ async function confirm() {
                 </ElDropdown>
               </td>
             </tr>
-        </tbody>
-      </table>
-    </div>
+          </tbody>
+        </table>
+      </div>
     </template>
     <AdminDialog
       :open="!!importProvider"
@@ -844,329 +849,336 @@ async function confirm() {
       </template>
     </AdminDialog>
     <template v-if="showPools">
-    <h2 v-if="panel === 'all'">{{ t('pools') }}</h2>
-    <p v-if="!pools.length && !loading" class="admin-empty-state">
-      {{ t('modelEmpty') }}
-    </p>
-    <div class="usage-table org-table-panel">
-      <table class="org-data-table">
-        <thead>
-          <tr>
-            <th>{{ t('poolId') }}</th>
-            <th>{{ t('status') }}</th>
-            <th>{{ t('audience') }}</th>
-            <th>{{ t('poolGroup') }}</th>
-            <th>{{ t('routes') }}</th>
-            <th>{{ t('capabilityColumn') }}</th>
-            <th>{{ t('price') }}</th>
-            <th>{{ t('actions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-if="pools.length && !visiblePools.length && !loading"
-          >
-            <td colspan="8">
-              <p class="admin-empty-state" role="status">{{ t('empty') }}</p>
-            </td>
-          </tr>
-          <tr v-for="pool in visiblePools" :key="pool.id" :data-pool="pool.id">
-            <td>
-              <div class="relay-pool-name">
-                <RouterLink
-                  class="relay-link relay-pool-link"
-                  :to="`/models/pools/${encodeURIComponent(pool.id)}`"
-                >
-                  <AdminEntityCell kind="boxes" :name="pool.id" />
-                </RouterLink>
-                <span
-                  v-if="pool.id === 'auriga'"
-                  class="relay-badge relay-default"
-                  >{{ t('defaultPool') }}</span
-                >
-              </div>
-            </td>
-            <td>
-              <AdminStatus
-                :label="t(pool.enabled ? 'enabled' : 'disabled')"
-                :tone="pool.enabled ? 'ok' : 'neutral'"
-              />
-            </td>
-            <td>{{ audienceLabel(pool) }}</td>
-            <td>{{ pool.group || '—' }}</td>
-            <td>
-              <div v-if="!pool.routes.length" class="relay-route-summary">
-                <div class="relay-route-summary__sub">{{ t('emptyRoutes') }}</div>
-              </div>
-              <div v-else class="relay-route-summary">
-                <div class="relay-route-summary__main">
-                  {{
-                    providers.find((p) => p.id === pool.routes[0]!.providerId)
-                      ?.configuration.name ?? pool.routes[0]!.providerId
-                  }}
+      <h2 v-if="panel === 'all'">{{ t('pools') }}</h2>
+      <p v-if="!pools.length && !loading" class="admin-empty-state">
+        {{ t('modelEmpty') }}
+      </p>
+      <div class="usage-table org-table-panel">
+        <table class="org-data-table">
+          <thead>
+            <tr>
+              <th>{{ t('poolId') }}</th>
+              <th>{{ t('status') }}</th>
+              <th>{{ t('audience') }}</th>
+              <th>{{ t('poolGroup') }}</th>
+              <th>{{ t('routes') }}</th>
+              <th>{{ t('capabilityColumn') }}</th>
+              <th>{{ t('price') }}</th>
+              <th>{{ t('actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="pools.length && !visiblePools.length && !loading">
+              <td colspan="8">
+                <p class="admin-empty-state" role="status">{{ t('empty') }}</p>
+              </td>
+            </tr>
+            <tr
+              v-for="pool in visiblePools"
+              :key="pool.id"
+              :data-pool="pool.id"
+            >
+              <td>
+                <div class="relay-pool-name">
+                  <RouterLink
+                    class="relay-link relay-pool-link"
+                    :to="`/models/pools/${encodeURIComponent(pool.id)}`"
+                  >
+                    <AdminEntityCell kind="boxes" :name="pool.id" />
+                  </RouterLink>
+                  <span
+                    v-if="pool.id === 'auriga'"
+                    class="relay-badge relay-default"
+                    >{{ t('defaultPool') }}</span
+                  >
                 </div>
-                <div class="relay-route-summary__sub">
-                  {{ pool.routes[0]!.model }}
-                  · {{ t('routeCount', { count: pool.routes.length }) }}
+              </td>
+              <td>
+                <AdminStatus
+                  :label="t(pool.enabled ? 'enabled' : 'disabled')"
+                  :tone="pool.enabled ? 'ok' : 'neutral'"
+                />
+              </td>
+              <td>{{ audienceLabel(pool) }}</td>
+              <td>{{ pool.group || '—' }}</td>
+              <td>
+                <div v-if="!pool.routes.length" class="relay-route-summary">
+                  <div class="relay-route-summary__sub">
+                    {{ t('emptyRoutes') }}
+                  </div>
                 </div>
-              </div>
-            </td>
-            <td>
-              {{
-                pool.contextWindow
-                  ? pool.contextWindow.toLocaleString()
-                  : t('unknownContext')
-              }}
-              /
-              {{
-                pool.maxOutputTokens
-                  ? pool.maxOutputTokens.toLocaleString()
-                  : t('unknown')
-              }}
-            </td>
-            <td>
-              {{
-                formatUsd(pool.price.inputMicrosPerMillionTokens) ?? t('unknown')
-              }}
-              /
-              {{
-                formatUsd(pool.price.outputMicrosPerMillionTokens) ??
-                t('unknown')
-              }}
-            </td>
-            <td>
-              <button
-                data-testid="edit-pool"
-                :disabled="
-                  busy ||
-                  !!pending ||
-                  !!unresolved ||
-                  !ui.can('ai.providers.write') ||
-                  !poolsReady ||
-                  loading
-                "
-                @click="editPool(pool)"
-              >
-                {{ t('edit') }}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <AdminDialog
-      :open="editor === 'pool' && !!draft"
-      :locked="dialogLocked"
-      :title="
-        t(selected ? 'edit' : 'addPool') + (draft?.id ? ' · ' + draft.id : '')
-      "
-      width="min(920px, 94vw)"
-      @close="close"
-    >
-      <form
-        v-if="editor === 'pool' && draft"
-        data-testid="pool-form"
-        @submit.prevent="askPool"
+                <div v-else class="relay-route-summary">
+                  <div class="relay-route-summary__main">
+                    {{
+                      providers.find((p) => p.id === pool.routes[0]!.providerId)
+                        ?.configuration.name ?? pool.routes[0]!.providerId
+                    }}
+                  </div>
+                  <div class="relay-route-summary__sub">
+                    {{ pool.routes[0]!.model }}
+                    · {{ t('routeCount', { count: pool.routes.length }) }}
+                  </div>
+                </div>
+              </td>
+              <td>
+                {{
+                  pool.contextWindow
+                    ? pool.contextWindow.toLocaleString()
+                    : t('unknownContext')
+                }}
+                /
+                {{
+                  pool.maxOutputTokens
+                    ? pool.maxOutputTokens.toLocaleString()
+                    : t('unknown')
+                }}
+              </td>
+              <td>
+                {{
+                  formatUsd(pool.price.inputMicrosPerMillionTokens) ??
+                  t('unknown')
+                }}
+                /
+                {{
+                  formatUsd(pool.price.outputMicrosPerMillionTokens) ??
+                  t('unknown')
+                }}
+              </td>
+              <td>
+                <button
+                  data-testid="edit-pool"
+                  :disabled="
+                    busy ||
+                    !!pending ||
+                    !!unresolved ||
+                    !ui.can('ai.providers.write') ||
+                    !poolsReady ||
+                    loading
+                  "
+                  @click="editPool(pool)"
+                >
+                  {{ t('edit') }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <AdminDialog
+        :open="editor === 'pool' && !!draft"
+        :locked="dialogLocked"
+        :title="
+          t(selected ? 'edit' : 'addPool') + (draft?.id ? ' · ' + draft.id : '')
+        "
+        width="min(920px, 94vw)"
+        @close="close"
       >
-        <RelayWriteHint
-          v-if="unresolved"
-          :disabled="busy || !!pending || !ui.can(unresolved.permission)"
-          @retry="pending = unresolved"
-        />
-        <fieldset :disabled="busy || !!pending || !!unresolved">
-          <legend>{{ t('pools') }}</legend>
-          <p class="muted org-filter-hint">{{ t('poolNote') }}</p>
-          <p>{{ t('aliasNote') }}</p>
-          <p v-if="draft.id === 'auriga' && !draft.routes.length">
-            {{ t('emptyAurigaHint') }}
-          </p>
-          <label
-            >{{ t('poolId')
-            }}<input
-              v-model="draft.id"
-              name="poolId"
-              :disabled="!!selected || draft.id === 'auriga'"
-              pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
-              required /></label
-          ><label
-            ><input
-              v-model="draft.enabled"
-              name="poolEnabled"
-              type="checkbox"
-            />{{ t('enabled') }}</label
-          ><label
-            >{{ t('audience')
-            }}<select v-model="draft.audience" name="poolAudience" required>
-              <option value="member">{{ t('audienceMember') }}</option>
-              <option value="external">{{ t('audienceExternal') }}</option>
-              <option value="both">{{ t('audienceBoth') }}</option>
-            </select></label
-          ><label
-            >{{ t('poolGroup')
-            }}<input
-              v-model="draft.group"
-              name="poolGroup"
-              maxlength="64"
-              pattern="[A-Za-z0-9][A-Za-z0-9._\- ]{0,63}"
-              :placeholder="t('poolGroupPlaceholder')"
-          /></label>
-          <PoolCapabilitiesEditor
-            v-model="draft"
-            :providers="providers"
-            :catalogs="catalogs"
-            :available-models="availableModels"
-            @refresh="applyCapabilities"
+        <form
+          v-if="editor === 'pool' && draft"
+          data-testid="pool-form"
+          @submit.prevent="askPool"
+        >
+          <RelayWriteHint
+            v-if="unresolved"
+            :disabled="busy || !!pending || !ui.can(unresolved.permission)"
+            @retry="pending = unresolved"
           />
-          <p v-if="capabilityNotice" class="relay-wide" role="status">
-            {{ capabilityNotice }}
-          </p>
-          <div
-            v-for="(route, index) in draft.routes"
-            :key="index"
-            class="usage-filters relay-route"
-          >
-            <strong class="relay-route-title">{{
-              t('routeNumber', { number: index + 1 })
-            }}</strong>
+          <fieldset :disabled="busy || !!pending || !!unresolved">
+            <legend>{{ t('pools') }}</legend>
+            <p class="muted org-filter-hint">{{ t('poolNote') }}</p>
+            <p>{{ t('aliasNote') }}</p>
+            <p v-if="draft.id === 'auriga' && !draft.routes.length">
+              {{ t('emptyAurigaHint') }}
+            </p>
             <label
-              >{{ t('providers')
-              }}<select
-                v-model="route.providerId"
-                :name="'routeProvider' + index"
-                required
-                @change="providerChanged(index)"
-              >
-                <option disabled value="">{{ t('providers') }}</option>
-                <option v-for="p in providers" :key="p.id" :value="p.id">
-                  {{ p.configuration.name }}
-                </option>
+              >{{ t('poolId')
+              }}<input
+                v-model="draft.id"
+                name="poolId"
+                :disabled="!!selected || draft.id === 'auriga'"
+                pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+                required /></label
+            ><label
+              ><input
+                v-model="draft.enabled"
+                name="poolEnabled"
+                type="checkbox"
+              />{{ t('enabled') }}</label
+            ><label
+              >{{ t('audience')
+              }}<select v-model="draft.audience" name="poolAudience" required>
+                <option value="member">{{ t('audienceMember') }}</option>
+                <option value="external">{{ t('audienceExternal') }}</option>
+                <option value="both">{{ t('audienceBoth') }}</option>
               </select></label
             ><label
-              >{{ t('model')
+              >{{ t('poolGroup')
               }}<input
-                v-model="route.model"
-                :name="'routeModel' + index"
-                :list="'route-model-catalog-' + index"
-                required
-                maxlength="256"
-                @change="modelChanged(route.model)"
-              />
-              <datalist :id="'route-model-catalog-' + index">
-                <option
-                  v-for="model in [
-                    ...(availableModels.get(route.providerId) ?? []),
-                  ]"
-                  :key="model"
-                  :value="model"
-                />
-              </datalist>
-            </label>
-            <label
-              >{{ t('weight')
-              }}<input
-                v-model.number="route.weight"
-                :name="'routeWeight' + index"
-                type="number"
-                min="0"
-                max="1000"
-                step="any"
-                required
+                v-model="draft.group"
+                name="poolGroup"
+                maxlength="64"
+                pattern="[A-Za-z0-9][A-Za-z0-9._\- ]{0,63}"
+                :placeholder="t('poolGroupPlaceholder')"
             /></label>
-            <div class="relay-route-actions">
-              <button
-                type="button"
-                :data-testid="'fetch-provider-models-' + index"
-                :disabled="
-                  !route.providerId || catalogs[route.providerId]?.loading
-                "
-                @click="fetchModels(route.providerId)"
+            <PoolCapabilitiesEditor
+              v-model="draft"
+              :providers="providers"
+              :catalogs="catalogs"
+              :available-models="availableModels"
+              @refresh="applyCapabilities"
+            />
+            <p v-if="capabilityNotice" class="relay-wide" role="status">
+              {{ capabilityNotice }}
+            </p>
+            <div
+              v-for="(route, index) in draft.routes"
+              :key="index"
+              class="usage-filters relay-route"
+            >
+              <strong class="relay-route-title">{{
+                t('routeNumber', { number: index + 1 })
+              }}</strong>
+              <label
+                >{{ t('providers')
+                }}<select
+                  v-model="route.providerId"
+                  :name="'routeProvider' + index"
+                  required
+                  @change="providerChanged(index)"
+                >
+                  <option disabled value="">{{ t('providers') }}</option>
+                  <option v-for="p in providers" :key="p.id" :value="p.id">
+                    {{ p.configuration.name }}
+                  </option>
+                </select></label
+              ><label
+                >{{ t('model')
+                }}<input
+                  v-model="route.model"
+                  :name="'routeModel' + index"
+                  :list="'route-model-catalog-' + index"
+                  required
+                  maxlength="256"
+                  @change="modelChanged(route.model)"
+                />
+                <datalist :id="'route-model-catalog-' + index">
+                  <option
+                    v-for="model in [
+                      ...(availableModels.get(route.providerId) ?? []),
+                    ]"
+                    :key="model"
+                    :value="model"
+                  />
+                </datalist>
+              </label>
+              <label
+                >{{ t('weight')
+                }}<input
+                  v-model.number="route.weight"
+                  :name="'routeWeight' + index"
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="any"
+                  required
+              /></label>
+              <div class="relay-route-actions">
+                <button
+                  type="button"
+                  :data-testid="'fetch-provider-models-' + index"
+                  :disabled="
+                    !route.providerId || catalogs[route.providerId]?.loading
+                  "
+                  @click="fetchModels(route.providerId)"
+                >
+                  {{
+                    t(
+                      catalogs[route.providerId]?.loading
+                        ? 'loading'
+                        : 'fetchModels',
+                    )
+                  }}
+                </button>
+                <button type="button" @click="draft.routes.splice(index, 1)">
+                  {{ t('remove') }}
+                </button>
+                <p v-if="route.model && draft.id" data-testid="model-mapping">
+                  {{ route.model }} → {{ draft.id }}
+                </p>
+              </div>
+              <p class="relay-route-hint">{{ t('catalogHint') }}</p>
+              <p
+                v-if="isUnlistedHistoricalModel(route)"
+                :role="isNewUnlistedRoute(route) ? 'alert' : undefined"
               >
                 {{
                   t(
-                    catalogs[route.providerId]?.loading
-                      ? 'loading'
-                      : 'fetchModels',
+                    isNewUnlistedRoute(route)
+                      ? 'catalogHistoricalNew'
+                      : 'catalogHistoricalExisting',
                   )
                 }}
-              </button>
-              <button type="button" @click="draft.routes.splice(index, 1)">
-                {{ t('remove') }}
-              </button>
-              <p v-if="route.model && draft.id" data-testid="model-mapping">
-                {{ route.model }} → {{ draft.id }}
+              </p>
+              <p v-if="catalogs[route.providerId]?.error" role="alert">
+                {{ catalogs[route.providerId]?.error }}
+              </p>
+              <p
+                v-else-if="
+                  !catalogs[route.providerId]?.loading &&
+                  successfulCatalogs.get(route.providerId)?.models.size === 0
+                "
+              >
+                {{ t('catalogEmpty') }}
               </p>
             </div>
-            <p class="relay-route-hint">{{ t('catalogHint') }}</p>
-            <p
-              v-if="isUnlistedHistoricalModel(route)"
-              :role="isNewUnlistedRoute(route) ? 'alert' : undefined"
-            >
-              {{
-                t(
-                  isNewUnlistedRoute(route)
-                    ? 'catalogHistoricalNew'
-                    : 'catalogHistoricalExisting',
-                )
-              }}
-            </p>
-            <p v-if="catalogs[route.providerId]?.error" role="alert">
-              {{ catalogs[route.providerId]?.error }}
-            </p>
-            <p
-              v-else-if="
-                !catalogs[route.providerId]?.loading &&
-                successfulCatalogs.get(route.providerId)?.models.size === 0
-              "
-            >
-              {{ t('catalogEmpty') }}
-            </p>
-          </div>
-          <button
-            type="button"
-            :disabled="draft.routes.length >= 8"
-            @click="draft.routes.push({ providerId: '', model: '', weight: 1 })"
-          >
-            {{ t('addRoute') }}</button
-          ><label
-            >{{ t('priceInput')
-            }}<input
-              v-model.number="draft.price.inputMicrosPerMillionTokens"
-              name="inputPrice"
-              type="number"
-              min="1"
-              max="9007199254740991"
-              required /></label
-          ><label
-            >{{ t('priceOutput')
-            }}<input
-              v-model.number="draft.price.outputMicrosPerMillionTokens"
-              name="outputPrice"
-              type="number"
-              min="1"
-              max="9007199254740991"
-              required
-          /></label>
-          <p class="relay-wide">{{ t('priceNote') }}</p>
-          <div class="admin-dialog-actions">
-            <ElButton type="button" :disabled="dialogLocked" @click="close">{{
-              t('cancel')
-            }}</ElButton>
             <button
-              type="submit"
-              class="el-button el-button--primary"
-              data-testid="save-pool"
-              :disabled="
-                dialogLocked ||
-                catalogLoading ||
-                draft.routes.some(isNewUnlistedRoute)
+              type="button"
+              :disabled="draft.routes.length >= 8"
+              @click="
+                draft.routes.push({ providerId: '', model: '', weight: 1 })
               "
             >
-              {{ t('save') }}
-            </button>
-          </div>
-        </fieldset>
-      </form>
-    </AdminDialog>
+              {{ t('addRoute') }}</button
+            ><label
+              >{{ t('priceInput')
+              }}<input
+                v-model.number="draft.price.inputMicrosPerMillionTokens"
+                name="inputPrice"
+                type="number"
+                min="1"
+                max="9007199254740991"
+                required /></label
+            ><label
+              >{{ t('priceOutput')
+              }}<input
+                v-model.number="draft.price.outputMicrosPerMillionTokens"
+                name="outputPrice"
+                type="number"
+                min="1"
+                max="9007199254740991"
+                required
+            /></label>
+            <p class="relay-wide">{{ t('priceNote') }}</p>
+            <div class="admin-dialog-actions">
+              <ElButton type="button" :disabled="dialogLocked" @click="close">{{
+                t('cancel')
+              }}</ElButton>
+              <button
+                type="submit"
+                class="el-button el-button--primary"
+                data-testid="save-pool"
+                :disabled="
+                  dialogLocked ||
+                  catalogLoading ||
+                  draft.routes.some(isNewUnlistedRoute)
+                "
+              >
+                {{ t('save') }}
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      </AdminDialog>
     </template>
     <ActionConfirm
       :message="pending?.message"

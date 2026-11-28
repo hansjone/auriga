@@ -45,7 +45,9 @@ const headquartersReserved = computed(() =>
     <div class="runtime-unavailable" role="status">
       <AdminEntityCell kind="server" :name="t('navHeadquarters')" />
       <AdminEmptyState :message="t('navNotOpen')" />
-      <p class="runtime-unavailable__detail">{{ t('navHeadquartersDetail') }}</p>
+      <p class="runtime-unavailable__detail">
+        {{ t('navHeadquartersDetail') }}
+      </p>
     </div>
   </RuntimeModuleShell>
   <section v-else class="resource-page">

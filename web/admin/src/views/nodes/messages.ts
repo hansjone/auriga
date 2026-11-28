@@ -61,7 +61,8 @@ const zh = {
 };
 const en: Record<keyof typeof zh, string> = {
   materials: 'Enroll node',
-  materialsIntro: 'Generate one-time enrollment material for a new runtime node.',
+  materialsIntro:
+    'Generate one-time enrollment material for a new runtime node.',
   create: 'Generate enrollment material',
   name: 'Note',
   nameHint: 'Optional label for this enrollment.',
@@ -80,7 +81,8 @@ const en: Record<keyof typeof zh, string> = {
   unused: 'Only unused, unexpired tokens are listed.',
   refresh: 'Refresh',
   revoke: 'Revoke',
-  confirmRevoke: 'Revoke this enrollment token? It will no longer allow enrollment.',
+  confirmRevoke:
+    'Revoke this enrollment token? It will no longer allow enrollment.',
   waiting: 'Waiting for enrollment',
   online: 'Online',
   offline: 'Offline',

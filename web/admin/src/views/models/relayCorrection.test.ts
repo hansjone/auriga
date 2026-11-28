@@ -74,7 +74,8 @@ const global = {
         '<div v-if="message"><button data-testid="confirm-action" @click="$emit(\'confirm\')">Confirm</button><button data-testid="cancel-action" @click="$emit(\'cancel\')">Cancel</button></div>',
     },
     ElDropdown: {
-      template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
+      template:
+        '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
     },
     ElDropdownMenu: { template: '<div><slot /></div>' },
     ElDropdownItem: {
@@ -114,7 +115,7 @@ const global = {
       props: ['disabled', 'type', 'nativeType'],
       emits: ['click'],
       template:
-        '<button :disabled="disabled" :type="nativeType === \'submit\' ? \'submit\' : \'button\'" @click="$emit(\'click\')"><slot /></button>',
+        "<button :disabled=\"disabled\" :type=\"nativeType === 'submit' ? 'submit' : 'button'\" @click=\"$emit('click')\"><slot /></button>",
     },
   },
 };
@@ -538,14 +539,16 @@ it.each(['pool-create', 'provider-create', 'key-create'] as const)(
         ? '[data-testid="pool-form"]'
         : '[data-testid="save-provider"]';
     expect(
-      w.get(formSelector).find('[data-testid="relay-write-uncertain"]').exists(),
+      w
+        .get(formSelector)
+        .find('[data-testid="relay-write-uncertain"]')
+        .exists(),
     ).toBe(true);
     expect(w.findAll('[data-testid="retry-relay-write"]')).toHaveLength(1);
     if (kind.startsWith('key-')) {
       // Drawer close must not discard an unconfirmed write.
       const drawer = w.findComponent({ name: 'ElDrawer' });
-      if (drawer.exists())
-        drawer.vm.$emit('update:modelValue', false);
+      if (drawer.exists()) drawer.vm.$emit('update:modelValue', false);
     } else {
       // The header close button and Escape both end in update:modelValue=false.
       w.getComponent(ElDialog).vm.$emit('update:modelValue', false);

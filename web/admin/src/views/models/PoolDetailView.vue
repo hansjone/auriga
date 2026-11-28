@@ -13,10 +13,7 @@ import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
 import AdminStatus from '../../admin/ui/AdminStatus.vue';
 import { useRelayI18n } from './relayMessages';
 import { formatDateTime, formatUsd } from './relayFormat';
-import {
-  capabilityOrigin,
-  upstreamCapabilityValue,
-} from './poolCapabilities';
+import { capabilityOrigin, upstreamCapabilityValue } from './poolCapabilities';
 import '../../admin/org-module.css';
 import '../../admin/resource-module.css';
 import './relayManagement.css';
@@ -47,7 +44,10 @@ function providerName(id: string) {
   return providers.value.find((p) => p.id === id)?.configuration.name ?? id;
 }
 
-function tokenDisplay(value: number | undefined | null, unknownKey = 'unknown') {
+function tokenDisplay(
+  value: number | undefined | null,
+  unknownKey = 'unknown',
+) {
   return value && value > 0 ? value.toLocaleString() : t(unknownKey);
 }
 
@@ -320,7 +320,9 @@ onBeforeUnmount(() => {
                 <dd>
                   {{ effectiveDisplay('context') }}
                   <span class="resource-attr">Token</span>
-                  <span class="resource-attr"> · {{ originDisplay('context') }}</span>
+                  <span class="resource-attr">
+                    · {{ originDisplay('context') }}</span
+                  >
                 </dd>
               </div>
               <div>
@@ -328,7 +330,9 @@ onBeforeUnmount(() => {
                 <dd>
                   {{ effectiveDisplay('output') }}
                   <span class="resource-attr">Token</span>
-                  <span class="resource-attr"> · {{ originDisplay('output') }}</span>
+                  <span class="resource-attr">
+                    · {{ originDisplay('output') }}</span
+                  >
                 </dd>
               </div>
             </dl>

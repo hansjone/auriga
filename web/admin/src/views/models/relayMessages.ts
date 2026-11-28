@@ -50,7 +50,8 @@ const zh = {
   overviewKeys: 'API 密钥',
   filterEmpty: '没有符合筛选条件的结果',
   capabilityOrigin_retained: '保留配置值（无上游或推荐来源）',
-  capabilityTableHint: '上游、推荐与覆盖决定最终采用值；来源列标明当前生效依据。',
+  capabilityTableHint:
+    '上游、推荐与覆盖决定最终采用值；来源列标明当前生效依据。',
   moduleTitle: '模型与用量',
   priceUsdPerMillion: 'USD / 百万 Token',
   poolDetail: '模型详情',

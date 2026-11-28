@@ -209,9 +209,9 @@ describe('field terminals page', () => {
       .find((button) => button.text().trim() === '详情')!
       .trigger('click');
     await flushPromises();
-    expect(
-      view.find('time[datetime="2026-11-11T12:00:00Z"]').exists(),
-    ).toBe(true);
+    expect(view.find('time[datetime="2026-11-11T12:00:00Z"]').exists()).toBe(
+      true,
+    );
     vi.mocked(devicesApi.list).mockResolvedValue({ items: [device] });
     await view
       .findAll('button')

@@ -540,236 +540,247 @@ async function run() {
             {{ t('importSuggestNote') }}
           </p>
         </div>
-      <div class="relay-form-grid">
-        <label
-          >{{ t('capabilityRecommendedContext')
-          }}<input
-            v-model.number="recommendedContext"
-            name="importRecommendedContext"
-            type="number"
-            min="0"
-            max="9007199254740991"
-            :disabled="running || frozen"
-        /></label>
-        <label
-          >{{ t('capabilityRecommendedOutput')
-          }}<input
-            v-model.number="recommendedOutput"
-            name="importRecommendedOutput"
-            type="number"
-            min="0"
-            max="9007199254740991"
-            :disabled="running || frozen"
-        /></label>
-        <label
-          >{{ t('priceInput')
-          }}<input
-            v-model.number="inputPrice"
-            name="importInputPrice"
-            type="number"
-            min="0.000001"
-            step="0.000001"
-            :disabled="running || frozen" />
-          <small v-if="priceLabel(inputPrice)">{{
-            priceLabel(inputPrice)
-          }}</small></label
-        ><label
-          >{{ t('priceOutput')
-          }}<input
-            v-model.number="outputPrice"
-            name="importOutputPrice"
-            type="number"
-            min="0.000001"
-            step="0.000001"
-            :disabled="running || frozen" />
-          <small v-if="priceLabel(outputPrice)">{{
-            priceLabel(outputPrice)
-          }}</small></label
-        >
-        <p class="relay-wide muted org-filter-hint">{{ t('importPriceNote') }}</p>
-      </div>
-      <div class="relay-import-rows" :aria-label="t('importStepConfigure')">
-        <article
-          v-for="(row, index) in rows"
-          :key="row.key"
-          class="relay-import-row"
-          :data-testid="'import-row-' + index"
-        >
-          <div class="relay-import-row__summary">
-            <div>
-              <strong>{{ row.model.id }}</strong>
-              <small>{{ source(row.model) }}</small>
-            </div>
-            <label
-              >{{ t('poolId')
-              }}<input
-                v-model="row.id"
-                :aria-label="t('poolId') + ' ' + row.model.id"
-                :name="'importAlias' + index"
-                :disabled="running || !!row.body"
-                maxlength="128"
-                @input="aliasChanged(row)"
-              /><small v-if="rowError(row, rows, existing)" role="alert">{{
-                t(rowError(row, rows, existing)!)
-              }}</small></label
-            >
-            <button
-              type="button"
-              :aria-expanded="expanded[row.key] ? 'true' : 'false'"
-              @click="expanded[row.key] = !expanded[row.key]"
-            >
-              {{ t('importRowAdvanced') }}
-            </button>
-          </div>
-          <div v-show="expanded[row.key]" class="relay-import-row__advanced">
-            <div>
-              <small :data-testid="'import-context-upstream-' + index">{{
-                upstreamText(row, 'context')
-              }}</small>
+        <div class="relay-form-grid">
+          <label
+            >{{ t('capabilityRecommendedContext')
+            }}<input
+              v-model.number="recommendedContext"
+              name="importRecommendedContext"
+              type="number"
+              min="0"
+              max="9007199254740991"
+              :disabled="running || frozen"
+          /></label>
+          <label
+            >{{ t('capabilityRecommendedOutput')
+            }}<input
+              v-model.number="recommendedOutput"
+              name="importRecommendedOutput"
+              type="number"
+              min="0"
+              max="9007199254740991"
+              :disabled="running || frozen"
+          /></label>
+          <label
+            >{{ t('priceInput')
+            }}<input
+              v-model.number="inputPrice"
+              name="importInputPrice"
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              :disabled="running || frozen"
+            />
+            <small v-if="priceLabel(inputPrice)">{{
+              priceLabel(inputPrice)
+            }}</small></label
+          ><label
+            >{{ t('priceOutput')
+            }}<input
+              v-model.number="outputPrice"
+              name="importOutputPrice"
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              :disabled="running || frozen"
+            />
+            <small v-if="priceLabel(outputPrice)">{{
+              priceLabel(outputPrice)
+            }}</small></label
+          >
+          <p class="relay-wide muted org-filter-hint">
+            {{ t('importPriceNote') }}
+          </p>
+        </div>
+        <div class="relay-import-rows" :aria-label="t('importStepConfigure')">
+          <article
+            v-for="(row, index) in rows"
+            :key="row.key"
+            class="relay-import-row"
+            :data-testid="'import-row-' + index"
+          >
+            <div class="relay-import-row__summary">
+              <div>
+                <strong>{{ row.model.id }}</strong>
+                <small>{{ source(row.model) }}</small>
+              </div>
               <label
-                >{{ t('context')
-                }}<select
-                  v-model="row.contextMode"
-                  :name="'importContextMode' + index"
+                >{{ t('poolId')
+                }}<input
+                  v-model="row.id"
+                  :aria-label="t('poolId') + ' ' + row.model.id"
+                  :name="'importAlias' + index"
                   :disabled="running || !!row.body"
-                  @change="updateRow(row)"
-                >
-                  <option value="inherit">{{ t('capabilityInherit') }}</option>
-                  <option value="manual">{{ t('capabilityManual') }}</option>
-                </select>
-                <input
-                  v-model.number="row.context"
-                  :name="'importContext' + index"
-                  type="number"
-                  min="0"
-                  max="9007199254740991"
-                  :aria-label="t('context') + ' ' + row.model.id"
-                  :disabled="running || !!row.body"
-                  @input="row.contextMode = 'manual'"
-              /></label>
-              <small :data-testid="'import-context-effective-' + index">{{
-                effectiveText(row, 'context')
-              }}</small>
+                  maxlength="128"
+                  @input="aliasChanged(row)"
+                /><small v-if="rowError(row, rows, existing)" role="alert">{{
+                  t(rowError(row, rows, existing)!)
+                }}</small></label
+              >
+              <button
+                type="button"
+                :aria-expanded="expanded[row.key] ? 'true' : 'false'"
+                @click="expanded[row.key] = !expanded[row.key]"
+              >
+                {{ t('importRowAdvanced') }}
+              </button>
             </div>
-            <div>
-              <small :data-testid="'import-output-upstream-' + index">{{
-                upstreamText(row, 'output')
-              }}</small>
-              <label
-                >{{ t('output')
-                }}<select
-                  v-model="row.outputMode"
-                  :name="'importOutputMode' + index"
-                  :disabled="running || !!row.body"
-                  @change="updateRow(row)"
-                >
-                  <option value="inherit">{{ t('capabilityInherit') }}</option>
-                  <option value="manual">{{ t('capabilityManual') }}</option>
-                </select>
-                <input
-                  v-model.number="row.output"
-                  :name="'importOutput' + index"
-                  type="number"
-                  min="0"
-                  max="9007199254740991"
-                  :aria-label="t('output') + ' ' + row.model.id"
-                  :disabled="running || !!row.body"
-                  @input="row.outputMode = 'manual'"
-              /></label>
-              <small :data-testid="'import-output-effective-' + index">{{
-                effectiveText(row, 'output')
-              }}</small>
+            <div v-show="expanded[row.key]" class="relay-import-row__advanced">
+              <div>
+                <small :data-testid="'import-context-upstream-' + index">{{
+                  upstreamText(row, 'context')
+                }}</small>
+                <label
+                  >{{ t('context')
+                  }}<select
+                    v-model="row.contextMode"
+                    :name="'importContextMode' + index"
+                    :disabled="running || !!row.body"
+                    @change="updateRow(row)"
+                  >
+                    <option value="inherit">
+                      {{ t('capabilityInherit') }}
+                    </option>
+                    <option value="manual">{{ t('capabilityManual') }}</option>
+                  </select>
+                  <input
+                    v-model.number="row.context"
+                    :name="'importContext' + index"
+                    type="number"
+                    min="0"
+                    max="9007199254740991"
+                    :aria-label="t('context') + ' ' + row.model.id"
+                    :disabled="running || !!row.body"
+                    @input="row.contextMode = 'manual'"
+                /></label>
+                <small :data-testid="'import-context-effective-' + index">{{
+                  effectiveText(row, 'context')
+                }}</small>
+              </div>
+              <div>
+                <small :data-testid="'import-output-upstream-' + index">{{
+                  upstreamText(row, 'output')
+                }}</small>
+                <label
+                  >{{ t('output')
+                  }}<select
+                    v-model="row.outputMode"
+                    :name="'importOutputMode' + index"
+                    :disabled="running || !!row.body"
+                    @change="updateRow(row)"
+                  >
+                    <option value="inherit">
+                      {{ t('capabilityInherit') }}
+                    </option>
+                    <option value="manual">{{ t('capabilityManual') }}</option>
+                  </select>
+                  <input
+                    v-model.number="row.output"
+                    :name="'importOutput' + index"
+                    type="number"
+                    min="0"
+                    max="9007199254740991"
+                    :aria-label="t('output') + ' ' + row.model.id"
+                    :disabled="running || !!row.body"
+                    @input="row.outputMode = 'manual'"
+                /></label>
+                <small :data-testid="'import-output-effective-' + index">{{
+                  effectiveText(row, 'output')
+                }}</small>
+              </div>
             </div>
-          </div>
-        </article>
-      </div>
+          </article>
+        </div>
       </template>
 
       <template v-else>
-      <div
-        class="relay-import-confirm"
-        data-testid="import-confirm-summary"
-      >
-        <p>
-          {{ t('importConfirmSummary', { count: pendingRows.length }) }}
-          <span v-if="rows.some((r) => rowError(r, rows, existing))">
-            · {{ t('importConfirmHasErrors') }}
-          </span>
+        <div class="relay-import-confirm" data-testid="import-confirm-summary">
+          <p>
+            {{ t('importConfirmSummary', { count: pendingRows.length }) }}
+            <span v-if="rows.some((r) => rowError(r, rows, existing))">
+              · {{ t('importConfirmHasErrors') }}
+            </span>
+          </p>
+          <p>
+            {{ t('capabilityRecommendedContext') }}:
+            {{ recommendedContext.toLocaleString() }} Token ·
+            {{ t('capabilityRecommendedOutput') }}:
+            {{ recommendedOutput.toLocaleString() }} Token
+          </p>
+          <p>
+            {{ t('priceInput') }}: {{ priceLabel(inputPrice) || '—' }} ·
+            {{ t('priceOutput') }}: {{ priceLabel(outputPrice) || '—' }}
+          </p>
+        </div>
+        <div class="usage-table relay-import-table">
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('model') }}</th>
+                <th>{{ t('poolId') }}</th>
+                <th>{{ t('context') }}</th>
+                <th>{{ t('output') }}</th>
+                <th>{{ t('source') }}</th>
+                <th>{{ t('price') }}</th>
+                <th>{{ t('status') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(row, index) in rows"
+                :key="row.key"
+                :data-testid="'import-row-' + index"
+              >
+                <td>{{ row.model.id }}</td>
+                <td>
+                  <span :data-testid="'import-alias-' + index">{{
+                    row.id
+                  }}</span>
+                  <small v-if="rowError(row, rows, existing)" role="alert">{{
+                    t(rowError(row, rows, existing)!)
+                  }}</small>
+                </td>
+                <td>
+                  <span :data-testid="'import-context-effective-' + index">{{
+                    effectiveText(row, 'context')
+                  }}</span>
+                </td>
+                <td>
+                  <span :data-testid="'import-output-effective-' + index">{{
+                    effectiveText(row, 'output')
+                  }}</span>
+                </td>
+                <td>{{ source(row.model) }}</td>
+                <td>
+                  {{ priceLabel(inputPrice) || '—' }} /
+                  {{ priceLabel(outputPrice) || '—' }}
+                </td>
+                <td>
+                  <span :class="'relay-status-' + row.status">{{
+                    t('importStatus_' + row.status)
+                  }}</span
+                  ><small v-if="row.message">{{ row.message }}</small>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <label class="relay-check"
+          ><input
+            v-model="confirmed"
+            type="checkbox"
+            name="importConfirmed"
+            :disabled="running"
+          />{{ t('importConfirm', { count: pendingRows.length }) }}</label
+        >
+        <p v-if="selectedCount" class="relay-hint">
+          {{ t('importSavedNote') }}
         </p>
-        <p>
-          {{ t('capabilityRecommendedContext') }}:
-          {{ recommendedContext.toLocaleString() }} Token ·
-          {{ t('capabilityRecommendedOutput') }}:
-          {{ recommendedOutput.toLocaleString() }} Token
+        <p v-if="running || selectedCount" class="muted" role="status">
+          {{
+            t('importProgress', { saved: selectedCount, total: rows.length })
+          }}
         </p>
-        <p>
-          {{ t('priceInput') }}: {{ priceLabel(inputPrice) || '—' }} ·
-          {{ t('priceOutput') }}: {{ priceLabel(outputPrice) || '—' }}
-        </p>
-      </div>
-      <div class="usage-table relay-import-table">
-        <table>
-          <thead>
-            <tr>
-              <th>{{ t('model') }}</th>
-              <th>{{ t('poolId') }}</th>
-              <th>{{ t('context') }}</th>
-              <th>{{ t('output') }}</th>
-              <th>{{ t('source') }}</th>
-              <th>{{ t('price') }}</th>
-              <th>{{ t('status') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="(row, index) in rows"
-              :key="row.key"
-              :data-testid="'import-row-' + index"
-            >
-              <td>{{ row.model.id }}</td>
-              <td>
-                <span :data-testid="'import-alias-' + index">{{ row.id }}</span>
-                <small v-if="rowError(row, rows, existing)" role="alert">{{
-                  t(rowError(row, rows, existing)!)
-                }}</small>
-              </td>
-              <td>
-                <span :data-testid="'import-context-effective-' + index">{{
-                  effectiveText(row, 'context')
-                }}</span>
-              </td>
-              <td>
-                <span :data-testid="'import-output-effective-' + index">{{
-                  effectiveText(row, 'output')
-                }}</span>
-              </td>
-              <td>{{ source(row.model) }}</td>
-              <td>
-                {{ priceLabel(inputPrice) || '—' }} /
-                {{ priceLabel(outputPrice) || '—' }}
-              </td>
-              <td>
-                <span :class="'relay-status-' + row.status">{{
-                  t('importStatus_' + row.status)
-                }}</span
-                ><small v-if="row.message">{{ row.message }}</small>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <label class="relay-check"
-        ><input
-          v-model="confirmed"
-          type="checkbox"
-          name="importConfirmed"
-          :disabled="running"
-        />{{ t('importConfirm', { count: pendingRows.length }) }}</label
-      >
-      <p v-if="selectedCount" class="relay-hint">{{ t('importSavedNote') }}</p>
-      <p v-if="running || selectedCount" class="muted" role="status">
-        {{ t('importProgress', { saved: selectedCount, total: rows.length }) }}
-      </p>
       </template>
     </div>
 

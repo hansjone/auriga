@@ -653,15 +653,10 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
               trigger="click"
               :disabled="locked"
               @command="
-                (cmd: string) =>
-                  onActionCommand(cmd, row as CatalogAssignment)
+                (cmd: string) => onActionCommand(cmd, row as CatalogAssignment)
               "
             >
-              <ElButton
-                text
-                :disabled="locked"
-                :aria-label="t('moreActions')"
-              >
+              <ElButton text :disabled="locked" :aria-label="t('moreActions')">
                 ···
               </ElButton>
               <template #dropdown>
@@ -735,7 +730,9 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
             </label>
 
             <div v-if="scope === 'tenant'" class="assignment-target-tenant">
-              <span class="assignment-field-label">{{ t('targetTenant') }}</span>
+              <span class="assignment-field-label">{{
+                t('targetTenant')
+              }}</span>
               <strong>{{ tenantName || t('tenant') }}</strong>
             </div>
             <label v-else>
@@ -780,7 +777,9 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
           <p v-if="optionsError" role="alert">{{ optionsError }}</p>
 
           <div class="assignment-mode-block">
-            <div class="assignment-field-label">{{ t('installationMode') }}</div>
+            <div class="assignment-field-label">
+              {{ t('installationMode') }}
+            </div>
             <fieldset
               class="assignment-mode-cards"
               data-testid="assignment-mode-group"
@@ -828,9 +827,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
             class="assignment-advanced-fold"
             data-testid="assignment-advanced"
             :open="advancedOpen"
-            @toggle="
-              advancedOpen = ($event.target as HTMLDetailsElement).open
-            "
+            @toggle="advancedOpen = ($event.target as HTMLDetailsElement).open"
           >
             <summary>{{ t('advancedConfig') }}</summary>
             <div class="assignment-form__row">
@@ -860,7 +857,9 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
               />
             </label>
             <div v-else class="assignment-target-tenant">
-              <span class="assignment-field-label">{{ t('targetTenant') }} ID</span>
+              <span class="assignment-field-label"
+                >{{ t('targetTenant') }} ID</span
+              >
               <AdminCopyableId
                 :value="member?.tenant?.id || ''"
                 compact
@@ -903,9 +902,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
           <dt>{{ t('version') }}</dt>
           <dd>v{{ detail.identity.version }}</dd>
           <dt>{{ t('scope') }}</dt>
-          <dd>
-            {{ t(detail.scope) }} · {{ targetLabel(detail) }}
-          </dd>
+          <dd>{{ t(detail.scope) }} · {{ targetLabel(detail) }}</dd>
           <dt>{{ t('installationMode') }}</dt>
           <dd>{{ t(detail.installationMode) }}</dd>
           <dt>{{ t('status') }}</dt>
@@ -1105,7 +1102,11 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
 }
 .assignment-mode-card[data-selected='true'] {
   border-color: var(--auriga-accent);
-  background: color-mix(in srgb, var(--auriga-accent) 10%, var(--auriga-surface));
+  background: color-mix(
+    in srgb,
+    var(--auriga-accent) 10%,
+    var(--auriga-surface)
+  );
   box-shadow: 0 0 0 1px var(--auriga-accent);
 }
 .assignment-mode-card input {

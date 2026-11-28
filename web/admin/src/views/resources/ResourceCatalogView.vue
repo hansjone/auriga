@@ -150,9 +150,7 @@ const listCount = computed(() => {
 });
 const firstLoad = computed(
   () =>
-    props.phase !== 'distribution' &&
-    loading.value &&
-    listCount.value === 0,
+    props.phase !== 'distribution' && loading.value && listCount.value === 0,
 );
 const permission = computed(() =>
   props.phase === 'review'

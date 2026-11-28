@@ -333,54 +333,52 @@ function onPageSize(size: number) {
         class="org-data-table"
         @row-click="(row: Node) => select(row)"
       >
-          <ElTableColumn :label="t('name')" min-width="220">
-            <template #default="{ row }">
-              <AdminEntityCell
-                kind="server"
-                :name="row.name"
-                :secondary="row.hostname || undefined"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('status')"
-            width="120"
-            class-name="org-col-nowrap"
-          >
-            <template #default="{ row }">
-              <AdminStatus
-                :label="nt(nodeProgress(row as Node))"
-                :tone="statusTone(row as Node)"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('schedulable')" width="110">
-            <template #default="{ row }">{{
-              t(row.schedulable ? 'yes' : 'no')
-            }}</template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('agentVersion')" min-width="120">
-            <template #default="{ row }">{{
-              row.agentVersion || '—'
-            }}</template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('details')"
-            width="96"
-            fixed="right"
-            class-name="org-col-actions"
-          >
-            <template #default="{ row }">
-              <ElButton
-                link
-                type="primary"
-                :disabled="locked"
-                @click.stop="select(row as Node)"
-                >{{ t('details') }}</ElButton
-              >
-            </template>
-          </ElTableColumn>
-        </ElTable>
+        <ElTableColumn :label="t('name')" min-width="220">
+          <template #default="{ row }">
+            <AdminEntityCell
+              kind="server"
+              :name="row.name"
+              :secondary="row.hostname || undefined"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('status')"
+          width="120"
+          class-name="org-col-nowrap"
+        >
+          <template #default="{ row }">
+            <AdminStatus
+              :label="nt(nodeProgress(row as Node))"
+              :tone="statusTone(row as Node)"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('schedulable')" width="110">
+          <template #default="{ row }">{{
+            t(row.schedulable ? 'yes' : 'no')
+          }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('agentVersion')" min-width="120">
+          <template #default="{ row }">{{ row.agentVersion || '—' }}</template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('details')"
+          width="96"
+          fixed="right"
+          class-name="org-col-actions"
+        >
+          <template #default="{ row }">
+            <ElButton
+              link
+              type="primary"
+              :disabled="locked"
+              @click.stop="select(row as Node)"
+              >{{ t('details') }}</ElButton
+            >
+          </template>
+        </ElTableColumn>
+      </ElTable>
       <AdminPagination
         :loading="loading"
         :can-previous="page > 1"
@@ -434,9 +432,7 @@ function onPageSize(size: number) {
           <h3 class="admin-detail-section__title">{{ t('sectionBasic') }}</h3>
           <dl class="org-detail-dl org-detail-dl--dense">
             <dt>{{ t('platform') }}</dt>
-            <dd>
-              {{ selected.os || '—' }} / {{ selected.arch || '—' }}
-            </dd>
+            <dd>{{ selected.os || '—' }} / {{ selected.arch || '—' }}</dd>
             <dt>{{ t('drivers') }}</dt>
             <dd>{{ selected.drivers.join(', ') || '—' }}</dd>
             <dt>{{ t('agentVersion') }}</dt>

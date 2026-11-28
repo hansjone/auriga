@@ -751,46 +751,46 @@ onBeforeUnmount(() => {
             :key="pool.physicalInstanceId"
             class="capacity-card"
           >
-          <details>
-            <summary>{{ t('technical') }}</summary>
-            {{ pool.physicalInstanceId }}
-          </details>
-          <dl class="capacity-dl">
-            <div>
-              <dt>{{ t('registered') }}</dt>
-              <dd>
-                {{ number(pool.registered) }} /
-                {{ number(pool.registeredLimit) }}
-              </dd>
-            </div>
-            <div>
-              <dt>{{ t('active') }}</dt>
-              <dd>
-                {{ number(pool.active) }} / {{ number(pool.activeLimit) }}
-              </dd>
-            </div>
-            <div>
-              <dt>{{ t('memory') }}</dt>
-              <dd>
-                {{ number(pool.memoryUsedBytes) }} /
-                {{ number(pool.memoryLimitBytes) }}
-              </dd>
-            </div>
-            <div>
-              <dt>{{ t('accepting') }}</dt>
-              <dd>
-                {{
-                  stale
-                    ? t('unknown')
-                    : typeof pool.accepting === 'boolean'
-                      ? t(pool.accepting ? 'yes' : 'no')
-                      : t('unknown')
-                }}
-              </dd>
-            </div>
-          </dl>
-        </article>
-      </div>
+            <details>
+              <summary>{{ t('technical') }}</summary>
+              {{ pool.physicalInstanceId }}
+            </details>
+            <dl class="capacity-dl">
+              <div>
+                <dt>{{ t('registered') }}</dt>
+                <dd>
+                  {{ number(pool.registered) }} /
+                  {{ number(pool.registeredLimit) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('active') }}</dt>
+                <dd>
+                  {{ number(pool.active) }} / {{ number(pool.activeLimit) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('memory') }}</dt>
+                <dd>
+                  {{ number(pool.memoryUsedBytes) }} /
+                  {{ number(pool.memoryLimitBytes) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('accepting') }}</dt>
+                <dd>
+                  {{
+                    stale
+                      ? t('unknown')
+                      : typeof pool.accepting === 'boolean'
+                        ? t(pool.accepting ? 'yes' : 'no')
+                        : t('unknown')
+                  }}
+                </dd>
+              </div>
+            </dl>
+          </article>
+        </div>
       </template>
     </section>
     <section v-if="showRebuild" class="placement-panel" aria-label="rebuild">
@@ -826,7 +826,11 @@ onBeforeUnmount(() => {
         state="empty"
         :message="t('rebuildEmpty')"
       />
-      <article v-for="impact in impacts" :key="impact.operationId" role="status">
+      <article
+        v-for="impact in impacts"
+        :key="impact.operationId"
+        role="status"
+      >
         <p>
           {{
             te('reasons.' + impact.reason)
@@ -901,9 +905,7 @@ onBeforeUnmount(() => {
         <strong>{{ h.reason }}</strong> · {{ t(h.state) }} ·
         {{ t('membersCount', { n: h.memberCount }) }} ·
         {{
-          h.exportUntil !== undefined
-            ? time(h.exportUntil)
-            : t('manualWindow')
+          h.exportUntil !== undefined ? time(h.exportUntil) : t('manualWindow')
         }}
         <button
           type="button"

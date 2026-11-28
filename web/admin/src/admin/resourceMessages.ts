@@ -176,8 +176,7 @@ export const resourceZh = {
   navMembers: '成员与权限',
   navRuntime: '运行环境',
   runtimeModuleTitle: '运行环境',
-  runtimeModuleSubtitle:
-    '管理成员运行实例、现场终端、运行节点及系统运行环境',
+  runtimeModuleSubtitle: '管理成员运行实例、现场终端、运行节点及系统运行环境',
   navModels: '模型与用量',
   navSecurity: '安全与接入',
   navOps: '平台运维',

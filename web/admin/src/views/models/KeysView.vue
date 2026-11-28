@@ -45,14 +45,14 @@ const keys = shallowRef<RelayKey[]>([]),
   editing = ref(false),
   selected = ref<RelayKey>();
 const draft = ref<RelayKeyInput>({
-  name: '',
-  active: true,
-  monthlyBudgetMicros: 0,
-  requestsPerMinute: 0,
-  maxConcurrency: 0,
-  maxInFlightTokens: 0,
-  models: [],
-}),
+    name: '',
+    active: true,
+    monthlyBudgetMicros: 0,
+    requestsPerMinute: 0,
+    maxConcurrency: 0,
+    maxInFlightTokens: 0,
+    models: [],
+  }),
   allModels = ref(false);
 const issued = ref(''),
   modelSearch = ref('');
@@ -348,7 +348,9 @@ async function confirm() {
           <tbody>
             <tr v-if="loading && !filteredKeys.length">
               <td colspan="7">
-                <p class="admin-empty-state" role="status">{{ t('loading') }}</p>
+                <p class="admin-empty-state" role="status">
+                  {{ t('loading') }}
+                </p>
               </td>
             </tr>
             <tr v-else-if="error && !filteredKeys.length">
@@ -661,11 +663,7 @@ async function confirm() {
                     :key="id"
                     class="relay-key-check"
                   >
-                    <input
-                      v-model="draft.models"
-                      type="checkbox"
-                      :value="id"
-                    />
+                    <input v-model="draft.models" type="checkbox" :value="id" />
                     <span>{{ id }}</span>
                   </label>
                 </div>

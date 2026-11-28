@@ -310,9 +310,7 @@ function toggleAlwaysOn() {
           <dt>{{ t('ready') }}</dt>
           <dd>{{ t(selected.ready ? 'yes' : 'no') }}</dd>
           <dt>{{ t('generation') }}</dt>
-          <dd>
-            {{ selected.generation }} / {{ selected.observedGeneration }}
-          </dd>
+          <dd>{{ selected.generation }} / {{ selected.observedGeneration }}</dd>
           <dt>{{ t('pendingRestart') }}</dt>
           <dd>{{ t(selected.pendingRestart ? 'yes' : 'no') }}</dd>
           <dt>{{ t('reasons') }}</dt>

@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { ElButton, ElInput, ElInputNumber, ElTable, ElTableColumn } from 'element-plus';
+import {
+  ElButton,
+  ElInput,
+  ElInputNumber,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import {

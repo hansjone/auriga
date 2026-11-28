@@ -196,96 +196,95 @@ onMounted(() => void load());
         class="org-data-table"
         @row-click="(row: AdminDevice) => select(row)"
       >
-          <ElTableColumn :label="t('devicesName')" min-width="220">
-            <template #default="{ row }">
-              <AdminEntityCell
-                kind="invite"
-                :name="row.name"
-                :secondary="
-                  [row.platform, row.clientVersion]
-                    .filter(Boolean)
-                    .join(' · ') || t('devicesUnknown')
-                "
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('devicesMember')" min-width="160">
-            <template #default="{ row }">
-              <template v-if="row.memberName">{{ row.memberName }}</template>
-              <AdminCopyableId v-else :value="row.accountId" compact />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('devicesMode')" width="120">
-            <template #default="{ row }">{{
-              mode(row as AdminDevice)
-            }}</template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('devicesOnline')"
-            width="120"
-            class-name="org-col-nowrap"
-          >
-            <template #default="{ row }">
-              <AdminStatus
-                :label="connection(row as AdminDevice)"
-                :tone="onlineTone(row.online)"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('devicesActivity')" min-width="150">
-            <template #default="{ row }">
-              <AdminDateTime v-if="row.lastSeenAt" :value="row.lastSeenAt" />
-              <template v-else>{{ t('unknown') }}</template>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('status')"
-            width="110"
-            class-name="org-col-nowrap"
-          >
-            <template #default="{ row }">
-              <AdminStatus
-                :label="status(row as AdminDevice)"
-                :tone="statusTone(row as AdminDevice)"
-              />
-            </template>
-          </ElTableColumn>
-          <ElTableColumn
-            :label="t('details')"
-            width="96"
-            fixed="right"
-            class-name="org-col-actions"
-          >
-            <template #default="{ row }">
-              <ElButton
-                link
-                type="primary"
-                :disabled="locked"
-                @click.stop="select(row as AdminDevice)"
-                >{{ t('details') }}</ElButton
-              >
-            </template>
-          </ElTableColumn>
-        </ElTable>
-        <AdminPagination
-          :loading="loading"
-          :can-previous="page > 1"
-          :can-next="page < pageCount"
-          :item-count="paged.length"
-          :page="page"
-          :page-size="pageSize"
-          :summary="t('pageItems', { count: String(paged.length) })"
-          :page-size-label="t('pageSize')"
-          :previous-label="t('previous')"
-          :next-label="t('next')"
-          @previous="page--"
-          @next="page++"
-          @update:page-size="onPageSize"
-        />
+        <ElTableColumn :label="t('devicesName')" min-width="220">
+          <template #default="{ row }">
+            <AdminEntityCell
+              kind="invite"
+              :name="row.name"
+              :secondary="
+                [row.platform, row.clientVersion].filter(Boolean).join(' · ') ||
+                t('devicesUnknown')
+              "
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesMember')" min-width="160">
+          <template #default="{ row }">
+            <template v-if="row.memberName">{{ row.memberName }}</template>
+            <AdminCopyableId v-else :value="row.accountId" compact />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesMode')" width="120">
+          <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('devicesOnline')"
+          width="120"
+          class-name="org-col-nowrap"
+        >
+          <template #default="{ row }">
+            <AdminStatus
+              :label="connection(row as AdminDevice)"
+              :tone="onlineTone(row.online)"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesActivity')" min-width="150">
+          <template #default="{ row }">
+            <AdminDateTime v-if="row.lastSeenAt" :value="row.lastSeenAt" />
+            <template v-else>{{ t('unknown') }}</template>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('status')"
+          width="110"
+          class-name="org-col-nowrap"
+        >
+          <template #default="{ row }">
+            <AdminStatus
+              :label="status(row as AdminDevice)"
+              :tone="statusTone(row as AdminDevice)"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('details')"
+          width="96"
+          fixed="right"
+          class-name="org-col-actions"
+        >
+          <template #default="{ row }">
+            <ElButton
+              link
+              type="primary"
+              :disabled="locked"
+              @click.stop="select(row as AdminDevice)"
+              >{{ t('details') }}</ElButton
+            >
+          </template>
+        </ElTableColumn>
+      </ElTable>
+      <AdminPagination
+        :loading="loading"
+        :can-previous="page > 1"
+        :can-next="page < pageCount"
+        :item-count="paged.length"
+        :page="page"
+        :page-size="pageSize"
+        :summary="t('pageItems', { count: String(paged.length) })"
+        :page-size-label="t('pageSize')"
+        :previous-label="t('previous')"
+        :next-label="t('next')"
+        @previous="page--"
+        @next="page++"
+        @update:page-size="onPageSize"
+      />
     </div>
 
     <p v-if="detailError" class="org-error" role="alert">{{ detailError }}</p>
-    <p v-if="revokeNotice" class="org-notice" role="status">{{ revokeNotice }}</p>
+    <p v-if="revokeNotice" class="org-notice" role="status">
+      {{ revokeNotice }}
+    </p>
 
     <AdminDetailDrawer
       :open="!!selected"
@@ -343,24 +342,22 @@ onMounted(() => void load());
           </dd>
           <dt>{{ t('created') }}</dt>
           <dd>
-            <AdminDateTime v-if="selected.createdAt" :value="selected.createdAt" />
+            <AdminDateTime
+              v-if="selected.createdAt"
+              :value="selected.createdAt"
+            />
             <template v-else>—</template>
           </dd>
         </dl>
       </section>
       <template v-if="selected && canWrite" #footer>
-        <ElButton
-          type="danger"
-          :disabled="locked"
-          @click="revoke"
-          >{{
-            t(
-              selected.status === 'revoked'
-                ? 'devicesRetryDisconnect'
-                : 'devicesRevoke',
-            )
-          }}</ElButton
-        >
+        <ElButton type="danger" :disabled="locked" @click="revoke">{{
+          t(
+            selected.status === 'revoked'
+              ? 'devicesRetryDisconnect'
+              : 'devicesRevoke',
+          )
+        }}</ElButton>
       </template>
     </AdminDetailDrawer>
 

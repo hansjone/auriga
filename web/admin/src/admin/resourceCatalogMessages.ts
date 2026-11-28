@@ -44,8 +44,7 @@ export const catalogMessages = {
       '范围与治理方式筛选仅作用于本页结果；服务端暂无按条件查询。',
     distributionRecordsHint:
       '登记记录不等于安装成功，最终状态以服务端回报为准。',
-    distributeRegisterNote:
-      '本操作为登记精确版本选择，不等于节点已安装成功。',
+    distributeRegisterNote: '本操作为登记精确版本选择，不等于节点已安装成功。',
     selectResource: '选择资源',
     selectTarget: '选择目标',
     selectInstance: '选择实例',

@@ -63,7 +63,9 @@ const global = {
       props: ['to'],
       template: '<a :data-to="JSON.stringify(to)"><slot /></a>',
     },
-    ModelsModuleShell: { template: '<div class="models-shell-stub"><slot /></div>' },
+    ModelsModuleShell: {
+      template: '<div class="models-shell-stub"><slot /></div>',
+    },
     AdminRefreshIcon: { template: '<span />' },
     AdminStatus: {
       props: ['label', 'tone'],

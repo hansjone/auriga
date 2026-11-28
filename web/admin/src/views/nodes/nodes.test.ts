@@ -73,8 +73,7 @@ async function click(label: string) {
   const button = wrapper
     .findAll('button')
     .find(
-      (b) =>
-        b.text().trim() === label || b.attributes('aria-label') === label,
+      (b) => b.text().trim() === label || b.attributes('aria-label') === label,
     );
   expect(button, label).toBeDefined();
   await button!.trigger('click');
@@ -220,9 +219,9 @@ it.each([['workspace.nodes.read'], []])(
     await flushPromises();
     expect(wrapper.findComponent(JoinMaterials).exists()).toBe(false);
     expect(wrapper.text()).not.toContain('secret-example');
-    expect(
-      wrapper.findAll('button').some((b) => b.text() === '接入节点'),
-    ).toBe(false);
+    expect(wrapper.findAll('button').some((b) => b.text() === '接入节点')).toBe(
+      false,
+    );
   },
 );
 

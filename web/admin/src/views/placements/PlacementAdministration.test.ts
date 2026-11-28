@@ -148,7 +148,10 @@ it('shows migration history alone and opens the wizard without stacking both', a
   expect(list.find('#migration-wizard').exists()).toBe(false);
   expect(list.text()).toContain('创建迁移计划');
   list.unmount();
-  const wizard = await view({ wizard: '1' }, { panel: 'migration', wizard: true });
+  const wizard = await view(
+    { wizard: '1' },
+    { panel: 'migration', wizard: true },
+  );
   await flushPromises();
   expect(wizard.find('#migration-wizard').exists()).toBe(true);
   expect(wizard.find('[aria-label=migration-history]').exists()).toBe(false);
