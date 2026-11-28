@@ -6,8 +6,8 @@ const props = withDefaults(
     name: string;
     secondary?: string;
     mono?: string;
-    /** member | group | invite | role | server */
-    kind?: 'member' | 'group' | 'invite' | 'role' | 'server';
+    /** member | group | invite | role | server | boxes */
+    kind?: 'member' | 'group' | 'invite' | 'role' | 'server' | 'boxes';
   }>(),
   { kind: 'member', secondary: undefined, mono: undefined },
 );
@@ -115,6 +115,27 @@ const initial = computed(() => {
           stroke="currentColor"
           stroke-width="1.4"
           stroke-linecap="round"
+        />
+      </svg>
+    </span>
+    <span
+      v-else-if="kind === 'boxes'"
+      class="admin-entity-cell__glyph admin-entity-cell__glyph--boxes"
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 20 20" fill="none">
+        <path
+          d="M3.5 7.2 10 3.8l6.5 3.4v5.6L10 16.2 3.5 12.8V7.2Z"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M10 3.8v12.4M3.5 7.2 10 10.6l6.5-3.4"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
         />
       </svg>
     </span>

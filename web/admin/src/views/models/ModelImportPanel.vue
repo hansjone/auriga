@@ -23,6 +23,7 @@ import {
   createCapabilityPolicy,
   validCapabilityPolicy,
 } from './poolCapabilities';
+import { formatUsd, microsFromUsd } from './relayFormat';
 const props = defineProps<{
   providers: RelayProvider[];
   pools: RelayPool[];
@@ -70,12 +71,14 @@ const frozen = computed(() => rows.value.some((v) => !!v.body));
 const pendingRows = computed(() =>
   rows.value.filter((v) => v.status !== 'saved' && v.status !== 'conflict'),
 );
+const inputMicros = computed(() => microsFromUsd(inputPrice.value));
+const outputMicros = computed(() => microsFromUsd(outputPrice.value));
 const validPrice = computed(
   () =>
-    Number.isSafeInteger(inputPrice.value) &&
-    Number(inputPrice.value) > 0 &&
-    Number.isSafeInteger(outputPrice.value) &&
-    Number(outputPrice.value) > 0,
+    inputMicros.value !== null &&
+    inputMicros.value > 0 &&
+    outputMicros.value !== null &&
+    outputMicros.value > 0,
 );
 const validRecommendations = computed(
   () =>
@@ -288,12 +291,10 @@ function effectiveText(row: ImportRow, dimension: 'context' | 'output') {
     t('capabilityOrigin_' + origin)
   );
 }
-/** Integer-only hint; never used for validation or submission. */
-function priceReadable(micros: number | '') {
-  if (!Number.isSafeInteger(micros) || Number(micros) <= 0) return '';
-  const value = Number(micros);
-  if (value % 1_000_000 !== 0) return '';
-  return t('importPriceReadable', { usd: value / 1_000_000 });
+function priceLabel(usd: number | '') {
+  const micros = microsFromUsd(usd);
+  if (micros === null || micros <= 0) return '';
+  return `${formatUsd(micros)} ${t('priceUsdPerMillion')}`;
 }
 async function run() {
   if (!ready.value || !confirmed.value || running.value || !writable.value)
@@ -342,8 +343,8 @@ async function run() {
             ],
             price: {
               currency: 'USD',
-              inputMicrosPerMillionTokens: Number(inputPrice.value),
-              outputMicrosPerMillionTokens: Number(outputPrice.value),
+              inputMicrosPerMillionTokens: inputMicros.value!,
+              outputMicrosPerMillionTokens: outputMicros.value!,
               version: browserUuid(),
               // Leave headroom for browser/server clock skew; the server also
               // tolerates a short lead, but the browser clock is not authority.
@@ -446,7 +447,9 @@ async function run() {
     <div class="relay-import__body">
       <p class="muted org-filter-hint">{{ t('importIntro') }}</p>
       <AdminStepper :steps="stepLabels" :current="step" />
-      <p class="relay-hint relay-hint--soft">{{ t('importCatalogOnly') }}</p>
+      <p v-if="step === 1" class="muted org-filter-hint">
+        {{ t('importCatalogOnly') }}
+      </p>
       <p v-if="failure" role="alert">{{ failure }}</p>
       <div v-if="step === 1" class="relay-toolbar">
         <label
@@ -564,11 +567,11 @@ async function run() {
             v-model.number="inputPrice"
             name="importInputPrice"
             type="number"
-            min="1"
-            step="1"
+            min="0.000001"
+            step="0.000001"
             :disabled="running || frozen" />
-          <small v-if="priceReadable(inputPrice)">{{
-            priceReadable(inputPrice)
+          <small v-if="priceLabel(inputPrice)">{{
+            priceLabel(inputPrice)
           }}</small></label
         ><label
           >{{ t('priceOutput')
@@ -576,14 +579,14 @@ async function run() {
             v-model.number="outputPrice"
             name="importOutputPrice"
             type="number"
-            min="1"
-            step="1"
+            min="0.000001"
+            step="0.000001"
             :disabled="running || frozen" />
-          <small v-if="priceReadable(outputPrice)">{{
-            priceReadable(outputPrice)
+          <small v-if="priceLabel(outputPrice)">{{
+            priceLabel(outputPrice)
           }}</small></label
         >
-        <p class="relay-wide">{{ t('importPriceNote') }}</p>
+        <p class="relay-wide muted org-filter-hint">{{ t('importPriceNote') }}</p>
       </div>
       <div class="relay-import-rows" :aria-label="t('importStepConfigure')">
         <article
@@ -683,21 +686,26 @@ async function run() {
       </template>
 
       <template v-else>
-      <div class="relay-form-grid">
-        <p class="relay-wide">
+      <div
+        class="relay-import-confirm"
+        data-testid="import-confirm-summary"
+      >
+        <p>
+          {{ t('importConfirmSummary', { count: pendingRows.length }) }}
+          <span v-if="rows.some((r) => rowError(r, rows, existing))">
+            · {{ t('importConfirmHasErrors') }}
+          </span>
+        </p>
+        <p>
           {{ t('capabilityRecommendedContext') }}:
-          {{ recommendedContext.toLocaleString() }} ·
+          {{ recommendedContext.toLocaleString() }} Token ·
           {{ t('capabilityRecommendedOutput') }}:
-          {{ recommendedOutput.toLocaleString() }}
+          {{ recommendedOutput.toLocaleString() }} Token
         </p>
-        <p class="relay-wide">
-          {{ t('priceInput') }}: {{ inputPrice || '—' }} ·
-          {{ t('priceOutput') }}: {{ outputPrice || '—' }}
-          <small v-if="priceReadable(inputPrice)">{{
-            priceReadable(inputPrice)
-          }}</small>
+        <p>
+          {{ t('priceInput') }}: {{ priceLabel(inputPrice) || '—' }} ·
+          {{ t('priceOutput') }}: {{ priceLabel(outputPrice) || '—' }}
         </p>
-        <p class="relay-wide">{{ t('importPriceNote') }}</p>
       </div>
       <div class="usage-table relay-import-table">
         <table>
@@ -708,6 +716,7 @@ async function run() {
               <th>{{ t('context') }}</th>
               <th>{{ t('output') }}</th>
               <th>{{ t('source') }}</th>
+              <th>{{ t('price') }}</th>
               <th>{{ t('status') }}</th>
             </tr>
           </thead>
@@ -719,72 +728,26 @@ async function run() {
             >
               <td>{{ row.model.id }}</td>
               <td>
-                <input
-                  v-model="row.id"
-                  :aria-label="t('poolId') + ' ' + row.model.id"
-                  :name="'importAlias' + index"
-                  :disabled="running || !!row.body"
-                  maxlength="128"
-                  @input="aliasChanged(row)"
-                /><small v-if="rowError(row, rows, existing)" role="alert">{{
+                <span :data-testid="'import-alias-' + index">{{ row.id }}</span>
+                <small v-if="rowError(row, rows, existing)" role="alert">{{
                   t(rowError(row, rows, existing)!)
                 }}</small>
               </td>
               <td>
-                <small :data-testid="'import-context-upstream-' + index">{{
-                  upstreamText(row, 'context')
-                }}</small>
-                <select
-                  v-model="row.contextMode"
-                  :name="'importContextMode' + index"
-                  :disabled="running || !!row.body"
-                  @change="updateRow(row)"
-                >
-                  <option value="inherit">{{ t('capabilityInherit') }}</option>
-                  <option value="manual">{{ t('capabilityManual') }}</option>
-                </select>
-                <input
-                  v-model.number="row.context"
-                  :name="'importContext' + index"
-                  type="number"
-                  min="0"
-                  max="9007199254740991"
-                  :aria-label="t('context') + ' ' + row.model.id"
-                  :disabled="running || !!row.body"
-                  @input="row.contextMode = 'manual'"
-                />
-                <small :data-testid="'import-context-effective-' + index">{{
+                <span :data-testid="'import-context-effective-' + index">{{
                   effectiveText(row, 'context')
-                }}</small>
+                }}</span>
               </td>
               <td>
-                <small :data-testid="'import-output-upstream-' + index">{{
-                  upstreamText(row, 'output')
-                }}</small>
-                <select
-                  v-model="row.outputMode"
-                  :name="'importOutputMode' + index"
-                  :disabled="running || !!row.body"
-                  @change="updateRow(row)"
-                >
-                  <option value="inherit">{{ t('capabilityInherit') }}</option>
-                  <option value="manual">{{ t('capabilityManual') }}</option>
-                </select>
-                <input
-                  v-model.number="row.output"
-                  :name="'importOutput' + index"
-                  type="number"
-                  min="0"
-                  max="9007199254740991"
-                  :aria-label="t('output') + ' ' + row.model.id"
-                  :disabled="running || !!row.body"
-                  @input="row.outputMode = 'manual'"
-                />
-                <small :data-testid="'import-output-effective-' + index">{{
+                <span :data-testid="'import-output-effective-' + index">{{
                   effectiveText(row, 'output')
-                }}</small>
+                }}</span>
               </td>
               <td>{{ source(row.model) }}</td>
+              <td>
+                {{ priceLabel(inputPrice) || '—' }} /
+                {{ priceLabel(outputPrice) || '—' }}
+              </td>
               <td>
                 <span :class="'relay-status-' + row.status">{{
                   t('importStatus_' + row.status)

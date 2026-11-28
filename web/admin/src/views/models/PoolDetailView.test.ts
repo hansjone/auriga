@@ -65,6 +65,10 @@ const global = {
     },
     ModelsModuleShell: { template: '<div class="models-shell-stub"><slot /></div>' },
     AdminRefreshIcon: { template: '<span />' },
+    AdminStatus: {
+      props: ['label', 'tone'],
+      template: '<span>{{ label }}</span>',
+    },
     ElButton: { template: '<button><slot /></button>' },
   },
 };
@@ -106,11 +110,15 @@ it('renders pool detail tabs with real capability and price fields', async () =>
   expect(output).toContain('4,096');
   expect(output).toContain('当前来源：手动覆盖');
 
+  expect(w.get('[data-testid="pool-detail-crumb"]').text()).toContain(
+    '模型与用量',
+  );
+
   await w.get('[data-testid="pool-tab-pricing"]').trigger('click');
   const pricing = w.get('[data-testid="pool-panel-pricing"]').text();
   expect(pricing).toContain('$2.50');
   expect(pricing).toContain('$10.00');
-  expect(pricing).toContain('2,500,000');
+  expect(pricing).toContain('USD / 百万 Token');
   w.unmount();
 });
 

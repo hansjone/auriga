@@ -17,6 +17,7 @@ import {
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import AdminEntityCell from '../../admin/ui/AdminEntityCell.vue';
+import AdminStatus from '../../admin/ui/AdminStatus.vue';
 import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
 import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
 import { browserUuid } from '../../admin/browserUuid';
@@ -876,7 +877,7 @@ async function confirm() {
                   class="relay-link relay-pool-link"
                   :to="`/models/pools/${encodeURIComponent(pool.id)}`"
                 >
-                  <AdminEntityCell kind="server" :name="pool.id" />
+                  <AdminEntityCell kind="boxes" :name="pool.id" />
                 </RouterLink>
                 <span
                   v-if="pool.id === 'auriga'"
@@ -886,34 +887,28 @@ async function confirm() {
               </div>
             </td>
             <td>
-              <span
-                class="relay-badge"
-                :data-state="pool.enabled ? 'on' : 'off'"
-                >{{ t(pool.enabled ? 'enabled' : 'disabled') }}</span
-              >
+              <AdminStatus
+                :label="t(pool.enabled ? 'enabled' : 'disabled')"
+                :tone="pool.enabled ? 'ok' : 'neutral'"
+              />
             </td>
             <td>{{ audienceLabel(pool) }}</td>
             <td>{{ pool.group || '—' }}</td>
             <td>
-              <p v-if="!pool.routes.length" class="relay-wide">
-                {{ t('emptyRoutes') }}
-              </p>
-              <template v-else-if="pool.routes[0]">
-                <div class="relay-route-summary">
-                  <div class="relay-route-summary__main">
-                    {{
-                      providers.find(
-                        (p) => p.id === pool.routes[0]!.providerId,
-                      )?.configuration.name ?? pool.routes[0]!.providerId
-                    }}
-                  </div>
-                  <div class="relay-route-summary__sub">
-                    {{ pool.routes[0]!.model }}
-                  </div>
+              <div v-if="!pool.routes.length" class="relay-route-summary">
+                <div class="relay-route-summary__sub">{{ t('emptyRoutes') }}</div>
+              </div>
+              <div v-else class="relay-route-summary">
+                <div class="relay-route-summary__main">
+                  {{
+                    providers.find((p) => p.id === pool.routes[0]!.providerId)
+                      ?.configuration.name ?? pool.routes[0]!.providerId
+                  }}
                 </div>
-              </template>
-              <div v-if="pool.routes.length" class="relay-route-summary__sub">
-                {{ t('routeCount', { count: pool.routes.length }) }}
+                <div class="relay-route-summary__sub">
+                  {{ pool.routes[0]!.model }}
+                  · {{ t('routeCount', { count: pool.routes.length }) }}
+                </div>
               </div>
             </td>
             <td>
@@ -1223,13 +1218,31 @@ async function confirm() {
   text-decoration: none;
 }
 .relay-route-summary {
-  margin-bottom: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .relay-route-summary__main {
   font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .relay-route-summary__sub {
   font-size: 12px;
+  line-height: 1.3;
   color: var(--auriga-muted);
+  overflow-wrap: anywhere;
+}
+.relay-providers :deep(.org-data-table td),
+.relay-providers :deep(.org-data-table th) {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.relay-pool-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 </style>

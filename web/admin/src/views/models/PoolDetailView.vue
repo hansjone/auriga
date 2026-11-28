@@ -10,6 +10,7 @@ import {
 import { adminApi } from '../../admin/api';
 import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
+import AdminStatus from '../../admin/ui/AdminStatus.vue';
 import { useRelayI18n } from './relayMessages';
 import { formatDateTime, formatUsd } from './relayFormat';
 import {
@@ -187,14 +188,14 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="resource-detail-page org-module" data-testid="pool-detail">
-    <div class="resource-detail-page__crumb">
-      <RouterLink class="resource-detail-page__back" :to="listPath">
-        ← {{ t('backToPools') }}
+    <div class="resource-detail-page__crumb" data-testid="pool-detail-crumb">
+      <RouterLink class="resource-detail-page__back" to="/models/relay">
+        ← {{ t('moduleTitle') }}
       </RouterLink>
       <span class="resource-detail-page__crumb-sep">/</span>
-      <span class="resource-attr">{{ t('moduleTitle') }}</span>
-      <span class="resource-detail-page__crumb-sep">/</span>
-      <span class="resource-attr">{{ t('pools') }}</span>
+      <RouterLink class="resource-detail-page__back" :to="listPath">
+        {{ t('pools') }}
+      </RouterLink>
       <span class="resource-detail-page__crumb-sep">/</span>
       <span>{{ poolId }}</span>
     </div>
@@ -216,28 +217,27 @@ onBeforeUnmount(() => {
             <span class="resource-detail-head__icon" aria-hidden="true">
               <svg viewBox="0 0 20 20" fill="none">
                 <path
-                  d="M4.5 6.5h11v7H4.5v-7Z"
+                  d="M3.5 7.2 10 3.8l6.5 3.4v5.6L10 16.2 3.5 12.8V7.2Z"
                   stroke="currentColor"
                   stroke-width="1.35"
                   stroke-linejoin="round"
                 />
                 <path
-                  d="M7 6.5V5.2c0-.7.6-1.2 1.3-1.2h3.4c.7 0 1.3.5 1.3 1.2v1.3"
+                  d="M10 3.8v12.4M3.5 7.2 10 10.6l6.5-3.4"
                   stroke="currentColor"
                   stroke-width="1.35"
                   stroke-linecap="round"
+                  stroke-linejoin="round"
                 />
               </svg>
             </span>
             <div>
               <h1 class="resource-detail-head__title">{{ pool.id }}</h1>
               <div class="resource-detail-head__badges">
-                <span
-                  class="relay-badge"
-                  :data-state="pool.enabled ? 'on' : 'off'"
-                >
-                  {{ t(pool.enabled ? 'enabled' : 'disabled') }}
-                </span>
+                <AdminStatus
+                  :label="t(pool.enabled ? 'enabled' : 'disabled')"
+                  :tone="pool.enabled ? 'ok' : 'neutral'"
+                />
                 <span
                   v-if="pool.id === 'auriga'"
                   class="relay-badge relay-default"
@@ -278,11 +278,11 @@ onBeforeUnmount(() => {
 
       <section
         v-show="tab === 'overview'"
-        class="resource-detail-panel"
+        class="resource-detail-panel pool-overview"
         data-testid="pool-panel-overview"
       >
-        <section class="resource-content-block">
-          <h3>{{ t('poolOverview') }}</h3>
+        <section class="resource-content-block pool-overview__routing">
+          <h3>{{ t('poolRouting') }}</h3>
           <dl class="resource-meta-grid resource-meta-grid--plain">
             <div>
               <dt>{{ t('audience') }}</dt>
@@ -311,42 +311,52 @@ onBeforeUnmount(() => {
             </div>
           </dl>
         </section>
-        <section class="resource-content-block">
-          <h3>{{ t('poolCapabilities') }}</h3>
-          <dl class="resource-meta-grid resource-meta-grid--plain">
-            <div>
-              <dt>{{ t('context') }}</dt>
-              <dd>{{ effectiveDisplay('context') }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('output') }}</dt>
-              <dd>{{ effectiveDisplay('output') }}</dd>
-            </div>
-          </dl>
-        </section>
-        <section class="resource-content-block">
-          <h3>{{ t('poolPricing') }}</h3>
-          <dl class="resource-meta-grid resource-meta-grid--plain">
-            <div>
-              <dt>{{ t('priceInput') }}</dt>
-              <dd>
-                {{ priceUsd(pool.price.inputMicrosPerMillionTokens) }}
-                <span class="resource-attr">
-                  / {{ t('priceUsdPerMillion') }}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>{{ t('priceOutput') }}</dt>
-              <dd>
-                {{ priceUsd(pool.price.outputMicrosPerMillionTokens) }}
-                <span class="resource-attr">
-                  / {{ t('priceUsdPerMillion') }}
-                </span>
-              </dd>
-            </div>
-          </dl>
-        </section>
+        <div class="pool-overview__cards">
+          <section class="resource-content-block">
+            <h3>{{ t('poolCapabilities') }}</h3>
+            <dl class="resource-meta-grid resource-meta-grid--plain">
+              <div>
+                <dt>{{ t('poolContextLength') }}</dt>
+                <dd>
+                  {{ effectiveDisplay('context') }}
+                  <span class="resource-attr">Token</span>
+                  <span class="resource-attr"> · {{ originDisplay('context') }}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('poolMaxOutput') }}</dt>
+                <dd>
+                  {{ effectiveDisplay('output') }}
+                  <span class="resource-attr">Token</span>
+                  <span class="resource-attr"> · {{ originDisplay('output') }}</span>
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <section class="resource-content-block">
+            <h3>{{ t('poolPricing') }}</h3>
+            <dl class="resource-meta-grid resource-meta-grid--plain">
+              <div>
+                <dt>{{ t('poolPriceInput') }}</dt>
+                <dd>
+                  {{ priceUsd(pool.price.inputMicrosPerMillionTokens) }}
+                  <span class="resource-attr">
+                    {{ t('priceUsdPerMillion') }}
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('poolPriceOutput') }}</dt>
+                <dd>
+                  {{ priceUsd(pool.price.outputMicrosPerMillionTokens) }}
+                  <span class="resource-attr">
+                    {{ t('priceUsdPerMillion') }}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
       </section>
 
       <section
@@ -356,9 +366,6 @@ onBeforeUnmount(() => {
       >
         <section class="resource-content-block">
           <h3>{{ t('poolRouting') }}</h3>
-          <p class="muted org-filter-hint" :title="t('poolNote')">
-            {{ t('poolNote') }}
-          </p>
           <div class="usage-table org-table-panel">
             <table class="org-data-table">
               <thead>
@@ -468,28 +475,14 @@ onBeforeUnmount(() => {
               <dt>{{ t('priceInput') }}</dt>
               <dd>
                 {{ priceUsd(pool.price.inputMicrosPerMillionTokens) }}
-                <span class="resource-attr">
-                  / {{ t('priceUsdPerMillion') }}
-                </span>
-                <div class="resource-attr">
-                  {{ pool.price.inputMicrosPerMillionTokens.toLocaleString() }}
-                  µUSD
-                </div>
+                <span class="resource-attr">{{ t('priceUsdPerMillion') }}</span>
               </dd>
             </div>
             <div>
               <dt>{{ t('priceOutput') }}</dt>
               <dd>
                 {{ priceUsd(pool.price.outputMicrosPerMillionTokens) }}
-                <span class="resource-attr">
-                  / {{ t('priceUsdPerMillion') }}
-                </span>
-                <div class="resource-attr">
-                  {{
-                    pool.price.outputMicrosPerMillionTokens.toLocaleString()
-                  }}
-                  µUSD
-                </div>
+                <span class="resource-attr">{{ t('priceUsdPerMillion') }}</span>
               </dd>
             </div>
             <div>
@@ -501,7 +494,6 @@ onBeforeUnmount(() => {
               <dd>{{ formatDateTime(pool.price.effectiveAt) }}</dd>
             </div>
           </dl>
-          <p class="muted org-filter-hint">{{ t('priceNote') }}</p>
         </section>
       </section>
     </template>
@@ -509,6 +501,23 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.pool-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pool-overview__routing {
+  width: 100%;
+}
+.pool-overview__cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.pool-overview__cards > .resource-content-block {
+  margin: 0;
+  min-width: 0;
+}
 .pool-capability-table :deep(th:nth-child(1)),
 .pool-capability-table :deep(td:nth-child(1)) {
   width: 7rem;
@@ -520,5 +529,10 @@ onBeforeUnmount(() => {
 }
 .resource-content-block + .resource-content-block {
   margin-top: 18px;
+}
+@media (max-width: 800px) {
+  .pool-overview__cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

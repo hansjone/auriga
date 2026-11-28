@@ -29,7 +29,7 @@ import {
   usdFromMicros,
   useMemberNames,
 } from './relayFormat';
-import { ElButton } from 'element-plus';
+import { ElButton, ElSwitch } from 'element-plus';
 import './modelUsage.css';
 import './relayManagement.css';
 import '../../admin/org-module.css';
@@ -473,23 +473,25 @@ async function confirm() {
                     required
                     maxlength="128"
                 /></label>
-                <label class="relay-check relay-form-inline"
-                  ><input
+                <div class="relay-form-switch">
+                  <span id="key-active-label">{{ t('enabled') }}</span>
+                  <ElSwitch
                     v-model="draft.active"
                     name="keyActive"
-                    type="checkbox"
-                  />{{ t('enabled') }}</label
-                >
+                    aria-labelledby="key-active-label"
+                  />
+                </div>
               </div>
               <label
                 v-if="selected?.source === 'member'"
-                class="relay-check relay-wide"
+                class="relay-key-check"
               >
                 <input
                   v-model="draft.meteringOnly"
                   name="memberMeteringOnly"
                   type="checkbox"
-                />{{ t('meteringOnly') }}
+                />
+                <span>{{ t('meteringOnly') }}</span>
               </label>
               <p
                 v-if="selected?.source === 'member'"
@@ -504,27 +506,19 @@ async function confirm() {
               :class="{ 'relay-limits--muted': draft.meteringOnly }"
             >
               <h3>{{ t('keyFormLimits') }}</h3>
-              <label
-                >{{ t('budget')
-                }}<input
-                  v-model.number="budgetUsd"
-                  name="keyBudget"
-                  type="number"
-                  min="0"
-                  step="0.000001"
-                  max="9007199254.740991"
-                  :disabled="draft.meteringOnly"
-                  required
-              /></label>
-              <p class="muted org-filter-hint">{{ t('budgetNote') }}</p>
-              <p
-                v-if="budgetUsd === 0 && !draft.meteringOnly"
-                class="relay-hint"
-                role="note"
-              >
-                {{ t('keyZeroBudget') }}
-              </p>
               <div class="relay-form-grid-2">
+                <label
+                  >{{ t('budget')
+                  }}<input
+                    v-model.number="budgetUsd"
+                    name="keyBudget"
+                    type="number"
+                    min="0"
+                    step="0.000001"
+                    max="9007199254.740991"
+                    :disabled="draft.meteringOnly"
+                    required
+                /></label>
                 <label
                   >{{ t('rpm')
                   }}<input
@@ -547,42 +541,53 @@ async function confirm() {
                     :disabled="draft.meteringOnly"
                     required
                 /></label>
+                <label
+                  >{{ t('inFlightTokens')
+                  }}<input
+                    v-model.number="draft.maxInFlightTokens"
+                    name="keyInFlightTokens"
+                    type="number"
+                    min="0"
+                    max="1073741824"
+                    :disabled="draft.meteringOnly"
+                    required
+                /></label>
               </div>
-              <label
-                >{{ t('inFlightTokens')
-                }}<input
-                  v-model.number="draft.maxInFlightTokens"
-                  name="keyInFlightTokens"
-                  type="number"
-                  min="0"
-                  max="1073741824"
-                  :disabled="draft.meteringOnly"
-                  required
-              /></label>
+              <p class="muted org-filter-hint">{{ t('budgetNote') }}</p>
+              <p class="muted org-filter-hint">{{ t('limitNote') }}</p>
+              <p
+                v-if="budgetUsd === 0 && !draft.meteringOnly"
+                class="relay-hint"
+                role="note"
+              >
+                {{ t('keyZeroBudget') }}
+              </p>
             </section>
 
             <section class="relay-form-section">
               <h3>{{ t('keyFormModels') }}</h3>
               <div class="relay-model-mode" role="radiogroup">
-                <label class="relay-check"
-                  ><input
+                <label class="relay-key-radio">
+                  <input
                     type="radio"
                     name="allModels"
                     value="all"
                     :checked="allModels"
                     @change="allModels = true"
-                  />{{ t('keyModelsModeAll') }}</label
-                >
-                <label class="relay-check"
-                  ><input
+                  />
+                  <span>{{ t('keyModelsModeAll') }}</span>
+                </label>
+                <label class="relay-key-radio">
+                  <input
                     type="radio"
                     name="allModels"
                     value="selected"
                     data-testid="key-models-selected"
                     :checked="!allModels"
                     @change="allModels = false"
-                  />{{ t('keyModelsModeSelected') }}</label
-                >
+                  />
+                  <span>{{ t('keyModelsModeSelected') }}</span>
+                </label>
               </div>
               <p class="muted org-filter-hint">{{ t('keyAllFutureNote') }}</p>
               <template v-if="!allModels">
@@ -637,14 +642,16 @@ async function confirm() {
                   <label
                     v-for="pool in visibleModels"
                     :key="pool.id"
-                    class="relay-check"
-                    ><input
+                    class="relay-key-check"
+                  >
+                    <input
                       v-model="draft.models"
                       name="keyModels"
                       type="checkbox"
                       :value="pool.id"
-                    />{{ pool.id }}</label
-                  >
+                    />
+                    <span>{{ pool.id }}</span>
+                  </label>
                   <p v-if="!visibleModels.length">{{ t('empty') }}</p>
                 </div>
                 <div v-if="historicalModels.length" class="relay-hint">
@@ -652,13 +659,15 @@ async function confirm() {
                   <label
                     v-for="id in historicalModels"
                     :key="id"
-                    class="relay-check"
-                    ><input
+                    class="relay-key-check"
+                  >
+                    <input
                       v-model="draft.models"
                       type="checkbox"
                       :value="id"
-                    />{{ id }}</label
-                  >
+                    />
+                    <span>{{ id }}</span>
+                  </label>
                 </div>
               </template>
             </section>
@@ -670,6 +679,7 @@ async function confirm() {
           </ElButton>
           <ElButton
             type="primary"
+            class="relay-primary"
             :disabled="busy || !!pending || !!unresolved"
             @click="ask"
           >
@@ -707,11 +717,37 @@ async function confirm() {
   margin: 0;
   padding: 0;
   min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.relay-key-form :deep(label),
+.relay-key-form :deep(select),
+.relay-key-form :deep(p),
+.relay-key-form :deep(div),
+.relay-key-form :deep(section) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.relay-key-form :deep(input:not([type='checkbox']):not([type='radio'])) {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}
+.relay-key-form :deep(input[type='checkbox']),
+.relay-key-form :deep(input[type='radio']) {
+  width: auto;
+  min-width: 1rem;
+  max-width: none;
+  flex: 0 0 auto;
 }
 .relay-form-section {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   width: 100%;
-  grid-column: 1 / -1;
   padding: 0 0 18px;
   margin: 0 0 16px;
   border-bottom: 1px solid var(--auriga-border);
@@ -722,32 +758,99 @@ async function confirm() {
   padding-bottom: 0;
 }
 .relay-form-section h3 {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 13px;
   font-weight: 600;
 }
+.relay-form-section :deep(.org-filter-hint),
+.relay-form-section .muted {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
 .relay-form-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 12px 16px;
   align-items: end;
+  width: 100%;
 }
 .relay-form-grow {
-  flex: 1 1 12rem;
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.relay-form-inline {
-  margin-bottom: 6px;
+.relay-form-grow input {
+  width: 100%;
+}
+.relay-form-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding-bottom: 4px;
+  white-space: nowrap;
 }
 .relay-form-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  width: 100%;
+}
+.relay-form-grid-2 label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.relay-form-grid-2 input {
+  width: 100%;
 }
 .relay-model-mode {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 8px;
+  width: 100%;
+}
+.relay-key-radio,
+.relay-key-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.4;
+  white-space: normal;
+  writing-mode: horizontal-tb;
+  text-orientation: mixed;
+}
+.relay-key-radio input,
+.relay-key-check input {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 1rem;
+  margin: 0;
+  align-self: center;
+}
+.relay-key-radio span,
+.relay-key-check span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: normal;
+}
+.relay-model-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--auriga-border);
+  border-radius: 8px;
 }
 .relay-link {
   color: var(--auriga-brand, var(--el-color-primary));
@@ -755,5 +858,13 @@ async function confirm() {
 }
 .relay-link:visited {
   color: var(--auriga-brand, var(--el-color-primary));
+}
+@media (max-width: 560px) {
+  .relay-form-row {
+    flex-wrap: wrap;
+  }
+  .relay-form-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

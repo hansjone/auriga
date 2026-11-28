@@ -83,6 +83,39 @@ const global = {
       template:
         '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
     },
+    ElSwitch: {
+      props: ['modelValue', 'name', 'disabled'],
+      emits: ['update:modelValue'],
+      template:
+        '<input type="checkbox" :name="name" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', ($event.target).checked)" />',
+    },
+    AdminDetailDrawer: {
+      props: ['open', 'title', 'locked', 'size'],
+      template:
+        '<div v-if="open" class="drawer-stub"><slot /><div><slot name="footer" /></div></div>',
+    },
+    AdminStatus: {
+      props: ['label', 'tone'],
+      template: '<span>{{ label }}</span>',
+    },
+    ModelsModuleShell: {
+      template: '<div class="models-shell-stub"><slot /></div>',
+    },
+    AdminTableToolbar: {
+      template:
+        '<div><div><slot name="filters" /></div><div><slot name="actions" /></div></div>',
+    },
+    AdminRefreshIcon: { template: '<span />' },
+    AdminCopyableId: {
+      props: ['value', 'compact'],
+      template: '<code>{{ value }}</code>',
+    },
+    ElButton: {
+      props: ['disabled', 'type', 'nativeType'],
+      emits: ['click'],
+      template:
+        '<button :disabled="disabled" :type="nativeType === \'submit\' ? \'submit\' : \'button\'" @click="$emit(\'click\')"><slot /></button>',
+    },
   },
 };
 type Kind =

@@ -77,6 +77,20 @@ const global = {
       template:
         '<button :disabled="disabled" :type="nativeType === \'submit\' ? \'submit\' : \'button\'" @click="$emit(\'click\')"><slot /></button>',
     },
+    ElSwitch: {
+      props: ['modelValue', 'name', 'disabled'],
+      emits: ['update:modelValue'],
+      template:
+        '<input type="checkbox" :name="name" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', ($event.target).checked)" />',
+    },
+    AdminStatus: {
+      props: ['label', 'tone'],
+      template: '<span class="admin-status-stub">{{ label }}</span>',
+    },
+    AdminEmptyState: {
+      props: ['message'],
+      template: '<p class="empty-stub">{{ message }}</p>',
+    },
     ElDropdown: {
       template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
     },

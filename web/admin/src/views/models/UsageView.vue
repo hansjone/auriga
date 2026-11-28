@@ -18,7 +18,6 @@ import UsageSummary from './UsageSummary.vue';
 import UsageRecords from './UsageRecords.vue';
 import { useMemberNames } from './relayFormat';
 import ModelsModuleShell from '../../admin/ui/ModelsModuleShell.vue';
-import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
 import AdminEmptyState from '../../admin/ui/AdminEmptyState.vue';
 import { ElButton } from 'element-plus';
 import './modelUsage.css';
@@ -172,57 +171,55 @@ async function verifyAndQuery() {
 <template>
   <ModelsModuleShell>
     <section class="model-usage">
-      <form @submit.prevent="query()">
-        <AdminTableToolbar>
-          <template #filters>
-            <label class="org-filter usage-query-row">
-              <select v-model="target" name="usageTarget" :aria-label="t('selector')">
-                <option value="" disabled>{{ t('chooseTarget') }}</option>
-                <optgroup v-if="memberKeys.length" :label="t('memberKeys')">
-                  <option v-for="k in memberKeys" :key="k.id" :value="k.id">
-                    {{ members.keyLabel(k) }}
-                  </option>
-                </optgroup>
-                <optgroup v-if="externalKeys.length" :label="t('externalKeys')">
-                  <option v-for="k in externalKeys" :key="k.id" :value="k.id">
-                    {{ k.name }}{{ k.active ? '' : ' · ' + t('inactive') }}
-                  </option>
-                </optgroup>
-                <option :value="MANUAL">{{ t('usageAdvanced') }}</option>
-              </select>
-            </label>
-            <template v-if="manual">
-              <label class="org-filter">
-                <select
-                  v-model="kind"
-                  name="usageKind"
-                  :aria-label="t(kind === 'accountId' ? 'member' : 'keys')"
-                >
-                  <option value="accountId">{{ t('member') }}</option>
-                  <option value="keyId">{{ t('keys') }}</option>
-                </select>
-              </label>
-              <label class="org-filter usage-id">
-                <input
-                  v-model="identifier"
-                  name="usageId"
-                  required
-                  :placeholder="t(kind === 'accountId' ? 'account' : 'keyId')"
-                  :aria-label="t(kind === 'accountId' ? 'account' : 'keyId')"
-                />
-              </label>
-            </template>
-          </template>
-          <template #actions>
-            <ElButton
-              type="primary"
-              native-type="submit"
-              :disabled="loading || !identifier"
+      <form class="usage-query" @submit.prevent="query()">
+        <label class="org-filter usage-query__target">
+          <select
+            v-model="target"
+            name="usageTarget"
+            :aria-label="t('selector')"
+          >
+            <option value="" disabled>{{ t('chooseTarget') }}</option>
+            <optgroup v-if="memberKeys.length" :label="t('memberKeys')">
+              <option v-for="k in memberKeys" :key="k.id" :value="k.id">
+                {{ members.keyLabel(k) }}
+              </option>
+            </optgroup>
+            <optgroup v-if="externalKeys.length" :label="t('externalKeys')">
+              <option v-for="k in externalKeys" :key="k.id" :value="k.id">
+                {{ k.name }}{{ k.active ? '' : ' · ' + t('inactive') }}
+              </option>
+            </optgroup>
+            <option :value="MANUAL">{{ t('usageAdvanced') }}</option>
+          </select>
+        </label>
+        <template v-if="manual">
+          <label class="org-filter">
+            <select
+              v-model="kind"
+              name="usageKind"
+              :aria-label="t(kind === 'accountId' ? 'member' : 'keys')"
             >
-              {{ t('query') }}
-            </ElButton>
-          </template>
-        </AdminTableToolbar>
+              <option value="accountId">{{ t('member') }}</option>
+              <option value="keyId">{{ t('keys') }}</option>
+            </select>
+          </label>
+          <label class="org-filter usage-query__id">
+            <input
+              v-model="identifier"
+              name="usageId"
+              required
+              :placeholder="t(kind === 'accountId' ? 'account' : 'keyId')"
+              :aria-label="t(kind === 'accountId' ? 'account' : 'keyId')"
+            />
+          </label>
+        </template>
+        <ElButton
+          type="primary"
+          native-type="submit"
+          :disabled="loading || !identifier"
+        >
+          {{ t('query') }}
+        </ElButton>
       </form>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
       <p v-if="error" class="relay-error" role="alert">{{ error }}</p>
@@ -238,10 +235,22 @@ async function verifyAndQuery() {
           {{ t('pageSummary', { count: rows.length }) }}
         </p>
         <p class="muted org-filter-hint">{{ t('pageScopeHint') }}</p>
-        <AdminEmptyState
-          v-if="!rows.length"
-          :message="t('empty')"
-        />
+        <template v-if="!rows.length">
+          <AdminEmptyState :message="t('empty')" />
+          <div class="usage-table org-table-panel" aria-hidden="true">
+            <table class="org-data-table">
+              <thead>
+                <tr>
+                  <th>{{ t('time') }}</th>
+                  <th>{{ t('model') }}</th>
+                  <th>{{ t('tokens') }}</th>
+                  <th>{{ t('cost') }}</th>
+                </tr>
+              </thead>
+              <tbody />
+            </table>
+          </div>
+        </template>
         <template v-else>
           <UsageSummary :rows="rows" />
           <UsageRecords :rows="rows" :member-name="members.memberName" />
@@ -255,7 +264,26 @@ async function verifyAndQuery() {
 </template>
 
 <style scoped>
-.usage-query-row {
-  min-width: 16rem;
+.usage-query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+  max-width: 100%;
+}
+.usage-query__target {
+  min-width: 14rem;
+  max-width: 28rem;
+  flex: 1 1 14rem;
+}
+.usage-query__id {
+  min-width: 12rem;
+  flex: 1 1 12rem;
+}
+.usage-query :deep(select),
+.usage-query :deep(input) {
+  width: 100%;
+  min-width: 0;
 }
 </style>
