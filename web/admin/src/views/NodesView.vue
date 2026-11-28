@@ -447,6 +447,14 @@ function onPageSize(size: number) {
               />
               <template v-else>—</template>
             </dd>
+            <dt>{{ nt('certificate') }}</dt>
+            <dd>
+              <AdminDateTime
+                v-if="selected.certificateExpiresAt"
+                :value="selected.certificateExpiresAt"
+              />
+              <template v-else>—</template>
+            </dd>
           </dl>
         </section>
         <section

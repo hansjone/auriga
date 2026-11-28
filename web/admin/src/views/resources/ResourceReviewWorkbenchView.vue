@@ -314,6 +314,8 @@ async function loadReview() {
 
 async function preview(compare = false, baseId?: string) {
   const v = selected.value;
+  const reviewId = props.reviewId;
+  const e = epoch;
   if (!v) return;
   previewError.value = '';
   try {
@@ -325,6 +327,13 @@ async function preview(compare = false, baseId?: string) {
         resp,
         v.kind === 'plugin' ? 'plugin' : 'skill',
       );
+      if (
+        !alive ||
+        e !== epoch ||
+        props.reviewId !== reviewId ||
+        selected.value?.id !== v.id
+      )
+        return;
       files.value = meta.files;
     }
     if (!compare) return;
@@ -338,10 +347,18 @@ async function preview(compare = false, baseId?: string) {
       resp,
       base.kind === 'plugin' ? 'plugin' : 'skill',
     );
+    if (
+      !alive ||
+      e !== epoch ||
+      props.reviewId !== reviewId ||
+      selected.value?.id !== v.id
+    )
+      return;
     previous.value = meta.files;
     previousVersion.value = base;
   } catch {
-    previewError.value = t('filesFailed');
+    if (alive && e === epoch && props.reviewId === reviewId)
+      previewError.value = t('filesFailed');
   }
 }
 
@@ -460,10 +477,13 @@ async function verify() {
 watch(
   () => [props.reviewId, props.kind] as const,
   async () => {
+    ++epoch;
     review.value = undefined;
     selected.value = undefined;
     files.value = [];
     previous.value = [];
+    previousVersion.value = undefined;
+    previewError.value = '';
     await loadMembership();
     await loadReview();
     const main = document.querySelector('.admin-main');

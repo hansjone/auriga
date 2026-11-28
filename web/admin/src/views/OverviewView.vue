@@ -22,6 +22,8 @@ const alertIcon = 'M12 8v5M12 16h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z';
 const chevronIcon = 'M9 18l6-6-6-6';
 const todoIcons: Record<string, string> = {
   pendingReviews: iconPaths.resources,
+  pendingPluginReviews: iconPaths.resources,
+  pendingSkillReviews: iconPaths.resources,
   activeInvitations: iconPaths.members,
   offlineNodes: iconPaths.runtime,
   failedInstances: iconPaths.runtime,
@@ -97,6 +99,8 @@ const { t, te, locale } = useI18n({
       skills: '技能',
       tools: '托管工具',
       pendingReviews: '待审核资源',
+      pendingPluginReviews: '待审核插件',
+      pendingSkillReviews: '待审核技能',
       activeInvitations: '待处理邀请',
       offlineNodes: '离线节点',
       failedInstances: '异常实例',
@@ -178,6 +182,8 @@ const { t, te, locale } = useI18n({
       skills: 'Skills',
       tools: 'Hosted tools',
       pendingReviews: 'Pending resource reviews',
+      pendingPluginReviews: 'Pending plugin reviews',
+      pendingSkillReviews: 'Pending skill reviews',
       activeInvitations: 'Open invitations',
       offlineNodes: 'Offline nodes',
       failedInstances: 'Failed instances',

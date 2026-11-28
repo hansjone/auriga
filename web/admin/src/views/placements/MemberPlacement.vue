@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
       v-if="migratable && writable && !disabled && !busy && !entitlementIntent"
       :to="{
         path: '/runtime/maintenance',
-        query: { panel: 'migration', memberId },
+        query: { panel: 'migration', wizard: '1', memberId },
       }"
       >{{ t('migrateLegacy') }}</RouterLink
     >

@@ -341,17 +341,24 @@ function buildTodos(
   // Primary sources decide whether "no open actions" is trustworthy.
   if (resources.state === 'ready' && resources.data) {
     primaryReady = true;
-    const pending = resources.data.reduce(
-      (sum, row) => sum + (row.pending ?? 0),
-      0,
-    );
-    if (pending > 0)
-      items.push({
-        key: 'pendingReviews',
-        count: pending,
-        path: '/resources/plugins/review',
-        tone: 'warn',
-      });
+    for (const row of resources.data) {
+      const pending = row.pending ?? 0;
+      if (pending <= 0) continue;
+      if (row.key === 'plugins')
+        items.push({
+          key: 'pendingPluginReviews',
+          count: pending,
+          path: '/resources/plugins/review',
+          tone: 'warn',
+        });
+      else if (row.key === 'skills')
+        items.push({
+          key: 'pendingSkillReviews',
+          count: pending,
+          path: '/resources/skills/review',
+          tone: 'warn',
+        });
+    }
   } else if (resources.state === 'error') lastError = resources.error;
 
   if (invitations.state === 'ready' && invitations.data) {

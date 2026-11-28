@@ -21,11 +21,15 @@ import {
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import {
+  catalogKey,
+  catalogRevisionEtag,
   resourceCatalogApi as api,
   type CatalogPackage,
   type CatalogReview,
   type CatalogVersion,
 } from '../../admin/resourceCatalogApi';
+import { strongEtag } from '../../admin/etag';
+import { requestStepUp } from '../../admin/stepUp';
 import {
   archivePreviewWithMeta,
   type PreviewFile,
@@ -91,6 +95,10 @@ const compareBaseId = ref('');
 const compareTargetId = ref('');
 const advancedCompare = ref(false);
 const selectedFilePath = ref('');
+const submitOpen = ref(false);
+const submitReason = ref('');
+const submitBusy = ref(false);
+const notice = ref('');
 let alive = true;
 let loadEpoch = 0;
 let versionEpoch = 0;
@@ -328,6 +336,41 @@ function refreshDetail() {
   });
 }
 
+const canSubmitSelected = computed(
+  () => selected.value?.state === 'draft' && can('resource.versions.submit'),
+);
+
+function openSubmit() {
+  if (!canSubmitSelected.value || submitBusy.value) return;
+  submitReason.value = '';
+  notice.value = '';
+  submitOpen.value = true;
+}
+
+async function confirmSubmit() {
+  const v = selected.value;
+  const why = submitReason.value.trim();
+  const etag = v ? catalogRevisionEtag(v.revision) : null;
+  if (!v || !why || !etag || !strongEtag(etag) || submitBusy.value) return;
+  if (v.state !== 'draft' || !can('resource.versions.submit')) return;
+  submitBusy.value = true;
+  notice.value = '';
+  error.value = '';
+  try {
+    await requestStepUp();
+    if (!alive || selected.value?.id !== v.id) return;
+    await api.submit(v.packageId, v.id, why, etag, catalogKey());
+    if (!alive) return;
+    submitOpen.value = false;
+    notice.value = t('uploadSubmitted');
+    await loadVersions(cursor.value);
+  } catch (e) {
+    if (alive) error.value = failure(e);
+  } finally {
+    if (alive) submitBusy.value = false;
+  }
+}
+
 async function changePageSize(size: number) {
   if (size === pageSize.value || versionsLoading.value) return;
   pageSize.value = size;
@@ -554,7 +597,16 @@ onBeforeUnmount(() => {
               </ElSelect>
             </div>
             <ElButton
-              :disabled="loading || versionsLoading"
+              v-if="canSubmitSelected"
+              type="primary"
+              data-testid="detail-submit"
+              :disabled="submitBusy || !catalogRevisionEtag(selected.revision)"
+              @click="openSubmit"
+            >
+              {{ t('submit') }}
+            </ElButton>
+            <ElButton
+              :disabled="loading || versionsLoading || submitBusy"
               :loading="loading || versionsLoading"
               @click="refreshDetail"
             >
@@ -568,6 +620,7 @@ onBeforeUnmount(() => {
             </ElButton>
           </div>
         </div>
+        <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
         <p class="resource-detail-head__desc">
           {{
             selected.manifest.description ||
@@ -768,7 +821,7 @@ onBeforeUnmount(() => {
                 formatTime(row.createdAt)
               }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('actionsCol')" width="100" align="right">
+            <ElTableColumn :label="t('actionsCol')" width="160" align="right">
               <template #default="{ row }">
                 <ElButton
                   size="small"
@@ -777,6 +830,22 @@ onBeforeUnmount(() => {
                   @click="selectVersion(row as CatalogVersion)"
                 >
                   {{ t('select') }}
+                </ElButton>
+                <ElButton
+                  v-if="
+                    row.state === 'draft' && can('resource.versions.submit')
+                  "
+                  size="small"
+                  text
+                  type="primary"
+                  :disabled="submitBusy"
+                  @click="
+                    selectVersion(row as CatalogVersion).then(() =>
+                      openSubmit(),
+                    )
+                  "
+                >
+                  {{ t('submit') }}
                 </ElButton>
               </template>
             </ElTableColumn>
@@ -928,6 +997,42 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </template>
+
+    <AdminDialog
+      :open="submitOpen"
+      :title="t('submit')"
+      :locked="submitBusy"
+      width="min(480px, 94vw)"
+      @close="!submitBusy && (submitOpen = false)"
+    >
+      <form class="resource-decision-form" @submit.prevent="confirmSubmit">
+        <label>
+          {{ t('submitReason') }}
+          <textarea
+            v-model="submitReason"
+            rows="4"
+            required
+            maxlength="500"
+            data-testid="detail-submit-reason"
+            :placeholder="t('submitReasonPlaceholder')"
+          />
+        </label>
+        <div class="resource-workbench__actions">
+          <ElButton :disabled="submitBusy" @click="submitOpen = false">{{
+            t('cancel')
+          }}</ElButton>
+          <ElButton
+            type="primary"
+            native-type="submit"
+            data-testid="detail-submit-confirm"
+            :loading="submitBusy"
+            :disabled="!submitReason.trim()"
+          >
+            {{ t('submit') }}
+          </ElButton>
+        </div>
+      </form>
+    </AdminDialog>
 
     <AdminDialog
       :open="compareOpen"

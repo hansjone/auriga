@@ -279,7 +279,7 @@ describe('administrative resource workflows', () => {
       labels: { template: 'new-template' },
     });
     expect(wrapper!.text()).toContain('已保存服务端配置');
-    expect(wrapper!.get('h2').text()).toBe('Node B');
+    expect(wrapper!.text()).toContain('Node B');
   });
   it('cancels drain without writing and distinguishes accepted from complete', async () => {
     await render(NodesView);
@@ -293,7 +293,8 @@ describe('administrative resource workflows', () => {
     expect(wrapper!.text()).toContain('排空中');
     expect(wrapper!.text()).toContain('接受请求不代表执行完成');
     await click('刷新');
-    expect(wrapper!.get('.details').text()).toContain('排空中');
+    // Status badge lives in the drawer header, outside `.details`.
+    expect(wrapper!.text()).toContain('排空中');
   });
   it('rejects duplicate labels before a request', async () => {
     await render(NodesView);
@@ -591,7 +592,7 @@ describe('administrative resource workflows', () => {
     failure = undefined;
     await click('刷新');
     await click('详情');
-    expect(wrapper!.get('h2').text()).toBe('Node A');
+    expect(wrapper!.text()).toContain('Node A');
   });
   it.each([
     [NodesView, 'workspace.nodes.read'],

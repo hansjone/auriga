@@ -94,12 +94,19 @@ const showMigrationWizard = computed(
 const migrationListOnly = computed(
   () => showMigrationList.value && !showMigrationWizard.value,
 );
-function openWizard() {
+async function openWizard() {
+  const member =
+    typeof route?.query.memberId === 'string' ? route.query.memberId : '';
   reset();
   void router.replace({
     path: '/runtime/maintenance',
-    query: { panel: 'migration', wizard: '1' },
+    query: {
+      panel: 'migration',
+      wizard: '1',
+      ...(member ? { memberId: member } : {}),
+    },
   });
+  if (member) await discover(0, member);
 }
 function closeWizard() {
   reset();

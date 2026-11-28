@@ -1160,9 +1160,12 @@ async function confirm() {
             /></label>
             <p class="relay-wide">{{ t('priceNote') }}</p>
             <div class="admin-dialog-actions">
-              <ElButton type="button" :disabled="dialogLocked" @click="close">{{
-                t('cancel')
-              }}</ElButton>
+              <ElButton
+                native-type="button"
+                :disabled="dialogLocked"
+                @click="close"
+                >{{ t('cancel') }}</ElButton
+              >
               <button
                 type="submit"
                 class="el-button el-button--primary"

@@ -74,8 +74,8 @@ describe('AdminLayout', () => {
     expect(wrapper.text()).toContain('成员与权限');
     await router.push('/instances');
     await flushPromises();
-    expect(wrapper.text()).toContain('节点');
-    expect(wrapper.text()).toContain('实例');
+    // Runtime pages live under 运行环境 module shell (nodes/instances tabs).
+    expect(wrapper.text()).toContain('运行环境');
     await router.push('/providers');
     await flushPromises();
     expect(wrapper.text()).toContain('身份源');
