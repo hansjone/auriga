@@ -6,12 +6,14 @@
 // arguments, forward the exit code and remove the temp directory.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -62,6 +64,11 @@ static class Setup
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int dwProcessId);
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int nStdHandle);
     [DllImport("kernel32.dll")] static extern bool SetStdHandle(int nStdHandle, IntPtr hHandle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CreateDirectory(string path, IntPtr securityAttributes);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint QueryDosDevice(string name, StringBuilder target, int capacity);
 
     static bool HasStdHandle(IntPtr handle)
     {
@@ -103,12 +110,15 @@ static class Setup
 
     public static bool IsElevated()
     {
-        try
-        {
-            using (var identity = WindowsIdentity.GetCurrent())
-                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-        }
+        try { return GetElevation(); }
         catch (Exception) { return false; }
+    }
+
+    // Staging must not treat a token lookup failure as permission to use a per-user path.
+    public static bool GetElevation()
+    {
+        using (var identity = WindowsIdentity.GetCurrent())
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
     public static bool IsSafeVersionId(string id)
@@ -267,12 +277,14 @@ static class Setup
 
     static int Install(string[] args)
     {
-        string temp = Path.Combine(Path.GetTempPath(), "auriga-desktop-setup-" + Guid.NewGuid().ToString("N"));
+        string temp = null;
         try
         {
-            Directory.CreateDirectory(temp);
+            // Silent setup has no wizard-selected location. Keep TEMP first when safe;
+            // InstallDir and all other arguments are still forwarded unchanged.
+            temp = CreateStagingDirectory(null, GetElevation(), Console.Error.WriteLine);
             string package = Path.Combine(temp, "pkg");
-            Directory.CreateDirectory(package);
+            Directory.CreateDirectory(FileSystemPath(package));
             Console.WriteLine("Unpacking " + Brand + " setup...");
             FileStream file;
             using (var payload = OpenPayload(out file))
@@ -281,44 +293,156 @@ static class Setup
                 Extract(zip, package, () => false, (name, done) => { });
             Console.WriteLine("Installing " + Brand + "...");
             string forwarded = string.Join(" ", Array.ConvertAll(args, Quote));
-            return Run(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(package, "install.ps1") + "\" " + forwarded, null);
+            return Run(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + " " + forwarded, null, temp);
         }
         catch (Exception e)
         {
             Console.Error.WriteLine(e.Message);
             return 1;
         }
-        finally
+        finally { DeleteDirectoryBestEffort(temp); }
+    }
+
+    static readonly SecurityIdentifier AdministratorsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+    static readonly SecurityIdentifier SystemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+    static readonly SecurityIdentifier TrustedInstallerSid = new SecurityIdentifier("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+
+    sealed class StagingPolicyException : IOException
+    {
+        public StagingPolicyException(string message) : base(message) { }
+    }
+
+    static bool IsTrustedDirectoryPrincipal(IdentityReference sid)
+    {
+        return AdministratorsSid.Equals(sid) || SystemSid.Equals(sid) || TrustedInstallerSid.Equals(sid);
+    }
+
+    // A fresh random name alone is not a security boundary: elevated setup later
+    // executes install.ps1 and Node by name. Reject replaceable ancestors, inherited
+    // write access on the execution directory, and junctions/drive aliases. This is
+    // deliberately conservative; it neither computes effective access nor changes ACLs.
+    static void CheckElevatedDirectory(string path, bool stagingLeaf)
+    {
+        string root = Path.GetPathRoot(path);
+        if (root == null || root.Length != 3 || root[1] != ':' || new DriveInfo(root).DriveType != DriveType.Fixed)
+            throw new StagingPolicyException("Elevated setup requires a local fixed drive.");
+        var target = new StringBuilder(4096);
+        if (QueryDosDevice(root.Substring(0, 2), target, target.Capacity) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!Regex.IsMatch(target.ToString(), @"\A\\Device\\HarddiskVolume[0-9]+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            throw new StagingPolicyException("Elevated setup does not use an aliased drive: " + root);
+
+        var ancestry = new Stack<string>();
+        for (string current = path; current != null; current = Path.GetDirectoryName(current)) ancestry.Push(current);
+        // Verify from the drive root downward; never inspect through an ancestor
+        // we have not already checked for replacement and reparse points.
+        foreach (string current in ancestry)
         {
-            try { Directory.Delete(FileSystemPath(temp), true); } catch (Exception) { }
+            string fsPath = FileSystemPath(current);
+            var attributes = File.GetAttributes(fsPath);
+            if ((attributes & FileAttributes.Directory) == 0)
+                throw new IOException("Not a directory: " + current);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new StagingPolicyException("Elevated setup does not use a reparse point: " + current);
+            var acl = Directory.GetAccessControl(fsPath, AccessControlSections.Owner | AccessControlSections.Access);
+            if (!IsTrustedDirectoryPrincipal(acl.GetOwner(typeof(SecurityIdentifier))))
+                throw new StagingPolicyException("Untrusted directory owner: " + current);
+            var descriptor = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
+            if (descriptor.DiscretionaryAcl == null)
+                throw new StagingPolicyException("Unrestricted directory ACL: " + current);
+            // Ancestors may grant creation of unrelated siblings (e.g. C:\ root),
+            // but must not grant deletion of children or control of the directory.
+            // At the leaf also reject creation or inheritable writes to staged files.
+            int unsafeRights = (int)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
+                | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x50000000; // GENERIC_ALL / GENERIC_WRITE
+            bool leaf = stagingLeaf && string.Equals(current, path, StringComparison.OrdinalIgnoreCase);
+            if (leaf) unsafeRights |= (int)FileSystemRights.Write;
+            foreach (GenericAce ace in descriptor.DiscretionaryAcl)
+            {
+                var rule = ace as QualifiedAce;
+                if (rule == null) throw new StagingPolicyException("Unsupported directory ACL: " + current);
+                if (rule.AceQualifier != AceQualifier.AccessAllowed || (rule.AccessMask & unsafeRights) == 0 ||
+                    (!leaf && (rule.AceFlags & AceFlags.InheritOnly) != 0) || IsTrustedDirectoryPrincipal(rule.SecurityIdentifier)) continue;
+                // CREATOR OWNER is an inheritance placeholder and resolves to the
+                // validated administrator/SYSTEM owner of newly staged objects.
+                if ((rule.AceFlags & AceFlags.InheritOnly) != 0 && rule.SecurityIdentifier.IsWellKnown(WellKnownSidType.CreatorOwnerSid)) continue;
+                throw new StagingPolicyException("Directory ACL grants untrusted write/control: " + current + " (" + rule.SecurityIdentifier + ")");
+            }
         }
     }
 
-    /// Create a temporary staging directory preferably on the same volume as
-    /// `installRoot` (as a sibling of `installRoot`, never inside it so empty-dir
-    /// layout checks stay intact). Avoids dot-prefixed names that enterprise EDR
-    /// policies often flag on secondary drives.
-    public static string CreateStagingDirectory(string installRoot)
+    public static string DescribeFailure(Exception error)
+    {
+        var native = error as Win32Exception;
+        int? code = native != null ? native.NativeErrorCode :
+            ((error.HResult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? (int?)(error.HResult & 0xFFFF) : null);
+        return error.GetType().Name + " HRESULT=0x" + error.HResult.ToString("X8")
+            + (code.HasValue ? " Win32=" + code.Value : "") + ": " + error.Message;
+    }
+
+    static string SpecialDirectory(Environment.SpecialFolder folder)
+    {
+        string path = Environment.GetFolderPath(folder);
+        if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path))
+            throw new DirectoryNotFoundException("Windows special folder unavailable: " + folder);
+        return path;
+    }
+
+    static string InstallParent(string installRoot)
+    {
+        string full = Path.GetFullPath(installRoot);
+        string root = Path.GetPathRoot(full);
+        if (string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            throw new DirectoryNotFoundException("An install root at a volume root has no sibling.");
+        return Path.GetDirectoryName(full.TrimEnd('\\', '/'));
+    }
+
+    /// Prefer an install-root sibling so same-volume moves stay possible. Always
+    /// create exactly one new directory (never accept a pre-existing leaf).
+    public static string CreateStagingDirectory(string installRoot, bool elevated, Action<string> report)
     {
         string suffix = "auriga-desktop-setup-" + Guid.NewGuid().ToString("N");
-        try
+        var failures = new List<string>();
+        var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Func<string, Func<string>, string> attempt = (label, parentPath) =>
         {
-            if (!string.IsNullOrEmpty(installRoot))
+            string candidate = "(unresolved)";
+            try
             {
-                string full = Path.GetFullPath(installRoot).TrimEnd('\\');
-                string parent = Path.GetDirectoryName(full);
-                if (!string.IsNullOrEmpty(parent) && Directory.Exists(FileSystemPath(parent)))
+                candidate = Path.GetFullPath(Path.Combine(parentPath(), suffix));
+                if (!tried.Add(candidate)) return null;
+                report("staging candidate=" + label + " path=" + candidate);
+                string parent = Path.GetDirectoryName(candidate);
+                if (elevated) CheckElevatedDirectory(parent, false);
+                if (!CreateDirectory(FileSystemPath(candidate), IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (elevated)
                 {
-                    string sibling = Path.Combine(parent, suffix);
-                    Directory.CreateDirectory(FileSystemPath(sibling));
-                    return sibling;
+                    try { CheckElevatedDirectory(candidate, true); }
+                    catch (Exception)
+                    {
+                        // Fresh and empty; never recurse into a candidate we rejected.
+                        try { Directory.Delete(FileSystemPath(candidate), false); } catch (Exception) { }
+                        throw;
+                    }
                 }
+                report("staging selected=" + label + " path=" + candidate);
+                return candidate;
             }
-        }
-        catch (Exception) { }
-        string fallback = Path.Combine(Path.GetTempPath(), suffix);
-        Directory.CreateDirectory(FileSystemPath(fallback));
-        return fallback;
+            catch (Exception error)
+            {
+                string failure = "staging failed candidate=" + label + " path=" + candidate + " " + DescribeFailure(error);
+                failures.Add(failure);
+                report(failure);
+                return null;
+            }
+        };
+        string selected = string.IsNullOrEmpty(installRoot) ? null : attempt("install-sibling", () => InstallParent(installRoot));
+        selected = selected ?? attempt("TEMP", Path.GetTempPath)
+            ?? (elevated ? attempt("ProgramFiles", () => SpecialDirectory(Environment.SpecialFolder.ProgramFiles))
+                         : attempt("LocalAppData", () => SpecialDirectory(Environment.SpecialFolder.LocalApplicationData)));
+        if (selected == null) throw new IOException(string.Join(Environment.NewLine, failures.ToArray()));
+        return selected;
     }
 
     public static void DeleteDirectoryBestEffort(string path)
@@ -342,29 +466,93 @@ static class Setup
 
     public static string PowerShell { get { return Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"); } }
 
-    /// Stable per-user directory for setup logs, falling back to TEMP when it is unusable.
-    /// A failed install must always leave a log the user can find and open.
-    public static string LogDirectory()
+    // Open a unique log before staging. Do not repeatedly reopen a privileged path,
+    // or use a standard user's directory for writes made by an elevated process.
+    public static StreamWriter OpenSetupLog(bool elevated, Action<string> report, out string path)
     {
-        try
+        path = null;
+        var parents = new List<Func<string>>();
+        if (elevated)
         {
-            string directory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AurigaDesktop", "logs");
-            Directory.CreateDirectory(directory);
-            return directory;
+            parents.Add(() => Path.Combine(SpecialDirectory(Environment.SpecialFolder.ProgramFiles), "AurigaDesktop Setup Logs"));
+            parents.Add(() => Path.Combine(SpecialDirectory(Environment.SpecialFolder.Windows), "Logs", "AurigaDesktop"));
         }
-        catch (Exception) { return Path.GetTempPath(); }
+        else
+        {
+            parents.Add(() => Path.Combine(SpecialDirectory(Environment.SpecialFolder.LocalApplicationData), "AurigaDesktop", "logs"));
+            parents.Add(Path.GetTempPath);
+        }
+        string name = "setup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".log";
+        foreach (var parentPath in parents)
+        {
+            string candidate = "(unresolved)";
+            try
+            {
+                string parent = Path.GetFullPath(parentPath());
+                candidate = Path.Combine(parent, name);
+                if (elevated)
+                {
+                    CheckElevatedDirectory(Path.GetDirectoryName(parent), false);
+                    if (!CreateDirectory(FileSystemPath(parent), IntPtr.Zero))
+                    {
+                        int code = Marshal.GetLastWin32Error();
+                        if (code != 183) throw new Win32Exception(code); // ERROR_ALREADY_EXISTS
+                    }
+                    CheckElevatedDirectory(parent, true);
+                }
+                else Directory.CreateDirectory(FileSystemPath(parent));
+                var stream = new FileStream(FileSystemPath(candidate), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                try
+                {
+                    var writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
+                    path = candidate;
+                    return writer;
+                }
+                catch (Exception) { stream.Dispose(); throw; }
+            }
+            catch (Exception error) { report("log failed path=" + candidate + " " + DescribeFailure(error)); }
+        }
+        return null;
     }
 
-    public static int Run(string file, string arguments, Action<string> onLine)
+    static readonly object ChildEnvironmentLock = new object();
+
+    static Process StartWithScratch(ProcessStartInfo info, string scratch)
+    {
+        // Framework's ProcessStartInfo.EnvironmentVariables throws when the incoming
+        // environment contains case-duplicate names (seen with NO_PROXY/no_proxy).
+        // Let Windows inherit that environment natively; restore this process's two
+        // TEMP variables as soon as the child has inherited its own environment block.
+        lock (ChildEnvironmentLock)
+        {
+            string oldTemp = Environment.GetEnvironmentVariable("TEMP");
+            string oldTmp = Environment.GetEnvironmentVariable("TMP");
+            try
+            {
+                Environment.SetEnvironmentVariable("TEMP", scratch);
+                Environment.SetEnvironmentVariable("TMP", scratch);
+                return Process.Start(info);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TMP", oldTmp);
+                Environment.SetEnvironmentVariable("TEMP", oldTemp);
+            }
+        }
+    }
+
+    public static int Run(string file, string arguments, Action<string> onLine, string staging)
     {
         var info = new ProcessStartInfo(file, arguments)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
-        using (var p = Process.Start(info))
+        // PowerShell, Node and the install smoke check must not reuse a rejected
+        // user TEMP. Leave the caller's and machine's environment unchanged.
+        string scratch = Path.Combine(staging, "scratch");
+        Directory.CreateDirectory(FileSystemPath(scratch));
+        using (var p = StartWithScratch(info, scratch))
         {
             p.OutputDataReceived += delegate (object sender, DataReceivedEventArgs e) { if (e.Data == null) return; if (onLine != null) onLine(e.Data); else Console.WriteLine(e.Data); };
             p.ErrorDataReceived += delegate (object sender, DataReceivedEventArgs e) { if (e.Data == null) return; if (onLine != null) onLine("[stderr] " + e.Data); else Console.Error.WriteLine(e.Data); };
@@ -572,6 +760,7 @@ sealed class Wizard : Form
     readonly LinkLabel openLog = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 0, 8), Text = "打开安装日志", Visible = false };
 
     readonly object logLock = new object();
+    StreamWriter logWriter;
     int page;
     string version = "?", existingRoot, existingVersion, logFile, cancelFile, temp;
     long unpackedBytes;
@@ -1050,7 +1239,21 @@ sealed class Wizard : Form
     {
         lock (logLock)
         {
-            try { File.AppendAllText(logFile, DateTime.Now.ToString("HH:mm:ss ") + Regex.Replace(line, "token=[A-Za-z0-9_\\-]+", "token=REDACTED") + Environment.NewLine, Encoding.UTF8); } catch (Exception) { }
+            try
+            {
+                if (logWriter != null)
+                    logWriter.WriteLine(DateTime.Now.ToString("HH:mm:ss ") + Regex.Replace(line, "token=[A-Za-z0-9_\\-]+", "token=REDACTED"));
+            }
+            catch (Exception) { }
+        }
+    }
+
+    void CloseLog()
+    {
+        lock (logLock)
+        {
+            try { if (logWriter != null) logWriter.Dispose(); } catch (Exception) { }
+            logWriter = null;
         }
     }
 
@@ -1068,17 +1271,27 @@ sealed class Wizard : Form
 
     void StartInstall()
     {
-        try { temp = Setup.CreateStagingDirectory(folder.Text); }
-        catch (Exception e) { Fail("无法准备临时安装目录：" + e.Message); return; }
+        var logFailures = new List<string>();
+        try
+        {
+            bool elevated = Setup.GetElevation();
+            logWriter = Setup.OpenSetupLog(elevated, logFailures.Add, out logFile);
+            Log("setup " + version + " -> " + folder.Text + " elevated=" + elevated);
+            foreach (string line in logFailures) Log(line);
+            temp = Setup.CreateStagingDirectory(folder.Text, elevated, Log);
+        }
+        catch (Exception e)
+        {
+            Log("staging aborted: " + Setup.DescribeFailure(e));
+            CloseLog();
+            string where = logFile ?? ("（未能创建日志文件）" + Environment.NewLine + string.Join(Environment.NewLine, logFailures.ToArray()));
+            Fail("无法准备临时安装目录：\n" + e.Message + "\n\n安装日志：" + where);
+            return;
+        }
         cancelFile = Path.Combine(temp, "decision");
         installing = true;
         lastDetailStage = null;
         progressDetail.Clear();
-        // Logs go to a stable per-user directory, not TEMP: TEMP may be redirected, cleaned by
-        // policy, or already unwritable -- exactly when a log matters. Fall back to TEMP only if
-        // the stable location cannot be created.
-        logFile = Path.Combine(Setup.LogDirectory(), "setup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
-        Log("setup " + version + " -> " + folder.Text + " elevated=" + Setup.IsElevated());
         Show(PageProgress);
         AppendDetail("开始" + (existingRoot != null ? "升级" : "安装") + " " + Setup.Brand + " " + version);
         AppendDetail("目标位置：" + folder.Text);
@@ -1150,7 +1363,7 @@ sealed class Wizard : Form
                         if (firstError == null && !error.StartsWith("+")) firstError = error;
                         if (!error.StartsWith("+")) lastError = error;
                     }
-                });
+                }, temp);
                 if (code != 0) failure = firstError ?? lastError ?? "安装程序退出代码 " + code;
                 else
                 {
@@ -1176,6 +1389,7 @@ sealed class Wizard : Form
         ExitCode = code;
         succeeded = code == 0;
         Log("exit " + code);
+        CloseLog();
         if (code == 2)
             finishText.Text = "安装已取消，已回滚所有更改" + (existingRoot != null ? "，原版本保持可用" : "") + "。";
         else if (!succeeded)
