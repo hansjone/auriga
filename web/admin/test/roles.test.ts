@@ -233,14 +233,23 @@ afterEach(() => {
 async function render(locale: 'zh-CN' | 'en' = 'zh-CN') {
   wrapper = mount(RolesView, {
     attachTo: document.body,
-    global: { plugins: [createAurigaI18n(locale), ElementPlus] },
+    global: {
+      plugins: [createAurigaI18n(locale), ElementPlus],
+      stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+    },
   });
   await flushPromises();
 }
 async function click(label: string) {
-  const button = wrapper!
+  const matches = wrapper!
     .findAll('button')
-    .find((item) => item.text() === label);
+    .filter(
+      (item) =>
+        item.text() === label || item.attributes('aria-label') === label,
+    );
+  const button =
+    matches.find((item) => !(item.element as HTMLButtonElement).disabled) ??
+    matches[0];
   expect(button, label).toBeDefined();
   await button!.trigger('click');
   await flushPromises();
@@ -252,6 +261,13 @@ async function confirm() {
 async function submit() {
   await wrapper!.findAll('form').at(-1)!.trigger('submit');
   await flushPromises();
+}
+async function goPermissionStep() {
+  await click('下一步');
+}
+async function submitRole() {
+  await goPermissionStep();
+  await submit();
 }
 async function choose(label: string, value: string) {
   const select = wrapper!
@@ -265,22 +281,29 @@ async function editValues() {
   await wrapper!.get('input[aria-label="英文名称"]').setValue('Example role');
   await wrapper!.get('input[aria-label="中文名称"]').setValue('示例角色');
 }
-async function prepareGrant(type: 'member' | 'group' = 'member') {
+async function openBindings() {
   await click('详情');
+  await click('授权绑定');
+}
+async function prepareGrant(type: 'member' | 'group' = 'member') {
+  await openBindings();
+  await click('授予角色');
   if (type === 'group') await choose('主体类型', 'group');
   await click('读取授权候选');
   await choose('选择授权主体', type === 'member' ? memberId : groupId);
-  await click('授予角色');
+  await click('确认授予');
 }
 
 describe('role definition workflows', () => {
   it('reads the official role and permission catalogs', async () => {
     await render();
     expect(wrapper!.text()).toContain('运维只读');
-    expect(wrapper!.text()).toContain('查看节点');
     expect(calls.some((call) => call.path === `${base}/permissions`)).toBe(
       true,
     );
+    await click('权限目录');
+    expect(wrapper!.text()).toContain('查看节点');
+    await click('角色管理');
     await click('详情');
     expect(wrapper!.text()).toContain(roleId);
   });
@@ -289,6 +312,7 @@ describe('role definition workflows', () => {
     await click('创建角色');
     await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
     await editValues();
+    await goPermissionStep();
     wrapper!
       .getComponent({ name: 'ElCheckboxGroup' })
       .vm.$emit('update:modelValue', ['workspace.nodes.read']);
@@ -321,7 +345,7 @@ describe('role definition workflows', () => {
     await editValues();
     await wrapper!.get('input[aria-label="英文描述"]').setValue('');
     await wrapper!.get('input[aria-label="中文描述"]').setValue('');
-    await submit();
+    await submitRole();
     await confirm();
     const body = JSON.parse(String(writes()[0].init.body));
     expect(body.key).toBe('ops_reader');
@@ -337,7 +361,7 @@ describe('role definition workflows', () => {
     await click('创建角色');
     await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
     await editValues();
-    await submit();
+    await submitRole();
     await wrapper!
       .getComponent({ name: 'ActionConfirm' })
       .findAll('button')[0]
@@ -393,6 +417,9 @@ describe('role definition workflows', () => {
   it('disables selection of catalog permissions outside the current effective permissions', async () => {
     await render();
     await click('创建角色');
+    await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
+    await editValues();
+    await goPermissionStep();
     const option = wrapper!
       .findAllComponents({ name: 'ElCheckbox' })
       .find((item) => item.props('value') === 'org.groups.write')!;
@@ -410,7 +437,7 @@ describe('role definition workflows', () => {
     await click('创建角色');
     await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
     await editValues();
-    await submit();
+    await submitRole();
     await confirm();
     expect(wrapper!.text()).toContain('org.grant_exceeds_own');
     expect(wrapper!.text()).not.toContain('角色已保存');
@@ -439,7 +466,7 @@ describe('role definition workflows', () => {
     await click('创建角色');
     await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
     await editValues();
-    await submit();
+    await submitRole();
     await confirm();
     expect(writes()).toHaveLength(1);
     expect(wrapper!.text()).toContain('不要重复提交');
@@ -456,7 +483,7 @@ describe('role definition workflows', () => {
     await click('创建角色');
     await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
     await editValues();
-    await submit();
+    await submitRole();
     await confirm();
     await confirm();
     expect(writes()).toHaveLength(1);
@@ -471,6 +498,7 @@ describe('binding workflows and permission separation', () => {
     bindings = [binding()];
     await render();
     await click('详情');
+    await click('授权绑定');
     await click('撤销授权');
     fail = {
       path: `${base}/role-bindings/${bindingId}`,
@@ -491,11 +519,13 @@ describe('binding workflows and permission separation', () => {
     'does not offer a %s member for grants',
     async (status) => {
       intercept = (path) =>
-        path === `${base}/members?status=active&limit=50`
+        path === `${base}/members?status=active&limit=20`
           ? Promise.resolve(json({ items: [{ ...member, status }] }))
           : undefined;
       await render();
       await click('详情');
+      await click('授权绑定');
+      await click('授予角色');
       await click('读取授权候选');
       const select = wrapper!
         .findAllComponents({ name: 'ElSelect' })
@@ -526,6 +556,7 @@ describe('binding workflows and permission separation', () => {
       if (method === 'POST') await prepareGrant();
       else {
         await click('详情');
+        await click('授权绑定');
         await click('撤销授权');
       }
       const before = calls.length;
@@ -567,6 +598,7 @@ describe('binding workflows and permission separation', () => {
     await render();
     await click('详情');
     expect(wrapper!.text()).toContain('编辑角色');
+    await click('授权绑定');
     expect(wrapper!.text()).not.toContain('授予角色');
     expect(wrapper!.text()).not.toContain('撤销授权');
     expect(wrapper!.text()).toContain('独立的角色授予权限');
@@ -588,6 +620,8 @@ describe('binding workflows and permission separation', () => {
     permissions = ['org.roles.read', 'org.roles.grant'];
     await render();
     await click('详情');
+    await click('授权绑定');
+    await click('授予角色');
     expect(wrapper!.text()).toContain('相应的成员或分组查看权限');
     await choose('主体类型', 'group');
     expect(
@@ -630,6 +664,7 @@ describe('binding workflows and permission separation', () => {
     bindings = [binding()];
     await render();
     await click('详情');
+    await click('授权绑定');
     await click('撤销授权');
     expect(writes()).toHaveLength(0);
     await confirm();
@@ -647,6 +682,7 @@ describe('binding workflows and permission separation', () => {
     };
     await render();
     await click('详情');
+    await click('授权绑定');
     await click('撤销授权');
     await confirm();
     expect(wrapper!.text()).toContain('org.last_owner');
@@ -657,11 +693,13 @@ describe('binding workflows and permission separation', () => {
     bindings = [binding('service_account')];
     await render();
     await click('详情');
+    await click('授权绑定');
     expect(wrapper!.text()).toContain('本页仅查看已有绑定');
     expect(wrapper!.text()).toContain('服务账号');
     expect(
       wrapper!.findAll('button').some((item) => item.text() === '撤销授权'),
     ).toBe(false);
+    await click('授予角色');
     const types = wrapper!
       .findAllComponents({ name: 'ElSelect' })
       .find((item) => item.props('ariaLabel') === '主体类型')!;
@@ -670,7 +708,7 @@ describe('binding workflows and permission separation', () => {
     ).toEqual(['member', 'group']);
   });
   it('paginates role-filtered bindings with opaque cursors', async () => {
-    const first = `${base}/role-bindings?roleId=${roleId}&limit=50`;
+    const first = `${base}/role-bindings?roleId=${roleId}&limit=20`;
     intercept = (path) =>
       path === first
         ? Promise.resolve(
@@ -687,6 +725,7 @@ describe('binding workflows and permission separation', () => {
           : undefined;
     await render();
     await click('详情');
+    await click('授权绑定');
     await click('下一页');
     expect(calls.at(-1)!.path).toBe(`${first}&cursor=opaque%2B%2Fcursor`);
     await click('上一页');
@@ -694,7 +733,7 @@ describe('binding workflows and permission separation', () => {
   });
   it('paginates and searches member candidates without inventing UUIDs', async () => {
     intercept = (path) =>
-      path === `${base}/members?status=active&limit=50`
+      path === `${base}/members?status=active&limit=20`
         ? Promise.resolve(
             json({ items: [member], nextCursor: 'candidate+/cursor' }),
           )
@@ -705,10 +744,16 @@ describe('binding workflows and permission separation', () => {
           : undefined;
     await render();
     await click('详情');
+    await click('授权绑定');
+    await click('授予角色');
     await click('读取授权候选');
     const next = wrapper!
       .findAll('button')
-      .filter((item) => item.text() === '下一页')
+      .filter(
+        (item) =>
+          item.text() === '下一页' ||
+          item.attributes('aria-label') === '下一页',
+      )
       .at(-1)!;
     await next.trigger('click');
     await flushPromises();
@@ -718,7 +763,7 @@ describe('binding workflows and permission separation', () => {
     await wrapper!.get('input[aria-label="搜索候选成员"]').setValue('alice');
     await click('读取授权候选');
     expect(calls.at(-1)!.path).toBe(
-      `${base}/members?q=alice&status=active&limit=50`,
+      `${base}/members?q=alice&status=active&limit=20`,
     );
   });
 });
@@ -726,7 +771,7 @@ describe('binding workflows and permission separation', () => {
 describe('role page state boundaries', () => {
   it('does not reuse an old binding-read error after deleting the role successfully', async () => {
     fail = {
-      path: `${base}/role-bindings?roleId=${roleId}&limit=50`,
+      path: `${base}/role-bindings?roleId=${roleId}&limit=20`,
       method: 'GET',
       status: 503,
       code: 'common.unavailable',
@@ -742,7 +787,7 @@ describe('role page state boundaries', () => {
   });
   it('clears a binding-read error after a successful retry', async () => {
     fail = {
-      path: `${base}/role-bindings?roleId=${roleId}&limit=50`,
+      path: `${base}/role-bindings?roleId=${roleId}&limit=20`,
       method: 'GET',
       status: 503,
       code: 'common.unavailable',
@@ -763,7 +808,7 @@ describe('role page state boundaries', () => {
     await click('创建角色');
     await wrapper!.get('input[aria-label="角色标识"]').setValue('example_role');
     await editValues();
-    await submit();
+    await submitRole();
     let resolve!: (response: Response) => void;
     intercept = (path) =>
       path === '/api/org/v1/me'
@@ -781,13 +826,15 @@ describe('role page state boundaries', () => {
   it('rejects stale member candidates after switching subject type', async () => {
     let resolve!: (response: Response) => void;
     intercept = (path) =>
-      path === `${base}/members?status=active&limit=50`
+      path === `${base}/members?status=active&limit=20`
         ? new Promise((done) => {
             resolve = done;
           })
         : undefined;
     await render();
     await click('详情');
+    await click('授权绑定');
+    await click('授予角色');
     await click('读取授权候选');
     await choose('主体类型', 'group');
     await click('读取授权候选');
@@ -813,7 +860,7 @@ describe('role page state boundaries', () => {
     await render();
     await click('详情');
     await click('编辑角色');
-    await submit();
+    await submitRole();
     expect(wrapper!.text()).toContain('权限目录未提供此项的敏感级别');
     await confirm();
     expect(JSON.parse(String(writes()[0].init.body)).permissions).toEqual([
@@ -868,6 +915,8 @@ describe('role page state boundaries', () => {
   it('clears old binding and candidate selection on switching roles', async () => {
     await render();
     await click('详情');
+    await click('授权绑定');
+    await click('授予角色');
     await click('读取授权候选');
     await choose('选择授权主体', memberId);
     const detail = wrapper!
@@ -875,13 +924,14 @@ describe('role page state boundaries', () => {
       .filter((item) => item.text() === '详情')[1];
     await detail.trigger('click');
     await flushPromises();
-    expect(wrapper!.findAll('section.details').at(-1)!.get('h2').text()).toBe(
-      '所有者',
-    );
-    const grantButton = wrapper!
-      .findAll('button')
-      .find((item) => item.text() === '授予角色')!;
-    expect(grantButton.attributes('disabled')).toBeDefined();
+    expect(wrapper!.text()).toContain('所有者');
+    expect(wrapper!.text()).toContain('owner');
+    await click('授权绑定');
+    expect(
+      wrapper!
+        .findAllComponents({ name: 'ElSelect' })
+        .some((item) => item.props('ariaLabel') === '选择授权主体'),
+    ).toBe(false);
     expect(
       calls.some((call) => call.path.includes(`roleId=${builtinId}`)),
     ).toBe(true);

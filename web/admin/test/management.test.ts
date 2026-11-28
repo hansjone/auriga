@@ -206,15 +206,27 @@ async function render(component: Component, locale: 'zh-CN' | 'en' = 'zh-CN') {
   wrapper = mount(component, {
     global: {
       plugins: [createAurigaI18n(locale), ElementPlus],
-      // The separately tested maintenance panel performs its own permission reads.
-      stubs: { teleport: true, PlacementAdministration: true },
+      // PlacementAdministration is covered separately; do not stub Teleport —
+      // AdminPagination's ElSelect needs a real teleport target.
+      stubs: {
+        PlacementAdministration: true,
+        RouterLink: { template: '<a><slot /></a>', props: ['to'] },
+      },
     },
   });
   await flushPromises();
   return wrapper;
 }
 async function click(text: string) {
-  const button = wrapper!.findAll('button').find((b) => b.text() === text);
+  const matches = wrapper!
+    .findAll('button')
+    .filter(
+      (item) =>
+        item.text().trim() === text || item.attributes('aria-label') === text,
+    );
+  const button =
+    matches.find((item) => !(item.element as HTMLButtonElement).disabled) ??
+    matches[0];
   expect(button, `button ${text}`).toBeDefined();
   await button!.trigger('click');
   await flushPromises();
@@ -267,7 +279,7 @@ describe('administrative resource workflows', () => {
       labels: { template: 'new-template' },
     });
     expect(wrapper!.text()).toContain('已保存服务端配置');
-    expect(wrapper!.get('h2').text()).toBe('Node B');
+    expect(wrapper!.text()).toContain('Node B');
   });
   it('cancels drain without writing and distinguishes accepted from complete', async () => {
     await render(NodesView);
@@ -281,7 +293,8 @@ describe('administrative resource workflows', () => {
     expect(wrapper!.text()).toContain('排空中');
     expect(wrapper!.text()).toContain('接受请求不代表执行完成');
     await click('刷新');
-    expect(wrapper!.get('.details').text()).toContain('排空中');
+    // Status badge lives in the drawer header, outside `.details`.
+    expect(wrapper!.text()).toContain('排空中');
   });
   it('rejects duplicate labels before a request', async () => {
     await render(NodesView);
@@ -314,7 +327,7 @@ describe('administrative resource workflows', () => {
     };
     await click('刷新');
     expect(wrapper!.get('.details').text()).toContain('运行中');
-    expect(wrapper!.findAll('a')).toHaveLength(0);
+    expect(wrapper!.get('.details').findAll('a')).toHaveLength(0);
   });
   it.each(['停止', '重启'] as const)(
     'confirms instance %s with the existing endpoint',
@@ -482,11 +495,11 @@ describe('administrative resource workflows', () => {
           })
         : undefined;
     await render(NodesView);
-    expect(wrapper!.text()).toContain('加载中');
+    expect(wrapper!.find('[aria-busy="true"]').exists()).toBe(true);
     expect(wrapper!.text()).not.toContain('暂无数据');
     resolve(json({ items: [node] }));
     await flushPromises();
-    expect(wrapper!.text()).not.toContain('加载中');
+    expect(wrapper!.find('[aria-busy="true"]').exists()).toBe(false);
   });
   it('ignores repeated confirmation while the write is in flight', async () => {
     let resolve!: (response: Response) => void;
@@ -540,7 +553,7 @@ describe('administrative resource workflows', () => {
     vi.useFakeTimers();
     let resolveOld!: (response: Response) => void;
     intercept = (path) => {
-      if (path === '/api/org/v1/admin/members?limit=50')
+      if (path === '/api/org/v1/admin/members?limit=20')
         return new Promise((done) => {
           resolveOld = done;
         });
@@ -579,7 +592,7 @@ describe('administrative resource workflows', () => {
     failure = undefined;
     await click('刷新');
     await click('详情');
-    expect(wrapper!.get('h2').text()).toBe('Node A');
+    expect(wrapper!.text()).toContain('Node A');
   });
   it.each([
     [NodesView, 'workspace.nodes.read'],

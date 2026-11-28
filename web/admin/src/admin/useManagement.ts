@@ -202,6 +202,7 @@ export function useManagement<T extends { id: string }>(options: {
     notice,
     pending,
     canWrite,
+    permissions,
     history,
     nextCursor,
     load: (reset = false) => load(cursor.value, reset),

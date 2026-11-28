@@ -5,6 +5,12 @@ import OverviewView from '../src/views/OverviewView.vue';
 import { adminApi } from '../src/admin/api';
 import { orgApi } from '../src/api';
 import { router } from '../src/router';
+import { relayApi } from '../src/admin/relayApi';
+import { devicesApi } from '../src/admin/devicesApi';
+import { resourceCatalogApi } from '../src/admin/resourceCatalogApi';
+import { orgAdminApi } from '../src/admin/orgApi';
+import { auditApi } from '../src/admin/auditApi';
+import { aiUsageApi } from '../src/admin/aiUsageApi';
 import AuditView from '../src/views/AuditView.vue';
 import AlertsView from '../src/views/ops/AlertsView.vue';
 import NotificationsView from '../src/views/ops/NotificationsView.vue';
@@ -13,6 +19,23 @@ import BackupsView from '../src/views/ops/BackupsView.vue';
 import LifecycleView from '../src/views/ops/LifecycleView.vue';
 
 afterEach(() => vi.restoreAllMocks());
+
+function stubDashboardApis() {
+  vi.spyOn(relayApi, 'providers').mockResolvedValue({ items: [] });
+  vi.spyOn(relayApi, 'pools').mockResolvedValue({ items: [] });
+  vi.spyOn(relayApi, 'keys').mockResolvedValue({ items: [] });
+  vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [] });
+  vi.spyOn(resourceCatalogApi, 'packages').mockResolvedValue({ items: [] });
+  vi.spyOn(resourceCatalogApi, 'published').mockResolvedValue({ items: [] });
+  vi.spyOn(resourceCatalogApi, 'reviews').mockResolvedValue({ items: [] });
+  vi.spyOn(orgAdminApi, 'invitations').mockResolvedValue({ items: [] });
+  vi.spyOn(aiUsageApi, 'page').mockResolvedValue({ items: [] });
+  vi.spyOn(adminApi, 'membership').mockResolvedValue({
+    permissions: ['audit.events.read'],
+  } as Awaited<ReturnType<typeof adminApi.membership>>);
+  vi.spyOn(auditApi, 'list').mockResolvedValue({ items: [] });
+}
+
 describe('overview snapshots', () => {
   it('makes overview the default and connects operations and audit pages', () => {
     expect(
@@ -42,7 +65,9 @@ describe('overview snapshots', () => {
       router.resolve('/ops/lifecycle').matched.at(-1)?.components?.default,
     ).toBe(LifecycleView);
   });
+
   it('reads every page and leaves independent failures unknown', async () => {
+    stubDashboardApis();
     vi.spyOn(orgApi, 'listMembers')
       .mockResolvedValueOnce({ items: [], nextCursor: 'next' })
       .mockResolvedValue({ items: [] });
@@ -59,16 +84,22 @@ describe('overview snapshots', () => {
       cursor: 'next',
       limit: 100,
     });
-    expect(wrapper.get('[data-summary="nodes"]').text()).toContain('读取失败');
-    expect(wrapper.get('[data-summary="members"]').text()).toContain(
+    expect(wrapper.get('[data-summary="nodes"]').text()).toContain(
+      '暂时无法获取数据',
+    );
+    expect(wrapper.get('[data-summary="members"]').text()).toContain('0');
+    expect(wrapper.get('[data-summary="members"]').text()).not.toContain(
       '暂无数据',
     );
     expect(wrapper.find('[data-summary="usage"]').exists()).toBe(false);
     expect(wrapper.find('a[href="/ai/ui/"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain('更新时间');
+    expect(wrapper.text()).toContain('最近更新');
+    expect(wrapper.text()).toContain('待处理事项');
     wrapper.unmount();
   });
+
   it('counts later member pages and does not turn permission errors into zero', async () => {
+    stubDashboardApis();
     const member: Member = {
       id: 'member',
       displayName: 'Alice',
@@ -96,9 +127,46 @@ describe('overview snapshots', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.get('[data-summary="members"] strong').text()).toBe('2');
-    expect(wrapper.get('[data-summary="nodes"]').text()).toContain('无权查看');
-    expect(wrapper.find('[data-summary="nodes"] strong').exists()).toBe(false);
+    expect(
+      wrapper.get('[data-summary="members"] .metric-card__value').text(),
+    ).toBe('2');
+    expect(wrapper.get('[data-summary="nodes"]').text()).toContain(
+      '当前账户无此权限',
+    );
+    expect(
+      wrapper.find('[data-summary="nodes"] .metric-card__value').exists(),
+    ).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('does not claim all todos done when todo sources fail', async () => {
+    stubDashboardApis();
+    vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
+    vi.spyOn(adminApi, 'nodes').mockResolvedValue({ items: [] });
+    vi.spyOn(adminApi, 'instances').mockResolvedValue({ items: [] });
+    vi.spyOn(resourceCatalogApi, 'packages').mockRejectedValue(
+      new ApiError({
+        status: 403,
+        code: 'common.forbidden',
+        title: 'Forbidden',
+      }),
+    );
+    vi.spyOn(orgAdminApi, 'invitations').mockRejectedValue(
+      new ApiError({
+        status: 403,
+        code: 'common.forbidden',
+        title: 'Forbidden',
+      }),
+    );
+    const wrapper = mount(OverviewView, {
+      global: {
+        plugins: [createAurigaI18n('zh-CN')],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('当前没有需要处理的事项');
+    expect(wrapper.text()).toMatch(/无此权限|暂时不可用/);
     wrapper.unmount();
   });
 });

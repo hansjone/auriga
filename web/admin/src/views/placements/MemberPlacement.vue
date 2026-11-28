@@ -325,7 +325,10 @@ onBeforeUnmount(() => {
     <p v-else-if="snapshot">{{ t('unassigned') }}</p>
     <RouterLink
       v-if="migratable && writable && !disabled && !busy && !entitlementIntent"
-      :to="{ path: '/instances/migration', query: { memberId } }"
+      :to="{
+        path: '/runtime/maintenance',
+        query: { panel: 'migration', wizard: '1', memberId },
+      }"
       >{{ t('migrateLegacy') }}</RouterLink
     >
     <p v-if="saved" role="status">{{ t('entitlementSaved') }}</p>

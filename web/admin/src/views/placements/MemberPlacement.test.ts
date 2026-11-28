@@ -250,8 +250,8 @@ it('grants entitlement for an unassigned member without allocating or switching'
   await flushPromises();
   expect(view.text()).toContain('尚未分配');
   expect(view.getComponent(RouterLinkStub).props('to')).toEqual({
-    path: '/instances/migration',
-    query: { memberId: 'm' },
+    path: '/runtime/maintenance',
+    query: { panel: 'migration', wizard: '1', memberId: 'm' },
   });
   await view.find('textarea').setValue('approval');
   await view.find('input[type=checkbox]').setValue(true);

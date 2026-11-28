@@ -23,7 +23,7 @@ export const adminPlacementMessages = {
     dedicated: '继续独立',
     remove: '移除',
     reason: '原因',
-    newPlan: '新建名单',
+    newPlan: '创建迁移计划',
     start: '确认导出并开始重建',
     invalid:
       '请检查所选成员、旧实例、目标模式、截止时间和原因。名单须为 1 至 1000 人。',
@@ -78,7 +78,7 @@ export const adminPlacementMessages = {
     dedicated: 'Remain dedicated',
     remove: 'Remove',
     reason: 'Reason',
-    newPlan: 'New list',
+    newPlan: 'Create migration plan',
     start: 'Confirm export and start rebuild',
     invalid:
       'Check the selected members, instances, target modes, deadline and reason. Select 1–1,000 members.',

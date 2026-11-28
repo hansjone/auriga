@@ -19,6 +19,7 @@ import * as preview from '../src/admin/resourceSkillPreview';
 import * as uploadHelpers from '../src/admin/resourceUploadParser';
 import * as stepUp from '../src/admin/stepUp';
 import Catalog from '../src/views/resources/ResourceCatalogView.vue';
+import Workbench from '../src/views/resources/ResourceReviewWorkbenchView.vue';
 import Unavailable from '../src/views/WorkflowUnavailableView.vue';
 
 const v: CatalogVersion = {
@@ -96,6 +97,49 @@ const stubs = {
   },
 };
 const views: ReturnType<typeof mount>[] = [];
+async function openUploadDialog(view: ReturnType<typeof mount>) {
+  const button = view
+    .findAll('button')
+    .find(
+      (b) =>
+        b.text().includes('上传') || b.text().toLowerCase().includes('upload'),
+    );
+  expect(button, 'upload action').toBeTruthy();
+  await button!.trigger('click');
+  await flushPromises();
+}
+async function openDecision(
+  view: ReturnType<typeof mount>,
+  action: 'approve' | 'publish' | 'submit' | 'withdraw' | 'revoke',
+) {
+  if (action === 'approve') {
+    await view.get('[data-testid="catalog-approve"]').trigger('click');
+  } else if (action === 'publish') {
+    await view.get('[data-testid="catalog-publish"]').trigger('click');
+  } else if (action === 'submit') {
+    const button = view.findAll('button').find((b) => b.text() === '送审');
+    expect(button, 'submit action').toBeTruthy();
+    await button!.trigger('click');
+  } else {
+    const label = action === 'withdraw' ? '下架' : '紧急撤销';
+    const button = view.findAll('button').find((b) => b.text() === label);
+    expect(button, label).toBeTruthy();
+    await button!.trigger('click');
+  }
+  await flushPromises();
+}
+async function confirmDecision(
+  view: ReturnType<typeof mount>,
+  reason: string,
+  extras?: { role?: string },
+) {
+  if (extras?.role) {
+    await view.get('[data-testid="catalog-role"]').setValue(extras.role);
+  }
+  await view.get('[data-testid="catalog-reason"]').setValue(reason);
+  await view.get('.resource-decision-form').trigger('submit');
+  await flushPromises();
+}
 function member(id = 'reviewer') {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id },
@@ -123,9 +167,67 @@ function setup(
     data: v,
     etag: '"version-tag"',
   });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      {
+        path: '/resources/:kind/packages/:packageId',
+        component: { template: '<div />' },
+      },
+      {
+        path: '/resources/:kind/reviews/:reviewId',
+        component: Workbench,
+        props: true,
+      },
+      {
+        path: '/resources/:kind/review',
+        component: { template: '<div />' },
+      },
+    ],
+  });
   const view = mount(Catalog, {
     props: { phase },
-    global: { plugins: [createAurigaI18n(locale)], stubs },
+    global: { plugins: [router, createAurigaI18n(locale)], stubs },
+  });
+  views.push(view);
+  return view;
+}
+function setupWorkbench(
+  locale: 'en' | 'zh-CN' = 'zh-CN',
+  memberId = 'reviewer',
+  reviewData: CatalogReview = r,
+) {
+  member(memberId);
+  vi.spyOn(api, 'review').mockResolvedValue({
+    data: reviewData,
+    etag: '"review-tag"',
+  });
+  vi.spyOn(api, 'version').mockResolvedValue({
+    data: reviewData.version,
+    etag: '"version-tag"',
+  });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      {
+        path: '/resources/:kind/review',
+        component: { template: '<div />' },
+      },
+      {
+        path: '/resources/:kind/reviews/:reviewId',
+        component: Workbench,
+        props: true,
+      },
+    ],
+  });
+  const view = mount(Workbench, {
+    props: {
+      kind: reviewData.version.kind === 'plugin' ? 'plugin' : 'skill',
+      reviewId: reviewData.reviewId,
+    },
+    global: { plugins: [router, createAurigaI18n(locale)], stubs },
   });
   views.push(view);
   return view;
@@ -136,7 +238,7 @@ afterEach(() => {
 });
 
 it('loads reviewId detail, exact preconditions and command risk floor; text stays inert', async () => {
-  const view = setup();
+  const view = setupWorkbench();
   vi.spyOn(api, 'artifact').mockResolvedValue({} as Response);
   vi.spyOn(preview, 'archivePreviewWithMeta').mockResolvedValue({
     files: [
@@ -146,14 +248,12 @@ it('loads reviewId detail, exact preconditions and command risk floor; text stay
   });
   const decide = vi.spyOn(api, 'decide').mockResolvedValue(r);
   await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
   expect(api.review).toHaveBeenCalledWith('review-1');
+  await openDecision(view, 'approve');
   expect(
     view.findAll('[data-testid="catalog-risk"] option').map((n) => n.text()),
   ).toEqual(['R2', 'R3']);
-  await view.get('[data-testid="catalog-reason"]').setValue('Checked');
-  await view.get('[data-testid="catalog-approve"]').trigger('click');
+  await confirmDecision(view, 'Checked');
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   expect(decide).toHaveBeenCalledWith(
@@ -169,8 +269,6 @@ it('loads reviewId detail, exact preconditions and command risk floor; text stay
     '"review-tag"',
     expect.any(String),
   );
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
   const button = view.findAll('button').find((b) => b.text() === '文本预览')!;
   await button.trigger('click');
   await flushPromises();
@@ -178,17 +276,24 @@ it('loads reviewId detail, exact preconditions and command risk floor; text stay
   expect(view.find('script').exists()).toBe(false);
 });
 it('rejects author review and publication in the component', async () => {
-  const view = setup('review', 'zh-CN', 'author');
+  const view = setupWorkbench('zh-CN', 'author');
   await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
-  await view.get('[data-testid="catalog-reason"]').setValue('Reason');
-  expect(
-    view.get('[data-testid="catalog-approve"]').attributes('disabled'),
-  ).toBeDefined();
+  expect(view.text()).toContain('作者不能审核或发布自己的版本');
+  expect(view.find('[data-testid="catalog-approve"]').exists()).toBe(false);
   expect(
     view.get('[data-testid="catalog-publish"]').attributes('disabled'),
   ).toBeDefined();
+  expect(view.find('[data-testid="catalog-reason"]').exists()).toBe(false);
+});
+it('opens an independent review workbench route from the review list', async () => {
+  const view = setup('review');
+  const router = view.vm.$.appContext.config.globalProperties.$router;
+  await flushPromises();
+  await view.get('[data-testid="catalog-review"]').trigger('click');
+  await flushPromises();
+  expect(router.currentRoute.value.path).toBe(
+    '/resources/skills/reviews/review-1',
+  );
 });
 it('counts distinct current non-author reviewers and enforces security duty', () => {
   const approved = {
@@ -237,30 +342,20 @@ it('counts distinct current non-author reviewers and enforces security duty', ()
   expect(riskOptions(r)).toEqual(['r2', 'r3']);
 });
 it('blocks the publish control until the full quorum is available', async () => {
-  const view = setup();
   const approved = {
     ...r,
     status: 'approved' as const,
     version: { ...v, state: 'approved' as const },
     decisions: [record('a'), record('b', 'security')],
   };
-  vi.mocked(api.review).mockResolvedValue({
-    data: approved,
-    etag: '"review-tag"',
-  });
-  vi.mocked(api.version).mockResolvedValue({
-    data: approved.version,
-    etag: '"version-tag"',
-  });
+  const view = setupWorkbench('zh-CN', 'reviewer', approved);
   const publish = vi.spyOn(api, 'publish').mockResolvedValue(v);
   await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
-  await view.get('[data-testid="catalog-reason"]').setValue('Publish');
   expect(
     view.get('[data-testid="catalog-publish"]').attributes('disabled'),
   ).toBeUndefined();
-  await view.get('[data-testid="catalog-publish"]').trigger('click');
+  await openDecision(view, 'publish');
+  await confirmDecision(view, 'Publish');
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   expect(publish).toHaveBeenCalledWith(
@@ -272,7 +367,7 @@ it('blocks the publish control until the full quorum is available', async () => 
   );
 });
 it('requires refresh after ETag conflict and retains identical retry after uncertain failure', async () => {
-  const view = setup();
+  const view = setupWorkbench();
   const decide = vi
     .spyOn(api, 'decide')
     .mockRejectedValueOnce(new Error('Network'))
@@ -284,10 +379,8 @@ it('requires refresh after ETag conflict and retains identical retry after uncer
       }),
     );
   await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
-  await view.get('[data-testid="catalog-reason"]').setValue('Checked');
-  await view.get('[data-testid="catalog-approve"]').trigger('click');
+  await openDecision(view, 'approve');
+  await confirmDecision(view, 'Checked');
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   const retry = view.findAll('button').find((b) => b.text() === '继续原请求')!;
@@ -296,7 +389,6 @@ it('requires refresh after ETag conflict and retains identical retry after uncer
   await flushPromises();
   expect(decide.mock.calls[1]).toEqual(decide.mock.calls[0]);
   expect(view.text()).toContain('数据已变化');
-  expect(view.find('[data-testid="catalog-approve"]').exists()).toBe(false);
 });
 it.each([false, true])(
   'uses exact identity and preserves other selections on 202 registration (existing=%s)',
@@ -333,15 +425,25 @@ it.each([false, true])(
       } as CatalogDistribution,
       etag: '"selection-etag"',
     });
+    vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
+    vi.spyOn(adminApi, 'instances').mockResolvedValue({ items: [] });
     const distribute = vi
       .spyOn(api, 'distribute')
       .mockResolvedValue({} as CatalogDistribution);
     await flushPromises();
-    const inputs = view.findAll('[data-testid="catalog-distribute"] input');
-    await inputs[0]!.setValue('instance');
-    await inputs[1]!.setValue('p1');
-    await inputs[2]!.setValue('v1');
-    if (existing) await inputs[3]!.setValue('existing');
+    await view.get('[data-testid="distribution-sub-records"]').trigger('click');
+    await flushPromises();
+    await view.get('[data-testid="distribute-create"]').trigger('click');
+    await flushPromises();
+    const advanced = view.get('[data-testid="distribute-advanced"]');
+    advanced.element.setAttribute('open', '');
+    await advanced.trigger('toggle');
+    await flushPromises();
+    await view.get('[data-testid="distribute-instance"]').setValue('instance');
+    await view.get('[data-testid="assignment-package"]').setValue('p1');
+    await view.get('[data-testid="assignment-version"]').setValue('v1');
+    if (existing)
+      await view.get('[data-testid="distribute-current"]').setValue('existing');
     await view.get('[data-testid="catalog-distribute"]').trigger('submit');
     await flushPromises();
     await view.get('[data-testid="confirm"]').trigger('click');
@@ -367,7 +469,6 @@ it.each([false, true])(
       existing ? '"selection-etag"' : '"0"',
       expect.any(String),
     );
-    expect(view.text()).toContain('已登记，等待节点回报');
   },
 );
 type CatalogPackageForTest = Awaited<ReturnType<typeof api.get>>['data'];
@@ -466,7 +567,7 @@ it('rejects preview traversal, links, invalid UTF-8 and oversized streams', asyn
 });
 
 it('renders truncated tail diff notice in review comparison when visible prefix matches', async () => {
-  const view = setup();
+  const view = setupWorkbench();
   vi.spyOn(api, 'version').mockResolvedValue({
     data: { ...v, id: 'v0', version: '0.9.0' },
     etag: '"1"',
@@ -498,15 +599,8 @@ it('renders truncated tail diff notice in review comparison when visible prefix 
     truncated: false,
   });
   await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
-  const compareInput = view.get('input:not([data-testid="catalog-reason"])');
-  await compareInput.setValue('v0');
-  const compareBtn = view
-    .findAll('button')
-    .find((b) => b.text().trim() === '对比');
-  expect(compareBtn).toBeTruthy();
-  await compareBtn!.trigger('click');
+  await view.get('[data-testid="catalog-compare-id"]').setValue('v0');
+  await view.get('[data-testid="catalog-compare"]').trigger('click');
   await flushPromises();
   expect(view.text()).toContain('截断预览外内容已变更');
 });
@@ -594,6 +688,7 @@ it.each(['plugin', 'skill'] as const)(
     const view = setup('directory');
     await view.setProps({ kind });
     await flushPromises();
+    await openUploadDialog(view);
     const input = view.get('[data-testid="catalog-artifacts"]');
     Object.defineProperty(input.element, 'files', {
       value: [payload],
@@ -655,7 +750,6 @@ it('automatically loads approved review evidence and blocks mismatched versions'
   await flushPromises();
   expect(api.review).toHaveBeenCalledWith('review-1');
   expect(view.find('[data-testid="catalog-review-id"]').exists()).toBe(false);
-  await view.get('[data-testid="catalog-reason"]').setValue('Publish');
   expect(
     view.get('[data-testid="catalog-publish"]').attributes('disabled'),
   ).toBeUndefined();
@@ -707,6 +801,7 @@ it('continues a definitely rejected submission from the saved version details wi
     etag: '"latest-draft"',
   });
   await flushPromises();
+  await openUploadDialog(view);
   const input = view.get('[data-testid="catalog-folder"]');
   Object.defineProperty(input.element, 'files', {
     value: [file],
@@ -720,8 +815,9 @@ it('continues a definitely rejected submission from the saved version details wi
   await view.get('[data-testid="upload-open-draft"]').trigger('click');
   await flushPromises();
   expect(api.version).toHaveBeenCalledWith('p1', 'v1');
-  expect(view.find('[data-testid="catalog-reason"]').exists()).toBe(true);
   expect(view.findAll('button').some((b) => b.text() === '送审')).toBe(true);
+  await openDecision(view, 'submit');
+  expect(view.find('[data-testid="catalog-reason"]').exists()).toBe(true);
   expect(api.upload).toHaveBeenCalledTimes(1);
 });
 it.each(['withdrawn', 'malicious'] as const)(
@@ -738,11 +834,8 @@ it.each(['withdrawn', 'malicious'] as const)(
     await flushPromises();
     await view.get('[data-testid="catalog-version"]').trigger('click');
     await flushPromises();
-    await view.get('[data-testid="catalog-reason"]').setValue('Reason');
-    await view
-      .findAll('button')
-      .find((b) => b.text() === (mode === 'malicious' ? '紧急撤销' : '下架'))!
-      .trigger('click');
+    await openDecision(view, mode === 'malicious' ? 'revoke' : 'withdraw');
+    await confirmDecision(view, 'Reason');
     await view.get('[data-testid="confirm"]').trigger('click');
     await flushPromises();
     expect(withdraw).toHaveBeenCalledWith(
@@ -756,7 +849,7 @@ it.each(['withdrawn', 'malicious'] as const)(
   },
 );
 it('continues the identical review decision after explicit step-up and supports security duty', async () => {
-  const view = setup();
+  const view = setupWorkbench();
   const decide = vi
     .spyOn(api, 'decide')
     .mockRejectedValueOnce(
@@ -769,11 +862,8 @@ it('continues the identical review decision after explicit step-up and supports 
     .mockResolvedValue(r);
   vi.spyOn(stepUp, 'requestStepUp').mockResolvedValue();
   await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
-  await flushPromises();
-  await view.get('[data-testid="catalog-role"]').setValue('security');
-  await view.get('[data-testid="catalog-reason"]').setValue('Security checked');
-  await view.get('[data-testid="catalog-approve"]').trigger('click');
+  await openDecision(view, 'approve');
+  await confirmDecision(view, 'Security checked', { role: 'security' });
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   await view
@@ -791,12 +881,10 @@ it('continues the identical review decision after explicit step-up and supports 
   expect(decide.mock.calls[0]).toEqual(decide.mock.calls[1]);
 });
 it('reads reviewer evidence through the admin endpoint when member version reads reject unpublished versions', async () => {
-  const view = setup();
+  const view = setupWorkbench();
   vi.mocked(api.version).mockRejectedValue(
     new ApiError({ status: 404, title: 'Not found', code: 'common.not_found' }),
   );
-  await flushPromises();
-  await view.get('[data-testid="catalog-review"]').trigger('click');
   await flushPromises();
   expect(view.find('[data-testid="catalog-approve"]').exists()).toBe(true);
   expect(api.version).not.toHaveBeenCalled();

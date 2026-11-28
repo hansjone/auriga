@@ -6,29 +6,46 @@
   margin-top: 12px;
 }
 .relay-providers form fieldset,
-.relay-keys form fieldset,
 .relay-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 16px;
 }
+/* Keys drawer uses a dedicated single-column flex form; do not force 2-col grid. */
+.relay-keys form fieldset.relay-key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  align-items: stretch;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 .relay-providers form legend,
 .relay-providers form fieldset > p,
 .relay-providers form .usage-filters,
 .relay-providers form fieldset > details,
-.relay-keys form fieldset > p,
 .relay-wide {
   grid-column: 1 / -1;
 }
-.relay-providers form input:not([type='checkbox']),
+.relay-providers form input:not([type='checkbox']):not([type='radio']),
 .relay-providers form select,
-.relay-import input:not([type='checkbox']),
+.relay-import input:not([type='checkbox']):not([type='radio']),
 .relay-import select,
-.relay-keys form input:not([type='checkbox']) {
+.relay-keys form input:not([type='checkbox']):not([type='radio']) {
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
+}
+.relay-keys form input[type='radio'],
+.relay-keys form input[type='checkbox'],
+.relay-providers form input[type='radio'],
+.relay-providers form input[type='checkbox'] {
+  width: auto;
+  min-width: 1rem;
+  flex: 0 0 auto;
 }
 .relay-providers form .usage-filters {
   padding: 16px;
@@ -176,6 +193,41 @@
 .relay-import-table td:nth-child(2) {
   min-width: 200px;
 }
+.relay-import-rows {
+  display: grid;
+  gap: 12px;
+}
+.relay-import-row {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--auriga-border);
+  border-radius: 8px;
+}
+.relay-import-row__summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+.relay-import-row__summary small {
+  display: block;
+  margin-top: 4px;
+  color: var(--auriga-muted);
+}
+.relay-import-row__advanced {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--auriga-border);
+}
+@media (max-width: 800px) {
+  .relay-import-row__summary,
+  .relay-import-row__advanced {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .model-usage .relay-primary {
   color: var(--auriga-on-accent, #fff);
   background: var(--auriga-accent);
@@ -223,7 +275,6 @@
 }
 @media (max-width: 800px) {
   .relay-providers form fieldset,
-  .relay-keys form fieldset,
   .relay-form-grid,
   .relay-capability-editor,
   .relay-model-options {

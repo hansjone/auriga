@@ -16,33 +16,52 @@ import {
   ElInput,
   ElForm,
   ElFormItem,
-  ElDialog,
 } from 'element-plus';
 import type { Member } from '@auriga/shared';
 import { ApiError } from '@auriga/shared';
 import { orgApi } from '../api';
 import { useAdminI18n } from '../admin/messages';
-import { orgAdminApi, type Group, type GroupInput } from '../admin/orgApi';
+import {
+  orgAdminApi,
+  ORG_PAGE_LIMIT_MAX,
+  ORG_PAGE_SIZE_OPTIONS,
+  type Group,
+  type GroupInput,
+} from '../admin/orgApi';
 import { useCursorList } from '../admin/useCursorList';
 import { useOrgActions, orgError } from '../admin/useOrgActions';
 import ActionConfirm from '../admin/ActionConfirm.vue';
-import AdminDialog from '../admin/AdminDialog.vue';
-import '../admin/management.css';
+import OrgModuleShell from '../admin/ui/OrgModuleShell.vue';
+import AdminTableToolbar from '../admin/ui/AdminTableToolbar.vue';
+import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
+import AdminEntityCell from '../admin/ui/AdminEntityCell.vue';
+import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
+import AdminFormDialog from '../admin/ui/AdminFormDialog.vue';
+import AdminCopyableId from '../admin/ui/AdminCopyableId.vue';
+import AdminPagination from '../admin/ui/AdminPagination.vue';
+import AdminEmptyState from '../admin/ui/AdminEmptyState.vue';
 
 const { t } = useAdminI18n();
 const access = useOrgActions('org.groups.read', 'org.groups.write', t);
 const { busy, error, notice, pending, canRead, canWrite, locked, permissions } =
   access;
-const list = useCursorList<Group>(
-  async () => {
-    if (!(await access.authorize())) return { items: [] };
-    return orgAdminApi.groups();
-  },
-  (e) => orgError(e, t),
+/** Groups API returns the full dataset (no cursor). Paginate locally. */
+const allGroups = shallowRef<Group[]>([]);
+const groupsLoading = ref(false);
+const groupsError = ref('');
+const groupPage = ref(1);
+const groupPageSize = ref(20);
+const items = computed(() => {
+  const start = (groupPage.value - 1) * groupPageSize.value;
+  return allGroups.value.slice(start, start + groupPageSize.value);
+});
+const groupPageCount = computed(() =>
+  Math.max(1, Math.ceil(allGroups.value.length / groupPageSize.value) || 1),
 );
-const { items, loading, error: listError } = list;
 const selected = shallowRef<Group>();
 const detailLoading = ref(false);
+const detailTab = ref<'basic' | 'members'>('basic');
+const pickerOpen = ref(false);
 let detailVersion = 0;
 const editor = ref(false);
 const editTarget = shallowRef<Group>();
@@ -51,6 +70,8 @@ const description = ref('');
 const parentId = ref('');
 const memberQuery = ref('');
 const candidateId = ref('');
+const memberPageSize = ref(20);
+const candidatePageSize = ref(20);
 const canPickMembers = computed(() =>
   permissions.value.includes('org.members.read'),
 );
@@ -58,12 +79,16 @@ const writableGroup = computed(
   () => canWrite.value && selected.value?.source === 'manual',
 );
 const disabled = computed(
-  () => locked.value || loading.value || detailLoading.value,
+  () => locked.value || groupsLoading.value || detailLoading.value,
 );
 const members = useCursorList<Member>(
   (cursor) =>
     selected.value
-      ? orgAdminApi.groupMembers(selected.value.id, cursor)
+      ? orgAdminApi.groupMembers(
+          selected.value.id,
+          cursor,
+          memberPageSize.value,
+        )
       : Promise.resolve({ items: [] }),
   (e) => orgError(e, t),
 );
@@ -71,7 +96,7 @@ const candidates = useCursorList<Member>(
   (cursor) =>
     orgApi.listMembers({
       q: memberQuery.value.trim() || undefined,
-      limit: 50,
+      limit: candidatePageSize.value,
       cursor,
     }),
   (e) => orgError(e, t),
@@ -90,10 +115,15 @@ const {
   history: candidateHistory,
   nextCursor: candidateNext,
 } = candidates;
+const memberPageIndex = computed(() => memberHistory.value.length + 1);
+const candidatePageIndex = computed(() => candidateHistory.value.length + 1);
+
 function clearDetail() {
   ++detailVersion;
   selected.value = undefined;
   detailLoading.value = false;
+  detailTab.value = 'basic';
+  pickerOpen.value = false;
   members.clear();
   candidates.clear();
   candidateId.value = '';
@@ -103,24 +133,56 @@ onBeforeUnmount(clearDetail);
 watch(canRead, (allowed) => {
   if (!allowed) {
     clearDetail();
-    list.clear(true);
+    allGroups.value = [];
+    groupsError.value = '';
   }
 });
 watch(canPickMembers, (allowed) => {
   if (!allowed) {
     candidates.clear();
     candidateId.value = '';
+    pickerOpen.value = false;
   }
 });
 watch(memberQuery, () => {
   candidates.clear();
   candidateId.value = '';
 });
-onMounted(() => void list.load());
+
+async function loadGroups() {
+  groupsLoading.value = true;
+  groupsError.value = '';
+  try {
+    if (!(await access.authorize())) {
+      allGroups.value = [];
+      return false;
+    }
+    const result = await orgAdminApi.groups();
+    if (!access.isAlive()) return false;
+    allGroups.value = result.items;
+    if ((groupPage.value - 1) * groupPageSize.value >= allGroups.value.length) {
+      groupPage.value = 1;
+    }
+    return true;
+  } catch (e) {
+    if (access.isAlive()) {
+      groupsError.value = orgError(e, t);
+      allGroups.value = [];
+    }
+    return false;
+  } finally {
+    if (access.isAlive()) groupsLoading.value = false;
+  }
+}
+
+onMounted(() => void loadGroups());
+
 async function select(group: Group) {
   const version = ++detailVersion;
   selected.value = undefined;
   detailLoading.value = true;
+  detailTab.value = 'basic';
+  pickerOpen.value = false;
   members.clear();
   candidates.clear();
   candidateId.value = '';
@@ -144,8 +206,8 @@ async function refresh() {
   if (locked.value) return;
   const groupId = selected.value?.id;
   clearDetail();
-  if (await list.refresh()) {
-    const group = items.value.find((item) => item.id === groupId);
+  if (await loadGroups()) {
+    const group = allGroups.value.find((item) => item.id === groupId);
     if (group) await select(group);
   }
 }
@@ -167,37 +229,43 @@ function validParent(candidate: Group) {
     if (current.id === editTarget.value.id || visited.has(current.id))
       return false;
     visited.add(current.id);
-    current = items.value.find((group) => group.id === current?.parentId);
+    current = allGroups.value.find((group) => group.id === current?.parentId);
   }
   return true;
 }
-const parents = computed(() => items.value.filter(validParent));
+const parents = computed(() => allGroups.value.filter(validParent));
+function parentLabel(group: Group) {
+  return (
+    allGroups.value.find((item) => item.id === group.parentId)?.name ||
+    group.parentId ||
+    t('noParent')
+  );
+}
 async function afterWrite(id?: string) {
   clearDetail();
-  if (!(await list.refresh())) {
+  if (!(await loadGroups())) {
     if (access.isAlive()) error.value = t('refreshFailedAfterWrite');
     return;
   }
   if (!access.isAlive()) return;
-  const group = items.value.find((item) => item.id === id);
+  const group = allGroups.value.find((item) => item.id === id);
   if (group) await select(group);
 }
 function save() {
   if (
     disabled.value ||
-    listError.value ||
+    groupsError.value ||
     !name.value.trim() ||
     name.value.length > 100 ||
     description.value.length > 500
   )
     return;
-  const parent = items.value.find((group) => group.id === parentId.value);
+  const parent = allGroups.value.find((group) => group.id === parentId.value);
   if (parentId.value && (!parent || !validParent(parent))) {
     error.value = t('invalidParent');
     return;
   }
   const target = editTarget.value;
-  // parentId:null is not in the current contract and is ignored by the existing update implementation.
   const body: GroupInput = {
     name: name.value.trim(),
     description: description.value,
@@ -222,6 +290,13 @@ function removeGroup() {
     notice.value = t('groupDeleted');
     await afterWrite();
   });
+}
+function openPicker() {
+  if (!writableGroup.value || !canPickMembers.value || disabled.value) return;
+  memberQuery.value = '';
+  candidateId.value = '';
+  candidates.clear();
+  pickerOpen.value = true;
 }
 async function searchMembers() {
   if (disabled.value || candidatesLoading.value || !canPickMembers.value)
@@ -257,6 +332,7 @@ function addMember() {
       await orgAdminApi.addMember(group.id, member.id);
       if (!access.isAlive()) return;
       notice.value = t('membershipSaved');
+      pickerOpen.value = false;
       await afterWrite(group.id);
     },
   );
@@ -274,262 +350,476 @@ function removeMember(member: Member) {
     },
   );
 }
+function changeGroupPageSize(size: number) {
+  groupPageSize.value = size;
+  groupPage.value = 1;
+}
+async function changeMemberPageSize(size: number) {
+  memberPageSize.value = size;
+  members.clear();
+  await members.load();
+}
+async function changeCandidatePageSize(size: number) {
+  candidatePageSize.value = size;
+  candidates.clear();
+  await candidates.load();
+}
 </script>
+
 <template>
-  <div class="management">
-    <header class="head">
-      <h1>{{ t('groupTitle') }}</h1>
-      <ElButton :disabled="disabled" @click="refresh">{{
-        t('refresh')
-      }}</ElButton
-      ><ElButton
-        v-if="canWrite"
-        :disabled="disabled || !!listError"
-        @click="openEditor()"
-        >{{ t('newGroup') }}</ElButton
-      >
-    </header>
-    <p v-if="loading || detailLoading" role="status">{{ t('loading') }}</p>
-    <p v-if="listError" class="error" role="alert">
-      {{ listError }}
+  <OrgModuleShell>
+    <AdminTableToolbar>
+      <template #actions>
+        <ElButton :disabled="disabled" @click="refresh">
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+        <ElButton
+          v-if="canWrite"
+          type="primary"
+          :disabled="disabled || !!groupsError"
+          @click="openEditor()"
+          >{{ t('createGroup') }}</ElButton
+        >
+      </template>
+    </AdminTableToolbar>
+    <p v-if="groupsLoading || detailLoading" role="status">
+      {{ t('loading') }}
+    </p>
+    <p v-if="groupsError" class="org-error" role="alert">
+      {{ groupsError }}
       <ElButton :disabled="disabled" @click="refresh">{{
         t('retry')
       }}</ElButton>
     </p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <p v-if="canRead && !canWrite" class="muted">{{ t('readonly') }}</p>
+    <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
+    <p v-if="canRead && !canWrite" class="org-muted">{{ t('readonly') }}</p>
     <ElTable
       :data="items"
-      :empty-text="loading || listError ? ' ' : t('empty')"
+      class="org-data-table"
+      :empty-text="groupsLoading || groupsError ? ' ' : t('empty')"
     >
-      <ElTableColumn prop="name" :label="t('name')" /><ElTableColumn
-        prop="description"
-        :label="t('description')"
-      /><ElTableColumn prop="memberCount" :label="t('memberCount')" />
-      <ElTableColumn :label="t('source')"
-        ><template #default="{ row }">{{
-          row.source === 'manual'
-            ? t('manual')
-            : row.source === 'mapped'
-              ? t('mapped')
-              : row.source
-        }}</template></ElTableColumn
+      <ElTableColumn :label="t('name')" min-width="220">
+        <template #default="{ row }">
+          <AdminEntityCell
+            kind="group"
+            :name="row.name"
+            :secondary="row.description || undefined"
+          />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('parentGroup')" min-width="160">
+        <template #default="{ row }">{{ parentLabel(row as Group) }}</template>
+      </ElTableColumn>
+      <ElTableColumn
+        prop="memberCount"
+        :label="t('memberCount')"
+        width="100"
+        class-name="org-col-nowrap"
+      />
+      <ElTableColumn
+        :label="t('source')"
+        width="128"
+        class-name="org-col-nowrap"
       >
-      <ElTableColumn :label="t('details')"
-        ><template #default="{ row }"
-          ><ElButton :disabled="disabled" @click="select(row as Group)">{{
-            t('details')
-          }}</ElButton></template
-        ></ElTableColumn
-      >
+        <template #default="{ row }">
+          <span class="org-attr-tag">{{
+            row.source === 'manual'
+              ? t('manual')
+              : row.source === 'mapped'
+                ? t('mapped')
+                : row.source
+          }}</span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('details')" width="88" align="right">
+        <template #default="{ row }">
+          <button
+            type="button"
+            class="org-link-btn"
+            :disabled="disabled"
+            @click="select(row as Group)"
+          >
+            {{ t('details') }}
+          </button>
+        </template>
+      </ElTableColumn>
     </ElTable>
-    <AdminDialog
-      :open="!!selected"
-      :title="selected?.name ?? ''"
-      width="min(820px, 94vw)"
+    <AdminPagination
+      :loading="disabled"
+      :can-previous="groupPage > 1"
+      :can-next="groupPage < groupPageCount"
+      :item-count="items.length"
+      :page="groupPage"
+      :page-size="groupPageSize"
+      :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
+      :max-limit="ORG_PAGE_LIMIT_MAX"
+      :summary="t('pageItems', { count: String(items.length) })"
+      :page-size-label="t('pageSize')"
+      :page-label="t('pageNumber', { page: String(groupPage) })"
+      :previous-label="t('previous')"
+      :next-label="t('next')"
+      :hide-when-idle="allGroups.length <= groupPageSize"
+      @previous="groupPage = Math.max(1, groupPage - 1)"
+      @next="groupPage = Math.min(groupPageCount, groupPage + 1)"
+      @update:page-size="changeGroupPageSize"
+    />
+
+    <AdminDetailDrawer
+      :open="!!selected || detailLoading"
       :locked="disabled"
+      size="min(640px, 96vw)"
       @close="clearDetail"
     >
-      <section v-if="selected" class="details">
-        <header class="head">
-          <h2>{{ selected.name }}</h2>
-          <ElButton :disabled="disabled" @click="clearDetail">{{
-            t('close')
-          }}</ElButton>
-        </header>
-        <dl>
-          <dt>{{ t('id') }}</dt>
-          <dd>{{ selected.id }}</dd>
-          <dt>{{ t('description') }}</dt>
-          <dd>{{ selected.description || '—' }}</dd>
-          <dt>{{ t('parentGroup') }}</dt>
-          <dd>
-            {{
-              items.find((group) => group.id === selected?.parentId)?.name ||
-              selected.parentId ||
-              t('noParent')
-            }}
-          </dd>
-          <dt>{{ t('memberCount') }}</dt>
-          <dd>{{ selected.memberCount }}</dd>
-        </dl>
-        <p v-if="selected.source === 'mapped'" class="muted">
-          {{ t('mappedWarning') }}
-        </p>
-        <div v-if="writableGroup" class="actions">
-          <ElButton
-            :disabled="disabled || !!listError"
-            @click="openEditor(selected)"
-            >{{ t('editGroup') }}</ElButton
-          ><ElButton type="danger" :disabled="disabled" @click="removeGroup">{{
-            t('deleteGroup')
-          }}</ElButton>
-        </div>
-        <h3>{{ t('groupMembers') }}</h3>
-        <p v-if="membersLoading" role="status">{{ t('loading') }}</p>
-        <p v-if="membersError" class="error" role="alert">
-          {{ membersError }}
-          <ElButton
-            :disabled="disabled || membersLoading"
-            @click="members.refresh"
-            >{{ t('retry') }}</ElButton
-          >
-        </p>
-        <ElTable
-          :data="memberItems"
-          :empty-text="membersLoading || membersError ? ' ' : t('empty')"
-          ><ElTableColumn
-            prop="displayName"
-            :label="t('displayName')"
-          /><ElTableColumn prop="email" :label="t('email')" /><ElTableColumn
-            v-if="writableGroup"
-            :label="t('removeMember')"
-            ><template #default="{ row }"
-              ><ElButton
-                :disabled="disabled || membersLoading"
-                @click="removeMember(row as Member)"
-                >{{ t('removeMember') }}</ElButton
-              ></template
-            ></ElTableColumn
-          ></ElTable
+      <template #header>
+        <div
+          v-if="selected"
+          class="admin-drawer-head admin-drawer-head--member"
         >
-        <div class="pager">
-          <ElButton
-            :disabled="disabled || membersLoading || !memberHistory.length"
-            @click="members.previous"
-            >{{ t('previous') }}</ElButton
-          ><ElButton
-            :disabled="disabled || membersLoading || !memberNext"
-            @click="members.next"
-            >{{ t('next') }}</ElButton
-          >
+          <AdminEntityCell kind="group" :name="selected.name" />
+          <div class="admin-drawer-head__meta">
+            <span>{{ t('memberCount') }} · {{ selected.memberCount }}</span>
+            <span class="org-attr-tag">{{
+              selected.source === 'manual' ? t('manual') : t('mapped')
+            }}</span>
+          </div>
         </div>
-        <section v-if="writableGroup" class="edit-form">
-          <h3>{{ t('memberSelection') }}</h3>
-          <p v-if="!canPickMembers" class="muted">
-            {{ t('memberReadRequired') }}
+      </template>
+      <section v-if="selected" class="details">
+        <h2 class="visually-hidden">{{ selected.name }}</h2>
+        <div class="admin-drawer-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailTab === 'basic'"
+            @click="detailTab = 'basic'"
+          >
+            {{ t('basicInfo') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailTab === 'members'"
+            @click="detailTab = 'members'"
+          >
+            {{ t('groupMembers') }}
+          </button>
+        </div>
+
+        <section v-show="detailTab === 'basic'" :aria-label="t('basicInfo')">
+          <dl class="admin-facts">
+            <dt>{{ t('description') }}</dt>
+            <dd>{{ selected.description || '—' }}</dd>
+            <dt>{{ t('parentGroup') }}</dt>
+            <dd>{{ parentLabel(selected) }}</dd>
+            <dt>{{ t('memberCount') }}</dt>
+            <dd>{{ selected.memberCount }}</dd>
+            <dt>{{ t('source') }}</dt>
+            <dd>
+              {{
+                selected.source === 'manual'
+                  ? t('manual')
+                  : selected.source === 'mapped'
+                    ? t('mapped')
+                    : selected.source
+              }}
+            </dd>
+            <dt>{{ t('id') }}</dt>
+            <dd>
+              <AdminCopyableId
+                :value="selected.id"
+                :copy-label="t('copyId')"
+                :copied-label="t('copiedId')"
+              />
+            </dd>
+          </dl>
+          <p v-if="selected.source === 'mapped'" class="org-muted">
+            {{ t('mappedWarning') }}
           </p>
-          <template v-else>
-            <ElForm
-              :disabled="disabled || candidatesLoading"
-              @submit.prevent="searchMembers"
-              ><ElInput
-                v-model="memberQuery"
-                :aria-label="t('search')"
-                :placeholder="t('search')"
-              /><ElButton native-type="submit">{{
-                t('searchMembers')
-              }}</ElButton></ElForm
+          <div
+            v-if="writableGroup"
+            style="display: flex; gap: 8px; margin: 16px 0 0"
+          >
+            <ElButton
+              :disabled="disabled || !!groupsError"
+              @click="openEditor(selected)"
+              >{{ t('editGroup') }}</ElButton
             >
-            <p v-if="candidatesLoading" role="status">{{ t('loading') }}</p>
-            <p v-if="candidatesError" class="error" role="alert">
-              {{ t('optionsFailed') }} {{ candidatesError }}
-              <ElButton
-                :disabled="disabled || candidatesLoading"
-                @click="searchMembers"
-                >{{ t('reloadOptions') }}</ElButton
+            <ElButton
+              type="danger"
+              plain
+              :disabled="disabled"
+              @click="removeGroup"
+              >{{ t('deleteGroup') }}</ElButton
+            >
+          </div>
+        </section>
+
+        <section
+          v-show="detailTab === 'members'"
+          :aria-label="t('groupMembers')"
+        >
+          <AdminTableToolbar>
+            <template #filters>
+              <span class="org-muted"
+                >{{ t('memberCount') }} · {{ selected.memberCount }}</span
               >
-            </p>
-            <ElSelect
-              v-model="candidateId"
-              :aria-label="t('selectMember')"
-              :no-data-text="t('empty')"
-              :placeholder="t('selectMember')"
-              :disabled="disabled || candidatesLoading || !!candidatesError"
-              style="width: 100%"
-              ><ElOption
-                v-for="member in candidateItems"
-                :key="member.id"
-                :value="member.id"
-                :disabled="member.groupIds.includes(selected.id)"
-                :label="`${member.displayName} (${member.email || member.id})`"
-            /></ElSelect>
-            <div class="pager">
+            </template>
+            <template #actions>
               <ElButton
-                :disabled="
-                  disabled || candidatesLoading || !candidateHistory.length
-                "
-                @click="
-                  candidateId = '';
-                  candidates.previous();
-                "
-                >{{ t('previous') }}</ElButton
-              ><ElButton
-                :disabled="disabled || candidatesLoading || !candidateNext"
-                @click="
-                  candidateId = '';
-                  candidates.next();
-                "
-                >{{ t('next') }}</ElButton
-              ><ElButton
-                :disabled="
-                  disabled ||
-                  candidatesLoading ||
-                  !!candidatesError ||
-                  !candidateId
-                "
-                @click="addMember"
+                v-if="writableGroup"
+                type="primary"
+                :disabled="disabled || !canPickMembers"
+                @click="openPicker"
                 >{{ t('addMember') }}</ElButton
               >
-            </div>
+            </template>
+          </AdminTableToolbar>
+          <p v-if="writableGroup && !canPickMembers" class="org-muted">
+            {{ t('memberReadRequired') }}
+          </p>
+          <p v-if="membersLoading" role="status">{{ t('loading') }}</p>
+          <p v-if="membersError" class="org-error" role="alert">
+            {{ membersError }}
+            <ElButton
+              :disabled="disabled || membersLoading"
+              @click="members.refresh"
+              >{{ t('retry') }}</ElButton
+            >
+          </p>
+          <AdminEmptyState
+            v-if="
+              !membersLoading &&
+              !membersError &&
+              !memberItems.length &&
+              !memberHistory.length
+            "
+            :message="t('groupEmptyMembers')"
+          />
+          <template v-else>
+            <ElTable
+              :data="memberItems"
+              class="org-data-table"
+              :empty-text="membersLoading || membersError ? ' ' : t('empty')"
+            >
+              <ElTableColumn :label="t('displayName')" min-width="200">
+                <template #default="{ row }">
+                  <AdminEntityCell
+                    kind="member"
+                    :name="row.displayName"
+                    :secondary="row.email || undefined"
+                  />
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                v-if="writableGroup"
+                :label="t('removeMember')"
+                width="100"
+                align="right"
+                class-name="org-col-nowrap"
+              >
+                <template #default="{ row }">
+                  <button
+                    type="button"
+                    class="org-link-btn org-link-btn--danger"
+                    :disabled="disabled || membersLoading"
+                    @click="removeMember(row as Member)"
+                  >
+                    {{ t('removeMember') }}
+                  </button>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+            <AdminPagination
+              :loading="disabled || membersLoading"
+              :can-previous="!!memberHistory.length"
+              :can-next="!!memberNext"
+              :item-count="memberItems.length"
+              :page="memberPageIndex"
+              :page-size="memberPageSize"
+              :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
+              :max-limit="ORG_PAGE_LIMIT_MAX"
+              :summary="t('pageItems', { count: String(memberItems.length) })"
+              :page-size-label="t('pageSize')"
+              :page-label="t('pageNumber', { page: String(memberPageIndex) })"
+              :previous-label="t('previous')"
+              :next-label="t('next')"
+              :hide-when-idle="
+                !memberHistory.length && !memberNext && memberItems.length > 0
+              "
+              @previous="members.previous"
+              @next="members.next"
+              @update:page-size="changeMemberPageSize"
+            />
           </template>
         </section>
       </section>
-    </AdminDialog>
-    <ElDialog
-      :model-value="editor && canWrite"
-      :title="t(editTarget ? 'editGroup' : 'newGroup')"
-      :close-on-click-modal="false"
-      :show-close="!locked"
-      :close-on-press-escape="!locked"
-      @close="!locked && (editor = false)"
+    </AdminDetailDrawer>
+
+    <AdminFormDialog
+      :open="pickerOpen && writableGroup"
+      :title="t('pickMemberTitle')"
+      width="480px"
+      :locked="locked"
+      @close="pickerOpen = false"
     >
-      <p v-if="editTarget?.parentId">{{ t('parentLimit') }}</p>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="!canPickMembers" class="org-muted">
+        {{ t('memberReadRequired') }}
+      </p>
+      <template v-else>
+        <AdminTableToolbar>
+          <template #filters>
+            <ElInput
+              v-model="memberQuery"
+              :aria-label="t('searchMembers')"
+              :placeholder="t('searchMembers')"
+              :disabled="disabled || candidatesLoading"
+            />
+          </template>
+          <template #actions>
+            <ElButton
+              :disabled="disabled || candidatesLoading"
+              @click="searchMembers"
+              >{{ t('searchMembers') }}</ElButton
+            >
+          </template>
+        </AdminTableToolbar>
+        <p v-if="candidatesLoading" role="status">{{ t('loading') }}</p>
+        <p v-if="candidatesError" class="org-error" role="alert">
+          {{ t('optionsFailed') }} {{ candidatesError }}
+          <ElButton
+            :disabled="disabled || candidatesLoading"
+            @click="searchMembers"
+            >{{ t('reloadOptions') }}</ElButton
+          >
+        </p>
+        <ElSelect
+          v-model="candidateId"
+          :aria-label="t('selectMember')"
+          :no-data-text="t('empty')"
+          :placeholder="t('selectMember')"
+          :disabled="disabled || candidatesLoading || !!candidatesError"
+          style="width: 100%"
+        >
+          <ElOption
+            v-for="member in candidateItems"
+            :key="member.id"
+            :value="member.id"
+            :disabled="!!selected && member.groupIds.includes(selected.id)"
+            :label="`${member.displayName} (${member.email || member.id})`"
+          />
+        </ElSelect>
+        <AdminPagination
+          :loading="disabled || candidatesLoading"
+          :can-previous="!!candidateHistory.length"
+          :can-next="!!candidateNext"
+          :item-count="candidateItems.length"
+          :page="candidatePageIndex"
+          :page-size="candidatePageSize"
+          :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
+          :max-limit="ORG_PAGE_LIMIT_MAX"
+          :summary="t('pageItems', { count: String(candidateItems.length) })"
+          :page-size-label="t('pageSize')"
+          :page-label="t('pageNumber', { page: String(candidatePageIndex) })"
+          :previous-label="t('previous')"
+          :next-label="t('next')"
+          @previous="
+            candidateId = '';
+            candidates.previous();
+          "
+          @next="
+            candidateId = '';
+            candidates.next();
+          "
+          @update:page-size="changeCandidatePageSize"
+        />
+      </template>
+      <template #footer>
+        <ElButton :disabled="locked" @click="pickerOpen = false">{{
+          t('cancel')
+        }}</ElButton>
+        <ElButton
+          type="primary"
+          :disabled="
+            disabled ||
+            candidatesLoading ||
+            !!candidatesError ||
+            !candidateId ||
+            !canPickMembers
+          "
+          @click="addMember"
+          >{{ t('confirmAddMember') }}</ElButton
+        >
+      </template>
+    </AdminFormDialog>
+
+    <AdminFormDialog
+      :open="editor && canWrite"
+      :title="t(editTarget ? 'editGroup' : 'newGroup')"
+      width="460px"
+      :locked="locked"
+      @close="editor = false"
+    >
+      <p v-if="editTarget?.parentId" class="org-muted">
+        {{ t('parentLimit') }}
+      </p>
+      <p v-if="error" class="org-error" role="alert">{{ error }}</p>
       <ElForm
-        :disabled="disabled || !!listError"
+        :disabled="disabled || !!groupsError"
         label-position="top"
         @submit.prevent="save"
       >
-        <ElFormItem :label="t('name')"
-          ><ElInput v-model="name" maxlength="100" :aria-label="t('name')"
-        /></ElFormItem>
-        <ElFormItem :label="t('description')"
-          ><ElInput
+        <ElFormItem :label="t('name')">
+          <ElInput v-model="name" maxlength="100" :aria-label="t('name')" />
+        </ElFormItem>
+        <ElFormItem :label="t('description')">
+          <ElInput
             v-model="description"
             maxlength="500"
             type="textarea"
             :aria-label="t('description')"
-        /></ElFormItem>
-        <ElFormItem :label="t('parentGroup')"
-          ><ElSelect
+          />
+        </ElFormItem>
+        <ElFormItem :label="t('parentGroup')">
+          <ElSelect
             v-model="parentId"
             :aria-label="t('parentGroup')"
             :no-data-text="t('empty')"
+            :placeholder="t('parentGroup')"
             style="width: 100%"
-            ><ElOption
+          >
+            <ElOption
               v-if="!editTarget?.parentId"
               value=""
-              :label="t('noParent')" /><ElOption
+              :label="t('noParent')"
+            />
+            <ElOption
               v-for="parent in parents"
               :key="parent.id"
               :value="parent.id"
-              :label="parent.name" /></ElSelect
-        ></ElFormItem>
-        <ElButton
-          native-type="submit"
-          type="primary"
-          :disabled="!name.trim()"
-          >{{ t('save') }}</ElButton
-        ><ElButton @click="editor = false">{{ t('cancel') }}</ElButton>
+              :label="parent.name"
+            />
+          </ElSelect>
+        </ElFormItem>
       </ElForm>
-    </ElDialog>
+      <template #footer>
+        <ElButton :disabled="locked" @click="editor = false">{{
+          t('cancel')
+        }}</ElButton>
+        <ElButton
+          type="primary"
+          :disabled="!name.trim() || disabled || !!groupsError"
+          @click="save"
+          >{{ editTarget ? t('saveChanges') : t('createGroup') }}</ElButton
+        >
+      </template>
+    </AdminFormDialog>
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
       @confirm="access.confirm"
       @cancel="!busy && (pending = undefined)"
     />
-  </div>
+  </OrgModuleShell>
 </template>

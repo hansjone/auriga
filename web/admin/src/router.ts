@@ -23,13 +23,17 @@ import InvitationsView from './views/InvitationsView.vue';
 import QuotasView from './views/QuotasView.vue';
 import RolesView from './views/RolesView.vue';
 import ResourceCenterView from './views/resources/ResourceCenterView.vue';
+import ResourceDetailView from './views/resources/ResourceDetailView.vue';
+import ResourceReviewWorkbenchView from './views/resources/ResourceReviewWorkbenchView.vue';
 
 import IdentityProvidersView from './views/IdentityProvidersView.vue';
 import SettingsView from './views/SettingsView.vue';
 import WorkflowUnavailableView from './views/WorkflowUnavailableView.vue';
 import OverviewView from './views/OverviewView.vue';
 import RelayView from './views/models/RelayView.vue';
+import ModelsManageView from './views/models/ModelsManageView.vue';
 import ProvidersView from './views/models/ProvidersView.vue';
+import PoolDetailView from './views/models/PoolDetailView.vue';
 import KeysView from './views/models/KeysView.vue';
 import UsageView from './views/models/UsageView.vue';
 import { navigation } from './admin/navigation';
@@ -43,6 +47,7 @@ const existing = new Set([
   '/security/egress',
   '/security/credentials',
   '/runtime/devices',
+  '/runtime/maintenance',
   '/ops/upgrades',
   '/ops/backups',
   '/ops/lifecycle',
@@ -64,6 +69,7 @@ const existing = new Set([
   '/roles',
   '/providers',
   '/models/relay',
+  '/models/manage',
   '/models/usage',
   '/models/keys',
 ]);
@@ -107,6 +113,22 @@ export const router = createRouter({
           }),
         ),
         {
+          path: 'resources/:kind(plugins|skills)/packages/:packageId',
+          component: ResourceDetailView,
+          props: (to) => ({
+            kind: to.params.kind === 'skills' ? 'skill' : 'plugin',
+            packageId: String(to.params.packageId),
+          }),
+        },
+        {
+          path: 'resources/:kind(plugins|skills)/reviews/:reviewId',
+          component: ResourceReviewWorkbenchView,
+          props: (to) => ({
+            kind: to.params.kind === 'skills' ? 'skill' : 'plugin',
+            reviewId: String(to.params.reviewId),
+          }),
+        },
+        {
           path: 'resources/:kind(plugins|skills)/:phase(review|published|distribution)?',
           component: ResourceCenterView,
           props: (to) => ({
@@ -122,10 +144,16 @@ export const router = createRouter({
         },
         {
           path: 'instances/migration',
-          component: () =>
-            import('./views/placements/PlacementAdministration.vue'),
+          redirect: (to) => ({
+            path: '/runtime/maintenance',
+            query: { ...to.query, panel: 'migration' },
+          }),
         },
         { path: 'runtime/devices', component: DevicesView },
+        {
+          path: 'runtime/maintenance',
+          component: () => import('./views/MaintenanceView.vue'),
+        },
         { path: 'nodes', component: NodesView },
         { path: 'instances', component: InstancesView },
         { path: 'groups', component: GroupsView },
@@ -135,9 +163,24 @@ export const router = createRouter({
         { path: 'providers', component: IdentityProvidersView },
         { path: 'settings', component: SettingsView },
         { path: 'models/relay', component: RelayView },
-        { path: 'models/providers', component: ProvidersView },
+        { path: 'models/manage', component: ModelsManageView },
+        {
+          path: 'models/providers',
+          redirect: { path: '/models/manage', query: { panel: 'providers' } },
+        },
+        {
+          path: 'models/pools/:poolId',
+          component: PoolDetailView,
+          props: true,
+        },
+        {
+          path: 'models/pools',
+          redirect: { path: '/models/manage', query: { panel: 'pools' } },
+        },
         { path: 'models/keys', component: KeysView },
         { path: 'models/usage', component: UsageView },
+        // Keep for tests that mount ProvidersView directly without the shell.
+        { path: 'models/providers-legacy', component: ProvidersView },
         {
           path: 'models/:pathMatch(.*)*',
           component: WorkflowUnavailableView,

@@ -262,15 +262,25 @@ async function render(component: Component, locale: 'zh-CN' | 'en' = 'zh-CN') {
     attachTo: document.body,
     global: {
       plugins: [createAurigaI18n(locale), ElementPlus],
+      stubs: {
+        RouterLink: { template: '<span><slot /></span>', props: ['to'] },
+      },
     },
   });
   await flushPromises();
   return wrapper;
 }
 async function click(label: string) {
-  const button = wrapper!
+  const matches = wrapper!
     .findAll('button')
-    .find((item) => item.text() === label);
+    .filter(
+      (item) =>
+        item.text() === label || item.attributes('aria-label') === label,
+    );
+  // Prefer the real DOM disabled flag — attribute "" is still disabled.
+  const button =
+    matches.find((item) => !(item.element as HTMLButtonElement).disabled) ??
+    matches[0];
   expect(button, label).toBeDefined();
   await button!.trigger('click');
   await flushPromises();
@@ -401,7 +411,7 @@ describe('invitation management', () => {
   it('clears the result when a filter changes or an invitation is revoked', async () => {
     await render(InvitationsView);
     await createInvitation();
-    await choose('状态', 'active');
+    await choose('全部状态', 'active');
     expect(wrapper!.text()).not.toContain(returnedUrl);
     await createInvitation();
     await click('撤销邀请');
@@ -669,7 +679,7 @@ describe('invitation management', () => {
   });
   it('filters status and uses opaque next/previous cursors', async () => {
     intercept = (path) => {
-      if (path === '/api/org/v1/admin/invitations?limit=50')
+      if (path === '/api/org/v1/admin/invitations?limit=20')
         return Promise.resolve(
           json({ items: invitations, nextCursor: 'opaque+/cursor' }),
         );
@@ -683,9 +693,9 @@ describe('invitation management', () => {
     expect(wrapper!.text()).toContain('已用完');
     await click('上一页');
     expect(wrapper!.text()).toContain('可使用');
-    await choose('状态', 'revoked');
+    await choose('全部状态', 'revoked');
     expect(calls.at(-1)?.path).toBe(
-      '/api/org/v1/admin/invitations?limit=50&status=revoked',
+      '/api/org/v1/admin/invitations?limit=20&status=revoked',
     );
     expect(wrapper!.text()).toContain('暂无数据');
   });
@@ -742,13 +752,13 @@ describe('invitation management', () => {
   it('rejects an old response after a status filter changes', async () => {
     let resolve!: (response: Response) => void;
     intercept = (path) =>
-      path === '/api/org/v1/admin/invitations?limit=50'
+      path === '/api/org/v1/admin/invitations?limit=20'
         ? new Promise((done) => {
             resolve = done;
           })
         : undefined;
     await render(InvitationsView);
-    await choose('状态', 'expired');
+    await choose('全部状态', 'expired');
     resolve(json({ items: invitations }));
     await flushPromises();
     expect(wrapper!.text()).toContain('暂无数据');
@@ -892,9 +902,11 @@ describe('group management', () => {
   it('selects a real member to add and confirms removal from a group', async () => {
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
+    await click('加入成员');
     await click('搜索成员');
     await choose('选择要加入的成员', memberId);
-    await click('加入成员');
+    await click('确认加入');
     await confirm();
     expect(writes()[0].path).toBe(
       `/api/org/v1/admin/groups/${groupId}/members/${memberId}`,
@@ -908,25 +920,27 @@ describe('group management', () => {
   });
   it('keeps candidate selection empty on option failure and supports retry', async () => {
     fail = {
-      path: '/api/org/v1/admin/members?limit=50',
+      path: '/api/org/v1/admin/members?limit=20',
       method: 'GET',
       status: 503,
       code: 'common.unavailable',
     };
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
+    await click('加入成员');
     await click('搜索成员');
     expect(wrapper!.text()).toContain('选项加载失败');
     expect(
       wrapper!
         .findAll('button')
-        .find((item) => item.text() === '加入成员')!
+        .find((item) => item.text() === '确认加入')!
         .attributes('disabled'),
     ).toBeDefined();
     fail = undefined;
     await click('重新加载选项');
     await choose('选择要加入的成员', memberId);
-    await click('加入成员');
+    await click('确认加入');
     await confirm();
     expect(writes()).toHaveLength(1);
   });
@@ -934,11 +948,18 @@ describe('group management', () => {
     permissions = ['org.groups.read', 'org.groups.write'];
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
     expect(wrapper!.text()).toContain('选择新成员需要成员查看权限');
     expect(calls.some((call) => call.path.includes('/admin/members?'))).toBe(
       false,
     );
-    expect(wrapper!.find('input').exists()).toBe(false);
+    expect(
+      wrapper!
+        .findAll('button')
+        .find((item) => item.text() === '加入成员')!
+        .attributes('disabled'),
+    ).toBeDefined();
+    expect(wrapper!.text()).not.toContain('选择要加入的成员');
   });
   it('shows server grant rejection without claiming member addition', async () => {
     fail = {
@@ -949,9 +970,11 @@ describe('group management', () => {
     };
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
+    await click('加入成员');
     await click('搜索成员');
     await choose('选择要加入的成员', memberId);
-    await click('加入成员');
+    await click('确认加入');
     await confirm();
     expect(wrapper!.text()).toContain('org.grant_exceeds_own');
     expect(members[0].groupIds).toEqual([]);
@@ -959,7 +982,7 @@ describe('group management', () => {
   });
   it('pages group members with opaque cursors', async () => {
     intercept = (path) => {
-      if (path === `/api/org/v1/admin/groups/${groupId}/members?limit=50`)
+      if (path === `/api/org/v1/admin/groups/${groupId}/members?limit=20`)
         return Promise.resolve(
           json({ items: [members[0]], nextCursor: 'member+/cursor' }),
         );
@@ -970,6 +993,7 @@ describe('group management', () => {
     };
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
     await click('下一页');
     expect(wrapper!.text()).toContain('Bob');
     await click('上一页');
@@ -986,6 +1010,8 @@ describe('group management', () => {
   it('clears an old member selection after group changes', async () => {
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
+    await click('加入成员');
     await click('搜索成员');
     await choose('选择要加入的成员', memberId);
     const detailsButtons = wrapper!
@@ -993,25 +1019,27 @@ describe('group management', () => {
       .filter((button) => button.text() === '详情');
     await detailsButtons[1].trigger('click');
     await flushPromises();
-    expect(wrapper!.get('h2').text()).toBe('Example parent');
+    expect(wrapper!.get('section.details h2').text()).toBe('Example parent');
+    await click('分组成员');
+    expect(wrapper!.text()).not.toContain('选择要加入的成员');
     expect(
       wrapper!
         .findAll('button')
         .find((button) => button.text() === '加入成员')!
-        .attributes('disabled'),
-    ).toBeDefined();
+        .exists(),
+    ).toBe(true);
   });
 });
 
 describe('permissions and API boundaries', () => {
   it('clears the invitation main list on read revocation while retaining the denial error', async () => {
     await render(InvitationsView);
-    expect(wrapper!.text()).toContain(invitationId);
+    expect(wrapper!.text()).toContain(`${invitationId.slice(0, 8)}…`);
     await click('撤销邀请');
     permissions = [];
     await confirm();
     expect(writes()).toHaveLength(0);
-    expect(wrapper!.text()).not.toContain(invitationId);
+    expect(wrapper!.text()).not.toContain(`${invitationId.slice(0, 8)}…`);
     expect(wrapper!.text()).toContain('common.forbidden');
   });
   it('clears group rows and details on read revocation while retaining the denial error', async () => {
@@ -1027,9 +1055,11 @@ describe('permissions and API boundaries', () => {
   it('does not add a selected member after member-read permission is revoked', async () => {
     await render(GroupsView);
     await click('详情');
+    await click('分组成员');
+    await click('加入成员');
     await click('搜索成员');
     await choose('选择要加入的成员', memberId);
-    await click('加入成员');
+    await click('确认加入');
     permissions = ['org.groups.read', 'org.groups.write'];
     await confirm();
     expect(writes()).toHaveLength(0);

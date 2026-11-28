@@ -71,14 +71,21 @@ it('creates exact scoped required/default/optional rules and keeps registration 
     } as never,
     etag: '"1"',
   });
+  vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
   const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+  await flushPromises();
+  await view.get('[data-testid="assignment-create"]').trigger('click');
+  await flushPromises();
+  const advanced = view.get('[data-testid="assignment-advanced"]');
+  advanced.element.setAttribute('open', '');
+  await advanced.trigger('toggle');
   await flushPromises();
   await view.get('[data-testid="assignment-package"]').setValue('p');
   await view.get('[data-testid="assignment-version"]').setValue('v');
   await view.get('[data-testid="assignment-scope"]').setValue('tenant');
   for (const mode of ['required', 'default', 'optional']) {
     await view.get('[data-testid="assignment-mode"]').setValue(mode);
-    await view.get('form').trigger('submit');
+    await view.get('[data-testid="assignment-form"]').trigger('submit');
     await flushPromises();
     await view.get('[data-testid="confirm"]').trigger('click');
     await flushPromises();
@@ -86,7 +93,15 @@ it('creates exact scoped required/default/optional rules and keeps registration 
       { identity, scope: 'tenant', targetId: 'tenant', installationMode: mode },
       expect.any(String),
     );
-    expect(view.text()).toContain('已登记');
+    await view.get('[data-testid="assignment-create"]').trigger('click');
+    await flushPromises();
+    const again = view.get('[data-testid="assignment-advanced"]');
+    again.element.setAttribute('open', '');
+    await again.trigger('toggle');
+    await flushPromises();
+    await view.get('[data-testid="assignment-package"]').setValue('p');
+    await view.get('[data-testid="assignment-version"]').setValue('v');
+    await view.get('[data-testid="assignment-scope"]').setValue('tenant');
   }
 });
 it('loads rules after the parent finishes loading the main distribution page', async () => {
@@ -112,6 +127,7 @@ it('uses the exact rule revision to remove, preserves retry fingerprint, then re
     );
   await flushPromises();
   await view.get('[data-testid="assignment-detail"]').trigger('click');
+  await flushPromises();
   expect(view.text()).toContain('group');
   await view.get('[data-testid="assignment-remove"]').trigger('click');
   await view.get('[data-testid="confirm"]').trigger('click');

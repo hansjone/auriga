@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { devicesApi } from '../src/admin/devicesApi';
 import { apiClient } from '../src/api';
 import { router } from '../src/router';
@@ -118,7 +118,12 @@ const device = {
 function page() {
   wrapper = mount(DevicesView, {
     attachTo: document.body,
-    global: { plugins: [ElementPlus, createAurigaI18n()] },
+    global: {
+      plugins: [ElementPlus, createAurigaI18n()],
+      stubs: {
+        RouterLink: { template: '<a><slot /></a>', props: ['to'] },
+      },
+    },
   });
   return wrapper;
 }
@@ -187,27 +192,36 @@ describe('field terminals page', () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({
       permissions: ['iam.network.manage'],
     } as never);
+    const onlineDevice = {
+      ...device,
+      online: 'online' as const,
+      lastHeartbeatAt: '2026-11-11T12:00:00Z',
+    };
     vi.spyOn(devicesApi, 'list').mockResolvedValue({
-      items: [
-        {
-          ...device,
-          online: 'online',
-          lastHeartbeatAt: '2026-11-11T12:00:00Z',
-        },
-      ],
+      items: [onlineDevice],
     });
+    vi.spyOn(devicesApi, 'get').mockResolvedValue(onlineDevice);
     const view = page();
     await flushPromises();
-    expect(view.text()).toContain('2026-11-11T12:00:00Z');
     expect(view.text()).toContain('在线');
+    await view
+      .findAll('button')
+      .find((button) => button.text().trim() === '详情')!
+      .trigger('click');
+    await flushPromises();
+    expect(view.find('time[datetime="2026-11-11T12:00:00Z"]').exists()).toBe(
+      true,
+    );
     vi.mocked(devicesApi.list).mockResolvedValue({ items: [device] });
     await view
       .findAll('button')
-      .find((button) => button.text() === '刷新')!
+      .find((button) => button.text().includes('刷新'))!
       .trigger('click');
     await flushPromises();
     expect(view.text()).toContain('状态未知');
-    expect(view.text()).not.toContain('2026-11-11T12:00:00Z');
+    expect(view.find('time[datetime="2026-11-11T12:00:00Z"]').exists()).toBe(
+      false,
+    );
   });
   it('rejects missing permissions before listing', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({

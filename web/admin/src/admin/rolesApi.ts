@@ -32,8 +32,9 @@ export const rolesApi = {
     }),
   delete: (roleId: string) =>
     apiClient.delete<void>(`${base}/roles/${id(roleId)}`),
-  bindings(roleId: string, cursor?: string) {
-    const query = new URLSearchParams({ roleId, limit: '50' });
+  bindings(roleId: string, cursor?: string, limit = 20) {
+    const safe = Math.min(200, Math.max(1, limit));
+    const query = new URLSearchParams({ roleId, limit: String(safe) });
     if (cursor) query.set('cursor', cursor);
     return apiClient.get<BindingList>(`${base}/role-bindings?${query}`);
   },

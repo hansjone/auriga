@@ -15,14 +15,14 @@
 }
 .management h1 {
   margin: 0;
-  font-size: 1.375rem;
+  font-size: 24px;
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   line-height: 1.3;
 }
 .management h2 {
   margin: 0;
-  font-size: 1.0625rem;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -30,8 +30,9 @@
   margin-top: 1.25rem;
   padding: 1.125rem 1.25rem;
   border: 1px solid var(--auriga-border);
-  border-radius: 10px;
+  border-radius: var(--admin-radius, 8px);
   background: var(--auriga-surface);
+  box-shadow: none;
 }
 .management .details dl {
   display: grid;

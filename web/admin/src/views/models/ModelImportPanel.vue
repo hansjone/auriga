@@ -8,6 +8,7 @@ import {
   type RelayPool,
   type RelayProvider,
 } from '../../admin/relayApi';
+import AdminStepper from '../../admin/ui/AdminStepper.vue';
 import { useRelayI18n } from './relayMessages';
 import {
   capabilityLimits,
@@ -22,6 +23,7 @@ import {
   createCapabilityPolicy,
   validCapabilityPolicy,
 } from './poolCapabilities';
+import { formatUsd, microsFromUsd } from './relayFormat';
 const props = defineProps<{
   providers: RelayProvider[];
   pools: RelayPool[];
@@ -42,9 +44,10 @@ const providerId = ref(props.providerId),
   rows = ref<ImportRow[]>([]);
 const loading = ref(false),
   running = ref(false),
-  preview = ref(false),
+  step = ref(1),
   confirmed = ref(false),
   failure = ref('');
+const expanded = ref<Record<string, boolean>>({});
 const inputPrice = ref<number | ''>(''),
   outputPrice = ref<number | ''>('');
 const recommendedContext = ref(0),
@@ -68,12 +71,14 @@ const frozen = computed(() => rows.value.some((v) => !!v.body));
 const pendingRows = computed(() =>
   rows.value.filter((v) => v.status !== 'saved' && v.status !== 'conflict'),
 );
+const inputMicros = computed(() => microsFromUsd(inputPrice.value));
+const outputMicros = computed(() => microsFromUsd(outputPrice.value));
 const validPrice = computed(
   () =>
-    Number.isSafeInteger(inputPrice.value) &&
-    Number(inputPrice.value) > 0 &&
-    Number.isSafeInteger(outputPrice.value) &&
-    Number(outputPrice.value) > 0,
+    inputMicros.value !== null &&
+    inputMicros.value > 0 &&
+    outputMicros.value !== null &&
+    outputMicros.value > 0,
 );
 const validRecommendations = computed(
   () =>
@@ -92,6 +97,11 @@ const ready = computed(
 const selectedCount = computed(
   () => rows.value.filter((v) => v.status === 'saved').length,
 );
+const stepLabels = computed(() => [
+  t('importStepSelect'),
+  t('importStepConfigure'),
+  t('importStepConfirm'),
+]);
 watch(
   () =>
     JSON.stringify([
@@ -145,7 +155,7 @@ async function fetchModels() {
   models.value = [];
   selected.value = [];
   rows.value = [];
-  preview.value = false;
+  step.value = 1;
   confirmed.value = false;
   failure.value = '';
   query.value = '';
@@ -153,6 +163,7 @@ async function fetchModels() {
   outputPrice.value = '';
   recommendedContext.value = 0;
   recommendedOutput.value = 0;
+  expanded.value = {};
   if (!providerId.value || !writable.value) return;
   catalogController = new globalThis.AbortController();
   loading.value = true;
@@ -205,7 +216,25 @@ function prepare() {
       };
     });
   for (const row of rows.value) updateRow(row);
-  preview.value = true;
+  expanded.value = Object.fromEntries(
+    rows.value.map((row) => [row.key, false]),
+  );
+  step.value = 2;
+  confirmed.value = false;
+}
+function goConfirm() {
+  if (!rows.value.length || running.value) return;
+  step.value = 3;
+  confirmed.value = false;
+}
+function backToSelect() {
+  if (running.value || frozen.value) return;
+  step.value = 1;
+  confirmed.value = false;
+}
+function backToConfigure() {
+  if (running.value) return;
+  step.value = 2;
   confirmed.value = false;
 }
 function suggestUnknown() {
@@ -262,6 +291,11 @@ function effectiveText(row: ImportRow, dimension: 'context' | 'output') {
     t('capabilityOrigin_' + origin)
   );
 }
+function priceLabel(usd: number | '') {
+  const micros = microsFromUsd(usd);
+  if (micros === null || micros <= 0) return '';
+  return `${formatUsd(micros)} ${t('priceUsdPerMillion')}`;
+}
 async function run() {
   if (!ready.value || !confirmed.value || running.value || !writable.value)
     return;
@@ -309,8 +343,8 @@ async function run() {
             ],
             price: {
               currency: 'USD',
-              inputMicrosPerMillionTokens: Number(inputPrice.value),
-              outputMicrosPerMillionTokens: Number(outputPrice.value),
+              inputMicrosPerMillionTokens: inputMicros.value!,
+              outputMicrosPerMillionTokens: outputMicros.value!,
               version: browserUuid(),
               // Leave headroom for browser/server clock skew; the server also
               // tolerates a short lead, but the browser clock is not authority.
@@ -410,134 +444,169 @@ async function run() {
     data-testid="model-import-panel"
     :aria-label="t('importTitle')"
   >
-    <header>
-      <div>
-        <h2>{{ t('importTitle') }}</h2>
-        <p>{{ t('importIntro') }}</p>
-      </div>
-      <button type="button" @click="close">{{ t('close') }}</button>
-    </header>
-    <p class="relay-hint">{{ t('importCatalogOnly') }}</p>
-    <p v-if="failure" role="alert">{{ failure }}</p>
-    <div class="relay-toolbar">
-      <label
-        >{{ t('providers')
-        }}<select
-          v-model="providerId"
-          name="importProvider"
-          :disabled="running || frozen"
-          @change="fetchModels"
-        >
-          <option
-            v-for="p in providers"
-            :key="p.id"
-            :value="p.id"
-            :disabled="!p.hasCredential || !p.configuration.enabled"
-          >
-            {{ p.configuration.name }}
-          </option>
-        </select></label
-      >
-      <button
-        type="button"
-        :disabled="loading || running || frozen || !writable"
-        @click="fetchModels"
-      >
-        {{ t('fetchModels') }}
-      </button>
-    </div>
-    <p v-if="loading" role="status">{{ t('loading') }}</p>
-    <template v-if="!preview">
-      <div class="relay-toolbar">
-        <label class="relay-search"
-          >{{ t('importSearch')
-          }}<input
-            v-model="query"
-            name="importSearch"
-            type="search"
-            :placeholder="t('importSearch')" /></label
-        ><button type="button" @click="selectVisible(true)">
-          {{ t('importSelectVisible') }}</button
-        ><button type="button" @click="selectVisible(false)">
-          {{ t('importClearVisible') }}</button
-        ><span>{{ t('importSelected', { count: selected.length }) }}</span>
-      </div>
-      <div class="relay-catalog" :aria-label="t('models')">
+    <div class="relay-import__body">
+      <p class="muted org-filter-hint">{{ t('importIntro') }}</p>
+      <AdminStepper :steps="stepLabels" :current="step" />
+      <p v-if="step === 1" class="muted org-filter-hint">
+        {{ t('importCatalogOnly') }}
+      </p>
+      <p v-if="failure" role="alert">{{ failure }}</p>
+      <div v-if="step === 1" class="relay-toolbar">
         <label
-          v-for="model in visible"
-          :key="model.id"
-          class="relay-catalog-row"
-          ><input
-            v-model="selected"
-            type="checkbox"
-            :value="model.id"
-            :disabled="!writable"
-          /><span
-            ><strong>{{ model.id }}</strong
-            ><small>{{
-              existing.has(suggestPublicId(model.id))
-                ? t('importExistingAlias')
-                : source(model)
-            }}</small></span
-          ><span class="relay-capacity"
-            >{{ capabilityLimits(model).context?.toLocaleString() ?? '—' }} /
-            {{ capabilityLimits(model).output?.toLocaleString() ?? '—' }}</span
-          ></label
+          >{{ t('providers')
+          }}<select
+            v-model="providerId"
+            name="importProvider"
+            :disabled="running || frozen || step > 1"
+            @change="fetchModels"
+          >
+            <option
+              v-for="p in providers"
+              :key="p.id"
+              :value="p.id"
+              :disabled="!p.hasCredential || !p.configuration.enabled"
+            >
+              {{ p.configuration.name }}
+            </option>
+          </select></label
         >
-        <p v-if="!loading && !visible.length">{{ t('catalogEmpty') }}</p>
-      </div>
-      <button
-        type="button"
-        class="relay-primary"
-        data-testid="import-preview"
-        :disabled="!selected.length || !writable"
-        @click="prepare"
-      >
-        {{ t('importPreview', { count: selected.length }) }}
-      </button>
-    </template>
-    <template v-else>
-      <div class="relay-toolbar">
         <button
           type="button"
-          :disabled="running || frozen"
-          @click="
-            preview = false;
-            confirmed = false;
-          "
+          :disabled="loading || running || frozen || !writable || step > 1"
+          @click="fetchModels"
         >
-          {{ t('importBack') }}</button
-        ><button
-          type="button"
-          :disabled="running || frozen"
-          data-testid="import-use-suggested"
-          @click="suggestUnknown"
-        >
-          {{ t('importSuggest') }}
+          {{ t('fetchModels') }}
         </button>
-        <p>{{ t('importSuggestNote') }}</p>
       </div>
-      <div class="usage-table relay-import-table">
-        <table>
-          <thead>
-            <tr>
-              <th>{{ t('model') }}</th>
-              <th>{{ t('poolId') }}</th>
-              <th>{{ t('context') }}</th>
-              <th>{{ t('output') }}</th>
-              <th>{{ t('source') }}</th>
-              <th>{{ t('status') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="(row, index) in rows"
-              :key="row.key"
-              :data-testid="'import-row-' + index"
-            >
-              <td>{{ row.model.id }}</td>
-              <td>
-                <input
+      <p v-if="loading" role="status">{{ t('loading') }}</p>
+
+      <template v-if="step === 1">
+        <div class="relay-toolbar">
+          <label class="relay-search"
+            ><input
+              v-model="query"
+              name="importSearch"
+              type="search"
+              :placeholder="t('importSearch')"
+              :aria-label="t('importSearch')"
+          /></label>
+          <button type="button" @click="selectVisible(true)">
+            {{ t('importSelectVisible') }}
+          </button>
+          <button type="button" @click="selectVisible(false)">
+            {{ t('importClearVisible') }}
+          </button>
+          <span>{{ t('importSelected', { count: selected.length }) }}</span>
+        </div>
+        <div class="relay-catalog" :aria-label="t('models')">
+          <label
+            v-for="model in visible"
+            :key="model.id"
+            class="relay-catalog-row"
+            ><input
+              v-model="selected"
+              type="checkbox"
+              :value="model.id"
+              :disabled="!writable"
+            /><span
+              ><strong>{{ model.id }}</strong
+              ><small>{{
+                existing.has(suggestPublicId(model.id))
+                  ? t('importExistingAlias')
+                  : source(model)
+              }}</small></span
+            ><span class="relay-capacity"
+              >{{ capabilityLimits(model).context?.toLocaleString() ?? '—' }} /
+              {{
+                capabilityLimits(model).output?.toLocaleString() ?? '—'
+              }}</span
+            ></label
+          >
+          <p v-if="!loading && !visible.length">{{ t('catalogEmpty') }}</p>
+        </div>
+      </template>
+
+      <template v-else-if="step === 2">
+        <div class="relay-toolbar">
+          <button
+            type="button"
+            :disabled="running || frozen"
+            data-testid="import-use-suggested"
+            @click="suggestUnknown"
+          >
+            {{ t('importSuggest') }}
+          </button>
+          <p class="muted org-filter-hint" style="margin: 0">
+            {{ t('importSuggestNote') }}
+          </p>
+        </div>
+        <div class="relay-form-grid">
+          <label
+            >{{ t('capabilityRecommendedContext')
+            }}<input
+              v-model.number="recommendedContext"
+              name="importRecommendedContext"
+              type="number"
+              min="0"
+              max="9007199254740991"
+              :disabled="running || frozen"
+          /></label>
+          <label
+            >{{ t('capabilityRecommendedOutput')
+            }}<input
+              v-model.number="recommendedOutput"
+              name="importRecommendedOutput"
+              type="number"
+              min="0"
+              max="9007199254740991"
+              :disabled="running || frozen"
+          /></label>
+          <label
+            >{{ t('priceInput')
+            }}<input
+              v-model.number="inputPrice"
+              name="importInputPrice"
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              :disabled="running || frozen"
+            />
+            <small v-if="priceLabel(inputPrice)">{{
+              priceLabel(inputPrice)
+            }}</small></label
+          ><label
+            >{{ t('priceOutput')
+            }}<input
+              v-model.number="outputPrice"
+              name="importOutputPrice"
+              type="number"
+              min="0.000001"
+              step="0.000001"
+              :disabled="running || frozen"
+            />
+            <small v-if="priceLabel(outputPrice)">{{
+              priceLabel(outputPrice)
+            }}</small></label
+          >
+          <p class="relay-wide muted org-filter-hint">
+            {{ t('importPriceNote') }}
+          </p>
+        </div>
+        <div class="relay-import-rows" :aria-label="t('importStepConfigure')">
+          <article
+            v-for="(row, index) in rows"
+            :key="row.key"
+            class="relay-import-row"
+            :data-testid="'import-row-' + index"
+          >
+            <div class="relay-import-row__summary">
+              <div>
+                <strong>{{ row.model.id }}</strong>
+                <small>{{ source(row.model) }}</small>
+              </div>
+              <label
+                >{{ t('poolId')
+                }}<input
                   v-model="row.id"
                   :aria-label="t('poolId') + ' ' + row.model.id"
                   :name="'importAlias' + index"
@@ -546,144 +615,286 @@ async function run() {
                   @input="aliasChanged(row)"
                 /><small v-if="rowError(row, rows, existing)" role="alert">{{
                   t(rowError(row, rows, existing)!)
-                }}</small>
-              </td>
-              <td>
+                }}</small></label
+              >
+              <button
+                type="button"
+                :aria-expanded="expanded[row.key] ? 'true' : 'false'"
+                @click="expanded[row.key] = !expanded[row.key]"
+              >
+                {{ t('importRowAdvanced') }}
+              </button>
+            </div>
+            <div v-show="expanded[row.key]" class="relay-import-row__advanced">
+              <div>
                 <small :data-testid="'import-context-upstream-' + index">{{
                   upstreamText(row, 'context')
                 }}</small>
-                <select
-                  v-model="row.contextMode"
-                  :name="'importContextMode' + index"
-                  :disabled="running || !!row.body"
-                  @change="updateRow(row)"
-                >
-                  <option value="inherit">{{ t('capabilityInherit') }}</option>
-                  <option value="manual">{{ t('capabilityManual') }}</option>
-                </select>
-                <input
-                  v-model.number="row.context"
-                  :name="'importContext' + index"
-                  type="number"
-                  min="0"
-                  max="9007199254740991"
-                  :aria-label="t('context') + ' ' + row.model.id"
-                  :disabled="running || !!row.body"
-                  @input="row.contextMode = 'manual'"
-                />
+                <label
+                  >{{ t('context')
+                  }}<select
+                    v-model="row.contextMode"
+                    :name="'importContextMode' + index"
+                    :disabled="running || !!row.body"
+                    @change="updateRow(row)"
+                  >
+                    <option value="inherit">
+                      {{ t('capabilityInherit') }}
+                    </option>
+                    <option value="manual">{{ t('capabilityManual') }}</option>
+                  </select>
+                  <input
+                    v-model.number="row.context"
+                    :name="'importContext' + index"
+                    type="number"
+                    min="0"
+                    max="9007199254740991"
+                    :aria-label="t('context') + ' ' + row.model.id"
+                    :disabled="running || !!row.body"
+                    @input="row.contextMode = 'manual'"
+                /></label>
                 <small :data-testid="'import-context-effective-' + index">{{
                   effectiveText(row, 'context')
                 }}</small>
-              </td>
-              <td>
+              </div>
+              <div>
                 <small :data-testid="'import-output-upstream-' + index">{{
                   upstreamText(row, 'output')
                 }}</small>
-                <select
-                  v-model="row.outputMode"
-                  :name="'importOutputMode' + index"
-                  :disabled="running || !!row.body"
-                  @change="updateRow(row)"
-                >
-                  <option value="inherit">{{ t('capabilityInherit') }}</option>
-                  <option value="manual">{{ t('capabilityManual') }}</option>
-                </select>
-                <input
-                  v-model.number="row.output"
-                  :name="'importOutput' + index"
-                  type="number"
-                  min="0"
-                  max="9007199254740991"
-                  :aria-label="t('output') + ' ' + row.model.id"
-                  :disabled="running || !!row.body"
-                  @input="row.outputMode = 'manual'"
-                />
+                <label
+                  >{{ t('output')
+                  }}<select
+                    v-model="row.outputMode"
+                    :name="'importOutputMode' + index"
+                    :disabled="running || !!row.body"
+                    @change="updateRow(row)"
+                  >
+                    <option value="inherit">
+                      {{ t('capabilityInherit') }}
+                    </option>
+                    <option value="manual">{{ t('capabilityManual') }}</option>
+                  </select>
+                  <input
+                    v-model.number="row.output"
+                    :name="'importOutput' + index"
+                    type="number"
+                    min="0"
+                    max="9007199254740991"
+                    :aria-label="t('output') + ' ' + row.model.id"
+                    :disabled="running || !!row.body"
+                    @input="row.outputMode = 'manual'"
+                /></label>
                 <small :data-testid="'import-output-effective-' + index">{{
                   effectiveText(row, 'output')
                 }}</small>
-              </td>
-              <td>{{ source(row.model) }}</td>
-              <td>
-                <span :class="'relay-status-' + row.status">{{
-                  t('importStatus_' + row.status)
-                }}</span
-                ><small v-if="row.message">{{ row.message }}</small>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="relay-form-grid">
-        <label
-          >{{ t('capabilityRecommendedContext')
-          }}<input
-            v-model.number="recommendedContext"
-            name="importRecommendedContext"
-            type="number"
-            min="0"
-            max="9007199254740991"
-            :disabled="running || frozen"
-        /></label>
-        <label
-          >{{ t('capabilityRecommendedOutput')
-          }}<input
-            v-model.number="recommendedOutput"
-            name="importRecommendedOutput"
-            type="number"
-            min="0"
-            max="9007199254740991"
-            :disabled="running || frozen"
-        /></label>
-        <label
-          >{{ t('priceInput')
-          }}<input
-            v-model.number="inputPrice"
-            name="importInputPrice"
-            type="number"
-            min="1"
-            step="1"
-            :disabled="running || frozen" /></label
-        ><label
-          >{{ t('priceOutput')
-          }}<input
-            v-model.number="outputPrice"
-            name="importOutputPrice"
-            type="number"
-            min="1"
-            step="1"
-            :disabled="running || frozen"
-        /></label>
-        <p class="relay-wide">{{ t('importPriceNote') }}</p>
-      </div>
-      <label class="relay-check"
-        ><input
-          v-model="confirmed"
-          type="checkbox"
-          name="importConfirmed"
-          :disabled="running"
-        />{{ t('importConfirm', { count: pendingRows.length }) }}</label
-      >
-      <div class="relay-toolbar">
+              </div>
+            </div>
+          </article>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="relay-import-confirm" data-testid="import-confirm-summary">
+          <p>
+            {{ t('importConfirmSummary', { count: pendingRows.length }) }}
+            <span v-if="rows.some((r) => rowError(r, rows, existing))">
+              · {{ t('importConfirmHasErrors') }}
+            </span>
+          </p>
+          <p>
+            {{ t('capabilityRecommendedContext') }}:
+            {{ recommendedContext.toLocaleString() }} Token ·
+            {{ t('capabilityRecommendedOutput') }}:
+            {{ recommendedOutput.toLocaleString() }} Token
+          </p>
+          <p>
+            {{ t('priceInput') }}: {{ priceLabel(inputPrice) || '—' }} ·
+            {{ t('priceOutput') }}: {{ priceLabel(outputPrice) || '—' }}
+          </p>
+        </div>
+        <div class="usage-table relay-import-table">
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('model') }}</th>
+                <th>{{ t('poolId') }}</th>
+                <th>{{ t('context') }}</th>
+                <th>{{ t('output') }}</th>
+                <th>{{ t('source') }}</th>
+                <th>{{ t('price') }}</th>
+                <th>{{ t('status') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(row, index) in rows"
+                :key="row.key"
+                :data-testid="'import-row-' + index"
+              >
+                <td>{{ row.model.id }}</td>
+                <td>
+                  <span :data-testid="'import-alias-' + index">{{
+                    row.id
+                  }}</span>
+                  <small v-if="rowError(row, rows, existing)" role="alert">{{
+                    t(rowError(row, rows, existing)!)
+                  }}</small>
+                </td>
+                <td>
+                  <span :data-testid="'import-context-effective-' + index">{{
+                    effectiveText(row, 'context')
+                  }}</span>
+                </td>
+                <td>
+                  <span :data-testid="'import-output-effective-' + index">{{
+                    effectiveText(row, 'output')
+                  }}</span>
+                </td>
+                <td>{{ source(row.model) }}</td>
+                <td>
+                  {{ priceLabel(inputPrice) || '—' }} /
+                  {{ priceLabel(outputPrice) || '—' }}
+                </td>
+                <td>
+                  <span :class="'relay-status-' + row.status">{{
+                    t('importStatus_' + row.status)
+                  }}</span
+                  ><small v-if="row.message">{{ row.message }}</small>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <label class="relay-check"
+          ><input
+            v-model="confirmed"
+            type="checkbox"
+            name="importConfirmed"
+            :disabled="running"
+          />{{ t('importConfirm', { count: pendingRows.length }) }}</label
+        >
+        <p v-if="selectedCount" class="relay-hint">
+          {{ t('importSavedNote') }}
+        </p>
+        <p v-if="running || selectedCount" class="muted" role="status">
+          {{
+            t('importProgress', { saved: selectedCount, total: rows.length })
+          }}
+        </p>
+      </template>
+    </div>
+
+    <footer class="relay-import__footer">
+      <span class="relay-import__footer-count">
+        {{
+          step === 1
+            ? t('importSelected', { count: selected.length })
+            : t('importSelected', { count: rows.length })
+        }}
+      </span>
+      <div class="relay-import__footer-actions">
+        <button type="button" :disabled="running" @click="close">
+          {{ t('cancel') }}
+        </button>
         <button
+          v-if="step === 2"
+          type="button"
+          :disabled="running || frozen"
+          @click="backToSelect"
+        >
+          {{ t('importBack') }}
+        </button>
+        <button
+          v-if="step === 3"
+          type="button"
+          :disabled="running || frozen"
+          @click="backToConfigure"
+        >
+          {{ t('importBackConfigure') }}
+        </button>
+        <button
+          v-if="step === 1"
+          type="button"
+          class="relay-primary"
+          data-testid="import-preview"
+          :disabled="!selected.length || !writable"
+          @click="prepare"
+        >
+          {{ t('importPreview', { count: selected.length }) }}
+        </button>
+        <button
+          v-if="step === 2"
+          type="button"
+          class="relay-primary"
+          data-testid="import-next-confirm"
+          :disabled="!rows.length || !writable"
+          @click="goConfirm"
+        >
+          {{ t('importNextConfirm') }}
+        </button>
+        <button
+          v-if="step === 3 && running"
+          type="button"
+          data-testid="import-stop"
+          @click="stop"
+        >
+          {{ t('importStop') }}
+        </button>
+        <button
+          v-if="step === 3"
           type="button"
           class="relay-primary"
           data-testid="import-run"
           :disabled="!ready || !confirmed || running || !writable"
           @click="run"
         >
-          {{ t(frozen ? 'importRetry' : 'importRun') }}</button
-        ><button
-          v-if="running"
-          type="button"
-          data-testid="import-stop"
-          @click="stop"
-        >
-          {{ t('importStop') }}</button
-        ><span role="status">{{
-          t('importProgress', { saved: selectedCount, total: rows.length })
-        }}</span>
+          {{ t(frozen ? 'importRetry' : 'importRun') }}
+        </button>
       </div>
-      <p v-if="selectedCount" class="relay-hint">{{ t('importSavedNote') }}</p>
-    </template>
+    </footer>
   </section>
 </template>
+
+<style scoped>
+.relay-import {
+  display: flex;
+  flex-direction: column;
+  min-height: min(70vh, 720px);
+  max-height: min(80vh, 860px);
+}
+.relay-import__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+.relay-import__footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--auriga-border);
+}
+.relay-import__footer-count {
+  font-size: 13px;
+  color: var(--auriga-muted);
+}
+.relay-import__footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.relay-import__footer-actions .relay-primary {
+  width: auto;
+  min-width: 7rem;
+}
+.relay-hint--soft {
+  font-size: 12px;
+  color: var(--auriga-muted);
+}
+</style>

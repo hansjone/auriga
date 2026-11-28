@@ -50,6 +50,58 @@ const global = {
       props: ['to'],
       template: '<a :data-to="JSON.stringify(to)"><slot /></a>',
     },
+    ModelsModuleShell: {
+      template: '<div class="models-shell-stub"><slot /></div>',
+    },
+    AdminTableToolbar: {
+      template:
+        '<div class="toolbar-stub"><div><slot name="filters" /></div><div><slot name="actions" /></div></div>',
+    },
+    AdminRefreshIcon: { template: '<span />' },
+    AdminEntityCell: {
+      props: ['name', 'secondary', 'kind'],
+      template: '<span>{{ name }}</span>',
+    },
+    AdminCopyableId: {
+      props: ['value', 'compact'],
+      template: '<code>{{ value }}</code>',
+    },
+    AdminDetailDrawer: {
+      props: ['open', 'title', 'locked', 'size'],
+      template:
+        '<div v-if="open" class="drawer-stub"><slot /><div><slot name="footer" /></div></div>',
+    },
+    ElButton: {
+      props: ['disabled', 'type', 'nativeType'],
+      emits: ['click'],
+      template:
+        "<button :disabled=\"disabled\" :type=\"nativeType === 'submit' ? 'submit' : 'button'\" @click=\"$emit('click')\"><slot /></button>",
+    },
+    ElSwitch: {
+      props: ['modelValue', 'name', 'disabled'],
+      emits: ['update:modelValue'],
+      template:
+        '<input type="checkbox" :name="name" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', ($event.target).checked)" />',
+    },
+    AdminStatus: {
+      props: ['label', 'tone'],
+      template: '<span class="admin-status-stub">{{ label }}</span>',
+    },
+    AdminEmptyState: {
+      props: ['message'],
+      template: '<p class="empty-stub">{{ message }}</p>',
+    },
+    ElDropdown: {
+      template:
+        '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
+    },
+    ElDropdownMenu: { template: '<div><slot /></div>' },
+    ElDropdownItem: {
+      props: ['disabled'],
+      emits: ['click'],
+      template:
+        '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+    },
     ActionConfirm: {
       props: ['message', 'busy'],
       emits: ['confirm', 'cancel'],
@@ -200,11 +252,11 @@ it('saves different models from the same provider in auto and identifies an exac
   w.unmount();
 });
 it('creates auriga through the regular pool form without publishing a fake pool', async () => {
-  const w = mount(ProvidersView, { global });
+  const w = mount(ProvidersView, { props: { panel: 'pools' }, global });
   await flushPromises();
   expect(w.find('[data-testid="configure-auto"]').exists()).toBe(false);
-  expect(w.text()).toContain('ID 为 auriga 的池即 DSH 默认内置模型');
   await openAuto(w);
+  expect(w.text()).toContain('ID 为 auriga 的池即 DSH 默认内置模型');
   const id = w.get('[name="poolId"]').element as HTMLInputElement;
   expect(id.value).toBe('');
   expect(id.disabled).toBe(false);
@@ -322,7 +374,10 @@ it('invalidates an Auto draft before reloading, and a failed reload never leaves
   await w.get('[name="poolId"]').setValue('auriga');
   expect(w.find('[name="poolId"]').exists()).toBe(true);
   vi.mocked(relayApi.pools).mockRejectedValue(new Error('reload-fixture'));
-  await w.findAll('header button')[0]!.trigger('click');
+  await w
+    .findAll('button')
+    .find((b) => b.text().includes('刷新'))!
+    .trigger('click');
   await flushPromises();
   expect(w.find('[data-testid="pool-form"]').exists()).toBe(false);
   expect(
@@ -461,18 +516,17 @@ it('does not query usage until an explicit identity is selected and clears stale
 it('clears provider catalog and credential draft when read access is revoked', async () => {
   const w = mount(ProvidersView, { global });
   await flushPromises();
-  const credentialButton = w
-    .findAll('button')
-    .find((button) => button.text().includes('密钥'));
-  expect(credentialButton).toBeTruthy();
-  await credentialButton!.trigger('click');
+  await w.get('[data-testid="rotate-credential"]').trigger('click');
   await w
     .get('[name="providerSecret"]')
     .setValue(globalThis.crypto.randomUUID());
   vi.mocked(adminApi.membership).mockResolvedValue({
     permissions: [] as string[],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
-  await w.get('header button').trigger('click');
+  await w
+    .findAll('button')
+    .find((b) => b.text().includes('刷新'))!
+    .trigger('click');
   await flushPromises();
   expect(w.find('[name="providerSecret"]').exists()).toBe(false);
   expect(w.text()).not.toContain('主供应商');
@@ -586,7 +640,7 @@ it('retains manual input on catalog failure and discards late results after clos
   await w.get('[data-testid="fetch-provider-models-0"]').trigger('click');
   await w
     .findAll('button')
-    .find((b) => b.text() === '关闭编辑')!
+    .find((b) => b.text() === '取消')!
     .trigger('click');
   finish({ items: [{ id: 'late-model' }] });
   await flushPromises();
@@ -700,7 +754,8 @@ it('preserves historical key grants until explicitly removed and clears wildcard
   const wildcard = mount(KeysView, { global });
   await flushPromises();
   await wildcard.get('[data-testid="edit-key"]').trigger('click');
-  await wildcard.get('[name="allModels"]').setValue(false);
+  await wildcard.get('[data-testid="key-models-selected"]').trigger('click');
+  await wildcard.get('[data-testid="key-models-selected"]').trigger('change');
   await wildcard.get('[name="keyModels"][value="alpha"]').setValue(true);
   await wildcard.get('[data-testid="key-form"]').trigger('submit');
   await wildcard.get('[data-testid="confirm-action"]').trigger('click');
@@ -846,7 +901,9 @@ it('marks the auriga pool as the default model', async () => {
   });
   const w = mount(ProvidersView, { global });
   await flushPromises();
-  expect(w.get('tr[data-pool="auriga"]').text()).toContain('默认');
+  const row = w.get('tr[data-pool="auriga"]');
+  expect(row.text()).toContain('默认');
+  expect(row.get('a').attributes('data-to')).toBe('"/models/pools/auriga"');
   await openAuto(w);
   const id = w.get('[name="poolId"]').element as HTMLInputElement;
   expect(id.value).toBe('auriga');

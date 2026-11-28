@@ -30,6 +30,7 @@ describe('MembersView', () => {
     const wrapper = mount(MembersView, {
       global: {
         plugins: [createAurigaI18n('zh-CN'), ElementPlus],
+        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
       },
     });
     await flushPromises();

@@ -21,6 +21,7 @@ export const wizardMessages = {
     nextPage: '下一页',
     grantFirst: '需先授予独享授权，授权与切换分开办理。',
     capacityUnknown: '共享池容量未知，准入须等待实际检查。',
+    exitWizard: '返回列表',
     back: '上一步',
     check: '重新预检',
     exportGuide:

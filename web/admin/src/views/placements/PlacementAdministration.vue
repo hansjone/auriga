@@ -7,12 +7,15 @@ import {
   shallowRef,
   inject,
 } from 'vue';
-import { routeLocationKey } from 'vue-router';
+import { routeLocationKey, useRouter } from 'vue-router';
 import { securityApi } from '../../admin/securityApi';
 import { wizardMessages } from './wizardMessages';
 import { useI18n } from 'vue-i18n';
 import { HintTrigger, isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
+import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
+import AdminStepper from '../../admin/ui/AdminStepper.vue';
+import { resourceZh, resourceEn } from '../../admin/resourceMessages';
 import {
   placementAdminApi as api,
   intentKey,
@@ -27,23 +30,101 @@ import {
 } from './api';
 import { adminPlacementMessages } from './adminMessages';
 import { placementMessages } from './messages';
+
+const uiZh = {
+  capacityErrorTitle: resourceZh.capacityErrorTitle,
+  rebuildErrorTitle: resourceZh.rebuildErrorTitle,
+  migrationErrorTitle: resourceZh.migrationErrorTitle,
+  discoverErrorTitle: resourceZh.discoverErrorTitle,
+  rebuildEmpty: resourceZh.rebuildEmpty,
+  migrationListEmpty: resourceZh.migrationListEmpty,
+  backToMigrationList: resourceZh.backToMigrationList,
+};
+const uiEn = {
+  capacityErrorTitle: resourceEn.capacityErrorTitle,
+  rebuildErrorTitle: resourceEn.rebuildErrorTitle,
+  migrationErrorTitle: resourceEn.migrationErrorTitle,
+  discoverErrorTitle: resourceEn.discoverErrorTitle,
+  rebuildEmpty: resourceEn.rebuildEmpty,
+  migrationListEmpty: resourceEn.migrationListEmpty,
+  backToMigrationList: resourceEn.backToMigrationList,
+};
+
+const props = withDefaults(
+  defineProps<{
+    panel?: 'capacity' | 'rebuild' | 'migration' | 'all';
+    wizard?: boolean;
+  }>(),
+  { panel: 'all', wizard: false },
+);
+const router = useRouter();
 const { t, te } = useI18n({
   useScope: 'local',
   messages: {
     'zh-CN': {
       ...adminPlacementMessages['zh-CN'],
       ...wizardMessages['zh-CN'],
+      ...uiZh,
       risk: placementMessages['zh-CN'],
     },
     en: {
       ...adminPlacementMessages.en,
       ...wizardMessages.en,
+      ...uiEn,
       risk: placementMessages.en,
     },
   },
 });
+const showCapacity = computed(
+  () => props.panel === 'all' || props.panel === 'capacity',
+);
+const showRebuild = computed(
+  () => props.panel === 'all' || props.panel === 'rebuild',
+);
+const showMigration = computed(
+  () => props.panel === 'all' || props.panel === 'migration',
+);
+/** panel=all keeps legacy combined view for tests; maintenance splits list vs wizard. */
+const showMigrationList = computed(
+  () => showMigration.value && (props.panel === 'all' || !props.wizard),
+);
+const showMigrationWizard = computed(
+  () => showMigration.value && (props.panel === 'all' || props.wizard),
+);
+const migrationListOnly = computed(
+  () => showMigrationList.value && !showMigrationWizard.value,
+);
+async function openWizard() {
+  const member =
+    typeof route?.query.memberId === 'string' ? route.query.memberId : '';
+  reset();
+  void router.replace({
+    path: '/runtime/maintenance',
+    query: {
+      panel: 'migration',
+      wizard: '1',
+      ...(member ? { memberId: member } : {}),
+    },
+  });
+  if (member) await discover(0, member);
+}
+function closeWizard() {
+  reset();
+  void router.replace({
+    path: '/runtime/maintenance',
+    query: { panel: 'migration' },
+  });
+}
+async function resumePlan(id: string) {
+  void router.replace({
+    path: '/runtime/maintenance',
+    query: { panel: 'migration', wizard: '1', planId: id },
+  });
+  await readPlan(id);
+}
 const risk = (key: string) => t('risk.' + key);
 const permissions = ref<string[]>([]),
+  membershipReady = ref(false),
   busy = ref(false),
   error = ref(''),
   capacityError = ref(''),
@@ -271,6 +352,7 @@ async function access(write = false) {
   const value = await adminApi.membership();
   if (!alive) return false;
   permissions.value = value.permissions;
+  membershipReady.value = true;
   if (!canRead.value || (write && !canWrite.value)) {
     page.value = [];
     known.value = {};
@@ -626,7 +708,12 @@ const poll = globalThis.setInterval(() => {
   )
     void readProgress();
 }, 5000);
-onMounted(loadPage);
+onMounted(async () => {
+  await loadPage();
+  const id = route?.query.planId;
+  if (alive && typeof id === 'string' && uuid(id) && props.wizard)
+    await readPlan(id);
+});
 onBeforeUnmount(() => {
   alive = false;
   abort.abort();
@@ -636,166 +723,359 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="placement-admin" :aria-busy="busy">
-    <h2>{{ t('title') }}</h2>
-    <p v-if="!canRead">{{ t('denied') }}</p>
-    <h3>{{ t('capacity') }}</h3>
-    <button type="button" :disabled="busy" @click="capacity">
-      {{ t('refresh') }}
-    </button>
-    <p v-if="capacityError" role="alert">
-      {{ capacityError }} · {{ t('unknown') }}
-    </p>
-    <p v-if="snapshot">{{ t('observed') }}: {{ time(snapshot.observedAt) }}</p>
-    <p v-if="snapshot && stale" role="alert">{{ t('stale') }}</p>
-    <p v-if="snapshot && !snapshot.pools.length">{{ t('empty') }}</p>
-    <article v-for="pool in snapshot?.pools" :key="pool.physicalInstanceId">
-      <details>
-        <summary>{{ t('technical') }}</summary>
-        {{ pool.physicalInstanceId }}
-      </details>
-      <p>
-        {{ t('registered') }}: {{ number(pool.registered) }} /
-        {{ number(pool.registeredLimit) }} · {{ t('active') }}:
-        {{ number(pool.active) }} / {{ number(pool.activeLimit) }}
-      </p>
-      <p>
-        {{ t('memory') }}: {{ number(pool.memoryUsedBytes) }} /
-        {{ number(pool.memoryLimitBytes) }}
-      </p>
-      <p>
-        {{ t('accepting') }}:
-        {{
-          stale
-            ? t('unknown')
-            : typeof pool.accepting === 'boolean'
-              ? t(pool.accepting ? 'yes' : 'no')
-              : t('unknown')
-        }}
-      </p>
-    </article>
-    <header class="section-head">
-      <h3>{{ t('impact') }}</h3>
-      <HintTrigger>
-        <p>{{ risk('impact') }}</p>
-        <p>{{ t('retained') }}</p>
-      </HintTrigger>
-    </header>
-    <article v-for="impact in impacts" :key="impact.operationId" role="status">
-      <p>
-        {{
-          te('reasons.' + impact.reason)
-            ? t('reasons.' + impact.reason)
-            : t('unknown')
-        }}
-        ·
-        {{
-          te('impactStates.' + impact.state)
-            ? t('impactStates.' + impact.state)
-            : t('unknown')
-        }}
-        · {{ time(impact.observedAt) }}
-      </p>
-      <p>
-        {{ t('affected') }}:
-        {{ impact.affected.map((v) => memberName(v.memberId)).join(', ') }}
-      </p>
-      <details>
-        <summary>{{ t('technical') }}</summary>
-        {{ impact.physicalInstanceId }} / {{ impact.operationId }} /
-        {{ impact.affected.map((v) => v.memberId).join(', ') }}
-      </details>
-    </article>
-    <section v-if="canRead" id="migration-wizard">
-      <header class="section-head">
-        <h3>{{ t('wizard') }}</h3>
-        <HintTrigger
-          ><p>{{ risk('policy') }}</p>
-          <p>{{ risk('risks') }}</p>
-          <p>{{ risk('impact') }}</p></HintTrigger
-        >
+    <p v-if="membershipReady && !canRead">{{ t('denied') }}</p>
+    <section v-if="showCapacity" class="placement-panel" aria-label="capacity">
+      <header class="section-head placement-toolbar">
+        <p v-if="snapshot" class="muted">
+          {{ t('observed') }}: {{ time(snapshot.observedAt) }}
+        </p>
+        <span v-else />
+        <button type="button" :disabled="busy" @click="capacity">
+          {{ t('refresh') }}
+        </button>
       </header>
-      <ol class="steps">
-        <li
-          v-for="(key, i) in [
-            'discover',
-            'targets',
-            'window',
-            'review',
-            'track',
-          ]"
-          :key="key"
-          :aria-current="step === i + 1 ? 'step' : undefined"
+      <AdminAsyncState
+        v-if="capacityError"
+        state="error"
+        :title="t('capacityErrorTitle')"
+        :message="t('failed')"
+        :retry-label="t('refresh')"
+        :technical="capacityError"
+        :technical-label="t('technical')"
+        @retry="capacity"
+      />
+      <AdminAsyncState
+        v-else-if="busy && !snapshot"
+        state="loading"
+        :rows="3"
+      />
+      <template v-else-if="snapshot">
+        <p v-if="stale" role="alert">{{ t('stale') }}</p>
+        <p v-if="!snapshot.pools.length">{{ t('empty') }}</p>
+        <div class="capacity-grid">
+          <article
+            v-for="pool in snapshot.pools"
+            :key="pool.physicalInstanceId"
+            class="capacity-card"
+          >
+            <details>
+              <summary>{{ t('technical') }}</summary>
+              {{ pool.physicalInstanceId }}
+            </details>
+            <dl class="capacity-dl">
+              <div>
+                <dt>{{ t('registered') }}</dt>
+                <dd>
+                  {{ number(pool.registered) }} /
+                  {{ number(pool.registeredLimit) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('active') }}</dt>
+                <dd>
+                  {{ number(pool.active) }} / {{ number(pool.activeLimit) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('memory') }}</dt>
+                <dd>
+                  {{ number(pool.memoryUsedBytes) }} /
+                  {{ number(pool.memoryLimitBytes) }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('accepting') }}</dt>
+                <dd>
+                  {{
+                    stale
+                      ? t('unknown')
+                      : typeof pool.accepting === 'boolean'
+                        ? t(pool.accepting ? 'yes' : 'no')
+                        : t('unknown')
+                  }}
+                </dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+      </template>
+    </section>
+    <section v-if="showRebuild" class="placement-panel" aria-label="rebuild">
+      <header class="section-head placement-toolbar">
+        <div class="section-head">
+          <h3>{{ t('impact') }}</h3>
+          <HintTrigger>
+            <p>{{ risk('impact') }}</p>
+            <p>{{ t('retained') }}</p>
+          </HintTrigger>
+        </div>
+        <button type="button" :disabled="busy" @click="capacity">
+          {{ t('refresh') }}
+        </button>
+      </header>
+      <AdminAsyncState
+        v-if="capacityError"
+        state="error"
+        :title="t('rebuildErrorTitle')"
+        :message="t('failed')"
+        :retry-label="t('refresh')"
+        :technical="capacityError"
+        :technical-label="t('technical')"
+        @retry="capacity"
+      />
+      <AdminAsyncState
+        v-else-if="busy && !impacts.length"
+        state="loading"
+        :rows="3"
+      />
+      <AdminAsyncState
+        v-else-if="!impacts.length"
+        state="empty"
+        :message="t('rebuildEmpty')"
+      />
+      <article
+        v-for="impact in impacts"
+        :key="impact.operationId"
+        role="status"
+      >
+        <p>
+          {{
+            te('reasons.' + impact.reason)
+              ? t('reasons.' + impact.reason)
+              : t('unknown')
+          }}
+          ·
+          {{
+            te('impactStates.' + impact.state)
+              ? t('impactStates.' + impact.state)
+              : t('unknown')
+          }}
+          · {{ time(impact.observedAt) }}
+        </p>
+        <p>
+          {{ t('affected') }}:
+          {{ impact.affected.map((v) => memberName(v.memberId)).join(', ') }}
+        </p>
+        <details>
+          <summary>{{ t('technical') }}</summary>
+          {{ impact.physicalInstanceId }} / {{ impact.operationId }} /
+          {{ impact.affected.map((v) => v.memberId).join(', ') }}
+        </details>
+      </article>
+    </section>
+    <section
+      v-if="canRead && migrationListOnly"
+      class="placement-panel"
+      aria-label="migration-history"
+    >
+      <header class="section-head placement-toolbar">
+        <h3>{{ t('history') }}</h3>
+        <div class="placement-toolbar__actions">
+          <button
+            type="button"
+            :disabled="busy || !!pending"
+            @click="reloadHistory"
+          >
+            {{ t('refreshHistory') }}
+          </button>
+          <button
+            type="button"
+            class="placement-primary"
+            :disabled="busy || !!pending || !canWrite"
+            @click="openWizard"
+          >
+            {{ t('newPlan') }}
+          </button>
+        </div>
+      </header>
+      <AdminAsyncState
+        v-if="historyError"
+        state="error"
+        :title="t('migrationErrorTitle')"
+        :message="t('failed')"
+        :retry-label="t('refreshHistory')"
+        :technical="historyError"
+        :technical-label="t('technical')"
+        @retry="reloadHistory"
+      />
+      <AdminAsyncState
+        v-else-if="busy && !history.length"
+        state="loading"
+        :rows="3"
+      />
+      <AdminAsyncState
+        v-else-if="!history.length"
+        state="empty"
+        :message="t('migrationListEmpty')"
+      />
+      <article v-for="h in history" :key="h.planId">
+        <strong>{{ h.reason }}</strong> · {{ t(h.state) }} ·
+        {{ t('membersCount', { n: h.memberCount }) }} ·
+        {{
+          h.exportUntil !== undefined ? time(h.exportUntil) : t('manualWindow')
+        }}
+        <button
+          type="button"
+          :disabled="busy || !!pending"
+          @click="resumePlan(h.planId)"
         >
-          {{ t(key) }}
-        </li>
-      </ol>
+          {{ t('resume') }}
+        </button>
+      </article>
+    </section>
+
+    <section
+      v-if="canRead && showMigrationWizard"
+      id="migration-wizard"
+      class="placement-panel"
+    >
+      <header class="section-head placement-toolbar">
+        <div class="section-head">
+          <button
+            v-if="panel !== 'all'"
+            type="button"
+            :disabled="busy || !!pending"
+            @click="closeWizard"
+          >
+            {{ t('backToMigrationList') }}
+          </button>
+          <h3>{{ t('wizard') }}</h3>
+          <HintTrigger
+            ><p>{{ risk('policy') }}</p>
+            <p>{{ risk('risks') }}</p>
+            <p>{{ risk('impact') }}</p></HintTrigger
+          >
+        </div>
+      </header>
+      <AdminStepper
+        :steps="[
+          t('discover'),
+          t('targets'),
+          t('window'),
+          t('review'),
+          t('track'),
+        ]"
+        :current="step"
+      />
 
       <fieldset :disabled="busy || !!pending">
         <template v-if="step === 1">
-          <form @submit.prevent="browse(0)">
+          <form class="wizard-search" @submit.prevent="browse(0)">
             <label
               >{{ t('search')
-              }}<input v-model="query" maxlength="256" type="search" /></label
-            ><button>{{ t('find') }}</button>
+              }}<input v-model="query" maxlength="256" type="search"
+            /></label>
+            <button type="submit">{{ t('find') }}</button>
           </form>
-          <p v-if="listError" role="alert">{{ listError }}</p>
-          <p v-else-if="!page.length">{{ t('noCandidates') }}</p>
-          <article v-for="c in page" :key="c.memberId">
-            <label
-              ><input
-                type="checkbox"
-                :checked="rows.some((m) => m.memberId === c.memberId)"
-                :disabled="
-                  !canWrite ||
-                  !selectable(c) ||
-                  (!rows.some((m) => m.memberId === c.memberId) &&
-                    rows.length >= 1000)
-                "
-                @change="toggle(c)"
-              />
-              <strong>{{ c.displayName || c.email || t('unnamed') }}</strong> ·
-              {{ c.email || t('unknown') }} ·
-              {{
-                c.memberType && te('types.' + c.memberType)
-                  ? t('types.' + c.memberType)
-                  : t('unknown')
-              }}</label
-            >
-            <span
-              >{{ t(c.currentMode) }} ·
-              {{
-                c.eligibility === 'eligible' && !selectable(c)
-                  ? t('inactive')
-                  : c.eligibilityReason
-              }}</span
-            >
-            <p v-for="i in c.legacyInstances" :key="i.instanceId">
-              {{ i.name }} · {{ i.phase }} ·
-              {{ t(i.ready ? 'ready' : 'notReady') }}
+          <AdminAsyncState
+            v-if="listError"
+            state="error"
+            :title="t('discoverErrorTitle')"
+            :message="t('failed')"
+            :retry-label="t('find')"
+            :technical="listError"
+            :technical-label="t('technical')"
+            @retry="browse(0)"
+          />
+          <template v-else>
+            <p v-if="!page.length" class="admin-empty-state" role="status">
+              {{ t('noCandidates') }}
             </p>
-            <details>
-              <summary>{{ t('technical') }}</summary>
-              <code
-                >{{ c.memberId }}
-                <span v-for="i in c.legacyInstances" :key="i.instanceId">
-                  / {{ i.instanceId }}</span
-                ></code
-              >
-            </details>
-          </article>
-          <p>{{ t('count', { total, selected: rows.length }) }}</p>
-          <button :disabled="!offset" @click="browse(offset - pageSize)">
-            {{ t('prevPage') }}
-          </button>
-          <button
-            :disabled="offset + pageSize >= total"
-            @click="browse(offset + pageSize)"
-          >
-            {{ t('nextPage') }}
-          </button>
-          <button :disabled="!rows.length || !canWrite" @click="reviewTargets">
-            {{ t('targets') }}
-          </button>
+            <table v-else class="candidate-table" role="table">
+              <thead>
+                <tr>
+                  <th scope="col"></th>
+                  <th scope="col">{{ t('unnamed') }}</th>
+                  <th scope="col">{{ t('legacy') }}</th>
+                  <th scope="col">{{ t('technical') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in page" :key="c.memberId">
+                  <td>
+                    <input
+                      type="checkbox"
+                      :checked="rows.some((m) => m.memberId === c.memberId)"
+                      :disabled="
+                        !canWrite ||
+                        !selectable(c) ||
+                        (!rows.some((m) => m.memberId === c.memberId) &&
+                          rows.length >= 1000)
+                      "
+                      :aria-label="c.displayName || c.email || t('unnamed')"
+                      @change="toggle(c)"
+                    />
+                  </td>
+                  <td>
+                    <strong>{{
+                      c.displayName || c.email || t('unnamed')
+                    }}</strong>
+                    <span class="muted">
+                      {{ c.email || t('unknown') }} ·
+                      {{
+                        c.memberType && te('types.' + c.memberType)
+                          ? t('types.' + c.memberType)
+                          : t('unknown')
+                      }}
+                    </span>
+                    <span class="muted">
+                      {{ t(c.currentMode) }} ·
+                      {{
+                        c.eligibility === 'eligible' && !selectable(c)
+                          ? t('inactive')
+                          : c.eligibilityReason
+                      }}
+                    </span>
+                  </td>
+                  <td>
+                    <p v-for="i in c.legacyInstances" :key="i.instanceId">
+                      {{ i.name }} · {{ i.phase }} ·
+                      {{ t(i.ready ? 'ready' : 'notReady') }}
+                    </p>
+                  </td>
+                  <td>
+                    <details>
+                      <summary>{{ t('technical') }}</summary>
+                      <code
+                        >{{ c.memberId }}
+                        <span
+                          v-for="i in c.legacyInstances"
+                          :key="i.instanceId"
+                        >
+                          / {{ i.instanceId }}</span
+                        ></code
+                      >
+                    </details>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p>{{ t('count', { total, selected: rows.length }) }}</p>
+          </template>
+          <div class="wizard-actions">
+            <button
+              type="button"
+              :disabled="!offset || !!listError"
+              @click="browse(offset - pageSize)"
+            >
+              {{ t('prevPage') }}
+            </button>
+            <button
+              type="button"
+              :disabled="offset + pageSize >= total || !!listError"
+              @click="browse(offset + pageSize)"
+            >
+              {{ t('nextPage') }}
+            </button>
+            <button
+              type="button"
+              class="placement-primary"
+              :disabled="!rows.length || !canWrite"
+              @click="reviewTargets"
+            >
+              {{ t('targets') }}
+            </button>
+          </div>
         </template>
         <template v-if="step === 2">
           <p>{{ risk('policy') }}</p>
@@ -974,15 +1254,26 @@ onBeforeUnmount(() => {
           </p>
         </details>
       </fieldset>
-      <section class="history">
-        <header class="section-head">
+      <section v-if="showMigrationList" class="history">
+        <header class="section-head placement-toolbar">
           <h4>{{ t('history') }}</h4>
-          <button :disabled="busy || !!pending" @click="reloadHistory">
-            {{ t('refreshHistory') }}
-          </button>
-          <button :disabled="busy || !!pending || !canWrite" @click="reset">
-            {{ t('newPlan') }}
-          </button>
+          <div class="placement-toolbar__actions">
+            <button
+              type="button"
+              :disabled="busy || !!pending"
+              @click="reloadHistory"
+            >
+              {{ t('refreshHistory') }}
+            </button>
+            <button
+              type="button"
+              class="placement-primary"
+              :disabled="busy || !!pending || !canWrite"
+              @click="reset"
+            >
+              {{ t('newPlan') }}
+            </button>
+          </div>
         </header>
         <p v-if="historyError" role="alert">{{ historyError }}</p>
         <p v-else-if="!history.length">{{ t('noHistory') }}</p>
@@ -994,74 +1285,104 @@ onBeforeUnmount(() => {
               ? time(h.exportUntil)
               : t('manualWindow')
           }}
-          <button :disabled="busy || !!pending" @click="readPlan(h.planId)">
+          <button
+            type="button"
+            :disabled="busy || !!pending"
+            @click="readPlan(h.planId)"
+          >
             {{ t('resume') }}
           </button>
         </article>
       </section>
-    </section>
-    <p v-if="pending" role="alert">
-      {{ t('uncertain') }} <code>{{ pending.key.slice(0, 8) }}</code>
-    </p>
-    <button
-      v-if="pending"
-      type="button"
-      :disabled="busy || !canWrite"
-      @click="write(pending.kind)"
-    >
-      {{ t('retry') }}
-    </button>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <div v-if="progress" role="status">
-      <h4>{{ t(progress.state) }}</h4>
-      <article v-for="member in progress.members" :key="member.memberId">
-        <p>
-          {{ member.displayName || memberName(member.memberId) }} ·
-          {{ member.legacyInstanceName || '' }} ·
-          {{
-            member.action === 'archive-reset' && member.state === 'preparing'
-              ? t('archiving')
-              : risk('states.' + member.state)
-          }}
-        </p>
-        <p v-if="member.failureCode">
-          {{ risk('failures.' + member.failureCode) }} · {{ t('recovery') }}
-        </p>
-        <p>
-          {{ t('sessions') }}:
-          {{ t(member.sessionsDiscarded ? 'yes' : 'no') }} ·
-          {{ t('workspace') }}: {{ t(member.workspaceEmpty ? 'yes' : 'no') }}
-        </p>
-        <details>
-          <summary>{{ t('technical') }}</summary>
-          <code
-            >{{ member.memberId }} /
-            {{ member.operationId || t('unknown') }}</code
+      <p v-if="pending" role="alert">
+        {{ t('uncertain') }} <code>{{ pending.key.slice(0, 8) }}</code>
+      </p>
+      <button
+        v-if="pending"
+        type="button"
+        :disabled="busy || !canWrite"
+        @click="write(pending.kind)"
+      >
+        {{ t('retry') }}
+      </button>
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <div v-if="progress" role="status">
+        <h4>{{ t(progress.state) }}</h4>
+        <article v-for="member in progress.members" :key="member.memberId">
+          <p>
+            {{ member.displayName || memberName(member.memberId) }} ·
+            {{ member.legacyInstanceName || '' }} ·
+            {{
+              member.action === 'archive-reset' && member.state === 'preparing'
+                ? t('archiving')
+                : risk('states.' + member.state)
+            }}
+          </p>
+          <p v-if="member.failureCode">
+            {{ risk('failures.' + member.failureCode) }} · {{ t('recovery') }}
+          </p>
+          <p>
+            {{ t('sessions') }}:
+            {{ t(member.sessionsDiscarded ? 'yes' : 'no') }} ·
+            {{ t('workspace') }}: {{ t(member.workspaceEmpty ? 'yes' : 'no') }}
+          </p>
+          <details>
+            <summary>{{ t('technical') }}</summary>
+            <code
+              >{{ member.memberId }} /
+              {{ member.operationId || t('unknown') }}</code
+            >
+          </details>
+          <template v-if="member.state === 'succeeded'"
+            ><RouterLink :to="'/members/' + member.memberId">{{
+              t('memberDetail')
+            }}</RouterLink>
+            <a
+              v-if="portal"
+              :href="portal"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{ t('portal') }}</a
+            ></template
           >
-        </details>
-        <template v-if="member.state === 'succeeded'"
-          ><RouterLink :to="'/members/' + member.memberId">{{
-            t('memberDetail')
-          }}</RouterLink>
-          <a
-            v-if="portal"
-            :href="portal"
-            target="_blank"
-            rel="noopener noreferrer"
-            >{{ t('portal') }}</a
-          ></template
-        >
-      </article>
-    </div>
+        </article>
+      </div>
+    </section>
   </section>
 </template>
 <style scoped>
 .placement-admin {
-  border-top: 1px solid var(--auriga-border);
-  margin-top: 1.5rem;
-  padding-top: 1rem;
   line-height: 1.55;
+}
+.capacity-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.capacity-card {
+  border: 1px solid var(--auriga-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--auriga-border);
+}
+.capacity-dl {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.capacity-dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.capacity-dl dt {
+  color: var(--auriga-muted);
+}
+.capacity-dl dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 .section-head {
   display: flex;
@@ -1141,6 +1462,63 @@ code {
 }
 .history {
   margin-top: 1.5rem;
+}
+.placement-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.placement-toolbar__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.muted {
+  color: var(--auriga-muted);
+  font-size: 13px;
+}
+.wizard-search {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.wizard-search label {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.wizard-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--auriga-border);
+}
+.candidate-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.candidate-table th,
+.candidate-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--auriga-border);
+  vertical-align: top;
+}
+.candidate-table th {
+  color: var(--auriga-muted);
+  font-weight: 600;
+}
+button.placement-primary {
+  background: var(--auriga-accent, #2563eb);
+  color: #fff;
+  border-color: var(--auriga-accent, #2563eb);
 }
 summary {
   cursor: pointer;

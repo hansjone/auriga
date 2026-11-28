@@ -73,6 +73,50 @@ const global = {
       template:
         '<div v-if="message"><button data-testid="confirm-action" @click="$emit(\'confirm\')">Confirm</button><button data-testid="cancel-action" @click="$emit(\'cancel\')">Cancel</button></div>',
     },
+    ElDropdown: {
+      template:
+        '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>',
+    },
+    ElDropdownMenu: { template: '<div><slot /></div>' },
+    ElDropdownItem: {
+      props: ['disabled'],
+      emits: ['click'],
+      template:
+        '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+    },
+    ElSwitch: {
+      props: ['modelValue', 'name', 'disabled'],
+      emits: ['update:modelValue'],
+      template:
+        '<input type="checkbox" :name="name" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', ($event.target).checked)" />',
+    },
+    AdminDetailDrawer: {
+      props: ['open', 'title', 'locked', 'size'],
+      template:
+        '<div v-if="open" class="drawer-stub"><slot /><div><slot name="footer" /></div></div>',
+    },
+    AdminStatus: {
+      props: ['label', 'tone'],
+      template: '<span>{{ label }}</span>',
+    },
+    ModelsModuleShell: {
+      template: '<div class="models-shell-stub"><slot /></div>',
+    },
+    AdminTableToolbar: {
+      template:
+        '<div><div><slot name="filters" /></div><div><slot name="actions" /></div></div>',
+    },
+    AdminRefreshIcon: { template: '<span />' },
+    AdminCopyableId: {
+      props: ['value', 'compact'],
+      template: '<code>{{ value }}</code>',
+    },
+    ElButton: {
+      props: ['disabled', 'type', 'nativeType'],
+      emits: ['click'],
+      template:
+        "<button :disabled=\"disabled\" :type=\"nativeType === 'submit' ? 'submit' : 'button'\" @click=\"$emit('click')\"><slot /></button>",
+    },
   },
 };
 type Kind =
@@ -185,15 +229,12 @@ async function open(kind: Kind) {
     await w.get('[name="providerName"]').setValue('Provider');
     await w.get('[name="providerUrl"]').setValue('https://api.example.com/v1');
   } else if (kind === 'credential') {
-    await w
-      .findAll('button')
-      .find((b) => b.text() === '更新密钥')!
-      .trigger('click');
+    await w.get('[data-testid="rotate-credential"]').trigger('click');
     await w.get('[name="providerSecret"]').setValue('synthetic-first-secret');
   } else if (kind === 'pool-create') {
     // Auto create-only is distinct from ordinary saves.
     vi.mocked(relayApi.pools).mockResolvedValue({ items: [] });
-    await w.get('header button').trigger('click');
+    await w.get('[data-testid="relay-refresh"]').trigger('click');
     await flushPromises();
     await openAuto(w);
     await w
@@ -345,7 +386,7 @@ it('preserves an unknown Auto action through readback and only retries its origi
   firstFailure = new TypeError('offline');
   const w = await open('pool-edit');
   await submit(w, 'pool-edit');
-  await w.get('header button').trigger('click');
+  await w.get('[data-testid="relay-refresh"]').trigger('click');
   await flushPromises();
   expect(w.find('[data-testid="pool-form"]').exists()).toBe(true);
   await w.get('[data-testid="retry-relay-write"]').trigger('click');
@@ -362,7 +403,7 @@ it('clears an uncertain credential on permission loss and never submits a stale 
   vi.mocked(adminApi.membership).mockResolvedValue({
     permissions: [],
   } as unknown as Awaited<ReturnType<typeof adminApi.membership>>);
-  await w.get('header button').trigger('click');
+  await w.get('[data-testid="relay-refresh"]').trigger('click');
   await flushPromises();
   expect(w.find('[name="providerSecret"]').exists()).toBe(false);
   expect(w.find('[data-testid="retry-relay-write"]').exists()).toBe(false);
@@ -492,15 +533,28 @@ it.each(['pool-create', 'provider-create', 'key-create'] as const)(
     firstFailure = new TypeError('synthetic transport detail');
     const w = await open(kind);
     await submit(w, kind);
-    const dialog = w.get('.admin-dialog');
-    expect(dialog.find('[data-testid="relay-write-uncertain"]').exists()).toBe(
-      true,
-    );
+    const formSelector = kind.startsWith('key-')
+      ? '[data-testid="key-form"]'
+      : kind.startsWith('pool-')
+        ? '[data-testid="pool-form"]'
+        : '[data-testid="save-provider"]';
+    expect(
+      w
+        .get(formSelector)
+        .find('[data-testid="relay-write-uncertain"]')
+        .exists(),
+    ).toBe(true);
     expect(w.findAll('[data-testid="retry-relay-write"]')).toHaveLength(1);
-    // The header close button and Escape both end in update:modelValue=false.
-    w.getComponent(ElDialog).vm.$emit('update:modelValue', false);
+    if (kind.startsWith('key-')) {
+      // Drawer close must not discard an unconfirmed write.
+      const drawer = w.findComponent({ name: 'ElDrawer' });
+      if (drawer.exists()) drawer.vm.$emit('update:modelValue', false);
+    } else {
+      // The header close button and Escape both end in update:modelValue=false.
+      w.getComponent(ElDialog).vm.$emit('update:modelValue', false);
+    }
     await flushPromises();
-    expect(w.find('.admin-dialog form').exists()).toBe(true);
+    expect(w.find(formSelector).exists()).toBe(true);
     expect(w.find('[data-testid="relay-write-uncertain"]').exists()).toBe(true);
     await w.get('[data-testid="retry-relay-write"]').trigger('click');
     await w.get('[data-testid="confirm-action"]').trigger('click');

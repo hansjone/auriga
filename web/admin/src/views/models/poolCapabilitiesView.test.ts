@@ -400,7 +400,7 @@ it('ignores a refresh that arrives after closing and opening another pool', asyn
   await w.get('[data-testid="apply-capabilities"]').trigger('click');
   await w
     .findAll('button')
-    .find((button) => button.text() === '关闭编辑')!
+    .find((button) => button.text() === '取消')!
     .trigger('click');
   await w.findAll('[data-testid="edit-pool"]')[1].trigger('click');
   finish({
@@ -602,7 +602,7 @@ it('keeps a historical model out of additions to other pools after a successful 
     );
     await w
       .findAll('button')
-      .find((b) => b.text() === '关闭编辑')!
+      .find((b) => b.text() === '取消')!
       .trigger('click');
     await openAuto(w);
 

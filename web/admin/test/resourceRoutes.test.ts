@@ -46,15 +46,15 @@ it('opens the plugin and skill directories and review queues via the catalog', a
     'resource.versions.review',
   ]);
   expect(routes.currentRoute.value.path).toBe('/resources/plugins');
-  expect(view.get('[aria-current="page"]').attributes('href')).toBe(
-    '/resources/plugins',
-  );
+  expect(
+    view.findAll('[aria-current="page"]').map((n) => n.attributes('href')),
+  ).toContain('/resources/plugins');
   expect(get).toHaveBeenCalledTimes(1);
   await routes.push('/resources/skills');
   await flushPromises();
-  expect(view.get('[aria-current="page"]').attributes('href')).toBe(
-    '/resources/skills',
-  );
+  expect(
+    view.findAll('[aria-current="page"]').map((n) => n.attributes('href')),
+  ).toContain('/resources/skills');
   expect(get).toHaveBeenCalledTimes(2);
   await routes.push('/resources/plugins/review');
   await flushPromises();
@@ -62,14 +62,14 @@ it('opens the plugin and skill directories and review queues via the catalog', a
   await routes.push('/resources/review?kind=skill');
   await flushPromises();
   expect(routes.currentRoute.value.path).toBe('/resources/skills/review');
-  expect(view.get('[aria-current="page"]').attributes('href')).toBe(
-    '/resources/skills/review',
-  );
+  expect(
+    view.findAll('[aria-current="page"]').map((n) => n.attributes('href')),
+  ).toContain('/resources/skills/review');
   expect(get.mock.calls.map(([path]) => path)).toEqual([
-    '/api/resource/v1/catalog/packages?kind=plugin&limit=50',
-    '/api/resource/v1/catalog/packages?kind=skill&limit=50',
-    '/api/resource/v1/admin/catalog/review?kind=plugin&limit=50',
-    '/api/resource/v1/admin/catalog/review?kind=skill&limit=50',
+    '/api/resource/v1/catalog/packages?kind=plugin&limit=20',
+    '/api/resource/v1/catalog/packages?kind=skill&limit=20',
+    '/api/resource/v1/admin/catalog/review?kind=plugin&limit=20',
+    '/api/resource/v1/admin/catalog/review?kind=skill&limit=20',
   ]);
 });
 
@@ -78,7 +78,7 @@ it('requires review permission before loading the review queue', async () => {
   const { view } = await open('/resources/plugins/review', [
     'resource.packages.read',
   ]);
-  expect(view.get('[role="alert"]').text()).toContain('Permission denied');
+  expect(view.text()).toContain('Permission denied');
   expect(get).not.toHaveBeenCalled();
 });
 
@@ -97,6 +97,15 @@ it('keeps every resource phase and its phase-first redirect', async () => {
         `/resources/${kind}/${phase}`,
       );
     }
+  }
+});
+
+it('resolves independent review workbench routes', async () => {
+  const routes = memoryRouter();
+  for (const kind of ['plugins', 'skills'] as const) {
+    const to = routes.resolve(`/resources/${kind}/reviews/review-1`);
+    expect(to.name || to.matched.at(-1)?.components?.default).toBeTruthy();
+    expect(to.matched.at(-1)?.path).toContain('reviews/:reviewId');
   }
 });
 
