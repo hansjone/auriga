@@ -20,8 +20,8 @@ const counts = ref<{
 }>();
 const copied = ref(false);
 const baseUrl = computed(() => {
-  if (typeof window === 'undefined') return 'https://<portal>/ai/v1';
-  return `${window.location.origin}/ai/v1`;
+  if (typeof globalThis.location === 'undefined') return 'https://<portal>/ai/v1';
+  return `${globalThis.location.origin}/ai/v1`;
 });
 const { loading, error } = ui;
 const asyncState = computed(() => {
@@ -61,7 +61,7 @@ async function load() {
 
 async function copyBase() {
   try {
-    await navigator.clipboard.writeText(baseUrl.value);
+    await globalThis.navigator.clipboard.writeText(baseUrl.value);
     copied.value = true;
   } catch {
     copied.value = false;
