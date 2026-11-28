@@ -7,6 +7,7 @@ import { BRAND_NAME, BrandMark, type Me } from '@auriga/shared';
 import { apiClient, iamApi } from '../api';
 import { useAdminI18n } from '../admin/messages';
 import { navigation, navigationGroups, iconPaths } from '../admin/navigation';
+import StepUpDialog from '../admin/StepUpDialog.vue';
 import '../admin/resources.css';
 
 const { t, locale } = useI18n();
@@ -387,5 +388,6 @@ async function logout() {
         <router-view />
       </main>
     </div>
+    <StepUpDialog :me="me" />
   </div>
 </template>

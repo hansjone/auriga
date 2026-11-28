@@ -214,8 +214,21 @@ function dash(value?: string | null) {
   return text ? text : '—';
 }
 
+const verifyNeeded = ref(false);
+const pendingSubmit = ref<{
+  packageId: string;
+  versionId: string;
+  reason: string;
+  etag: string;
+  key: string;
+}>();
+
 function failure(e: unknown) {
   if (isApiError(e)) {
+    if (e.problem.code === 'iam.step_up_required') {
+      verifyNeeded.value = true;
+      return t('stepup');
+    }
     return t(
       e.status === 409 || e.status === 412
         ? 'conflict'
@@ -347,27 +360,70 @@ function openSubmit() {
   submitOpen.value = true;
 }
 
+async function runSubmit(intent: {
+  packageId: string;
+  versionId: string;
+  reason: string;
+  etag: string;
+  key: string;
+}) {
+  submitBusy.value = true;
+  notice.value = '';
+  error.value = '';
+  try {
+    await api.submit(
+      intent.packageId,
+      intent.versionId,
+      intent.reason,
+      intent.etag,
+      intent.key,
+    );
+    if (!alive) return;
+    pendingSubmit.value = undefined;
+    verifyNeeded.value = false;
+    submitOpen.value = false;
+    notice.value = t('uploadSubmitted');
+    await loadVersions(cursor.value);
+  } catch (e) {
+    if (!alive) return;
+    error.value = failure(e);
+    if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+      pendingSubmit.value = intent;
+    } else if (
+      isApiError(e) &&
+      e.status < 500 &&
+      e.problem.code !== 'iam.step_up_required'
+    ) {
+      pendingSubmit.value = undefined;
+    }
+  } finally {
+    if (alive) submitBusy.value = false;
+  }
+}
+
 async function confirmSubmit() {
   const v = selected.value;
   const why = submitReason.value.trim();
   const etag = v ? catalogRevisionEtag(v.revision) : null;
   if (!v || !why || !etag || !strongEtag(etag) || submitBusy.value) return;
   if (v.state !== 'draft' || !can('resource.versions.submit')) return;
-  submitBusy.value = true;
-  notice.value = '';
-  error.value = '';
+  await runSubmit({
+    packageId: v.packageId,
+    versionId: v.id,
+    reason: why,
+    etag,
+    key: catalogKey(),
+  });
+}
+
+async function verify() {
   try {
     await requestStepUp();
-    if (!alive || selected.value?.id !== v.id) return;
-    await api.submit(v.packageId, v.id, why, etag, catalogKey());
-    if (!alive) return;
-    submitOpen.value = false;
-    notice.value = t('uploadSubmitted');
-    await loadVersions(cursor.value);
+    verifyNeeded.value = false;
+    const intent = pendingSubmit.value;
+    if (intent) await runSubmit(intent);
   } catch (e) {
     if (alive) error.value = failure(e);
-  } finally {
-    if (alive) submitBusy.value = false;
   }
 }
 
@@ -529,6 +585,12 @@ onBeforeUnmount(() => {
       @retry="refreshDetail"
     />
     <p v-else-if="error" class="org-error" role="alert">{{ error }}</p>
+    <p v-if="verifyNeeded" class="org-notice" role="status">
+      {{ t('stepup') }}
+      <ElButton size="small" data-testid="detail-stepup" @click="verify">{{
+        t('stepup')
+      }}</ElButton>
+    </p>
 
     <template v-if="pack && selected">
       <header class="resource-detail-head">
