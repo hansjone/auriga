@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { useRoute } from 'vue-router';
+import { useI18n } from 'vue-i18n';
+import AdminPageHeader from './AdminPageHeader.vue';
+import { catalogMessages } from '../resourceCatalogMessages';
+import '../org-module.css';
+import '../resource-module.css';
+
+const route = useRoute();
+const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+
+const kindTabs = [
+  { path: '/resources/plugins', key: 'plugin' as const },
+  { path: '/resources/skills', key: 'skill' as const },
+  { path: '/resources/tools', key: 'tool' as const },
+];
+
+function kindCurrent(path: string) {
+  const current = typeof route?.path === 'string' ? route.path : '';
+  if (path === '/resources/tools') return current === path;
+  return current === path || current.startsWith(path + '/');
+}
+</script>
+
+<template>
+  <section class="org-module resource-module">
+    <AdminPageHeader
+      :title="t('resourceModuleTitle')"
+      :subtitle="t('resourceModuleSubtitle')"
+    />
+    <nav class="org-module__tabs" :aria-label="t('resourceModuleTitle')">
+      <RouterLink
+        v-for="tab in kindTabs"
+        :key="tab.path"
+        :to="tab.path"
+        :aria-current="kindCurrent(tab.path) ? 'page' : undefined"
+      >
+        {{ t(tab.key) }}
+      </RouterLink>
+    </nav>
+    <div class="org-module__body">
+      <slot />
+    </div>
+  </section>
+</template>

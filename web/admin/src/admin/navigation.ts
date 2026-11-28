@@ -30,6 +30,7 @@ export const navigation = [
       ['/instances', 'instances'],
       ['/runtime/devices', 'navDevices'],
       ['/nodes', 'nodes'],
+      ['/runtime/maintenance', 'navMaintenance'],
       ['/runtime/headquarters', 'navHeadquarters'],
     ],
   },
@@ -38,8 +39,8 @@ export const navigation = [
     key: 'navModels',
     icon: 'models',
     children: [
-      ['/models/relay', 'navRelay'],
-      ['/models/providers', 'navRelayProviders'],
+      ['/models/relay', 'navRelayOverview'],
+      ['/models/manage', 'navRelayManage'],
       ['/models/keys', 'navRelayKeys'],
       ['/models/usage', 'navRelayUsage'],
     ],
@@ -71,6 +72,23 @@ export const navigation = [
   },
   { path: '/audit', key: 'navAudit', icon: 'audit', children: [] },
 ] as const;
+
+/** Visual-only sidebar groups. Paths and permissions stay on each item. */
+export const navigationGroups = [
+  {
+    key: 'navGroupWorkbench',
+    items: ['navOverview'],
+  },
+  {
+    key: 'navGroupResources',
+    items: ['governance', 'navMembers', 'navRuntime', 'navModels'],
+  },
+  {
+    key: 'navGroupSystem',
+    items: ['navSecurity', 'navOps', 'navAudit'],
+  },
+] as const;
+
 export const iconPaths: Record<string, string> = {
   overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   resources: 'm12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',

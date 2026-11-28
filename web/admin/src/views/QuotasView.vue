@@ -8,7 +8,14 @@ import {
   shallowRef,
   watch,
 } from 'vue';
-import { ElButton, ElSelect, ElInput, ElForm, ElFormItem } from 'element-plus';
+import {
+  ElButton,
+  ElSelect,
+  ElInput,
+  ElForm,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus';
 import { ApiError, isApiError } from '@auriga/shared';
 import { orgApi } from '../api';
 import { adminApi } from '../admin/api';
@@ -28,7 +35,11 @@ import { useCursorList } from '../admin/useCursorList';
 import { useOrgActions, orgError } from '../admin/useOrgActions';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
-import '../admin/management.css';
+import OrgModuleShell from '../admin/ui/OrgModuleShell.vue';
+import AdminTableToolbar from '../admin/ui/AdminTableToolbar.vue';
+import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
+import AdminPagination from '../admin/ui/AdminPagination.vue';
+import AdminStatus from '../admin/ui/AdminStatus.vue';
 
 const { t } = useAdminI18n();
 const access = useOrgActions('org.quotas.read', 'org.quotas.write', t);
@@ -333,130 +344,193 @@ function effectiveValue(field: QuotaField) {
 }
 </script>
 <template>
-  <div class="management quota-page">
-    <header class="head">
-      <h1>{{ t('quotaTitle') }}</h1>
-      <ElSelect
-        v-model="scope"
-        :aria-label="t('quotaScope')"
-        :options="scopeOptions"
-        :disabled="locked"
-        style="width: 200px"
-      /><ElButton
-        :disabled="locked || loading || !target"
-        @click="readCurrent"
-        >{{ t('refresh') }}</ElButton
-      >
-    </header>
-    <p>{{ t('quotaSemantics') }}</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="notice" role="status" class="notice">{{ notice }}</p>
-    <p v-if="loading" role="status">{{ t('loading') }}</p>
-    <section v-if="scope !== 'default' && canRead" class="edit-form">
-      <p v-if="!candidatePermission">{{ t('candidatePermission') }}</p>
-      <template v-else>
-        <ElForm
-          :disabled="locked || loading || candidatesLoading"
-          @submit.prevent="loadCandidates"
-          ><ElInput
+  <OrgModuleShell>
+    <p class="org-muted" style="margin: 0 0 12px">{{ t('quotaSemantics') }}</p>
+    <AdminTableToolbar>
+      <template #filters>
+        <ElSelect
+          v-model="scope"
+          :aria-label="t('quotaScope')"
+          :options="scopeOptions"
+          :disabled="locked"
+          style="width: 180px"
+        />
+        <template v-if="scope !== 'default' && canRead && candidatePermission">
+          <ElInput
             v-if="scope === 'member'"
             v-model="search"
+            clearable
             :aria-label="t('quotaSearch')"
             :placeholder="t('quotaSearch')"
-          /><ElButton native-type="submit">{{
-            t('loadCandidates')
-          }}</ElButton></ElForm
-        >
-        <p v-if="candidatesLoading" role="status">{{ t('loading') }}</p>
-        <p v-if="candidatesError" role="alert" class="error">
-          {{ candidatesError }}
-        </p>
-        <ElSelect
-          v-model="selectedId"
-          :aria-label="t('quotaTarget')"
-          :placeholder="t('quotaTarget')"
-          :no-data-text="t('empty')"
-          :options="targetOptions"
-          :disabled="locked || candidatesLoading || !!candidatesError"
-          style="width: 100%"
-        />
-        <div v-if="scope === 'member'" class="pager">
+            style="max-width: 220px"
+          />
           <ElButton
-            :disabled="locked || candidatesLoading || !history.length"
-            @click="
-              selectedId = '';
-              candidates.previous();
-            "
-            >{{ t('previous') }}</ElButton
-          ><ElButton
-            :disabled="locked || candidatesLoading || !nextCursor"
-            @click="
-              selectedId = '';
-              candidates.next();
-            "
-            >{{ t('next') }}</ElButton
+            :disabled="locked || loading || candidatesLoading"
+            @click="loadCandidates"
+            >{{ t('loadCandidates') }}</ElButton
           >
-        </div>
+          <ElSelect
+            v-model="selectedId"
+            :aria-label="t('quotaTarget')"
+            :placeholder="t('quotaTarget')"
+            :no-data-text="t('empty')"
+            :options="targetOptions"
+            :disabled="locked || candidatesLoading || !!candidatesError"
+            style="min-width: 220px"
+          />
+        </template>
       </template>
-    </section>
+      <template #actions>
+        <ElButton :disabled="locked || loading || !target" @click="readCurrent">
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+      </template>
+    </AdminTableToolbar>
+    <p
+      v-if="scope !== 'default' && canRead && !candidatePermission"
+      class="org-muted"
+    >
+      {{ t('candidatePermission') }}
+    </p>
+    <p v-if="candidatesLoading" role="status">{{ t('loading') }}</p>
+    <p v-if="candidatesError" role="alert" class="org-error">
+      {{ candidatesError }}
+    </p>
+    <AdminPagination
+      v-if="scope === 'member' && canRead && candidatePermission"
+      :loading="locked || candidatesLoading"
+      :can-previous="!!history.length"
+      :can-next="!!nextCursor"
+      :previous-label="t('previous')"
+      :next-label="t('next')"
+      @previous="
+        selectedId = '';
+        candidates.previous();
+      "
+      @next="
+        selectedId = '';
+        candidates.next();
+      "
+    />
+    <p v-if="error" role="alert" class="org-error">{{ error }}</p>
+    <p v-if="notice" role="status" class="org-notice">{{ notice }}</p>
+    <p v-if="loading" role="status">{{ t('loading') }}</p>
+
     <section v-if="layer && canRead" class="details">
-      <h2>{{ t('currentLayer') }} · {{ targetName }}</h2>
-      <p v-if="unsafeFields.length" class="error" role="alert">
+      <div
+        style="
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 12px;
+        "
+      >
+        <h2 class="org-module__section-title" style="margin: 0">
+          {{ t('currentLayer') }} · {{ targetName }}
+        </h2>
+        <AdminStatus v-if="absent" :label="t('layerAbsent')" tone="warn" />
+        <AdminStatus v-if="!canWrite" :label="t('readonly')" tone="neutral" />
+      </div>
+      <p v-if="unsafeFields.length" class="org-error" role="alert">
         {{ t('unsafeQuota', { fields: unsafeFields.join(', ') }) }}
       </p>
-      <p v-if="absent" role="status">{{ t('layerAbsent') }}</p>
-      <p v-if="!canWrite" class="muted">{{ t('readonly') }}</p>
-      <ElForm label-position="top" :disabled="readonly" @submit.prevent="save">
-        <ElFormItem
-          v-for="field in quotaFields"
-          :key="field.id"
-          :label="`${t(`fields.${field.id}`)} (${t(`units.${field.unit}`)})`"
-        >
-          <div class="quota-field">
-            <ElSelect
-              v-model="draft[field.id].mode"
-              :aria-label="`${t(`fields.${field.id}`)} ${t('quotaScope')}`"
-              :options="modes(field)"
-            />
-            <ElInput
-              v-if="draft[field.id].mode === 'value'"
-              v-model="draft[field.id].value"
-              inputmode="numeric"
-              :aria-label="t(`fields.${field.id}`)"
-              :placeholder="t('numericHint', { min: String(field.minimum) })"
-            />
-          </div>
-          <small>{{ t('numericHint', { min: String(field.minimum) }) }}</small>
-        </ElFormItem>
-        <ElFormItem :label="t('fields.alwaysOnAllowed')"
-          ><ElSelect
-            v-model="draft.alwaysOnAllowed"
-            :aria-label="t('fields.alwaysOnAllowed')"
-            :options="booleanModes"
-        /></ElFormItem>
-        <ElButton v-if="canWrite" native-type="submit" type="primary">{{
-          t('saveQuota')
-        }}</ElButton>
+      <ElForm class="quota-matrix" :disabled="readonly" @submit.prevent="save">
+        <div class="quota-matrix__table">
+          <ElTable
+            :data="[...quotaFields]"
+            class="org-data-table quota-matrix-table"
+            :empty-text="t('empty')"
+          >
+            <ElTableColumn :label="t('quotaResource')" min-width="180">
+              <template #default="{ row }">
+                {{ t(`fields.${row.id}`) }}
+                <span class="org-muted">({{ t(`units.${row.unit}`) }})</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('quotaMode')" width="240">
+              <template #default="{ row }">
+                <ElSelect
+                  v-model="draft[row.id as QuotaField['id']].mode"
+                  :aria-label="`${t(`fields.${row.id}`)} ${t('quotaScope')}`"
+                  :options="modes(row as QuotaField)"
+                  teleported
+                />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('quotaLimit')" min-width="160">
+              <template #default="{ row }">
+                <ElInput
+                  v-if="draft[row.id as QuotaField['id']].mode === 'value'"
+                  v-model="draft[row.id as QuotaField['id']].value"
+                  class="quota-matrix__value"
+                  inputmode="numeric"
+                  :aria-label="t(`fields.${row.id}`)"
+                  :placeholder="t('numericHint', { min: String(row.minimum) })"
+                />
+                <span v-else class="org-muted">—</span>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+          <ElTable
+            :data="[{ id: 'alwaysOnAllowed' }]"
+            class="org-data-table quota-matrix-table quota-matrix-table--tail"
+            :show-header="false"
+          >
+            <ElTableColumn min-width="180">
+              <template #default>{{ t('fields.alwaysOnAllowed') }}</template>
+            </ElTableColumn>
+            <ElTableColumn width="240">
+              <template #default>
+                <ElSelect
+                  v-model="draft.alwaysOnAllowed"
+                  :aria-label="t('fields.alwaysOnAllowed')"
+                  :options="booleanModes"
+                  teleported
+                />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn min-width="160">
+              <template #default><span class="org-muted">—</span></template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
+        <div class="quota-matrix__actions">
+          <ElButton
+            v-if="canWrite && scope !== 'default'"
+            type="danger"
+            plain
+            :disabled="readonly || absent"
+            @click="remove"
+            >{{ t('deleteQuota') }}</ElButton
+          >
+          <ElButton
+            v-if="canWrite"
+            native-type="submit"
+            type="primary"
+            :disabled="readonly"
+            >{{ t('saveQuota') }}</ElButton
+          >
+        </div>
       </ElForm>
-      <ElButton
-        v-if="canWrite && scope !== 'default'"
-        type="danger"
-        :disabled="readonly || absent"
-        @click="remove"
-        >{{ t('deleteQuota') }}</ElButton
-      >
-      <p class="muted">{{ t('quotaImpact') }}</p>
+      <p class="org-muted" style="margin-top: 12px">{{ t('quotaImpact') }}</p>
     </section>
-    <section v-if="effective && canRead" class="details">
-      <h2>{{ t('effectiveQuota') }}</h2>
-      <p>{{ t('effectiveOrder') }}</p>
-      <dl>
-        <template v-for="field in quotaFields" :key="field.id"
-          ><dt>
+
+    <section
+      v-if="effective && canRead"
+      class="details"
+      style="margin-top: 24px"
+    >
+      <h2 class="org-module__section-title">{{ t('effectiveQuota') }}</h2>
+      <p class="org-muted">{{ t('effectiveOrder') }}</p>
+      <dl class="admin-facts">
+        <template v-for="field in quotaFields" :key="field.id">
+          <dt>
             {{ t(`fields.${field.id}`) }} ({{ t(`units.${field.unit}`) }})
           </dt>
-          <dd>{{ effectiveValue(field) }}</dd></template
-        >
+          <dd>{{ effectiveValue(field) }}</dd>
+        </template>
         <dt>{{ t('fields.alwaysOnAllowed') }}</dt>
         <dd>
           {{
@@ -467,13 +541,14 @@ function effectiveValue(field: QuotaField) {
         </dd>
       </dl>
     </section>
+
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
       @confirm="access.confirm"
       @cancel="!busy && (pending = undefined)"
     />
-  </div>
+  </OrgModuleShell>
 </template>
 <style scoped>
 .quota-field {
@@ -481,15 +556,5 @@ function effectiveValue(field: QuotaField) {
   flex-wrap: wrap;
   width: 100%;
   gap: 0.75rem;
-}
-.quota-field .el-select {
-  width: 210px;
-}
-.quota-field .el-input {
-  flex: 1;
-  min-width: 200px;
-}
-.quota-page small {
-  color: var(--auriga-muted);
 }
 </style>

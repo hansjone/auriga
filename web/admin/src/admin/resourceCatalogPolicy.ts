@@ -1,6 +1,28 @@
-import type { CatalogReview, CatalogDistribution } from './resourceCatalogApi';
+import type {
+  CatalogReview,
+  CatalogDistribution,
+  CatalogVersion,
+} from './resourceCatalogApi';
 
 const rank = { r1: 1, r2: 2, r3: 3 };
+
+/** Effective publish/review gate used by admin UI (mirrors publicationBlockers). */
+export function effectiveReviewQuorum(
+  version: Pick<CatalogVersion, 'kind' | 'risk'>,
+) {
+  const r = version.risk;
+  // Plugins always elevate; non-r1 risk also elevates. Matches riskOptions floor.
+  const elevated =
+    version.kind === 'plugin' || r.level !== 'r1' || r.minimumLevel !== 'r1';
+  return {
+    required: Math.max(r.requiredReviewers, elevated ? 2 : 1),
+    security: Math.max(r.requiredSecurityReviewers, elevated ? 1 : 0),
+    snapshotRequired: r.requiredReviewers,
+    snapshotSecurity: r.requiredSecurityReviewers,
+    elevated,
+  };
+}
+
 export function riskOptions(review: CatalogReview) {
   const r = review.version.risk;
   return (['r1', 'r2', 'r3'] as const).filter(
@@ -17,8 +39,7 @@ export function publicationReady(review: CatalogReview, memberId: string) {
   return publicationBlockers(review, memberId).length === 0;
 }
 export function publicationBlockers(review: CatalogReview, memberId: string) {
-  const v = review.version,
-    r = v.risk;
+  const v = review.version;
   const issues: { code: string; actual?: number; required?: number }[] = [];
   if (!memberId || review.authorId === memberId)
     issues.push({ code: 'author' });
@@ -34,10 +55,7 @@ export function publicationBlockers(review: CatalogReview, memberId: string) {
   const approvals = [...latest.values()].filter(
     (d) => d.decision === 'approve',
   );
-  const high =
-    v.kind === 'plugin' || r.level !== 'r1' || r.minimumLevel !== 'r1';
-  const required = Math.max(r.requiredReviewers, high ? 2 : 1),
-    security = Math.max(r.requiredSecurityReviewers, high ? 1 : 0);
+  const { required, security } = effectiveReviewQuorum(v);
   if ([...latest.values()].some((d) => d.decision === 'reject'))
     issues.push({ code: 'hasRejection' });
   if (approvals.length < required)

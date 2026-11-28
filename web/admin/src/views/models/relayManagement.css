@@ -176,6 +176,41 @@
 .relay-import-table td:nth-child(2) {
   min-width: 200px;
 }
+.relay-import-rows {
+  display: grid;
+  gap: 12px;
+}
+.relay-import-row {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--auriga-border);
+  border-radius: 8px;
+}
+.relay-import-row__summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+.relay-import-row__summary small {
+  display: block;
+  margin-top: 4px;
+  color: var(--auriga-muted);
+}
+.relay-import-row__advanced {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--auriga-border);
+}
+@media (max-width: 800px) {
+  .relay-import-row__summary,
+  .relay-import-row__advanced {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .model-usage .relay-primary {
   color: var(--auriga-on-accent, #fff);
   background: var(--auriga-accent);

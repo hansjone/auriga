@@ -48,6 +48,7 @@ async function previewA(w: ReturnType<typeof make>) {
   await w.get('[data-testid="import-preview"]').trigger('click');
   await w.get('[name="importInputPrice"]').setValue('1');
   await w.get('[name="importOutputPrice"]').setValue('1');
+  await w.get('[data-testid="import-next-confirm"]').trigger('click');
   await w.get('[name="importConfirmed"]').setValue(true);
 }
 it.each([0, 1])(

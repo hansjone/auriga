@@ -7,14 +7,26 @@ import { adminApi } from '../admin/api';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
-import AdminDialog from '../admin/AdminDialog.vue';
 import MemberRoles from '../admin/MemberRoles.vue';
 import MemberPlacement from './placements/MemberPlacement.vue';
-import '../admin/management.css';
+import OrgModuleShell from '../admin/ui/OrgModuleShell.vue';
+import AdminTableToolbar from '../admin/ui/AdminTableToolbar.vue';
+import AdminPagination from '../admin/ui/AdminPagination.vue';
+import AdminEntityCell from '../admin/ui/AdminEntityCell.vue';
+import AdminStatus from '../admin/ui/AdminStatus.vue';
+import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
+import AdminCopyableId from '../admin/ui/AdminCopyableId.vue';
+import AdminDateTime from '../admin/ui/AdminDateTime.vue';
+import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
+import { hasPermission } from '../admin/permissions';
+import { ORG_PAGE_LIMIT_MAX, ORG_PAGE_SIZE_OPTIONS } from '../admin/orgApi';
 
-const { t, state } = useAdminI18n();
+const { t, state, locale } = useAdminI18n();
 const q = ref('');
+const pageSize = ref(20);
 const roleLocked = ref(false);
+const detailTab = ref<'basic' | 'runtime' | 'roles'>('basic');
+const canInvite = ref(false);
 const {
   items,
   selected,
@@ -37,17 +49,25 @@ const {
   confirm,
   next,
   previous,
+  permissions,
 } = useManagement<Member>({
   read: 'org.members.read',
   write: 'org.members.write',
   list: (cursor) =>
-    orgApi.listMembers({ q: q.value || undefined, limit: 50, cursor }),
+    orgApi.listMembers({
+      q: q.value || undefined,
+      limit: pageSize.value,
+      cursor,
+    }),
   detail: (member) => adminApi.member(member.id),
   t,
 });
 const pageLocked = computed(() => locked.value || roleLocked.value);
-watch(selected, () => {
+const pageIndex = computed(() => history.value.length + 1);
+watch(selected, (value) => {
   roleLocked.value = false;
+  detailTab.value = 'basic';
+  if (!value) return;
 });
 async function rolesUpdated() {
   const refreshed = await load();
@@ -56,7 +76,13 @@ async function rolesUpdated() {
       ? t('refreshFailedAfterWrite')
       : t('memberRolesSaved');
 }
-onMounted(() => void load());
+onMounted(async () => {
+  await load();
+  canInvite.value = hasPermission(permissions.value, 'org.invitations.write');
+});
+watch(permissions, (value) => {
+  canInvite.value = hasPermission(value, 'org.invitations.write');
+});
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(q, () => {
   if (timer) globalThis.clearTimeout(timer);
@@ -78,132 +104,294 @@ function setStatus(action: 'enable' | 'disable') {
       success: t('memberSaved'),
     });
 }
+function statusTone(status: Member['status']) {
+  if (status === 'active') return 'ok';
+  if (status === 'disabled') return 'neutral';
+  return 'neutral';
+}
+function openRow(row: Member) {
+  if (!pageLocked.value) void select(row);
+}
+async function changePageSize(size: number) {
+  if (size === pageSize.value) return;
+  pageSize.value = size;
+  reset();
+  await load(true);
+}
 </script>
+
 <template>
-  <div class="management">
-    <header class="head">
-      <h1>{{ t('members') }}</h1>
-      <ElInput
-        v-model="q"
-        :disabled="roleLocked || busy || !!pending"
-        clearable
-        :placeholder="t('search')"
-        :aria-label="t('search')"
-        style="max-width: 280px"
-      /><ElButton :disabled="pageLocked" @click="load()">{{
-        t('refresh')
-      }}</ElButton>
-    </header>
+  <OrgModuleShell>
+    <AdminTableToolbar>
+      <template #filters>
+        <ElInput
+          v-model="q"
+          :disabled="roleLocked || busy || !!pending"
+          clearable
+          :placeholder="t('search')"
+          :aria-label="t('search')"
+        >
+          <template #prefix>
+            <svg
+              class="org-input-icon"
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              aria-hidden="true"
+              fill="none"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                r="4.5"
+                stroke="currentColor"
+                stroke-width="1.4"
+              />
+              <path
+                d="m10.5 10.5 3 3"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+              />
+            </svg>
+          </template>
+        </ElInput>
+      </template>
+      <template #actions>
+        <ElButton :disabled="pageLocked" @click="load()">
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+        <RouterLink
+          v-if="canInvite"
+          to="/invitations"
+          class="el-button el-button--primary"
+          >{{ t('inviteMember') }}</RouterLink
+        >
+      </template>
+    </AdminTableToolbar>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
-    <p v-if="error" class="error" role="alert">
+    <p v-if="error" class="org-error" role="alert">
       {{ error }}
       <ElButton :disabled="pageLocked" @click="load()">{{
         t('retry')
       }}</ElButton>
     </p>
-    <ElTable :data="items" :empty-text="loading || error ? ' ' : t('empty')">
-      <ElTableColumn prop="displayName" :label="t('displayName')" />
-      <ElTableColumn prop="email" :label="t('email')" />
-      <ElTableColumn :label="t('type')"
-        ><template #default="{ row }">{{
-          state(row.memberType)
-        }}</template></ElTableColumn
+    <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
+    <ElTable
+      :data="items"
+      :empty-text="loading || error ? ' ' : t('empty')"
+      class="org-data-table"
+      @row-click="(row: Member) => openRow(row)"
+    >
+      <ElTableColumn :label="t('sectionMembers')" min-width="240">
+        <template #default="{ row }">
+          <AdminEntityCell
+            kind="member"
+            :name="row.displayName"
+            :secondary="row.email || undefined"
+          />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn
+        :label="t('type')"
+        min-width="120"
+        class-name="org-col-nowrap"
       >
-      <ElTableColumn :label="t('status')"
-        ><template #default="{ row }">{{
-          state(row.status)
-        }}</template></ElTableColumn
+        <template #default="{ row }"
+          ><span class="org-attr">{{ state(row.memberType) }}</span></template
+        >
+      </ElTableColumn>
+      <ElTableColumn :label="t('roles')" min-width="140">
+        <template #default="{ row }">
+          <span class="org-col-nowrap" :title="row.roleKeys.join(', ')">{{
+            row.roleKeys.join(', ') || '—'
+          }}</span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn
+        :label="t('status')"
+        width="110"
+        class-name="org-col-nowrap"
       >
-      <ElTableColumn :label="t('roles')"
-        ><template #default="{ row }">{{
-          row.roleKeys.join(', ')
-        }}</template></ElTableColumn
-      >
-      <ElTableColumn :label="t('details')"
-        ><template #default="{ row }"
-          ><ElButton :disabled="pageLocked" @click="select(row as Member)">{{
-            t('details')
-          }}</ElButton></template
-        ></ElTableColumn
-      >
+        <template #default="{ row }">
+          <AdminStatus
+            :label="state(row.status)"
+            :tone="statusTone(row.status)"
+          />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('details')" width="88" align="right">
+        <template #default="{ row }">
+          <button
+            type="button"
+            class="org-link-btn"
+            :disabled="pageLocked"
+            @click.stop="select(row as Member)"
+          >
+            {{ t('details') }}
+          </button>
+        </template>
+      </ElTableColumn>
     </ElTable>
-    <div class="pager">
-      <ElButton :disabled="pageLocked || !history.length" @click="previous">{{
-        t('previous')
-      }}</ElButton
-      ><ElButton :disabled="pageLocked || !nextCursor" @click="next">{{
-        t('next')
-      }}</ElButton>
-    </div>
-    <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
-    <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <AdminDialog
-      :open="!!selected"
-      :title="selected?.displayName ?? ''"
-      width="min(760px, 94vw)"
+    <AdminPagination
+      :loading="pageLocked"
+      :can-previous="!!history.length"
+      :can-next="!!nextCursor"
+      :item-count="items.length"
+      :page="pageIndex"
+      :page-size="pageSize"
+      :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
+      :max-limit="ORG_PAGE_LIMIT_MAX"
+      :summary="t('pageItems', { count: String(items.length) })"
+      :page-size-label="t('pageSize')"
+      :page-label="t('pageNumber', { page: String(pageIndex) })"
+      :previous-label="t('previous')"
+      :next-label="t('next')"
+      @previous="previous"
+      @next="next"
+      @update:page-size="changePageSize"
+    />
+
+    <AdminDetailDrawer
+      :open="!!selected || detailLoading"
       :locked="pageLocked"
+      size="min(660px, 96vw)"
       @close="close"
     >
-      <section v-if="selected" class="details" :aria-label="t('details')">
-        <header class="head">
-          <h2>{{ selected.displayName }}</h2>
-          <ElButton :disabled="pageLocked" @click="close">{{
-            t('close')
-          }}</ElButton>
-        </header>
-        <dl>
-          <dt>{{ t('id') }}</dt>
-          <dd>{{ selected.id }}</dd>
-          <dt>{{ t('email') }}</dt>
-          <dd>{{ selected.email || '—' }}</dd>
-          <dt>{{ t('type') }}</dt>
-          <dd>{{ state(selected.memberType) }}</dd>
-          <dt>{{ t('status') }}</dt>
-          <dd>{{ state(selected.status) }}</dd>
-          <dt>{{ t('roles') }}</dt>
-          <dd>{{ selected.roleKeys.join(', ') || '—' }}</dd>
-          <dt>{{ t('groups') }}</dt>
-          <dd>{{ selected.groupIds.join(', ') || '—' }}</dd>
-          <dt>{{ t('created') }}</dt>
-          <dd>{{ selected.createdAt }}</dd>
-        </dl>
-        <MemberPlacement
-          :key="selected.id"
-          :member-id="selected.id"
-          :disabled="pageLocked"
-        />
-        <MemberRoles
-          :key="selected.id"
-          :member-id="selected.id"
-          :member-name="selected.displayName"
-          :member-status="selected.status"
-          :disabled="locked"
-          @locked="roleLocked = $event"
-          @updated="rolesUpdated"
-        />
-        <p v-if="!canWrite" class="muted">{{ t('readonly') }}</p>
-        <div v-if="canWrite" class="actions">
-          <ElButton
-            v-if="selected.status === 'active'"
-            type="warning"
-            :disabled="pageLocked"
-            @click="setStatus('disable')"
-            >{{ t('disable') }}</ElButton
-          ><ElButton
-            v-if="selected.status === 'disabled'"
-            :disabled="pageLocked"
-            @click="setStatus('enable')"
-            >{{ t('enable') }}</ElButton
-          >
+      <template #header>
+        <div
+          v-if="selected"
+          class="admin-drawer-head admin-drawer-head--member"
+        >
+          <p class="admin-drawer-head__eyebrow">{{ t('memberDetail') }}</p>
+          <div class="admin-drawer-head__identity">
+            <AdminEntityCell
+              kind="member"
+              :name="selected.displayName"
+              :secondary="selected.email || undefined"
+            />
+          </div>
+          <div class="admin-drawer-head__meta">
+            <span>{{ state(selected.memberType) }}</span>
+            <AdminStatus
+              :label="state(selected.status)"
+              :tone="statusTone(selected.status)"
+            />
+          </div>
         </div>
-      </section>
-    </AdminDialog>
+        <div v-else class="admin-drawer-head__name">{{ t('details') }}</div>
+      </template>
+
+      <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
+      <p v-if="detailError" class="org-error" role="alert">{{ detailError }}</p>
+      <template v-if="selected">
+        <div class="admin-drawer-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailTab === 'basic'"
+            @click="detailTab = 'basic'"
+          >
+            {{ t('basicInfo') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailTab === 'runtime'"
+            @click="detailTab = 'runtime'"
+          >
+            {{ t('runtimeMode') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="detailTab === 'roles'"
+            @click="detailTab = 'roles'"
+          >
+            {{ t('rolesAuth') }}
+          </button>
+        </div>
+
+        <section v-show="detailTab === 'basic'" :aria-label="t('basicInfo')">
+          <dl class="admin-facts">
+            <dt>{{ t('roles') }}</dt>
+            <dd>{{ selected.roleKeys.join(', ') || '—' }}</dd>
+            <dt>{{ t('groups') }}</dt>
+            <dd>{{ selected.groupIds.join(', ') || '—' }}</dd>
+            <dt>{{ t('created') }}</dt>
+            <dd>
+              <AdminDateTime :value="selected.createdAt" :locale="locale" />
+            </dd>
+            <dt>{{ t('id') }}</dt>
+            <dd>
+              <AdminCopyableId
+                :value="selected.id"
+                :copy-label="t('copyId')"
+                :copied-label="t('copiedId')"
+              />
+            </dd>
+          </dl>
+        </section>
+
+        <section
+          v-show="detailTab === 'runtime'"
+          :aria-label="t('runtimeMode')"
+        >
+          <MemberPlacement
+            :key="selected.id"
+            :member-id="selected.id"
+            :disabled="pageLocked"
+          />
+        </section>
+
+        <section v-show="detailTab === 'roles'" :aria-label="t('rolesAuth')">
+          <MemberRoles
+            :key="selected.id"
+            :member-id="selected.id"
+            :member-name="selected.displayName"
+            :member-status="selected.status"
+            :disabled="locked"
+            @locked="roleLocked = $event"
+            @updated="rolesUpdated"
+          />
+        </section>
+      </template>
+
+      <p
+        v-if="selected && !canWrite && detailTab === 'basic'"
+        class="org-muted"
+        style="margin-top: 16px"
+      >
+        {{ t('readonly') }}
+      </p>
+
+      <template v-if="selected && canWrite && detailTab === 'basic'" #footer>
+        <strong style="margin-right: auto; font-size: 13px">{{
+          t('accountActions')
+        }}</strong>
+        <ElButton
+          v-if="selected.status === 'active'"
+          type="danger"
+          plain
+          :disabled="pageLocked"
+          @click="setStatus('disable')"
+          >{{ t('disable') }}</ElButton
+        >
+        <ElButton
+          v-if="selected.status === 'disabled'"
+          :disabled="pageLocked"
+          @click="setStatus('enable')"
+          >{{ t('enable') }}</ElButton
+        >
+      </template>
+    </AdminDetailDrawer>
     <ActionConfirm
-      :message="pending?.message"
+      :open="!!pending"
+      :message="pending?.message ?? ''"
       :busy="busy"
+      @cancel="pending = undefined"
       @confirm="confirm"
-      @cancel="!busy && (pending = undefined)"
     />
-  </div>
+  </OrgModuleShell>
 </template>

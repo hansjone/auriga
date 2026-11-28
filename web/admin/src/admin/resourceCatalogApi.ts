@@ -27,42 +27,45 @@ const headers = (etag: string, key: string) => ({
   'If-Match': etag,
   'Idempotency-Key': key,
 });
-const query = (cursor?: string, kind?: CatalogKind) =>
+const query = (cursor?: string, kind?: CatalogKind, limit = 50) =>
   new URLSearchParams({
     ...(kind ? { kind } : {}),
-    limit: '50',
+    limit: String(limit),
     ...(cursor ? { cursor } : {}),
   });
 export const resourceCatalogApi = {
-  packages: (cursor?: string, kind?: CatalogKind) =>
-    apiClient.get<S['UnifiedPackagePage']>(`${base}?${query(cursor, kind)}`, {
-      cache: 'no-store',
-    }),
+  packages: (cursor?: string, kind?: CatalogKind, limit = 50) =>
+    apiClient.get<S['UnifiedPackagePage']>(
+      `${base}?${query(cursor, kind, limit)}`,
+      {
+        cache: 'no-store',
+      },
+    ),
   get: (p: string): ReadResult<CatalogPackage> =>
     readResource<CatalogPackage>(`${base}/${id(p)}`),
   create: (body: S['UnifiedPackageInput'], key: string) =>
     apiClient.post<CatalogPackage>(base, body, {
       headers: headers('"0"', key),
     }),
-  versions: (p: string, cursor?: string) =>
+  versions: (p: string, cursor?: string, limit = 50) =>
     apiClient.get<S['UnifiedVersionPage']>(
-      `${base}/${id(p)}/versions?${new URLSearchParams({ limit: '50', ...(cursor ? { cursor } : {}) })}`,
+      `${base}/${id(p)}/versions?${new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) })}`,
       { cache: 'no-store' },
     ),
   version: (p: string, v: string): ReadResult<CatalogVersion> =>
     readResource<CatalogVersion>(path(p, v)),
-  reviews: (cursor?: string, kind?: CatalogKind) =>
+  reviews: (cursor?: string, kind?: CatalogKind, limit = 50) =>
     apiClient.get<S['UnifiedReviewPage']>(
-      `${admin}/review?${query(cursor, kind)}`,
+      `${admin}/review?${query(cursor, kind, limit)}`,
       {
         cache: 'no-store',
       },
     ),
   review: (r: string): ReadResult<CatalogReview> =>
     readResource<CatalogReview>(`${admin}/reviews/${id(r)}`),
-  published: (cursor?: string, kind?: CatalogKind) =>
+  published: (cursor?: string, kind?: CatalogKind, limit = 50) =>
     apiClient.get<S['UnifiedVersionPage']>(
-      `${admin}/published?${query(cursor, kind)}`,
+      `${admin}/published?${query(cursor, kind, limit)}`,
       { cache: 'no-store' },
     ),
   decide: (
@@ -118,16 +121,16 @@ export const resourceCatalogApi = {
       headers: headers(etag, key),
     });
   },
-  distributions: (cursor?: string, kind?: CatalogKind) =>
+  distributions: (cursor?: string, kind?: CatalogKind, limit = 50) =>
     apiClient.get<S['UnifiedDistributionPage']>(
-      `${admin}/distributions?${query(cursor, kind)}`,
+      `${admin}/distributions?${query(cursor, kind, limit)}`,
       { cache: 'no-store' },
     ),
   distribution: (d: string): ReadResult<CatalogDistribution> =>
     readResource<CatalogDistribution>(`${admin}/distributions/${id(d)}`),
-  assignments: (cursor?: string) =>
+  assignments: (cursor?: string, limit = 50) =>
     apiClient.get<S['UnifiedAssignmentPage']>(
-      `${admin}/assignments?${query(cursor)}`,
+      `${admin}/assignments?${query(cursor, undefined, limit)}`,
       { cache: 'no-store' },
     ),
   assign: (body: S['UnifiedAssignmentInput'], key: string) =>

@@ -1,4 +1,4 @@
-import { routeLocationKey } from 'vue-router';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createAurigaI18n, ApiError } from '@auriga/shared';
@@ -38,23 +38,33 @@ const plan = {
   reason: 'maintenance',
   members,
 };
-function view(query = {}) {
+async function view(query: Record<string, string> = {}, props = {}) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/runtime/maintenance', component: { template: '<div />' } },
+      { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+    ],
+  });
+  await router.push({ path: '/runtime/maintenance', query });
+  await router.isReady();
   return mount(View, {
+    props: { panel: 'all', wizard: false, ...props },
     global: {
-      plugins: [createAurigaI18n('zh-CN')],
-      provide: { [routeLocationKey as symbol]: { query } },
+      plugins: [createAurigaI18n('zh-CN'), router],
       stubs: { RouterLink: true },
     },
   });
 }
-async function click(wrapper: ReturnType<typeof view>, label: string) {
+type Wrapper = Awaited<ReturnType<typeof view>>;
+async function click(wrapper: Wrapper, label: string) {
   await wrapper
     .findAll('button')
     .find((b) => b.text() === label)!
     .trigger('click');
   await flushPromises();
 }
-async function load(wrapper: ReturnType<typeof view>) {
+async function load(wrapper: Wrapper) {
   await click(wrapper, '打开计划');
 }
 beforeEach(() => {
@@ -123,7 +133,7 @@ beforeEach(() => {
 });
 it('does not read capacity without permission', async () => {
   mock.membership.mockResolvedValue({ permissions: [] });
-  const w = view();
+  const w = await view();
   await flushPromises();
   expect(mock.capacity).not.toHaveBeenCalled();
   expect(w.find('[role=alert]').exists()).toBe(false);
@@ -131,8 +141,67 @@ it('does not read capacity without permission', async () => {
   expect(mock.candidates).not.toHaveBeenCalled();
   w.unmount();
 });
+it('shows migration history alone and opens the wizard without stacking both', async () => {
+  const list = await view({}, { panel: 'migration', wizard: false });
+  await flushPromises();
+  expect(list.find('[aria-label=migration-history]').exists()).toBe(true);
+  expect(list.find('#migration-wizard').exists()).toBe(false);
+  expect(list.text()).toContain('创建迁移计划');
+  list.unmount();
+  const wizard = await view({ wizard: '1' }, { panel: 'migration', wizard: true });
+  await flushPromises();
+  expect(wizard.find('#migration-wizard').exists()).toBe(true);
+  expect(wizard.find('[aria-label=migration-history]').exists()).toBe(false);
+  expect(wizard.find('.admin-stepper').exists()).toBe(true);
+  wizard.unmount();
+});
+it('keeps capacity error codes in technical details only', async () => {
+  mock.capacity.mockRejectedValue(
+    new ApiError({
+      status: 404,
+      title: 'missing',
+      code: 'common.not_found',
+    }),
+  );
+  const w = await view({}, { panel: 'capacity' });
+  await flushPromises();
+  const alert = w.get('[role=alert]');
+  expect(alert.text()).toContain('无法加载池容量');
+  expect(alert.text()).toContain('请求未完成');
+  expect(alert.find('.admin-async-state__title').text()).not.toContain(
+    'common.not_found',
+  );
+  expect(alert.find('details').text()).toContain('common.not_found');
+  w.unmount();
+});
+it('renders normal capacity pools when the API returns a fresh snapshot', async () => {
+  mock.capacity.mockResolvedValue({
+    observedAt: Math.floor(Date.now() / 1000),
+    validUntil: Math.floor(Date.now() / 1000) + 120,
+    pools: [
+      {
+        physicalInstanceId: planId,
+        registered: 2,
+        active: 1,
+        registeredLimit: 10,
+        activeLimit: 4,
+        memoryUsedBytes: 1024,
+        memoryLimitBytes: 4096,
+        accepting: true,
+      },
+    ],
+    impacts: [],
+  });
+  const w = await view({}, { panel: 'capacity' });
+  await flushPromises();
+  expect(w.text()).toContain('登记');
+  expect(w.text()).toContain('2 / 10');
+  expect(w.text()).toContain('1024 / 4096');
+  expect(w.find('[role=alert]').exists()).toBe(false);
+  w.unmount();
+});
 it('saves remain-dedicated lists without starting or deleting sessions', async () => {
-  const w = view({ memberId });
+  const w = await view({ memberId });
   await flushPromises();
   expect(mock.candidates).toHaveBeenCalledWith(
     '',
@@ -173,7 +242,7 @@ it('blocks continuation when authoritative preflight finds changed ownership', a
     items: [{ memberId, eligible: false, reason: '归属已变更' }],
     capacityStatus: 'unknown',
   });
-  const w = view({ memberId });
+  const w = await view({ memberId });
   await flushPromises();
   await click(w, '目标与预检');
   expect(w.text()).toContain('归属已变更');
@@ -187,7 +256,7 @@ it('blocks continuation when authoritative preflight finds changed ownership', a
   w.unmount();
 });
 it('requires explicit export confirmation, preserves ETag, and treats 202 only as registered', async () => {
-  const w = view();
+  const w = await view();
   await flushPromises();
   await load(w);
   await w.findAll('.auriga-hint-trigger').at(-1)!.trigger('click');
@@ -232,7 +301,7 @@ it('requires explicit export confirmation, preserves ETag, and treats 202 only a
 });
 it('retries an uncertain start with the same key and label, without automatic resend', async () => {
   mock.start.mockRejectedValueOnce(new Error('network'));
-  const w = view();
+  const w = await view();
   await flushPromises();
   await load(w);
   await w.findAll('input[type=checkbox]')[0].setValue(true);
@@ -258,7 +327,7 @@ it('clears stale ETag on 412 and requires reread before a new write', async () =
       code: 'common.precondition_failed',
     }),
   );
-  const w = view();
+  const w = await view();
   await flushPromises();
   await load(w);
   await w.findAll('input[type=checkbox]')[0].setValue(true);
@@ -304,7 +373,7 @@ it('renders unknown telemetry, expired admission and retained blocked pool impac
     pools: [pool],
     impacts: [impact],
   });
-  const w = view();
+  const w = await view();
   await flushPromises();
   expect(w.text()).toContain('未知 / 未知');
   expect(w.text()).toContain('快照已过期');
@@ -315,7 +384,7 @@ it('renders unknown telemetry, expired admission and retained blocked pool impac
   w.unmount();
 });
 it('rejects a completed response that omitted the planned member', async () => {
-  const w = view();
+  const w = await view();
   await flushPromises();
   mock.plan.mockResolvedValue({
     data: { ...plan, state: 'running' },
@@ -350,7 +419,7 @@ it('uses unknown text for an unrecognized impact reason and state', async () => 
       },
     ],
   });
-  const w = view();
+  const w = await view();
   await flushPromises();
   expect(w.text()).not.toContain('reasons.future-reason');
   expect(w.text()).not.toContain('impactStates.future-state');
@@ -397,7 +466,7 @@ it('restores mixed progress from history and polls the running member without re
     ],
   });
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  const w = view();
+  const w = await view();
   try {
     await flushPromises();
     await load(w);
@@ -418,7 +487,7 @@ it('keeps future drafts locked even after both acknowledgements', async () => {
     data: { ...plan, exportUntil: Math.floor(Date.now() / 1000) + 3600 },
     etag: '"future"',
   });
-  const w = view();
+  const w = await view();
   await flushPromises();
   await load(w);
   for (const box of w.findAll('input[type=checkbox]')) await box.setValue(true);

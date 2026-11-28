@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElDialog } from 'element-plus';
+import { useSlots } from 'vue';
 
 /**
  * Console-wide modal for edit forms and detail panes. It renders in place (not
@@ -19,6 +20,7 @@ const props = withDefaults(
   { width: '640px', locked: false },
 );
 const emit = defineEmits<{ close: [] }>();
+const slots = useSlots();
 function update(value: boolean) {
   if (!value && !props.locked) emit('close');
 }
@@ -31,10 +33,15 @@ function update(value: boolean) {
     :title="title"
     :width="width"
     class="admin-dialog"
+    :class="{ 'admin-dialog--footed': !!slots.footer }"
     align-center
+    :append-to-body="false"
     :close-on-click-modal="false"
     @update:model-value="update"
   >
     <slot />
+    <template v-if="slots.footer" #footer>
+      <slot name="footer" />
+    </template>
   </ElDialog>
 </template>

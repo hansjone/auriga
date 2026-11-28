@@ -16,12 +16,18 @@ import {
 } from '../../admin/relayApi';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import AdminDialog from '../../admin/AdminDialog.vue';
+import AdminEntityCell from '../../admin/ui/AdminEntityCell.vue';
+import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
+import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
 import { browserUuid } from '../../admin/browserUuid';
 import { useRelayI18n } from './relayMessages';
 import { useRelayUi } from './relayUi';
 import { useRelayWriteIntent, type RelayWriteAction } from './relayWriteIntent';
+import { formatUsd } from './relayFormat';
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
 import './modelUsage.css';
 import './relayManagement.css';
+import '../../admin/org-module.css';
 import ModelImportPanel from './ModelImportPanel.vue';
 import RelayWriteHint from './RelayWriteHint.vue';
 import PoolCapabilitiesEditor from './PoolCapabilitiesEditor.vue';
@@ -32,6 +38,16 @@ import {
   validCapabilityPolicy,
   type CatalogState,
 } from './poolCapabilities';
+const props = withDefaults(
+  defineProps<{ panel?: 'providers' | 'pools' | 'all' }>(),
+  { panel: 'all' },
+);
+const showProviders = computed(
+  () => props.panel === 'all' || props.panel === 'providers',
+);
+const showPools = computed(
+  () => props.panel === 'all' || props.panel === 'pools',
+);
 const importProvider = ref(''),
   poolSearch = ref(''),
   capabilityNotice = ref('');
@@ -481,12 +497,70 @@ async function confirm() {
 </script>
 <template>
   <section class="model-usage relay-providers">
-    <header>
+    <header v-if="panel === 'all'" class="relay-panel-head">
       <h1>{{ t('providers') }}</h1>
-      <button :disabled="loading || busy || !!pending" @click="load">
-        {{ t('refresh') }}
-      </button>
     </header>
+    <AdminTableToolbar>
+      <template #filters>
+        <label v-if="showPools" class="org-filter relay-search">
+          <input
+            v-model="poolSearch"
+            name="poolSearch"
+            type="search"
+            :placeholder="t('publicSearch')"
+            :aria-label="t('publicSearch')"
+          />
+        </label>
+        <p
+          v-else-if="showProviders"
+          class="muted org-filter-hint"
+          style="margin: 0"
+        >
+          {{ t('enabledStatusHint') }}
+        </p>
+      </template>
+      <template #actions>
+        <ElButton
+          data-testid="relay-refresh"
+          :disabled="loading || busy || !!pending"
+          @click="load"
+        >
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+        <ElButton
+          v-if="showProviders"
+          type="primary"
+          data-testid="add-provider"
+          :disabled="
+            loading ||
+            busy ||
+            !!pending ||
+            !!unresolved ||
+            !ui.can('ai.providers.write')
+          "
+          @click="editProvider()"
+        >
+          {{ t('addProvider') }}
+        </ElButton>
+        <ElButton
+          v-if="showPools"
+          type="primary"
+          data-testid="add-pool"
+          :disabled="
+            !poolsReady ||
+            loading ||
+            busy ||
+            !!pending ||
+            !!unresolved ||
+            !ui.can('ai.providers.write')
+          "
+          @click="editPool()"
+        >
+          {{ t('addPool') }}
+        </ElButton>
+      </template>
+    </AdminTableToolbar>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
@@ -495,110 +569,90 @@ async function confirm() {
       :disabled="busy || !!pending || !ui.can(unresolved.permission)"
       @retry="pending = unresolved"
     />
-    <p>{{ t('providersIntro') }}</p>
-    <div class="usage-filters">
-      <button
-        data-testid="add-provider"
-        :disabled="
-          loading ||
-          busy ||
-          !!pending ||
-          !!unresolved ||
-          !ui.can('ai.providers.write')
-        "
-        @click="editProvider()"
-      >
-        {{ t('addProvider') }}</button
-      ><button
-        data-testid="add-pool"
-        :disabled="
-          !poolsReady ||
-          loading ||
-          busy ||
-          !!pending ||
-          !!unresolved ||
-          !ui.can('ai.providers.write')
-        "
-        @click="editPool()"
-      >
-        {{ t('addPool') }}
-      </button>
-    </div>
-    <h2>{{ t('providerSection') }}</h2>
-    <div class="usage-table">
-      <table>
-        <thead>
-          <tr>
-            <th>{{ t('name') }}</th>
-            <th>{{ t('kind') }}</th>
-            <th>{{ t('url') }}</th>
-            <th>{{ t('status') }}</th>
-            <th>{{ t('credential') }}</th>
-            <th>{{ t('edit') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in providers" :key="row.id">
-            <td class="relay-strong">{{ row.configuration.name }}</td>
-            <td>{{ row.configuration.kind }}</td>
-            <td>{{ row.configuration.baseUrl }}</td>
-            <td>
-              <span
-                class="relay-badge"
-                :data-state="row.configuration.enabled ? 'on' : 'off'"
-                >{{
-                  t(row.configuration.enabled ? 'enabled' : 'disabled')
-                }}</span
-              >
-            </td>
-            <td :class="{ 'relay-error': !row.hasCredential }">
-              {{
-                t(row.hasCredential ? 'credentialReady' : 'credentialMissing')
-              }}
-            </td>
-            <td>
-              <button
-                data-testid="import-provider"
-                :disabled="
-                  busy ||
-                  importRunning ||
-                  !!pending ||
-                  !!unresolved ||
-                  !ui.can('ai.providers.write') ||
-                  !row.hasCredential ||
-                  !row.configuration.enabled
-                "
-                @click="openImport(row)"
-              >
-                {{ t('importModels') }}
-              </button>
-              <button
-                data-testid="edit-provider"
-                :disabled="
-                  busy ||
-                  !!pending ||
-                  !!unresolved ||
-                  !ui.can('ai.providers.write')
-                "
-                @click="editProvider(row)"
-              >
-                {{ t('edit') }}</button
-              ><button
-                :disabled="
-                  busy ||
-                  !!pending ||
-                  !!unresolved ||
-                  !ui.can('ai.credentials.rotate')
-                "
-                @click="editCredential(row)"
-              >
-                {{ t('credential') }}
-              </button>
-            </td>
-          </tr>
+    <template v-if="showProviders">
+      <h2 v-if="panel === 'all'">{{ t('providerSection') }}</h2>
+      <div class="usage-table org-table-panel">
+        <table class="org-data-table">
+          <thead>
+            <tr>
+              <th>{{ t('name') }}</th>
+              <th>{{ t('url') }}</th>
+              <th>{{ t('status') }}</th>
+              <th>{{ t('credentialStatus') }}</th>
+              <th>{{ t('actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in providers" :key="row.id">
+              <td>
+                <AdminEntityCell
+                  kind="server"
+                  :name="row.configuration.name"
+                  :secondary="row.configuration.kind"
+                />
+              </td>
+              <td>{{ row.configuration.baseUrl }}</td>
+              <td>
+                <span
+                  class="relay-badge"
+                  :data-state="row.configuration.enabled ? 'on' : 'off'"
+                  >{{
+                    t(row.configuration.enabled ? 'enabled' : 'disabled')
+                  }}</span
+                >
+              </td>
+              <td :class="{ 'relay-error': !row.hasCredential }">
+                {{
+                  t(row.hasCredential ? 'credentialReady' : 'credentialMissing')
+                }}
+              </td>
+              <td class="relay-row-actions">
+                <button
+                  data-testid="import-provider"
+                  :disabled="
+                    busy ||
+                    importRunning ||
+                    !!pending ||
+                    !!unresolved ||
+                    !ui.can('ai.providers.write') ||
+                    !row.hasCredential ||
+                    !row.configuration.enabled
+                  "
+                  @click="openImport(row)"
+                >
+                  {{ t('importModels') }}
+                </button>
+                <ElDropdown
+                  trigger="click"
+                  :teleported="false"
+                  :disabled="busy || !!pending || !!unresolved"
+                >
+                  <ElButton text size="small">{{ t('moreActions') }}</ElButton>
+                  <template #dropdown>
+                    <ElDropdownMenu>
+                      <ElDropdownItem
+                        data-testid="edit-provider"
+                        :disabled="!ui.can('ai.providers.write')"
+                        @click="editProvider(row)"
+                      >
+                        {{ t('edit') }}
+                      </ElDropdownItem>
+                      <ElDropdownItem
+                        data-testid="rotate-credential"
+                        :disabled="!ui.can('ai.credentials.rotate')"
+                        @click="editCredential(row)"
+                      >
+                        {{ t('credential') }}
+                      </ElDropdownItem>
+                    </ElDropdownMenu>
+                  </template>
+                </ElDropdown>
+              </td>
+            </tr>
         </tbody>
       </table>
     </div>
+    </template>
     <AdminDialog
       :open="!!importProvider"
       :locked="importRunning || dialogLocked"
@@ -636,7 +690,6 @@ async function confirm() {
           @retry="pending = unresolved"
         />
         <fieldset :disabled="busy || !!pending || !!unresolved">
-          <legend>{{ t(selected ? 'edit' : 'addProvider') }}</legend>
           <label
             >{{ t('name')
             }}<input
@@ -677,10 +730,20 @@ async function confirm() {
               name="providerEnabled"
               type="checkbox"
             />{{ t('enabled') }}</label
-          ><button type="submit">{{ t('save') }}</button
-          ><button type="button" @click="close">{{ t('close') }}</button>
+          >
         </fieldset>
       </form>
+      <template #footer>
+        <ElButton :disabled="dialogLocked" @click="close">{{
+          t('cancel')
+        }}</ElButton>
+        <ElButton
+          type="primary"
+          :disabled="dialogLocked"
+          @click="askProvider"
+          >{{ t('save') }}</ElButton
+        >
+      </template>
     </AdminDialog>
     <AdminDialog
       :open="editor === 'credential'"
@@ -696,7 +759,6 @@ async function confirm() {
           @retry="pending = unresolved"
         />
         <fieldset :disabled="busy || !!pending || !!unresolved">
-          <legend>{{ t('credential') }} · {{ provider.name }}</legend>
           <p>{{ t('secretNote') }}</p>
           <label
             >{{ t('secret')
@@ -706,43 +768,62 @@ async function confirm() {
               type="password"
               data-sensitive
               autocomplete="new-password"
-              required /></label
-          ><button type="submit">{{ t('save') }}</button
-          ><button type="button" @click="close">{{ t('close') }}</button>
+              required
+          /></label>
         </fieldset>
       </form>
+      <template #footer>
+        <ElButton :disabled="dialogLocked" @click="close">{{
+          t('cancel')
+        }}</ElButton>
+        <ElButton
+          type="primary"
+          :disabled="dialogLocked"
+          @click="askCredential"
+          >{{ t('save') }}</ElButton
+        >
+      </template>
     </AdminDialog>
-    <h2>{{ t('pools') }}</h2>
-    <p>{{ t('poolNote') }}</p>
-    <label class="relay-search"
-      >{{ t('publicSearch')
-      }}<input
-        v-model="poolSearch"
-        name="poolSearch"
-        type="search"
-        :placeholder="t('publicSearch')"
-    /></label>
-    <p v-if="!pools.length && !loading">{{ t('modelEmpty') }}</p>
-    <div class="usage-table">
-      <table>
+    <template v-if="showPools">
+    <h2 v-if="panel === 'all'">{{ t('pools') }}</h2>
+    <p v-if="!pools.length && !loading" class="admin-empty-state">
+      {{ t('modelEmpty') }}
+    </p>
+    <div class="usage-table org-table-panel">
+      <table class="org-data-table">
         <thead>
           <tr>
             <th>{{ t('poolId') }}</th>
             <th>{{ t('status') }}</th>
             <th>{{ t('routes') }}</th>
             <th>{{ t('capabilityColumn') }}</th>
-            <th>{{ t('edit') }}</th>
+            <th>{{ t('price') }}</th>
+            <th>{{ t('actions') }}</th>
           </tr>
         </thead>
         <tbody>
+          <tr
+            v-if="pools.length && !visiblePools.length && !loading"
+          >
+            <td colspan="6">
+              <p class="admin-empty-state" role="status">{{ t('empty') }}</p>
+            </td>
+          </tr>
           <tr v-for="pool in visiblePools" :key="pool.id" :data-pool="pool.id">
-            <td class="relay-strong">
-              {{ pool.id
-              }}<span
-                v-if="pool.id === 'auto'"
-                class="relay-badge relay-default"
-                >{{ t('defaultPool') }}</span
-              >
+            <td>
+              <div class="relay-pool-name">
+                <RouterLink
+                  class="relay-link relay-pool-link"
+                  :to="`/models/pools/${encodeURIComponent(pool.id)}`"
+                >
+                  <AdminEntityCell kind="server" :name="pool.id" />
+                </RouterLink>
+                <span
+                  v-if="pool.id === 'auto'"
+                  class="relay-badge relay-default"
+                  >{{ t('defaultPool') }}</span
+                >
+              </div>
             </td>
             <td>
               <span
@@ -752,15 +833,22 @@ async function confirm() {
               >
             </td>
             <td>
-              <div
-                v-for="route in pool.routes"
-                :key="JSON.stringify([route.providerId, route.model])"
-              >
-                {{
-                  providers.find((p) => p.id === route.providerId)
-                    ?.configuration.name ?? route.providerId
-                }}
-                / {{ route.model }} · {{ route.weight }}
+              <template v-if="pool.routes[0]">
+                <div class="relay-route-summary">
+                  <div class="relay-route-summary__main">
+                    {{
+                      providers.find(
+                        (p) => p.id === pool.routes[0]!.providerId,
+                      )?.configuration.name ?? pool.routes[0]!.providerId
+                    }}
+                  </div>
+                  <div class="relay-route-summary__sub">
+                    {{ pool.routes[0]!.model }}
+                  </div>
+                </div>
+              </template>
+              <div class="relay-route-summary__sub">
+                {{ t('routeCount', { count: pool.routes.length }) }}
               </div>
             </td>
             <td>
@@ -774,6 +862,16 @@ async function confirm() {
                 pool.maxOutputTokens
                   ? pool.maxOutputTokens.toLocaleString()
                   : t('unknown')
+              }}
+            </td>
+            <td>
+              {{
+                formatUsd(pool.price.inputMicrosPerMillionTokens) ?? t('unknown')
+              }}
+              /
+              {{
+                formatUsd(pool.price.outputMicrosPerMillionTokens) ??
+                t('unknown')
               }}
             </td>
             <td>
@@ -817,6 +915,7 @@ async function confirm() {
         />
         <fieldset :disabled="busy || !!pending || !!unresolved">
           <legend>{{ t('pools') }}</legend>
+          <p class="muted org-filter-hint">{{ t('poolNote') }}</p>
           <p>{{ t('aliasNote') }}</p>
           <label
             >{{ t('poolId')
@@ -970,17 +1069,27 @@ async function confirm() {
               required
           /></label>
           <p class="relay-wide">{{ t('priceNote') }}</p>
-          <button
-            type="submit"
-            data-testid="save-pool"
-            :disabled="catalogLoading || draft.routes.some(isNewUnlistedRoute)"
-          >
-            {{ t('save') }}</button
-          ><button type="button" @click="close">{{ t('close') }}</button>
+          <div class="admin-dialog-actions">
+            <ElButton type="button" :disabled="dialogLocked" @click="close">{{
+              t('cancel')
+            }}</ElButton>
+            <button
+              type="submit"
+              class="el-button el-button--primary"
+              data-testid="save-pool"
+              :disabled="
+                dialogLocked ||
+                catalogLoading ||
+                draft.routes.some(isNewUnlistedRoute)
+              "
+            >
+              {{ t('save') }}
+            </button>
+          </div>
         </fieldset>
       </form>
     </AdminDialog>
-    <p>{{ t('limitNote') }}</p>
+    </template>
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
@@ -989,3 +1098,55 @@ async function confirm() {
     />
   </section>
 </template>
+
+<style scoped>
+.relay-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+.relay-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.relay-link {
+  color: var(--auriga-brand, var(--el-color-primary));
+  text-decoration: none;
+  font-weight: 600;
+}
+.relay-link:visited {
+  color: var(--auriga-brand, var(--el-color-primary));
+}
+.relay-pool-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.relay-pool-link {
+  display: inline-flex;
+  min-width: 0;
+}
+.relay-pool-link :deep(.admin-entity-cell__name) {
+  color: inherit;
+  text-decoration: none;
+}
+.relay-route-summary {
+  margin-bottom: 2px;
+}
+.relay-route-summary__main {
+  font-weight: 600;
+}
+.relay-route-summary__sub {
+  font-size: 12px;
+  color: var(--auriga-muted);
+}
+</style>

@@ -4,6 +4,12 @@ import { useRoute } from 'vue-router';
 import { navigation } from '../admin/navigation';
 import { useAdminI18n } from '../admin/messages';
 import { catalogMessages } from '../admin/resourceCatalogMessages';
+import ResourceModuleShell from '../admin/ui/ResourceModuleShell.vue';
+import RuntimeModuleShell from '../admin/ui/RuntimeModuleShell.vue';
+import AdminEmptyState from '../admin/ui/AdminEmptyState.vue';
+import AdminEntityCell from '../admin/ui/AdminEntityCell.vue';
+import '../admin/org-module.css';
+
 const { t, mergeLocaleMessage } = useAdminI18n();
 for (const locale of ['zh-CN', 'en'] as const) {
   const { toolIntro, workflowIntro } = catalogMessages[locale];
@@ -25,26 +31,30 @@ const explanation = computed(() =>
         ? 'navOverviewDetail'
         : 'navNotOpenDetail',
 );
+const toolsReserved = computed(() => route.path === '/resources/tools');
+const headquartersReserved = computed(() =>
+  route.path.includes('headquarters'),
+);
 </script>
 <template>
-  <section class="resource-page">
+  <ResourceModuleShell v-if="toolsReserved">
+    <p class="resource-notice">{{ t('toolIntro') }}</p>
+    <p>{{ t('workflowIntro') }}</p>
+  </ResourceModuleShell>
+  <RuntimeModuleShell v-else-if="headquartersReserved">
+    <div class="runtime-unavailable" role="status">
+      <AdminEntityCell kind="server" :name="t('navHeadquarters')" />
+      <AdminEmptyState :message="t('navNotOpen')" />
+      <p class="runtime-unavailable__detail">{{ t('navHeadquartersDetail') }}</p>
+    </div>
+  </RuntimeModuleShell>
+  <section v-else class="resource-page">
     <header class="resource-head">
       <h1>{{ t(title) }}</h1>
     </header>
-    <template v-if="$route.path === '/resources/tools'">
-      <p>{{ t('toolIntro') }}</p>
-      <p>{{ t('workflowIntro') }}</p>
-    </template>
-    <template v-else
-      ><p class="resource-notice">{{ t('navNotOpen') }}</p>
-      <p>{{ t(explanation) }}</p></template
-    >
-    <p
-      v-if="
-        $route.path.startsWith('/resources') &&
-        $route.path !== '/resources/tools'
-      "
-    >
+    <p class="resource-notice">{{ t('navNotOpen') }}</p>
+    <p>{{ t(explanation) }}</p>
+    <p v-if="$route.path.startsWith('/resources')">
       {{ t('resourceBoundary') }}
     </p>
     <RouterLink v-if="$route.path === '/overview'" to="/runtime/headquarters"
@@ -56,3 +66,20 @@ const explanation = computed(() =>
     >
   </section>
 </template>
+
+<style scoped>
+.runtime-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px 8px;
+  max-width: 36rem;
+}
+.runtime-unavailable__detail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--auriga-muted);
+  line-height: 1.55;
+}
+</style>

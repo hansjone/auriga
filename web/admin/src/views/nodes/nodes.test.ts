@@ -52,19 +52,30 @@ const token = {
 const global = () => ({
   plugins: [ElementPlus, createAurigaI18n('zh-CN')],
   stubs: {
+    RouterLink: { template: '<a><slot /></a>', props: ['to'] },
     ElDialog: {
       props: ['modelValue'],
       template: '<div v-if="modelValue"><slot/><slot name="footer"/></div>',
     },
+    ElDrawer: {
+      props: ['modelValue'],
+      template:
+        '<div v-if="modelValue"><slot name="header"/><slot/><slot name="footer"/></div>',
+    },
   },
 });
 async function click(label: string) {
-  if (label === '生成加入材料') {
+  if (label === '生成接入材料' || label === '生成加入材料') {
     await wrapper.get('form').trigger('submit');
     await flushPromises();
     return;
   }
-  const button = wrapper.findAll('button').find((b) => b.text() === label);
+  const button = wrapper
+    .findAll('button')
+    .find(
+      (b) =>
+        b.text().trim() === label || b.attributes('aria-label') === label,
+    );
   expect(button, label).toBeDefined();
   await button!.trigger('click');
   await flushPromises();
@@ -102,7 +113,7 @@ async function showMaterial() {
   wrapper = mount(NodesView, { global: global() });
   await flushPromises();
   await click('详情');
-  await click('加入材料');
+  await click('接入节点');
   await wrapper.getComponent(JoinMaterials).get('form').trigger('submit');
   await flushPromises();
   expect(wrapper.text()).toContain('secret-example');
@@ -121,7 +132,9 @@ it.each(['membership', 'nodes', 'node'] as const)(
     expect(
       wrapper
         .findAll('button')
-        .some((b) => ['加入材料', '保存配置', '退役节点'].includes(b.text())),
+        .some((b) =>
+          ['接入节点', '加入材料', '保存配置', '退役节点'].includes(b.text()),
+        ),
     ).toBe(false);
     expect(wrapper.text()).toContain('common.forbidden');
     const reads = vi.mocked(adminApi.membership).mock.calls.length;
@@ -207,9 +220,9 @@ it.each([['workspace.nodes.read'], []])(
     await flushPromises();
     expect(wrapper.findComponent(JoinMaterials).exists()).toBe(false);
     expect(wrapper.text()).not.toContain('secret-example');
-    expect(wrapper.findAll('button').some((b) => b.text() === '加入材料')).toBe(
-      false,
-    );
+    expect(
+      wrapper.findAll('button').some((b) => b.text() === '接入节点'),
+    ).toBe(false);
   },
 );
 
@@ -245,14 +258,14 @@ it('blocks a confirmed write waiting for membership after an in-flight poll deni
   } as Awaited<ReturnType<typeof adminApi.membership>>);
   await flushPromises();
   expect(adminApi.updateNode).not.toHaveBeenCalled();
-  expect(wrapper.findAll('button').some((b) => b.text() === '加入材料')).toBe(
-    false,
-  );
+  expect(
+    wrapper.findAll('button').some((b) => b.text().trim() === '接入节点'),
+  ).toBe(false);
   await click('刷新');
-  expect(wrapper.findAll('button').some((b) => b.text() === '加入材料')).toBe(
-    true,
-  );
-  expect(wrapper.findComponent(JoinMaterials).exists()).toBe(false);
+  expect(
+    wrapper.findAll('button').some((b) => b.text().trim() === '接入节点'),
+  ).toBe(true);
+  expect(wrapper.findComponent(JoinMaterials).props('createOpen')).toBe(false);
   expect(wrapper.text()).not.toContain('secret-example');
 });
 
@@ -271,19 +284,19 @@ it('opens join material on demand, preserves the detail form and clears material
   await flushPromises();
   expect(nodesApi.tokens).not.toHaveBeenCalled();
   await click('详情');
-  await click('加入材料');
+  await click('接入节点');
   expect(nodesApi.tokens).toHaveBeenCalledTimes(1);
-  expect(wrapper.get('h2').text()).toBe(node.name);
-  expect(wrapper.get('form').find('input[aria-label="名称"]').exists()).toBe(
-    true,
-  );
+  expect(wrapper.get('.admin-entity-cell__name').text()).toBe(node.name);
+  expect(
+    wrapper.get('.details form').find('input[aria-label="名称"]').exists(),
+  ).toBe(true);
   await wrapper.getComponent(JoinMaterials).get('form').trigger('submit');
   await flushPromises();
   expect(wrapper.text()).toContain('secret-example');
-  await click('加入材料');
-  expect(wrapper.findComponent(JoinMaterials).exists()).toBe(false);
+  await click('接入节点');
+  expect(wrapper.getComponent(JoinMaterials).props('createOpen')).toBe(false);
   expect(wrapper.text()).not.toContain('secret-example');
-  await click('加入材料');
+  await click('接入节点');
   expect(wrapper.text()).not.toContain('secret-example');
   expect(nodesApi.create).toHaveBeenCalledTimes(1);
 });
@@ -331,11 +344,16 @@ it('shows join material once, copies it and clears it after closing', async () =
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   wrapper = mount(JoinMaterials, {
-    props: { canWrite: true, refreshKey: 0 },
+    props: {
+      canWrite: true,
+      refreshKey: 0,
+      createOpen: true,
+      tokensOpen: false,
+    },
     global: global(),
   });
   await flushPromises();
-  await click('生成加入材料');
+  await click('生成接入材料');
   expect(wrapper.text()).toContain('secret-example');
   await click('复制命令');
   expect(writeText).toHaveBeenCalledWith('example join secret-example');
@@ -349,7 +367,12 @@ it('shows join material once, copies it and clears it after closing', async () =
 });
 it('requires confirmation before revoking an unused token', async () => {
   wrapper = mount(JoinMaterials, {
-    props: { canWrite: true, refreshKey: 0 },
+    props: {
+      canWrite: true,
+      refreshKey: 0,
+      createOpen: false,
+      tokensOpen: true,
+    },
     global: global(),
   });
   await flushPromises();
@@ -370,11 +393,16 @@ it('discards late create responses after permission loss', async () => {
       }),
   );
   wrapper = mount(JoinMaterials, {
-    props: { canWrite: true, refreshKey: 0 },
+    props: {
+      canWrite: true,
+      refreshKey: 0,
+      createOpen: true,
+      tokensOpen: false,
+    },
     global: global(),
   });
   await flushPromises();
-  await click('生成加入材料');
+  await click('生成接入材料');
   await wrapper.setProps({ canWrite: false });
   resolve({
     ...token,

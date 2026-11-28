@@ -33,6 +33,7 @@ describe('AdminLayout', () => {
           children: [
             { path: '', component: { template: '<div>page</div>' } },
             { path: 'login', component: { template: '<div/>' } },
+            { path: 'about', component: { template: '<div/>' } },
             ...['members', 'instances', 'providers'].map((path) => ({
               path,
               component: { template: '<div/>' },
@@ -57,11 +58,20 @@ describe('AdminLayout', () => {
     expect(wrapper.text()).toContain('成员');
     expect(wrapper.text()).toContain('运行环境');
     expect(wrapper.text()).toContain('成员与权限');
+    expect(wrapper.text()).toContain('工作台');
+    expect(wrapper.text()).toContain('资源与组织');
+    expect(wrapper.text()).toContain('系统管理');
     expect(wrapper.findAll('.admin-navlink')).toHaveLength(8);
+    expect(wrapper.find('.admin-shell').classes()).not.toContain(
+      'is-collapsed',
+    );
+    await wrapper.find('.admin-collapse-btn').trigger('click');
+    expect(wrapper.find('.admin-shell').classes()).toContain('is-collapsed');
     await router.push('/members');
     await flushPromises();
-    expect(wrapper.text()).toContain('邀请');
-    expect(wrapper.text()).toContain('配额');
+    // Members tabs live in OrgModuleShell, not AdminLayout subnav.
+    expect(wrapper.find('.admin-subnav').exists()).toBe(false);
+    expect(wrapper.text()).toContain('成员与权限');
     await router.push('/instances');
     await flushPromises();
     expect(wrapper.text()).toContain('节点');

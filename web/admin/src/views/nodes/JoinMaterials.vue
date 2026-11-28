@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { ElButton, ElInput, ElInputNumber } from 'element-plus';
+import { ElButton, ElInput, ElInputNumber, ElTable, ElTableColumn } from 'element-plus';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import {
@@ -9,14 +9,31 @@ import {
   type JoinMaterial,
 } from '../../admin/nodesApi';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
+import AdminFormDialog from '../../admin/ui/AdminFormDialog.vue';
+import AdminDetailDrawer from '../../admin/ui/AdminDetailDrawer.vue';
+import AdminCopyableId from '../../admin/ui/AdminCopyableId.vue';
+import AdminDateTime from '../../admin/ui/AdminDateTime.vue';
+import AdminEmptyState from '../../admin/ui/AdminEmptyState.vue';
+import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
+import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
 import { useNodesI18n } from './messages';
 import { nodeProgress } from './state';
+import '../../admin/org-module.css';
 
 const props = defineProps<{
   canWrite: boolean;
   refreshKey: number;
   locked?: boolean;
+  /** Create enrollment material dialog. */
+  createOpen: boolean;
+  /** Manage unused tokens drawer. */
+  tokensOpen: boolean;
 }>();
+const emit = defineEmits<{
+  'update:createOpen': [value: boolean];
+  'update:tokensOpen': [value: boolean];
+}>();
+
 const { t, failure } = useNodesI18n();
 const tokens = shallowRef<JoinToken[]>([]);
 const material = shallowRef<JoinMaterial>();
@@ -29,8 +46,8 @@ const error = ref('');
 const notice = ref('');
 const denied = ref(false);
 const enabled = computed(() => props.canWrite && !denied.value);
-const locked = computed(
-  () => !!props.locked || busy.value || loading.value || !!pending.value,
+const formLocked = computed(
+  () => !!props.locked || busy.value || !!pending.value,
 );
 let alive = true;
 let epoch = 0;
@@ -40,6 +57,16 @@ function clear() {
   material.value = undefined;
   notice.value = '';
 }
+function closeCreate() {
+  if (formLocked.value && material.value) return;
+  clear();
+  name.value = '';
+  emit('update:createOpen', false);
+}
+function closeTokens() {
+  if (formLocked.value && pending.value) return;
+  emit('update:tokensOpen', false);
+}
 function reject(e: unknown) {
   error.value = failure(e);
   if (isApiError(e) && (e.status === 401 || e.status === 403)) {
@@ -47,6 +74,8 @@ function reject(e: unknown) {
     clear();
     tokens.value = [];
     pending.value = undefined;
+    emit('update:createOpen', false);
+    emit('update:tokensOpen', false);
   }
 }
 async function load() {
@@ -58,7 +87,6 @@ async function load() {
   try {
     const result = await nodesApi.tokens();
     if (alive && generation === epoch && version === listVersion) {
-      // Keep only public metadata, even if a server sends additional fields.
       tokens.value = result.items.map(
         ({ id, name, expiresAt, createdBy, createdAt }) => ({
           id,
@@ -88,13 +116,15 @@ async function authorized() {
     tokens.value = [];
     pending.value = undefined;
     error.value = t('forbidden');
+    emit('update:createOpen', false);
+    emit('update:tokensOpen', false);
     return false;
   }
   return true;
 }
 async function create() {
   if (
-    locked.value ||
+    formLocked.value ||
     !enabled.value ||
     material.value ||
     !Number.isInteger(ttl.value) ||
@@ -170,15 +200,26 @@ watch(
     busy.value = false;
     loading.value = false;
     denied.value = false;
-    if (value) void load();
+    if (!value) {
+      emit('update:createOpen', false);
+      emit('update:tokensOpen', false);
+    }
   },
   { immediate: true },
 );
 watch(
   () => props.refreshKey,
   () => {
-    void load();
+    if (props.createOpen || props.tokensOpen) void load();
   },
+);
+watch(
+  () => [props.createOpen, props.tokensOpen] as const,
+  ([createOpen, tokensOpen]) => {
+    if ((createOpen || tokensOpen) && enabled.value) void load();
+    if (!createOpen) clear();
+  },
+  { immediate: true },
 );
 onBeforeUnmount(() => {
   alive = false;
@@ -188,74 +229,179 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section v-if="canWrite" :aria-label="t('materials')">
-    <h2>{{ t('materials') }}</h2>
-    <form @submit.prevent="create">
-      <label
-        >{{ t('name')
-        }}<ElInput
+  <AdminFormDialog
+    :open="createOpen && canWrite"
+    :title="t('materials')"
+    width="min(560px, 94vw)"
+    :locked="formLocked && !!material"
+    @close="closeCreate"
+  >
+    <form class="join-form" @submit.prevent="create">
+      <p class="join-form__intro">{{ t('materialsIntro') }}</p>
+      <div class="join-form__field">
+        <label class="join-form__label" for="join-name">{{ t('name') }}</label>
+        <ElInput
+          id="join-name"
           v-model="name"
           maxlength="64"
-          :disabled="locked || !enabled"
+          :disabled="formLocked || !enabled || !!material"
           :aria-label="t('name')"
-      /></label>
-      <label
-        >{{ t('ttl')
-        }}<ElInputNumber
+        />
+        <p class="join-form__hint">{{ t('nameHint') }}</p>
+      </div>
+      <div class="join-form__field">
+        <label class="join-form__label" for="join-ttl">{{ t('ttl') }}</label>
+        <ElInputNumber
+          id="join-ttl"
           v-model="ttl"
           :min="5"
           :max="1440"
           :precision="0"
-          :disabled="locked || !enabled"
+          :disabled="formLocked || !enabled || !!material"
           :aria-label="t('ttl')"
-      /></label>
+        />
+        <p class="join-form__hint">{{ t('ttlHint') }}</p>
+      </div>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <section v-if="material" class="join-material" :aria-label="t('once')">
+        <p>{{ t('once') }}</p>
+        <dl class="join-material__dl">
+          <div>
+            <dt>{{ t('token') }}</dt>
+            <dd>
+              <code>{{ material.token }}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('command') }}</dt>
+            <dd>
+              <code>{{ material.command }}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('ca') }}</dt>
+            <dd>
+              <code>{{ material.caSha256 }}</code>
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </form>
+    <template #footer>
+      <ElButton :disabled="formLocked && !!material" @click="closeCreate">{{
+        material ? t('close') : t('cancel')
+      }}</ElButton>
+      <ElButton v-if="material" @click="copy">{{ t('copy') }}</ElButton>
+      <ElButton v-if="material" @click="clear">{{ t('clear') }}</ElButton>
       <ElButton
-        native-type="submit"
-        :disabled="locked || !enabled || !!material"
+        v-if="!material"
+        type="primary"
+        :disabled="formLocked || !enabled"
+        @click="create"
         >{{ t('create') }}</ElButton
       >
-      <ElButton :disabled="locked || !enabled" @click="load">{{
-        t('refresh')
-      }}</ElButton>
-    </form>
+    </template>
+  </AdminFormDialog>
+
+  <AdminDetailDrawer
+    :open="tokensOpen && canWrite"
+    :title="t('token')"
+    :locked="formLocked && !!pending"
+    @close="closeTokens"
+  >
+    <p class="join-form__hint">{{ t('unused') }}</p>
+    <p class="join-form__hint">{{ t('progress') }}</p>
+    <AdminTableToolbar>
+      <template #actions>
+        <ElButton :disabled="formLocked || loading" @click="load">
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+      </template>
+    </AdminTableToolbar>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <section v-if="material" :aria-label="t('once')">
-      <p>{{ t('once') }}</p>
-      <dl>
-        <dt>{{ t('token') }}</dt>
-        <dd>
-          <code>{{ material.token }}</code>
-        </dd>
-        <dt>{{ t('command') }}</dt>
-        <dd>
-          <code>{{ material.command }}</code>
-        </dd>
-        <dt>{{ t('ca') }}</dt>
-        <dd>
-          <code>{{ material.caSha256 }}</code>
-        </dd>
-      </dl>
-      <ElButton @click="copy">{{ t('copy') }}</ElButton>
-      <ElButton @click="clear">{{ t('clear') }}</ElButton>
-    </section>
-    <h3>{{ t('unused') }}</h3>
-    <p>{{ t('progress') }}</p>
-    <p v-if="!tokens.length && !loading && !error">{{ t('empty') }}</p>
-    <ul>
-      <li v-for="token in tokens" :key="token.id">
-        {{ token.name || token.id }} · {{ t(nodeProgress()) }} ·
-        {{ t('expires') }}: {{ token.expiresAt }}
-        <ElButton :disabled="locked || !enabled" @click="pending = token">{{
-          t('revoke')
-        }}</ElButton>
-      </li>
-    </ul>
-    <ActionConfirm
-      :message="pending ? t('confirmRevoke') : undefined"
-      :busy="busy"
-      @confirm="revoke"
-      @cancel="!busy && (pending = undefined)"
-    />
-  </section>
+    <p v-if="loading" role="status">{{ t('waiting') }}…</p>
+    <AdminEmptyState v-else-if="!tokens.length" :message="t('empty')" />
+    <ElTable v-else :data="tokens" class="org-data-table">
+      <ElTableColumn :label="t('name')" min-width="160">
+        <template #default="{ row }">
+          {{ row.name || '—' }}
+          <AdminCopyableId :value="row.id" compact />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('waiting')" width="120">
+        <template #default>{{ t(nodeProgress()) }}</template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('expires')" min-width="160">
+        <template #default="{ row }">
+          <AdminDateTime :value="row.expiresAt" />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn width="100" class-name="org-col-actions">
+        <template #default="{ row }">
+          <ElButton
+            link
+            type="danger"
+            :disabled="formLocked || !enabled"
+            @click="pending = row as JoinToken"
+            >{{ t('revoke') }}</ElButton
+          >
+        </template>
+      </ElTableColumn>
+    </ElTable>
+  </AdminDetailDrawer>
+
+  <ActionConfirm
+    :message="pending ? t('confirmRevoke') : undefined"
+    :busy="busy"
+    @confirm="revoke"
+    @cancel="!busy && (pending = undefined)"
+  />
 </template>
+
+<style scoped>
+.join-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.join-form__intro {
+  margin: 0;
+  font-size: 13px;
+  color: var(--auriga-text-secondary, var(--auriga-muted));
+  line-height: 1.5;
+}
+.join-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.join-form__label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--auriga-text-secondary, var(--auriga-muted));
+}
+.join-form__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--auriga-muted);
+  line-height: 1.4;
+}
+.join-material__dl {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+}
+.join-material__dl dt {
+  font-size: 12px;
+  color: var(--auriga-muted);
+}
+.join-material__dl dd {
+  margin: 2px 0 0;
+}
+.join-material__dl code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+</style>

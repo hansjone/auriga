@@ -8,22 +8,29 @@ export type InvitationInput = OrgComponents['schemas']['InvitationInput'];
 export type InvitationStatus = Invitation['status'];
 type GroupList =
   OrgPaths['/admin/groups']['get']['responses']['200']['content']['application/json'];
-type MemberList =
+type GroupMemberList =
   OrgPaths['/admin/groups/{groupId}/members']['get']['responses']['200']['content']['application/json'];
+type TenantMemberList =
+  OrgPaths['/admin/members']['get']['responses']['200']['content']['application/json'];
 type InvitationList =
   OrgPaths['/admin/invitations']['get']['responses']['200']['content']['application/json'];
 type CreatedInvitation =
   OrgPaths['/admin/invitations']['post']['responses']['201']['content']['application/json'];
 const base = '/api/org/v1/admin';
 const id = encodeURIComponent;
-function page(cursor?: string) {
-  const query = new URLSearchParams({ limit: '50' });
+/** OpenAPI Limit: minimum 1, maximum 200, default 50. */
+export const ORG_PAGE_LIMIT_MAX = 200;
+export const ORG_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+
+function page(cursor?: string, limit = 20) {
+  const safe = Math.min(ORG_PAGE_LIMIT_MAX, Math.max(1, limit));
+  const query = new URLSearchParams({ limit: String(safe) });
   if (cursor) query.set('cursor', cursor);
   return query;
 }
 export const orgAdminApi = {
-  invitations(status?: InvitationStatus, cursor?: string) {
-    const query = page(cursor);
+  invitations(status?: InvitationStatus, cursor?: string, limit = 20) {
+    const query = page(cursor, limit);
     if (status) query.set('status', status);
     return apiClient.get<InvitationList>(`${base}/invitations?${query}`);
   },
@@ -31,6 +38,11 @@ export const orgAdminApi = {
     apiClient.post<CreatedInvitation>(`${base}/invitations`, body),
   revokeInvitation: (invitationId: string) =>
     apiClient.delete<void>(`${base}/invitations/${id(invitationId)}`),
+  members(cursor?: string, limit = 50, q?: string) {
+    const query = page(cursor, limit);
+    if (q?.trim()) query.set('q', q.trim());
+    return apiClient.get<TenantMemberList>(`${base}/members?${query}`);
+  },
   groups: () => apiClient.get<GroupList>(`${base}/groups`),
   group: (groupId: string) =>
     apiClient.get<Group>(`${base}/groups/${id(groupId)}`),
@@ -42,9 +54,9 @@ export const orgAdminApi = {
     }),
   deleteGroup: (groupId: string) =>
     apiClient.delete<void>(`${base}/groups/${id(groupId)}`),
-  groupMembers: (groupId: string, cursor?: string) =>
-    apiClient.get<MemberList>(
-      `${base}/groups/${id(groupId)}/members?${page(cursor)}`,
+  groupMembers: (groupId: string, cursor?: string, limit = 20) =>
+    apiClient.get<GroupMemberList>(
+      `${base}/groups/${id(groupId)}/members?${page(cursor, limit)}`,
     ),
   addMember: (groupId: string, accountId: string) =>
     apiClient.put<void>(

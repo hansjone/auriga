@@ -1,15 +1,31 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
-import { ElButton, ElTable, ElTableColumn } from 'element-plus';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import {
+  ElButton,
+  ElInput,
+  ElTable,
+  ElTableColumn,
+  ElTooltip,
+} from 'element-plus';
 import { adminApi, type Instance } from '../admin/api';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
-import AdminDialog from '../admin/AdminDialog.vue';
-import PlacementAdministration from './placements/PlacementAdministration.vue';
+import RuntimeModuleShell from '../admin/ui/RuntimeModuleShell.vue';
+import AdminTableToolbar from '../admin/ui/AdminTableToolbar.vue';
+import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
+import AdminPagination from '../admin/ui/AdminPagination.vue';
+import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
+import AdminStatus from '../admin/ui/AdminStatus.vue';
+import AdminAsyncState from '../admin/ui/AdminAsyncState.vue';
+import AdminCopyableId from '../admin/ui/AdminCopyableId.vue';
+import AdminEntityCell from '../admin/ui/AdminEntityCell.vue';
+import '../admin/org-module.css';
 import '../admin/management.css';
 
 const { t, state } = useAdminI18n();
+const query = ref('');
+const ownerNames = reactive<Record<string, string>>({});
 const {
   items,
   selected,
@@ -35,12 +51,79 @@ const {
   read: 'workspace.instances.read',
   write: 'workspace.instances.admin',
   list: adminApi.instances,
-  // The existing GET authorizes owners/admin operators, not read-only administrators.
   detail: (instance, writable) =>
     writable ? adminApi.instance(instance.id) : Promise.resolve(instance),
   t,
 });
+
+const asyncState = computed(() => {
+  if (loading.value && !items.value.length) return 'loading';
+  if (error.value && !items.value.length)
+    return error.value === t('forbidden') ? 'forbidden' : 'error';
+  return 'ready';
+});
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  if (!q) return items.value;
+  return items.value.filter((row) => {
+    const owner = ownerNames[row.ownerId] || row.ownerId || '';
+    return (
+      row.name.toLowerCase().includes(q) ||
+      row.ownerId.toLowerCase().includes(q) ||
+      owner.toLowerCase().includes(q) ||
+      (row.node?.name || '').toLowerCase().includes(q) ||
+      row.phase.toLowerCase().includes(q)
+    );
+  });
+});
+
+const tableEmptyText = computed(() => {
+  if (query.value.trim() && items.value.length && !filtered.value.length)
+    return t('filterNoResults');
+  return t('empty');
+});
+
+function phaseTone(phase: string): 'ok' | 'warn' | 'bad' | 'neutral' {
+  if (phase === 'running' || phase === 'ready') return 'ok';
+  if (phase === 'deleting' || phase === 'failed') return 'bad';
+  if (phase === 'starting' || phase === 'stopping' || phase === 'pending')
+    return 'warn';
+  return 'neutral';
+}
+
+function ownerLabel(ownerId: string) {
+  return ownerNames[ownerId] || '';
+}
+
+async function resolveOwners(rows: Instance[]) {
+  const missing = [
+    ...new Set(
+      rows.map((row) => row.ownerId).filter((id) => id && !ownerNames[id]),
+    ),
+  ].slice(0, 40);
+  await Promise.all(
+    missing.map(async (id) => {
+      try {
+        const member = await adminApi.member(id);
+        ownerNames[id] = member.displayName || member.email || member.id || id;
+      } catch {
+        ownerNames[id] = '';
+      }
+    }),
+  );
+}
+
+watch(
+  items,
+  (rows) => {
+    void resolveOwners(rows);
+  },
+  { immediate: true },
+);
+
 onMounted(() => void load());
+
 function operate(action: 'start' | 'stop' | 'restart') {
   const instance = selected.value;
   if (instance)
@@ -64,73 +147,153 @@ function toggleAlwaysOn() {
     });
 }
 </script>
+
 <template>
-  <div class="management">
-    <header class="head">
-      <h1>{{ t('instances') }}</h1>
-      <ElButton :disabled="locked" @click="load()">{{ t('refresh') }}</ElButton>
-    </header>
-    <p v-if="loading" role="status">{{ t('loading') }}</p>
-    <p v-if="error" class="error" role="alert">
-      {{ error }}
-      <ElButton :disabled="locked" @click="load()">{{ t('retry') }}</ElButton>
-    </p>
-    <ElTable :data="items" :empty-text="loading || error ? ' ' : t('empty')">
-      <ElTableColumn prop="name" :label="t('name')" />
-      <ElTableColumn prop="ownerId" :label="t('owner')" />
-      <ElTableColumn :label="t('node')"
-        ><template #default="{ row }">{{
-          row.node?.name || '—'
-        }}</template></ElTableColumn
+  <RuntimeModuleShell>
+    <AdminTableToolbar>
+      <template #filters>
+        <ElInput
+          v-model="query"
+          clearable
+          :disabled="locked || asyncState !== 'ready'"
+          :placeholder="t('search')"
+          :aria-label="t('search')"
+        />
+        <ElTooltip :content="t('filterThisPage')" placement="bottom">
+          <span class="org-filter-hint" tabindex="0">{{
+            t('filterThisPage')
+          }}</span>
+        </ElTooltip>
+      </template>
+      <template #actions>
+        <ElButton :disabled="locked" @click="load()">
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+      </template>
+    </AdminTableToolbar>
+
+    <AdminAsyncState
+      v-if="asyncState !== 'ready'"
+      :state="asyncState"
+      :message="
+        asyncState === 'forbidden'
+          ? t('forbidden')
+          : asyncState === 'error'
+            ? error
+            : ''
+      "
+      :retry-label="asyncState === 'error' ? t('retry') : ''"
+      @retry="load()"
+    />
+    <div v-else class="org-table-panel">
+      <ElTable
+        :data="filtered"
+        :empty-text="tableEmptyText"
+        class="org-data-table"
+        @row-click="(row: Instance) => select(row)"
       >
-      <ElTableColumn :label="t('phase')"
-        ><template #default="{ row }">{{
-          state(row.phase)
-        }}</template></ElTableColumn
-      >
-      <ElTableColumn :label="t('details')"
-        ><template #default="{ row }"
-          ><ElButton :disabled="locked" @click="select(row as Instance)">{{
-            t('details')
-          }}</ElButton></template
-        ></ElTableColumn
-      >
-    </ElTable>
-    <div class="pager">
-      <ElButton :disabled="locked || !history.length" @click="previous">{{
-        t('previous')
-      }}</ElButton
-      ><ElButton :disabled="locked || !nextCursor" @click="next">{{
-        t('next')
-      }}</ElButton>
+        <ElTableColumn :label="t('name')" min-width="220">
+          <template #default="{ row }">
+            <AdminEntityCell
+              kind="server"
+              :name="row.name"
+              :secondary="row.runtime || undefined"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('owner')" min-width="180">
+          <template #default="{ row }">
+            <template v-if="ownerLabel(row.ownerId)">
+              {{ ownerLabel(row.ownerId) }}
+            </template>
+            <AdminCopyableId
+              v-else
+              :value="row.ownerId"
+              compact
+              :copy-label="t('copyId')"
+              :copied-label="t('copiedId')"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('node')" min-width="140">
+          <template #default="{ row }">{{ row.node?.name || '—' }}</template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('phase')"
+          width="130"
+          class-name="org-col-nowrap"
+        >
+          <template #default="{ row }">
+            <AdminStatus
+              :label="state(row.phase)"
+              :tone="phaseTone(row.phase)"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('details')"
+          width="96"
+          fixed="right"
+          class-name="org-col-actions"
+        >
+          <template #default="{ row }">
+            <ElButton
+              link
+              type="primary"
+              :disabled="locked"
+              @click.stop="select(row as Instance)"
+              >{{ t('details') }}</ElButton
+            >
+          </template>
+        </ElTableColumn>
+      </ElTable>
+      <AdminPagination
+        :loading="loading"
+        :can-previous="!!history.length"
+        :can-next="!!nextCursor"
+        :item-count="items.length"
+        :page="history.length + 1"
+        :page-size="20"
+        :show-page-size="false"
+        :summary="t('pageItems', { count: String(items.length) })"
+        :previous-label="t('previous')"
+        :next-label="t('next')"
+        @previous="previous"
+        @next="next"
+      />
     </div>
-    <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
-    <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <AdminDialog
+
+    <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
+    <p v-if="detailError" class="org-error" role="alert">{{ detailError }}</p>
+
+    <AdminDetailDrawer
       :open="!!selected"
       :title="selected?.name ?? ''"
-      width="min(760px, 94vw)"
       :locked="locked"
       @close="close"
     >
       <section v-if="selected" class="details" :aria-label="t('details')">
-        <header class="head">
-          <h2>{{ selected.name }}</h2>
-          <ElButton :disabled="locked" @click="close">{{
-            t('close')
-          }}</ElButton>
-        </header>
+        <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
         <p v-if="!canWrite" class="muted">
           {{ t('readonly') }} · {{ t('projection') }}
         </p>
-        <dl>
-          <dt>{{ t('id') }}</dt>
-          <dd>{{ selected.id }}</dd>
+        <dl class="org-detail-dl">
           <dt>{{ t('owner') }}</dt>
-          <dd>{{ selected.ownerId }}</dd>
+          <dd>
+            <template v-if="ownerLabel(selected.ownerId)">{{
+              ownerLabel(selected.ownerId)
+            }}</template>
+            <AdminCopyableId
+              v-else
+              :value="selected.ownerId"
+              compact
+              :copy-label="t('copyId')"
+              :copied-label="t('copiedId')"
+            />
+          </dd>
           <dt>{{ t('node') }}</dt>
-          <dd>{{ selected.node?.name || '—' }} {{ selected.node?.id }}</dd>
+          <dd>{{ selected.node?.name || '—' }}</dd>
           <dt>{{ t('runtime') }}</dt>
           <dd>{{ selected.runtime }}</dd>
           <dt>{{ t('version') }}</dt>
@@ -138,11 +301,18 @@ function toggleAlwaysOn() {
           <dt>{{ t('desired') }}</dt>
           <dd>{{ state(selected.desired) }}</dd>
           <dt>{{ t('phase') }}</dt>
-          <dd>{{ state(selected.phase) }}</dd>
+          <dd>
+            <AdminStatus
+              :label="state(selected.phase)"
+              :tone="phaseTone(selected.phase)"
+            />
+          </dd>
           <dt>{{ t('ready') }}</dt>
           <dd>{{ t(selected.ready ? 'yes' : 'no') }}</dd>
           <dt>{{ t('generation') }}</dt>
-          <dd>{{ selected.generation }} / {{ selected.observedGeneration }}</dd>
+          <dd>
+            {{ selected.generation }} / {{ selected.observedGeneration }}
+          </dd>
           <dt>{{ t('pendingRestart') }}</dt>
           <dd>{{ t(selected.pendingRestart ? 'yes' : 'no') }}</dd>
           <dt>{{ t('reasons') }}</dt>
@@ -157,16 +327,28 @@ function toggleAlwaysOn() {
           </dd>
           <dt>{{ t('error') }}</dt>
           <dd>
-            {{
-              selected.error
-                ? `${selected.error.code}: ${selected.error.message || ''}`
-                : '—'
-            }}
+            <details v-if="selected.error">
+              <summary>{{ t('technicalInfo') }}</summary>
+              {{ selected.error.code }}
+              {{ selected.error.message || '' }}
+            </details>
+            <template v-else>—</template>
           </dd>
           <dt>{{ t('lastUpdated') }}</dt>
           <dd>{{ selected.updatedAt }}</dd>
         </dl>
-        <div v-if="canWrite" class="actions">
+        <details class="org-tech-details">
+          <summary>{{ t('technicalInfo') }}</summary>
+          <AdminCopyableId
+            :value="selected.id"
+            compact
+            :copy-label="t('copyId')"
+            :copied-label="t('copiedId')"
+          />
+        </details>
+      </section>
+      <template v-if="selected && canWrite" #footer>
+        <div class="actions">
           <ElButton
             :disabled="
               locked ||
@@ -197,14 +379,14 @@ function toggleAlwaysOn() {
             {{ t(selected.alwaysOn ? 'no' : 'yes') }}</ElButton
           >
         </div>
-      </section>
-    </AdminDialog>
+      </template>
+    </AdminDetailDrawer>
+
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
       @confirm="confirm"
       @cancel="!busy && (pending = undefined)"
     />
-    <PlacementAdministration />
-  </div>
+  </RuntimeModuleShell>
 </template>

@@ -1,0 +1,1025 @@
+<script setup lang="ts">
+/* global HTMLElement */
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue';
+import { useI18n } from 'vue-i18n';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  ElButton,
+  ElSelect,
+  ElOption,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus';
+import { isApiError } from '@auriga/shared';
+import { adminApi } from '../../admin/api';
+import {
+  resourceCatalogApi as api,
+  type CatalogPackage,
+  type CatalogReview,
+  type CatalogVersion,
+} from '../../admin/resourceCatalogApi';
+import {
+  archivePreviewWithMeta,
+  type PreviewFile,
+} from '../../admin/resourceSkillPreview';
+import {
+  textDiff,
+  effectiveReviewQuorum,
+} from '../../admin/resourceCatalogPolicy';
+import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import ResourcePermissionView from '../../admin/ui/ResourcePermissionView.vue';
+import AdminStatus from '../../admin/ui/AdminStatus.vue';
+import AdminCopyableId from '../../admin/ui/AdminCopyableId.vue';
+import AdminPagination from '../../admin/ui/AdminPagination.vue';
+import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
+import AdminEmptyState from '../../admin/ui/AdminEmptyState.vue';
+import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
+import AdminDialog from '../../admin/AdminDialog.vue';
+import '../../admin/org-module.css';
+import '../../admin/resource-module.css';
+
+const props = defineProps<{
+  kind: 'plugin' | 'skill';
+  packageId: string;
+}>();
+
+const route = useRoute();
+const router = useRouter();
+const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+
+type Tab = 'overview' | 'versions' | 'permissions' | 'files' | 'review';
+type FileState =
+  'idle' | 'loading' | 'ready' | 'empty' | 'unavailable' | 'failed';
+
+const tabs: { id: Tab; label: string }[] = [
+  { id: 'overview', label: 'detailOverview' },
+  { id: 'versions', label: 'detailVersions' },
+  { id: 'permissions', label: 'detailPermissions' },
+  { id: 'files', label: 'detailFiles' },
+  { id: 'review', label: 'detailReview' },
+];
+
+const member = shallowRef<Awaited<ReturnType<typeof adminApi.membership>>>();
+const pack = shallowRef<CatalogPackage>();
+const versions = shallowRef<CatalogVersion[]>([]);
+const selected = shallowRef<CatalogVersion>();
+const review = shallowRef<CatalogReview>();
+const files = shallowRef<PreviewFile[]>([]);
+const previous = shallowRef<PreviewFile[]>([]);
+const previousVersion = shallowRef<CatalogVersion>();
+const tab = ref<Tab>('overview');
+const loading = ref(false);
+const versionsLoading = ref(false);
+const previewLoading = ref(false);
+const fileState = ref<FileState>('idle');
+const error = ref('');
+const previewError = ref('');
+const pageSize = ref(20);
+const next = ref<string>();
+const cursor = ref<string>();
+const history = ref<(string | undefined)[]>([]);
+const compareOpen = ref(false);
+const compareBaseId = ref('');
+const compareTargetId = ref('');
+const advancedCompare = ref(false);
+const selectedFilePath = ref('');
+let alive = true;
+let loadEpoch = 0;
+let versionEpoch = 0;
+let previewEpoch = 0;
+
+const catalogPath = computed(() =>
+  props.kind === 'skill' ? '/resources/skills' : '/resources/plugins',
+);
+
+const pageIndex = computed(() => history.value.length + 1);
+
+const selectedFile = computed(
+  () =>
+    files.value.find((f) => f.path === selectedFilePath.value) ??
+    files.value[0],
+);
+
+const comparableVersions = computed(() =>
+  versions.value.filter((v) => v.id !== selected.value?.id),
+);
+
+const permissionChanges = computed(() => {
+  if (!selected.value || !previousVersion.value) return undefined;
+  const curr = selected.value.manifest.permissions;
+  const prev = previousVersion.value.manifest.permissions;
+  const diffList = (a: string[], b: string[]) => ({
+    added: b.filter((x) => !a.includes(x)),
+    removed: a.filter((x) => !b.includes(x)),
+  });
+  const tools = diffList(prev.tools, curr.tools);
+  const hosts = diffList(prev.outboundHosts, curr.outboundHosts);
+  const data = diffList(prev.dataAccess, curr.dataAccess);
+  const added = [
+    ...tools.added.map((x) => `${t('permissionTools')}: ${x}`),
+    ...hosts.added.map((x) => `${t('permissionHosts')}: ${x}`),
+    ...data.added.map((x) => t(x)),
+  ];
+  const removed = [
+    ...tools.removed.map((x) => `${t('permissionTools')}: ${x}`),
+    ...hosts.removed.map((x) => `${t('permissionHosts')}: ${x}`),
+    ...data.removed.map((x) => t(x)),
+  ];
+  return { added, removed, unchanged: !added.length && !removed.length };
+});
+
+const changes = computed(() =>
+  [
+    ...new Set([
+      ...previous.value.map((f) => f.path),
+      ...files.value.map((f) => f.path),
+    ]),
+  ].map((path) => {
+    const prevFile = previous.value.find((f) => f.path === path);
+    const currFile = files.value.find((f) => f.path === path);
+    const lines = textDiff(prevFile?.text ?? '', currFile?.text ?? '');
+    if (
+      !lines.some((l) => l.changed) &&
+      (prevFile?.truncated || currFile?.truncated) &&
+      (prevFile?.contentHash !== currFile?.contentHash ||
+        prevFile?.sizeBytes !== currFile?.sizeBytes)
+    ) {
+      return {
+        path,
+        lines: [
+          {
+            line: 0,
+            before: `[截断预览外内容已变更 · 旧版 ${prevFile?.sizeBytes ?? 0} bytes · hash ${prevFile?.contentHash ?? '-'}]`,
+            after: `[截断预览外内容已变更 · 新版 ${currFile?.sizeBytes ?? 0} bytes · hash ${currFile?.contentHash ?? '-'}]`,
+            changed: true,
+          },
+        ],
+      };
+    }
+    return { path, lines };
+  }),
+);
+
+function stateTone(state?: string): 'ok' | 'warn' | 'bad' | 'neutral' {
+  switch (state) {
+    case 'published':
+    case 'approved':
+      return 'ok';
+    case 'pending_review':
+    case 'deprecated':
+      return 'warn';
+    case 'rejected':
+    case 'withdrawn':
+      return 'bad';
+    default:
+      return 'neutral';
+  }
+}
+
+function formatPerson(name?: string, department?: string) {
+  const label = name?.trim() || t('unknownSubmitter');
+  const org = department?.trim() || '';
+  return org ? `${label} · ${org}` : label;
+}
+
+const overviewQuorum = computed(() =>
+  selected.value ? effectiveReviewQuorum(selected.value) : undefined,
+);
+
+function formatTime(iso?: string) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString();
+}
+
+function dash(value?: string | null) {
+  const text = value?.trim();
+  return text ? text : '—';
+}
+
+function failure(e: unknown) {
+  if (isApiError(e)) {
+    return t(
+      e.status === 409 || e.status === 412
+        ? 'conflict'
+        : e.status === 403
+          ? 'forbidden'
+          : e.status === 503
+            ? 'unavailable'
+            : 'failed',
+    );
+  }
+  return t('failed');
+}
+
+function can(permission: string) {
+  return !!member.value?.permissions.includes(permission);
+}
+
+function scrollMainTop() {
+  const main = document.querySelector('.admin-main');
+  if (main instanceof HTMLElement) main.scrollTop = 0;
+}
+
+function setTab(nextTab: Tab) {
+  tab.value = nextTab;
+}
+
+async function loadMembership() {
+  try {
+    member.value = await adminApi.membership();
+  } catch (e) {
+    error.value = failure(e);
+  }
+}
+
+async function loadPackage() {
+  const e = ++loadEpoch;
+  loading.value = true;
+  error.value = '';
+  try {
+    const result = await api.get(props.packageId);
+    if (!alive || e !== loadEpoch) return;
+    if (result.data.kind !== props.kind) {
+      error.value = t('forbidden');
+      pack.value = undefined;
+      return;
+    }
+    pack.value = result.data;
+  } catch (err) {
+    if (alive && e === loadEpoch) {
+      error.value = failure(err);
+      pack.value = undefined;
+    }
+  } finally {
+    if (alive && e === loadEpoch) loading.value = false;
+  }
+}
+
+async function loadVersions(target?: string, direction?: 'next' | 'previous') {
+  const e = ++versionEpoch;
+  versionsLoading.value = true;
+  try {
+    const page = await api.versions(props.packageId, target, pageSize.value);
+    if (!alive || e !== versionEpoch) return;
+    versions.value = page.items.filter((v) => v.kind === props.kind);
+    next.value = page.nextCursor;
+    if (direction === 'next') history.value.push(cursor.value);
+    if (direction === 'previous') history.value.pop();
+    cursor.value = target;
+    const queryVersion =
+      typeof route.query.version === 'string' ? route.query.version : '';
+    const match =
+      versions.value.find((v) => v.id === queryVersion) ??
+      versions.value.find((v) => v.id === selected.value?.id) ??
+      versions.value[0];
+    if (match) await selectVersion(match, false);
+  } catch (err) {
+    if (alive && e === versionEpoch) error.value = failure(err);
+  } finally {
+    if (alive && e === versionEpoch) versionsLoading.value = false;
+  }
+}
+
+async function selectVersion(v: CatalogVersion, syncQuery = true) {
+  selected.value = v;
+  compareTargetId.value = v.id;
+  files.value = [];
+  previous.value = [];
+  previousVersion.value = undefined;
+  previewError.value = '';
+  fileState.value = 'idle';
+  selectedFilePath.value = '';
+  review.value = undefined;
+  if (syncQuery) {
+    await router.replace({
+      path: route.path,
+      query: { ...route.query, version: v.id },
+    });
+  }
+  if (v.reviewId && can('resource.versions.review')) {
+    try {
+      const result = await api.review(v.reviewId);
+      if (selected.value?.id === v.id) review.value = result.data;
+    } catch {
+      /* review may be unavailable for this role/state */
+    }
+  }
+}
+
+function onVersionSelect(id: string | number | boolean | object | undefined) {
+  const value = String(id ?? '');
+  const nextVersion = versions.value.find((v) => v.id === value);
+  if (nextVersion) void selectVersion(nextVersion);
+}
+
+function refreshDetail() {
+  void loadPackage().then(() => {
+    if (pack.value) void loadVersions(cursor.value);
+  });
+}
+
+async function changePageSize(size: number) {
+  if (size === pageSize.value || versionsLoading.value) return;
+  pageSize.value = size;
+  history.value = [];
+  await loadVersions();
+}
+
+async function loadFiles() {
+  const v = selected.value;
+  if (!v || !['skill', 'plugin'].includes(v.kind)) return;
+  const e = ++previewEpoch;
+  previewLoading.value = true;
+  previewError.value = '';
+  fileState.value = 'loading';
+  try {
+    const payload = v.manifest.artifacts.find((a) => a.role === 'payload');
+    if (!payload) {
+      fileState.value = 'unavailable';
+      previewError.value = t('filesUnavailable');
+      return;
+    }
+    const resp = await api.artifact(v.packageId, v.id, payload.id);
+    const meta = await archivePreviewWithMeta(
+      resp,
+      v.kind === 'plugin' ? 'plugin' : 'skill',
+    );
+    if (!alive || e !== previewEpoch || selected.value?.id !== v.id) return;
+    files.value = meta.files;
+    selectedFilePath.value = meta.files[0]?.path ?? '';
+    fileState.value = meta.files.length ? 'ready' : 'empty';
+  } catch {
+    if (alive && e === previewEpoch) {
+      previewError.value = t('filesFailed');
+      fileState.value = 'failed';
+    }
+  } finally {
+    if (alive && e === previewEpoch) previewLoading.value = false;
+  }
+}
+
+function openCompare() {
+  compareTargetId.value = selected.value?.id ?? '';
+  if (!compareBaseId.value && comparableVersions.value[0]) {
+    compareBaseId.value = comparableVersions.value[0].id;
+  }
+  compareOpen.value = true;
+}
+
+async function runCompare() {
+  const v = selected.value;
+  const baseId = compareBaseId.value.trim();
+  if (!v || !baseId) return;
+  const e = ++previewEpoch;
+  previewLoading.value = true;
+  previewError.value = '';
+  try {
+    if (!files.value.length) {
+      const payload = v.manifest.artifacts.find((a) => a.role === 'payload');
+      if (!payload) throw new Error('Missing payload');
+      const resp = await api.artifact(v.packageId, v.id, payload.id);
+      const meta = await archivePreviewWithMeta(
+        resp,
+        v.kind === 'plugin' ? 'plugin' : 'skill',
+      );
+      if (alive && e === previewEpoch && selected.value?.id === v.id) {
+        files.value = meta.files;
+        selectedFilePath.value = meta.files[0]?.path ?? '';
+        fileState.value = meta.files.length ? 'ready' : 'empty';
+      }
+    }
+    const base = (await api.version(v.packageId, baseId)).data;
+    if (base.packageId !== v.packageId || base.kind !== v.kind)
+      throw new Error('Invalid comparison');
+    const payload = base.manifest.artifacts.find((a) => a.role === 'payload');
+    if (!payload) throw new Error('Missing payload');
+    const resp = await api.artifact(base.packageId, base.id, payload.id);
+    const meta = await archivePreviewWithMeta(
+      resp,
+      base.kind === 'plugin' ? 'plugin' : 'skill',
+    );
+    if (!alive || e !== previewEpoch || selected.value?.id !== v.id) return;
+    previous.value = meta.files;
+    previousVersion.value = base;
+    compareOpen.value = false;
+    tab.value = 'files';
+  } catch {
+    if (alive && e === previewEpoch) previewError.value = t('filesFailed');
+  } finally {
+    if (alive && e === previewEpoch) previewLoading.value = false;
+  }
+}
+
+async function copyText(value: string) {
+  try {
+    await globalThis.navigator.clipboard.writeText(value);
+  } catch {
+    /* clipboard may be denied */
+  }
+}
+
+function dshRange(v: CatalogVersion) {
+  if (v.manifest.kind === 'plugin')
+    return dash(v.manifest.plugin?.dshVersionRange);
+  if (v.manifest.kind === 'skill')
+    return dash(v.manifest.skill?.dshVersionRange);
+  return '—';
+}
+
+watch(
+  () => [props.packageId, props.kind] as const,
+  async () => {
+    selected.value = undefined;
+    versions.value = [];
+    history.value = [];
+    cursor.value = undefined;
+    tab.value = 'overview';
+    await loadMembership();
+    await loadPackage();
+    if (pack.value) await loadVersions();
+    await nextTick();
+    scrollMainTop();
+  },
+  { immediate: true },
+);
+
+onMounted(() => {
+  scrollMainTop();
+});
+
+onBeforeUnmount(() => {
+  alive = false;
+  ++loadEpoch;
+  ++versionEpoch;
+  ++previewEpoch;
+});
+</script>
+
+<template>
+  <section class="resource-detail-page org-module">
+    <div class="resource-detail-page__crumb">
+      <RouterLink class="resource-detail-page__back" :to="catalogPath">
+        ← {{ t('backToCatalog') }}
+      </RouterLink>
+      <span class="resource-detail-page__crumb-sep">/</span>
+      <span class="resource-attr">{{ t(kind) }}</span>
+      <span v-if="pack" class="resource-detail-page__crumb-sep">/</span>
+      <span v-if="pack">{{ pack.name }}</span>
+    </div>
+
+    <AdminAsyncState v-if="loading && !pack" state="loading" :rows="5" />
+    <AdminAsyncState
+      v-else-if="error && !pack"
+      state="error"
+      :message="error"
+      :retry-label="t('retryAction')"
+      @retry="refreshDetail"
+    />
+    <p v-else-if="error" class="org-error" role="alert">{{ error }}</p>
+
+    <template v-if="pack && selected">
+      <header class="resource-detail-head">
+        <div class="resource-detail-head__row">
+          <div class="resource-detail-head__main">
+            <span class="resource-detail-head__icon" aria-hidden="true">
+              <svg
+                v-if="pack.kind === 'plugin'"
+                viewBox="0 0 20 20"
+                fill="none"
+              >
+                <path
+                  d="M8.2 3.5h3.1c.4 0 .7.3.7.7v1.2c0 .8.7 1.4 1.5 1.4h.2c.7 0 1.3.6 1.3 1.3v.9c0 .7-.6 1.3-1.3 1.3h-.2c-.8 0-1.5.6-1.5 1.4v1.2c0 .4-.3.7-.7.7H8.2c-.4 0-.7-.3-.7-.7v-1.2c0-.8-.7-1.4-1.5-1.4h-.2C5.1 10.3 4.5 9.7 4.5 9v-.9c0-.7.6-1.3 1.3-1.3h.2c.8 0 1.5-.6 1.5-1.4V4.2c0-.4.3-.7.7-.7Z"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <svg v-else viewBox="0 0 20 20" fill="none">
+                <path
+                  d="M10 3.2 10.9 7.1 14.8 8 10.9 8.9 10 12.8 9.1 8.9 5.2 8 9.1 7.1 10 3.2Z"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M14.5 11.2 15 13.2 17 13.7 15 14.2 14.5 16.2 14 14.2 12 13.7 14 13.2 14.5 11.2Z"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <div>
+              <h1 class="resource-detail-head__title">{{ pack.name }}</h1>
+              <div class="resource-detail-head__badges">
+                <span class="resource-attr">{{ t(pack.kind) }}</span>
+                <AdminStatus
+                  :label="t(selected.state)"
+                  :tone="stateTone(selected.state)"
+                />
+                <span v-if="selected.risk" class="resource-attr">{{
+                  selected.risk.level.toUpperCase()
+                }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="resource-detail-head__side">
+            <div class="resource-detail-head__version">
+              <ElSelect
+                id="resource-version-select"
+                :model-value="selected.id"
+                data-testid="resource-version-select"
+                :aria-label="t('selectVersion')"
+                @update:model-value="onVersionSelect"
+              >
+                <ElOption
+                  v-for="v in versions"
+                  :key="v.id"
+                  :label="`v${v.version}`"
+                  :value="v.id"
+                >
+                  <span>v{{ v.version }}</span>
+                  <span class="resource-attr"> · {{ t(v.state) }}</span>
+                </ElOption>
+              </ElSelect>
+            </div>
+            <ElButton
+              :disabled="loading || versionsLoading"
+              :loading="loading || versionsLoading"
+              @click="refreshDetail"
+            >
+              <AdminRefreshIcon
+                v-if="!(loading || versionsLoading)"
+                :class="{
+                  'org-btn-icon--spin': loading || versionsLoading,
+                }"
+              />
+              {{ t('refresh') }}
+            </ElButton>
+          </div>
+        </div>
+        <p class="resource-detail-head__desc">
+          {{
+            selected.manifest.description ||
+            pack.latestVersion?.description ||
+            pack.market?.description ||
+            t('noDescription')
+          }}
+        </p>
+      </header>
+
+      <nav class="resource-detail-tabs" role="tablist">
+        <button
+          v-for="item in tabs"
+          :key="item.id"
+          type="button"
+          role="tab"
+          :aria-selected="tab === item.id"
+          @click="setTab(item.id)"
+        >
+          {{ t(item.label) }}
+        </button>
+      </nav>
+
+      <section v-show="tab === 'overview'" class="resource-detail-panel">
+        <section class="resource-content-block">
+          <h3>{{ t('basicInfo') }}</h3>
+          <dl
+            class="resource-meta-grid resource-meta-grid--plain"
+            data-testid="catalog-meta"
+          >
+            <div>
+              <dt>{{ t('submitter') }}</dt>
+              <dd>
+                {{
+                  formatPerson(
+                    review?.authorName ?? selected.authorName,
+                    review?.authorDepartment ?? selected.authorDepartment,
+                  )
+                }}
+              </dd>
+            </div>
+            <div>
+              <dt>{{ t('createdAt') }}</dt>
+              <dd>{{ formatTime(selected.createdAt) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('license') }}</dt>
+              <dd>{{ dash(selected.manifest.license) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('dshRange') }}</dt>
+              <dd>{{ dshRange(selected) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('visibility') }}</dt>
+              <dd>{{ t(pack.visibility) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('riskLevelField') }}</dt>
+              <dd>
+                {{ selected.risk ? selected.risk.level.toUpperCase() : '—' }}
+              </dd>
+            </div>
+            <div>
+              <dt>{{ t('riskFloorField') }}</dt>
+              <dd>
+                {{
+                  selected.risk ? selected.risk.minimumLevel.toUpperCase() : '—'
+                }}
+              </dd>
+            </div>
+            <div>
+              <dt>{{ t('riskSnapshotReviewers') }}</dt>
+              <dd>
+                {{
+                  selected.risk
+                    ? `${selected.risk.requiredReviewers} / ${selected.risk.requiredSecurityReviewers}`
+                    : '—'
+                }}
+              </dd>
+            </div>
+            <div v-if="overviewQuorum?.elevated">
+              <dt :title="t('effectiveReviewersHint')">
+                {{ t('effectiveReviewers') }}
+              </dt>
+              <dd>
+                {{ overviewQuorum.required }} / {{ overviewQuorum.security }}
+              </dd>
+            </div>
+            <div
+              v-if="
+                selected.manifest.kind === 'plugin' &&
+                selected.manifest.plugin?.packageName
+              "
+            >
+              <dt>{{ t('npmName') }}</dt>
+              <dd>{{ selected.manifest.plugin.packageName }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section
+          v-if="selected.changeNotes || review?.submitReason"
+          class="resource-content-block"
+        >
+          <h3>{{ t('versionNotes') }}</h3>
+          <template v-if="selected.changeNotes">
+            <p class="resource-field-label">{{ t('changeNotes') }}</p>
+            <p>{{ selected.changeNotes }}</p>
+          </template>
+          <template v-if="review?.submitReason">
+            <p class="resource-field-label">{{ t('submitReason') }}</p>
+            <p>{{ review.submitReason }}</p>
+          </template>
+        </section>
+
+        <details class="resource-content-block">
+          <summary>{{ t('advancedIds') }}</summary>
+          <dl class="resource-meta-grid resource-meta-grid--plain">
+            <div>
+              <dt>{{ t('packageId') }}</dt>
+              <dd>
+                <AdminCopyableId
+                  :value="pack.id"
+                  compact
+                  :copy-label="t('copy')"
+                  :copied-label="t('copied')"
+                />
+              </dd>
+            </div>
+            <div>
+              <dt>{{ t('versionId') }}</dt>
+              <dd>
+                <AdminCopyableId
+                  :value="selected.id"
+                  compact
+                  :copy-label="t('copy')"
+                  :copied-label="t('copied')"
+                />
+              </dd>
+            </div>
+            <div>
+              <dt>SHA-256</dt>
+              <dd>
+                <AdminCopyableId
+                  :value="selected.digest"
+                  compact
+                  :copy-label="t('copy')"
+                  :copied-label="t('copied')"
+                />
+              </dd>
+            </div>
+          </dl>
+          <details style="margin-top: 12px">
+            <summary>{{ t('rawManifest') }}</summary>
+            <pre>{{ JSON.stringify(selected.manifest, null, 2) }}</pre>
+          </details>
+        </details>
+      </section>
+
+      <section v-show="tab === 'versions'" class="resource-detail-panel">
+        <div class="resource-versions-toolbar">
+          <ElButton
+            :disabled="comparableVersions.length < 1"
+            :title="
+              comparableVersions.length < 1 ? t('noCompareVersions') : undefined
+            "
+            @click="openCompare"
+          >
+            {{ t('openCompare') }}
+          </ElButton>
+          <span v-if="comparableVersions.length < 1" class="resource-attr">{{
+            t('noCompareVersions')
+          }}</span>
+        </div>
+        <div class="resource-table-shell">
+          <ElTable :data="versions" class="org-data-table" table-layout="fixed">
+            <ElTableColumn :label="t('version')" min-width="160" width="200">
+              <template #default="{ row }">
+                <span>v{{ row.version }}</span>
+                <span
+                  v-if="row.id === selected.id"
+                  class="resource-current-tag"
+                  >{{ t('currentVersion') }}</span
+                >
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('status')" width="140">
+              <template #default="{ row }">
+                <AdminStatus
+                  :label="t(row.state)"
+                  :tone="stateTone(row.state)"
+                />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('createdAt')" min-width="180">
+              <template #default="{ row }">{{
+                formatTime(row.createdAt)
+              }}</template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('actionsCol')" width="100" align="right">
+              <template #default="{ row }">
+                <ElButton
+                  size="small"
+                  text
+                  :disabled="row.id === selected.id"
+                  @click="selectVersion(row as CatalogVersion)"
+                >
+                  {{ t('select') }}
+                </ElButton>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+          <AdminPagination
+            :loading="versionsLoading"
+            :can-previous="!!history.length"
+            :can-next="!!next"
+            :item-count="versions.length"
+            :page="pageIndex"
+            :page-size="pageSize"
+            :page-size-options="[10, 20, 50, 100]"
+            :summary="t('pageItems', { count: String(versions.length) })"
+            :page-size-label="t('pageSize')"
+            :page-label="t('pageNumber', { page: String(pageIndex) })"
+            :previous-label="t('previous')"
+            :next-label="t('next')"
+            @previous="loadVersions(history.at(-1), 'previous')"
+            @next="loadVersions(next, 'next')"
+            @update:page-size="changePageSize"
+          />
+        </div>
+      </section>
+
+      <section v-show="tab === 'permissions'" class="resource-detail-panel">
+        <div class="resource-content-block">
+          <ResourcePermissionView
+            :permissions="selected.manifest.permissions"
+          />
+        </div>
+        <section v-if="permissionChanges" class="resource-content-block">
+          <h3>{{ t('permissionDiff') }}</h3>
+          <p v-if="permissionChanges.unchanged">
+            {{ t('permissionUnchanged') }}
+          </p>
+          <template v-else>
+            <p v-if="permissionChanges.added.length">
+              <strong>{{ t('permissionAdded') }}:</strong>
+              {{ permissionChanges.added.join('；') }}
+            </p>
+            <p v-if="permissionChanges.removed.length">
+              <strong>{{ t('permissionRemoved') }}:</strong>
+              {{ permissionChanges.removed.join('；') }}
+            </p>
+          </template>
+        </section>
+      </section>
+
+      <section v-show="tab === 'files'" class="resource-detail-panel">
+        <div class="resource-content-block">
+          <p class="resource-attr">{{ t('previewSafetyNote') }}</p>
+          <div class="resource-versions-toolbar" style="margin-top: 10px">
+            <ElButton
+              type="primary"
+              :disabled="previewLoading"
+              data-testid="catalog-preview-btn"
+              @click="loadFiles"
+            >
+              {{ t(selected.kind === 'skill' ? 'preview' : 'previewArchive') }}
+            </ElButton>
+            <ElButton
+              v-if="fileState === 'failed'"
+              :disabled="previewLoading"
+              @click="loadFiles"
+            >
+              {{ t('retryPreview') }}
+            </ElButton>
+          </div>
+
+          <p v-if="fileState === 'idle'" class="resource-attr">
+            {{ t('filesNotLoaded') }}
+          </p>
+          <p v-else-if="fileState === 'loading'" role="status">
+            {{ t('filesLoading') }}
+          </p>
+          <p v-else-if="fileState === 'empty'" class="resource-attr">
+            {{ t('filesEmpty') }}
+          </p>
+          <p v-else-if="fileState === 'unavailable'" role="alert">
+            {{ t('filesUnavailable') }}
+          </p>
+          <p v-else-if="fileState === 'failed'" role="alert">
+            {{ previewError || t('filesFailed') }}
+          </p>
+
+          <div
+            v-if="fileState === 'ready' && files.length"
+            class="resource-files"
+          >
+            <aside class="resource-files__tree">
+              <button
+                v-for="f in files"
+                :key="f.path"
+                type="button"
+                class="resource-files__item"
+                :aria-current="
+                  selectedFile?.path === f.path ? 'true' : undefined
+                "
+                @click="selectedFilePath = f.path"
+              >
+                {{ f.path }}
+              </button>
+            </aside>
+            <div v-if="selectedFile" class="resource-files__pane">
+              <div
+                class="resource-versions-toolbar"
+                style="justify-content: space-between; margin-bottom: 8px"
+              >
+                <span class="resource-attr"
+                  >{{ t('selectedFile') }}: {{ selectedFile.path }}</span
+                >
+                <ElButton size="small" @click="copyText(selectedFile.text)">
+                  {{ t('copyPath') }}
+                </ElButton>
+              </div>
+              <pre data-testid="skill-text">{{ selectedFile.text }}</pre>
+            </div>
+          </div>
+
+          <section v-if="previous.length" style="margin-top: 16px">
+            <h3>{{ t('changes') }}</h3>
+            <div v-for="f in changes" :key="f.path">
+              <h4>{{ f.path }}</h4>
+              <pre
+                v-for="line in f.lines.filter((l) => l.changed).slice(0, 200)"
+                :key="line.line"
+                >{{ line.line }} − {{ line.before }}
+{{ line.line }} + {{ line.after }}</pre>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section v-show="tab === 'review'" class="resource-detail-panel">
+        <div class="resource-content-block">
+          <AdminEmptyState
+            v-if="!review || !review.decisions.length"
+            :message="t('noDecisionsYet')"
+          />
+          <ul v-else class="resource-decision-list">
+            <li v-for="(d, index) in review.decisions" :key="index">
+              <strong>{{
+                formatPerson(d.reviewerName, d.reviewerDepartment)
+              }}</strong>
+              · {{ t(d.role) }} · {{ t(d.decision) }} · {{ d.reason }}
+              <small>{{ formatTime(d.createdAt) }}</small>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </template>
+
+    <AdminDialog
+      :open="compareOpen"
+      :title="t('openCompare')"
+      width="min(520px, 94vw)"
+      @close="compareOpen = false"
+    >
+      <div class="resource-decision-form">
+        <p v-if="!comparableVersions.length" class="resource-blocker">
+          {{ t('noCompareVersions') }}
+        </p>
+        <template v-else>
+          <label>
+            {{ t('compareBase') }}
+            <ElSelect
+              v-model="compareBaseId"
+              data-testid="compare-base"
+              filterable
+            >
+              <ElOption
+                v-for="v in comparableVersions"
+                :key="'b-' + v.id"
+                :label="`v${v.version} · ${t(v.state)}`"
+                :value="v.id"
+              />
+            </ElSelect>
+          </label>
+          <label>
+            {{ t('compareTarget') }}
+            <ElSelect
+              v-model="compareTargetId"
+              data-testid="compare-target"
+              disabled
+            >
+              <ElOption
+                v-for="v in versions"
+                :key="'t-' + v.id"
+                :label="`v${v.version} · ${t(v.state)}`"
+                :value="v.id"
+              />
+            </ElSelect>
+          </label>
+          <label class="resource-attr">
+            <input v-model="advancedCompare" type="checkbox" />
+            {{ t('compareAdvanced') }}
+          </label>
+          <input
+            v-if="advancedCompare"
+            v-model="compareBaseId"
+            data-testid="catalog-compare-id"
+            :placeholder="t('before')"
+          />
+          <div class="resource-workbench__actions">
+            <ElButton @click="compareOpen = false">{{ t('cancel') }}</ElButton>
+            <ElButton
+              type="primary"
+              :disabled="!compareBaseId || previewLoading"
+              @click="runCompare"
+            >
+              {{ t('openCompare') }}
+            </ElButton>
+          </div>
+        </template>
+      </div>
+    </AdminDialog>
+  </section>
+</template>
+
+<style scoped>
+.resource-detail-page :deep(pre) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--admin-soft);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.resource-decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.resource-decision-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--auriga-muted);
+}
+.resource-decision-form .el-select {
+  width: 100%;
+}
+</style>

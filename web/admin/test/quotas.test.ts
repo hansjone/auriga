@@ -147,14 +147,23 @@ afterEach(() => {
 async function render() {
   wrapper = mount(QuotasView, {
     attachTo: document.body,
-    global: { plugins: [createAurigaI18n('zh-CN'), ElementPlus] },
+    global: {
+      plugins: [createAurigaI18n('zh-CN'), ElementPlus],
+      stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+    },
   });
   await flushPromises();
 }
 async function click(label: string) {
-  const button = wrapper!
+  const matches = wrapper!
     .findAll('button')
-    .find((item) => item.text() === label);
+    .filter(
+      (item) =>
+        item.text() === label || item.attributes('aria-label') === label,
+    );
+  const button =
+    matches.find((item) => !(item.element as HTMLButtonElement).disabled) ??
+    matches[0];
   expect(button, label).toBeDefined();
   await button!.trigger('click');
   await flushPromises();

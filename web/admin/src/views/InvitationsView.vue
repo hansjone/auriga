@@ -14,6 +14,8 @@ import { isApiError } from '@auriga/shared';
 import { useAdminI18n } from '../admin/messages';
 import {
   orgAdminApi,
+  ORG_PAGE_LIMIT_MAX,
+  ORG_PAGE_SIZE_OPTIONS,
   type Invitation,
   type InvitationInput,
   type InvitationStatus,
@@ -21,10 +23,17 @@ import {
 import { useCursorList } from '../admin/useCursorList';
 import { useOrgActions, orgError } from '../admin/useOrgActions';
 import ActionConfirm from '../admin/ActionConfirm.vue';
-import AdminDialog from '../admin/AdminDialog.vue';
 import { rolesApi, type Role } from '../admin/rolesApi';
 import { hasPermission } from '../admin/permissions';
-import '../admin/management.css';
+import OrgModuleShell from '../admin/ui/OrgModuleShell.vue';
+import AdminTableToolbar from '../admin/ui/AdminTableToolbar.vue';
+import AdminPagination from '../admin/ui/AdminPagination.vue';
+import AdminEntityCell from '../admin/ui/AdminEntityCell.vue';
+import AdminStatus from '../admin/ui/AdminStatus.vue';
+import AdminFormDialog from '../admin/ui/AdminFormDialog.vue';
+import AdminCopyableId from '../admin/ui/AdminCopyableId.vue';
+import AdminDateTime from '../admin/ui/AdminDateTime.vue';
+import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
 
 const { t, state, locale } = useAdminI18n();
 const access = useOrgActions(
@@ -34,6 +43,7 @@ const access = useOrgActions(
 );
 const { busy, error, notice, pending, canRead, canWrite, locked } = access;
 const status = ref<InvitationStatus | ''>('');
+const pageSize = ref(20);
 const statuses: InvitationStatus[] = ['active', 'used', 'expired', 'revoked'];
 const statusOptions = computed(() => [
   { value: '', label: t('allStatuses') },
@@ -45,7 +55,11 @@ const statusOptions = computed(() => [
 const list = useCursorList<Invitation>(
   async (cursor) => {
     if (!(await access.authorize())) return { items: [] };
-    return orgAdminApi.invitations(status.value || undefined, cursor);
+    return orgAdminApi.invitations(
+      status.value || undefined,
+      cursor,
+      pageSize.value,
+    );
   },
   (e) => {
     const message = orgError(e, t);
@@ -236,7 +250,6 @@ function create() {
         throw e;
       }
       if (!access.isAlive() || request !== resultVersion) return;
-      // Keep the exact API URL in component memory; do not derive it from the admin origin.
       let valid =
         typeof result?.code === 'string' &&
         result.code.length > 0 &&
@@ -287,143 +300,226 @@ async function copyResult(kind: 'code' | 'url') {
       copyNotice.value = t('copyFailed');
   }
 }
+function inviteeName(row: Invitation) {
+  return row.displayName || row.email || t('noInviteTarget');
+}
+function inviteeSecondary(row: Invitation) {
+  return row.displayName && row.email ? row.email : undefined;
+}
+function invitationTone(value: InvitationStatus) {
+  if (value === 'active') return 'ok';
+  if (value === 'revoked' || value === 'expired') return 'neutral';
+  return 'neutral';
+}
+const pageIndex = computed(() => history.value.length + 1);
+async function changePageSize(size: number) {
+  if (size === pageSize.value) return;
+  pageSize.value = size;
+  list.clear();
+  await list.load();
+}
 </script>
+
 <template>
-  <div class="management">
-    <header class="head">
-      <h1>{{ t('invitationTitle') }}</h1>
-      <ElSelect
-        v-model="status"
-        :disabled="locked || !!code"
-        :aria-label="t('status')"
-        :no-data-text="t('empty')"
-        style="width: 180px"
-        :options="statusOptions"
-      />
-      <ElButton :disabled="locked || loading" @click="refresh">{{
-        t('refresh')
-      }}</ElButton>
-      <ElButton
-        v-if="canWrite"
-        :disabled="locked || loading"
-        @click="newInvitation"
-        >{{ t('newInvitation') }}</ElButton
-      >
-    </header>
+  <OrgModuleShell>
+    <AdminTableToolbar>
+      <template #filters>
+        <ElSelect
+          v-model="status"
+          :disabled="locked || !!code"
+          :aria-label="t('allStatuses')"
+          :no-data-text="t('empty')"
+          :placeholder="t('allStatuses')"
+          style="width: 180px"
+          :options="statusOptions"
+        />
+      </template>
+      <template #actions>
+        <ElButton :disabled="locked || loading" @click="refresh">
+          <AdminRefreshIcon />
+          {{ t('refresh') }}
+        </ElButton>
+        <ElButton
+          v-if="canWrite"
+          type="primary"
+          :disabled="locked || loading"
+          @click="newInvitation"
+          >{{ t('newInvitation') }}</ElButton
+        >
+      </template>
+    </AdminTableToolbar>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
-    <p v-if="listError" role="alert" class="error">
+    <p v-if="listError" role="alert" class="org-error">
       {{ listError }}
       <ElButton :disabled="locked || loading" @click="retryList">{{
         t('retry')
       }}</ElButton>
     </p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="notice" role="status" class="notice">{{ notice }}</p>
-    <p v-if="canRead && !canWrite" class="muted">{{ t('readonly') }}</p>
+    <p v-if="error" role="alert" class="org-error">{{ error }}</p>
+    <p v-if="notice" role="status" class="org-notice">{{ notice }}</p>
+    <p v-if="canRead && !canWrite" class="org-muted">{{ t('readonly') }}</p>
     <ElTable
       :data="items"
+      class="org-data-table"
       :empty-text="loading || listError ? ' ' : t('empty')"
     >
-      <ElTableColumn prop="id" :label="t('id')" /><ElTableColumn
-        prop="email"
-        :label="t('email')"
-      /><ElTableColumn prop="displayName" :label="t('displayName')" />
-      <ElTableColumn :label="t('status')"
-        ><template #default="{ row }">{{
-          statuses.includes(row.status)
-            ? t(`invitationStates.${row.status}`)
-            : row.status
-        }}</template></ElTableColumn
+      <ElTableColumn :label="t('invitee')" min-width="240">
+        <template #default="{ row }">
+          <div class="org-invitee-cell">
+            <AdminEntityCell
+              kind="invite"
+              :name="inviteeName(row as Invitation)"
+              :secondary="inviteeSecondary(row as Invitation)"
+            />
+            <AdminCopyableId
+              class="org-invitee-cell__id"
+              compact
+              :value="row.id"
+              :copy-label="t('copyId')"
+              :copied-label="t('copiedId')"
+            />
+          </div>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn
+        :label="t('status')"
+        width="110"
+        class-name="org-col-nowrap"
       >
-      <ElTableColumn :label="t('uses')"
-        ><template #default="{ row }"
+        <template #default="{ row }">
+          <AdminStatus
+            :label="
+              statuses.includes(row.status)
+                ? t(`invitationStates.${row.status}`)
+                : row.status
+            "
+            :tone="invitationTone(row.status)"
+          />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn :label="t('uses')" width="100" class-name="org-col-nowrap">
+        <template #default="{ row }"
           >{{ row.uses }} / {{ row.maxUses }}</template
-        ></ElTableColumn
+        >
+      </ElTableColumn>
+      <ElTableColumn
+        :label="t('expires')"
+        min-width="160"
+        class-name="org-col-nowrap"
       >
-      <ElTableColumn prop="expiresAt" :label="t('expires')" />
-      <ElTableColumn v-if="canWrite" :label="t('revokeInvitation')"
-        ><template #default="{ row }"
-          ><ElButton
+        <template #default="{ row }">
+          <AdminDateTime :value="row.expiresAt" :locale="locale" />
+        </template>
+      </ElTableColumn>
+      <ElTableColumn
+        v-if="canWrite"
+        :label="t('revokeInvitation')"
+        width="156"
+        align="right"
+        class-name="org-col-nowrap"
+      >
+        <template #default="{ row }">
+          <button
+            type="button"
+            class="org-link-btn org-link-btn--danger org-action-nowrap"
             :disabled="locked || loading || row.status !== 'active'"
             @click="revoke(row as Invitation)"
-            >{{ t('revokeInvitation') }}</ElButton
-          ></template
-        ></ElTableColumn
-      >
+          >
+            {{ t('revokeInvitation') }}
+          </button>
+        </template>
+      </ElTableColumn>
     </ElTable>
-    <div class="pager">
-      <ElButton
-        :disabled="locked || loading || !history.length"
-        @click="list.previous"
-        >{{ t('previous') }}</ElButton
-      ><ElButton
-        :disabled="locked || loading || !nextCursor"
-        @click="list.next"
-        >{{ t('next') }}</ElButton
-      >
-    </div>
-    <AdminDialog
+    <AdminPagination
+      :loading="locked || loading"
+      :can-previous="!!history.length"
+      :can-next="!!nextCursor"
+      :item-count="items.length"
+      :page="pageIndex"
+      :page-size="pageSize"
+      :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
+      :max-limit="ORG_PAGE_LIMIT_MAX"
+      :summary="t('pageItems', { count: String(items.length) })"
+      :page-size-label="t('pageSize')"
+      :page-label="t('pageNumber', { page: String(pageIndex) })"
+      :previous-label="t('previous')"
+      :next-label="t('next')"
+      @previous="list.previous"
+      @next="list.next"
+      @update:page-size="changePageSize"
+    />
+
+    <AdminFormDialog
       :open="creating && canWrite"
       :title="t('newInvitation')"
+      width="500px"
       :locked="locked"
       @close="creating = false"
     >
-      <section v-if="creating && canWrite" class="details">
-        <h2>{{ t('newInvitation') }}</h2>
-        <p>{{ t('invitationDefaults') }}</p>
-        <ElForm
-          :disabled="locked || loading || rolesLoading"
-          label-position="top"
-          @submit.prevent="create"
+      <p class="org-muted">{{ t('invitationDefaults') }}</p>
+      <ElForm
+        :disabled="locked || loading || rolesLoading"
+        label-position="top"
+        @submit.prevent="create"
+      >
+        <ElFormItem :label="t('type')">
+          <ElSelect
+            v-model="memberType"
+            :aria-label="t('type')"
+            :placeholder="t('type')"
+            :options="
+              memberTypes.map((value) => ({ value, label: state(value) }))
+            "
+          />
+        </ElFormItem>
+        <ElFormItem :label="t('initialRoles')">
+          <ElSelect
+            v-model="roleIds"
+            multiple
+            :aria-label="t('initialRoles')"
+            :placeholder="t('initialRoles')"
+            :options="roleOptions"
+            :no-data-text="t('empty')"
+            :disabled="!rolesReady"
+          />
+        </ElFormItem>
+        <p v-if="rolesLoading" role="status">{{ t('loading') }}</p>
+        <p v-if="rolesError" role="alert" class="org-error">{{ rolesError }}</p>
+        <ElButton
+          v-if="rolesError"
+          :disabled="locked || rolesLoading"
+          @click="loadRoles"
+          >{{ t('reloadOptions') }}</ElButton
         >
-          <ElFormItem :label="t('type')"
-            ><ElSelect
-              v-model="memberType"
-              :aria-label="t('type')"
-              :options="
-                memberTypes.map((value) => ({ value, label: state(value) }))
-              "
-          /></ElFormItem>
-          <ElFormItem :label="t('initialRoles')"
-            ><ElSelect
-              v-model="roleIds"
-              multiple
-              :aria-label="t('initialRoles')"
-              :placeholder="t('initialRoles')"
-              :options="roleOptions"
-              :no-data-text="t('empty')"
-              :disabled="!rolesReady"
-          /></ElFormItem>
-          <p v-if="rolesLoading" role="status">{{ t('loading') }}</p>
-          <p v-if="rolesError" role="alert" class="error">{{ rolesError }}</p>
-          <ElButton
-            v-if="rolesError"
-            :disabled="locked || rolesLoading"
-            @click="loadRoles"
-            >{{ t('reloadOptions') }}</ElButton
-          >
-          <ElFormItem :label="t('email')"
-            ><ElInput
-              v-model="email"
-              type="email"
-              :aria-label="t('email')"
-              :placeholder="t('optional')"
-          /></ElFormItem>
-          <ElFormItem :label="t('displayName')"
-            ><ElInput
-              v-model="displayName"
-              :aria-label="t('displayName')"
-              :placeholder="t('optional')"
-          /></ElFormItem>
-          <ElButton
-            native-type="submit"
-            type="primary"
-            :disabled="!rolesReady || rolesLoading"
-            >{{ t('newInvitation') }}</ElButton
-          ><ElButton @click="creating = false">{{ t('cancel') }}</ElButton>
-        </ElForm>
-      </section>
-    </AdminDialog>
+        <ElFormItem :label="`${t('email')}（${t('optional')}）`">
+          <ElInput
+            v-model="email"
+            type="email"
+            :aria-label="t('email')"
+            :placeholder="t('email')"
+          />
+        </ElFormItem>
+        <ElFormItem :label="`${t('displayName')}（${t('optional')}）`">
+          <ElInput
+            v-model="displayName"
+            :aria-label="t('displayName')"
+            :placeholder="t('displayName')"
+          />
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton :disabled="locked" @click="creating = false">{{
+          t('cancel')
+        }}</ElButton>
+        <ElButton
+          type="primary"
+          :disabled="!rolesReady || rolesLoading || locked"
+          @click="create"
+          >{{ t('newInvitation') }}</ElButton
+        >
+      </template>
+    </AdminFormDialog>
+
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
@@ -434,11 +530,13 @@ async function copyResult(kind: 'code' | 'url') {
       :model-value="!!code"
       :title="t('oneTimeCode')"
       :close-on-click-modal="false"
+      width="480px"
+      class="admin-dialog"
       @close="clearCode"
     >
-      <p>{{ t('codeWarning') }}</p>
+      <p class="org-muted">{{ t('codeWarning') }}</p>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
-      <p v-if="listError" class="error" role="alert">
+      <p v-if="listError" class="org-error" role="alert">
         {{ t('refreshFailedAfterWrite') }} {{ listError }}
       </p>
       <p>{{ t('invitationLink') }}</p>
@@ -450,25 +548,43 @@ async function copyResult(kind: 'code' | 'url') {
         code
       }}</pre>
       <p v-if="copyNotice" role="status">{{ copyNotice }}</p>
-      <template #footer
-        ><ElButton
+      <template #footer>
+        <ElButton
           v-if="listError"
           :disabled="locked || loading"
           @click="retryList"
           >{{ t('retry') }}</ElButton
-        ><ElButton @click="copyResult('url')">{{
+        >
+        <ElButton @click="copyResult('url')">{{
           t('copyInvitationLink')
-        }}</ElButton
-        ><ElButton @click="copyResult('code')">{{ t('copyCode') }}</ElButton
-        ><ElButton @click="clearCode">{{ t('clearCode') }}</ElButton></template
-      >
+        }}</ElButton>
+        <ElButton @click="copyResult('code')">{{ t('copyCode') }}</ElButton>
+        <ElButton type="primary" @click="clearCode">{{
+          t('clearCode')
+        }}</ElButton>
+      </template>
     </ElDialog>
-  </div>
+  </OrgModuleShell>
 </template>
+
 <style scoped>
+.org-invitee-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.org-invitee-cell__id {
+  padding-left: 42px;
+}
 .invitation-code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: all;
+  padding: 10px 12px;
+  border: 1px solid var(--auriga-border);
+  border-radius: 6px;
+  background: var(--admin-soft);
+  font-size: 12px;
 }
 </style>

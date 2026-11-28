@@ -117,10 +117,11 @@ it('validates a changed model against retained recommendations before freezing a
   await w.get('[data-testid="import-preview"]').trigger('click');
   await w.get('[name="importInputPrice"]').setValue('1');
   await w.get('[name="importOutputPrice"]').setValue('1');
-  await w.get('[name="importConfirmed"]').setValue(true);
+  await goConfirm(w);
   expect(
     (w.get('[name="importOutput0"]').element as HTMLInputElement).value,
   ).toBe('64000');
+  await w.get('[name="importConfirmed"]').setValue(true);
   expect(
     (w.get('[data-testid="import-run"]').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -168,6 +169,7 @@ it('persists inherited metadata and configured recommendations while treating a 
   ).toBe('manual');
   await w.get('[name="importInputPrice"]').setValue('1');
   await w.get('[name="importOutputPrice"]').setValue('1');
+  await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
   await w.get('[data-testid="import-run"]').trigger('click');
   await flushPromises();
@@ -222,6 +224,7 @@ it('allows an already published upstream model to receive a new alias without ov
   await w.get('[name="importAlias0"]').setValue('new-alias');
   await w.get('[name="importInputPrice"]').setValue('1');
   await w.get('[name="importOutputPrice"]').setValue('1');
+  await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
   await w.get('[data-testid="import-run"]').trigger('click');
   await flushPromises();
@@ -231,6 +234,9 @@ it('allows an already published upstream model to receive a new alias without ov
   });
   w.unmount();
 });
+async function goConfirm(w: ReturnType<typeof make>) {
+  await w.get('[data-testid="import-next-confirm"]').trigger('click');
+}
 async function prepare(w: ReturnType<typeof make>) {
   await flushPromises();
   await w.get('input[type="checkbox"][value="a"]').setValue(true);
@@ -239,6 +245,7 @@ async function prepare(w: ReturnType<typeof make>) {
   await w.get('[data-testid="import-use-suggested"]').trigger('click');
   await w.get('[name="importInputPrice"]').setValue('1000000');
   await w.get('[name="importOutputPrice"]').setValue('1000000');
+  await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
 }
 it('previews and imports on HTTP without crypto.randomUUID, and requires fresh confirmation', async () => {
@@ -287,19 +294,21 @@ it('previews independent public aliases, inherits known capabilities and leaves 
   expect(
     (w.get('[name="importContext1"]').element as HTMLInputElement).value,
   ).toBe('0');
-  await w.get('[name="importConfirmed"]').setValue(true);
-  expect(
-    w.get('[data-testid="import-run"]').attributes('disabled'),
-  ).toBeDefined();
   await w.get('[data-testid="import-use-suggested"]').trigger('click');
   await w.get('[name="importInputPrice"]').setValue('0');
   await w.get('[name="importOutputPrice"]').setValue('1');
+  await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
   expect(
     w.get('[data-testid="import-run"]').attributes('disabled'),
   ).toBeDefined();
+  await w
+    .findAll('button')
+    .find((button) => button.text() === '返回配置')!
+    .trigger('click');
   await w.get('[name="importInputPrice"]').setValue('1');
   await w.get('[name="importAlias0"]').setValue('public-a');
+  await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
   await w.get('[data-testid="import-run"]').trigger('click');
   await flushPromises();
@@ -387,6 +396,7 @@ it('allows correcting a preflight conflict to a new alias and preserves the orig
   await w.get('[data-testid="import-preview"]').trigger('click');
   await w.get('[name="importInputPrice"]').setValue('1');
   await w.get('[name="importOutputPrice"]').setValue('1');
+  await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
   await w.get('[data-testid="import-run"]').trigger('click');
   await flushPromises();
