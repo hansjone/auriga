@@ -312,6 +312,10 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
 }
 
 async function selectVersion(v: CatalogVersion, syncQuery = true) {
+  if (pendingSubmit.value && pendingSubmit.value.versionId !== v.id) {
+    clearSubmitIntent();
+    submitOpen.value = false;
+  }
   selected.value = v;
   compareTargetId.value = v.id;
   files.value = [];
@@ -353,11 +357,24 @@ const canSubmitSelected = computed(
   () => selected.value?.state === 'draft' && can('resource.versions.submit'),
 );
 
+function clearSubmitIntent() {
+  pendingSubmit.value = undefined;
+  verifyNeeded.value = false;
+}
+
 function openSubmit() {
   if (!canSubmitSelected.value || submitBusy.value) return;
+  clearSubmitIntent();
   submitReason.value = '';
   notice.value = '';
+  error.value = '';
   submitOpen.value = true;
+}
+
+function closeSubmit() {
+  if (submitBusy.value) return;
+  clearSubmitIntent();
+  submitOpen.value = false;
 }
 
 async function runSubmit(intent: {
@@ -584,12 +601,8 @@ onBeforeUnmount(() => {
       :retry-label="t('retryAction')"
       @retry="refreshDetail"
     />
-    <p v-else-if="error" class="org-error" role="alert">{{ error }}</p>
-    <p v-if="verifyNeeded" class="org-notice" role="status">
-      {{ t('stepup') }}
-      <ElButton size="small" data-testid="detail-stepup" @click="verify">{{
-        t('stepup')
-      }}</ElButton>
+    <p v-else-if="error && !submitOpen" class="org-error" role="alert">
+      {{ error }}
     </p>
 
     <template v-if="pack && selected">
@@ -1065,7 +1078,7 @@ onBeforeUnmount(() => {
       :title="t('submit')"
       :locked="submitBusy"
       width="min(480px, 94vw)"
-      @close="!submitBusy && (submitOpen = false)"
+      @close="closeSubmit"
     >
       <form class="resource-decision-form" @submit.prevent="confirmSubmit">
         <label>
@@ -1076,14 +1089,29 @@ onBeforeUnmount(() => {
             required
             maxlength="500"
             data-testid="detail-submit-reason"
+            :disabled="verifyNeeded || submitBusy"
             :placeholder="t('submitReasonPlaceholder')"
           />
         </label>
+        <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+        <p v-if="verifyNeeded" class="org-notice" role="status">
+          {{ t('stepup') }}
+        </p>
         <div class="resource-workbench__actions">
-          <ElButton :disabled="submitBusy" @click="submitOpen = false">{{
+          <ElButton :disabled="submitBusy" @click="closeSubmit">{{
             t('cancel')
           }}</ElButton>
           <ElButton
+            v-if="verifyNeeded"
+            type="primary"
+            data-testid="detail-stepup"
+            :loading="submitBusy"
+            @click="verify"
+          >
+            {{ t('stepup') }}
+          </ElButton>
+          <ElButton
+            v-else
             type="primary"
             native-type="submit"
             data-testid="detail-submit-confirm"
