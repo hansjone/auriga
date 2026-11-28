@@ -214,7 +214,7 @@ async function fixture(http, options = {}) {
         modal: false,
         reloadShell() {},
       }),
-    async renderLocalIdentity(uac) {
+    async renderLocalIdentity(uac, { active = false } = {}) {
       const overlay = await this.renderLogin();
       const card = all(overlay).find(
         (node) => node.type?.name === 'LocalIdentityCard',
@@ -223,8 +223,11 @@ async function fixture(http, options = {}) {
       return renderSurface('local-card', card.type, {
         ...card.props,
         uac,
-        active: false,
+        active,
       });
+    },
+    clearLocalIdentity() {
+      clearSurface('local-card');
     },
     async renderLoginContent() {
       const overlay = await this.renderLogin();
@@ -1524,7 +1527,7 @@ test('minimal login modal defaults to company QR CTA, toggles mutually exclusive
     const localCardNode = all(modal).find(
       (n) => n.type?.name === 'LocalIdentityCard',
     );
-    let localTree = await f.renderLocalIdentity(uacState);
+    let localTree = await f.renderLocalIdentity(uacState, { active: true });
     assert.ok(
       all(localTree).some(
         (n) => n.props?.className === 'auriga-login-uac-icon',
@@ -1534,16 +1537,26 @@ test('minimal login modal defaults to company QR CTA, toggles mutually exclusive
       (n) => n.type?.name === 'Action' && text(n) === '公司扫码登录',
     );
     assert.ok(startBtn);
+    const renderedStartBtn = startBtn.type(startBtn.props);
+    assert.match(
+      renderedStartBtn.props.className ?? '',
+      /\b(auriga-host-control|auriga-primary)\b/,
+      'Action merges custom className without dropping default primary/host class',
+    );
+    assert.match(
+      renderedStartBtn.props.className ?? '',
+      /\bauriga-login-primary-btn\b/,
+    );
     assert.doesNotMatch(
       text(localTree),
       /本机已绑定工号|不要转发二维码|关联编号/,
     );
 
-    // Trigger real QR fetch and verify QR view + polling timeout
+    // Trigger real QR fetch and verify QR view + active 2000ms polling timeout
     startBtn.props.onClick();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(requests.at(-1).kind, 'uac_start');
-    localTree = await f.renderLocalIdentity(uacState);
+    localTree = await f.renderLocalIdentity(uacState, { active: true });
     assert.ok(
       all(localTree).some((n) => n.type === 'svg' && n.props?.width === 180),
     );
@@ -1555,11 +1568,41 @@ test('minimal login modal defaults to company QR CTA, toggles mutually exclusive
       /本机已绑定工号|不要转发二维码|关联编号/,
     );
     assert.ok(
+      [...f.timeouts.values()].some((timer) => timer.ms === 2000),
+      'active QR state schedules 2000ms polling',
+    );
+    assert.ok(
       localCardNode.props.modal === true,
       'LocalIdentityCard is rendered in modal mode',
     );
 
-    // 3. Switch to team account mode: cancels pending UAC challenge and renders PlatformCard exclusively
+    // Verifying state without qr stays in pending view with cancel button
+    const verifyingTree = await f.renderLocalIdentity(
+      {
+        ...uacState,
+        challenge: {
+          ...uacState.challenge,
+          state: 'verifying',
+          qr: undefined,
+        },
+      },
+      { active: true },
+    );
+    assert.match(text(verifyingTree), /正在校验登录/);
+    assert.match(text(verifyingTree), /取消/);
+    assert.ok(
+      !all(verifyingTree).some(
+        (n) => n.props?.className === 'auriga-login-uac-icon',
+      ),
+    );
+
+    // 3. Switch to team account mode: unmounts UAC polling, cancels pending UAC challenge, and renders PlatformCard exclusively
+    f.clearLocalIdentity();
+    assert.equal(
+      [...f.timeouts.values()].filter((timer) => timer.ms === 2000).length,
+      0,
+      'unmounting UAC clears QR polling timeout',
+    );
     modal = await f.renderLogin();
     all(modal)
       .find((n) => n.props?.className === 'auriga-login-switch')

@@ -835,6 +835,17 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       await flush();
       await flush();
       assert.match(text(), /本机身份|UAC 扫码|公司扫码登录|请扫码登录/);
+      const qrStart = [
+        ...(overlay?.root?.querySelectorAll('button') ?? []),
+        ...main.root.querySelectorAll('button'),
+      ].find((button) =>
+        /公司扫码登录|Company QR sign-in/.test(button.textContent),
+      );
+      if (qrStart) {
+        qrStart.click();
+        await flush();
+        await flush();
+      }
       assert.ok(
         overlay.root.querySelector('svg[role="img"] path') ||
           main.root.querySelector('svg[role="img"] path'),

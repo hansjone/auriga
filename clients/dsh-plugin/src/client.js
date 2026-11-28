@@ -956,7 +956,7 @@ window.__ModuleLoader__.load({
 .auriga-login-content .auriga-login-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none;gap:12px}
 .auriga-login-uac-idle,.auriga-login-uac-qr{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;width:100%}
 .auriga-login-uac-icon{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:14px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));color:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary,inherit))}
-.auriga-login-uac-idle .auriga-login-primary-btn{min-width:168px;min-height:38px;padding:8px 20px;font-weight:500}
+.auriga-shell button.auriga-login-primary-btn,.auriga-login-uac-idle .auriga-login-primary-btn{min-width:168px;min-height:38px;padding:8px 20px;font-weight:500}
 .auriga-login-uac-meta{display:flex;flex-direction:column;align-items:center;gap:4px}
 .auriga-login-uac-hint{margin:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-login-uac-ttl{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
@@ -2952,15 +2952,17 @@ window.__ModuleLoader__.load({
         };
         // Native host controls when the public primitives expose them;
         // plain semantic elements otherwise (capability probe, no version pin).
-        const Action = ({ primary = false, children, ...props }) =>
+        const Action = ({ primary = false, className, children, ...props }) =>
           HostButton
             ? h(
                 HostButton,
                 {
                   variant: primary ? 'primary' : 'outline',
                   size: 'sm',
-                  className: 'auriga-host-control',
                   ...props,
+                  className: ['auriga-host-control', className]
+                    .filter(Boolean)
+                    .join(' '),
                 },
                 children,
               )
@@ -2968,8 +2970,11 @@ window.__ModuleLoader__.load({
                 'button',
                 {
                   type: 'button',
-                  className: primary ? 'auriga-primary' : undefined,
                   ...props,
+                  className:
+                    [primary ? 'auriga-primary' : '', className]
+                      .filter(Boolean)
+                      .join(' ') || undefined,
                 },
                 children,
               );
@@ -3578,8 +3583,23 @@ window.__ModuleLoader__.load({
             setError('');
             postLocal(path, uac.csrf, body, controller.signal)
               .then((next) => {
-                if (!disposed && mounted.current && !controller.signal.aborted)
-                  setUac(next);
+                if (disposed) return;
+                if (!mounted.current || controller.signal.aborted) {
+                  if (
+                    path === 'auriga/uac/start' &&
+                    next?.challenge?.id &&
+                    ['waiting', 'scanned', 'verifying'].includes(
+                      next.challenge.state,
+                    ) &&
+                    (next.csrf || uac.csrf)
+                  ) {
+                    postLocal('auriga/uac/cancel', next.csrf || uac.csrf, {
+                      id: next.challenge.id,
+                    }).catch(() => {});
+                  }
+                  return;
+                }
+                setUac(next);
               })
               .catch(() => {
                 if (!disposed && mounted.current && !controller.signal.aborted)
@@ -3642,43 +3662,44 @@ window.__ModuleLoader__.load({
                 className: 'auriga-card auriga-login-card',
                 'aria-label': t('uacTab'),
               },
-              pending && challenge.qr
+              pending
                 ? h(
                     'div',
                     { className: 'auriga-login-uac-qr' },
-                    h(
-                      'figure',
-                      {
-                        className: 'auriga-qr',
-                        'data-state': challenge.state,
-                      },
+                    challenge.qr &&
                       h(
-                        'div',
-                        { className: 'auriga-qr-frame' },
+                        'figure',
+                        {
+                          className: 'auriga-qr',
+                          'data-state': challenge.state,
+                        },
                         h(
-                          'svg',
-                          {
-                            viewBox: `0 0 ${challenge.qr.size} ${challenge.qr.size}`,
-                            width: 180,
-                            height: 180,
-                            role: 'img',
-                            'aria-label': t('uacQr'),
-                          },
-                          h('rect', {
-                            width: challenge.qr.size,
-                            height: challenge.qr.size,
-                            fill: '#fff',
-                          }),
-                          h('path', { d: challenge.qr.path, fill: '#000' }),
-                        ),
-                        challenge.state === 'scanned' &&
+                          'div',
+                          { className: 'auriga-qr-frame' },
                           h(
-                            'figcaption',
-                            { className: 'auriga-qr-overlay' },
-                            t('uac_scanned'),
+                            'svg',
+                            {
+                              viewBox: `0 0 ${challenge.qr.size} ${challenge.qr.size}`,
+                              width: 180,
+                              height: 180,
+                              role: 'img',
+                              'aria-label': t('uacQr'),
+                            },
+                            h('rect', {
+                              width: challenge.qr.size,
+                              height: challenge.qr.size,
+                              fill: '#fff',
+                            }),
+                            h('path', { d: challenge.qr.path, fill: '#000' }),
                           ),
+                          challenge.state === 'scanned' &&
+                            h(
+                              'figcaption',
+                              { className: 'auriga-qr-overlay' },
+                              t('uac_scanned'),
+                            ),
+                        ),
                       ),
-                    ),
                     h(
                       'div',
                       { className: 'auriga-login-uac-meta' },
@@ -4339,6 +4360,15 @@ window.__ModuleLoader__.load({
           const [outcome, setOutcome] = React.useState('');
           const [inlineFallback, setInlineFallback] = React.useState(false);
           const intent = React.useRef(null);
+          const mounted = React.useRef(true);
+          const commandAbort = React.useRef(null);
+          React.useEffect(() => {
+            mounted.current = true;
+            return () => {
+              mounted.current = false;
+              commandAbort.current?.abort();
+            };
+          }, []);
           const view = platformView(boot, shell);
           const canRetryLocal = shell?.canRetryLocalUac === true;
           const proofFailed = canRetryLocal && !!shell?.loginError;
@@ -4384,18 +4414,35 @@ window.__ModuleLoader__.load({
                   brokerAvailable: shell?.brokerAvailable,
                 });
             }
-            postLocal('auriga/shell/command', shell?.csrf, {
-              action,
-              ...(input ? { input } : {}),
-            })
+            let controller;
+            if (action !== 'logout' && action !== 'cancel_login') {
+              commandAbort.current?.abort();
+              controller = new AbortController();
+              commandAbort.current = controller;
+            }
+            postLocal(
+              'auriga/shell/command',
+              shell?.csrf,
+              {
+                action,
+                ...(input ? { input } : {}),
+              },
+              controller?.signal,
+            )
               .catch((error) => {
-                if (!disposed && error.status !== 409)
+                if (
+                  !disposed &&
+                  mounted.current &&
+                  !controller?.signal.aborted &&
+                  error.status !== 409
+                )
                   setOutcome('loginUnreachable');
               })
               .finally(() => {
                 if (disposed) return;
                 if (signOut && shellSignOutFence === signOut)
                   shellSignOutFence = 0;
+                if (!mounted.current || controller?.signal.aborted) return;
                 setBusy(false);
                 reloadShell();
               });
