@@ -163,13 +163,13 @@ async function fixture(http, options = {}) {
     effects = [];
     return component(props);
   };
-  const settings = shallow(slots.get('main'));
-  const section = all(settings).find((n) => n.type?.name === 'PlatformCard');
-  assert.ok(section, 'native shell includes shared consent component');
+  // Overview no longer mounts PlatformCard; the harness seat exposes it for login tests.
+  const PlatformCard = slots.get('auriga.platform-card');
+  assert.ok(PlatformCard, 'native shell registers shared PlatformCard');
   values = [];
   effects = [];
   const render = async (shell, modal = true) => {
-    let tree = shallow(section.type, {
+    let tree = shallow(PlatformCard, {
       boot: { mode: 'connect' },
       shell,
       modal,
@@ -178,7 +178,7 @@ async function fixture(http, options = {}) {
     });
     for (const effect of effects) effect();
     await new Promise((resolve) => setImmediate(resolve));
-    tree = shallow(section.type, {
+    tree = shallow(PlatformCard, {
       boot: { mode: 'connect' },
       shell,
       modal,
@@ -208,13 +208,13 @@ async function fixture(http, options = {}) {
   return {
     render,
     renderOverview: (shell) =>
-      renderSurface('overview', section.type, {
+      renderSurface('overview', PlatformCard, {
         boot: { mode: 'connect' },
         shell,
         modal: false,
         reloadShell() {},
       }),
-    async renderLocalIdentity(uac) {
+    async renderLocalIdentity(uac, { active = false } = {}) {
       const overlay = await this.renderLogin();
       const card = all(overlay).find(
         (node) => node.type?.name === 'LocalIdentityCard',
@@ -223,8 +223,11 @@ async function fixture(http, options = {}) {
       return renderSurface('local-card', card.type, {
         ...card.props,
         uac,
-        active: false,
+        active,
       });
+    },
+    clearLocalIdentity() {
+      clearSurface('local-card');
     },
     async renderLoginContent() {
       const overlay = await this.renderLogin();
@@ -266,7 +269,7 @@ async function fixture(http, options = {}) {
     manual(shell) {
       const saved = values;
       values = [];
-      const tree = shallow(section.type, {
+      const tree = shallow(PlatformCard, {
         boot: { mode: 'connect' },
         shell,
         reloadShell() {},
@@ -287,6 +290,11 @@ async function fixture(http, options = {}) {
     hasAccountLauncher: () => slots.has('settings.launcher'),
     renderLauncher: (props = { wide: true }) =>
       renderSurface('settings-launcher', slots.get('settings.launcher'), props),
+    renderBrandName: () => shallow(slots.get('sidebar.brand.name')),
+    styleText: () =>
+      Array.from(dom.window.document.querySelectorAll('style'))
+        .map((el) => el.textContent)
+        .join('\n'),
     close: () => {
       for (const v of values) v?.cleanup?.();
       for (const name of surfaceValues.keys()) clearSurface(name);
@@ -320,7 +328,7 @@ for (const platform of ['signed_out', 'reauth_required'])
       const primary = all(tree).find(
         (node) => node.type?.name === 'Action' && node.props.primary,
       );
-      assert.match(text(primary), /扫码或团队账号/);
+      assert.match(text(primary), /登录平台/);
       primary.props.onClick();
       await new Promise((resolve) => setImmediate(resolve));
       assert.deepEqual(calls, [{ action: 'inline_login' }]);
@@ -539,7 +547,7 @@ test('native modal QR/form controls submit inline commands', async () => {
     };
     let tree = await f.render(status);
     all(tree)
-      .find((n) => n.type?.name === 'Action' && /扫码或团队账号/.test(text(n)))
+      .find((n) => n.type?.name === 'Action' && /登录平台/.test(text(n)))
       .props.onClick();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(calls[0].action, 'inline_login');
@@ -557,9 +565,9 @@ test('native modal QR/form controls submit inline commands', async () => {
       platform: 'authenticating',
       inlineLogin: inline,
     });
-    assert.equal(all(tree).find((n) => n.type === 'svg').props.width, 208);
+    assert.equal(all(tree).find((n) => n.type === 'svg').props.width, 180);
     assert.ok(
-      all(tree).some(
+      !all(tree).some(
         (n) => n.props?.role === 'tablist' || n.type?.name === 'SegmentedTabs',
       ),
     );
@@ -908,7 +916,9 @@ for (const dismiss of ['skip', 'close'])
       else
         all(initial)
           .find(
-            (node) => node.type?.name === 'Action' && /跳过/.test(text(node)),
+            (node) =>
+              node.props?.className === 'auriga-login-skip' &&
+              /跳过/.test(text(node)),
           )
           .props.onClick();
       assert.equal(await f.renderLogin(), null);
@@ -927,7 +937,7 @@ for (const dismiss of ['skip', 'close'])
       );
       assert.equal(
         all(visible).find((node) => node.type === 'svg')?.props.width,
-        208,
+        180,
       );
       assert.equal(
         calls.filter((call) => call.action === 'inline_login').length,
@@ -968,7 +978,7 @@ for (const dismiss of ['skip', 'close'])
         visible = await f.renderLoginContent();
         assert.equal(
           all(visible).find((node) => node.type === 'svg')?.props.width,
-          208,
+          180,
         );
         assert.equal(polling().length, 1);
       }
@@ -1403,3 +1413,245 @@ for (const change of ['account', 'generation'])
       }
     },
   );
+
+test('sidebar brand nameplate renders Auriga DSH in one consistent style', async () => {
+  const f = await fixture();
+  try {
+    const brand = f.renderBrandName();
+    assert.equal(brand.type, 'span');
+    assert.equal(brand.props.className, 'auriga-brand-name');
+    assert.deepEqual(brand.children, ['Auriga DSH']);
+    assert.match(f.styleText(), /\.auriga-brand-name\{/);
+    assert.doesNotMatch(f.styleText(), /\.auriga-brand-suffix\b/);
+  } finally {
+    f.close();
+  }
+});
+
+test('minimal login modal defaults to company QR CTA, toggles mutually exclusively, and cleans up in-flight auth and polling', async () => {
+  const requests = [];
+  let uacState = {
+    available: true,
+    state: 'signed_out',
+    ownerBound: true,
+    csrf: 'uac-csrf',
+  };
+  let shellState = {
+    configured: true,
+    brokerAvailable: true,
+    loggedIn: false,
+    platform: 'signed_out',
+    csrf: 'shell-csrf',
+  };
+  const f = await fixture(
+    async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/auriga/uac/status')) {
+        return { ok: true, json: async () => uacState };
+      }
+      if (target.includes('/auriga/uac/start')) {
+        requests.push({ kind: 'uac_start' });
+        uacState = {
+          ...uacState,
+          challenge: {
+            id: '11111111-2222-4333-8444-555555555555',
+            state: 'waiting',
+            expiresAt: new Date(Date.now() + 60000).toISOString(),
+            qr: { size: 21, path: 'M0 0h1v1h-1z' },
+            correlationId: '22222222-2222-4333-8444-555555555555',
+          },
+        };
+        return { ok: true, json: async () => uacState };
+      }
+      if (target.includes('/auriga/uac/cancel')) {
+        requests.push({ kind: 'uac_cancel', body: JSON.parse(init.body) });
+        uacState = { ...uacState, challenge: undefined };
+        return { ok: true, json: async () => uacState };
+      }
+      if (target.includes('/auriga/shell/command')) {
+        const body = JSON.parse(init.body);
+        requests.push({ kind: 'shell_command', body });
+        if (body.action === 'inline_login') {
+          shellState = {
+            ...shellState,
+            platform: 'authenticating',
+            inlineLogin: {
+              providerId: 'team-1',
+              providers: [{ id: 'team-1', displayName: { zh: '团队账号' } }],
+              step: {
+                type: 'form',
+                formId: 'password',
+                fields: [{ name: 'username', kind: 'text' }],
+              },
+            },
+          };
+        } else if (body.action === 'cancel_login') {
+          shellState = {
+            ...shellState,
+            platform: 'signed_out',
+            inlineLogin: undefined,
+          };
+        }
+        return { ok: true, json: async () => shellState };
+      }
+      return { ok: true, json: async () => shellState };
+    },
+    { controlTimeouts: true },
+  );
+  try {
+    // 1. Default modal state: title, no intro/segmented control, centered ScanQrCode CTA, no auto uac/start
+    let modal = await f.renderLogin();
+    assert.equal(modal.type.name, 'Modal');
+    assert.equal(modal.props.title, '登录 Auriga DSH');
+    assert.ok(
+      !all(modal).some(
+        (n) =>
+          n.props?.role === 'tablist' ||
+          n.type?.name === 'SegmentedTabs' ||
+          n.props?.className === 'auriga-login-intro',
+      ),
+    );
+    assert.ok(all(modal).some((n) => n.type?.name === 'LocalIdentityCard'));
+    assert.ok(!all(modal).some((n) => n.type?.name === 'PlatformCard'));
+    const switchBtn = all(modal).find(
+      (n) => n.props?.className === 'auriga-login-switch',
+    );
+    assert.equal(text(switchBtn), '使用团队账号登录');
+    const skipBtn = all(modal).find(
+      (n) => n.props?.className === 'auriga-login-skip',
+    );
+    assert.equal(text(skipBtn), '跳过，使用本地 DSH');
+    assert.equal(requests.length, 0, 'does not auto-start QR before click');
+
+    // 2. Render LocalIdentityCard idle state -> click primary button -> QR state
+    const localCardNode = all(modal).find(
+      (n) => n.type?.name === 'LocalIdentityCard',
+    );
+    let localTree = await f.renderLocalIdentity(uacState, { active: true });
+    assert.ok(
+      all(localTree).some(
+        (n) => n.props?.className === 'auriga-login-uac-icon',
+      ),
+    );
+    const startBtn = all(localTree).find(
+      (n) => n.type?.name === 'Action' && text(n) === '公司扫码登录',
+    );
+    assert.ok(startBtn);
+    const renderedStartBtn = startBtn.type(startBtn.props);
+    assert.match(
+      renderedStartBtn.props.className ?? '',
+      /\b(auriga-host-control|auriga-primary)\b/,
+      'Action merges custom className without dropping default primary/host class',
+    );
+    assert.match(
+      renderedStartBtn.props.className ?? '',
+      /\bauriga-login-primary-btn\b/,
+    );
+    assert.doesNotMatch(
+      text(localTree),
+      /本机已绑定工号|不要转发二维码|关联编号/,
+    );
+
+    // Trigger real QR fetch and verify QR view + active 2000ms polling timeout
+    startBtn.props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests.at(-1).kind, 'uac_start');
+    localTree = await f.renderLocalIdentity(uacState, { active: true });
+    assert.ok(
+      all(localTree).some((n) => n.type === 'svg' && n.props?.width === 180),
+    );
+    assert.match(text(localTree), /请扫码登录/);
+    assert.match(text(localTree), /剩余有效期/);
+    assert.match(text(localTree), /取消/);
+    assert.doesNotMatch(
+      text(localTree),
+      /本机已绑定工号|不要转发二维码|关联编号/,
+    );
+    assert.ok(
+      [...f.timeouts.values()].some((timer) => timer.ms === 2000),
+      'active QR state schedules 2000ms polling',
+    );
+    assert.ok(
+      localCardNode.props.modal === true,
+      'LocalIdentityCard is rendered in modal mode',
+    );
+
+    // Verifying state without qr stays in pending view with cancel button
+    const verifyingTree = await f.renderLocalIdentity(
+      {
+        ...uacState,
+        challenge: {
+          ...uacState.challenge,
+          state: 'verifying',
+          qr: undefined,
+        },
+      },
+      { active: true },
+    );
+    assert.match(text(verifyingTree), /正在校验登录/);
+    assert.match(text(verifyingTree), /取消/);
+    assert.ok(
+      !all(verifyingTree).some(
+        (n) => n.props?.className === 'auriga-login-uac-icon',
+      ),
+    );
+
+    // 3. Switch to team account mode: unmounts UAC polling, cancels pending UAC challenge, and renders PlatformCard exclusively
+    f.clearLocalIdentity();
+    assert.equal(
+      [...f.timeouts.values()].filter((timer) => timer.ms === 2000).length,
+      0,
+      'unmounting UAC clears QR polling timeout',
+    );
+    modal = await f.renderLogin();
+    all(modal)
+      .find((n) => n.props?.className === 'auriga-login-switch')
+      .props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(
+      requests.some(
+        (r) =>
+          r.kind === 'uac_cancel' &&
+          r.body.id === '11111111-2222-4333-8444-555555555555',
+      ),
+      'switching to team mode cancels pending UAC QR challenge',
+    );
+    modal = await f.renderLogin();
+    assert.ok(!all(modal).some((n) => n.type?.name === 'LocalIdentityCard'));
+    assert.ok(all(modal).some((n) => n.type?.name === 'PlatformCard'));
+    assert.equal(
+      text(
+        all(modal).find((n) => n.props?.className === 'auriga-login-switch'),
+      ),
+      '使用公司扫码登录',
+    );
+    assert.ok(
+      requests.some(
+        (r) => r.kind === 'shell_command' && r.body.action === 'inline_login',
+      ),
+    );
+
+    // 4. Switch back to company QR mode: cancels in-flight platform login and restores UAC mode
+    all(modal)
+      .find((n) => n.props?.className === 'auriga-login-switch')
+      .props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(
+      requests.some(
+        (r) => r.kind === 'shell_command' && r.body.action === 'cancel_login',
+      ),
+      'switching back to UAC cancels in-flight platform authentication',
+    );
+    modal = await f.renderLogin();
+    assert.ok(all(modal).some((n) => n.type?.name === 'LocalIdentityCard'));
+    assert.ok(!all(modal).some((n) => n.type?.name === 'PlatformCard'));
+
+    // 5. Skip closes the modal
+    all(modal)
+      .find((n) => n.props?.className === 'auriga-login-skip')
+      .props.onClick();
+    assert.equal(await f.renderLogin(), null);
+  } finally {
+    f.close();
+  }
+});

@@ -70,7 +70,9 @@ export function watchCatalogIdentity({
       .then(() => {
         if (!closed) return onChange?.({ changed });
       })
-      .catch(() => {})
+      .catch((error) => {
+        if (!closed) diagnoseResource(error, 'catalog');
+      })
       .finally(() => {
         running = false;
       });
@@ -178,15 +180,29 @@ export function catalogRoutes(options) {
         const params = new URLSearchParams(query);
         for (const [key, value] of params) {
           if (
-            !['cursor', 'limit', 'kind'].includes(key) ||
+            !['cursor', 'limit', 'kind', 'page', 'search', 'sort'].includes(
+              key,
+            ) ||
             (key === 'kind' && !['plugin', 'skill'].includes(value)) ||
             params.getAll(key).length !== 1 ||
             (key === 'limit' &&
               !/^(?:[1-9]|[1-9][0-9]|1[0-9]{2}|200)$/.test(value)) ||
-            (key === 'cursor' && (!value || value.length > 2048))
+            (key === 'cursor' && (!value || value.length > 2048)) ||
+            (key === 'page' && !/^[1-9][0-9]*$/.test(value)) ||
+            (key === 'search' && value.length > 200) ||
+            (key === 'sort' &&
+              value !== '' &&
+              ![
+                'publishedAt',
+                'installationCount',
+                'starCount',
+                'name',
+              ].includes(value)) ||
+            (params.has('page') && params.has('cursor'))
           )
             refuse('common.validation_failed');
         }
+        if (params.get('sort') === '') params.delete('sort');
         const { value } = await api.request(
           '/api/resource/v1/catalog/' +
             pathname +
@@ -204,6 +220,10 @@ export function catalogRoutes(options) {
         return send(200, value);
       }
       const s = service(runtime, api.who);
+      if (!write && path === 'plugin-progress') {
+        api.check();
+        return send(200, { operation: s.pluginOperation?.() ?? null });
+      }
       if (!write && path === 'installations') {
         const result = await s.list();
         api.check();
@@ -250,7 +270,7 @@ export function catalogRoutes(options) {
             'confirmation',
           ]))
       )
-        result = await s.apply(input);
+        result = await s.apply(input, true);
       else if (path === 'observe' && exact(input, ['packageId', 'preset']))
         result = await s.observe(input.packageId, input.preset);
       else if (path === 'submission-targets' && exact(input, ['snapshotId']))

@@ -95,6 +95,16 @@ function effectiveDisplay(dimension: 'context' | 'output') {
   );
 }
 
+function audienceLabel(current: RelayPool) {
+  return t(
+    current.audience === 'member'
+      ? 'audienceMember'
+      : current.audience === 'external'
+        ? 'audienceExternal'
+        : 'audienceBoth',
+  );
+}
+
 function originDisplay(dimension: 'context' | 'output') {
   const current = pool.value;
   if (!current) return t('capabilityOrigin_unknown');
@@ -229,7 +239,7 @@ onBeforeUnmount(() => {
                   {{ t(pool.enabled ? 'enabled' : 'disabled') }}
                 </span>
                 <span
-                  v-if="pool.id === 'auto'"
+                  v-if="pool.id === 'auriga'"
                   class="relay-badge relay-default"
                 >
                   {{ t('defaultPool') }}
@@ -272,11 +282,25 @@ onBeforeUnmount(() => {
         data-testid="pool-panel-overview"
       >
         <section class="resource-content-block">
-          <h3>{{ t('poolRouting') }}</h3>
+          <h3>{{ t('poolOverview') }}</h3>
           <dl class="resource-meta-grid resource-meta-grid--plain">
             <div>
+              <dt>{{ t('audience') }}</dt>
+              <dd>{{ audienceLabel(pool) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('poolGroup') }}</dt>
+              <dd>{{ pool.group || '—' }}</dd>
+            </div>
+            <div>
               <dt>{{ t('routes') }}</dt>
-              <dd>{{ t('routeCount', { count: pool.routes.length }) }}</dd>
+              <dd>
+                {{
+                  pool.routes.length
+                    ? t('routeCount', { count: pool.routes.length })
+                    : t('emptyRoutes')
+                }}
+              </dd>
             </div>
             <div v-if="pool.routes[0]">
               <dt>{{ t('providers') }}</dt>
