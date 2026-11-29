@@ -69,18 +69,11 @@ if ($env:SFX_FAIL) {
 exit $ExitCode
 `,
     );
-    // Default production build embeds requireAdministrator + PerMonitorV2 DPI manifest.
-    const adminExe = makeExe({ stage, out: join(base, 'setup-admin.exe') });
-    const adminBytes = readFileSync(adminExe).toString('utf8');
-    assert.match(adminBytes, /level="requireAdministrator"/);
-    assert.match(adminBytes, /PerMonitorV2/);
-    // Non-elevated test hosts cannot CreateProcess a requireAdministrator binary without UAC,
-    // so /VERYSILENT execution uses the asInvoker manifest while keeping the exact same stub.
-    const exe = makeExe({
-      stage,
-      out: join(base, 'setup.exe'),
-      manifest: resolve(here, '../windows/tray/app.manifest'),
-    });
+    // Exercise the actual production manifest, not a test-only token override.
+    const exe = makeExe({ stage, out: join(base, 'setup.exe') });
+    const setupBytes = readFileSync(exe).toString('utf8');
+    assert.match(setupBytes, /level="asInvoker"/);
+    assert.match(setupBytes, /PerMonitorV2/);
     const harness = join(base, 'paths.exe');
     const compile = run(
       join(windows, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),

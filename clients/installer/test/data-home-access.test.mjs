@@ -131,3 +131,48 @@ test(
     assert.match(readFileSync(cordis, 'utf8'), /auriga-dsh/);
   },
 );
+
+test(
+  'ensureDataHomeWritable reuses a writable home without requiring WRITE_DAC',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const base = tempBase(t);
+    const dataHome = join(base, 'home');
+    const profile = join(dataHome, 'profiles', 'auriga');
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(join(profile, 'cordis.yml'), '[]\n');
+    // Elevated runners hold SeRestorePrivilege, so ACL fixtures cannot reliably
+    // deny Set-Acl. Prove the product contract instead: a healthy writable home
+    // succeeds without mutating the DACL (grantCurrentUserModify is never needed).
+    // Use .NET Directory.GetAccessControl — CI PowerShell often cannot autoload
+    // Microsoft.PowerShell.Security (Get-Acl), which would false-fail this probe.
+    const sddl = (path) => {
+      const result = spawnSync(
+        systemTool('WindowsPowerShell/v1.0/powershell'),
+        [
+          '-NoProfile',
+          '-Command',
+          `$p = $env:AURIGA_TEST_DATA_HOME; [IO.Directory]::GetAccessControl($p).GetSecurityDescriptorSddlForm('All')`,
+        ],
+        {
+          env: { ...process.env, AURIGA_TEST_DATA_HOME: path },
+          encoding: 'utf8',
+          windowsHide: true,
+        },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      return result.stdout.trim();
+    };
+    const before = sddl(dataHome);
+    assert.equal(ensureDataHomeWritable(dataHome).repaired, true);
+    assert.equal(
+      sddl(dataHome),
+      before,
+      'writable home must not require ACL repair / WRITE_DAC',
+    );
+    writeFileSync(
+      join(profile, 'cordis.yml'),
+      '# still writable without WRITE_DAC\n',
+    );
+  },
+);

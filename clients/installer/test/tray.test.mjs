@@ -52,7 +52,7 @@ test(
     const peOffset = stubBytes.readUInt32LE(0x3c);
     // IMAGE_SUBSYSTEM_WINDOWS_GUI (2): no console window flashes on interactive launch.
     assert.equal(stubBytes.readUInt16LE(peOffset + 0x5c), 2);
-    assert.match(stubBytes.toString('utf8'), /level="requireAdministrator"/);
+    assert.match(stubBytes.toString('utf8'), /level="asInvoker"/);
     assert.match(
       readFileSync(join(base, 'tray', 'AurigaDesktop.exe')).toString('utf8'),
       /level="asInvoker"/,
