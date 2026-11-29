@@ -146,18 +146,30 @@ test('applying snapshots follow once per second without acquiring C writer locks
 
 test('persistent host contention backs off instead of polling every second', async (t) => {
   const f = catalogFixture(t);
-  let now = 0, calls = 0, busy = true;
+  let now = 0,
+    calls = 0,
+    busy = true;
   const service = catalogService({
-    ...f, now: () => now, privateSkills: {}, host: {},
+    ...f,
+    now: () => now,
+    privateSkills: {},
+    host: {},
     desktop: {
       awaitingGuardian: () => false,
       coordinate() {
-        if (busy) throw Object.assign(new Error('occupied'), { hostLockOccupied: true, code: 'EEXIST' });
+        if (busy)
+          throw Object.assign(new Error('occupied'), {
+            hostLockOccupied: true,
+            code: 'EEXIST',
+          });
       },
       needsPreparation: () => false,
       read: () => undefined,
     },
-    fetchImpl: async () => { calls++; return Response.json({ items: [] }); },
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({ items: [] });
+    },
   });
   await service.reconcile();
   assert.equal(calls, 1);

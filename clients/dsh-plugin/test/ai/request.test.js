@@ -225,7 +225,11 @@ test('request: actual OpenAPI schema accepts projection and rejects forbidden fi
     true,
   );
   assert.ok(validate(body), JSON.stringify(validate.errors));
-  const withoutMax = buildRequest({ ...input(), maxTokens: undefined }, {}, true);
+  const withoutMax = buildRequest(
+    { ...input(), maxTokens: undefined },
+    {},
+    true,
+  );
   assert.equal(Object.hasOwn(withoutMax, 'max_tokens'), false);
   assert.ok(validate(withoutMax), JSON.stringify(validate.errors));
   for (const extra of [
