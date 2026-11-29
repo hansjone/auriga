@@ -164,7 +164,11 @@ static class Setup
         catch (Exception) { }
         try
         {
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            // Tests may point AURIGA_TEST_PROGRAM_FILES at an isolated fixture root
+            // so probes never create or delete the real %ProgramFiles%\Auriga DSH.
+            string programFiles = Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES");
+            if (string.IsNullOrEmpty(programFiles))
+                programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             if (!string.IsNullOrEmpty(programFiles))
             {
                 string legacy = Path.Combine(programFiles, FolderName);

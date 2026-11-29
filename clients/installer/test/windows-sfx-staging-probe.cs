@@ -188,12 +188,17 @@ static class SfxStagingProbe
 
             // Legacy Program Files marker without uninstall registration must still
             // resolve, and welcome text must tolerate an empty DisplayVersion.
+            // Never touch the real %ProgramFiles%\Auriga DSH: redirect the legacy
+            // root through an exclusive fixture under ProgramFiles (or TEMP).
             Registry.CurrentUser.DeleteSubKeyTree(
                 "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key, false);
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             if (!string.IsNullOrEmpty(programFiles) && Setup.GetElevation())
             {
-                legacy = Path.Combine(programFiles, Setup.FolderName);
+                string fixtureRoot = Path.Combine(programFiles, "auriga-staging-probe-pf-" + Guid.NewGuid().ToString("N"));
+                Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", fixtureRoot);
+                Directory.CreateDirectory(fixtureRoot);
+                legacy = Path.Combine(fixtureRoot, Setup.FolderName);
                 Directory.CreateDirectory(legacy);
                 File.WriteAllText(Path.Combine(legacy, ".auriga-desktop-install"), "fixture");
                 File.WriteAllText(Path.Combine(legacy, "install.json"), "{\"current\":\"9.9.9-legacy\"}\n");
@@ -222,10 +227,14 @@ static class SfxStagingProbe
                     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key, false);
             }
             catch (Exception) { }
+            string fixtureRoot = Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES");
+            Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", null);
             Environment.SetEnvironmentVariable("AURIGA_REGISTRY_KEY", registry);
             Environment.SetEnvironmentVariable("AURIGA_INSTALL_DIR", previous);
             Setup.DeleteDirectoryBestEffort(root);
-            if (legacy != null) Setup.DeleteDirectoryBestEffort(legacy);
+            // Delete only this probe's exclusive fixture root (parent of FolderName).
+            if (!string.IsNullOrEmpty(fixtureRoot)) Setup.DeleteDirectoryBestEffort(fixtureRoot);
+            else if (legacy != null) Setup.DeleteDirectoryBestEffort(legacy);
         }
     }
 
