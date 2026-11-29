@@ -77,7 +77,26 @@ static class SfxStagingProbe
             Expect(Environment.GetEnvironmentVariable("TEMP") == parentTemp && Environment.GetEnvironmentVariable("TMP") == parentTemp, "parent TEMP/TMP not changed");
 
             if (elevated) ProbeElevatedRejects(fixture, record);
-            ProbeExistingResolve();
+
+            // Pre-seed an override path that this probe did not create; it must
+            // survive ProbeExistingResolve (skip, early failure, or success).
+            string preservePf = Path.Combine(fixture, "preserve-test-program-files");
+            Directory.CreateDirectory(preservePf);
+            File.WriteAllText(Path.Combine(preservePf, "keep.txt"), "keep");
+            string outerTestPf = Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES");
+            Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", preservePf);
+            try
+            {
+                ProbeExistingResolve();
+                Expect(Directory.Exists(preservePf) && File.Exists(Path.Combine(preservePf, "keep.txt")),
+                    "pre-existing AURIGA_TEST_PROGRAM_FILES must not be deleted");
+                Expect(string.Equals(Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES"), preservePf, StringComparison.OrdinalIgnoreCase),
+                    "pre-existing AURIGA_TEST_PROGRAM_FILES must be restored");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", outerTestPf);
+            }
 
             Console.WriteLine("staging probe passed (elevated=" + elevated + ")");
         }
@@ -163,9 +182,11 @@ static class SfxStagingProbe
     {
         string previous = Environment.GetEnvironmentVariable("AURIGA_INSTALL_DIR");
         string registry = Environment.GetEnvironmentVariable("AURIGA_REGISTRY_KEY");
+        string previousTestPf = Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES");
         string key = "AurigaStagingProbe-" + Guid.NewGuid().ToString("N");
         string root = Path.Combine(Path.GetTempPath(), key);
-        string legacy = null;
+        // Only delete a fixture this invocation created after Directory.CreateDirectory.
+        string createdFixtureRoot = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -189,7 +210,7 @@ static class SfxStagingProbe
             // Legacy Program Files marker without uninstall registration must still
             // resolve, and welcome text must tolerate an empty DisplayVersion.
             // Never touch the real %ProgramFiles%\Auriga DSH: redirect the legacy
-            // root through an exclusive fixture under ProgramFiles (or TEMP).
+            // root through an exclusive fixture under ProgramFiles.
             Registry.CurrentUser.DeleteSubKeyTree(
                 "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key, false);
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -198,7 +219,8 @@ static class SfxStagingProbe
                 string fixtureRoot = Path.Combine(programFiles, "auriga-staging-probe-pf-" + Guid.NewGuid().ToString("N"));
                 Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", fixtureRoot);
                 Directory.CreateDirectory(fixtureRoot);
-                legacy = Path.Combine(fixtureRoot, Setup.FolderName);
+                createdFixtureRoot = fixtureRoot;
+                string legacy = Path.Combine(fixtureRoot, Setup.FolderName);
                 Directory.CreateDirectory(legacy);
                 File.WriteAllText(Path.Combine(legacy, ".auriga-desktop-install"), "fixture");
                 File.WriteAllText(Path.Combine(legacy, "install.json"), "{\"current\":\"9.9.9-legacy\"}\n");
@@ -227,14 +249,11 @@ static class SfxStagingProbe
                     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key, false);
             }
             catch (Exception) { }
-            string fixtureRoot = Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES");
-            Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", null);
+            Environment.SetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES", previousTestPf);
             Environment.SetEnvironmentVariable("AURIGA_REGISTRY_KEY", registry);
             Environment.SetEnvironmentVariable("AURIGA_INSTALL_DIR", previous);
             Setup.DeleteDirectoryBestEffort(root);
-            // Delete only this probe's exclusive fixture root (parent of FolderName).
-            if (!string.IsNullOrEmpty(fixtureRoot)) Setup.DeleteDirectoryBestEffort(fixtureRoot);
-            else if (legacy != null) Setup.DeleteDirectoryBestEffort(legacy);
+            if (createdFixtureRoot != null) Setup.DeleteDirectoryBestEffort(createdFixtureRoot);
         }
     }
 
