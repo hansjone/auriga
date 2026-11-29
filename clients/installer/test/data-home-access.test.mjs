@@ -141,8 +141,9 @@ test(
     const profile = join(dataHome, 'profiles', 'auriga');
     mkdirSync(profile, { recursive: true });
     writeFileSync(join(profile, 'cordis.yml'), '[]\n');
-    // Owner is Administrators so the current user has no implicit WRITE_DAC.
-    // Grant only Modify, then prove ordinary writes work while Set-Acl fails.
+    // Owner must not be Administrators: an elevated runner is in that group and
+    // would keep implicit WRITE_DAC. SYSTEM owns; Admins/user get Modify only
+    // (no ChangePermissions), so ordinary writes work while Set-Acl fails.
     const acl = spawnSync(
       systemTool('WindowsPowerShell/v1.0/powershell'),
       [
@@ -157,16 +158,19 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
   Write-Output 'SKIP_NOT_ELEVATED'
   exit 0
 }
+$system = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
 $admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
 $acl = Get-Acl -LiteralPath $path
 $acl.SetAccessRuleProtection($true, $false)
 $acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
 $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
 $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-  $admins, 'FullControl', $inherit, 'None', 'Allow')))
+  $system, 'FullControl', $inherit, 'None', 'Allow')))
+$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+  $admins, 'Modify', $inherit, 'None', 'Allow')))
 $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
   $identity.User, 'Modify', $inherit, 'None', 'Allow')))
-$acl.SetOwner($admins)
+$acl.SetOwner($system)
 Set-Acl -LiteralPath $path -AclObject $acl
 [IO.File]::WriteAllText((Join-Path $path 'profiles\\auriga\\cordis.yml'), ('[]' + [char]10))
 try {

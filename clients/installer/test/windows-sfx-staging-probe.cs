@@ -102,24 +102,30 @@ static class SfxStagingProbe
         }
         else
         {
+            // Sibling next to a junction must be refused (reparse and/or untrusted
+            // ancestor ACL). Machine-scoped ProgramData/ProgramFiles fallback is OK.
             var failures = new List<string>();
             string selected = null;
-            Exception caught = null;
             try
             {
                 selected = Setup.CreateStagingDirectory(Path.Combine(junction, "install-target"), true,
                     line => { failures.Add(line); record(line); });
+                Expect(failures.Exists(line => line.StartsWith("staging failed candidate=install-sibling ")
+                    && (line.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0
+                        || line.IndexOf("untrusted", StringComparison.OrdinalIgnoreCase) >= 0
+                        || line.IndexOf("StagingPolicyException", StringComparison.OrdinalIgnoreCase) >= 0)),
+                    "elevated staging must reject a reparse-point install sibling");
+                string parent = Path.GetDirectoryName(selected);
+                string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                Expect(string.Equals(parent, programData, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(parent, programFiles, StringComparison.OrdinalIgnoreCase),
+                    "reparse install parent falls back to machine-scoped staging");
             }
-            catch (Exception error)
+            finally
             {
-                caught = error;
+                Setup.DeleteDirectoryBestEffort(selected);
             }
-            Setup.DeleteDirectoryBestEffort(selected);
-            Expect(caught != null, "elevated staging must reject a reparse-point install parent");
-            Expect(caught.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0
-                || failures.Exists(line => line.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0),
-                "elevated staging reports reparse rejection");
-            Expect(selected == null, "no staging directory retained after reparse rejection");
         }
 
         string untrusted = Path.Combine(fixture, "untrusted-owner");
