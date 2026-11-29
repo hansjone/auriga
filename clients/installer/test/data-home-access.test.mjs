@@ -144,13 +144,15 @@ test(
     // Elevated runners hold SeRestorePrivilege, so ACL fixtures cannot reliably
     // deny Set-Acl. Prove the product contract instead: a healthy writable home
     // succeeds without mutating the DACL (grantCurrentUserModify is never needed).
+    // Use .NET Directory.GetAccessControl — CI PowerShell often cannot autoload
+    // Microsoft.PowerShell.Security (Get-Acl), which would false-fail this probe.
     const sddl = (path) => {
       const result = spawnSync(
         systemTool('WindowsPowerShell/v1.0/powershell'),
         [
           '-NoProfile',
           '-Command',
-          `(Get-Acl -LiteralPath $env:AURIGA_TEST_DATA_HOME).Sddl`,
+          `$p = $env:AURIGA_TEST_DATA_HOME; [IO.Directory]::GetAccessControl($p).GetSecurityDescriptorSddlForm('All')`,
         ],
         {
           env: { ...process.env, AURIGA_TEST_DATA_HOME: path },
