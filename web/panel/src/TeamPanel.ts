@@ -67,7 +67,8 @@ export class AurigaTeamPanel extends HTMLElement {
         JSON.stringify(value?.resourceIdentity);
     const presentationChanged =
       previous?.locale !== value?.locale || previous?.theme !== value?.theme;
-    const accessChanged = canReadResources(previous) !== canReadResources(value);
+    const accessChanged =
+      canReadResources(previous) !== canReadResources(value);
     this.value = value;
     if (!changed && !presentationChanged && !accessChanged) {
       this.view?.present(value ?? {}, false);

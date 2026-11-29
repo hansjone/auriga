@@ -922,38 +922,51 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
 });
 
 for (const locale of ['zh-CN', 'en-US']) {
-  test('platform authentication stays connected independently of Team: ' + locale, async () => {
-    const status = {
-      configured: true,
-      brokerAvailable: true,
-      loggedIn: true,
-      connected: true,
-      platform: 'authenticated',
-      communication: 'unavailable',
-      network: { connected: false },
-    };
-    const host = surfaceHost(async (url) => {
-      const path = new URL(url).pathname;
-      if (path.endsWith('/auriga/shell/status')) return response(200, status);
-      if (path.endsWith('/auriga/uac/status'))
-        return response(200, { available: false });
-      return response(200, localBoot(false));
-    }, { locale });
-    const main = host.mount('main');
-    try {
-      await flush();
-      await flush();
-      const overview = main.root.querySelector('#auriga-panel-overview');
-      assert.match(overview.textContent, locale === 'zh-CN'
-        ? /云平台已连接Team暂未开放消息网络未就绪/
-        : /Cloud platformConnectedTeamNot available yetMessage networkNot ready/);
-      assert.doesNotMatch(overview.textContent, /已认证，Team 通信未就绪|Authenticated; Team/);
-    } finally {
-      main.close();
-      host.dispose();
-      host.close();
-    }
-  });
+  test(
+    'platform authentication stays connected independently of Team: ' + locale,
+    async () => {
+      const status = {
+        configured: true,
+        brokerAvailable: true,
+        loggedIn: true,
+        connected: true,
+        platform: 'authenticated',
+        communication: 'unavailable',
+        network: { connected: false },
+      };
+      const host = surfaceHost(
+        async (url) => {
+          const path = new URL(url).pathname;
+          if (path.endsWith('/auriga/shell/status'))
+            return response(200, status);
+          if (path.endsWith('/auriga/uac/status'))
+            return response(200, { available: false });
+          return response(200, localBoot(false));
+        },
+        { locale },
+      );
+      const main = host.mount('main');
+      try {
+        await flush();
+        await flush();
+        const overview = main.root.querySelector('#auriga-panel-overview');
+        assert.match(
+          overview.textContent,
+          locale === 'zh-CN'
+            ? /云平台已连接Team暂未开放消息网络未就绪/
+            : /Cloud platformConnectedTeamNot available yetMessage networkNot ready/,
+        );
+        assert.doesNotMatch(
+          overview.textContent,
+          /已认证，Team 通信未就绪|Authenticated; Team/,
+        );
+      } finally {
+        main.close();
+        host.dispose();
+        host.close();
+      }
+    },
+  );
 }
 
 test('Team availability follows the live authenticated shell without reloading bootstrap', async () => {
@@ -1018,7 +1031,11 @@ test('Team availability follows the live authenticated shell without reloading b
     );
     assert.equal(avatar?.getAttribute('src'), signedIn.account.avatarUrl);
     assert.equal(avatar?.getAttribute('referrerpolicy'), 'no-referrer');
-    assertState(false, /已登录，平台连接不可用/, /云平台.*已登录，平台连接不可用/);
+    assertState(
+      false,
+      /已登录，平台连接不可用/,
+      /云平台.*已登录，平台连接不可用/,
+    );
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
     assert.match(overview.textContent, /Team暂未开放/);

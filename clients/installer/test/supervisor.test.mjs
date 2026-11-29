@@ -226,14 +226,20 @@ async function crossHostFixture(t) {
   const tree = {
     record: { launcher: null, root: null, children: [] },
     isStopped: async () => stopped,
-    stopTree: async () => { stopped = true; },
+    stopTree: async () => {
+      stopped = true;
+    },
   };
   const supervisor = new Supervisor(f.home, tree, f.trust);
   await supervisor.prepare();
   await supervisor.guardian.disable('identity_changed');
   const state = supervisor.guardian.read();
   const receiptId = state.lastDisableReceiptId;
-  const receiptFile = join(f.home, 'auriga/guardian/disable-receipts', `${receiptId}.json`);
+  const receiptFile = join(
+    f.home,
+    'auriga/guardian/disable-receipts',
+    `${receiptId}.json`,
+  );
   f.renew();
   const directory = join(f.directory, '..', '..', id(8), 'skills');
   const ledger = structuredClone(f.ledger);
@@ -241,24 +247,52 @@ async function crossHostFixture(t) {
   ledger.installations[0].clientId = id(8);
   ledger.installations[0].state = 'applying';
   mkdirSync(directory, { recursive: true });
-  cpSync(join(f.directory, 'cache'), join(directory, 'cache'), { recursive: true });
+  cpSync(join(f.directory, 'cache'), join(directory, 'cache'), {
+    recursive: true,
+  });
   mkdirSync(join(directory, 'staging', id(7)), { recursive: true });
-  cpSync(join(f.home, 'auriga/skills-active/quarantine', receiptId, 'example-resource'),
-    join(directory, 'staging', id(7), 'example-resource'), { recursive: true });
+  cpSync(
+    join(
+      f.home,
+      'auriga/skills-active/quarantine',
+      receiptId,
+      'example-resource',
+    ),
+    join(directory, 'staging', id(7), 'example-resource'),
+    { recursive: true },
+  );
   mkdirSync(join(directory, 'transactions'), { recursive: true });
   durableJson(join(directory, 'transactions', `${id(7)}.json`), {
     schemaVersion: 1,
-    tenantId: ledger.tenantId, ownerId: ledger.ownerId, hostId: ledger.hostId,
-    transactionId: id(7), writer: 'plugin', operation: 'activate', phase: 'prepared',
-    expectedLedgerRevision: 1, selectionRevision: 1, generation: 1,
-    receiptId: id(6), recordedAt: new Date().toISOString(),
+    tenantId: ledger.tenantId,
+    ownerId: ledger.ownerId,
+    hostId: ledger.hostId,
+    transactionId: id(7),
+    writer: 'plugin',
+    operation: 'activate',
+    phase: 'prepared',
+    expectedLedgerRevision: 1,
+    selectionRevision: 1,
+    generation: 1,
+    receiptId: id(6),
+    recordedAt: new Date().toISOString(),
   });
   durableJson(join(directory, 'ledger.json'), ledger);
   f.ledger.installations = [];
   f.ledger.processedDisableReceiptIds = [receiptId];
   durableJson(join(f.directory, 'ledger.json'), f.ledger);
-  return { f, supervisor, tree, ledger, directory, receiptId, receiptFile,
-    runPrivate: () => { stopped = false; } };
+  return {
+    f,
+    supervisor,
+    tree,
+    ledger,
+    directory,
+    receiptId,
+    receiptFile,
+    runPrivate: () => {
+      stopped = false;
+    },
+  };
 }
 
 test('cross-host activation uses receipt owner acknowledgment and survives repeated reconcile', async (t) => {
@@ -280,11 +314,22 @@ test('active cross-host fast path still requires receipt owner acknowledgment', 
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
 });
 
-for (const mode of ['missing', 'unacknowledged', 'candidate-only', 'wrong-identity',
-  'wrong-id', 'wrong-transaction', 'wrong-quarantine', 'process-running',
-  'view-not-cleared', 'session-not-required', 'pending-isolation'])
+for (const mode of [
+  'missing',
+  'unacknowledged',
+  'candidate-only',
+  'wrong-identity',
+  'wrong-id',
+  'wrong-transaction',
+  'wrong-quarantine',
+  'process-running',
+  'view-not-cleared',
+  'session-not-required',
+  'pending-isolation',
+])
   test(`cross-host activation rejects disable receipt: ${mode}`, async (t) => {
-    const { f, supervisor, ledger, directory, receiptId, receiptFile } = await crossHostFixture(t);
+    const { f, supervisor, ledger, directory, receiptId, receiptFile } =
+      await crossHostFixture(t);
     const receipt = JSON.parse(readFileSync(receiptFile));
     if (mode === 'missing') unlinkSync(receiptFile);
     else if (mode === 'unacknowledged' || mode === 'candidate-only') {
@@ -296,14 +341,18 @@ for (const mode of ['missing', 'unacknowledged', 'candidate-only', 'wrong-identi
       }
     } else if (mode === 'pending-isolation') {
       const state = supervisor.guardian.read();
-      state.pendingIsolation = { transactionId: receiptId,
-        quarantinePath: receipt.quarantinePath, phase: 'receipt_written' };
+      state.pendingIsolation = {
+        transactionId: receiptId,
+        quarantinePath: receipt.quarantinePath,
+        phase: 'receipt_written',
+      };
       durableJson(supervisor.guardian.file, state);
     } else {
       if (mode === 'wrong-identity') receipt.hostId = id(10);
       if (mode === 'wrong-id') receipt.receiptId = id(10);
       if (mode === 'wrong-transaction') receipt.transactionId = id(10);
-      if (mode === 'wrong-quarantine') receipt.quarantinePath = `auriga/skills-active/quarantine/${id(10)}`;
+      if (mode === 'wrong-quarantine')
+        receipt.quarantinePath = `auriga/skills-active/quarantine/${id(10)}`;
       if (mode === 'process-running') receipt.processStopped = false;
       if (mode === 'view-not-cleared') receipt.viewCleared = false;
       if (mode === 'session-not-required') receipt.newSessionRequired = false;
@@ -314,7 +363,8 @@ for (const mode of ['missing', 'unacknowledged', 'candidate-only', 'wrong-identi
   });
 
 test('cross-host receipt is revalidated after stopping private tree before commit', async (t) => {
-  const { supervisor, tree, receiptFile, runPrivate } = await crossHostFixture(t);
+  const { supervisor, tree, receiptFile, runPrivate } =
+    await crossHostFixture(t);
   runPrivate();
   const stop = tree.stopTree;
   tree.stopTree = async () => {

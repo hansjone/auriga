@@ -304,8 +304,11 @@ test('Desktop check mode never invokes the migration and no final provider overl
     source,
     /overlayPatches\.push\((?:nativeModels|missingModels)\)/,
   );
-  assert.doesNotMatch(source, /nativeProviderPatch|patches: \[nativeModels\]/,
-    'startup must not mistake a transient default for a durable provider');
+  assert.doesNotMatch(
+    source,
+    /nativeProviderPatch|patches: \[nativeModels\]/,
+    'startup must not mistake a transient default for a durable provider',
+  );
 });
 
 test('migration refuses non-CAS failures without leaking errors or retrying', async () => {

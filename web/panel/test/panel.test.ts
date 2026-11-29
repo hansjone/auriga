@@ -56,10 +56,18 @@ it('host presentation changes preserve resource filters and selected tab', async
   await vi.waitFor(() => expect(wrapper.text()).toContain('No shared'));
 });
 it('unchanged host snapshots and repeated active-tab clicks preserve DOM and requests', async () => {
-  const fetch = vi.fn(async () => new Response(JSON.stringify({ items: [] }), {
-    headers: { 'content-type': 'application/json' },
-  }));
-  const context = { mode: 'connect' as const, protocol: 1, locale: 'en', fetch };
+  const fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ items: [] }), {
+        headers: { 'content-type': 'application/json' },
+      }),
+  );
+  const context = {
+    mode: 'connect' as const,
+    protocol: 1,
+    locale: 'en',
+    fetch,
+  };
   const wrapper = mountPanel(context);
   wrappers.push(wrapper);
   await new Promise((resolve) => setTimeout(resolve, 0));

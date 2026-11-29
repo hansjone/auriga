@@ -164,7 +164,8 @@ export class Supervisor {
       receipt.writer !== 'guardian' ||
       receipt.receiptId !== receiptId ||
       receipt.transactionId !== receiptId ||
-      receipt.quarantinePath !== `auriga/skills-active/quarantine/${receiptId}` ||
+      receipt.quarantinePath !==
+        `auriga/skills-active/quarantine/${receiptId}` ||
       receipt.processStopped !== true ||
       receipt.viewCleared !== true ||
       receipt.newSessionRequired !== true

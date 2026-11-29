@@ -156,11 +156,15 @@ test('successful standalone upgrade clears superseded tray failure without losin
   writeFileSync(file, JSON.stringify(failed));
   assert.throws(
     () =>
-      put(f, { name: 'broken', pluginVersion: '3.0.0' }, {
-        smoke() {
-          throw new Error('fixture smoke failed');
+      put(
+        f,
+        { name: 'broken', pluginVersion: '3.0.0' },
+        {
+          smoke() {
+            throw new Error('fixture smoke failed');
+          },
         },
-      }),
+      ),
     /fixture smoke failed/,
   );
   assert.deepEqual(JSON.parse(text(file)), failed);
@@ -177,7 +181,10 @@ test('successful standalone upgrade clears superseded tray failure without losin
     downloadedBytes: 0,
     totalBytes: 0,
   });
-  assert.equal(text(join(profileDir(f.dataHome), 'user-setting.txt')), 'keep-me');
+  assert.equal(
+    text(join(profileDir(f.dataHome), 'user-setting.txt')),
+    'keep-me',
+  );
 });
 
 test('fresh desktop release keeps the verified core and its closure out of the package-manager tree', (t) => {

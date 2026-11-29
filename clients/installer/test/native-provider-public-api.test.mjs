@@ -6,128 +6,250 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { nativeProviderPatch, ensureNativeProvider } from '../runtime/native-provider-config.mjs';
+import {
+  nativeProviderPatch,
+  ensureNativeProvider,
+} from '../runtime/native-provider-config.mjs';
 
 const anchor = process.env.AURIGA_DSH_PACKAGE;
 
-test('startup migration uses shipped SettingsForms mutate implementation, not a fabricated patch API', {
-  skip: anchor ? false : 'Set AURIGA_DSH_PACKAGE to the shipped app/package.json',
-}, async () => {
-  const require = createRequire(anchor);
-  const load = (name) => import(pathToFileURL(require.resolve(name)).href);
-  const { SettingsForms } = await load('@deepseek-ai/dsh-settings');
-  const native = await load('@deepseek-ai/dsh-llm-pi-ai');
-  let raw = { providers: { personal: {
-    api: 'openai-completions', baseURL: 'https://personal.invalid/v1',
-    models: [{ id: 'personal' }],
-  } } };
-  const personal = structuredClone(raw.providers.personal);
-  let revision = 0;
-  const entry = { options: { id: 'llm-pi-ai' }, fiber: { runtime: { Config: native.Config } } };
-  // Only the persistence boundary is an in-memory fixture. Field operations,
-  // schema validation and CAS are the actual installed SettingsForms code.
-  const settings = Object.create(SettingsForms.prototype);
-  settings.ownerContext = { configEditor: {
-    entries: () => [entry],
-    edit: async (_entry, change) => { raw = change(raw, {}); revision++; },
-  } };
-  settings.describe = () => [{ ns: 'llm-pi-ai', revision, value: raw }];
-  assert.equal(typeof settings.mutate, 'function');
-  assert.equal(typeof settings.patch, 'undefined');
-  assert.equal(await ensureNativeProvider(settings, { platformOrigin: 'https://platform.invalid' }), 'added');
-  assert.deepEqual(raw.providers.personal, personal);
-  assert.equal(raw.providers.auriga.apiKeyEnv, 'AURIGA_MODEL_API_KEY');
-  assert.equal(raw.providers.auriga.baseURL, 'https://platform.invalid/ai/v1');
-  assert.equal(await ensureNativeProvider(settings, { platformOrigin: 'https://platform.invalid' }), 'present');
-  assert.equal(revision, 1);
-});
-test('startup migration persists through shipped ConfigEditor, native directory, edits and cold reload', {
-  skip: anchor ? false : 'Set AURIGA_DSH_PACKAGE to the shipped app/package.json',
-}, async () => {
-  const require = createRequire(anchor);
-  const load = (name) => import(pathToFileURL(require.resolve(name)).href);
-  const { boot, readProfilePatches, PROFILE_PATCH_FILENAME } = await load('@deepseek-ai/dsh-app-boot');
-  const { parse } = await load('yaml');
-  const home = await mkdtemp(join(tmpdir(), 'auriga-native-profile-'));
-  const dir = join(home, 'profile');
-  const patchPath = join(dir, PROFILE_PATCH_FILENAME);
-  const basePath = join(home, 'base.json');
-  const personal = {
-    api: 'openai-completions', baseURL: 'https://personal.invalid/v1',
-    models: [{ id: 'personal' }],
-  };
-  const profile = { name: 'fixture', home, dir, patchPath, installAnchor: anchor, overlays: [] };
-  const entry = (id, name, config = {}) => ({ insert: [{ id, name: pathToFileURL(require.resolve(name)).href, config }] });
-  let ctx;
-  let fetches = 0;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => {
-    fetches++;
-    throw new Error('Migration fixture must not use the network');
-  };
-  const start = () => boot('dsh', basePath, readProfilePatches('dsh', profile), (root) => {
-    root.provide('profileContext', profile);
-  }, new URL('.', pathToFileURL(anchor)).href);
-  const persistedProviders = async () => parse(await readFile(patchPath, 'utf8'))
-    .findLast((row) => row.id === 'llm-pi-ai' && row.config)?.config.providers;
-  const assertDirectory = () => {
-    const providers = ctx.llm.listConfigurableProviders();
-    for (const id of ['personal', 'auriga']) {
-      const row = providers.find((item) => item.provider === id);
-      assert.ok(row, `${id} must be visible in the native Models directory`);
-      assert.equal(row.declared, true);
-      assert.deepEqual(row.settingsPath, ['providers', id]);
-      assert.ok(ctx.llm.listProviders().some((item) => item.id === id));
-    }
-  };
-  try {
-    await mkdir(dir);
-    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'auriga-native-fixture', private: true, dsh: { profile: { bundles: [] } } }));
-    await writeFile(basePath, '[]\n');
-    // Only launcher locations and the composition are fixture data: all mounted
-    // services, Loader reconciliation, schema projection and disk writes are real.
-    await writeFile(patchPath, JSON.stringify([
-      entry('credentials', '@deepseek-ai/dsh-credentials-local', { path: join(home, '.credentials.yaml'), watch: false }),
-      entry('llm', '@deepseek-ai/dsh-llm'),
-      entry('llm-pi-ai', '@deepseek-ai/dsh-llm-pi-ai', { providers: { personal } }),
-      entry('config-editor', '@deepseek-ai/dsh-config-editor'),
-      entry('settings', '@deepseek-ai/dsh-settings'),
-    ]));
-    ctx = await start();
-    assert.equal(ctx.settings.describe().find((row) => row.ns === 'llm-pi-ai').value.providers.auriga, undefined);
-    assert.equal(await ensureNativeProvider(ctx.settings, { platformOrigin: 'https://platform.invalid' }), 'added');
-    const saved = await persistedProviders();
-    assert.deepEqual(saved.personal, personal);
-    assert.equal(saved.auriga.baseURL, 'https://platform.invalid/ai/v1');
-    assert.equal(saved.auriga.apiKeyEnv, 'AURIGA_MODEL_API_KEY');
-    assertDirectory();
-    const before = await readFile(patchPath, 'utf8');
-    assert.equal(await ensureNativeProvider(ctx.settings, { platformOrigin: 'https://platform.invalid' }), 'present');
-    assert.equal(await readFile(patchPath, 'utf8'), before, 'idempotent migration must not rewrite the profile');
+test(
+  'startup migration uses shipped SettingsForms mutate implementation, not a fabricated patch API',
+  {
+    skip: anchor
+      ? false
+      : 'Set AURIGA_DSH_PACKAGE to the shipped app/package.json',
+  },
+  async () => {
+    const require = createRequire(anchor);
+    const load = (name) => import(pathToFileURL(require.resolve(name)).href);
+    const { SettingsForms } = await load('@deepseek-ai/dsh-settings');
+    const native = await load('@deepseek-ai/dsh-llm-pi-ai');
+    let raw = {
+      providers: {
+        personal: {
+          api: 'openai-completions',
+          baseURL: 'https://personal.invalid/v1',
+          models: [{ id: 'personal' }],
+        },
+      },
+    };
+    const personal = structuredClone(raw.providers.personal);
+    let revision = 0;
+    const entry = {
+      options: { id: 'llm-pi-ai' },
+      fiber: { runtime: { Config: native.Config } },
+    };
+    // Only the persistence boundary is an in-memory fixture. Field operations,
+    // schema validation and CAS are the actual installed SettingsForms code.
+    const settings = Object.create(SettingsForms.prototype);
+    settings.ownerContext = {
+      configEditor: {
+        entries: () => [entry],
+        edit: async (_entry, change) => {
+          raw = change(raw, {});
+          revision++;
+        },
+      },
+    };
+    settings.describe = () => [{ ns: 'llm-pi-ai', revision, value: raw }];
+    assert.equal(typeof settings.mutate, 'function');
+    assert.equal(typeof settings.patch, 'undefined');
+    assert.equal(
+      await ensureNativeProvider(settings, {
+        platformOrigin: 'https://platform.invalid',
+      }),
+      'added',
+    );
+    assert.deepEqual(raw.providers.personal, personal);
+    assert.equal(raw.providers.auriga.apiKeyEnv, 'AURIGA_MODEL_API_KEY');
+    assert.equal(
+      raw.providers.auriga.baseURL,
+      'https://platform.invalid/ai/v1',
+    );
+    assert.equal(
+      await ensureNativeProvider(settings, {
+        platformOrigin: 'https://platform.invalid',
+      }),
+      'present',
+    );
+    assert.equal(revision, 1);
+  },
+);
+test(
+  'startup migration persists through shipped ConfigEditor, native directory, edits and cold reload',
+  {
+    skip: anchor
+      ? false
+      : 'Set AURIGA_DSH_PACKAGE to the shipped app/package.json',
+  },
+  async () => {
+    const require = createRequire(anchor);
+    const load = (name) => import(pathToFileURL(require.resolve(name)).href);
+    const { boot, readProfilePatches, PROFILE_PATCH_FILENAME } = await load(
+      '@deepseek-ai/dsh-app-boot',
+    );
+    const { parse } = await load('yaml');
+    const home = await mkdtemp(join(tmpdir(), 'auriga-native-profile-'));
+    const dir = join(home, 'profile');
+    const patchPath = join(dir, PROFILE_PATCH_FILENAME);
+    const basePath = join(home, 'base.json');
+    const personal = {
+      api: 'openai-completions',
+      baseURL: 'https://personal.invalid/v1',
+      models: [{ id: 'personal' }],
+    };
+    const profile = {
+      name: 'fixture',
+      home,
+      dir,
+      patchPath,
+      installAnchor: anchor,
+      overlays: [],
+    };
+    const entry = (id, name, config = {}) => ({
+      insert: [{ id, name: pathToFileURL(require.resolve(name)).href, config }],
+    });
+    let ctx;
+    let fetches = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      fetches++;
+      throw new Error('Migration fixture must not use the network');
+    };
+    const start = () =>
+      boot(
+        'dsh',
+        basePath,
+        readProfilePatches('dsh', profile),
+        (root) => {
+          root.provide('profileContext', profile);
+        },
+        new URL('.', pathToFileURL(anchor)).href,
+      );
+    const persistedProviders = async () =>
+      parse(await readFile(patchPath, 'utf8')).findLast(
+        (row) => row.id === 'llm-pi-ai' && row.config,
+      )?.config.providers;
+    const assertDirectory = () => {
+      const providers = ctx.llm.listConfigurableProviders();
+      for (const id of ['personal', 'auriga']) {
+        const row = providers.find((item) => item.provider === id);
+        assert.ok(row, `${id} must be visible in the native Models directory`);
+        assert.equal(row.declared, true);
+        assert.deepEqual(row.settingsPath, ['providers', id]);
+        assert.ok(ctx.llm.listProviders().some((item) => item.id === id));
+      }
+    };
+    try {
+      await mkdir(dir);
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          name: 'auriga-native-fixture',
+          private: true,
+          dsh: { profile: { bundles: [] } },
+        }),
+      );
+      await writeFile(basePath, '[]\n');
+      // Only launcher locations and the composition are fixture data: all mounted
+      // services, Loader reconciliation, schema projection and disk writes are real.
+      await writeFile(
+        patchPath,
+        JSON.stringify([
+          entry('credentials', '@deepseek-ai/dsh-credentials-local', {
+            path: join(home, '.credentials.yaml'),
+            watch: false,
+          }),
+          entry('llm', '@deepseek-ai/dsh-llm'),
+          entry('llm-pi-ai', '@deepseek-ai/dsh-llm-pi-ai', {
+            providers: { personal },
+          }),
+          entry('config-editor', '@deepseek-ai/dsh-config-editor'),
+          entry('settings', '@deepseek-ai/dsh-settings'),
+        ]),
+      );
+      ctx = await start();
+      assert.equal(
+        ctx.settings.describe().find((row) => row.ns === 'llm-pi-ai').value
+          .providers.auriga,
+        undefined,
+      );
+      assert.equal(
+        await ensureNativeProvider(ctx.settings, {
+          platformOrigin: 'https://platform.invalid',
+        }),
+        'added',
+      );
+      const saved = await persistedProviders();
+      assert.deepEqual(saved.personal, personal);
+      assert.equal(saved.auriga.baseURL, 'https://platform.invalid/ai/v1');
+      assert.equal(saved.auriga.apiKeyEnv, 'AURIGA_MODEL_API_KEY');
+      assertDirectory();
+      const before = await readFile(patchPath, 'utf8');
+      assert.equal(
+        await ensureNativeProvider(ctx.settings, {
+          platformOrigin: 'https://platform.invalid',
+        }),
+        'present',
+      );
+      assert.equal(
+        await readFile(patchPath, 'utf8'),
+        before,
+        'idempotent migration must not rewrite the profile',
+      );
 
-    const descriptor = ctx.settings.describe().find((row) => row.ns === 'llm-pi-ai');
-    await ctx.settings.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', 'personal', 'baseURL'], value: 'https://edited.invalid/v1' }], descriptor.revision);
-    assertDirectory();
-    assert.deepEqual((await persistedProviders()).auriga, saved.auriga);
-    assert.equal((await persistedProviders()).personal.baseURL, 'https://edited.invalid/v1');
-    await ctx.fiber.dispose();
-    ctx = undefined;
-    ctx = await start();
-    assertDirectory();
-    const reloaded = ctx.settings.describe().find((row) => row.ns === 'llm-pi-ai').value.providers;
-    assert.equal(reloaded.auriga.baseURL, saved.auriga.baseURL);
-    assert.equal(reloaded.auriga.apiKeyEnv, saved.auriga.apiKeyEnv);
-    assert.equal(reloaded.personal.baseURL, 'https://edited.invalid/v1');
-    assert.deepEqual(reloaded.personal.models.map((row) => row.id), ['personal']);
-    assert.equal(await ensureNativeProvider(ctx.settings, { platformOrigin: 'https://platform.invalid' }), 'present');
-    assert.equal(fetches, 0);
-  } finally {
-    try { await ctx?.fiber.dispose(); } finally {
-      globalThis.fetch = originalFetch;
-      await rm(home, { recursive: true, force: true });
+      const descriptor = ctx.settings
+        .describe()
+        .find((row) => row.ns === 'llm-pi-ai');
+      await ctx.settings.mutate(
+        'llm-pi-ai',
+        [
+          {
+            op: 'set',
+            path: ['providers', 'personal', 'baseURL'],
+            value: 'https://edited.invalid/v1',
+          },
+        ],
+        descriptor.revision,
+      );
+      assertDirectory();
+      assert.deepEqual((await persistedProviders()).auriga, saved.auriga);
+      assert.equal(
+        (await persistedProviders()).personal.baseURL,
+        'https://edited.invalid/v1',
+      );
+      await ctx.fiber.dispose();
+      ctx = undefined;
+      ctx = await start();
+      assertDirectory();
+      const reloaded = ctx.settings
+        .describe()
+        .find((row) => row.ns === 'llm-pi-ai').value.providers;
+      assert.equal(reloaded.auriga.baseURL, saved.auriga.baseURL);
+      assert.equal(reloaded.auriga.apiKeyEnv, saved.auriga.apiKeyEnv);
+      assert.equal(reloaded.personal.baseURL, 'https://edited.invalid/v1');
+      assert.deepEqual(
+        reloaded.personal.models.map((row) => row.id),
+        ['personal'],
+      );
+      assert.equal(
+        await ensureNativeProvider(ctx.settings, {
+          platformOrigin: 'https://platform.invalid',
+        }),
+        'present',
+      );
+      assert.equal(fetches, 0);
+    } finally {
+      try {
+        await ctx?.fiber.dispose();
+      } finally {
+        globalThis.fetch = originalFetch;
+        await rm(home, { recursive: true, force: true });
+      }
     }
-  }
-});
+  },
+);
 
 test(
   'shipped native OpenAI owns requests/tools, resolves rotated keys, and refuses a blocked key before fetch',

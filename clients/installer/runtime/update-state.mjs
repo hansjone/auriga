@@ -91,7 +91,8 @@ export function clearSupersededUpdateFailure(root, installedVersion) {
     )
       return;
     try {
-      if (compare(installedVersion, state.lastAttempt.targetVersion) < 0) return;
+      if (compare(installedVersion, state.lastAttempt.targetVersion) < 0)
+        return;
     } catch {
       return;
     }
