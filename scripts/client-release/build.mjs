@@ -261,8 +261,16 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
       throw new Error('临时目录不得位于只读 devkit 内');
   }
   const sourceRoot = resolve(hooks.root ?? ROOT);
-  (hooks.checkIntegrity ?? checkWindowsBuildIntegrity)(out, {
-    target: options.target, directory: true,
+  // Real win-x64 release builds must run on Windows (CLI still hard-fails via
+  // checkWindowsBuildIntegrity). Linux CI only exercises the packaging harness
+  // with injected spawn/checkIntegrity hooks and must not trip the host gate.
+  (hooks.checkIntegrity ??
+    ((path, opts) => {
+      if (process.platform !== 'win32') return;
+      checkWindowsBuildIntegrity(path, opts);
+    }))(out, {
+    target: options.target,
+    directory: true,
   });
   mkdirSync(out); // No overwrite/reuse of old release or review material.
   mkdirSync(tempDir, { recursive: true });

@@ -51,12 +51,19 @@ async function platformRuntime(t) {
     await rm(directory, { recursive: true, force: true });
   });
   const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
-  for (
-    let turn = 0;
-    turn < 100 && runtime.status(req).communication !== 'unavailable';
-    turn++
-  )
+  const deadline = Date.now() + 5_000;
+  while (
+    Date.now() < deadline &&
+    runtime.status(req).communication !== 'unavailable'
+  ) {
     await nextTurn();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(
+    runtime.status(req).communication,
+    'unavailable',
+    'Team fixture must settle to unavailable before reconnect cases run',
+  );
   return { runtime, req, platform, refreshes: () => refreshes };
 }
 
