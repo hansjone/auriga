@@ -206,10 +206,33 @@ static class Setup
             // is off. Only validated, canonical paths reach these file APIs.
             string dir = Path.GetDirectoryName(target);
             if (createdDirs.Add(dir)) Directory.CreateDirectory(FileSystemPath(dir));
-            entry.ExtractToFile(FileSystemPath(target), false);
+            ExtractEntry(entry, FileSystemPath(target), cancelled);
             done += entry.Length;
             progress(name, done);
         }
+    }
+
+    static void ExtractEntry(ZipArchiveEntry entry, string target, Func<bool> cancelled)
+    {
+        // Filter drivers can briefly hold just-created files. Retry only a
+        // failed exclusive open; never overwrite an existing file, and never
+        // retry a partial copy or a real access-denied result.
+        FileStream output = null;
+        for (int attempt = 0; ; attempt++)
+        {
+            if (cancelled()) throw new OperationCanceledException();
+            try { output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None); break; }
+            catch (IOException error)
+            {
+                int code = error.HResult & 0xffff;
+                if ((code != 32 && code != 33) || attempt >= 5) throw;
+                Thread.Sleep(100 << attempt);
+            }
+        }
+        // Installation integrity binds bytes, not archive timestamps. Do not
+        // reopen the path for a timestamp update immediately after writing.
+        using (output)
+        using (var source = entry.Open()) source.CopyTo(output);
     }
 
     /// Quotes one command-line argument using the Windows (CommandLineToArgv) rules.
