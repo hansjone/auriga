@@ -469,7 +469,7 @@ function snapshotProfile(dataHome, label) {
   copyTree(dir, join(partial, 'profile'));
   writeFileSync(join(partial, '.complete'), label);
   rmSync(finalDir, { recursive: true, force: true });
-  renameSync(partial, finalDir);
+  renameWithRetry(partial, finalDir);
 }
 
 function completeSnapshot(dataHome, label) {
