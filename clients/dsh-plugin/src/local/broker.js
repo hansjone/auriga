@@ -8,7 +8,7 @@ const unavailable = (code = 'common.unavailable') =>
 /** Fixed platform client. Desktop uses C's OS-authenticated IPC; managed native
  * composition supplies its file-bound state. Both validate the frozen business
  * and host DTOs from the same producer artifact.
- * @param {{ipc:any,validate:(name:string,value:any)=>any,onInvalidate?:()=>void,onChange?:(snapshot:any)=>void,signal?:AbortSignal,stateFactory?:(options:any)=>any,checkBusinessAccess?:()=>void,authWaitMs?:number}} options */
+ * @param {{ipc:any,validate:(name:string,value:any)=>any,onInvalidate?:(event:any)=>void,onChange?:(snapshot:any)=>void,signal?:AbortSignal,stateFactory?:(options:any)=>any,checkBusinessAccess?:()=>void,authWaitMs?:number}} options */
 export async function createBroker({
   ipc,
   validate,
@@ -47,6 +47,7 @@ export async function createBroker({
   }
   const transport = ipc
     ? {
+        reconnect: () => ipc.reconnect?.(),
         async send(/** @type {any} */ command) {
           validate('ShellAuthCommand', command);
           if (command.action !== 'subscribe') {
@@ -58,24 +59,26 @@ export async function createBroker({
             () =>
               new Promise((resolve, reject) => {
                 let first = true;
+                const next = receiver,
+                  off = disconnected;
                 Promise.resolve(
                   ipc.subscribe(command, (/** @type {any} */ event) => {
                     if (!event) {
-                      disconnected?.();
+                      off?.();
                       reject(unavailable());
                       return;
                     }
                     try {
                       validate('ShellAuthEvent', event);
                     } catch {
-                      disconnected?.();
+                      off?.();
                       reject(unavailable());
                       return;
                     }
                     if (first) {
                       first = false;
                       resolve(event);
-                    } else receiver?.(event);
+                    } else next?.(event);
                   }),
                 ).catch(reject);
               }),
@@ -117,9 +120,11 @@ export async function createBroker({
         onChange: handleStateChange,
       });
   const stop = () => {
+    if (closed) return;
     closed = true;
     shutdown.abort();
     state.close();
+    ipc?.close();
   };
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) stop();
@@ -148,7 +153,8 @@ export async function createBroker({
     const anchorAuthKey = state.authorization?.() ?? null;
     const check = state.fence();
     const sameOrTransientUnreachable = (/** @type {any} */ next) => {
-      if (sameAuthenticatedIdentity(snapBefore, next)) return true;
+      if (sameAuthenticatedIdentity(snapBefore, next))
+        return stateFactory || state.authorization?.() === anchorAuthKey;
       return (
         !stateFactory && sameRecoveringSession(next, anchorAuthKey, snapBefore)
       );
@@ -175,7 +181,13 @@ export async function createBroker({
         if (allowRevisionAdvance) changeListeners.add(onStateChange);
         off = state.subscribeInvalidation(() => {
           if (allowRevisionAdvance && state.current()) return;
-          reject(unavailable('common.unauthenticated'));
+          reject(
+            unavailable(
+              !state.current() && !closed
+                ? 'common.unavailable'
+                : 'common.unauthenticated',
+            ),
+          );
         });
         timer = setTimeout(() => reject(unavailable()), 30000);
         timer.unref();
@@ -196,7 +208,7 @@ export async function createBroker({
     }
   }
   const transientRecoverable = (/** @type {any} */ snap) =>
-    ['unreachable', 'reauth_required'].includes(snap?.state);
+    !snap || ['unreachable', 'reauth_required'].includes(snap.state);
   const sameRecoveringSession = (
     /** @type {any} */ snap,
     /** @type {string|null} */ anchorKey,
@@ -225,7 +237,7 @@ export async function createBroker({
     // Unreachable usually keeps the authorization key; reauth_required clears
     // it first, so a follow-on offline flip may have a null key while the same
     // retained identity is still healing.
-    if (snap.state === 'unreachable') {
+    if (!snap || snap.state === 'unreachable') {
       const currentKey = state.authorization?.();
       if (currentKey)
         return (
@@ -416,6 +428,12 @@ export async function createBroker({
           throw unavailable('common.conflict');
         if (
           attempt === 0 &&
+          [
+            'UnifiedListResourcePackages',
+            'listAiModels',
+            'profile_read',
+            'provider_diagnostic',
+          ].includes(operation) &&
           result.error?.code === 'common.conflict' &&
           result.error.retryable === true &&
           result.error.upstreamStatus === undefined &&
@@ -448,6 +466,15 @@ export async function createBroker({
         return result.output;
       }
       throw unavailable('common.conflict');
+    },
+    async modelKey() {
+      const result = await host(
+        '/host/model-key',
+        'ShellAuthModelKeyRequest',
+        'ShellAuthModelKeyResult',
+        {},
+      );
+      return { apiKey: result.apiKey, expiresAt: result.expiresAt };
     },
     async register(/** @type {any} */ context) {
       const result = await host(
@@ -628,7 +655,6 @@ export async function createBroker({
     close() {
       stop();
       signal?.removeEventListener('abort', stop);
-      ipc?.close();
     },
   };
   await state.connect();

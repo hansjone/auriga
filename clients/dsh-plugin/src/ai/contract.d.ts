@@ -9,7 +9,7 @@ export interface components {
       /** @default false */
       stream: boolean;
       /** Format: int64 */
-      max_tokens: number;
+      max_tokens?: number;
       temperature?: number;
       top_p?: number;
       /** @description 首批仅接受最多4个字符串的数组，不接受单字符串stop。 */

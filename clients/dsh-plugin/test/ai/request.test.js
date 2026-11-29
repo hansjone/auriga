@@ -58,9 +58,24 @@ test('request: rejects unknown options, unsupported content and unsafe limits', 
       code: 'UNSUPPORTED_OPTION',
     });
   }
-  assert.throws(() => buildRequest(input(), {}, true), {
-    code: 'UNSUPPORTED_OPTION',
-  });
+  assert.equal(buildRequest(input(), {}, true).max_tokens, 32);
+});
+
+test('request: unknown capabilities pass protocol-valid options without inventing metadata', () => {
+  const options = {
+    ...input(),
+    temperature: 0.5,
+    stop: ['end'],
+    tools: [
+      { name: 'lookup', description: 'Find', parameters: { type: 'object' } },
+    ],
+  };
+  const body = buildRequest(options, {}, true);
+  assert.equal(body.max_tokens, 32);
+  assert.equal(body.temperature, 0.5);
+  assert.deepEqual(body.stop, ['end']);
+  assert.equal(body.tools[0].function.name, 'lookup');
+  assert.equal('contextWindow' in body, false);
 });
 
 test('request: tool history correlation and known capabilities', () => {
@@ -90,6 +105,10 @@ test('request: tool history correlation and known capabilities', () => {
   ];
   assert.equal(
     buildRequest(options, limits, false).messages[1].tool_call_id,
+    'call-1',
+  );
+  assert.equal(
+    buildRequest(options, {}, false).messages[1].tool_call_id,
     'call-1',
   );
   options.messages[1].toolCallId = 'missing';
@@ -206,6 +225,9 @@ test('request: actual OpenAPI schema accepts projection and rejects forbidden fi
     true,
   );
   assert.ok(validate(body), JSON.stringify(validate.errors));
+  const withoutMax = buildRequest({ ...input(), maxTokens: undefined }, {}, true);
+  assert.equal(Object.hasOwn(withoutMax, 'max_tokens'), false);
+  assert.ok(validate(withoutMax), JSON.stringify(validate.errors));
   for (const extra of [
     { n: 1 },
     { stream_options: {} },
@@ -265,15 +287,15 @@ test('request: sampling, message/tool shape, missing limits, body size and exact
       () =>
         buildRequest(
           { ...input(), [key]: extras[key] },
-          { maxOutputTokens: 128 },
+          { maxOutputTokens: 128, [key]: false },
           true,
         ),
       { code: 'UNSUPPORTED_OPTION' },
     );
   }
-  assert.throws(
-    () => buildRequest(input(), { ...limits, contextWindow: 100 }, false),
-    { code: 'UNSUPPORTED_OPTION' },
+  assert.equal(
+    buildRequest(input(), { ...limits, contextWindow: 100 }, false).max_tokens,
+    32,
   );
   assert.throws(
     () =>
@@ -285,16 +307,39 @@ test('request: sampling, message/tool shape, missing limits, body size and exact
       .max_tokens,
     32,
   );
-  assert.throws(
-    () => buildRequest({ ...input(), maxTokens: undefined }, limits, true),
-    { code: 'UNSUPPORTED_OPTION' },
-  );
-  assert.equal(
-    buildRequest(
+  for (const optionalLimits of [limits, { ...limits, defaultMaxTokens: 16 }]) {
+    const body = buildRequest(
       { ...input(), maxTokens: undefined },
-      { ...limits, defaultMaxTokens: 16 },
+      optionalLimits,
       true,
-    ).max_tokens,
-    16,
+    );
+    assert.equal(Object.hasOwn(body, 'max_tokens'), false);
+  }
+  assert.equal(
+    Object.hasOwn(
+      buildRequest(
+        { ...input(), maxTokens: undefined },
+        { contextWindow: 100 },
+        false,
+        () => 100,
+      ),
+      'max_tokens',
+    ),
+    false,
   );
+  assert.throws(
+    () =>
+      buildRequest(
+        { ...input(), maxTokens: undefined },
+        { contextWindow: 100 },
+        false,
+        () => 101,
+      ),
+    { code: 'CONTEXT_WINDOW_EXCEEDED' },
+  );
+  for (const maxTokens of [null, 0, -1, 1.5, '8', NaN, Infinity]) {
+    assert.throws(() => buildRequest({ ...input(), maxTokens }, {}, true), {
+      code: 'UNSUPPORTED_OPTION',
+    });
+  }
 });

@@ -5,6 +5,12 @@
       name: auriga-dsh
       config: {}
 
+# Product default only: the user's saved native selection overrides this layer.
+- id: agent-default-model
+  config:
+    provider: auriga
+    model: auriga
+
 # Suppress upstream DSH native sign-in, API-key onboarding and preview-notice popups
 # via public Cordis patch rows without modifying upstream DSH sources.
 - id: ui-settings-account

@@ -492,6 +492,11 @@ export function createUacAdapter(settings, provider, options = {}) {
    * @param {{empNo:string,token:string,clientIP?:string}} credential @param {'login_info'|'revalidate'} purpose */
   async function department(credential, purpose) {
     const mapping = settings.department;
+    const unavailable = (/** @type {string} */ reason) => ({
+      available: false,
+      failureClass: 'upstream_fault',
+      faultReason: reason,
+    });
     try {
       const vals = values(
         {
@@ -509,22 +514,19 @@ export function createUacAdapter(settings, provider, options = {}) {
         3,
       );
       if (response.status < 200 || response.status >= 300)
-        return { available: false, faultReason: 'http_error' };
+        return unavailable('http_error');
       let root;
       try {
         root = parse(response.body);
       } catch {
-        return { available: false, faultReason: 'invalid_json' };
+        return unavailable('invalid_json');
       }
       const state = at(root, mapping.successPointer);
-      if (
-        state === undefined ||
-        JSON.stringify(state) !== JSON.stringify(mapping.successValue)
-      )
+      if (state === undefined) return unavailable('missing_code');
+      if (JSON.stringify(state) !== JSON.stringify(mapping.successValue))
         return { available: false, failureClass: 'business_rejected' };
       const list = at(root, mapping.listPointer);
-      if (!Array.isArray(list))
-        return { available: false, faultReason: 'invalid_success_payload' };
+      if (!Array.isArray(list)) return unavailable('invalid_success_payload');
       const matches = list.filter((entry) => {
         const id = at(entry, mapping.empNoPointer);
         return typeof id === 'string' && fold(id) === fold(credential.empNo);
@@ -579,9 +581,9 @@ export function createUacAdapter(settings, provider, options = {}) {
             ...(avatarUrl ? { avatarUrl } : {}),
           };
       }
-      return { available: false, faultReason: 'missing_department' };
+      return unavailable('missing_department');
     } catch (error) {
-      return { available: false, faultReason: uacTransportReason(error) };
+      return unavailable(uacTransportReason(error));
     }
   }
   /** Extract one cookie field per UacConfiguredAdapter rules (optional urlEncoded + JSON pointer).

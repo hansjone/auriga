@@ -38,7 +38,7 @@ const identity = (/** @type {any} */ s) => JSON.stringify(s?.identity ?? null);
  * Transport.send resolves one ShellAuthEvent; subscribe registers events and
  * disconnect atomically on that same authenticated connection.
  * @param {{transport:any,now?:()=>number,monotonic?:()=>number,
- * onChange?:(snapshot:any)=>void,onInvalidate?:()=>void}} options */
+ * onChange?:(snapshot:any)=>void,onInvalidate?:(event:any)=>void}} options */
 export function createShellState(options) {
   const now = options.now ?? Date.now;
   const mono = options.monotonic ?? (() => performance.now());
@@ -48,6 +48,22 @@ export function createShellState(options) {
     generation = 0,
     closed = false,
     floor = 0;
+  /** @type {any} */ let recoveryTimer;
+  /** @type {Promise<void>|undefined} */ let connecting;
+  let failures = 0,
+    started = false,
+    stopped = false;
+  function recover() {
+    if (closed || stopped || !started || recoveryTimer) return;
+    recoveryTimer = setTimeout(
+      () => {
+        recoveryTimer = undefined;
+        void connect();
+      },
+      Math.min(10000, 250 * 2 ** Math.min(failures++, 6)),
+    );
+    recoveryTimer.unref?.();
+  }
   /** @type {any} */ let timer;
   /** @type {any} */ let unsubscribe;
   /** @type {string|undefined} */ let epoch;
@@ -56,13 +72,16 @@ export function createShellState(options) {
     connection = 0;
   /** @type {string|null} */ let authorizationKey = null;
   let authorizationIdentity = '';
+  /** @type {string|undefined} */ let lastState;
+  /** @type {string|undefined} */ let lastIdentity;
+  const retiredEpochs = new Set();
   /** @type {string|undefined} */ let subscription;
   /** @type {Set<()=>void>} */ const invalidations = new Set();
   /** @type {Map<string,{revision:number,interrupted:boolean,owner?:string}>} */
   const loginCommands = new Map();
-  const notifyInvalidation = () => {
+  const notifyInvalidation = (/** @type {any} */ event) => {
     for (const callback of invalidations) callback();
-    options.onInvalidate?.();
+    options.onInvalidate?.(event);
   };
   function invalidate() {
     for (const pending of loginCommands.values()) pending.interrupted = true;
@@ -70,10 +89,18 @@ export function createShellState(options) {
     clearTimeout(timer);
     snapshot = undefined;
     until = deadline = 0;
-    notifyInvalidation();
+    // Loss of the IPC lease fences operations, not an already-issued model key.
+    // Explicit logout/close clears authorizationKey before reaching this path.
+    notifyInvalidation({
+      kind: 'unavailable',
+      authorization: authorizationKey,
+    });
   }
   function current() {
-    if (snapshot && (now() >= until || mono() >= deadline)) invalidate();
+    if (snapshot && (now() >= until || mono() >= deadline)) {
+      invalidate();
+      recover();
+    }
     return snapshot ? JSON.parse(JSON.stringify(snapshot)) : undefined;
   }
   function accept(/** @type {any} */ value, discover = false) {
@@ -124,7 +151,21 @@ export function createShellState(options) {
         throw fail('common.conflict');
     }
     if (value.revision < floor && !discover) return;
+    if (retiredEpochs.has(value.shellEpoch)) throw fail('common.conflict');
+    if (
+      epoch === value.shellEpoch &&
+      value.revision === lastRevision &&
+      (lastState !== value.state || lastIdentity !== identity(value))
+    )
+      throw fail('common.conflict');
+    const epochChanged = !!epoch && epoch !== value.shellEpoch;
+    if (epochChanged) {
+      if (epoch) retiredEpochs.add(epoch);
+      authorizationKey = null;
+    }
     epoch = value.shellEpoch;
+    lastState = value.state;
+    lastIdentity = identity(value);
     lastRevision = value.revision;
     lastExpiry = Date.parse(value.expiresAt);
     for (const pending of loginCommands.values()) {
@@ -143,6 +184,7 @@ export function createShellState(options) {
       snapshot.shellEpoch !== value.shellEpoch ||
       snapshot.revision !== value.revision ||
       identity(snapshot) !== identity(value);
+    const previousAuthorization = authorizationKey;
     if (value.state === 'authenticated') {
       const key = JSON.stringify([
         value.shellEpoch,
@@ -161,7 +203,16 @@ export function createShellState(options) {
     }
     if (changed) {
       generation++;
-      notifyInvalidation();
+      // The current snapshot is deliberately still the old one during fencing.
+      // Supply the new non-secret authority explicitly; consumers must not infer
+      // the transition from current() here.
+      notifyInvalidation({
+        kind: 'transition',
+        state: value.state,
+        previousAuthorization,
+        authorization: authorizationKey,
+        epochChanged,
+      });
     }
     // Projection intentionally drops unknown fields, including accidentally
     // supplied credentials; consumers permit future response extensions.
@@ -314,6 +365,79 @@ export function createShellState(options) {
     else if (event.type !== 'ack') throw fail('common.unavailable');
     return event;
   }
+  async function connectOnce() {
+    const c = ++connection;
+    unsubscribe?.();
+    subscription = undefined;
+    invalidate();
+
+    if (closed || !options.transport) return;
+    const g = generation;
+    try {
+      if (started) await options.transport.reconnect?.();
+      started = true;
+      const command = envelope('snapshot', true);
+      const event = await options.transport.send(command);
+      if (closed || g !== generation || c !== connection) return;
+      if (event?.requestId !== command.requestId || event.type !== 'snapshot')
+        throw fail('common.validation_failed');
+      // Discovery may learn a new shell epoch, but never roll back this epoch.
+      if (
+        event.snapshot?.shellEpoch === epoch &&
+        event.snapshot.revision < Math.max(lastRevision, floor)
+      )
+        throw fail('common.conflict');
+      if (event.snapshot?.shellEpoch !== epoch) floor = 0;
+      accept(event.snapshot, true);
+      const subscribe = envelope('subscribe');
+      subscription = subscribe.requestId;
+      unsubscribe = options.transport.subscribe(
+        (/** @type {any} */ e) => {
+          if (closed || c !== connection || e?.requestId !== subscription)
+            return;
+          try {
+            if (e.type === 'snapshot' || e.type === 'changed')
+              accept(e.snapshot);
+            else if (e.type === 'error') {
+              invalidate();
+              recover();
+            }
+          } catch {
+            invalidate();
+            recover();
+          }
+        },
+        () => {
+          if (c !== connection) return;
+          connection++;
+          subscription = undefined;
+          invalidate();
+          recover();
+        },
+      );
+      await receive(subscribe);
+      failures = 0;
+    } catch {
+      if (c === connection && !closed) {
+        invalidate();
+        recover();
+      }
+    }
+  }
+
+  function connect() {
+    if (closed) return Promise.resolve();
+    stopped = false;
+    if (connecting) return connecting;
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
+    const work = connectOnce();
+    connecting = work;
+    void work.finally(() => {
+      if (connecting === work) connecting = undefined;
+    });
+    return work;
+  }
   return {
     current,
     authorization: () => authorizationKey,
@@ -323,46 +447,7 @@ export function createShellState(options) {
         invalidations.delete(callback);
       };
     },
-    async connect() {
-      const c = ++connection;
-      unsubscribe?.();
-      subscription = undefined;
-      invalidate();
-      floor = 0;
-      if (closed || !options.transport) return;
-      const g = generation;
-      try {
-        const command = envelope('snapshot', true);
-        const event = await options.transport.send(command);
-        if (closed || g !== generation || c !== connection) return;
-        if (event?.requestId !== command.requestId || event.type !== 'snapshot')
-          throw fail('common.validation_failed');
-        accept(event.snapshot, true);
-        const subscribe = envelope('subscribe');
-        subscription = subscribe.requestId;
-        unsubscribe = options.transport.subscribe(
-          (/** @type {any} */ e) => {
-            if (closed || c !== connection || e?.requestId !== subscription)
-              return;
-            try {
-              if (e.type === 'snapshot' || e.type === 'changed')
-                accept(e.snapshot);
-              else if (e.type === 'error') invalidate();
-            } catch {
-              invalidate();
-            }
-          },
-          () => {
-            if (c !== connection) return;
-            subscription = undefined;
-            invalidate();
-          },
-        );
-        await receive(subscribe);
-      } catch {
-        invalidate();
-      }
-    },
+    connect,
     async command(
       /** @type {string} */ action,
       /** @type {any} */ input = undefined,
@@ -375,11 +460,30 @@ export function createShellState(options) {
           'cancel_login',
           'logout',
           'retry_local_uac',
+          'reconnect',
         ].includes(action)
       )
         throw fail('common.validation_failed');
+      if (action === 'logout' && !current()) {
+        authorizationKey = null;
+        stopped = true;
+        clearTimeout(recoveryTimer);
+        connection++;
+        unsubscribe?.();
+        subscription = undefined;
+        invalidate();
+        throw fail('common.unavailable');
+      }
       const command = { ...envelope(action), ...(input ? { input } : {}) };
+      if (
+        ['open_login', 'inline_login', 'retry_local_uac', 'reconnect'].includes(
+          action,
+        )
+      )
+        stopped = false;
       if (action === 'logout') {
+        stopped = true;
+        clearTimeout(recoveryTimer);
         authorizationKey = null;
         floor = command.expectedRevision + 1;
         invalidate();
@@ -429,12 +533,15 @@ export function createShellState(options) {
       };
     },
     disconnect() {
+      stopped = true;
+      clearTimeout(recoveryTimer);
       connection++;
       unsubscribe?.();
       subscription = undefined;
       invalidate();
     },
     close() {
+      clearTimeout(recoveryTimer);
       authorizationKey = null;
       connection++;
       closed = true;

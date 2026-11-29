@@ -194,6 +194,13 @@ export async function startUnixIpc({ broker, business, directory }) {
       });
       return;
     }
+    if (payload.path === '/host/model-key') {
+      sendPayload(socket, {
+        requestId: payload.requestId,
+        body: await host.modelKey(payload.body, peer),
+      });
+      return;
+    }
     if (payload.path === '/host/credentials') {
       sendPayload(socket, {
         requestId: payload.requestId,
@@ -210,7 +217,13 @@ export async function startUnixIpc({ broker, business, directory }) {
         }),
       );
       if (closed) stop();
-      else subscriptions.set(id, stop);
+      else {
+        subscriptions.set(id, stop);
+        socket.once('close', () => {
+          subscriptions.get(id)?.();
+          subscriptions.delete(id);
+        });
+      }
       return;
     }
     if (payload.path === '/business/streams') {
@@ -225,7 +238,13 @@ export async function startUnixIpc({ broker, business, directory }) {
         sendPayload(socket, event),
       );
       if (closed) stop();
-      else subscriptions.set(id, stop);
+      else {
+        subscriptions.set(id, stop);
+        socket.once('close', () => {
+          subscriptions.get(id)?.();
+          subscriptions.delete(id);
+        });
+      }
       return;
     }
     sendPayload(
@@ -384,9 +403,14 @@ export function connectUnixIpc(descriptor) {
   void ready.catch(() => {});
   const socket = createConnection({ path: descriptor.pipe });
   const lines = createInterface({ input: socket });
-  const disconnect = (error) => {
+  const handshakeTimer = setTimeout(() => disconnect(), 5000);
+  handshakeTimer.unref?.();
+  const disconnect = () => {
     if (closed) return;
+    const error = new Error('shell IPC disconnected');
     closed = true;
+    clearTimeout(handshakeTimer);
+    socket.destroy();
     readyReject(error);
     const entries = [...pending.values()];
     pending.clear();
@@ -402,7 +426,9 @@ export function connectUnixIpc(descriptor) {
       socket.destroy();
       return;
     }
+    if (closed) return;
     if (event.ready) {
+      clearTimeout(handshakeTimer);
       readyResolve(undefined);
       return;
     }
@@ -436,6 +462,14 @@ export function connectUnixIpc(descriptor) {
         body: message,
       });
       return requireValid('ShellAuthHostContextResult', result.body);
+    },
+    async modelKey(message) {
+      const result = await this.call({
+        requestId: randomUUID(),
+        path: '/host/model-key',
+        body: message,
+      });
+      return requireValid('ShellAuthModelKeyResult', result.body);
     },
     async enterprise(message) {
       const result = await this.call({

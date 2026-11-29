@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 // It does not pretend to implement native ModuleLoader resolution or rendering.
 async function fixture(http, options = {}) {
   const api = undefined,
-    locale = 'zh';
+    locale = options.locale ?? 'zh';
   const dom = new JSDOM('<!doctype html>', { url: 'http://127.0.0.1:12345/' });
   if (options.hash) dom.window.history.replaceState(null, '', options.hash);
   if (options.skipped)
@@ -137,6 +137,7 @@ async function fixture(http, options = {}) {
     throw new Error(name);
   });
   const slots = new Map();
+  const slotOptions = new Map();
   let dictionaries;
   const ctx = {
     locale: {
@@ -151,6 +152,13 @@ async function fixture(http, options = {}) {
       inject: (_name, fn) => fn(),
       register: (options, component) => {
         slots.set(options.name, component);
+        slotOptions.set(options.name, options);
+        return () => {
+          if (slots.get(options.name) === component) {
+            slots.delete(options.name);
+            slotOptions.delete(options.name);
+          }
+        };
       },
     },
     on: () => () => {},
@@ -288,6 +296,10 @@ async function fixture(http, options = {}) {
     },
     hasModelsCard: () => slots.has('settings.models.provider-card'),
     hasAccountLauncher: () => slots.has('settings.launcher'),
+    settingsSection: () => slotOptions.get('settings.section'),
+    renderSettingsSection: () => shallow(slots.get('settings.section')),
+    disposePlugin: dispose,
+    remountLauncher: () => clearSurface('settings-launcher'),
     renderLauncher: (props = { wide: true }) =>
       renderSurface('settings-launcher', slots.get('settings.launcher'), props),
     renderBrandName: () => shallow(slots.get('sidebar.brand.name')),
@@ -653,6 +665,7 @@ test('global native modal starts inline login, skips for the session, reopens an
   let status = {
     configured: true,
     brokerAvailable: true,
+    loggedIn: false,
     platform: 'signed_out',
     csrf: 'csrf',
   };
@@ -719,6 +732,7 @@ function lockManager() {
 const signedOut = {
   configured: true,
   brokerAvailable: true,
+  loggedIn: false,
   platform: 'signed_out',
   csrf: 'csrf',
 };
@@ -1031,6 +1045,35 @@ for (const dismiss of ['skip', 'close'])
     }
   });
 
+for (const [locale, label] of [
+  ['zh', 'Auriga'],
+  ['en', 'Auriga'],
+])
+  test(`native settings section exposes the existing Auriga settings view (${locale}) and disposes it`, async () => {
+    const f = await fixture(undefined, { locale });
+    try {
+      const section = f.settingsSection();
+      assert.ok(
+        section,
+        'Auriga must register in the native settings directory',
+      );
+      assert.equal(section.name, 'settings.section');
+      assert.equal(section.id, 'auriga-dsh');
+      assert.equal(section.order, 50);
+      assert.equal(section.label(), label);
+      assert.equal(typeof section.locale, 'string');
+      const tree = f.renderSettingsSection();
+      assert.equal(tree.type.name, 'Settings');
+      assert.equal(tree.props.embedded, true);
+      f.disposePlugin();
+      assert.equal(f.settingsSection(), undefined);
+      assert.equal(f.hasAccountLauncher(), false);
+      f.disposePlugin();
+    } finally {
+      f.close();
+    }
+  });
+
 test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar, name, empNo and sign-in/out actions', async () => {
   const requests = [];
   let uacState = {
@@ -1146,12 +1189,14 @@ for (const shellState of [
     },
   );
 
-test('account launcher preserves unknown state and renders safe local avatar with glyph fallback', async () => {
+test('account launcher retries a failed image and reuses only the current verified session avatar', async () => {
   let uac = null;
-  const f = await fixture(async (url) =>
-    String(url).includes('/auriga/uac/status') && uac
-      ? { ok: true, json: async () => uac }
-      : { ok: false, status: 503 },
+  const f = await fixture(
+    async (url) =>
+      String(url).includes('/auriga/uac/status') && uac
+        ? { ok: true, json: async () => uac }
+        : { ok: false, status: 503 },
+    { controlTimeouts: true },
   );
   try {
     const unknown = await f.renderLauncher();
@@ -1161,6 +1206,7 @@ test('account launcher preserves unknown state and renders safe local avatar wit
       state: 'authenticated',
       empNo: 'A1001',
       displayName: 'Alice Example',
+      loginAt: '2026-11-29T05:00:00.000Z',
       avatarUrl: 'https://profile.example.com/alice.png',
     };
     for (const timer of f.intervals.values()) timer.fn();
@@ -1174,6 +1220,71 @@ test('account launcher preserves unknown state and renders safe local avatar wit
     const fallback = await f.renderLauncher();
     assert.ok(!all(fallback).some((n) => n.type === 'img'));
     assert.match(text(fallback), /A/);
+    const retry = [...f.timeouts].find(([, timer]) => timer.ms === 1500);
+    assert.ok(retry);
+    f.fireTimeout(retry[0]);
+    const recovered = all(await f.renderLauncher()).find(
+      (n) => n.type === 'img',
+    );
+    assert.equal(recovered.props.src, uac.avatarUrl);
+    recovered.props.onLoad();
+    const { avatarUrl, ...withoutAvatar } = uac;
+    uac = withoutAvatar;
+    f.remountLauncher();
+    assert.equal(
+      all(await f.renderLauncher()).find((n) => n.type === 'img').props.src,
+      avatarUrl,
+    );
+    uac = { ...uac, loginAt: '2026-11-29T06:00:00.000Z' };
+    f.remountLauncher();
+    assert.ok(!all(await f.renderLauncher()).some((n) => n.type === 'img'));
+    uac = { available: true, state: 'signed_out' };
+    f.remountLauncher();
+    assert.ok(!all(await f.renderLauncher()).some((n) => n.type === 'img'));
+    uac = withoutAvatar;
+    f.remountLauncher();
+    assert.ok(!all(await f.renderLauncher()).some((n) => n.type === 'img'));
+  } finally {
+    f.close();
+  }
+});
+
+test('launcher retains verified UAC presentation on status failure but drops it on sign-out or admission denial', async () => {
+  const alice = {
+    available: true,
+    state: 'authenticated',
+    empNo: 'A1001',
+    displayName: 'Alice Example',
+    loginAt: '2026-11-29T05:00:00.000Z',
+    avatarUrl: 'https://profile.example.com/alice.png',
+  };
+  let value = alice;
+  let status = 200;
+  const f = await fixture(async (url) => {
+    if (!String(url).includes('/auriga/uac/status'))
+      return { ok: false, status: 503 };
+    return { ok: status === 200, status, json: async () => value };
+  });
+  try {
+    const poll = async () => {
+      for (const timer of f.intervals.values()) timer.fn();
+      await new Promise((resolve) => setImmediate(resolve));
+      return f.renderLauncher();
+    };
+    assert.match(text(await f.renderLauncher()), /Alice Example/);
+    status = 503;
+    const offline = await poll();
+    assert.match(text(offline), /Alice Example/);
+    assert.equal(
+      all(offline).find((n) => n.type === 'img').props.src,
+      alice.avatarUrl,
+    );
+    status = 403;
+    assert.doesNotMatch(text(await poll()), /Alice Example/);
+    status = 200;
+    assert.match(text(await poll()), /Alice Example/);
+    value = { available: true, state: 'signed_out' };
+    assert.doesNotMatch(text(await poll()), /Alice Example/);
   } finally {
     f.close();
   }

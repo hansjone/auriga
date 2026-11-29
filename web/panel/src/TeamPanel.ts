@@ -1,4 +1,4 @@
-﻿import { messages } from './messages';
+import { messages } from './messages';
 import style from './panel.css?inline';
 import { SkillPanel } from './SkillPanel';
 import { DesktopCatalog } from './desktop-catalog';
@@ -65,11 +65,24 @@ export class AurigaTeamPanel extends HTMLElement {
       (!value?.catalogSession && previous.fetch !== value?.fetch) ||
       JSON.stringify(previous.resourceIdentity) !==
         JSON.stringify(value?.resourceIdentity);
+    const presentationChanged =
+      previous?.locale !== value?.locale || previous?.theme !== value?.theme;
+    const accessChanged = canReadResources(previous) !== canReadResources(value);
     this.value = value;
+    if (!changed && !presentationChanged && !accessChanged) {
+      this.view?.present(value ?? {}, false);
+      return;
+    }
     if (changed) {
       this.view?.dispose();
       this.view = undefined;
       this.viewKey = undefined;
+      if (
+        previous?.catalogSession &&
+        value?.catalogSession &&
+        previous.catalogSession !== value.catalogSession
+      )
+        AurigaTeamPanel.clearCatalog(previous.catalogSession);
     } else this.view?.present(value ?? {});
     if (this.isConnected) this.render();
   }
@@ -81,6 +94,7 @@ export class AurigaTeamPanel extends HTMLElement {
     this.view = undefined;
   }
   showTab(value: 'market' | 'mine') {
+    if (this.tab === value) return;
     this.tab = value;
     this.render();
   }
@@ -138,6 +152,7 @@ export class AurigaTeamPanel extends HTMLElement {
         button.className = 'resource-kind-tab';
         button.setAttribute('aria-pressed', String(kind === this.kind));
         button.onclick = () => {
+          if (this.kind === kind) return;
           this.kind = kind;
           this.render();
         };

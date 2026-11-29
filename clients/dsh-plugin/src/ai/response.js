@@ -1,9 +1,23 @@
 import { AdapterError, check, integer, only, text, toolName } from './guard.js';
 
+// Response failures are not unsupported caller options. Report only a fixed
+// structural location, never field values, response text, or provider errors.
+/** @param {unknown} value @param {string[]} keys @param {string} location */
+const responseOnly = (value, keys, location = 'response') => {
+  try {
+    return only(value, keys);
+  } catch {
+    throw Object.assign(new AdapterError('INVALID_RESPONSE'), { location });
+  }
+};
+
 /** @param {import('./types.js').HostApi} hostApi @param {string} model */
 export function responseState(hostApi, model) {
   let nextIndex = 0;
   let textIndex = -1;
+  let reasoningIndex = -1;
+  let reasoning = '';
+  let refused = false;
   let content = '';
   let finish = '';
   let identity = '';
@@ -13,13 +27,15 @@ export function responseState(hostApi, model) {
   const tools = new Map();
   /** @param {unknown} raw @returns {import('./types.js').StreamChunk[]} */
   const accept = (raw) => {
-    const event = only(raw, [
+    const event = responseOnly(raw, [
       'id',
       'object',
       'created',
       'model',
       'choices',
       'usage',
+      'system_fingerprint',
+      'service_tier',
     ]);
     check(
       event.object === 'chat.completion.chunk' && event.model === model,
@@ -33,14 +49,46 @@ export function responseState(hostApi, model) {
     /** @type {import('./types.js').StreamChunk[]} */
     const chunks = [];
     if (event.choices.length) {
-      const choice = only(event.choices[0], [
+      const choice = responseOnly(event.choices[0], [
         'index',
         'delta',
         'finish_reason',
+        'logprobs',
       ]);
       check(choice.index === 0 && !finish, 'SERVER');
-      const delta = only(choice.delta, ['role', 'content', 'tool_calls']);
+      const delta = responseOnly(
+        choice.delta,
+        ['role', 'content', 'tool_calls', 'reasoning_content', 'refusal'],
+        'delta',
+      );
       check(delta.role === undefined || delta.role === 'assistant', 'SERVER');
+      if (delta.refusal !== undefined && delta.refusal !== null) {
+        text(delta.refusal, 1048576);
+        refused ||= delta.refusal.length > 0;
+      }
+      if (
+        delta.reasoning_content !== undefined &&
+        delta.reasoning_content !== null
+      ) {
+        text(delta.reasoning_content, 1048576);
+        if (delta.reasoning_content) {
+          if (reasoningIndex < 0) {
+            reasoningIndex = nextIndex++;
+            chunks.push({
+              type: 'block-start',
+              index: reasoningIndex,
+              blockType: 'reasoning',
+            });
+          }
+          reasoning += delta.reasoning_content;
+          check(Buffer.byteLength(reasoning) <= 4 * 1024 * 1024, 'SERVER');
+          chunks.push({
+            type: 'reasoning-delta',
+            index: reasoningIndex,
+            text: delta.reasoning_content,
+          });
+        }
+      }
       if (delta.content !== undefined && delta.content !== null) {
         text(delta.content, 1048576);
         if (delta.content) {
@@ -61,13 +109,18 @@ export function responseState(hostApi, model) {
           });
         }
       }
-      if (delta.tool_calls !== undefined) {
+      if (delta.tool_calls !== undefined && delta.tool_calls !== null) {
         check(
           Array.isArray(delta.tool_calls) && delta.tool_calls.length <= 128,
           'SERVER',
         );
         for (const rawCall of delta.tool_calls) {
-          const call = only(rawCall, ['index', 'id', 'type', 'function']);
+          const call = responseOnly(rawCall, [
+            'index',
+            'id',
+            'type',
+            'function',
+          ]);
           integer(call.index);
           check(call.index < 128, 'SERVER');
           check(call.type === undefined || call.type === 'function', 'SERVER');
@@ -91,7 +144,7 @@ export function responseState(hostApi, model) {
           const fn =
             call.function === undefined
               ? {}
-              : only(call.function, ['name', 'arguments']);
+              : responseOnly(call.function, ['name', 'arguments']);
           if (fn.name !== undefined) {
             text(fn.name, 64);
             state.name += fn.name;
@@ -112,7 +165,7 @@ export function responseState(hostApi, model) {
           });
         }
       }
-      if (choice.finish_reason !== null) {
+      if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
         check(
           ['stop', 'length', 'tool_calls', 'content_filter'].includes(
             choice.finish_reason,
@@ -122,12 +175,14 @@ export function responseState(hostApi, model) {
         finish = choice.finish_reason;
       }
     }
-    if (event.usage !== undefined) {
+    if (event.usage !== undefined && event.usage !== null) {
       check(finish && !usage, 'SERVER');
-      const value = only(event.usage, [
+      const value = responseOnly(event.usage, [
         'prompt_tokens',
         'completion_tokens',
         'total_tokens',
+        'prompt_tokens_details',
+        'completion_tokens_details',
       ]);
       integer(value.prompt_tokens);
       integer(value.completion_tokens);
@@ -149,13 +204,15 @@ export function responseState(hostApi, model) {
     accept,
     /** @param {unknown} raw */
     json(raw) {
-      const result = only(raw, [
+      const result = responseOnly(raw, [
         'id',
         'object',
         'created',
         'model',
         'choices',
         'usage',
+        'system_fingerprint',
+        'service_tier',
       ]);
       check(
         result.object === 'chat.completion' &&
@@ -164,27 +221,32 @@ export function responseState(hostApi, model) {
           result.usage !== undefined,
         'SERVER',
       );
-      const choice = only(result.choices[0], [
+      const choice = responseOnly(result.choices[0], [
         'index',
         'message',
         'finish_reason',
+        'logprobs',
       ]);
-      const message = only(choice.message, ['role', 'content', 'tool_calls']);
+      const message = responseOnly(
+        choice.message,
+        ['role', 'content', 'tool_calls', 'reasoning_content', 'refusal'],
+        'message',
+      );
       check(
         message.role === 'assistant' &&
           (message.content === null || typeof message.content === 'string'),
         'SERVER',
       );
       const delta = { ...message };
-      if (message.tool_calls !== undefined) {
+      if (message.tool_calls !== undefined && message.tool_calls !== null) {
         check(
           Array.isArray(message.tool_calls) && message.tool_calls.length <= 128,
           'SERVER',
         );
         delta.tool_calls = message.tool_calls.map((rawCall, index) => {
-          const call = only(rawCall, ['id', 'type', 'function']);
+          const call = responseOnly(rawCall, ['id', 'type', 'function']);
           check(call.type === 'function', 'SERVER');
-          const fn = only(call.function, ['name', 'arguments']);
+          const fn = responseOnly(call.function, ['name', 'arguments']);
           toolName(fn.name);
           text(fn.arguments, 262144);
           return { index, ...call };
@@ -223,6 +285,12 @@ export function responseState(hostApi, model) {
       }
       /** @type {import('./types.js').StreamChunk[]} */
       const chunks = [];
+      if (reasoningIndex >= 0)
+        chunks.push({
+          type: 'block-end',
+          index: reasoningIndex,
+          block: { type: 'reasoning', text: reasoning },
+        });
       if (textIndex >= 0)
         chunks.push({
           type: 'block-end',
@@ -243,7 +311,7 @@ export function responseState(hostApi, model) {
       if (usage) chunks.push({ type: 'usage', usage });
       // rc.2 has no built-in filtered finish. Use its public error vocabulary;
       // this is a local failure fact, never a gateway wire error or raw reason.
-      if (finish === 'content_filter') {
+      if (finish === 'content_filter' || refused) {
         chunks.push({
           type: 'finish',
           reason: {

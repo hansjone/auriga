@@ -22,8 +22,10 @@ for (const outcome of ['authenticated', 'revoked'])
     assert.equal(f.runtime.status(f.request).loggedIn, true);
     f.connection.transition(outcome);
     await nextTurn();
-    // Resident until explicit logout: revoked keeps the last verified identity.
-    assert.equal(f.runtime.status(f.request).loggedIn, true);
+    assert.equal(
+      f.runtime.status(f.request).loggedIn,
+      outcome === 'authenticated',
+    );
     assert.equal(f.runtime.getAccess, undefined);
     if (outcome === 'revoked') {
       await f.runtime.command(f.request, 'logout');
@@ -57,7 +59,10 @@ test('a newly authenticated shell push admits the owner while Team is unavailabl
   f.connection.transition('authenticated');
   await nextTurn();
   assert.equal(f.runtime.status(f.request).loggedIn, true);
-  assert.equal(f.runtime.status(f.request).connected, false);
+  // Platform connection no longer aliases Team transport availability.
+  assert.equal(f.runtime.status(f.request).connected, true);
+  await f.settled();
+  assert.equal(f.runtime.status(f.request).communication, 'unavailable');
   assert.equal(f.runtime.vault.snapshot().credential, undefined);
 });
 for (const status of [401, 403, 503])

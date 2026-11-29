@@ -24,8 +24,8 @@ const hints: Record<string, [string, string]> = {
     'Local resource storage is unavailable. Check write access and use a real local filesystem path, then refresh.',
   ],
   host_busy: [
-    '客户端正在同步共享资源，请稍后刷新重试。',
-    'The client is synchronizing shared resources. Wait a moment, then refresh and retry.',
+    '客户端正在同步共享资源。同步完成后请先确认资源状态，再手动操作；请勿重复提交安装。',
+    'The client is synchronizing shared resources. Check the resource state after synchronization before acting manually; do not repeatedly submit installation.',
   ],
   state_conflict: [
     '资源版本或安装状态已变化。请刷新并重新选择要操作的精确版本。',

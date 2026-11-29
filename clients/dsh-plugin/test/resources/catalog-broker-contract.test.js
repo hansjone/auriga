@@ -16,6 +16,50 @@ import { signIdentity } from '../managed-helpers.js';
 import { operations, validate } from '../broker-fixture.js';
 import { resourceBroker } from './broker-fixture.js';
 
+test('market pagination reaches the broker as a positive integer', async () => {
+  const operation = operations.find(
+    (entry) => entry.operation === 'UnifiedListResourcePackages',
+  );
+  const accepted = [];
+  const runtime = {
+    operations,
+    broker: {
+      call(id, input) {
+        assert.equal(id, operation.operation);
+        validate(operation.input, input);
+        accepted.push(input);
+        return {
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { items: [], total: 0 },
+        };
+      },
+    },
+  };
+  for (const [query, status] of [
+    ['limit=12&page=1&kind=plugin', 200],
+    ['limit=12&cursor=opaque', 200],
+    ['page=0', 400],
+    ['page=1.5', 400],
+    ['page=1e2', 400],
+    ['page=9007199254740992', 400],
+  ]) {
+    const response = await resourceRequest(
+      runtime,
+      operation.route + '?' + query,
+    );
+    assert.equal(response.status, status, query);
+  }
+  await assert.rejects(
+    resourceRequest(runtime, operation.route + '?page=1&page=2'),
+    { code: 'common.validation_failed' },
+  );
+  assert.deepEqual(accepted, [
+    { limit: 12, page: 1, kind: 'plugin' },
+    { limit: 12, cursor: 'opaque' },
+  ]);
+});
+
 function installation(tenantId, deviceId, instance) {
   const packageId = randomUUID(),
     versionId = randomUUID(),

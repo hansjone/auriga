@@ -1,10 +1,13 @@
 import { BRAND_NAME } from '../brand.js';
+import { logEvent } from '../observability/index.js';
 import { modelDirectory } from './catalog.js';
 
 import { AdapterError, check, integer, text } from './guard.js';
 import { buildRequest } from './request.js';
 import { responseState } from './response.js';
 import { operation, readJson, readSse } from './transport.js';
+
+const failureMessage = (/** @type {string} */ code) => `Auriga DSH AI: ${code}`;
 
 /** Creates an isolated adapter using only the module loaded from the public
  * @deepseek-ai/dsh-llm root. No host mutation until registerAurigaAdapter.
@@ -57,18 +60,6 @@ export function createAurigaAdapter(options) {
     catalog = undefined;
     lifetime.abort();
   });
-  /** Capacity and tokenizer are installation-owned ports, never directory facts.
-   * @param {string} model */
-  const generationReady = (model) => {
-    const facts = limits[model];
-    return (
-      typeof countInputTokens === 'function' &&
-      Number.isSafeInteger(facts?.contextWindow) &&
-      Number.isSafeInteger(facts?.maxOutputTokens) &&
-      facts.maxOutputTokens > 0 &&
-      facts.contextWindow > facts.maxOutputTokens
-    );
-  };
   /** @param {string} provider */
   const route = (provider) => {
     check(provider === 'auriga' && !disposed, 'NO_ADAPTER');
@@ -195,7 +186,7 @@ export function createAurigaAdapter(options) {
       return {
         directoryAvailable: !!current,
         authorized: !!current?.ids.length,
-        available: current?.ids.some(generationReady) === true,
+        available: !!current?.ids.length,
       };
     }
     /** @param {string} provider */
@@ -208,12 +199,12 @@ export function createAurigaAdapter(options) {
       route(provider);
       return retryPolicy;
     }
-    /** @param {string} provider @returns {Promise<import('./types.js').ModelInfo[]>} */
-    async listModels(provider) {
+    /** @param {string} provider @param {AbortSignal} [signal] */
+    async discoverModels(provider, signal) {
       route(provider);
       const epoch = ++catalogEpoch;
       catalog = undefined;
-      const op = begin(undefined);
+      const op = begin(signal);
       try {
         const { response, lease } = await send(op, 'models', undefined);
         check(
@@ -221,20 +212,20 @@ export function createAurigaAdapter(options) {
             'application/json',
           'SERVER',
         );
-        const models = modelDirectory(await readJson(response, op)).map(
-          (item) => ({
-            provider: 'auriga',
-            id: item.id,
-            name: item.id,
-            ...(item.context_window === undefined
-              ? {}
-              : { context: { contextWindow: item.context_window } }),
-          }),
-        );
+        const models = modelDirectory(await readJson(response, op));
         op.verify();
         check(epoch === catalogEpoch, 'AUTH');
         catalog = { ids: models.map((item) => item.id), ...lease };
-        return models;
+        return models.map((item) => ({
+          id: item.id,
+          name: item.id,
+          ...(item.context_window === undefined
+            ? {}
+            : { contextWindow: item.context_window }),
+          ...(item.max_output_tokens === undefined
+            ? {}
+            : { maxTokens: item.max_output_tokens }),
+        }));
       } catch (error) {
         throw error instanceof AdapterError
           ? error
@@ -243,6 +234,17 @@ export function createAurigaAdapter(options) {
         op.close();
         active.delete(op);
       }
+    }
+    /** @param {string} provider @returns {Promise<import('./types.js').ModelInfo[]>} */
+    async listModels(provider) {
+      return (await this.discoverModels(provider)).map((item) => ({
+        provider: 'auriga',
+        id: item.id,
+        name: item.name,
+        ...(item.contextWindow === undefined
+          ? {}
+          : { context: { contextWindow: item.contextWindow } }),
+      }));
     }
     /** @param {string} provider @param {string} model @param {AbortSignal} [signal]
      * @returns {Promise<import('./types.js').ModelInfo>} */
@@ -259,8 +261,10 @@ export function createAurigaAdapter(options) {
       }
       if (facts?.defaultMaxTokens !== undefined) {
         integer(facts.defaultMaxTokens, 1);
-        integer(facts.maxOutputTokens, 1);
-        check(facts.defaultMaxTokens <= facts.maxOutputTokens);
+        if (facts.maxOutputTokens !== undefined) {
+          integer(facts.maxOutputTokens, 1);
+          check(facts.defaultMaxTokens <= facts.maxOutputTokens);
+        }
         result.defaultMaxTokens = facts.defaultMaxTokens;
       }
       return result;
@@ -270,14 +274,19 @@ export function createAurigaAdapter(options) {
     async *stream(input) {
       /** @type {ReturnType<typeof begin> | undefined} */
       let op;
+      let stage = 'request';
       try {
         route(input.provider);
+        const facts = Object.hasOwn(limits, input.model)
+          ? limits[input.model]
+          : {};
         const body = buildRequest(
           input,
-          limits[input.model] ?? {},
+          facts,
           mode === 'sse',
           countInputTokens,
         );
+        stage = 'transport';
         op = begin(input.signal);
         const { response } = await send(
           op,
@@ -288,6 +297,7 @@ export function createAurigaAdapter(options) {
           .get('content-type')
           ?.split(';')[0]
           .trim();
+        stage = 'response';
         const state = responseState(hostApi, body.model);
         if (mode === 'json') {
           check(contentType === 'application/json', 'SERVER');
@@ -326,7 +336,33 @@ export function createAurigaAdapter(options) {
           }
         }
       } catch (error) {
-        const code = error instanceof AdapterError ? error.code : 'TRANSPORT';
+        const code =
+          stage === 'response' &&
+          (!(error instanceof AdapterError) ||
+            ['UNSUPPORTED_OPTION', 'SERVER', 'INVALID_RESPONSE'].includes(
+              error.code,
+            ))
+            ? 'INVALID_RESPONSE'
+            : error instanceof AdapterError
+              ? error.code
+              : 'TRANSPORT';
+        // Fixed vocabulary only: no response values, model ids, prompt, keys,
+        // exception stack/cause, or caller-controlled option names reach logs.
+        const location = /** @type {{location?:string}} */ (error)?.location;
+        const diagnostic = {
+          code,
+          stage,
+          ...(stage === 'response' &&
+          ['response', 'delta', 'message'].includes(location ?? '')
+            ? { location }
+            : {}),
+        };
+        try {
+          logEvent('WARN', 'AI generation failed', diagnostic);
+          options.onDiagnostic?.(diagnostic);
+        } catch {
+          // Diagnostics must never replace the terminal stream result.
+        }
         if (op) {
           op.close();
           active.delete(op);
@@ -335,7 +371,7 @@ export function createAurigaAdapter(options) {
           type: 'finish',
           reason: {
             kind: code === 'ABORTED' ? 'aborted' : 'error',
-            failure: { code, message: `Auriga DSH AI: ${code}` },
+            failure: { code, message: failureMessage(code) },
           },
         };
       } finally {

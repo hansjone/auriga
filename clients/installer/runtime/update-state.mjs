@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { durableJson } from './host-lock.mjs';
 import { pathOperationLock } from './operation-lock.mjs';
+import { compare } from './semver-lite.mjs';
 
 const transfers = new WeakMap();
 function transferHandle(root, release) {
@@ -73,6 +74,37 @@ export function changeUpdateState(root, change) {
     const next = change(readUpdateState(root));
     if (next) durableJson(join(root, 'desktop-update.json'), next);
     return next;
+  });
+}
+
+/** A successful standalone setup can satisfy an older failed tray update.
+ * Keep the historical attempt, release watermarks and unrelated update policy. */
+export function clearSupersededUpdateFailure(root, installedVersion) {
+  return changeUpdateState(root, (state) => {
+    if (
+      state.phase !== 'failed' ||
+      state.lastAttempt?.result !== 'failed' ||
+      typeof state.lastAttempt.targetVersion !== 'string' ||
+      typeof installedVersion !== 'string' ||
+      existsSync(join(root, 'desktop-pending')) ||
+      existsSync(join(root, '.desktop-resume'))
+    )
+      return;
+    try {
+      if (compare(installedVersion, state.lastAttempt.targetVersion) < 0) return;
+    } catch {
+      return;
+    }
+    return {
+      ...state,
+      phase: 'idle',
+      error: null,
+      stage: null,
+      failure: null,
+      applyRetry: null,
+      totalBytes: 0,
+      downloadedBytes: 0,
+    };
   });
 }
 

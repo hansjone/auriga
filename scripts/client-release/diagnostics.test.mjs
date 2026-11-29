@@ -158,7 +158,7 @@ test('successful build reports UAC package location or absence without configura
         ...(config ? { 'uac-config-dir': 'C:\\secret-config' } : {}),
       },
       { directory: kit, manifestSha256: '0'.repeat(64) },
-      { root: source, spawn: () => ({ status }) },
+      { root: source, checkIntegrity: () => {}, spawn: () => ({ status }) },
     );
   run('with-config', true);
   assert.match(messages[0], /已写入 payload\/auriga\/uac\/.*2 个文件/);

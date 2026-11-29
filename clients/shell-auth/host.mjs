@@ -108,6 +108,25 @@ export class HostChannel {
     await this.broker.localUac(message.credential, peer.id);
     return this.result(message, {});
   }
+  async modelKey(message, peer) {
+    let result;
+    try {
+      const { guard, entry } = this.envelope(
+        message,
+        peer,
+        'ShellAuthModelKeyRequest',
+      );
+      const credential = await this.broker.modelKey(guard);
+      this.assert(peer, guard, entry);
+      result = this.result(message, credential);
+    } catch (error) {
+      result = this.result(message ?? {}, {
+        error:
+          error.hostError ?? hostFault('credentials_unavailable').hostError,
+      });
+    }
+    return requireValid('ShellAuthModelKeyResult', result);
+  }
   disconnect(peer) {
     if (!peer) return;
     for (const [id, r] of this.contexts) if (r.owner === peer.id) this.drop(id);

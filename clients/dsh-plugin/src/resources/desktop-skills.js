@@ -97,8 +97,14 @@ export function desktopSkills({ home, time = hostTime }) {
       ) < Date.parse(g.lease.expiresAt)
     );
   }
+  /** Only coordinate's synchronous stack may reuse a lock; never an async request. */
+  /** @type {ReturnType<typeof acquireHostLock>|undefined} */ let coordinationLock;
   /** @template T @param {(lock:ReturnType<typeof acquireHostLock>)=>T} work */
   function locked(work) {
+    if (coordinationLock) {
+      coordinationLock.check();
+      return work(coordinationLock);
+    }
     const lock = acquireHostLock(home, 'C', time);
     try {
       return work(lock);
@@ -763,7 +769,11 @@ export function desktopSkills({ home, time = hostTime }) {
         state.guardian.state === 'verifying' ||
         (state.guardian.state === 'active' && !permitted(who, value, state));
       const age = Date.now() - Date.parse(prepared.recordedAt);
-      if (waiting && (age >= 300000 || age < -120000))
+      // A prepared install can also be stranded behind private_only/isolation
+      // or another host identity. Those states still need identity cleanup below,
+      // but must not leave an uninstalled plugin 'applying' forever.
+      const unpermitted = !state || !permitted(who, value, state);
+      if (unpermitted && (age >= 300000 || age < -120000))
         throw Object.assign(new Error('guardian preparation wait expired'), {
           code: 'resource.apply_failed',
           guardianWaitExpired: true,
@@ -1006,6 +1016,23 @@ export function desktopSkills({ home, time = hostTime }) {
         );
         save(who, value, lock);
         return { transactionId, ledgerRevision: value.revision };
+      });
+    },
+    /** Coordinate identity recovery and activation under one owner-checked lock.
+     * No snapshot escapes this scope as an activation permit: readers and byte
+     * confirmations still acquire their own lock after any asynchronous work.
+     * @param {any} who @param {()=>boolean} currentIdentity */
+    coordinate(who, currentIdentity) {
+      return locked((lock) => {
+        const previous = coordinationLock;
+        coordinationLock = lock;
+        try {
+          if (!currentIdentity()) refuse('common.unauthenticated');
+          this.switchIdentity(who);
+          return this.finish(who, currentIdentity);
+        } finally {
+          coordinationLock = previous;
+        }
       });
     },
     /** Activation permit is checked under the same host lock, after E has released it.

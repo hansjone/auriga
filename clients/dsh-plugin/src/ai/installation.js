@@ -1,4 +1,7 @@
 import { registerAurigaAdapter } from './index.js';
+import { AdapterError } from './guard.js';
+
+const DISCOVERY_NAMESPACE = 'auriga-desktop-models';
 
 /** Native composition only. This import resolves the installed PUBLIC root;
  * never an environment-selected host path or a DSH internal implementation.
@@ -6,23 +9,13 @@ import { registerAurigaAdapter } from './index.js';
  * settings, model-directory ids and model-call inputs cannot supply them.
  * @param {{broker:any, origin:string, generation?: import('./types.js').GenerationPorts}} options */
 export function createModelLifecycle({ broker, origin, generation }) {
-  // Without both exact capacity and a trusted tokenizer, retain discovery but
-  // supply no generation limits. buildRequest then refuses before token exchange.
-  const countInputTokens = generation?.countInputTokens;
-  const modelLimits = Object.fromEntries(
-    Object.entries(
-      JSON.parse(JSON.stringify(generation?.modelLimits ?? {})),
-    ).filter(
-      ([, limits]) =>
-        typeof countInputTokens === 'function' &&
-        typeof limits?.contextWindow === 'number' &&
-        typeof limits?.maxOutputTokens === 'number' &&
-        Number.isSafeInteger(limits?.contextWindow) &&
-        Number.isSafeInteger(limits?.maxOutputTokens) &&
-        limits.maxOutputTokens > 0 &&
-        limits.contextWindow > limits.maxOutputTokens,
-    ),
-  );
+  // Optional installation-owned restrictions only. DSH owns defaults and context
+  // management; unknown metadata must not disable otherwise valid generation.
+  const countInputTokens =
+    typeof generation?.countInputTokens === 'function'
+      ? generation.countInputTokens
+      : undefined;
+  const modelLimits = JSON.parse(JSON.stringify(generation?.modelLimits ?? {}));
   /** @type {any} */
   let llm;
   /** @type {import('./types.js').HostApi | undefined} */
@@ -33,9 +26,14 @@ export function createModelLifecycle({ broker, origin, generation }) {
     closed = false,
     binding = 0;
   let diagnostic = 'llm_unavailable';
+  /** @type {(() => void) | undefined} */ let stopDiscovery;
   const stop = () => {
     registration?.dispose();
     registration = undefined;
+  };
+  const detachDiscovery = () => {
+    stopDiscovery?.();
+    stopDiscovery = undefined;
   };
   const start = () => {
     if (closed || !signedIn || registration || !hostApi || !llm) return;
@@ -47,7 +45,7 @@ export function createModelLifecycle({ broker, origin, generation }) {
         modelLimits,
         countInputTokens,
       });
-      diagnostic = 'model_metadata_unavailable';
+      diagnostic = 'model_directory_pending';
     } catch {
       diagnostic = 'public_api_unavailable';
     }
@@ -59,6 +57,7 @@ export function createModelLifecycle({ broker, origin, generation }) {
     async attach(service) {
       const current = ++binding;
       stop();
+      detachDiscovery();
       llm = undefined;
       if (typeof service?.registerAdapter !== 'function') {
         diagnostic = 'llm_unavailable';
@@ -70,6 +69,29 @@ export function createModelLifecycle({ broker, origin, generation }) {
         hostApi = api;
         llm = service;
         diagnostic = 'sign_in_required';
+        // Use a separate namespace so personal pi-ai discovery is untouched.
+        // The browser may name this route, never an endpoint or a credential.
+        if (typeof service.registerModelDiscovery === 'function') {
+          try {
+            stopDiscovery = service.registerModelDiscovery(
+              DISCOVERY_NAMESPACE,
+              (
+                /** @type {Record<string, unknown>} */ request,
+                /** @type {AbortSignal} */ signal,
+              ) => {
+                if (
+                  request?.provider !== 'auriga' ||
+                  Object.keys(request).some((key) => key !== 'provider')
+                )
+                  throw new AdapterError('UNSUPPORTED_OPTION');
+                if (!registration) throw new AdapterError('AUTH');
+                return registration.adapter.discoverModels('auriga', signal);
+              },
+            );
+          } catch {
+            // An optional settings discovery seat must not block the adapter.
+          }
+        }
         start();
       } catch {
         diagnostic = 'public_api_unavailable';
@@ -78,6 +100,7 @@ export function createModelLifecycle({ broker, origin, generation }) {
         if (binding !== current) return;
         binding++;
         stop();
+        detachDiscovery();
         llm = undefined;
         diagnostic = 'llm_unavailable';
       };
@@ -96,6 +119,7 @@ export function createModelLifecycle({ broker, origin, generation }) {
       binding++;
       signedIn = false;
       stop();
+      detachDiscovery();
       llm = undefined;
     },
     get status() {

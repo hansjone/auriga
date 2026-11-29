@@ -996,6 +996,101 @@
           }
         }
       ]
+    },
+    "ShellAuthModelKeyRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "OS-authenticated native DSH credential resolver only. Never accepted by browser or business proxy.",
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "shellEpoch": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "requestId",
+        "shellEpoch",
+        "expectedRevision",
+        "expiresAt"
+      ]
+    },
+    "ShellAuthModelKeyResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "shellEpoch": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "apiKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "error": {
+          "$ref": "#/$defs/ShellAuthHostError"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "requestId",
+        "shellEpoch",
+        "revision"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "apiKey",
+            "expiresAt"
+          ],
+          "properties": {
+            "error": false,
+            "apiKey": {},
+            "expiresAt": {}
+          }
+        },
+        {
+          "required": [
+            "error"
+          ],
+          "properties": {
+            "apiKey": false,
+            "expiresAt": false,
+            "error": {}
+          }
+        }
+      ]
     }
   }
 }

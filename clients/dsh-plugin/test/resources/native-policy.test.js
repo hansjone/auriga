@@ -341,6 +341,32 @@ test('guardian preparation times out durably reports failed and rejects a late p
   assert.equal(existsSync(f.active), false);
 });
 
+test('private-only guardian cannot strand a prepared plugin applying indefinitely', async (t) => {
+  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const service = catalogService({ ...f, privateSkills: {}, host: {}, pluginHost: {} });
+  await service.apply({
+    packageId: f.packageId, versionId: f.versionId,
+    action: 'install', revision: 0, key: 'private-only-timeout',
+  });
+  f.state.guardian.state = 'private_only';
+  f.state.guardian.reason = 'identity_changed';
+  f.state.guardian.processStopped = true;
+  writeFileSync(join(f.home, 'auriga/guardian/state.json'), JSON.stringify(f.state));
+  for (const name of readdirSync(join(f.directory, 'transactions'))) {
+    const path = join(f.directory, 'transactions', name);
+    const tx = JSON.parse(readFileSync(path, 'utf8'));
+    if (tx.phase === 'prepared') {
+      tx.recordedAt = new Date(Date.now() - 301000).toISOString();
+      writeFileSync(path, JSON.stringify(tx));
+    }
+  }
+  assert.equal((await service.list()).items[0].state, 'failed');
+  assert.equal(f.getRow().state, 'failed');
+  f.allow();
+  f.desktop.finish(f.who, () => true);
+  assert.equal(existsSync(f.active), false, 'a late permit must not activate a timed out install');
+});
+
 test('a missing guardian does not turn persisted catalog plugins into personal plugins', async (t) => {
   const f = catalogFixture(t, undefined, {
     kind: 'plugin',

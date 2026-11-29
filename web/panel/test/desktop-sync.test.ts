@@ -1,0 +1,326 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DesktopCatalog } from '../src/desktop-catalog';
+
+const action = { packageId: 'tool', versionId: 'v1', revision: 0 };
+function fixture() {
+  let busy = false,
+    actionMode = 'busy',
+    ownerId = 'member';
+  const host = vi.fn(async (path: string) => {
+    if (path.startsWith('catalog/packages'))
+      return Response.json({ items: [] });
+    if (path === 'catalog/plugin-progress')
+      return Response.json({ operation: null });
+    if (path === 'catalog/actions') {
+      if (actionMode === 'lost') throw new Error('lost');
+      return Response.json({ reason: 'host_busy' }, { status: 409 });
+    }
+    return Response.json({
+      identity: { ownerId, tenantId: 'tenant' },
+      items: [],
+      hostBusy: busy,
+    });
+  });
+  const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+  return {
+    host,
+    catalog,
+    busy: (value: boolean) => (busy = value),
+    owner: (value: string) => (ownerId = value),
+    lost: () => (actionMode = 'lost'),
+  };
+}
+afterEach(() => vi.useRealTimers());
+describe('desktop bounded synchronization', () => {
+  it('retains the complete snapshot silently and recovers without a pending plugin', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    const before = f.catalog.snapshot;
+    f.busy(true);
+    await f.catalog.refresh();
+    expect(f.catalog.snapshot).toBe(before);
+    expect(f.catalog.error).toBeUndefined();
+    expect(f.catalog.syncState).toBe('waiting');
+    expect(f.catalog.syncReason).toBe('host_busy');
+    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow(
+      'unavailable',
+    );
+    f.busy(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.syncState).toBe('idle');
+    expect(f.catalog.syncReason).toBeUndefined();
+    expect(f.catalog.stale).toBe(false);
+    expect(
+      f.host.mock.calls.filter(([p]) => p === 'catalog/actions'),
+    ).toHaveLength(0);
+    f.catalog.dispose();
+  });
+  it('bounds backoff even when busy persists, without inventing a network error', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    f.busy(true);
+    await f.catalog.refresh();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.catalog.syncState).toBe('paused');
+    expect(f.catalog.error).toBeUndefined();
+    const count = f.host.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.host.mock.calls).toHaveLength(count);
+    expect(
+      f.host.mock.calls.filter(([p]) => p === 'catalog/installations'),
+    ).toHaveLength(8);
+    f.busy(false);
+    await f.catalog.refresh();
+    expect(f.catalog.syncState).toBe('idle');
+    f.catalog.dispose();
+  });
+  it('recovers initial busy without publishing an incomplete snapshot', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.busy(true);
+    await f.catalog.refresh();
+    expect(f.catalog.snapshot).toBeUndefined();
+    f.busy(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.snapshot).toBeDefined();
+    f.catalog.dispose();
+  });
+  it('retains native pending-restart state without treating it as an active installation', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.host.mockImplementation(async (path) =>
+      path.startsWith('catalog/packages')
+        ? Response.json({ items: [] })
+        : Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            pendingRestart: true,
+            items: [
+              {
+                state: 'pending_restart',
+                installationRevision: 1,
+                resource: {
+                  identity: {
+                    packageId: 'tool',
+                    versionId: 'v1',
+                    kind: 'plugin',
+                  },
+                },
+              },
+            ],
+          }),
+    );
+    await f.catalog.refresh();
+    const count = f.host.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(f.host.mock.calls).toHaveLength(count);
+    expect(f.catalog.snapshot?.installations.pendingRestart).toBe(true);
+    expect(f.catalog.error).toBeUndefined();
+    f.catalog.dispose();
+  });
+  it('disposal cancels queued recovery', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    f.busy(true);
+    await f.catalog.refresh();
+    f.catalog.dispose();
+    const count = f.host.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.host.mock.calls).toHaveLength(count);
+    expect(f.catalog.snapshot).toBeUndefined();
+  });
+  it('contradictory identity drops the snapshot and stops background recovery', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    f.busy(true);
+    await f.catalog.refresh();
+    f.owner('other');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.snapshot).toBeUndefined();
+    expect(f.catalog.syncState).toBe('idle');
+    const count = f.host.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.host.mock.calls).toHaveLength(count);
+    f.catalog.dispose();
+  });
+  it.each([401, 403])(
+    'auth %s stops recovery without replaying a write',
+    async (status) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      await f.catalog.refresh();
+      f.busy(true);
+      await f.catalog.refresh();
+      f.host.mockImplementation(async () => Response.json({}, { status }));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(f.catalog.syncState).toBe('idle');
+      const count = f.host.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(f.host.mock.calls).toHaveLength(count);
+      if (status === 403) expect(f.catalog.snapshot).toBeUndefined();
+      f.catalog.dispose();
+    },
+  );
+  it('ignores a late background read after disposal and fences mutations while reading', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    f.busy(true);
+    await f.catalog.refresh();
+    let finish!: (response: Response) => void;
+    f.host.mockImplementation(async (path) =>
+      path === 'catalog/installations'
+        ? new Promise<Response>((resolve) => {
+            finish = resolve;
+          })
+        : Response.json({ items: [] }),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.loading).toBe(false);
+    expect(f.catalog.syncState).toBe('syncing');
+    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow(
+      'unavailable',
+    );
+    f.catalog.dispose();
+    finish(
+      Response.json({
+        identity: { ownerId: 'member', tenantId: 'tenant' },
+        items: [],
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.catalog.snapshot).toBeUndefined();
+    expect(f.catalog.syncState).toBe('idle');
+  });
+  it('a definite host_busy rejection schedules only GET recovery and never retries the action', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    await expect(f.catalog.act(action, 'plugin')).rejects.toMatchObject({
+      reason: 'host_busy',
+    });
+    expect(f.catalog.pendingPluginResult).toBeUndefined();
+    expect(f.catalog.error).toBeUndefined();
+    expect(f.catalog.syncState).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.syncState).toBe('idle');
+    expect(f.catalog.stale).toBe(false);
+    expect(
+      f.host.mock.calls.filter(([p]) => p === 'catalog/actions'),
+    ).toHaveLength(1);
+    f.catalog.dispose();
+  });
+  it.each(['read', 'write'] as const)(
+    'defers a timer blocked by an active %s without spending its retry budget',
+    async (gate) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      await f.catalog.refresh();
+      f.busy(true);
+      await f.catalog.refresh();
+      // White-box interleaving: public writes are already fenced by stale. Exercise
+      // the defensive timer gate as if an operation acquired it before the tick.
+      const state = f.catalog as unknown as {
+        readOperation?: AbortController;
+        mutating: boolean;
+        syncAttempt: number;
+        scheduleSync(): void;
+      };
+      if (gate === 'read') state.readOperation = new AbortController();
+      else state.mutating = true;
+      const count = f.host.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(f.host.mock.calls).toHaveLength(count);
+      expect(state.syncAttempt).toBe(0);
+      state.readOperation = undefined;
+      state.mutating = false;
+      // Both run() and mutate() finally invoke this hook after releasing the gate.
+      state.scheduleSync();
+      f.busy(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(f.catalog.syncState).toBe('idle');
+      expect(f.catalog.stale).toBe(false);
+      f.catalog.dispose();
+    },
+  );
+  it('serializes queued navigation after background recovery and keeps the latest requested page', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const query = (search: string) => ({
+      page: 1,
+      pageSize: 12,
+      search,
+      sort: '' as const,
+    });
+    let busy = false,
+      slow = false;
+    let finish!: (response: Response) => void;
+    f.host.mockImplementation(async (path) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [], total: 0 });
+      if (slow) {
+        slow = false;
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      }
+      return Response.json({
+        identity: { ownerId: 'member', tenantId: 'tenant' },
+        items: [],
+        hostBusy: busy,
+      });
+    });
+    await f.catalog.refresh(undefined, query('original'));
+    busy = true;
+    await f.catalog.refresh(undefined, query('original'));
+    busy = false;
+    slow = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.syncState).toBe('syncing');
+    await f.catalog.refresh(undefined, query('older-navigation'));
+    await f.catalog.refresh(undefined, query('latest-navigation'));
+    finish(
+      Response.json({
+        identity: { ownerId: 'member', tenantId: 'tenant' },
+        items: [],
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.catalog.snapshot?.marketPage?.query.search).toBe(
+      'latest-navigation',
+    );
+    expect(f.catalog.syncState).toBe('idle');
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.catalog.snapshot?.marketPage?.query.search).toBe(
+      'latest-navigation',
+    );
+    expect(
+      f.host.mock.calls.filter(([p]) => p.includes('older-navigation')),
+    ).toHaveLength(0);
+    f.catalog.dispose();
+  });
+  it('preserves an unknown POST fence across busy recovery and does not retry POST', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.catalog.refresh();
+    f.lost();
+    expect(await f.catalog.act(action, 'plugin')).toEqual({
+      awaitingResult: true,
+    });
+    f.busy(true);
+    await f.catalog.refresh();
+    f.busy(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.catalog.pendingPluginResult).toEqual(action);
+    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow(
+      'unavailable',
+    );
+    expect(
+      f.host.mock.calls.filter(([p]) => p === 'catalog/actions'),
+    ).toHaveLength(1);
+    f.catalog.dispose();
+  });
+});

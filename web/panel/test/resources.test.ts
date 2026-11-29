@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   mountPanel,
   flushPromises,
@@ -7,6 +7,7 @@ import {
 } from './native-host';
 import type { PanelContext } from '../src/resources';
 import { AurigaTeamPanel } from '../src';
+import { DesktopCatalog } from '../src/desktop-catalog';
 const id = (n: number) =>
   `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const wrappers: NativeWrapper[] = [];
@@ -269,10 +270,86 @@ it('uses one login prefetch across tabs and even after remounting the desktop pa
   AurigaTeamPanel.clearCatalog(catalogSession);
 });
 
+it('uses placeholders only on cold navigation and reuses catalog pages without rereading installations', async () => {
+  const f = desktopFixture();
+  const second = {
+    ...f.pack,
+    id: id(20),
+    name: 'Page two plugin',
+    defaultVersionId: undefined,
+  };
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    const query = new URLSearchParams(path.split('?')[1]);
+    if (
+      path.startsWith('catalog/packages?') &&
+      query.get('kind') === 'plugin'
+    ) {
+      if (query.get('page') === '2') {
+        await blocked;
+        return json({ items: [second], total: 13 });
+      }
+      return json({ items: [f.pack], total: 13 });
+    }
+    return f.fetch(path, init);
+  });
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  await click(w, '2');
+  expect(w.find('.market-placeholder-card').exists()).toBe(true);
+  expect(w.text()).not.toContain(f.pack.name);
+  expect(w.text()).not.toContain('Refreshing resources');
+  release();
+  await flushPromises();
+  expect(w.text()).toContain(second.name);
+  const requests = fetch.mock.calls.length;
+  await click(w, '1');
+  expect(w.text()).toContain(f.pack.name);
+  await click(w, '2');
+  expect(w.text()).toContain(second.name);
+  await click(w, 'All');
+  expect(w.text()).toContain(f.pack.name);
+  await click(w, 'Plugins');
+  expect(w.text()).toContain(f.pack.name);
+  expect(fetch.mock.calls).toHaveLength(requests);
+  expect(
+    fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
+  ).toHaveLength(1);
+});
+
+it('uses stale data only for the requested market query', async () => {
+  const f = desktopFixture();
+  let offline = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => (offline ? json({}, 503) : f.fetch(path, init)),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  offline = true;
+  await w.get('input').setValue('uncached query');
+  await flushSearch();
+  expect(w.text()).not.toContain(f.pack.name);
+  expect(w.get('[role="alert"]').text()).not.toContain(
+    'last successfully loaded results',
+  );
+  await w.get('input').setValue('');
+  await flushSearch();
+  expect(w.text()).toContain(f.pack.name);
+  expect(w.get('[role="alert"]').text()).toContain(
+    'last successfully loaded results',
+  );
+});
+
 it('keeps the old desktop snapshot until a manual refresh completes and retains it on temporary failure', async () => {
   const f = desktopFixture();
+  f.row.state = 'applied';
   const oldName = f.pack.name;
   let failingPath = '';
+  let transportLost = false;
   let slowSummary = false;
   let releaseSummary: (() => void) | undefined;
   const summaryBlocked = new Promise<void>((resolve) => {
@@ -281,6 +358,7 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
   const w = await render(
     'plugin',
     async (path, init) => {
+      if (transportLost) throw new TypeError('Failed to fetch');
       if (failingPath && path.includes(failingPath)) return json({}, 503);
       if (slowSummary && path.includes('/versions/')) await summaryBlocked;
       return f.fetch(path, init);
@@ -289,11 +367,15 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
   );
   expect(w.text()).toContain(oldName);
   slowSummary = true;
+  w.get('.cards').element.scrollTop = 42;
   f.pack.name = 'Refreshed package';
   f.version.manifest.description = 'Refreshed description';
   await click(w, 'Refresh');
   expect(w.text()).toContain(oldName);
-  expect(w.text()).toContain('Refreshing resources');
+  expect(w.text()).not.toContain('Refreshing resources');
+  expect(w.find('.resource-refresh.is-loading').exists()).toBe(true);
+  expect(w.find('.market-placeholder-card').exists()).toBe(false);
+  expect(w.get('.cards').element.scrollTop).toBe(42);
   expect(w.text()).not.toContain(f.pack.name);
   releaseSummary!();
   await flushPromises();
@@ -309,8 +391,262 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
     expect(w.text()).toContain(refreshedName);
     expect(w.text()).toContain(f.version.manifest.description);
     expect(w.text()).not.toContain(f.pack.name);
-    expect(w.find('[role="alert"]').exists()).toBe(true);
+    expect(w.get('[role="alert"]').text()).toContain(
+      'last successfully loaded results',
+    );
+    expect(
+      (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+    ).toBe(true);
   }
+  failingPath = '';
+  transportLost = true;
+  await click(w, 'Retry refresh');
+  expect(w.text()).toContain(refreshedName);
+  expect(w.get('[role="alert"]').text()).toContain(
+    'last successfully loaded results',
+  );
+  transportLost = false;
+  await click(w, 'Retry refresh');
+  expect(w.text()).toContain(f.pack.name);
+  expect(w.text()).not.toContain(refreshedName);
+  expect(w.find('[role="alert"]').exists()).toBe(false);
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true); // Already installed at this version, not a redundant update.
+  expect(f.requests.every(({ path }) => path !== 'catalog/actions')).toBe(true);
+});
+
+it('coalesces identical in-flight refreshes and rejects tenant changes', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  let release!: () => void;
+  let tenantId = desktopOwner.tenantId;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    await gate;
+    if (path === 'catalog/installations')
+      return json({ identity: { ...desktopOwner, tenantId }, items: [f.row] });
+    return f.fetch(path, init);
+  });
+  const catalog = new DesktopCatalog(fetch, { ownerId: desktopOwner.ownerId });
+  const query = { page: 1, pageSize: 12, search: '', sort: '' } as const;
+  const first = catalog.refresh(undefined, query);
+  const second = catalog.refresh(undefined, query);
+  expect(second).toBe(first);
+  release();
+  await first;
+  expect(
+    fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
+  ).toHaveLength(1);
+  expect(catalog.snapshot).toBeDefined();
+  tenantId = id(99);
+  await catalog.refresh(undefined, query);
+  expect(catalog.snapshot).toBeUndefined();
+  catalog.dispose();
+});
+
+it('preserves card nodes and focus through an unchanged background refresh', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  let release: (() => void) | undefined;
+  let pause = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (pause && path === 'catalog/installations')
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const cards = w.get('.cards').element;
+  const action = w.get('.resource-card-action').element as HTMLButtonElement;
+  cards.scrollTop = 73;
+  pause = true;
+  await click(w, 'Refresh');
+  expect(w.get('.cards').element).toBe(cards);
+  expect(action.disabled).toBe(true);
+  release!();
+  await flushPromises();
+  expect(w.get('.cards').element).toBe(cards);
+  expect(w.get('.resource-card-action').element).toBe(action);
+  expect(cards.scrollTop).toBe(73);
+  expect(action.disabled).toBe(true); // Same installed version remains fenced.
+});
+
+it('retains the complete market read-only when background reconciliation is busy', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  let busy = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (busy && path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [], hostBusy: true });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const cards = w.get('.cards').element;
+  busy = true;
+  await click(w, 'Refresh');
+  expect(w.get('.cards').element).toBe(cards);
+  await click(w, 'Refresh');
+  expect(w.get('.cards').element).toBe(cards);
+  expect(w.text()).toContain(f.pack.name);
+  expect(w.text()).toContain('Background synchronization');
+  expect(w.text()).not.toContain('Wait a moment');
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(false);
+});
+
+it('offers a working retry after background busy recovery is exhausted', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const f = desktopFixture();
+    f.row.state = 'applied';
+    let busy = false;
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (busy && path === 'catalog/installations')
+          return json({ identity: desktopOwner, items: [], hostBusy: true });
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    const cards = w.get('.cards').element;
+    busy = true;
+    await click(w, 'Refresh');
+    await vi.advanceTimersByTimeAsync(301000);
+    await flushPromises();
+    expect(w.get('.cards').element).toBe(cards);
+    expect(w.get('.resource-read-notice').text()).toContain(
+      'synchronization is paused',
+    );
+    const retry = w.get('.resource-read-notice button');
+    expect(retry.text()).toBe('Retry refresh');
+    expect((retry.element as HTMLButtonElement).disabled).toBe(false);
+    busy = false;
+    await retry.trigger('click');
+    await flushPromises();
+    expect(w.find('.resource-read-notice').exists()).toBe(false);
+    expect(w.get('.cards').element).toBe(cards);
+    expect(w.get('.resource-card-action').text()).toBe('Installed');
+    expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
+      false,
+    );
+  } finally {
+    wrappers.splice(0).forEach((w) => w.unmount());
+    AurigaTeamPanel.clearCatalog({ ownerId: desktopOwner.ownerId });
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ['applied', 'Installed'],
+  ['disabled', 'Disabled'],
+  ['overridden', 'Overridden'],
+])(
+  'labels same-version %s without offering an update',
+  async (state, label) => {
+    const f = desktopFixture();
+    f.row.state = state;
+    const w = await render('plugin', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.get('.resource-card-action').text()).toBe(label);
+    expect(
+      (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+    ).toBe(true);
+  },
+);
+
+it.each([
+  ['0.9.0', 'Update'],
+  ['1.0.0', 'Switch version'],
+  ['2.0.0', 'Switch version'],
+  ['unknown', 'Switch version'],
+  ['1.0.0-rc.10', 'Update'],
+])(
+  'distinguishes update from a version switch for installed %s',
+  async (current, label) => {
+    const f = desktopFixture();
+    f.row.state = 'applied';
+    f.row.resource.identity.versionId = id(90);
+    f.row.resource.identity.version = current;
+    const w = await render('plugin', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.get('.resource-card-action').text()).toBe(label);
+  },
+);
+
+it.each(['DISABLED', 'REMOVED'])(
+  'does not call a pending %s action installed',
+  async (desired) => {
+    const f = desktopFixture();
+    f.row.state = 'pending_restart';
+    f.row.resource.desiredState = desired;
+    const w = await render('plugin', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.get('.resource-card-action').text()).toBe('Restart required');
+    expect(
+      (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+    ).toBe(true);
+  },
+);
+
+it('shows an installed restart-required result without offering another install', async () => {
+  const f = desktopFixture();
+  f.row.state = 'pending_restart';
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Installed · restart required',
+  );
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
+  const slot = w.get('.resource-card .resource-install-progress');
+  expect(slot.text()).toContain('restart DSH');
+  expect(slot.text()).toContain('reloading the plugin is not sufficient');
+  expect(
+    (slot.element.querySelector('progress') as HTMLProgressElement).hidden,
+  ).toBe(true);
+});
+
+it('shows indeterminate accessible progress within an applying plugin card', async () => {
+  const f = desktopFixture();
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  const slot = w.get('.resource-card .resource-install-progress');
+  expect(slot.text()).toContain('Confirming installation result');
+  expect(slot.element.querySelector('progress')?.hasAttribute('value')).toBe(
+    false,
+  );
+  expect(slot.element.getAttribute('aria-live')).toBe('polite');
+  expect(slot.text()).not.toContain('Refresh');
+});
+
+it('does not label an uncompleted plugin installation as an update', async () => {
+  const f = desktopFixture();
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(w.get('.resource-card-action').text()).toBe('Awaiting installation');
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
 });
 
 it('keeps a desktop snapshot on authorization blips and fences an old login during account change', async () => {
@@ -328,14 +664,19 @@ it('keeps a desktop snapshot on authorization blips and fences an old login duri
   status = 401;
   await click(w, 'Refresh');
   expect(auth).toHaveBeenCalledOnce();
-  // Transient 401 must not wipe the resident market; only logout / identity
-  // switch (clearCatalog) may discard the previous account's rows.
+  // Unqualified 401s preserve the resident market read-only while the host
+  // checks the current session; an explicit account switch clears it.
   expect(w.text()).toContain(f.pack.name);
+  expect(w.get('[role="alert"]').text()).toContain(
+    'last successfully loaded results',
+  );
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
 
   const other = { ownerId: id(7), tenantId: desktopOwner.tenantId };
   const replacement = fixture('plugin', { identity: other });
   replacement.pack.name = 'Different account';
-  AurigaTeamPanel.clearCatalog(catalogSession);
   await w.setProps({
     context: {
       ...w.element.context,
@@ -349,7 +690,87 @@ it('keeps a desktop snapshot on authorization blips and fences an old login duri
   await flushPromises();
   expect(w.text()).toContain(replacement.pack.name);
   expect(w.text()).not.toContain(f.pack.name);
+
+  // Even if the old scope is incorrectly reused, its previous rows were evicted.
+  await w.setProps({
+    context: {
+      ...w.element.context,
+      catalogSession,
+      fetch: async () => json({}, 503),
+    },
+  });
+  await flushPromises();
+  expect(w.text()).not.toContain(f.pack.name);
+  expect(w.text()).not.toContain(replacement.pack.name);
 });
+
+it.each(['denied', 'wrong-owner'] as const)(
+  'drops the whole desktop snapshot and previously cached pages when %s',
+  async (failure) => {
+    const f = desktopFixture();
+    let fail = false;
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (!fail) return f.fetch(path, init);
+        if (path === 'catalog/installations') {
+          if (failure === 'wrong-owner')
+            return json({
+              identity: { ...desktopOwner, ownerId: id(99) },
+              items: [],
+            });
+          return json({}, 401);
+        }
+        return json({}, failure === 'denied' ? 403 : 503);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    expect(w.text()).toContain(f.pack.name);
+    fail = true;
+    await click(w, 'Refresh');
+    expect(w.text()).not.toContain(f.pack.name);
+    expect(w.get('[role="alert"]').text()).not.toContain(
+      'last successfully loaded results',
+    );
+    await click(w, 'All');
+    expect(w.text()).not.toContain(f.pack.name);
+  },
+);
+
+it.each(['unknown', 'host_busy'] as const)(
+  'shows an accurate desktop install outcome for %s',
+  async (outcome) => {
+    const f = desktopFixture();
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [] });
+      if (path === 'catalog/actions')
+        return outcome === 'host_busy'
+          ? json({ reason: 'host_busy' }, 503)
+          : json({}, 503);
+      return f.fetch(path, init);
+    });
+    const w = await render('plugin', fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    await click(w, 'Install');
+    expect(
+      fetch.mock.calls.filter(([path]) => path === 'catalog/actions'),
+    ).toHaveLength(1);
+    expect(w.text()).not.toContain('Request accepted');
+    if (outcome === 'unknown') {
+      expect(w.text()).toContain('Confirming installation result');
+      expect(
+        (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+      ).toBe(true);
+    } else {
+      expect(w.get('.resource-read-notice [role="status"]').text()).toContain(
+        'Background synchronization',
+      );
+      expect(w.text()).not.toContain('Confirming installation result');
+    }
+  },
+);
 
 it('updates the shared installation snapshot when an action completes on another tab', async () => {
   const f = desktopFixture();
@@ -410,7 +831,9 @@ for (const kind of ['plugin', 'skill'] as const)
         action: 'install',
       });
       expect(r.init?.headers).toMatchObject({ 'x-auriga-catalog': '1' });
-      expect(w.findAll('button').some((b) => b.text() === 'Update')).toBe(true);
+      expect(w.get('.resource-card-action').text()).toBe(
+        kind === 'plugin' ? 'Awaiting installation' : 'Install',
+      );
       expect(w.text()).not.toContain('Select version');
     });
     it('shows list metadata without old levels or version picker', async () => {
@@ -421,7 +844,9 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).not.toContain('Select version');
       expect(w.text()).not.toContain('Not installed');
       expect(w.text()).not.toContain('未安装');
-      expect(w.findAll('button').some((b) => b.text() === 'Update')).toBe(true);
+      expect(w.get('.resource-card-action').text()).toBe(
+        kind === 'plugin' ? 'Awaiting installation' : 'Install',
+      );
     });
     it.each(['required', 'default', 'optional'])(
       'enforces %s controls',
@@ -511,7 +936,7 @@ for (const kind of ['plugin', 'skill'] as const)
     it('requires a guardian for installation', async () => {
       const f = fixture(kind, { sharedAvailable: false });
       const w = await render(kind, f.fetch);
-      const b = w.findAll('button').find((b) => b.text() === 'Update')!;
+      const b = w.get('.resource-card-action');
       expect((b.element as HTMLButtonElement).disabled).toBe(true);
       expect(w.text()).toContain('guardian');
     });
@@ -573,7 +998,7 @@ for (const kind of ['plugin', 'skill'] as const)
       const f = fixture(kind);
       f.version.state = state;
       const w = await render(kind, f.fetch);
-      const b = w.findAll('button').find((b) => b.text() === 'Update')!;
+      const b = w.get('.resource-card-action');
       expect((b.element as HTMLButtonElement).disabled).toBe(true);
     });
     it('filters mixed installations by real kind', async () => {

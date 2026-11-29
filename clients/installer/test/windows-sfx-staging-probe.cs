@@ -3,7 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.Win32;
 
 static class SfxStagingProbe
@@ -13,14 +16,75 @@ static class SfxStagingProbe
         if (!condition) throw new Exception(message);
     }
 
-    static int Main()
+    static int Main(string[] args)
     {
-        try { RunProbe(); return 0; }
+        try
+        {
+            if (args.Length == 1 && args[0] == "integrity-logic")
+            {
+                ProbeIntegrityLogic();
+                Console.WriteLine("integrity pure-logic probes passed (no filesystem, registry or client changes)");
+            }
+            else if (args.Length == 1 && args[0] == "integrity-readonly")
+            {
+                ProbeIntegrityLogic();
+                int integrity = Setup.GetProcessIntegrityLevel();
+                Console.WriteLine("TokenIntegrityLevel=" + integrity + " admin=" + Setup.GetElevation());
+                ProbeIntegrityDecision(() => integrity, integrity >= 8192, null);
+                Console.WriteLine("integrity read-only probe passed (no filesystem, registry or client changes)");
+            }
+            else if (args.Length == 1 && args[0] == "tray-stop")
+            {
+                ProbeTrayStop();
+                ProbeUpgradeOrdering();
+                Console.WriteLine("tray stop and upgrade ordering probes passed");
+            }
+            else RunProbe();
+            return 0;
+        }
         catch (Exception error) { Console.Error.WriteLine(Setup.DescribeFailure(error)); return 1; }
+    }
+
+    // These options never call RunProbe, PrepareUpgrade or any installation API.
+    static void ProbeIntegrityLogic()
+    {
+        foreach (int rid in new int[] { -1, 0, 4096, 8191 })
+            ProbeIntegrityDecision(() => rid, false, null);
+        foreach (int rid in new int[] { 8192, 8448, 12288, 16384 })
+            ProbeIntegrityDecision(() => rid, true, null);
+        var denied = new System.ComponentModel.Win32Exception(5);
+        ProbeIntegrityDecision(() => { throw denied; }, false, denied);
+        var malformed = new InvalidDataException("malformed token fixture");
+        ProbeIntegrityDecision(() => { throw malformed; }, false, malformed);
+    }
+
+    static void ProbeIntegrityDecision(Func<int> read, bool allowed, Exception expectedCause)
+    {
+        bool reachedSideEffects = false;
+        int reads = 0;
+        try
+        {
+            Setup.RequireInstallIntegrity(() => { reads++; return read(); });
+            reachedSideEffects = true; // logical marker only; never create logs/staging or stop a client
+        }
+        catch (InvalidOperationException error)
+        {
+            Expect(!allowed, "Medium/High integrity must pass the integrity gate");
+            Expect(error.Message.Contains("未创建日志或暂存目录"), "failure must explain the pre-write refusal");
+            if (expectedCause != null)
+                Expect(object.ReferenceEquals(error.InnerException, expectedCause)
+                    && error.Message.Contains("无法读取"), "token read failure must fail closed with its cause");
+            else
+                Expect(error.Message.Contains("Low") && error.Message.Contains("管理员组")
+                    && error.Message.Contains("8192"), "Low refusal must explain label inheritance, not group membership");
+        }
+        Expect(reads == 1 && reachedSideEffects == allowed, "integrity decision must precede all side effects");
     }
 
     static void RunProbe()
     {
+        ProbeTrayStop();
+        ProbeUpgradeOrdering();
         Setup.ConfigurePaths();
         string originalTemp = Environment.GetEnvironmentVariable("TEMP");
         string originalTmp = Environment.GetEnvironmentVariable("TMP");
@@ -108,6 +172,63 @@ static class SfxStagingProbe
             Environment.SetEnvironmentVariable("TMP", originalTmp);
             Setup.DeleteDirectoryBestEffort(fixture);
         }
+    }
+
+    static void ProbeUpgradeOrdering()
+    {
+        var order = new List<string>();
+        try
+        {
+            Setup.PrepareUpgrade(() => { throw new UnauthorizedAccessException(); },
+                () => { order.Add("stop"); return true; }, path => order.Add("cleanup"));
+            throw new Exception("staging denial must propagate");
+        }
+        catch (UnauthorizedAccessException) { Expect(order.Count == 0, "staging denial must not stop the existing tray"); }
+        string stage = Setup.PrepareUpgrade(() => { order.Add("prepare"); return "fixture"; },
+            () => { order.Add("stop"); return false; }, path => order.Add("cleanup:" + path));
+        Expect(stage == null && string.Join(",", order) == "prepare,stop,cleanup:fixture",
+            "stop refusal must clean only the new staging directory");
+        order.Clear();
+        stage = Setup.PrepareUpgrade(() => { order.Add("prepare"); return "fixture"; },
+            () => { order.Add("stop"); return true; }, path => order.Add("cleanup"));
+        Expect(stage == "fixture" && string.Join(",", order) == "prepare,stop",
+            "successful upgrade retains staging for the transaction");
+    }
+
+    static void ProbeTrayStop()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string key = Setup.Key(root);
+        Expect(Setup.StopRunning(root, 0), "no tray lock means no wait");
+        var security = new EventWaitHandleSecurity();
+        var user = WindowsIdentity.GetCurrent().User;
+        security.AddAccessRule(new EventWaitHandleAccessRule(user, EventWaitHandleRights.Modify, AccessControlType.Allow));
+        bool created;
+        using (var exit = new EventWaitHandle(false, EventResetMode.ManualReset, key + "-exit", out created, security))
+        {
+            Expect(created && Setup.StopRunning(root, 0), "can signal an event without Synchronize rights");
+            Expect(exit.WaitOne(0), "tray exit event was signaled");
+        }
+        using (var ready = new ManualResetEvent(false))
+        using (var release = new ManualResetEvent(false))
+        {
+            var owner = new Thread(() => {
+                using (var trayLock = new Mutex(true, key))
+                {
+                    ready.Set();
+                    release.WaitOne();
+                    trayLock.ReleaseMutex();
+                }
+            });
+            owner.Start();
+            try
+            {
+                Expect(ready.WaitOne(5000), "tray mutex fixture started");
+                Expect(!Setup.StopRunning(root, 0), "cannot proceed while tray lock is owned");
+            }
+            finally { release.Set(); owner.Join(); }
+        }
+        Expect(Setup.StopRunning(root, 0), "can continue when tray exits");
     }
 
     static void ProbeElevatedRejects(string fixture, Action<string> record)

@@ -58,7 +58,7 @@ test('R4 unreachable shell can recover by an authenticated push without restarti
     false,
   );
 });
-test('Overview reconnect requires CSRF and uses the existing shell snapshot command', async (t) => {
+test('Overview reconnect requires CSRF, discovers IPC and sends the platform revalidation command', async (t) => {
   const f = await shellRuntimePeer(t);
   const path = '/auriga/shell/command';
   const command = { method: 'POST', body: { action: 'reconnect' } };
@@ -74,7 +74,7 @@ test('Overview reconnect requires CSRF and uses the existing shell snapshot comm
   );
   assert.equal(
     f.connection.calls.some((c) => c.action === 'reconnect'),
-    false,
+    true,
   );
 });
 test('R4 closing a native RPC discards the result without issuing a shared cancel or logout', async (t) => {

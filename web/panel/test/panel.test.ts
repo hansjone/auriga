@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { registerPanel, type AurigaTeamPanel } from '../src/index';
 import { mountPanel, NativeWrapper } from './native-host';
 const wrappers: NativeWrapper[] = [];
@@ -55,6 +55,28 @@ it('host presentation changes preserve resource filters and selected tab', async
   await wrapper.setProps({ context: { ...before, locale: 'en' } });
   await vi.waitFor(() => expect(wrapper.text()).toContain('No shared'));
 });
+it('unchanged host snapshots and repeated active-tab clicks preserve DOM and requests', async () => {
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ items: [] }), {
+    headers: { 'content-type': 'application/json' },
+  }));
+  const context = { mode: 'connect' as const, protocol: 1, locale: 'en', fetch };
+  const wrapper = mountPanel(context);
+  wrappers.push(wrapper);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const input = wrapper.get('input').element;
+  const tab = wrapper.findAll('[role="tab"]')[0].element!;
+  const calls = fetch.mock.calls.length;
+  input.focus();
+  for (let i = 0; i < 5; i++) {
+    await wrapper.setProps({ context: { ...context } });
+    wrapper.element.showTab('market');
+  }
+  expect(wrapper.get('input').element).toBe(input);
+  expect(wrapper.findAll('[role="tab"]')[0].element).toBe(tab);
+  expect(wrapper.element.shadowRoot!.activeElement).toBe(input);
+  expect(fetch.mock.calls.length).toBe(calls);
+});
+
 it('native tabs support keyboard navigation', () => {
   const wrapper = mountPanel({ locale: 'en' });
   wrappers.push(wrapper);
@@ -73,8 +95,16 @@ it('has no product palette, font stack or standalone theme controls', () => {
   wrappers.push(wrapper);
   const css = wrapper.element.shadowRoot!.querySelector('style')!.textContent!;
   expect(css).not.toMatch(
-    /#[0-9a-f]{3,8}\b|color-mix|prefers-color-scheme|data-theme\s*=|font-family\s*:/i,
+    /#[0-9a-f]{3,8}\b|prefers-color-scheme|data-theme\s*=|font-family\s*:/i,
   );
+  const themeLine =
+    /color-mix\(\s*in srgb,\s*var\(--dsw-alias-label-primary, CanvasText\) (\d+%),\s*var\(--dsw-alias-bg-layer-1, Canvas\)\s*\)/g;
+  expect([...css.matchAll(themeLine)].map((mix) => mix[1])).toEqual([
+    '36%',
+    '50%',
+  ]);
+  expect(css.replace(themeLine, '')).not.toContain('color-mix');
+  expect(css).toContain('var(--resource-line, currentColor');
   expect(css).toContain('font: inherit');
   expect(css).toContain('--dsw-alias-state-error-primary');
   expect(css).toContain('--dsw-focus-ring-color');

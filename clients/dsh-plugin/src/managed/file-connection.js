@@ -297,15 +297,15 @@ export async function createManagedFileConnection(options) {
     mode: 0o700,
   });
   const owner = business.host.peer.id;
-  async function refresh() {
+  async function refresh(force = false) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
       if (closed || rejected || !currentMaterial()) {
         publish('revoked');
         return;
       }
-      if (verified && verified.until - Date.now() > 60000) return;
-      if (Date.now() < retryAt) return;
+      if (!force && verified && verified.until - Date.now() > 60000) return;
+      if (!force && Date.now() < retryAt) return;
       const expected = generation;
       const verifiedAtStart = verified;
       const controller = new AbortController();
@@ -443,7 +443,15 @@ export async function createManagedFileConnection(options) {
           }, 1000);
           timer.unref();
         },
-        async command(/** @type {string} */ action) {
+        async command(
+          /** @type {string} */ action,
+          /** @type {any} */ input = undefined,
+        ) {
+          if (action === 'reconnect') {
+            if (input !== undefined) throw fail('common.validation_failed');
+            await refresh(true);
+            return;
+          }
           if (action !== 'logout') throw fail('common.forbidden');
           rejected = true;
           publish('revoked');

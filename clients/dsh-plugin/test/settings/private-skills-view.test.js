@@ -8,13 +8,30 @@ function text(tree) {
   return (tree?.children ?? []).map(text).join(' ');
 }
 
-test('settings view mounts private skills UI', () => {
+function nodes(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...(tree.children ?? []).flatMap(nodes)];
+}
+
+test('a saved private skills category falls back to account without mounting any skill UI', (t) => {
   const memory = new Map([[SETTINGS_CATEGORY_KEY, 'skills']]);
-  globalThis.sessionStorage = {
-    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
-    setItem: (key, value) => memory.set(key, String(value)),
-    removeItem: (key) => memory.delete(key),
-  };
+  const originalStorage = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'sessionStorage',
+  );
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+      setItem: (key, value) => memory.set(key, String(value)),
+      removeItem: (key) => memory.delete(key),
+    },
+  });
+  t.after(() => {
+    if (originalStorage)
+      Object.defineProperty(globalThis, 'sessionStorage', originalStorage);
+    else delete globalThis.sessionStorage;
+  });
   let cursor = 0;
   const values = [];
   const React = {
@@ -51,7 +68,19 @@ test('settings view mounts private skills UI', () => {
   });
   const tree = Settings({ locale: 'zh' });
   const body = text(tree);
-  assert.match(body, /私有技能/);
-  assert.match(body, /SKILL\.md/);
-  assert.match(body, /新建／导入|刷新/);
+  assert.doesNotMatch(body, /私有技能|Private skills|SKILL\.md|新建／导入/);
+  assert.equal(
+    nodes(tree).some(
+      (node) => node.props?.['data-settings-panel'] === 'skills',
+    ),
+    false,
+  );
+  const active = nodes(tree).find(
+    (node) => node.props?.['aria-current'] === 'page',
+  );
+  assert.equal(text(active).trim(), '账户');
+  const account = nodes(tree).find(
+    (node) => node.props?.['data-settings-panel'] === 'account',
+  );
+  assert.ok(account && !account.props.hidden);
 });

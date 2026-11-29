@@ -5176,8 +5176,7 @@
         },
         "required": [
           "model",
-          "messages",
-          "max_tokens"
+          "messages"
         ],
         "additionalProperties": false
       },

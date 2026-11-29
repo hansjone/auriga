@@ -8,7 +8,7 @@ export const loginStyles = `
   --al-muted: var(--dsw-alias-label-secondary, rgb(97 102 107));
   --al-page: var(--dsw-alias-bg-layer-1, rgb(255 255 255));
   --al-surface: var(--dsw-alias-bg-layer-2, rgb(255 255 255));
-  --al-line: var(--dsw-alias-border-l2, #0000001a);
+  --al-line: color-mix(in srgb, var(--al-fg) 36%, var(--al-page));
   --al-accent: var(--dsw-alias-state-business-primary, rgb(65 118 230));
   --al-on-accent: #fff;
   --al-error: var(--dsw-alias-state-error-primary, rgb(236 19 19));
@@ -26,7 +26,6 @@ export const loginStyles = `
     --al-muted: var(--dsw-alias-label-secondary, rgb(207 211 214));
     --al-page: var(--dsw-alias-bg-layer-1, rgb(35 35 36));
     --al-surface: var(--dsw-alias-bg-layer-2, rgb(44 44 46));
-    --al-line: var(--dsw-alias-border-l2, #ffffff1f);
     --al-accent: var(--dsw-alias-state-business-primary, rgb(122 170 255));
     --al-on-accent: rgb(15 17 21);
     --al-error: var(--dsw-alias-state-error-primary, rgb(242 90 90));

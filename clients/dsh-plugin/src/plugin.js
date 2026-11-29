@@ -417,8 +417,8 @@ export async function apply(ctx, config) {
                 'auriga-dsh: network provider',
               );
             });
-            connectCtx.inject(['llm'], async (llmCtx) => {
-              modelProvider = llmCtx.llm;
+            connectCtx.inject(['credentials'], async (llmCtx) => {
+              modelProvider = llmCtx.credentials;
               detachModels = await owned?.runtime.attachModels(modelProvider);
               llmCtx.effect(
                 () => () => {
@@ -426,7 +426,7 @@ export async function apply(ctx, config) {
                   detachModels?.();
                   detachModels = undefined;
                 },
-                'auriga-dsh: public model adapter',
+                'auriga-dsh: native model credentials',
               );
             });
             // Keep settings/retry ownership alive even when the platform is down.

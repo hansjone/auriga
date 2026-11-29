@@ -121,6 +121,96 @@ static class Setup
             return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    const int TokenIntegrityLevel = 25;
+    const uint TokenQuery = 0x0008;
+    const int ErrorInsufficientBuffer = 122;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SidAndAttributes
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TokenMandatoryLabel
+    {
+        public SidAndAttributes Label;
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetTokenInformation(IntPtr token, int informationClass, IntPtr information,
+        int informationLength, out int returnLength);
+
+    // Read the process token, not administrator membership or TokenElevation.
+    // Neither of those implies a Medium/High mandatory integrity label.
+    public static int GetProcessIntegrityLevel()
+    {
+        IntPtr token;
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery, out token))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        IntPtr buffer = IntPtr.Zero;
+        try
+        {
+            int length;
+            bool sized = GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out length);
+            int error = Marshal.GetLastWin32Error();
+            if (sized || error != ErrorInsufficientBuffer)
+                throw new Win32Exception(error, "Cannot size TokenIntegrityLevel.");
+            int headerLength = Marshal.SizeOf(typeof(TokenMandatoryLabel));
+            if (length < headerLength || length > 65536)
+                throw new InvalidDataException("Invalid TokenIntegrityLevel buffer length.");
+            buffer = Marshal.AllocHGlobal(length);
+            int returned;
+            if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, length, out returned))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (returned < headerLength || returned > length)
+                throw new InvalidDataException("Invalid TokenIntegrityLevel result length.");
+            var label = (TokenMandatoryLabel)Marshal.PtrToStructure(buffer, typeof(TokenMandatoryLabel));
+            long offset = label.Label.Sid.ToInt64() - buffer.ToInt64();
+            // A mandatory integrity SID is S-1-16-RID: header + one subauthority.
+            // Bound the pointer before dereferencing the variable-sized native SID.
+            if (offset < headerLength || offset > returned - 12)
+                throw new InvalidDataException("Invalid TokenIntegrityLevel SID pointer.");
+            byte[] sid = new byte[12];
+            Marshal.Copy(label.Label.Sid, sid, 0, sid.Length);
+            if (sid[0] != 1 || sid[1] != 1 || sid[2] != 0 || sid[3] != 0 || sid[4] != 0
+                || sid[5] != 0 || sid[6] != 0 || sid[7] != 16)
+                throw new InvalidDataException("Invalid mandatory integrity SID.");
+            uint rid = BitConverter.ToUInt32(sid, 8);
+            if (rid > int.MaxValue) throw new InvalidDataException("Invalid integrity RID.");
+            return (int)rid;
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+            CloseHandle(token);
+        }
+    }
+
+    internal static void RequireInstallIntegrity(Func<int> readIntegrity)
+    {
+        int integrity;
+        try { integrity = readIntegrity(); }
+        catch (Exception error)
+        {
+            throw new InvalidOperationException("无法读取安装进程的 TokenIntegrityLevel；为安全起见已拒绝安装，未创建日志或暂存目录。", error);
+        }
+        if (integrity < 8192)
+            throw new InvalidOperationException("安装进程完整性级别过低（TokenIntegrityLevel=" + integrity
+                + "，要求至少 Medium/8192），已拒绝安装，未创建日志或暂存目录。"
+                + "安装 EXE 继承 Low 强制完整性标签会使启动进程受到写入限制；管理员组成员身份或提升标志不代表高完整性。"
+                + "请由构建/发布维护者核查 EXE 的完整性标签及其继承来源。");
+    }
+
     public static bool IsSafeVersionId(string id)
     {
         return !string.IsNullOrEmpty(id) && SafeVersionId.IsMatch(id);
@@ -332,6 +422,7 @@ static class Setup
         string temp = null;
         try
         {
+            RequireInstallIntegrity(GetProcessIntegrityLevel);
             // Resolve the install root before staging so a silent upgrade of the
             // previous Program Files default (or any registered location) keeps
             // that root instead of falling through to the new per-user default.
@@ -483,17 +574,21 @@ static class Setup
         Func<string, Func<string>, string> attempt = (label, parentPath) =>
         {
             string candidate = "(unresolved)";
+            string phase = "resolve";
             try
             {
                 candidate = Path.GetFullPath(Path.Combine(parentPath(), suffix));
                 if (!tried.Add(candidate)) return null;
                 report("staging candidate=" + label + " path=" + candidate);
                 string parent = Path.GetDirectoryName(candidate);
+                phase = "check-parent";
                 if (elevated) CheckElevatedDirectory(parent, false);
+                phase = "create-directory";
                 if (!CreateDirectory(FileSystemPath(candidate), IntPtr.Zero))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 if (elevated)
                 {
+                    phase = "check-created-directory";
                     try { CheckElevatedDirectory(candidate, true); }
                     catch (Exception)
                     {
@@ -507,7 +602,8 @@ static class Setup
             }
             catch (Exception error)
             {
-                string failure = "staging failed candidate=" + label + " path=" + candidate + " " + DescribeFailure(error);
+                string failure = "staging failed candidate=" + label + " path=" + candidate
+                    + " phase=" + phase + " " + DescribeFailure(error);
                 failures.Add(failure);
                 report(failure);
                 return null;
@@ -526,6 +622,20 @@ static class Setup
         else selected = selected ?? attempt("LocalAppData", () => SpecialDirectory(Environment.SpecialFolder.LocalApplicationData));
         if (selected == null) throw new IOException(string.Join(Environment.NewLine, failures.ToArray()));
         return selected;
+    }
+
+    // Prepare staging before asking the current application to stop. The caller
+    // owns the staging directory only after both steps succeed.
+    internal static string PrepareUpgrade(Func<string> prepare, Func<bool> stopExisting, Action<string> cleanup)
+    {
+        string directory = prepare();
+        bool ready = false;
+        try
+        {
+            ready = stopExisting();
+            return ready ? directory : null;
+        }
+        finally { if (!ready) cleanup(directory); }
     }
 
     public static void DeleteDirectoryBestEffort(string path)
@@ -659,12 +769,15 @@ static class Setup
     {
         string key = Key(root);
         EventWaitHandle exit;
-        if (EventWaitHandle.TryOpenExisting(key + "-exit", out exit)) using (exit) exit.Set();
+        if (EventWaitHandle.TryOpenExisting(key + "-exit", EventWaitHandleRights.Modify, out exit))
+            using (exit) exit.Set();
         DateTime until = DateTime.UtcNow.AddSeconds(seconds);
         for (;;)
         {
-            bool created;
-            using (var mutex = new Mutex(false, key, out created))
+            Mutex trayLock;
+            if (!Mutex.TryOpenExisting(key, MutexRights.Synchronize | MutexRights.Modify, out trayLock))
+                return true;
+            using (var mutex = trayLock)
             {
                 bool owned;
                 try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; }
@@ -1233,13 +1346,13 @@ sealed class Wizard : Form
         }
         if (page == PageLocation)
         {
-            if (ValidateLocation(false)) Show(PageTasks);
+            if (ValidateLocation()) Show(PageTasks);
             return;
         }
         if (page == PageTasks) { Show(PageReady); return; }
         if (page == PageReady)
         {
-            if (ValidateLocation(true)) StartInstall();
+            if (ValidateLocation()) StartInstall();
             return;
         }
         if (page == PageFinish)
@@ -1251,7 +1364,7 @@ sealed class Wizard : Form
 
     bool Fail(string message) { MessageBox.Show(this, message, Setup.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
 
-    bool ValidateLocation(bool stopRunning)
+    bool ValidateLocation()
     {
         string path = folder.Text.Trim();
         try
@@ -1298,9 +1411,22 @@ sealed class Wizard : Form
             existingRoot = path;
             existingVersion = "";
         }
-        if (stopRunning && existingRoot != null && !Setup.StopRunning(existingRoot, 120))
-            return Fail(Setup.Brand + " 正在运行，无法自动退出。请先关闭 " + Setup.Brand + "（托盘菜单“退出”，旧版本请关闭其命令行窗口）后再点击“升级”。");
         return true;
+    }
+
+    bool StopExistingForUpgrade()
+    {
+        if (existingRoot == null) return true;
+        const string retry = "请先从托盘菜单选择“退出”（旧版本请关闭其命令行窗口），再点击“升级”。";
+        try
+        {
+            if (Setup.StopRunning(existingRoot, 120)) return true;
+            return Fail(Setup.Brand + " 正在运行，无法自动退出。" + retry);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Fail("安装程序没有权限请求 " + Setup.Brand + " 退出。" + retry);
+        }
     }
 
     void AppendDetail(string text)
@@ -1361,6 +1487,9 @@ sealed class Wizard : Form
 
     void StartInstall()
     {
+        // Reject before opening a log, preparing staging, or stopping a client.
+        try { Setup.RequireInstallIntegrity(Setup.GetProcessIntegrityLevel); }
+        catch (Exception error) { Fail(error.Message); return; }
         var logFailures = new List<string>();
         try
         {
@@ -1368,7 +1497,9 @@ sealed class Wizard : Form
             logWriter = Setup.OpenSetupLog(elevated, logFailures.Add, out logFile);
             Log("setup " + version + " -> " + folder.Text + " elevated=" + elevated);
             foreach (string line in logFailures) Log(line);
-            temp = Setup.CreateStagingDirectory(folder.Text, elevated, Log);
+            temp = Setup.PrepareUpgrade(
+                () => Setup.CreateStagingDirectory(folder.Text, elevated, Log),
+                StopExistingForUpgrade, Setup.DeleteDirectoryBestEffort);
         }
         catch (Exception e)
         {
@@ -1376,6 +1507,11 @@ sealed class Wizard : Form
             CloseLog();
             string where = logFile ?? ("（未能创建日志文件）" + Environment.NewLine + string.Join(Environment.NewLine, logFailures.ToArray()));
             Fail("无法准备临时安装目录：\n" + e.Message + "\n\n安装日志：" + where);
+            return;
+        }
+        if (temp == null)
+        {
+            CloseLog();
             return;
         }
         cancelFile = Path.Combine(temp, "decision");

@@ -6538,8 +6538,7 @@
       },
       "required": [
         "model",
-        "messages",
-        "max_tokens"
+        "messages"
       ],
       "additionalProperties": false
     },
@@ -6911,8 +6910,7 @@
       },
       "required": [
         "model",
-        "messages",
-        "max_tokens"
+        "messages"
       ],
       "additionalProperties": false,
       "allOf": [
@@ -7139,7 +7137,6 @@
       "required": [
         "model",
         "messages",
-        "max_tokens",
         "stream"
       ],
       "additionalProperties": false,

@@ -138,6 +138,48 @@ function installA(f) {
   return a;
 }
 
+test('successful standalone upgrade clears superseded tray failure without losing history or policy', (t) => {
+  const f = fixture(t);
+  installA(f);
+  const file = join(f.root, 'desktop-update.json');
+  const failed = {
+    phase: 'failed',
+    error: 'updateFailed',
+    stage: 'verify-package',
+    failure: { code: 'desktop.package_invalid' },
+    downloadedBytes: 100,
+    totalBytes: 100,
+    autoDownload: false,
+    channelWatermarks: { stable: { highestSequence: 17 } },
+    lastAttempt: { targetVersion: '2.0.0', result: 'failed' },
+  };
+  writeFileSync(file, JSON.stringify(failed));
+  assert.throws(
+    () =>
+      put(f, { name: 'broken', pluginVersion: '3.0.0' }, {
+        smoke() {
+          throw new Error('fixture smoke failed');
+        },
+      }),
+    /fixture smoke failed/,
+  );
+  assert.deepEqual(JSON.parse(text(file)), failed);
+  put(f, { name: 'older', pluginVersion: '1.5.0' });
+  assert.deepEqual(JSON.parse(text(file)), failed);
+  put(f, { name: 'new', pluginVersion: '3.0.0' });
+  assert.deepEqual(JSON.parse(text(file)), {
+    ...failed,
+    phase: 'idle',
+    error: null,
+    stage: null,
+    failure: null,
+    applyRetry: null,
+    downloadedBytes: 0,
+    totalBytes: 0,
+  });
+  assert.equal(text(join(profileDir(f.dataHome), 'user-setting.txt')), 'keep-me');
+});
+
 test('fresh desktop release keeps the verified core and its closure out of the package-manager tree', (t) => {
   const f = fixture(t);
   const result = put(f, { isolated: true });

@@ -23,14 +23,19 @@ test('standard and native clients coexist and each token operation retains its c
   await platform.revoke('native-token', native.client_id);
   await platform.refresh('legacy-refresh');
   await platform.revoke('legacy-token');
+  let checkpointed;
   await assert.rejects(
     platform.audience(
       'native-refresh',
       {},
       'auriga.ai-gateway',
       native.client_id,
+      async (result) => {
+        checkpointed = result.refresh_token;
+      },
     ),
   );
+  assert.equal(checkpointed, 'refresh');
   assert.deepEqual(
     forms.map((form) => form.get('client_id')),
     [
@@ -121,6 +126,14 @@ test('device credentials require real signature, exact issuer/audience and devic
     return new Response(JSON.stringify({ keys: [jwk] }));
   });
   assert.deepEqual(await platform.verifyDevice(token(claims)), claims);
+  const unavailableKeys = createPlatform(config, async () =>
+    Response.json({ code: 'common.unauthenticated' }, { status: 401 }),
+  );
+  await assert.rejects(unavailableKeys.verifyDevice(token(claims)), (error) => {
+    assert.equal(error.message, 'signing keys unavailable');
+    assert.equal(error.status, undefined);
+    return true;
+  });
   for (const invalid of [
     { ...claims, aud: 'auriga.ai-gateway' },
     { ...claims, iss: 'https://other.example.com' },

@@ -39,6 +39,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/host/model-key': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 原生 DSH 凭据解析器读取平台模型 Bearer Key
+     * @description 仅 OS 已认证的原生后端 IPC。禁止映射为 HTTP/browser/business 操作。只返回专用 AI audience 凭据及真实到期时间，不返回平台/refresh 凭据或可选目标地址。
+     */
+    post: operations['readShellAuthModelKey'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/messages': {
     parameters: {
       query?: never;
@@ -287,7 +307,8 @@ export interface components {
         | 'logout'
         | 'inline_login'
         | 'inline_advance'
-        | 'retry_local_uac';
+        | 'retry_local_uac'
+        | 'reconnect';
       input?: components['schemas']['ShellAuthInlineInput'];
     } & unknown;
     ShellAuthEvent: {
@@ -1463,6 +1484,42 @@ export interface components {
           error: unknown;
         }
     );
+    /** @description OS-authenticated native DSH credential resolver only. Never accepted by browser or business proxy. */
+    ShellAuthModelKeyRequest: {
+      /** @constant */
+      protocolVersion: 1;
+      /** Format: uuid */
+      requestId: string;
+      /** Format: uuid */
+      shellEpoch: string;
+      expectedRevision: number;
+      /** Format: date-time */
+      expiresAt: string;
+    };
+    ShellAuthModelKeyResult: {
+      /** @constant */
+      protocolVersion: 1;
+      /** Format: uuid */
+      requestId: string;
+      /** Format: uuid */
+      shellEpoch: string;
+      revision: number;
+      apiKey?: string;
+      /** Format: date-time */
+      expiresAt?: string;
+      error?: components['schemas']['ShellAuthHostError'];
+    } & (
+      | {
+          error?: never;
+          apiKey: unknown;
+          expiresAt: unknown;
+        }
+      | {
+          apiKey?: never;
+          expiresAt?: never;
+          error: unknown;
+        }
+    );
     FieldError: {
       /** @description JSON Pointer，例如 `/email`。 */
       field: string;
@@ -2103,7 +2160,7 @@ export interface components {
       messages: components['schemas']['ShellAuthopenapi_ai_yaml_components_schemas_ChatMessage'][];
       stream?: boolean;
       /** Format: int64 */
-      max_tokens: number;
+      max_tokens?: number;
       temperature?: number;
       top_p?: number;
       /** @description 首批仅接受最多4个字符串的数组，不接受单字符串stop。 */
@@ -2128,7 +2185,7 @@ export interface components {
       messages: components['schemas']['ShellAuthopenapi_ai_yaml_components_schemas_ChatMessage'][];
       stream: boolean;
       /** Format: int64 */
-      max_tokens: number;
+      max_tokens?: number;
       temperature?: number;
       top_p?: number;
       /** @description 首批仅接受最多4个字符串的数组，不接受单字符串stop。 */
@@ -3951,6 +4008,30 @@ export interface operations {
         };
         content: {
           'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  readShellAuthModelKey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShellAuthModelKeyRequest'];
+      };
+    };
+    responses: {
+      /** @description 成功凭据或安全错误互斥，禁止记录或缓存于浏览器 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShellAuthModelKeyResult'];
         };
       };
     };

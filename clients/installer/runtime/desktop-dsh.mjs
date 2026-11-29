@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertLocalPath } from './host-lock.mjs';
 import { DESKTOP_CORE_DIR } from './verify.mjs';
+import { ensureNativeProvider } from './native-provider-config.mjs';
 
 const coreName = 'auriga-dsh';
 const dir = fileURLToPath(new URL('../../', import.meta.url));
@@ -69,26 +70,38 @@ if (mode === 'plugin') {
   // Reuse DSH's normal bundle, profile and home precedence to read the
   // effective core configuration before pinning the executable and enablement.
   const coreLayer = { packageName: coreName, patches: packaged };
-  const layers = profile.layers.some((layer) => layer.packageName === coreName)
+  let layers = profile.layers.some((layer) => layer.packageName === coreName)
     ? profile.layers.map((layer) =>
         layer.packageName === coreName ? coreLayer : layer,
       )
     : [...profile.layers, coreLayer];
-  const config = boot
-    .composeEntries([
-      boot.readProfilePatches(
-        'dsh',
-        {
-          dir: profileDir,
-          home,
-          patchPath: profile.patchPath,
-          overlays: [],
-        },
-        { ...profile, layers },
-      ),
-    ])
-    .find((row) => row.id === coreName && row.name === coreName)?.config;
-  const coreEntries = packaged
+  const defaultsFile = join(dir, 'auriga', 'defaults.json');
+  let defaults = {};
+  try {
+    defaults = JSON.parse(readFileSync(defaultsFile, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  // Do not inject an in-memory provider default. ConfigEditor recomposes from
+  // disk on every edit and would drop that layer; migration could also mistake
+  // the transient default for a durable declaration. Add the missing provider
+  // through the native settings writer after startup instead.
+  const runtimeProfile = { ...profile, layers };
+  const effectiveEntries = boot.composeEntries([
+    boot.readProfilePatches(
+      'dsh',
+      { dir: profileDir, home, patchPath: profile.patchPath, overlays: [] },
+      runtimeProfile,
+    ),
+  ]);
+  const config = effectiveEntries.find(
+    (row) => row.id === coreName && row.name === coreName,
+  )?.config;
+  // Keep product default selection below user/home settings, not final overlay.
+  const overlayPatches = structuredClone(packaged).filter(
+    (patch) => patch.id !== 'agent-default-model',
+  );
+  const coreEntries = overlayPatches
     .flatMap((patch) => patch.insert ?? [])
     .filter((row) => row.id === coreName && row.name === coreName);
   if (coreEntries.length !== 1)
@@ -97,7 +110,7 @@ if (mode === 'plugin') {
   coreEntry.name = coreUrl;
   coreEntry.disabled = false;
   if (config !== undefined) coreEntry.config = config;
-  packaged.push({
+  overlayPatches.push({
     insert: [
       {
         id: 'auriga-desktop-core-policy',
@@ -110,18 +123,28 @@ if (mode === 'plugin') {
   const overlay = join(working, 'core.yml');
   let runtime;
   try {
-    writeFileSync(overlay, JSON.stringify(packaged), {
+    writeFileSync(overlay, JSON.stringify(overlayPatches), {
       mode: 0o600,
       flag: 'wx',
     });
     runtime = await runProfile({
       environment: boot.loadLayeredEnv('dsh'),
       profile: profileName,
-      resolvedProfile: { profile, installAnchor: anchor },
+      resolvedProfile: { profile: runtimeProfile, installAnchor: anchor },
       patchFiles: [overlay],
       args: mode === 'check' ? ['--port', '0', '--no-open'] : args,
       packageManager: pnpm,
     });
+    // Use the public settings writer, never a final providers overlay: an
+    // overlay would reject every subsequent personal-provider settings edit.
+    if (mode !== 'check') {
+      const modelSetup = await ensureNativeProvider(
+        runtime.ctx.get('settings'),
+        defaults,
+      );
+      if (modelSetup === 'unavailable')
+        console.warn('Auriga native model provider setup unavailable');
+    }
   } finally {
     rmSync(working, { recursive: true, force: true });
   }
