@@ -138,6 +138,69 @@ static class Setup
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AurigaDesktop", "home");
     }
 
+    public static string RegistryUninstallName()
+    {
+        string name = Environment.GetEnvironmentVariable("AURIGA_REGISTRY_KEY");
+        return string.IsNullOrEmpty(name) ? "AurigaDesktop" : name;
+    }
+
+    /// Prefer an uninstall registry InstallLocation, then the previous Program Files
+    /// default, so silent upgrades without -InstallDir keep the existing root.
+    public static string FindExistingInstallRoot()
+    {
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + RegistryUninstallName()))
+            {
+                if (key != null)
+                {
+                    string location = Convert.ToString(key.GetValue("InstallLocation", ""));
+                    if (location.Length > 0 && File.Exists(Path.Combine(location, ".auriga-desktop-install")))
+                        return Path.GetFullPath(location);
+                }
+            }
+        }
+        catch (Exception) { }
+        try
+        {
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(programFiles))
+            {
+                string legacy = Path.Combine(programFiles, FolderName);
+                if (File.Exists(Path.Combine(legacy, ".auriga-desktop-install")))
+                    return Path.GetFullPath(legacy);
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    public static string ExplicitInstallDir(string[] args)
+    {
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg.Equals("-InstallDir", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= args.Length) throw new ArgumentException("-InstallDir requires a path");
+                    return args[i + 1];
+                }
+                if (arg.StartsWith("-InstallDir:", StringComparison.OrdinalIgnoreCase))
+                    return arg.Substring("-InstallDir:".Length);
+            }
+        }
+        string fromEnv = Environment.GetEnvironmentVariable("AURIGA_INSTALL_DIR");
+        return string.IsNullOrEmpty(fromEnv) ? null : fromEnv;
+    }
+
+    public static string ResolveSilentInstallDir(string[] args)
+    {
+        return ExplicitInstallDir(args) ?? FindExistingInstallRoot() ?? DefaultInstallDir();
+    }
+
     static int Start(string[] args)
     {
         bool silent = Array.Exists(args, a => a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase));
@@ -265,9 +328,18 @@ static class Setup
         string temp = null;
         try
         {
-            // Silent setup has no wizard-selected location. Keep TEMP first when safe;
-            // InstallDir and all other arguments are still forwarded unchanged.
-            temp = CreateStagingDirectory(null, GetElevation(), Console.Error.WriteLine);
+            // Resolve the install root before staging so a silent upgrade of the
+            // previous Program Files default (or any registered location) keeps
+            // that root instead of falling through to the new per-user default.
+            string installRoot = ResolveSilentInstallDir(args);
+            if (ExplicitInstallDir(args) == null)
+            {
+                var forwardedArgs = new List<string>(args ?? new string[0]);
+                forwardedArgs.Insert(0, "-InstallDir");
+                forwardedArgs.Insert(1, installRoot);
+                args = forwardedArgs.ToArray();
+            }
+            temp = CreateStagingDirectory(installRoot, GetElevation(), Console.Error.WriteLine);
             string package = Path.Combine(temp, "pkg");
             Directory.CreateDirectory(FileSystemPath(package));
             Console.WriteLine("Unpacking " + Brand + " setup...");
@@ -302,6 +374,13 @@ static class Setup
         return AdministratorsSid.Equals(sid) || SystemSid.Equals(sid) || TrustedInstallerSid.Equals(sid);
     }
 
+    static bool IsCurrentElevatedOwner(IdentityReference sid)
+    {
+        using (var identity = WindowsIdentity.GetCurrent())
+            return identity.User != null && identity.User.Equals(sid)
+                && new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
     // A fresh random name alone is not a security boundary: elevated setup later
     // executes install.ps1 and Node by name. Reject replaceable ancestors, inherited
     // write access on the execution directory, and junctions/drive aliases. This is
@@ -330,7 +409,11 @@ static class Setup
             if ((attributes & FileAttributes.ReparsePoint) != 0)
                 throw new StagingPolicyException("Elevated setup does not use a reparse point: " + current);
             var acl = Directory.GetAccessControl(fsPath, AccessControlSections.Owner | AccessControlSections.Access);
-            if (!IsTrustedDirectoryPrincipal(acl.GetOwner(typeof(SecurityIdentifier))))
+            IdentityReference owner = acl.GetOwner(typeof(SecurityIdentifier));
+            bool leaf = stagingLeaf && string.Equals(current, path, StringComparison.OrdinalIgnoreCase);
+            // A newly created empty staging leaf is owned by the elevated creator;
+            // require a trusted owner only for ancestors we did not just create.
+            if (!IsTrustedDirectoryPrincipal(owner) && !(leaf && IsCurrentElevatedOwner(owner)))
                 throw new StagingPolicyException("Untrusted directory owner: " + current);
             var descriptor = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
             if (descriptor.DiscretionaryAcl == null)
@@ -340,7 +423,6 @@ static class Setup
             // At the leaf also reject creation or inheritable writes to staged files.
             int unsafeRights = (int)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
                 | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x50000000; // GENERIC_ALL / GENERIC_WRITE
-            bool leaf = stagingLeaf && string.Equals(current, path, StringComparison.OrdinalIgnoreCase);
             if (leaf) unsafeRights |= (int)FileSystemRights.Write;
             foreach (GenericAce ace in descriptor.DiscretionaryAcl)
             {
@@ -423,9 +505,16 @@ static class Setup
             }
         };
         string selected = string.IsNullOrEmpty(installRoot) ? null : attempt("install-sibling", () => InstallParent(installRoot));
-        selected = selected ?? attempt("TEMP", Path.GetTempPath)
-            ?? (elevated ? attempt("ProgramFiles", () => SpecialDirectory(Environment.SpecialFolder.ProgramFiles))
-                         : attempt("LocalAppData", () => SpecialDirectory(Environment.SpecialFolder.LocalApplicationData)));
+        selected = selected ?? attempt("TEMP", Path.GetTempPath);
+        if (elevated)
+        {
+            // User-profile TEMP usually fails the elevated ACL walk. Prefer
+            // machine-scoped parents that Administrators already own.
+            selected = selected
+                ?? attempt("ProgramData", () => SpecialDirectory(Environment.SpecialFolder.CommonApplicationData))
+                ?? attempt("ProgramFiles", () => SpecialDirectory(Environment.SpecialFolder.ProgramFiles));
+        }
+        else selected = selected ?? attempt("LocalAppData", () => SpecialDirectory(Environment.SpecialFolder.LocalApplicationData));
         if (selected == null) throw new IOException(string.Join(Environment.NewLine, failures.ToArray()));
         return selected;
     }
@@ -877,31 +966,21 @@ sealed class Wizard : Form
         catch (Exception) { }
     }
 
-    static string RegistryName
-    {
-        get
-        {
-            string name = Environment.GetEnvironmentVariable("AURIGA_REGISTRY_KEY");
-            return string.IsNullOrEmpty(name) ? "AurigaDesktop" : name;
-        }
-    }
+    static string RegistryName { get { return Setup.RegistryUninstallName(); } }
 
     void DetectExisting()
     {
         try
         {
-            using (var key = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + RegistryName))
-            {
-                if (key == null) return;
-                string location = Convert.ToString(key.GetValue("InstallLocation", ""));
-                if (location.Length > 0 && File.Exists(Path.Combine(location, ".auriga-desktop-install")))
-                {
-                    existingRoot = Path.GetFullPath(location);
-                    existingVersion = Convert.ToString(key.GetValue("DisplayVersion", ""));
-                }
-            }
+            existingRoot = Setup.FindExistingInstallRoot();
             if (existingRoot != null)
             {
+                using (var key = Registry.CurrentUser.OpenSubKey(
+                    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + RegistryName))
+                {
+                    if (key != null)
+                        existingVersion = Convert.ToString(key.GetValue("DisplayVersion", ""));
+                }
                 using (var run = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
                 {
                     if (run != null)

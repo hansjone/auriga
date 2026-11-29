@@ -25,6 +25,28 @@ $ErrorActionPreference = 'Stop'
 $BrandName = 'Auriga DSH'
 $payload = Join-Path $PSScriptRoot 'payload'
 . (Join-Path $payload 'auriga\launcher\shell-integration.ps1')
+function Resolve-ExistingDesktopInstall([string]$Key) {
+  $uninstall = Join-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' $Key
+  if (Test-Path -LiteralPath $uninstall) {
+    $location = [string](Get-ItemProperty -LiteralPath $uninstall).InstallLocation
+    if ($location -and (Test-Path -LiteralPath (Join-Path $location '.auriga-desktop-install'))) {
+      return [IO.Path]::GetFullPath($location)
+    }
+  }
+  if ($env:ProgramFiles) {
+    $legacy = Join-Path $env:ProgramFiles 'Auriga DSH'
+    if (Test-Path -LiteralPath (Join-Path $legacy '.auriga-desktop-install')) {
+      return [IO.Path]::GetFullPath($legacy)
+    }
+  }
+  return $null
+}
+# Without an explicit install root, keep a registered or previous Program Files
+# installation instead of falling through to the new per-user default.
+if (-not $PSBoundParameters.ContainsKey('InstallDir') -and -not $env:AURIGA_INSTALL_DIR) {
+  $existingInstall = Resolve-ExistingDesktopInstall $RegistryKey
+  if ($existingInstall) { $InstallDir = $existingInstall }
+}
 # A caller may hand us a path that still carries its own quotes (AURIGA_* variables written
 # as "D:\X\", or a Windows command line where a trailing backslash escaped the closing quote
 # and left it glued to the value). Strip quotes/whitespace and the trailing separator before

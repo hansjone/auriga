@@ -167,7 +167,7 @@ node payload/auriga/runtime/cli.mjs install --payload payload --root <独立安�
 7. 完成：勾选“立即启动 Auriga DSH”（默认勾选）时通过 `explorer.exe` 降权以标准用户权限启动托盘程序，避免日常托盘运行在管理员权限下。安装完成后，安装脚本为当前用户授予安装根目录与用户数据目录的维护权限（内置 Python 运行时目录保持独立只读防篡改 ACL），保证应用内更新与托盘设置可免提权正常工作。卸载时保留的用户数据在重装前会清除 profile 关键文件只读属性并探测 `cordis.yml` 可写，避免自检因旧 ACL/只读属性失败。
 
 升级时向导先通过命名事件请求运行中的托盘退出（托盘停止 DSH 后释放单实例锁）；旧版无托盘的命令行窗口仍在运行时提示用户先关闭。
-自动化安装用 `/VERYSILENT`，路径沿用 `AURIGA_INSTALL_DIR` 等环境变量或 `-InstallDir` 参数；升级沿用原安装的数据目录。
+自动化安装用 `/VERYSILENT`。未显式给出 `-InstallDir` / `AURIGA_INSTALL_DIR` 时，先解析卸载登记或旧默认 `%ProgramFiles%\Auriga DSH` 既有安装，再回落到个人目录；升级沿用原安装根与数据目录。
 
 “应用和功能”登记：显示名、版本、发布者、图标（`bin\auriga.ico`）、大小（KiB）、安装日期、卸载命令。
 开始菜单建 `Auriga DSH` 与 `卸载 Auriga DSH` 两个快捷方式。
