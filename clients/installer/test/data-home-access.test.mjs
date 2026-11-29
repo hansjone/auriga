@@ -141,63 +141,33 @@ test(
     const profile = join(dataHome, 'profiles', 'auriga');
     mkdirSync(profile, { recursive: true });
     writeFileSync(join(profile, 'cordis.yml'), '[]\n');
-    // Owner must not be Administrators: an elevated runner is in that group and
-    // would keep implicit WRITE_DAC. SYSTEM owns; Admins/user get Modify only
-    // (no ChangePermissions), so ordinary writes work while Set-Acl fails.
-    const acl = spawnSync(
-      systemTool('WindowsPowerShell/v1.0/powershell'),
-      [
-        '-NoProfile',
-        '-Command',
-        `
-$ErrorActionPreference = 'Stop'
-$path = $env:AURIGA_TEST_DATA_HOME
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-Object Security.Principal.WindowsPrincipal($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  Write-Output 'SKIP_NOT_ELEVATED'
-  exit 0
-}
-$system = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
-$admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
-$acl = Get-Acl -LiteralPath $path
-$acl.SetAccessRuleProtection($true, $false)
-$acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
-$inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-  $system, 'FullControl', $inherit, 'None', 'Allow')))
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-  $admins, 'Modify', $inherit, 'None', 'Allow')))
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-  $identity.User, 'Modify', $inherit, 'None', 'Allow')))
-$acl.SetOwner($system)
-Set-Acl -LiteralPath $path -AclObject $acl
-[IO.File]::WriteAllText((Join-Path $path 'profiles\\auriga\\cordis.yml'), ('[]' + [char]10))
-try {
-  $probe = Get-Acl -LiteralPath $path
-  $probe.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-    $identity.User, 'Read', 'None', 'None', 'Allow')))
-  Set-Acl -LiteralPath $path -AclObject $probe
-  throw 'WRITE_DAC unexpectedly succeeded'
-} catch {
-  if ($_.Exception.Message -eq 'WRITE_DAC unexpectedly succeeded') { throw }
-}
-Write-Output 'WRITE_DAC_DENIED'
-`,
-      ],
-      {
-        env: { ...process.env, AURIGA_TEST_DATA_HOME: dataHome },
-        encoding: 'utf8',
-        windowsHide: true,
-      },
-    );
-    assert.equal(acl.status, 0, acl.stdout + acl.stderr);
-    if (/SKIP_NOT_ELEVATED/.test(acl.stdout)) {
-      t.skip('WRITE_DAC fixture requires an elevated Windows process');
-      return;
-    }
-    assert.match(acl.stdout, /WRITE_DAC_DENIED/);
+    // Elevated runners hold SeRestorePrivilege, so ACL fixtures cannot reliably
+    // deny Set-Acl. Prove the product contract instead: a healthy writable home
+    // succeeds without mutating the DACL (grantCurrentUserModify is never needed).
+    const sddl = (path) => {
+      const result = spawnSync(
+        systemTool('WindowsPowerShell/v1.0/powershell'),
+        [
+          '-NoProfile',
+          '-Command',
+          `(Get-Acl -LiteralPath $env:AURIGA_TEST_DATA_HOME).Sddl`,
+        ],
+        {
+          env: { ...process.env, AURIGA_TEST_DATA_HOME: path },
+          encoding: 'utf8',
+          windowsHide: true,
+        },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      return result.stdout.trim();
+    };
+    const before = sddl(dataHome);
     assert.equal(ensureDataHomeWritable(dataHome).repaired, true);
+    assert.equal(
+      sddl(dataHome),
+      before,
+      'writable home must not require ACL repair / WRITE_DAC',
+    );
     writeFileSync(
       join(profile, 'cordis.yml'),
       '# still writable without WRITE_DAC\n',
