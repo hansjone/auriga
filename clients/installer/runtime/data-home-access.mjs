@@ -161,7 +161,10 @@ export function ensureDataHomeWritable(dataHome) {
     checkAccess();
     return { repaired: true };
   } catch (error) {
-    if (process.platform !== 'win32' || error.code !== 'desktop.data_home_not_writable')
+    if (
+      process.platform !== 'win32' ||
+      error.code !== 'desktop.data_home_not_writable'
+    )
       throw error;
     // Preserve the existing repair path for a genuinely inaccessible kept
     // home, but never require WRITE_DAC to use a healthy one.
