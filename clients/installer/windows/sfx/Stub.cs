@@ -428,8 +428,13 @@ static class Setup
             {
                 var rule = ace as QualifiedAce;
                 if (rule == null) throw new StagingPolicyException("Unsupported directory ACL: " + current);
+                // A freshly created elevated leaf grants Modify to its creator user SID
+                // (e.g. local Administrator), which is not the BuiltinAdministrators group.
+                // Accept that creator on the leaf only; ancestors still require trusted SIDs.
                 if (rule.AceQualifier != AceQualifier.AccessAllowed || (rule.AccessMask & unsafeRights) == 0 ||
-                    (!leaf && (rule.AceFlags & AceFlags.InheritOnly) != 0) || IsTrustedDirectoryPrincipal(rule.SecurityIdentifier)) continue;
+                    (!leaf && (rule.AceFlags & AceFlags.InheritOnly) != 0) ||
+                    IsTrustedDirectoryPrincipal(rule.SecurityIdentifier) ||
+                    (leaf && IsCurrentElevatedOwner(rule.SecurityIdentifier))) continue;
                 // CREATOR OWNER is an inheritance placeholder and resolves to the
                 // validated administrator/SYSTEM owner of newly staged objects.
                 if ((rule.AceFlags & AceFlags.InheritOnly) != 0 && rule.SecurityIdentifier.IsWellKnown(WellKnownSidType.CreatorOwnerSid)) continue;
