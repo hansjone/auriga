@@ -150,6 +150,10 @@ node payload/auriga/runtime/cli.mjs install --payload payload --root <独立安�
 
 首次下载的安装程序及公钥需要通过受信的独立渠道核验 SHA-256 或人工预置，不能把 HTTP 首次下载本身当作信任来源。门户 HTTP 下载入口可用不代表首次引导已经具备安全认证。
 
+### Windows 安装范围切换的升级限制
+
+从仍按旧插件布局校验的托盘升级到首个 `plugin.scope=installation` 发行时，旧更新器可能已通过发行签名和整包哈希，却在解包后的 `verify-package` 阶段报 `desktop.package_invalid`：新版包 ID 将安装范围纳入摘要，旧验证器无法验证。此时用新版完整安装器覆盖原安装目录，保留数据，不先卸载；不要关闭签名或包校验。该过渡需用上一稳定版实际安装和候选完整包验收，不能以新版验证器校验新版包代替跨版本验证。
+
 ## Windows exe 安装向导
 
 用户下载件：`AurigaDSH-Setup-<Desktop版本>.exe`。双击以当前用户权限运行（`asInvoker`），不自动请求管理员权限；安装向导支持 HiDPI：
