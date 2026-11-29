@@ -141,8 +141,8 @@ test(
     const profile = join(dataHome, 'profiles', 'auriga');
     mkdirSync(profile, { recursive: true });
     writeFileSync(join(profile, 'cordis.yml'), '[]\n');
-    // Strip ChangePermissions/TakeOwnership from the current user while keeping Modify.
-    // A healthy kept home must pass the writability probe without WRITE_DAC repair.
+    // Owner is Administrators so the current user has no implicit WRITE_DAC.
+    // Grant only Modify, then prove ordinary writes work while Set-Acl fails.
     const acl = spawnSync(
       systemTool('WindowsPowerShell/v1.0/powershell'),
       [
@@ -151,20 +151,34 @@ test(
         `
 $ErrorActionPreference = 'Stop'
 $path = $env:AURIGA_TEST_DATA_HOME
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  Write-Output 'SKIP_NOT_ELEVATED'
+  exit 0
+}
+$admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
 $acl = Get-Acl -LiteralPath $path
 $acl.SetAccessRuleProtection($true, $false)
 $acl.Access | ForEach-Object { [void]$acl.RemoveAccessRule($_) }
 $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-$rule = New-Object Security.AccessControl.FileSystemAccessRule(
-  $identity, 'Modify', $inherit, 'None', 'Allow')
-$acl.AddAccessRule($rule)
+$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+  $admins, 'FullControl', $inherit, 'None', 'Allow')))
+$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+  $identity.User, 'Modify', $inherit, 'None', 'Allow')))
+$acl.SetOwner($admins)
 Set-Acl -LiteralPath $path -AclObject $acl
-$access = (Get-Acl -LiteralPath $path).Access |
-  Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $identity.Value }
-if ($access.FileSystemRights.ToString() -match 'ChangePermissions|TakeOwnership|FullControl') {
-  throw 'fixture still grants WRITE_DAC'
+[IO.File]::WriteAllText((Join-Path $path 'profiles\\auriga\\cordis.yml'), ('[]' + [char]10))
+try {
+  $probe = Get-Acl -LiteralPath $path
+  $probe.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+    $identity.User, 'Read', 'None', 'None', 'Allow')))
+  Set-Acl -LiteralPath $path -AclObject $probe
+  throw 'WRITE_DAC unexpectedly succeeded'
+} catch {
+  if ($_.Exception.Message -eq 'WRITE_DAC unexpectedly succeeded') { throw }
 }
+Write-Output 'WRITE_DAC_DENIED'
 `,
       ],
       {
@@ -174,6 +188,11 @@ if ($access.FileSystemRights.ToString() -match 'ChangePermissions|TakeOwnership|
       },
     );
     assert.equal(acl.status, 0, acl.stdout + acl.stderr);
+    if (/SKIP_NOT_ELEVATED/.test(acl.stdout)) {
+      t.skip('WRITE_DAC fixture requires an elevated Windows process');
+      return;
+    }
+    assert.match(acl.stdout, /WRITE_DAC_DENIED/);
     assert.equal(ensureDataHomeWritable(dataHome).repaired, true);
     writeFileSync(
       join(profile, 'cordis.yml'),

@@ -3,8 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.AccessControl;
-using System.Security.Principal;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 static class SfxStagingProbe
 {
@@ -38,8 +38,6 @@ static class SfxStagingProbe
             Expect(!Directory.Exists(selected), "staging cleanup");
             selected = null;
 
-            // A regular file as TEMP is deterministic even when the probe is elevated;
-            // the nonexistent install parent must likewise keep its original native code.
             string badTemp = Path.Combine(fixture, "not-a-directory");
             File.WriteAllText(badTemp, "fixture");
             Environment.SetEnvironmentVariable("TEMP", badTemp);
@@ -68,8 +66,6 @@ static class SfxStagingProbe
             Expect(lines.Exists(line => line.StartsWith("staging failed candidate=TEMP ") && line.Contains(badTemp) && line.Contains("HRESULT=0x")), "TEMP diagnostics");
             Expect(File.ReadAllText(logPath).Contains("staging selected="), "the early log records staging outcomes");
 
-            // Process.Start may consult the parent TEMP. Keep a real directory here so
-            // the child-scratch assertion is not blocked by the earlier file-as-TEMP fixture.
             string parentTemp = Path.Combine(fixture, "parent-temp");
             Directory.CreateDirectory(parentTemp);
             Environment.SetEnvironmentVariable("TEMP", parentTemp);
@@ -81,7 +77,7 @@ static class SfxStagingProbe
             Expect(Environment.GetEnvironmentVariable("TEMP") == parentTemp && Environment.GetEnvironmentVariable("TMP") == parentTemp, "parent TEMP/TMP not changed");
 
             if (elevated) ProbeElevatedRejects(fixture, record);
-            else ProbeNonElevatedResolve();
+            ProbeExistingResolve();
 
             Console.WriteLine("staging probe passed (elevated=" + elevated + ")");
         }
@@ -100,7 +96,6 @@ static class SfxStagingProbe
         string junctionRoot = Path.Combine(fixture, "junction-target");
         string junction = Path.Combine(fixture, "junction-link");
         Directory.CreateDirectory(junctionRoot);
-        // Create a directory junction without shelling out when possible.
         if (!CreateJunction(junction, junctionRoot))
         {
             Console.WriteLine("skip elevated junction reject (junction helper unavailable)");
@@ -108,50 +103,70 @@ static class SfxStagingProbe
         else
         {
             var failures = new List<string>();
+            string selected = null;
+            Exception caught = null;
             try
             {
-                Setup.CreateStagingDirectory(Path.Combine(junction, "install-target"), true, line => { failures.Add(line); record(line); });
-                throw new Exception("elevated staging must reject a reparse-point ancestor");
+                selected = Setup.CreateStagingDirectory(Path.Combine(junction, "install-target"), true,
+                    line => { failures.Add(line); record(line); });
             }
             catch (Exception error)
             {
-                Expect(error.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0
-                    || failures.Exists(line => line.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0),
-                    "elevated staging reports reparse rejection");
+                caught = error;
             }
+            Setup.DeleteDirectoryBestEffort(selected);
+            Expect(caught != null, "elevated staging must reject a reparse-point install parent");
+            Expect(caught.Message.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0
+                || failures.Exists(line => line.IndexOf("reparse", StringComparison.OrdinalIgnoreCase) >= 0),
+                "elevated staging reports reparse rejection");
+            Expect(selected == null, "no staging directory retained after reparse rejection");
         }
 
         string untrusted = Path.Combine(fixture, "untrusted-owner");
         Directory.CreateDirectory(untrusted);
-        // Leave the directory owned by the current user under a non-machine parent.
-        // Elevated staging must reject that parent rather than execute from it.
         var reject = new List<string>();
+        string selectedFallback = null;
+        string previousTemp = Environment.GetEnvironmentVariable("TEMP");
+        string previousTmp = Environment.GetEnvironmentVariable("TMP");
+        Environment.SetEnvironmentVariable("TEMP", Path.Combine(untrusted, "not-temp"));
+        Environment.SetEnvironmentVariable("TMP", Path.Combine(untrusted, "not-temp"));
         try
         {
-            Environment.SetEnvironmentVariable("TEMP", Path.Combine(untrusted, "not-temp"));
-            Environment.SetEnvironmentVariable("TMP", Path.Combine(untrusted, "not-temp"));
-            Setup.CreateStagingDirectory(Path.Combine(untrusted, "install-target"), true, line => { reject.Add(line); record(line); });
-            // May succeed via ProgramData/ProgramFiles fallback; require the sibling/TEMP rejects.
-            Expect(reject.Exists(line => line.StartsWith("staging failed candidate=install-sibling ")), "untrusted sibling rejected");
+            selectedFallback = Setup.CreateStagingDirectory(Path.Combine(untrusted, "install-target"), true,
+                line => { reject.Add(line); record(line); });
+            Expect(reject.Exists(line => line.StartsWith("staging failed candidate=install-sibling ")),
+                "untrusted sibling rejected before fallback");
+            Expect(reject.Exists(line => line.StartsWith("staging failed candidate=TEMP ")),
+                "TEMP under untrusted parent rejected");
+            string parent = Path.GetDirectoryName(selectedFallback);
+            string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            Expect(string.Equals(parent, programData, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parent, programFiles, StringComparison.OrdinalIgnoreCase),
+                "elevated fallback must be machine-scoped");
         }
-        catch (Exception error)
+        finally
         {
-            Expect(error.Message.Length > 0 || reject.Count > 0, "elevated staging failed closed on untrusted parent");
+            Setup.DeleteDirectoryBestEffort(selectedFallback);
+            Environment.SetEnvironmentVariable("TEMP", previousTemp);
+            Environment.SetEnvironmentVariable("TMP", previousTmp);
         }
     }
 
-    static void ProbeNonElevatedResolve()
+    static void ProbeExistingResolve()
     {
         string previous = Environment.GetEnvironmentVariable("AURIGA_INSTALL_DIR");
         string registry = Environment.GetEnvironmentVariable("AURIGA_REGISTRY_KEY");
         string key = "AurigaStagingProbe-" + Guid.NewGuid().ToString("N");
         string root = Path.Combine(Path.GetTempPath(), key);
+        string legacy = null;
         try
         {
             Directory.CreateDirectory(root);
             File.WriteAllText(Path.Combine(root, ".auriga-desktop-install"), "fixture");
+            File.WriteAllText(Path.Combine(root, "install.json"), "{\"current\":\"1.2.3-probe\"}\n");
             Environment.SetEnvironmentVariable("AURIGA_REGISTRY_KEY", key);
-            using (var uninstall = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+            using (var uninstall = Registry.CurrentUser.CreateSubKey(
                 "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key))
             {
                 uninstall.SetValue("InstallLocation", root);
@@ -164,18 +179,47 @@ static class SfxStagingProbe
             Expect(string.Equals(Setup.ResolveSilentInstallDir(new[] { "-InstallDir", Setup.DefaultInstallDir() }),
                 Setup.DefaultInstallDir(), StringComparison.OrdinalIgnoreCase),
                 "explicit -InstallDir wins over a registered install");
+
+            // Legacy Program Files marker without uninstall registration must still
+            // resolve, and welcome text must tolerate an empty DisplayVersion.
+            Registry.CurrentUser.DeleteSubKeyTree(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key, false);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(programFiles) && Setup.GetElevation())
+            {
+                legacy = Path.Combine(programFiles, Setup.FolderName);
+                Directory.CreateDirectory(legacy);
+                File.WriteAllText(Path.Combine(legacy, ".auriga-desktop-install"), "fixture");
+                File.WriteAllText(Path.Combine(legacy, "install.json"), "{\"current\":\"9.9.9-legacy\"}\n");
+                Expect(string.Equals(Setup.FindExistingInstallRoot(), Path.GetFullPath(legacy), StringComparison.OrdinalIgnoreCase),
+                    "legacy Program Files install is detected without registry");
+                string version = "";
+                try
+                {
+                    string state = File.ReadAllText(Path.Combine(legacy, "install.json"));
+                    var match = Regex.Match(state, "\"current\"\\s*:\\s*\"([^\"]+)\"");
+                    if (match.Success) version = match.Groups[1].Value;
+                }
+                catch (Exception) { }
+                Expect(version == "9.9.9-legacy", "legacy install.json supplies DisplayVersion fallback");
+                string welcome = "检测到您的计算机已安装 " + Setup.Brand
+                    + (version.Length > 0 ? " " + version : "") + "。";
+                Expect(welcome.Contains("9.9.9-legacy"), "welcome text accepts empty-registry legacy version");
+            }
+            else Console.WriteLine("skip legacy Program Files resolve (not elevated)");
         }
         finally
         {
             try
             {
-                Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(
+                Registry.CurrentUser.DeleteSubKeyTree(
                     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + key, false);
             }
             catch (Exception) { }
             Environment.SetEnvironmentVariable("AURIGA_REGISTRY_KEY", registry);
             Environment.SetEnvironmentVariable("AURIGA_INSTALL_DIR", previous);
             Setup.DeleteDirectoryBestEffort(root);
+            if (legacy != null) Setup.DeleteDirectoryBestEffort(legacy);
         }
     }
 

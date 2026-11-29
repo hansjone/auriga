@@ -841,7 +841,7 @@ sealed class Wizard : Form
     readonly object logLock = new object();
     StreamWriter logWriter;
     int page;
-    string version = "?", existingRoot, existingVersion, logFile, cancelFile, temp;
+    string version = "?", existingRoot, existingVersion = "", logFile, cancelFile, temp;
     long unpackedBytes;
     volatile bool cancelRequested, canCancel = true;
     bool installing, succeeded;
@@ -978,22 +978,32 @@ sealed class Wizard : Form
         try
         {
             existingRoot = Setup.FindExistingInstallRoot();
-            if (existingRoot != null)
+            existingVersion = "";
+            if (existingRoot == null) return;
+            using (var key = Registry.CurrentUser.OpenSubKey(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + RegistryName))
             {
-                using (var key = Registry.CurrentUser.OpenSubKey(
-                    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + RegistryName))
+                if (key != null)
+                    existingVersion = Convert.ToString(key.GetValue("DisplayVersion", "")) ?? "";
+            }
+            // Legacy Program Files installs may exist without an uninstall entry.
+            if (existingVersion.Length == 0)
+            {
+                try
                 {
-                    if (key != null)
-                        existingVersion = Convert.ToString(key.GetValue("DisplayVersion", ""));
+                    string state = File.ReadAllText(Path.Combine(existingRoot, "install.json"));
+                    var match = Regex.Match(state, "\"current\"\\s*:\\s*\"([^\"]+)\"");
+                    if (match.Success) existingVersion = match.Groups[1].Value;
                 }
-                using (var run = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
+                catch (Exception) { }
+            }
+            using (var run = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
+            {
+                if (run != null)
                 {
-                    if (run != null)
-                    {
-                        string val = Convert.ToString(run.GetValue(RegistryName, ""));
-                        if (Setup.OwnsStartupCommand(val, existingRoot))
-                            autostartBox.Checked = true;
-                    }
+                    string val = Convert.ToString(run.GetValue(RegistryName, ""));
+                    if (Setup.OwnsStartupCommand(val, existingRoot))
+                        autostartBox.Checked = true;
                 }
             }
         }
