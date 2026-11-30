@@ -111,7 +111,10 @@ if (!client.includes('appearanceHostRequest')) {
     'const HOST_API = new URL("auriga/appearance/api", document.baseURI || "http://localhost/").pathname;',
     'const HOST_API = new URL("auriga/appearance/api", document.baseURI || "http://localhost/").pathname;\n\t\tconst appearanceHostRequest = globalThis.fetch.bind(globalThis);',
   );
-  client = client.replaceAll('await fetch(HOST_API,', 'await appearanceHostRequest(HOST_API,');
+  client = client.replaceAll(
+    'await fetch(HOST_API,',
+    'await appearanceHostRequest(HOST_API,',
+  );
   client = client.replaceAll(
     'const res = await fetch(HOST_API,',
     'const res = await appearanceHostRequest(HOST_API,',
