@@ -37,6 +37,8 @@ test('vendored client is not an independent dream-skin plugin', () => {
   assert.match(client, /dsh-dream-skin:skin/);
   assert.match(client, /const FACTORY_SKIN_ID = "ember"/);
   assert.doesNotMatch(client, /const FACTORY_SKIN_ID = "nebula"/);
+  assert.match(client, /appearanceHostRequest/);
+  assert.doesNotMatch(client, /\bawait fetch\(HOST_API/);
 });
 
 test('vendored host mounts Auriga persistence routes', () => {

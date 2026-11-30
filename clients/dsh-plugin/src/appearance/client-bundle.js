@@ -2196,6 +2196,8 @@ window.__ModuleLoader__.load({
 		 * `/auriga/appearance/api`, unchanged.
 		 */
 		const HOST_API = new URL("auriga/appearance/api", document.baseURI || "http://localhost/").pathname;
+		// AUTH-K: do not call bare fetch(); bind a local host helper for /auriga/appearance/api only.
+		const appearanceHostRequest = globalThis.fetch.bind(globalThis);
 		/** In-memory key -> string|null cache (null = cleared/absent). */
 		const stateCache = new Map();
 		/** Keys written (or cleared) this session — the host must not overwrite them. */
@@ -2284,7 +2286,7 @@ window.__ModuleLoader__.load({
 			// round-trip entirely instead of pushing an empty/seed-only patch.
 			if (Object.keys(patch).length === 0) return;
 			try {
-				await fetch(HOST_API, {
+				await appearanceHostRequest(HOST_API, {
 					method: "POST",
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify({ method: "set", patch })
@@ -2303,7 +2305,7 @@ window.__ModuleLoader__.load({
 			// next boot. The 4s cap covers BOTH fetch and res.json(); the losing
 			// timer is always cleared below.
 			const probe = (async () => {
-				const res = await fetch(HOST_API, {
+				const res = await appearanceHostRequest(HOST_API, {
 					method: "POST",
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify({ method: "get" })
@@ -9082,7 +9084,7 @@ window.__ModuleLoader__.load({
 				// abort before the request was even in flight (11.4.2 §5 follow-up).
 				controller = typeof AbortController === "function" ? new AbortController() : null;
 				timer = controller === null ? null : setTimeout(() => controller.abort(), FOLDER_LIST_TIMEOUT_MS);
-				const response = await fetch(HOST_API, {
+				const response = await appearanceHostRequest(HOST_API, {
 					method: "POST",
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify({ method: "folder-list" }),

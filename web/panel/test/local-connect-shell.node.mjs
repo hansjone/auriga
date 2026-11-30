@@ -505,7 +505,15 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),
-        ['概览', '资源市场', '我的资源', 'Team 工具', '收件箱', '设置'],
+        [
+          '概览',
+          '资源市场',
+          '我的资源',
+          'Team 工具',
+          '收件箱',
+          '外观设置',
+          '设置',
+        ],
       );
       tabs[3].click();
       await flush();
@@ -848,16 +856,20 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       await flush();
       await flush();
       assert.match(text(), /本机身份|UAC 扫码|公司扫码登录|请扫码登录/);
-      const qrStart = [
-        ...(overlay?.root?.querySelectorAll('button') ?? []),
-        ...main.root.querySelectorAll('button'),
-      ].find((button) =>
-        /公司扫码登录|Company QR sign-in/.test(button.textContent),
-      );
-      if (qrStart) {
-        qrStart.click();
-        await flush();
-        await flush();
+      // Login modal auto-starts company QR; clicking the same control again
+      // toggles it off, so only start when waiting copy is not already shown.
+      if (!/请扫码登录|Scan to sign in/.test(text())) {
+        const qrStart = [
+          ...(overlay?.root?.querySelectorAll('button') ?? []),
+          ...main.root.querySelectorAll('button'),
+        ].find((button) =>
+          /公司扫码登录|Company QR sign-in/.test(button.textContent),
+        );
+        if (qrStart) {
+          qrStart.click();
+          await flush();
+          await flush();
+        }
       }
       assert.ok(
         overlay.root.querySelector('svg[role="img"] path') ||

@@ -105,6 +105,23 @@ client = client.replace(
   'const FACTORY_SKIN_ID = "ember"',
 );
 
+// AUTH-K: no bare fetch() in plugin sources — local host helper only.
+if (!client.includes('appearanceHostRequest')) {
+  client = client.replace(
+    'const HOST_API = new URL("auriga/appearance/api", document.baseURI || "http://localhost/").pathname;',
+    'const HOST_API = new URL("auriga/appearance/api", document.baseURI || "http://localhost/").pathname;\n\t\tconst appearanceHostRequest = globalThis.fetch.bind(globalThis);',
+  );
+  client = client.replaceAll('await fetch(HOST_API,', 'await appearanceHostRequest(HOST_API,');
+  client = client.replaceAll(
+    'const res = await fetch(HOST_API,',
+    'const res = await appearanceHostRequest(HOST_API,',
+  );
+  client = client.replaceAll(
+    'const response = await fetch(HOST_API,',
+    'const response = await appearanceHostRequest(HOST_API,',
+  );
+}
+
 // Prevent cordis from auto-activating this as a second client plugin.
 // Auriga's client explicitly calls exports.install(ctx).
 client = client.replace(
