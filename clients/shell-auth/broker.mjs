@@ -24,6 +24,24 @@ const reasonFor = (error) =>
     'iam.admin_disabled': 'admin_disabled',
   })[error.code] ?? 'revalidation_rejected';
 
+// A proxy or dependent endpoint can return a generic 4xx during an outage.
+// Only a credential/lifecycle decision from the platform is terminal.
+const credentialRejected = (error) =>
+  [400, 401, 403].includes(error.status) &&
+  (error.code === 'common.unauthenticated' ||
+    [
+      'invalid_grant',
+      'invalid_token',
+      'expired_token',
+      'uac_revalidation_rejected',
+      'uac_revalidation_unreachable',
+      'provider_disabled',
+      'member_disabled',
+      'admin_disabled',
+    ].includes(
+      typeof error.code === 'string' ? error.code.replace(/^iam\./, '') : '',
+    ));
+
 const employeeKey = (value) =>
   value.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 
@@ -124,20 +142,32 @@ export class Broker extends EventEmitter {
   }
   save() {
     const value = structuredClone(this.record);
-    this.persistence = this.persistence
+    this.persistencePending = true;
+    const pending = this.persistence
       .catch(() => {})
       .then(async () => {
         await this.vault.save(value);
         this.committedRevocations = new Set(
           Array.isArray(value.revocations) ? value.revocations : [],
         );
+        // A failed or newer queued snapshot must still be flushed.
+        if (this.persistence === pending) this.persistencePending = false;
       });
-    return this.persistence;
+    this.persistence = pending;
+    return pending;
   }
   async initialize() {
     this.record = (await this.vault.load()) ?? this.record;
     if (!Array.isArray(this.record.revocations))
       throw new Error('invalid vault');
+    if (
+      this.record.tokensIssuer &&
+      this.record.tokensIssuer !== this.issuer()
+    ) {
+      // Never submit a different installation's saved grants to this issuer.
+      this.record = { manualLoginRequired: true, revocations: [] };
+      return this;
+    }
     for (const token of this.record.revocations)
       this.committedRevocations.add(token);
     if (this.record.tokens && !this.record.manualLoginRequired) {
@@ -147,6 +177,9 @@ export class Broker extends EventEmitter {
     }
     await this.drainRevocations();
     return this;
+  }
+  issuer() {
+    return this.platform.config.issuer ?? this.platform.config.platformOrigin;
   }
   identityKey(projection = this.projection) {
     const id = projection?.identity;
@@ -165,8 +198,8 @@ export class Broker extends EventEmitter {
     if (this.record.tokens && !this.record.manualLoginRequired) return true;
     return Boolean(
       this.localSource &&
-        this.liveLocalSource(this.localSource.owner) &&
-        !this.record.manualLoginRequired,
+      this.liveLocalSource(this.localSource.owner) &&
+      !this.record.manualLoginRequired,
     );
   }
   transition(state, reason, projection) {
@@ -184,8 +217,8 @@ export class Broker extends EventEmitter {
       this.generation !== this.lastAuthenticatedGeneration;
     const identityChanged = Boolean(
       previousIdentityKey &&
-        nextIdentityKey &&
-        previousIdentityKey !== nextIdentityKey,
+      nextIdentityKey &&
+      previousIdentityKey !== nextIdentityKey,
     );
     const invalidated =
       ['signed_out', 'revoked'].includes(state) ||
@@ -193,6 +226,7 @@ export class Broker extends EventEmitter {
       generationChanged ||
       identityChanged;
     if (invalidated) {
+      this.modelKeyCache = undefined;
       this.lastAuthenticatedRevisions?.clear();
       this.currentAuthenticatedRevision = undefined;
       this.lastAuthenticatedIdentityKey = '';
@@ -342,7 +376,17 @@ export class Broker extends EventEmitter {
     return result;
   }
   async execute(command, owner) {
-    if (command.action === 'retry_local_uac') {
+    if (command.action === 'reconnect') {
+      // Revalidate only the resident session. Never initiate login/proof admission
+      // from a Team failure, signed-out state, or an in-progress login. Refresh
+      // uses the existing token lock and generation fence against concurrent logout.
+      if (
+        this.record.tokens &&
+        !this.record.manualLoginRequired &&
+        !this.attempt
+      )
+        await this.track(this.refreshTokens(true));
+    } else if (command.action === 'retry_local_uac') {
       if (this.attempt || this.record.tokens || !this.liveLocalSource(owner))
         throw conflict();
       this.track(this.checkProof(true));
@@ -578,6 +622,7 @@ export class Broker extends EventEmitter {
       )
         throw conflict();
       this.record.tokens = tokens;
+      this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
       delete this.record.proofFailureGeneration;
       if (attempt.proof) this.record.proofEmployee = attempt.proof.empNo;
@@ -929,6 +974,7 @@ export class Broker extends EventEmitter {
       const old = this.record.tokens,
         oldIdentity = this.projection?.identity;
       this.record.tokens = tokens;
+      this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
       delete this.record.proofFailureGeneration;
       await this.save();
@@ -984,17 +1030,8 @@ export class Broker extends EventEmitter {
     );
     if (
       expected &&
-      this.projection &&
-      (['tenantId', 'memberId', 'deviceId', 'providerId'].some(
-        (k) => projection.identity[k] !== this.projection.identity[k],
-      ) ||
-        Boolean(projection.identity.uacSessionBinding) !==
-          Boolean(this.projection.identity.uacSessionBinding) ||
-        ['sourceSessionId', 'providerId', 'authGeneration'].some(
-          (k) =>
-            projection.identity.uacSessionBinding?.[k] !==
-            this.projection.identity.uacSessionBinding?.[k],
-        ))
+      this.verifiedIdentityKey &&
+      this.identityKey(projection) !== this.verifiedIdentityKey
     )
       throw Object.assign(new Error('source binding changed'), {
         status: 403,
@@ -1023,6 +1060,7 @@ export class Broker extends EventEmitter {
   }
   acceptVerified(verified) {
     this.claims = verified.claims;
+    this.verifiedIdentityKey = this.identityKey(verified.projection);
     this.tokenUntil = verified.tokenUntil;
     this.sourceUntil = verified.sourceUntil;
     this.tokenMonoUntil = verified.tokenMonoUntil;
@@ -1206,6 +1244,28 @@ export class Broker extends EventEmitter {
     );
     return run;
   }
+  async flushRotation() {
+    const pending = this.uncommittedRotation;
+    if (!pending || pending !== this.record.tokens) return;
+    await this.save();
+    if (this.uncommittedRotation === pending)
+      this.uncommittedRotation = undefined;
+  }
+  async checkpointRotation(previous, next) {
+    if (
+      typeof next?.refresh_token !== 'string' ||
+      !next.refresh_token ||
+      next.refresh_token.length > 16384
+    )
+      throw unavailable();
+    if (next.refresh_token === previous.refresh_token) return;
+    // IAM has consumed the old grant. Preserve its successor before any
+    // other request can fail, without storing the unchecked access token.
+    this.record.tokens = { ...previous, refresh_token: next.refresh_token };
+    this.record.tokensIssuer = this.issuer();
+    this.uncommittedRotation = this.record.tokens;
+    await this.flushRotation();
+  }
   refreshTokens(forceRefresh = false, expectedGeneration = this.generation) {
     const targetGeneration = expectedGeneration;
     if (this.closed || this.generation !== targetGeneration) {
@@ -1237,6 +1297,11 @@ export class Broker extends EventEmitter {
         old = this.record.tokens;
       let next;
       try {
+        if (this.uncommittedRotation === old) {
+          await this.flushRotation();
+          if (generation !== this.generation || this.closed)
+            return { rotated: false, generation };
+        }
         const refreshMargin = Math.max(
           60000,
           Math.min(300000, Math.floor((this.tokenLifetimeMs ?? 0) * 0.2)),
@@ -1251,19 +1316,38 @@ export class Broker extends EventEmitter {
         next = refresh
           ? await this.platform.refresh(old.refresh_token, old.client_id)
           : old;
-        if (generation !== this.generation || this.closed) {
+        const closingCurrentRecord = this.closed && this.record.tokens === old;
+        if (generation !== this.generation && !closingCurrentRecord) {
           if (next !== old) toRevoke = next;
+          return { rotated: false, generation };
+        }
+        if (next !== old) await this.checkpointRotation(old, next);
+        if (generation !== this.generation || this.closed) {
+          if (next !== old && (!this.closed || !this.record.tokens))
+            toRevoke = next;
           return { rotated: false, generation };
         }
         const verified = await this.validateTokens(next, this.claims);
         if (generation !== this.generation || this.closed) {
-          if (next !== old) toRevoke = next;
+          if (next !== old && (!this.closed || !this.record.tokens))
+            toRevoke = next;
           return { rotated: false, generation };
         }
+        const issuer = this.issuer();
+        // Validation above is mandatory even for a no-op health check. Only
+        // skip persistence when no refresh or outstanding write needs durability.
+        const needsSave =
+          refresh ||
+          next !== old ||
+          this.record.tokensIssuer !== issuer ||
+          this.persistencePending ||
+          this.uncommittedRotation === this.record.tokens;
         this.record.tokens = next;
-        await this.save();
+        this.record.tokensIssuer = issuer;
+        if (needsSave) await this.save();
         if (generation !== this.generation || this.closed) {
-          if (next !== old) toRevoke = next;
+          if (next !== old && (!this.closed || !this.record.tokens))
+            toRevoke = next;
           return { rotated: false, generation };
         }
         this.acceptVerified(verified);
@@ -1279,7 +1363,7 @@ export class Broker extends EventEmitter {
       } catch (error) {
         if (generation !== this.generation || this.closed)
           return { rotated: false, generation };
-        if ([400, 401, 403].includes(error.status)) {
+        if (credentialRejected(error)) {
           this.generation++;
           delete this.record.tokens;
           this.record.manualLoginRequired = true;
@@ -1342,34 +1426,96 @@ export class Broker extends EventEmitter {
     });
     return result;
   }
+  async modelKey(context) {
+    this.assert(context, { allowRevisionAdvance: true });
+    const key = JSON.stringify([
+      context.generation,
+      this.identityKey({ identity: context.identity }),
+    ]);
+    const reusable = () =>
+      this.modelKeyCache?.key === key &&
+      this.modelKeyCache.until > this.mono() + 65000 &&
+      Date.parse(this.modelKeyCache.expiresAt) > this.now() + 65000;
+    if (reusable())
+      return {
+        apiKey: this.modelKeyCache.apiKey,
+        expiresAt: this.modelKeyCache.expiresAt,
+      };
+    if (this.modelKeyPending?.key === key) return this.modelKeyPending.promise;
+    const promise = (async () => {
+      const apiKey = await this.tokenFor('auriga.ai-gateway', this.guard());
+      const claims = await this.platform.verifyDevice(
+        apiKey,
+        context.claims,
+        'auriga.ai-gateway',
+      );
+      this.assert(context, { allowRevisionAdvance: true });
+      const remaining = claims.exp * 1000 - this.now();
+      if (
+        !Number.isSafeInteger(claims.exp) ||
+        remaining <= 0 ||
+        remaining > 259230000
+      )
+        throw unavailable();
+      const expiresAt = new Date(claims.exp * 1000).toISOString();
+      this.modelKeyCache = {
+        key,
+        apiKey,
+        expiresAt,
+        until: this.mono() + remaining,
+      };
+      return { apiKey, expiresAt };
+    })();
+    const pending = { key, promise };
+    this.modelKeyPending = pending;
+    try {
+      return await promise;
+    } finally {
+      if (this.modelKeyPending === pending) this.modelKeyPending = undefined;
+    }
+  }
   async tokenFor(audience, context) {
     this.assert(context);
     if (audience === 'auriga') return this.record.tokens.access_token;
     return this.withTokenLock(async () => {
       this.assert(context);
+      await this.flushRotation();
+      this.assert(context);
+      const previous = this.record.tokens;
+      const checkpoint = async (result) => {
+        const keepOnClose = this.closed && this.record.tokens === previous;
+        if (context.generation !== this.generation && !keepOnClose) {
+          this.track(this.queueRevoke(result));
+          throw conflict();
+        }
+        await this.checkpointRotation(previous, result);
+        // A concurrent logout drains the checkpoint too, while process close
+        // preserves it for restart without accepting the audience token.
+        if (context.generation !== this.generation || this.closed) {
+          if (!this.closed || !this.record.tokens)
+            this.track(this.queueRevoke(result));
+          throw conflict();
+        }
+      };
+      let checkpointed = false;
       const result = await this.platform.audience(
-        this.record.tokens.refresh_token,
+        previous.refresh_token,
         this.claims,
         audience,
-        this.record.tokens.client_id,
+        previous.client_id,
+        async (tokens) => {
+          await checkpoint(tokens);
+          checkpointed = true;
+        },
       );
-      if (context.generation !== this.generation || this.closed) {
-        this.track(this.queueRevoke(result));
-        throw conflict();
-      }
-      if (typeof result.refresh_token !== 'string' || !result.refresh_token)
-        throw unavailable();
-      this.record.tokens = {
-        ...this.record.tokens,
-        refresh_token: result.refresh_token,
-      };
-      await this.save();
+      if (!checkpointed) await checkpoint(result);
       this.assert(context);
       return result.access_token;
     });
   }
   async close() {
     this.closed = true;
+    this.modelKeyCache = undefined;
     this.localSource = undefined;
     this.generation++;
     this.attempt?.controller.abort();

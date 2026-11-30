@@ -327,6 +327,25 @@ for (const closeOld of [false, true]) {
   );
 }
 
+test('managed reconnect forces real verification and cannot revive a rejected file grant', async (t) => {
+  const f = await fixture(t);
+  const tokenCalls = () =>
+    f.calls.filter((call) => call.path === '/oauth2/token').length;
+  const before = tokenCalls();
+  const identity = f.broker.state.current().identity;
+  await f.broker.state.command('reconnect');
+  assert.equal(tokenCalls(), before + 1);
+  assert.deepEqual(f.broker.state.current().identity, identity);
+  assert.equal(f.broker.state.current().state, 'authenticated');
+  await assert.rejects(f.broker.state.command('reconnect', {}), {
+    code: 'common.validation_failed',
+  });
+  await f.broker.state.command('logout');
+  await f.broker.state.command('reconnect');
+  assert.equal(tokenCalls(), before + 1);
+  assert.equal(f.broker.state.current().state, 'revoked');
+});
+
 test('model credential rotation fences buffered results while the device identity remains authenticated', async (t) => {
   const f = await fixture(t);
   const model = {

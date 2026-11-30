@@ -25,6 +25,7 @@ export default [
           'fetch',
           'FormData',
           'Blob',
+          'Request',
           'Response',
           'ReadableStream',
           'TextDecoder',

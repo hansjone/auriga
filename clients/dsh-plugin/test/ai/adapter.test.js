@@ -484,7 +484,7 @@ test('SSE: malformed, extra choices, incomplete tools, inconsistent usage and pr
       }),
       '[DONE]',
     ],
-    [packet({ content: 'x', reasoning_content: 'hidden' }, 'stop'), '[DONE]'],
+    [packet({ content: 'x', reasoning_content: 42 }, 'stop'), '[DONE]'],
     [packet({}, 'unknown-finish'), '[DONE]'],
     [{ ...packet({}, 'stop'), model: 'wrong' }, '[DONE]'],
   ];
@@ -986,7 +986,7 @@ for (const mode of ['json', 'sse'])
         scenario === 'valid-tool' || (scenario === 'unknown' && mode === 'sse');
       assert.equal(
         chunks.at(-1).reason.failure.code,
-        filtered ? 'CONTENT_FILTER' : 'SERVER',
+        filtered ? 'CONTENT_FILTER' : 'INVALID_RESPONSE',
         scenario,
       );
       assert.equal(

@@ -86,15 +86,21 @@ test('公开模型能力接受大容量与安全整数，缺失保持未知，�
     assert.equal(models(response(extra)), false, JSON.stringify(extra));
 });
 
-test('受限JSON与SSE golden逐帧校验，未知字段/单字符串stop/缺输出上限拒绝', () => {
+test('受限JSON与SSE golden逐帧校验，输出上限可省略但非法值/未知字段/单字符串stop拒绝', () => {
   const request = ajv.getSchema(aiUri + '#/$defs/ChatCompletionRequest');
   const completion = ajv.getSchema(aiUri + '#/$defs/ChatCompletion');
   const chunk = ajv.getSchema(aiUri + '#/$defs/ChatCompletionChunk');
   const body = read('ai/fixtures/chat-request.json');
   assert.equal(request(body), true, JSON.stringify(request.errors));
+  const withoutOutputLimit = clone(body);
+  delete withoutOutputLimit.max_tokens;
+  assert.equal(
+    request(withoutOutputLimit),
+    true,
+    JSON.stringify(request.errors),
+  );
   for (const mutate of [
     (r) => (r.stop = 'END'),
-    (r) => delete r.max_tokens,
     (r) => (r.baseUrl = 'https://example.com'),
     (r) => (r.max_tokens = 0),
   ]) {

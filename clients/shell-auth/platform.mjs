@@ -287,7 +287,10 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         ))
     )
       throw new Error('credential identity changed');
-    const jwks = await request(issuerPath + '/oauth2/jwks');
+    const jwks = await request(issuerPath + '/oauth2/jwks').catch((cause) => {
+      // This request is anonymous: its HTTP status never rejects the device grant.
+      throw new Error('signing keys unavailable', { cause });
+    });
     const keys = jwks.keys?.filter(
       (k) =>
         k.kid === header.kid &&
@@ -415,7 +418,7 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         method: 'POST',
         body: {},
       }),
-    async audience(refreshToken, claims, audience, clientId) {
+    async audience(refreshToken, claims, audience, clientId, checkpoint) {
       if (audience !== 'auriga.ai-gateway')
         throw new Error('unsupported audience');
       const result = await clientTokens(clientId, {
@@ -423,6 +426,7 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         refresh_token: refreshToken,
         resource: 'urn:auriga:ai-gateway',
       });
+      await checkpoint?.(result);
       await verifyDevice(result.access_token, claims, audience);
       return result;
     },

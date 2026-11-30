@@ -49,6 +49,7 @@ import {
 } from './source.mjs';
 import { clientPlatform } from './platform.mjs';
 import { toolsBaselineOption } from './baseline.mjs';
+import { checkWindowsBuildIntegrity } from './windows-integrity.mjs';
 const inputTrust = (o) => ({
   verifyKey: o['verify-key'],
   trustFingerprint: o['trust-fingerprint'],
@@ -125,6 +126,11 @@ export function validateBuildOptions(o) {
     'sequence',
   ])
     if (typeof o[key] !== 'string' || !o[key]) throw new Error(`缺少 --${key}`);
+  // Option validation and Linux packaging harnesses must not trip the Windows
+  // mandatory-label host gate. Real win-x64 packaging still hard-fails later
+  // when producing the executable on a non-Windows host.
+  if (process.platform === 'win32')
+    checkWindowsBuildIntegrity(o.out, { target: o.target, directory: true });
   if (o.online === true) {
     const site = resolve(o['site-devkit']);
     const base = resolve(o.devkit);
@@ -259,6 +265,19 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
       throw new Error('临时目录不得位于只读 devkit 内');
   }
   const sourceRoot = resolve(hooks.root ?? ROOT);
+  // Real win-x64 release builds must run on Windows (CLI still hard-fails via
+  // checkWindowsBuildIntegrity). Linux CI only exercises the packaging harness
+  // with injected spawn/checkIntegrity hooks and must not trip the host gate.
+  (
+    hooks.checkIntegrity ??
+    ((path, opts) => {
+      if (process.platform !== 'win32') return;
+      checkWindowsBuildIntegrity(path, opts);
+    })
+  )(out, {
+    target: options.target,
+    directory: true,
+  });
   mkdirSync(out); // No overwrite/reuse of old release or review material.
   mkdirSync(tempDir, { recursive: true });
   const buildRoot = join(out, 'build-src');
@@ -534,6 +553,11 @@ export async function buildWorker(optionsFile, hooks = {}) {
   if (readFileSync(process.env.AURIGA_CLIENT_NETWORK_LOG, 'utf8'))
     throw new Error('离线构建检测到被拒绝的联网尝试');
   const packageArchive = result.exe ?? result.archive;
+  if (target.target === 'win-x64') {
+    if (!result.exe)
+      throw new Error('Windows build did not produce an executable');
+    checkWindowsBuildIntegrity(result.exe, { target: target.target });
+  }
   const record = makeRelease({
     payload: join(result.stage, 'payload'),
     archive: packageArchive,

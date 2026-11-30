@@ -135,24 +135,22 @@ test('SSE preserves UTF-8 bytes across chunks and requires DONE before end', asy
   await login(f);
   f.platform.audience = async () => f.tokens;
   const raw = Buffer.from('data: {"text":"你好"}\n\ndata: [DONE]\n\n');
-  const proxy = new BusinessProxy(
-    f.broker,
-    async () =>
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            for (const byte of raw) controller.enqueue(Uint8Array.of(byte));
-            controller.close();
-          },
-        }),
-        { headers: { 'content-type': 'text/event-stream' } },
-      ),
-  );
+  const proxy = new BusinessProxy(f.broker, async (_url, init) => {
+    assert.equal(Object.hasOwn(JSON.parse(init.body), 'max_tokens'), false);
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const byte of raw) controller.enqueue(Uint8Array.of(byte));
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  });
   const result = await proxy.call(
     call(f.broker, 'createAiChatCompletionStream', {
       body: {
         model: 'test',
-        max_tokens: 16,
         messages: [{ role: 'user', content: 'test' }],
         stream: true,
       },

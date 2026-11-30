@@ -239,12 +239,47 @@ export function guardManagedSettings(settings) {
   );
 }
 
+/** Raw set/unset captured before the managed guard wraps the shared service.
+ * @type {WeakMap<object, {set: Function, unset: Function}>}
+ */
+const credentialRaw = new WeakMap();
+
+/** Open a dedicated writer for the native/managed model-key lifecycle.
+ * Generic credentials.set/unset always refuse AURIGA_MODEL_API_KEY; only this
+ * writer may publish or clear the reserved reference.
+ * @param {object} credentials
+ */
+export function openManagedModelCredentialWrites(credentials) {
+  const raw = credentialRaw.get(credentials);
+  if (!raw)
+    throw new Error('auriga-dsh: managed credential writer unavailable');
+  let open = true;
+  return {
+    /** @param {string} value */
+    async write(value) {
+      if (!open) throw refuse();
+      return raw.set('AURIGA_MODEL_API_KEY', value);
+    },
+    close() {
+      open = false;
+    },
+  };
+}
+
 /** Managed device/model credentials are file-backed, outside this store.
  * Reserve their reference prefix as well; personal provider keys still work.
+ * AURIGA_MODEL_API_KEY is writable only through openManagedModelCredentialWrites.
  * @param {any} credentials
  */
 export function guardManagedCredentials(credentials) {
+  if (!credentials || typeof credentials !== 'object')
+    throw new Error('auriga-dsh: managed settings policy unavailable');
+  credentialRaw.set(credentials, {
+    set: credentials.set.bind(credentials),
+    unset: credentials.unset.bind(credentials),
+  });
   return guard(credentials, ['set', 'unset'], (_method, args) => {
+    if (args[0] === 'AURIGA_MODEL_API_KEY') throw refuse();
     if (platformRef(args[0])) throw refuse();
   });
 }

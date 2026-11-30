@@ -6,6 +6,7 @@ import { catalogApi, catalogIdentity } from './catalog-api.js';
 import { nativePluginPolicy } from './native-policy.js';
 import { pluginState } from './plugin-state.js';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSkills, sha } from './desktop-skills.js';
 import { packSkill } from './skill-package.js';
 import { canonicalize, parseStrictJson } from './json.js';
@@ -22,6 +23,32 @@ import {
   resourceFailure,
 } from './diagnostics.js';
 import { validateArchive } from './archive.js';
+/** Retry only a read-only availability probe before any selection write.
+ * The finite attempts also bound fake/frozen clocks. Never recover/delete a lock here.
+ * @param {()=>any} available @param {()=>void} check
+ * @param {{clock?:()=>number,wait?:(ms:number)=>Promise<any>}} [timing] */
+export async function waitForHostAvailability(available, check, timing = {}) {
+  const clock = timing.clock ?? (() => performance.now());
+  const wait = timing.wait ?? delay;
+  const deadline = clock() + 3000;
+  for (let attempt = 0; ; attempt++) {
+    check();
+    try {
+      return available();
+    } catch (error) {
+      const remaining = deadline - clock();
+      if (
+        /** @type {any} */ (error).hostLockOccupied !== true ||
+        attempt >= 6 ||
+        remaining <= 0
+      )
+        throw error;
+      await wait(Math.min(200 * (attempt + 1), 600, remaining));
+      check();
+      if (clock() >= deadline) throw error;
+    }
+  }
+}
 /** @param {{runtime:any,current:()=>any,home?:string,privateSkills:any,host:any,pluginHost?:any,trustFile?:string,roots?:()=>Promise<any>,fetchImpl?:typeof fetch,desktop?:ReturnType<typeof desktopSkills>,now?:()=>number}} options */
 export function catalogService(options) {
   const who = catalogIdentity(options.runtime),
@@ -95,13 +122,33 @@ export function catalogService(options) {
     retryAfter = 0,
     failures = 0,
     fastFollow = false,
-    backoffBypassed = false;
+    backoffBypassed = false,
+    busyRefreshes = 0;
   /** @type {Promise<any>} */ let tail = Promise.resolve();
-  /** @template T @param {()=>Promise<T>} work */
-  function serial(work) {
+  /** Only in-flight reads are shared. A queued mutation is a barrier, even if it fails. */
+  /** @type {Promise<any>|undefined} */ let listing;
+  /** @template T @param {()=>Promise<T>} work @param {boolean} [mutation] */
+  function serial(work, mutation = true) {
+    if (mutation) listing = undefined;
     const result = tail.then(work);
     tail = result.catch(() => {});
     return result;
+  }
+  /** Clone the JSON DTO without normalizing strict-parser null prototypes.
+   * Define properties explicitly so even a data key named __proto__ stays data.
+   * @param {any} value @returns {any} */
+  function cloneListing(value) {
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(cloneListing);
+    const copy = Object.create(Object.getPrototypeOf(value));
+    for (const key of Object.keys(value))
+      Object.defineProperty(copy, key, {
+        value: cloneListing(value[key]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    return copy;
   }
   async function trust() {
     const roots = await resourceStage('trust_roots', () =>
@@ -125,15 +172,20 @@ export function catalogService(options) {
   async function finish() {
     if (!desktop) return;
     api.check();
-    desktop.switchIdentity(who);
-    desktop.finish(who, () => {
+    const currentIdentity = () => {
       try {
         api.check();
         return true;
       } catch {
         return false;
       }
-    });
+    };
+    // One synchronous coordination scope; never retain the host lock across I/O awaits.
+    if (desktop.coordinate) desktop.coordinate(who, currentIdentity);
+    else {
+      desktop.switchIdentity(who);
+      desktop.finish(who, currentIdentity);
+    }
   }
   /** Reconcile E's terminal receipts and successful content removals without claiming a server acknowledgement.
    * @param {any[]} items */
@@ -892,7 +944,14 @@ export function catalogService(options) {
       return activePlugin ?? null;
     },
     async list() {
-      return serial(async () => {
+      api.check();
+      if (listing) {
+        const result = await listing;
+        api.check();
+        return cloneListing(result);
+      }
+      const pending = serial(async () => {
+        api.check();
         let pendingRestart = false;
         // Apply the persisted restriction before any potentially failing refresh.
         const cachedPersonal = await enforcePersonalPolicy();
@@ -990,7 +1049,15 @@ export function catalogService(options) {
           reportPending: hostBusy,
         };
         fastFollow = hostBusy || waiting || localApplying;
-        nextRefresh = now() + (fastFollow ? 1000 : 60000);
+        // A contended writer is not progress: avoid hammering the guardian and
+        // platform every second indefinitely. Explicit reads remain available.
+        busyRefreshes = hostBusy ? busyRefreshes + 1 : 0;
+        const refreshDelay = hostBusy
+          ? Math.min(30000, 1000 * 2 ** Math.min(busyRefreshes - 1, 5))
+          : fastFollow
+            ? 1000
+            : 60000;
+        nextRefresh = now() + refreshDelay;
         failures = 0;
         retryAfter = 0;
         return {
@@ -1008,7 +1075,15 @@ export function catalogService(options) {
           personalPluginPolicyPendingRestart: personal.restartRequired === true,
           ...synchronized,
         };
-      });
+      }, false);
+      listing = pending;
+      try {
+        const result = await pending;
+        api.check();
+        return cloneListing(result);
+      } finally {
+        if (listing === pending) listing = undefined;
+      }
     },
     /** @param {{changed?:boolean}} [event] */
     async reconcile({ changed = false } = {}) {
@@ -1052,7 +1127,12 @@ export function catalogService(options) {
             'storage',
           );
         if (!cloud)
-          await resourceStage('storage', async () => desktop?.available());
+          await resourceStage('storage', () =>
+            waitForHostAvailability(
+              () => desktop?.available(),
+              () => api.check(),
+            ),
+          );
         let identity;
         if (['disable', 'remove'].includes(input.action)) {
           const existing = (await api.list()).find(

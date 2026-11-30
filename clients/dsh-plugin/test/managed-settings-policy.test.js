@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   guardManagedSettings,
   guardManagedCredentials,
+  openManagedModelCredentialWrites,
 } from '../src/managed/settings-policy.js';
 
 const denied = { code: 'common.forbidden' };
@@ -237,6 +238,25 @@ test('R9 platform credential refs reject set/unset, personal keys remain writabl
   const cleanup = guardManagedCredentials(service);
   await service.set('PERSONAL_API_KEY', 'test-only');
   await service.unset('PERSONAL_API_KEY');
+  await assert.rejects(
+    service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
+    denied,
+  );
+  await assert.rejects(service.unset('AURIGA_MODEL_API_KEY'), denied);
+  const writer = openManagedModelCredentialWrites(service);
+  await writer.write('issued-or-blocked');
+  await writer.write('\u0001auriga-signed-out');
+  // Generic set/unset stay refused even while the dedicated writer is open.
+  await assert.rejects(
+    service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
+    denied,
+  );
+  writer.close();
+  await assert.rejects(writer.write('issued-or-blocked'), denied);
+  await assert.rejects(
+    service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
+    denied,
+  );
   for (const ref of [
     'AURIGA_INSTANCE_TOKEN',
     'auriga_device',
@@ -245,6 +265,6 @@ test('R9 platform credential refs reject set/unset, personal keys remain writabl
     await assert.rejects(service.set(ref, 'test-only'), denied);
     await assert.rejects(service.unset(ref), denied);
   }
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
   cleanup();
 });

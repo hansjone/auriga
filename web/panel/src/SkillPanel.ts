@@ -22,6 +22,8 @@ import {
 import {
   catalogRequest,
   catalogStatus,
+  isCatalogAccessError,
+  marketQueryKey,
   validateInstallations,
   type DesktopCatalog,
   type InstallationSnapshot,
@@ -93,6 +95,14 @@ export class SkillPanel {
       desktop.listeners.add(this.syncDesktop);
       desktop.prefetch();
       this.syncDesktop();
+      if (
+        !mine &&
+        desktop.snapshot?.marketPage &&
+        !desktop.loading &&
+        !desktop.stale &&
+        !desktop.pageFor(this.marketQuery())
+      )
+        void this.load();
     } else void this.load();
   }
   dispose() {
@@ -131,24 +141,83 @@ export class SkillPanel {
     };
   }
 
+  private desktopViewKey?: string;
+  private refreshDisabled = new Map<HTMLButtonElement, boolean>();
+
   private syncDesktop = () => {
     const desktop = this.desktop!;
     const snapshot = desktop.snapshot;
+    const viewKey = JSON.stringify(
+      [
+        snapshot,
+        [...desktop.versions],
+
+        desktop.pendingPluginResult,
+        desktop.mutating,
+        this.marketQuery(),
+      ],
+      (_key, value) => (value instanceof Map ? [...value] : value),
+    );
+    if (viewKey === this.desktopViewKey) {
+      // Loading alone must not remount cards/details or lose focus/scroll.
+      // Still fence writes while a fresh authorization snapshot is being read.
+      const previousError = this.desktopError;
+      this.desktopError = desktop.error;
+      if (desktop.stale) this.confirmation = undefined;
+      if (desktop.loading || desktop.stale) {
+        for (const button of this.root.querySelectorAll('button')) {
+          if (!this.refreshDisabled.has(button))
+            this.refreshDisabled.set(button, button.disabled);
+          button.disabled = true;
+        }
+      } else {
+        for (const [button, disabled] of this.refreshDisabled)
+          button.disabled = disabled;
+        this.refreshDisabled.clear();
+      }
+      this.syncReadNotice();
+      this.syncPluginProgress();
+      if (
+        catalogStatus(desktop.error) === 401 &&
+        catalogStatus(previousError) !== 401
+      )
+        this.authenticationRequired();
+      const refresh = this.root.querySelector<HTMLButtonElement>(
+        'button.resource-refresh',
+      );
+      if (refresh) this.syncRefreshButton(refresh);
+      const headerRefresh = this.actionsHost?.querySelector<HTMLButtonElement>(
+        'button.resource-refresh',
+      );
+      if (headerRefresh) this.syncRefreshButton(headerRefresh);
+      this.root.setAttribute('aria-busy', String(this.pending));
+      if (
+        !this.mine &&
+        snapshot?.marketPage &&
+        !desktop.pageFor(this.marketQuery()) &&
+        !desktop.loading &&
+        !desktop.stale &&
+        !desktop.error
+      )
+        void this.load();
+      return;
+    }
+    this.desktopViewKey = viewKey;
+    this.refreshDisabled.clear();
+    const page = this.mine ? undefined : desktop.pageFor(this.marketQuery());
     if (this.mine) {
       const listing = snapshot?.market[this.kind];
       this.packages = listing?.packages ?? [];
       this.summaries = listing?.summaries ?? new Map();
       this.cursor = listing?.cursor;
       this.total = this.packages.length;
-    } else if (snapshot?.marketPage) {
-      const page = snapshot.marketPage;
+    } else if (page) {
       this.packages = page.packages;
       this.summaries = page.summaries;
       this.cursor = undefined;
       this.total = page.total;
       this.page = page.query.page;
-      this.pageSize = page.query.pageSize;
-    } else if (snapshot) {
+    } else if (snapshot && !snapshot.marketPage) {
       const kinds = this.activeKinds();
       this.packages = kinds.flatMap((kind) => snapshot.market[kind].packages);
       this.summaries = new Map();
@@ -172,12 +241,24 @@ export class SkillPanel {
       this.versions = details?.items ?? [];
       this.versionCursor = details?.nextCursor;
     }
+    if (desktop.stale || !snapshot) this.confirmation = undefined;
     const needsAuth =
       desktop.error !== this.desktopError &&
       catalogStatus(desktop.error) === 401;
     this.desktopError = desktop.error;
     this.render();
     if (needsAuth) this.authenticationRequired();
+    // A tab opened during another query's refresh waits for that read, then
+    // loads only its missing query rather than enqueueing duplicate refreshes.
+    if (
+      !this.mine &&
+      snapshot?.marketPage &&
+      !page &&
+      !desktop.loading &&
+      !desktop.stale &&
+      !desktop.error
+    )
+      void this.load();
   };
   private get pending() {
     return (
@@ -186,9 +267,9 @@ export class SkillPanel {
       this.desktop?.mutating === true
     );
   }
-  present(context: PanelContext) {
+  present(context: PanelContext, render = true) {
     this.context = context;
-    this.render();
+    if (render) this.render();
   }
   private get label() {
     return this.kind === 'plugin'
@@ -241,7 +322,11 @@ export class SkillPanel {
     return this.zh ? (zh[value] ?? '未知状态') : value.replaceAll('_', ' ');
   }
   private pluginFailure(card: HTMLElement, row?: Installation) {
-    if (this.kind !== 'plugin' || row?.state !== 'failed' || !row.pluginFailure)
+    if (
+      row?.resource.identity.kind !== 'plugin' ||
+      row.state !== 'failed' ||
+      !row.pluginFailure
+    )
       return;
     const { reason, trace_id } = row.pluginFailure;
     card.append(
@@ -256,32 +341,73 @@ export class SkillPanel {
     );
   }
 
-  private pluginProgress() {
-    if (!this.desktop) return;
-    const operation = this.desktop.pluginOperation;
-    if (!operation) return;
-    const phase: Record<string, [string, string]> = {
-      downloading: ['下载插件包', 'Downloading'],
-      verifying: ['校验签名', 'Verifying'],
-      installing_dependencies: ['安装依赖', 'Installing dependencies'],
-      checking_installation: ['确认加载', 'Checking installation'],
-      enabling: ['启用插件', 'Enabling'],
-    };
-    if (!Object.hasOwn(phase, operation.phase)) return;
-    const label = phase[operation.phase];
-    const pack = this.packages.find((item) => item.id === operation.packageId);
-    const attempt = operation.attempt;
-    const progress = element(
-      'p',
-      (pack ? pack.name + ' · ' : '') +
-        this.text(...label) +
+  private syncPluginProgress() {
+    for (const slot of this.root.querySelectorAll<HTMLElement>(
+      '.resource-install-progress',
+    )) {
+      const packageId = slot.dataset.packageId;
+      const operation = this.desktop?.pluginOperation;
+      const row = packageId ? this.installation(packageId) : undefined;
+      const tracked = packageId
+        ? operation?.packageId === packageId ||
+          this.desktop?.isTrackingPlugin(packageId) ||
+          (!!row && ['applying', 'pending_restart'].includes(row.state))
+        : !!operation || this.desktop?.pendingPluginResult;
+      slot.hidden = !tracked;
+      if (!tracked) continue;
+      const phases: Record<string, [string, string]> = {
+        downloading: ['下载插件包', 'Downloading'],
+        verifying: ['校验签名', 'Verifying'],
+        installing_dependencies: ['安装依赖', 'Installing dependencies'],
+        checking_installation: ['确认加载', 'Checking installation'],
+        enabling: ['启用插件', 'Enabling'],
+      };
+      const current =
+        operation && (!packageId || operation.packageId === packageId)
+          ? operation
+          : undefined;
+      const phase = current && phases[current.phase];
+      const message = phase
+        ? this.text(...phase)
+        : row?.state === 'pending_restart'
+          ? this.text(
+              '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
+              'Current changes require a DSH restart. Please restart DSH to apply. Save your work, quit and reopen the Auriga client; reloading the plugin is not sufficient.',
+            )
+          : this.text(
+              '正在确认安装结果，请稍候。',
+              'Confirming installation result, please wait.',
+            );
+      const attempt = current?.attempt;
+      const text =
+        message +
         (attempt
           ? ` · ${this.text('安装源', 'Registry')} ${attempt.index}/${attempt.total}`
-          : ''),
-      'notice',
+          : '');
+      slot.querySelector('progress')!.hidden = row?.state === 'pending_restart';
+      const label = slot.querySelector('span')!;
+      if (label.textContent !== text) label.textContent = text;
+    }
+  }
+
+  private progressSlot(packageId?: string) {
+    const slot = element('div', undefined, 'resource-install-progress');
+    if (packageId) slot.dataset.packageId = packageId;
+    slot.setAttribute('role', 'status');
+    slot.setAttribute('aria-live', 'polite');
+    const bar = document.createElement('progress');
+    bar.setAttribute(
+      'aria-label',
+      this.text('安装进行中', 'Installation in progress'),
     );
-    progress.setAttribute('role', 'status');
-    this.root.append(progress);
+    slot.append(bar, element('span'));
+    return slot;
+  }
+
+  private pluginProgress() {
+    if (!this.desktop) return;
+    this.root.append(this.progressSlot());
+    this.syncPluginProgress();
   }
 
   private pluginInProgress(
@@ -349,9 +475,9 @@ export class SkillPanel {
         if (
           this.desktop &&
           this.desktop.error !== error &&
-          catalogStatus(error) === 401
+          isCatalogAccessError(error)
         )
-          this.desktop.rejectAuth(error);
+          this.desktop.rejectAccess(error);
         this.failed = true;
         if (!this.desktop) {
           this.packages = [];
@@ -369,18 +495,6 @@ export class SkillPanel {
       }
     }
   }
-  private sameMarketQuery(query: MarketListQuery) {
-    const current = this.desktop?.snapshot?.marketPage?.query;
-    return (
-      !!current &&
-      current.page === query.page &&
-      current.pageSize === query.pageSize &&
-      current.kind === query.kind &&
-      current.search === query.search &&
-      current.sort === query.sort
-    );
-  }
-
   private async load(options?: { force?: boolean }) {
     if (this.desktop) {
       this.notice = '';
@@ -388,9 +502,11 @@ export class SkillPanel {
       this.confirmation = undefined;
       if (this.mine) await this.desktop.refresh(this.selected);
       else {
-        const query = this.marketQuery();
-        if (!options?.force && this.sameMarketQuery(query)) this.syncDesktop();
-        else await this.desktop.refresh(this.selected, query);
+        await this.desktop.refresh(
+          this.selected,
+          this.marketQuery(),
+          options?.force ?? false,
+        );
       }
       return;
     }
@@ -485,18 +601,12 @@ export class SkillPanel {
     }, true);
   }
 
-  private scrollToMarketList() {
-    const cards = this.root.querySelector('.cards');
-    if (cards && typeof cards.scrollIntoView === 'function')
-      cards.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }
-
   private goToPage(page: number) {
     const totalPages = Math.max(1, Math.ceil(this.total / this.pageSize));
     const next = Math.min(Math.max(1, page), totalPages);
     if (next === this.page) return;
     this.page = next;
-    void this.load().then(() => this.scrollToMarketList());
+    void this.load();
   }
   private button(label: string, action: () => void, disabled = false) {
     const b = document.createElement('button');
@@ -506,7 +616,11 @@ export class SkillPanel {
     b.onclick = action;
     return b;
   }
+  private get actionsBlocked() {
+    return this.desktop?.stale === true || this.hostBusy;
+  }
   private async open(pack: Package) {
+    if (this.actionsBlocked) return;
     await this.run(async () => {
       const value = this.desktop
         ? await this.desktop.versionsFor(pack, this.controller!.signal)
@@ -533,7 +647,11 @@ export class SkillPanel {
     key: string = crypto.randomUUID(),
     kind: 'plugin' | 'skill' = this.kind,
   ) {
-    if (kind === 'plugin' && this.desktop?.isTrackingPlugin(packageId)) return;
+    if (
+      this.actionsBlocked ||
+      (kind === 'plugin' && this.desktop?.isTrackingPlugin(packageId))
+    )
+      return;
     void this.run(async () => {
       this.confirmation = undefined;
       const old = this.rows.find(
@@ -589,7 +707,7 @@ export class SkillPanel {
     });
   }
   private moreVersions() {
-    if (!this.selected || !this.versionCursor) return;
+    if (this.actionsBlocked || !this.selected || !this.versionCursor) return;
     const pack = this.selected,
       cursor = this.versionCursor;
     void this.run(async () => {
@@ -622,6 +740,7 @@ export class SkillPanel {
     });
   }
   private observe(row: Installation) {
+    if (this.actionsBlocked) return;
     void this.run(async () => {
       const value = await this.request('observe', {
         packageId: row.resource.identity.packageId,
@@ -741,6 +860,7 @@ export class SkillPanel {
   private searchInput?: HTMLInputElement;
   private chromeEl?: HTMLElement;
   private marketCountEl?: HTMLElement;
+  private renderedMarketKey?: string;
 
   private searchControl() {
     if (this.searchWrap && this.searchInput) {
@@ -768,7 +888,7 @@ export class SkillPanel {
       if (this.searchTimer) clearTimeout(this.searchTimer);
       this.searchTimer = setTimeout(() => {
         this.searchTimer = undefined;
-        void this.load({ force: true });
+        void this.load();
       }, 300);
     };
     search.oninput = (event) => {
@@ -863,7 +983,6 @@ export class SkillPanel {
   private refreshButton() {
     const button = document.createElement('button');
     button.type = 'button';
-    button.disabled = this.pending;
     button.onclick = () => {
       void this.load({ force: true });
     };
@@ -871,7 +990,13 @@ export class SkillPanel {
     button.setAttribute('aria-label', this.text('刷新', 'Refresh'));
     button.title = this.text('刷新', 'Refresh');
     button.append(refreshCwIcon());
+    this.syncRefreshButton(button);
     return button;
+  }
+
+  private syncRefreshButton(button: HTMLButtonElement) {
+    button.disabled = this.pending;
+    button.classList.toggle('is-loading', this.desktop?.loading ?? this.busy);
   }
 
   private headerActions() {
@@ -910,7 +1035,7 @@ export class SkillPanel {
     const refresh = this.chromeEl.querySelector<HTMLButtonElement>(
       'button.resource-refresh',
     );
-    if (refresh) refresh.disabled = this.pending;
+    if (refresh) this.syncRefreshButton(refresh);
   }
 
   private marketChrome() {
@@ -1068,7 +1193,7 @@ export class SkillPanel {
       : this.text('点赞', 'Like');
     const button = document.createElement('button');
     button.type = 'button';
-    button.disabled = this.pending;
+    button.disabled = this.pending || this.actionsBlocked;
     button.className = 'resource-star';
     button.setAttribute('aria-label', label);
     button.title = label;
@@ -1101,6 +1226,11 @@ export class SkillPanel {
     return button;
   }
 
+  /** dshmarket 1.66.14 src/updates.ts; MIT, see embedded notice below. */
+  private newerVersion(candidate: string, current: string) {
+    return (compareVersions(candidate, current) ?? 0) > 0;
+  }
+
   /** List keeps install/update; card body opens version detail for permissions. */
   private marketPrimaryButton(
     pack: Package,
@@ -1112,17 +1242,43 @@ export class SkillPanel {
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
     const retry = this.retryPluginInstall(row, defaultId, kind);
-    const installed = !!row;
-    const label = retry
-      ? this.text('重试', 'Retry')
-      : installed
-        ? this.text('更新', 'Update')
-        : this.text('安装', 'Install');
+    // A selection/transaction row is not proof of a successful installation.
+    const installed =
+      !!row && ['applied', 'disabled', 'overridden'].includes(row.state);
+    const sameVersion =
+      installed && row.resource.identity.versionId === defaultId;
+    const upgrade =
+      installed &&
+      this.newerVersion(defaultVersion, row.resource.identity.version);
+    const inProgress = this.pluginInProgress(pack.id, row, defaultId, kind);
+    const restartRequired = row?.state === 'pending_restart';
+    const label = restartRequired
+      ? row.resource.desiredState === 'ENABLED'
+        ? this.text('已安装，待重启', 'Installed · restart required')
+        : this.text('待重启生效', 'Restart required')
+      : inProgress
+        ? this.text('等待安装结果', 'Awaiting installation')
+        : retry
+          ? this.text('重试', 'Retry')
+          : sameVersion
+            ? row.state === 'disabled'
+              ? this.text('已停用', 'Disabled')
+              : row.state === 'overridden'
+                ? this.text('已覆盖', 'Overridden')
+                : this.text('已安装', 'Installed')
+            : installed
+              ? upgrade
+                ? this.text('更新', 'Update')
+                : this.text('切换版本', 'Switch version')
+              : this.text('安装', 'Install');
     const button = this.button(
       label,
       () =>
         this.action(pack.id, defaultId, 'install', undefined, undefined, kind),
-      !this.sharedAvailable ||
+      sameVersion ||
+        restartRequired ||
+        this.actionsBlocked ||
+        !this.sharedAvailable ||
         this.pluginInProgress(pack.id, row, defaultId, kind) ||
         (version && version.state !== 'published'),
     );
@@ -1185,6 +1341,96 @@ export class SkillPanel {
     return footer;
   }
 
+  private readNoticeKey?: string;
+  private syncReadNotice() {
+    const busyError =
+      this.desktopError instanceof ResourceDiagnosticError &&
+      this.desktopError.reason === 'host_busy';
+    const key = JSON.stringify([
+      busyError
+        ? 'host_busy'
+        : this.desktopError && this.errorMessage(this.desktopError),
+      this.notice,
+      this.failed,
+      this.desktop?.stale,
+      this.desktop?.syncState === 'paused'
+        ? 'paused'
+        : this.desktop?.syncReason
+          ? 'active'
+          : 'idle',
+      this.desktop?.syncReason,
+      this.zh,
+    ]);
+    const existing = this.root.querySelector('.resource-read-notice');
+    if (key === this.readNoticeKey && existing) {
+      const retry = existing.querySelector('button');
+      if (retry) retry.disabled = this.pending;
+      return;
+    }
+    this.readNoticeKey = key;
+    existing?.remove();
+    const failed = this.failed || this.desktopError !== undefined;
+    const backgroundBusy =
+      this.desktopError instanceof ResourceDiagnosticError &&
+      this.desktopError.reason === 'host_busy' &&
+      this.desktop?.stale === true;
+    const autoSync = this.desktop?.syncReason === 'host_busy';
+    const message = autoSync
+      ? this.desktop?.syncState === 'paused'
+        ? this.text(
+            '后台同步暂未完成，当前列表保持不变，可稍后重试。',
+            'Background synchronization is paused; keeping the current list. Retry later.',
+          )
+        : this.text(
+            '正在后台同步安装状态，当前列表保持不变。',
+            'Background synchronization of installation status; keeping the current list.',
+          )
+      : backgroundBusy
+        ? this.text(
+            '后台同步尚未完成，保留当前列表。',
+            'Background synchronization is not complete; keeping the current list.',
+          )
+        : this.desktopError
+          ? this.errorMessage(this.desktopError)
+          : this.notice;
+    if (message) {
+      const showingStale =
+        this.actionsBlocked &&
+        (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
+      const notice = element('div', undefined, 'notice resource-read-notice');
+      const status = element(
+        'p',
+        showingStale
+          ? this.text(
+              '正在显示上次成功加载的结果。刷新成功前无法操作。',
+              'Showing the last successfully loaded results. Actions are unavailable until refresh succeeds.',
+            ) +
+              ' ' +
+              message
+          : message,
+      );
+      status.setAttribute(
+        'role',
+        failed && !backgroundBusy && !autoSync ? 'alert' : 'status',
+      );
+      notice.append(status);
+      if (
+        this.desktopError !== undefined ||
+        (autoSync && this.desktop?.syncState === 'paused')
+      )
+        notice.append(
+          this.button(
+            this.text('重试刷新', 'Retry refresh'),
+            () => void this.load({ force: true }),
+          ),
+        );
+      this.root.insertBefore(
+        notice,
+        this.chromeEl?.nextSibling ?? this.root.firstChild,
+      );
+    }
+  }
+
   render() {
     const marketList = !this.mine && !this.selected;
     const rootNode = this.root.getRootNode();
@@ -1195,6 +1441,14 @@ export class SkillPanel {
     const searchFocused = !!this.searchInput && active === this.searchInput;
     // Keep list chrome mounted across result updates; syncMarketChrome refreshes
     // kind/count/sort (including open/closed menu) without remounting search.
+    const marketKey = marketList
+      ? marketQueryKey(this.marketQuery())
+      : undefined;
+    const scrollTop =
+      marketKey === this.renderedMarketKey
+        ? (this.root.querySelector('.cards')?.scrollTop ?? 0)
+        : 0;
+    this.renderedMarketKey = marketKey;
     const keepChrome =
       marketList &&
       !!this.chromeEl &&
@@ -1270,15 +1524,8 @@ export class SkillPanel {
       notice.setAttribute('role', 'status');
       this.root.append(notice);
     }
-    const failed = this.failed || this.desktopError !== undefined;
-    const message = this.desktopError
-      ? this.errorMessage(this.desktopError)
-      : this.notice;
-    if (message) {
-      const notice = element('p', message, 'notice');
-      notice.setAttribute('role', failed ? 'alert' : 'status');
-      this.root.append(notice);
-    }
+    this.syncReadNotice();
+    const message = this.desktopError || this.notice;
     this.pluginProgress();
     if (this.sharedAvailable === false && !this.pending)
       this.root.append(
@@ -1321,12 +1568,10 @@ export class SkillPanel {
           'notice',
         ),
       );
-    if (this.pending) {
+    if (this.pending && !marketList && !this.desktop?.snapshot) {
       const loading = element(
         'p',
-        this.desktop?.snapshot && this.desktop.loading
-          ? this.text('正在刷新资源…', 'Refreshing resources…')
-          : this.text('正在读取资源…', 'Loading resources…'),
+        this.text('正在读取资源…', 'Loading resources…'),
         'muted',
       );
       loading.setAttribute('role', 'status');
@@ -1404,7 +1649,8 @@ export class SkillPanel {
               undefined,
               kind,
             ),
-          version.state !== 'published' ||
+          this.actionsBlocked ||
+            version.state !== 'published' ||
             !this.sharedAvailable ||
             this.pluginInProgress(pack.id, installed, version.id, kind),
         );
@@ -1473,8 +1719,10 @@ export class SkillPanel {
         );
       if (this.versionCursor)
         this.root.append(
-          this.button(this.text('更多版本', 'More versions'), () =>
-            this.moreVersions(),
+          this.button(
+            this.text('更多版本', 'More versions'),
+            () => this.moreVersions(),
+            this.actionsBlocked,
           ),
         );
     } else {
@@ -1504,7 +1752,8 @@ export class SkillPanel {
               this.button(
                 this.text(zh, en),
                 () => this.action(id.packageId, id.versionId, action),
-                !this.sharedAvailable ||
+                this.actionsBlocked ||
+                  !this.sharedAvailable ||
                   this.pluginInProgress(
                     id.packageId,
                     row,
@@ -1519,9 +1768,10 @@ export class SkillPanel {
               this.button(
                 this.text('在新会话检查来源', 'Check source in a new session'),
                 () => this.observe(row),
-                (row.resource.desiredState ??
-                  (row.resource.enabled ? 'ENABLED' : 'DISABLED')) !==
-                  'ENABLED',
+                this.actionsBlocked ||
+                  (row.resource.desiredState ??
+                    (row.resource.enabled ? 'ENABLED' : 'DISABLED')) !==
+                    'ENABLED',
               ),
             );
           card.append(actions);
@@ -1530,6 +1780,25 @@ export class SkillPanel {
           cards.append(card);
         }
       } else {
+        if (this.pending && !displayed.length && !message) {
+          const status = element(
+            'span',
+            this.text('正在读取资源…', 'Loading resources…'),
+            'sr-only',
+          );
+          status.setAttribute('role', 'status');
+          cards.append(status);
+          for (let i = 0; i < 3; i++) {
+            const tile = element(
+              'div',
+              undefined,
+              'card market-placeholder-card',
+            );
+            tile.setAttribute('aria-hidden', 'true');
+            tile.append(element('span'), element('span'), element('span'));
+            cards.append(tile);
+          }
+        }
         if (this.packages.length && !displayed.length && !this.pending) {
           const notice = element(
             'p',
@@ -1543,7 +1812,8 @@ export class SkillPanel {
           const version = this.summaries.get(pack.id),
             row = this.installation(pack.id);
           const card = element('article', undefined, 'card resource-card');
-          card.tabIndex = 0;
+          card.tabIndex = this.actionsBlocked ? -1 : 0;
+          if (this.actionsBlocked) card.setAttribute('aria-disabled', 'true');
           card.setAttribute(
             'aria-label',
             this.text(
@@ -1612,8 +1882,11 @@ export class SkillPanel {
                 'resource-setup-hint',
               ),
             );
+          if (this.resourceKind(pack) === 'plugin')
+            card.append(this.progressSlot(pack.id));
           card.append(this.marketCardFooter(pack, row, version));
           cards.append(card);
+          this.syncPluginProgress();
         }
       }
       if (
@@ -1647,7 +1920,10 @@ export class SkillPanel {
           ),
         );
       }
-      if (marketList) this.marketPager();
+      if (marketList) {
+        this.marketPager();
+        cards.scrollTop = scrollTop;
+      }
     }
     if (this.confirmation) {
       const pending = this.confirmation;
@@ -1667,4 +1943,69 @@ export class SkillPanel {
       );
     }
   }
+}
+
+/*!
+ * Adapted from dshmarket 1.66.14 src/updates.ts (https://github.com/dsh-market/dsh-market).
+ * MIT License
+ *
+ * Copyright (c) 2026 fkysly and dsh-market contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+const SEMVER =
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+function parseSemver(v: string): { core: number[]; pre: string[] } | null {
+  const m = SEMVER.exec(v.trim());
+  if (m === null) return null;
+  return {
+    core: [Number(m[1]), Number(m[2]), Number(m[3])],
+    pre: m[4] === undefined ? [] : m[4].split('.'),
+  };
+}
+
+/**
+ * Semver precedence: negative / 0 / positive like a comparator, or null when
+ * either side isn't a plain semver version. Build metadata is ignored, a
+ * release outranks any prerelease of the same core, and prerelease
+ * identifiers compare numerically when both are numeric (so `rc.10` > `rc.9`).
+ */
+function compareVersions(a: string, b: string): number | null {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (pa === null || pb === null) return null;
+  for (let i = 0; i < 3; i++) {
+    if (pa.core[i] !== pb.core[i]) return pa.core[i] - pb.core[i];
+  }
+  if (pa.pre.length === 0 || pb.pre.length === 0)
+    return pb.pre.length - pa.pre.length;
+  for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
+    const x = pa.pre[i];
+    const y = pb.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) return Number(x) - Number(y);
+    if (nx !== ny) return nx ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
 }

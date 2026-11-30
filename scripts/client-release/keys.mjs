@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnReleaseHelper } from './helper-exec.mjs';
 import { digest, physical, ROOT } from './inputs.mjs';
 import { privateKeyFailure } from './diagnostics.mjs';
 
@@ -21,30 +21,44 @@ function windows(path, kind) {
       ([name]) => name.toLowerCase() !== 'psmodulepath',
     ),
   );
-  const script =
-    kind === 'verify'
-      ? fileURLToPath(new URL('./verify-private-path.ps1', import.meta.url))
-      : join(ROOT, 'scripts/resource-keys/protect-private-path.ps1');
-  const result = spawnSync(
-    join(
-      process.env.SystemRoot ?? 'C:\\Windows',
-      'System32/WindowsPowerShell/v1.0/powershell.exe',
-    ),
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-File',
-      script,
-      ...(kind === 'verify' ? [] : ['-Kind', kind]),
-    ],
-    {
-      env: { ...env, AURIGA_RESOURCE_KEY_PATH: path },
-      encoding: 'utf8',
-      windowsHide: true,
-      maxBuffer: 64 * 1024,
-    },
+  const command = join(
+    process.env.SystemRoot ?? 'C:\\Windows',
+    'System32/WindowsPowerShell/v1.0/powershell.exe',
   );
-  if (result.error || result.status !== 0)
+  const flags = ['-NoProfile', '-NonInteractive'];
+  const options = {
+    env: { ...env, AURIGA_RESOURCE_KEY_PATH: path },
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 64 * 1024,
+  };
+  let result;
+  try {
+    result =
+      kind === 'verify'
+        ? spawnReleaseHelper(
+            'verify-private-path.ps1',
+            command,
+            flags,
+            [],
+            options,
+          )
+        : spawnSync(
+            command,
+            [
+              ...flags,
+              '-File',
+              join(ROOT, 'scripts/resource-keys/protect-private-path.ps1'),
+              '-Kind',
+              kind,
+            ],
+            options,
+          );
+  } catch (error) {
+    // Staging/spawn/cleanup exceptions must not expose the sensitive input path.
+    throw privateKeyFailure({ error }, path);
+  }
+  if (result.error || result.signal || result.status !== 0)
     throw privateKeyFailure(result, path);
 }
 export function assertPrivateKey(file) {

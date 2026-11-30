@@ -38,6 +38,24 @@ Windows 自带 PowerShell5.1、System32 tar、.NET Framework4.x Framework64/v4.0
 
 私钥 ACL 校验或保护失败会保留子进程退出码、启动错误类别及受限的脱敏 stdout/stderr，不打印私钥路径、私钥内容或发布会话。ACL 要求 Owner 为当前用户、关闭继承且仅一条当前用户 Allow FullControl。`scripts/resource-keys/protect-private-path.ps1` 仅用于新建空目录/空文件的保护，不会覆盖或修复现有私钥内容。出现 PowerShell 授权或执行策略拒绝时，先由管理员核对 `Get-ExecutionPolicy -List` 与脚本信任，再按组织策略处理；工具继续使用 `-File`，不会自动添加 Bypass 或改变系统策略。
 
+## Windows 完整性标签预检
+
+管理员组成员身份、发行文件 SHA256 和 Windows mandatory integrity label 是三种不同检查。EXE 若继承构建目录的 Low 标签，即使由管理员启动，也可能以 Low 运行，无法写入普通用户或系统暂存目录；构建 Node 同样可能受影响。这不证明安装目录被旧进程占用，也不能仅凭 Access Denied 归因终端防护。
+
+Windows 构建会只读检查输出最近已有目录的可继承 Low/Untrusted 标签，并在生成发行记录之前检查最终 EXE。查询使用 [windows-integrity.ps1](windows-integrity.ps1) 的 `GetNamedSecurityInfoW` / `LABEL_SECURITY_INFORMATION`，不改 ACL、owner、mandatory label 或执行策略。标签读取失败也会阻断构建；这表示“未验证”，不表示已查到 Low。无标签按 Windows 默认 Medium 语义处理。
+
+若出现 `Cannot query Windows integrity`，先核查脚本执行策略和原始错误，按组织允许的脚本信任流程处理；不要添加自动 Bypass、忽略查询错误或将安装任务转交其他宿主绕过限制。若出现 `Unsafe Low/Untrusted`，应由环境维护者核实标签继承来源及授权修复范围，不能递归重置整个工作区权限。预检通过也不是实际安装验收，仍须验证受控构建、最终包校验和安装流程。
+
+安装器另读取进程 `TokenIntegrityLevel`，低于 Medium 时在日志、暂存和旧客户端退出前失败；该保护不自动修复已生成 EXE 的标签。正常 Medium 的每用户安装不会因这一门禁被拒绝，原有目录安全检查继续生效。
+
+## 源码目录与正常构建目录分离
+
+源码只维护一份；正式发行不要求每次另clone。构建使用正常完整性级别的受控kit Node，输出和每阶段TEMP/TMP位于独立构建根；官方仍自动生成 `<out>/build-src`，核对原源码身份后执行worker，并清理临时副本。不要取消这层隔离，也不要把临时副本当长期源码仓库。
+
+主进程的完整性检查及签名私钥权限检查需要执行PowerShell helper，不能认为修改`--out`便自动迁移了这两个脚本。显式设置 `AURIGA_CLIENT_EXEC_ROOT` 为已存在的绝对可信目录，`helper-exec.mjs` 会分别暂存固定的 `windows-integrity.ps1` 与 `verify-private-path.ps1`；不配置则保留原路径。拒绝链接目录，每次新建子目录、核对字节并在结束时仅清理自己创建的文件。Windows mode 参数不等于DACL隔离，这不是新的沙箱或完整的恶意并发防护。keygen的保护脚本不在此白名单内。原则是准确字节校验、每次独立临时目录、正常`-File`调用、失败即停止；不复制私钥、不自动改执行策略或文件权限。
+
+正式发布仍须干净且已批准的源码、完整依赖锁及套件信任校验、全历史sequence分配、审阅/签名与正常管理员近期step-up。独立目录的一次本地构建/安装成功不能代替这些门禁。
+
 ## 无 Git 来源及离线构建
 
 保留 #373 源码包的 auriga-source.json、SHA256SUMS、SHA256SUMS.sig 和 release-public.pem。清单优先，即使现场后建 .git 也不替换基线。验发行身份、元数据摘要、文件表与基线快照，再按 Go 同格式 mode/sha256/path 换行计算当前源码摘要。已知文本 CRLF、shell BOM、执行模式沿 #373 规范；支持普通源码新增/修改/删除。固定上游 commit，记录当前/基线摘要、发行者指纹和 dirty/siteChanges。缺失、篡改或没有独立信任拒绝；无清单时仍支持原 Git checkout，两者都无则拒绝。

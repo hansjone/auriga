@@ -42,7 +42,13 @@ export async function resourceRequest(runtime, path, options = {}) {
   const input = /** @type {Record<string,any>} */ ({ ...params });
   for (const [key, value] of url.searchParams) {
     if (Object.hasOwn(input, key)) fail();
-    input[key] = key === 'limit' ? Number(value) : value;
+    // Query strings are text; the broker contract takes a numeric market page.
+    const numericPage =
+      operation.operation === 'UnifiedListResourcePackages' &&
+      key === 'page' &&
+      /^[1-9]\d*$/.test(value) &&
+      Number.isSafeInteger(Number(value));
+    input[key] = key === 'limit' || numericPage ? Number(value) : value;
   }
   const headers = Object.fromEntries(new Headers(options.headers).entries());
   const safe = /** @type {Record<string,string>} */ ({});

@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers';
+import { Broker } from '../broker.mjs';
 import { OWNER, OTHER } from './fixtures.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -200,6 +202,153 @@ test('transient platform failure becomes unreachable; explicit source disable re
   assert.equal(f.broker.snapshot().identity, undefined);
   await f.broker.close();
 });
+test('post-rotation platform failure keeps only the successor grant and revalidates after restart without replay', async () => {
+  const f = fixture();
+  const tokens = () => ({
+    ...f.tokens,
+    access_token: randomUUID(),
+    refresh_token: randomUUID(),
+  });
+  const second = tokens();
+  const third = tokens();
+  const refreshed = [];
+  const profile = f.platform.profile;
+  await login(f);
+  f.platform.refresh = async (token) => {
+    refreshed.push(token);
+    if (token === f.tokens.refresh_token && refreshed.length === 1)
+      return second;
+    if (token === second.refresh_token) return third;
+    throw new PlatformError(400, 'invalid_grant');
+  };
+  f.platform.profile = async () => {
+    throw new PlatformError(403, 'common.unavailable');
+  };
+  await f.broker.check(true);
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+  assert.equal(f.saved.at(-1).manualLoginRequired, false);
+  assert.equal(f.saved.at(-1).tokens.refresh_token, second.refresh_token);
+  assert.equal(f.saved.at(-1).tokens.access_token, f.tokens.access_token);
+  assert.equal(f.revoked.length, 0);
+  await f.broker.close();
+
+  const config = f.platform.config;
+  f.platform.config = {
+    ...config,
+    issuer: 'https://example.com/different-issuer',
+  };
+  const restart = () =>
+    new Broker({
+      platform: f.platform,
+      vault: f.vault,
+      openBrowser: async () => {},
+    }).initialize();
+  const foreign = await restart();
+  assert.equal(foreign.snapshot().state, 'signed_out');
+  assert.equal(refreshed.length, 1);
+  await foreign.close();
+
+  f.platform.config = config;
+  f.platform.profile = profile;
+  const sameInstallation = await restart();
+  assert.equal(sameInstallation.snapshot().state, 'authenticated');
+  assert.deepEqual(refreshed, [f.tokens.refresh_token, second.refresh_token]);
+  assert.equal(f.saved.at(-1).tokens.access_token, third.access_token);
+  await sameInstallation.close();
+});
+
+test('rotation checkpoint write failure does not retry a spent grant', async () => {
+  const f = fixture();
+  await login(f);
+  const second = { ...f.tokens, refresh_token: randomUUID() };
+  const refreshed = [];
+  f.platform.refresh = async (token) => {
+    refreshed.push(token);
+    return second;
+  };
+  const save = f.vault.save;
+  f.vault.save = async () => {
+    throw new Error('synthetic disk failure');
+  };
+  await f.broker.check(true);
+  await f.broker.check(true);
+  assert.deepEqual(refreshed, [f.tokens.refresh_token]);
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  f.vault.save = save;
+  await f.broker.check(true);
+  assert.deepEqual(refreshed, [f.tokens.refresh_token, second.refresh_token]);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  await f.broker.close();
+});
+
+test('an audience exchange checkpoints the shared grant before validation can fail', async () => {
+  const f = fixture();
+  await login(f);
+  const next = {
+    ...f.tokens,
+    access_token: randomUUID(),
+    refresh_token: randomUUID(),
+  };
+  f.platform.audience = async (
+    refreshToken,
+    _claims,
+    _audience,
+    _clientId,
+    checkpoint,
+  ) => {
+    assert.equal(refreshToken, f.tokens.refresh_token);
+    await checkpoint(next);
+    throw new Error('synthetic JWKS outage');
+  };
+  await assert.rejects(
+    f.broker.tokenFor('auriga.ai-gateway', f.broker.guard()),
+    /JWKS outage/,
+  );
+  assert.equal(f.saved.at(-1).tokens.refresh_token, next.refresh_token);
+  assert.equal(f.saved.at(-1).tokens.access_token, f.tokens.access_token);
+  assert.equal(
+    await f.broker.tokenFor('auriga', f.broker.guard()),
+    f.tokens.access_token,
+  );
+  f.platform.refresh = async (refreshToken) => {
+    assert.equal(refreshToken, next.refresh_token);
+    return next;
+  };
+  await f.broker.check(true);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  await f.broker.close();
+});
+
+test('logout during rotation validation clears and revokes the checkpoint', async () => {
+  const f = fixture();
+  await login(f);
+  const second = { ...f.tokens, refresh_token: randomUUID() };
+  f.platform.refresh = async () => second;
+  let entered, release;
+  const verifying = new Promise((resolve) => {
+    entered = resolve;
+  });
+  f.platform.profile = () => {
+    entered();
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  const check = f.broker.check(true);
+  await verifying;
+  assert.equal(f.saved.at(-1).tokens.refresh_token, second.refresh_token);
+  await f.broker.logout();
+  release({ identity: f.identity });
+  await check;
+  await Promise.all([...f.broker.inflight]);
+  assert.equal(f.broker.snapshot().state, 'signed_out');
+  assert.equal(f.saved.at(-1).tokens, undefined);
+  assert.equal(f.saved.at(-1).manualLoginRequired, true);
+  assert.ok(f.revoked.includes(second.refresh_token));
+  await f.broker.close();
+});
+
 test('informational department absence does not revoke; latest enterprise material is read each time and fenced on logout', async () => {
   const f = fixture();
   await login(f);

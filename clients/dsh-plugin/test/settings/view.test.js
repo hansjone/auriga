@@ -128,6 +128,105 @@ const signedIn = {
   models: { available: false },
 };
 
+for (const locale of ['zh', 'en']) {
+  test(
+    'settings separates cloud connection from Team and message network: ' +
+      locale,
+    async (t) => {
+      const f = harness(async (url) => {
+        if (url.endsWith('/auriga/shell/status'))
+          return Response.json({
+            ...signedIn,
+            communication: 'unavailable',
+            network: { connected: false, state: 'connecting' },
+          });
+        return Response.json(settings);
+      }, locale);
+      t.after(() => f.dispose());
+      f.render();
+      await setImmediate();
+      const tree = f.render();
+      const content = text(tree);
+      assert.doesNotMatch(
+        content,
+        /已认证，通信未就绪|communication not ready|cloud features are temporarily unavailable|云平台相关功能暂不可用/,
+      );
+      assert.match(content, locale === 'zh' ? /已连接/ : /Connected/);
+      const team = nodes(tree).find(
+        (n) => n.type === 'section' && n.props['aria-label'] === 'Team',
+      );
+      assert.ok(team);
+      assert.match(
+        text(team),
+        locale === 'zh' ? /暂未开放/ : /Not available yet/,
+      );
+      assert.equal(
+        button(tree, locale === 'zh' ? '重新连接' : 'Reconnect'),
+        undefined,
+      );
+    },
+  );
+}
+
+for (const recovering of [false, true]) {
+  test(
+    'settings reconnect submits cloud auth command with CSRF, recovering=' +
+      recovering,
+    async (t) => {
+      const commands = [];
+      let connected = false;
+      const f = harness(async (url, options) => {
+        if (url.endsWith('/auriga/shell/command')) {
+          commands.push({
+            body: JSON.parse(options.body),
+            headers: options.headers,
+          });
+          connected = true;
+          return Response.json({ ...signedIn });
+        }
+        if (url.endsWith('/auriga/shell/status'))
+          return Response.json({
+            ...signedIn,
+            connected,
+            recovering: !connected && recovering,
+            communication: 'unavailable',
+          });
+        return Response.json(settings);
+      });
+      t.after(() => f.dispose());
+      f.render();
+      await setImmediate();
+      await button(f.render(), '重新连接').props.onClick();
+      assert.equal(commands.length, 1);
+      assert.deepEqual(commands[0].body, { action: 'reconnect' });
+      assert.equal(commands[0].headers['x-auriga-csrf'], 'test-csrf');
+      const tree = f.render();
+      assert.match(text(tree), /已连接/);
+      assert.equal(button(tree, '重新连接'), undefined);
+    },
+  );
+}
+
+test('settings reconnect reports authentication transport failure without claiming connected', async (t) => {
+  let commands = 0;
+  const f = harness(async (url) => {
+    if (url.endsWith('/auriga/shell/command')) {
+      commands++;
+      return new Response('{}', { status: 503 });
+    }
+    if (url.endsWith('/auriga/shell/status'))
+      return Response.json({ ...signedIn, connected: false, recovering: true });
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  await button(f.render(), '重新连接').props.onClick();
+  assert.equal(commands, 1);
+  assert.match(text(f.render()), /状态接口返回 HTTP 503/);
+  assert.doesNotMatch(text(f.render()), /已连接/);
+});
+
 test('settings keeps local UAC identity distinct while platform status is unavailable', async (t) => {
   const f = harness(async (url) => {
     if (url.endsWith('/auriga/uac/status'))
@@ -151,6 +250,44 @@ test('settings keeps local UAC identity distinct while platform status is unavai
   assert.match(result, /A1001|Engineering/);
   assert.match(result, /平台连接/);
   assert.doesNotMatch(result, /未登录/);
+});
+
+test('settings retains the UAC name during an outage and clears it on a verified sign-out', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let offline = false;
+  let signedOut = false;
+  const f = harness(async (url) => {
+    if (offline) return new Response('{}', { status: 503 });
+    if (url.endsWith('/auriga/uac/status'))
+      return Response.json(
+        signedOut
+          ? { available: true, state: 'signed_out' }
+          : {
+              available: true,
+              state: 'authenticated',
+              empNo: 'A1001',
+              displayName: 'UAC Alice',
+            },
+      );
+    if (url.endsWith('/auriga/shell/status'))
+      return Response.json(
+        signedOut ? { loggedIn: false, platform: 'signed_out' } : signedIn,
+      );
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  assert.match(text(f.render()), /UAC Alice/);
+  offline = true;
+  t.mock.timers.tick(5000);
+  await setImmediate();
+  assert.match(text(f.render()), /UAC Alice.*正在重新确认/s);
+  offline = false;
+  signedOut = true;
+  t.mock.timers.tick(5000);
+  await setImmediate();
+  assert.doesNotMatch(text(f.render()), /UAC Alice|正在重新确认/);
 });
 
 test('settings can sign out the local identity without a platform connection', async (t) => {

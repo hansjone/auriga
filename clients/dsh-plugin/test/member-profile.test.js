@@ -40,6 +40,31 @@ test('member name uses the fixed profile operation, never a plugin credential or
   assert.equal(f.runtime.baseTools.getState().displayName, 'Alice');
   assert.equal(f.runtime.vault.snapshot().credential, undefined);
 });
+test('transient profile read failure retries within the same verified session', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
+  let attempts = 0;
+  const f = await shellRuntimePeer(t, {
+    configure: profilePeer((c) => {
+      if (++attempts === 1) throw new Error('temporary profile failure');
+      return {
+        memberId: c.identity.memberId,
+        displayName: 'Recovered member',
+        avatarUrl: 'https://profile.example.com/recovered.png',
+      };
+    }),
+  });
+  await nextTurn();
+  assert.equal(attempts, 1);
+  assert.equal(f.runtime.status(f.request).account.avatarUrl, undefined);
+  t.mock.timers.tick(5000);
+  await nextTurn();
+  assert.equal(attempts, 2);
+  assert.equal(
+    f.runtime.status(f.request).account.avatarUrl,
+    'https://profile.example.com/recovered.png',
+  );
+});
+
 test('member avatars accept only bounded absolute HTTP URLs without credential or active content', () => {
   for (const value of [
     'https://profile.example.com/alice.png',

@@ -144,6 +144,55 @@ test('applying snapshots follow once per second without acquiring C writer locks
   assert.equal(f.requests.length, before + 2);
 });
 
+test('persistent host contention backs off instead of polling every second', async (t) => {
+  const f = catalogFixture(t);
+  let now = 0,
+    calls = 0,
+    busy = true;
+  const service = catalogService({
+    ...f,
+    now: () => now,
+    privateSkills: {},
+    host: {},
+    desktop: {
+      awaitingGuardian: () => false,
+      coordinate() {
+        if (busy)
+          throw Object.assign(new Error('occupied'), {
+            hostLockOccupied: true,
+            code: 'EEXIST',
+          });
+      },
+      needsPreparation: () => false,
+      read: () => undefined,
+    },
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({ items: [] });
+    },
+  });
+  await service.reconcile();
+  assert.equal(calls, 1);
+  now = 1000;
+  await service.reconcile();
+  assert.equal(calls, 2);
+  now = 2000;
+  await service.reconcile();
+  assert.equal(calls, 2);
+  now = 3000;
+  await service.reconcile();
+  assert.equal(calls, 3);
+  now = 4000;
+  await service.reconcile();
+  assert.equal(calls, 3);
+  busy = false;
+  await service.list();
+  assert.equal(calls, 4, 'explicit reads can recover immediately');
+  now += 1000;
+  await service.reconcile();
+  assert.equal(calls, 4, 'recovery returns to idle refresh');
+});
+
 test('guardian heartbeat rewrites do not force catalog refresh but semantic state changes do', async (t) => {
   const f = catalogFixture(t);
   t.mock.timers.enable({ apis: ['setInterval'] });

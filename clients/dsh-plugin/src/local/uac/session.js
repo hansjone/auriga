@@ -402,7 +402,7 @@ export function createLocalUacIdentity(options) {
         updated.attempt = 0;
         updated.verifiedAt = now();
         updated.nextRevalidateAt = now() + policy.intervalSeconds * 1000;
-      } else if (department || result.failureClass !== 'upstream_fault') {
+      } else if (result.failureClass !== 'upstream_fault') {
         emit('WARN', 'revalidate', {
           phase: 'end',
           result: 'rejected',
@@ -411,20 +411,21 @@ export function createLocalUacIdentity(options) {
         });
         return signOut('revalidation_rejected', correlationId);
       } else {
-        updated.attempt = current.attempt + 1;
-        if (updated.attempt > policy.maxRetries) {
-          emit('WARN', 'revalidate', {
-            phase: 'end',
-            result: 'exhausted',
-            faultReason: result.faultReason,
-            correlationId,
-          });
-          return signOut('revalidation_unreachable', correlationId);
-        }
-        updated.nextRevalidateAt = now() + policy.retryIntervalSeconds * 1000;
+        // Exhaust only the fast retries. Keep the presentation and continue
+        // checking after a bounded backoff, without handing out stale task credentials.
+        updated.attempt = Math.min(current.attempt + 1, policy.maxRetries + 1);
+        const fastRetry = updated.attempt <= policy.maxRetries;
+        const delay = fastRetry
+          ? policy.retryIntervalSeconds
+          : Math.min(
+              policy.intervalSeconds,
+              policy.retryIntervalSeconds * 5,
+              300,
+            );
+        updated.nextRevalidateAt = now() + delay * 1000;
         emit('WARN', 'revalidate', {
           phase: 'end',
-          result: 'retry',
+          result: fastRetry ? 'retry' : 'retry_deferred',
           faultReason: result.faultReason,
           attempt: updated.attempt,
           correlationId,
@@ -711,7 +712,8 @@ export function createLocalUacIdentity(options) {
   }
 
   function credentials() {
-    if (closed || !session) return null;
+    if (closed || !session || session.attempt > config.revalidation.maxRetries)
+      return null;
     return {
       empNo: session.empNo,
       token: session.token,

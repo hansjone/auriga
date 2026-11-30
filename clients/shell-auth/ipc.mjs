@@ -122,6 +122,11 @@ export async function startIpc({ helper, broker, business, directory }) {
         send({ id, payload: { requestId: payload.requestId, body: response } });
         return;
       }
+      if (payload.path === '/host/model-key') {
+        const response = await host.modelKey(payload.body, peer);
+        send({ id, payload: { requestId: payload.requestId, body: response } });
+        return;
+      }
       if (payload.path === '/host/credentials') {
         const response = await host.credentials(payload.body, peer);
         send({ id, payload: { requestId: payload.requestId, body: response } });
@@ -229,6 +234,32 @@ export async function startIpc({ helper, broker, business, directory }) {
 /** D calls this from the DSH backend, using descriptor read from inherited fd 3.
  * Do not serialize the descriptor into settings, argv, env, logs or HTTP. */
 export function connectIpc(descriptor) {
+  // Only the inherited descriptor is reused. Never retry a business request or
+  // subscription implicitly: consumers must rediscover state and fence old work.
+  let current = openIpc(descriptor),
+    disposed = false;
+  return {
+    call: (...args) => current.call(...args),
+    hostContext: (...args) => current.hostContext(...args),
+    modelKey: (...args) => current.modelKey(...args),
+    enterprise: (...args) => current.enterprise(...args),
+    streamCommand: (...args) => current.streamCommand(...args),
+    subscribeStream: (...args) => current.subscribeStream(...args),
+    subscribe: (...args) => current.subscribe(...args),
+    reconnect() {
+      if (disposed) throw new Error('shell IPC disconnected');
+      current.close();
+      current = openIpc(descriptor);
+    },
+    close() {
+      if (disposed) return;
+      disposed = true;
+      current.close();
+    },
+  };
+}
+
+function openIpc(descriptor) {
   if (descriptor.transport === 'unix' || process.platform === 'linux')
     return connectUnixIpc(descriptor);
   const child = spawn(descriptor.helperPath, ['client', descriptor.pipe], {
@@ -249,8 +280,17 @@ export function connectIpc(descriptor) {
   // A caller may close before the handshake or while callbacks are retiring.
   // Settle every waiter and handle stdin errors before ending the helper pipe.
   void ready.catch(() => {});
-  const disconnect = (error) => {
+  const handshakeTimer = setTimeout(
+    () => disconnect(new Error('shell IPC timeout')),
+    5000,
+  );
+  handshakeTimer.unref?.();
+  const disconnect = (_error) => {
+    if (closed) return;
+    const error = new Error('shell IPC disconnected');
     closed = true;
+    clearTimeout(handshakeTimer);
+    child.kill();
     readyReject(error);
     const entries = [...pending.values()];
     pending.clear();
@@ -267,7 +307,9 @@ export function connectIpc(descriptor) {
       child.kill();
       return;
     }
+    if (closed) return;
     if (event.ready) {
+      clearTimeout(handshakeTimer);
       readyResolve(undefined);
       return;
     }
@@ -298,6 +340,14 @@ export function connectIpc(descriptor) {
         body: message,
       });
       return requireValid('ShellAuthHostContextResult', result.body);
+    },
+    async modelKey(message) {
+      const result = await this.call({
+        requestId: randomUUID(),
+        path: '/host/model-key',
+        body: message,
+      });
+      return requireValid('ShellAuthModelKeyResult', result.body);
     },
     async enterprise(message) {
       const result = await this.call({

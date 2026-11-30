@@ -443,6 +443,26 @@ test('transient unreachable keeps shell identity and account projection for UI',
   assert.equal(runtime.identity(), undefined);
 });
 
+test('losing the local broker snapshot retains only the same account presentation', async (t) => {
+  const { runtime, req } = await fixture(t);
+  const before = runtime.status(req).account;
+  runtime.broker.state.disconnect();
+  await nextTurn();
+  const offline = runtime.status(req);
+  assert.equal(offline.recovering, true);
+  assert.equal(offline.connected, false);
+  assert.equal(offline.brokerAvailable, false);
+  assert.equal(offline.account.catalogGeneration, before.catalogGeneration);
+  assert.equal(runtime.resolve(req), undefined);
+  await runtime.broker.state.connect();
+  await nextTurn();
+  assert.equal(
+    runtime.status(req).account.catalogGeneration,
+    before.catalogGeneration,
+  );
+  assert.equal(runtime.resolve(req).ownerId, before.subject);
+});
+
 test('true sign-out after unreachable still clears retained identity', async (t) => {
   const { runtime, connection, req } = await fixture(t);
   connection.transition('unreachable');
@@ -455,35 +475,20 @@ test('true sign-out after unreachable still clears retained identity', async (t)
   assert.equal(runtime.status(req).account, null);
 });
 
-test('revoked and reauth keep resident account/catalog but drop ops identity until logout', async (t) => {
+test('definitive reauth and revocation clear both resident UI and operation identity', async (t) => {
   const { runtime, connection, req } = await fixture(t);
-  const before = runtime.status(req);
-  assert.equal(before.loggedIn, true);
-  assert.ok(before.account?.catalogGeneration);
-  connection.transition('reauth_required');
-  await nextTurn();
-  let status = runtime.status(req);
-  assert.equal(status.loggedIn, true);
-  assert.equal(status.recovering, false);
-  assert.equal(status.account?.subject, before.account.subject);
-  assert.equal(
-    status.account?.catalogGeneration,
-    before.account.catalogGeneration,
-  );
-  assert.equal(runtime.identity(), undefined);
-  connection.transition('revoked');
-  await nextTurn();
-  status = runtime.status(req);
-  assert.equal(status.loggedIn, true);
-  assert.equal(
-    status.account?.catalogGeneration,
-    before.account.catalogGeneration,
-  );
-  assert.equal(runtime.identity(), undefined);
-  connection.logout();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(runtime.status(req).loggedIn, false);
-  assert.equal(runtime.status(req).account?.catalogGeneration, undefined);
+  for (const terminal of ['reauth_required', 'revoked']) {
+    assert.ok(runtime.status(req).account?.catalogGeneration);
+    connection.transition(terminal);
+    await nextTurn();
+    const status = runtime.status(req);
+    assert.equal(status.loggedIn, false);
+    assert.equal(status.recovering, false);
+    assert.equal(status.account, null);
+    assert.equal(runtime.identity(), undefined);
+    connection.transition('authenticated');
+    await nextTurn();
+  }
 });
 
 test('broker.call waits for reauth_required to recover when local identity is retained', async (t) => {
@@ -512,4 +517,42 @@ test('broker.call survives reauth_required then unreachable before same-identity
   connection.transition('authenticated');
   const output = await pending;
   assert.equal(output.statusCode, 200);
+});
+
+test('missing IPC snapshot is unavailable rather than a login demand', async (t) => {
+  const { createBroker } = await import('../src/local/broker.js');
+  const connection = brokerFixture();
+  const broker = await createBroker({
+    ipc: connection.ipc,
+    validate: connection.validate,
+    authWaitMs: 10,
+  });
+  t.after(() => broker.close());
+  broker.state.disconnect();
+  await assert.rejects(broker.call('listAiModels', {}), {
+    code: 'common.unavailable',
+  });
+});
+
+test('side-effecting business operation is not replayed on retryable revision conflict', async (t) => {
+  const { runtime, connection } = await fixture(t);
+  const original = connection.ipc.call;
+  let attempts = 0;
+  connection.ipc.call = async (message) => {
+    if (message.call?.operation === 'upload_finish') {
+      attempts++;
+      connection.transition('authenticated');
+      return {
+        requestId: message.requestId,
+        operation: 'upload_finish',
+        error: { code: 'common.conflict', retryable: true },
+      };
+    }
+    return original(message);
+  };
+  await assert.rejects(
+    runtime.broker.call('upload_finish', { uploadId: randomUUID() }),
+    { code: 'common.conflict' },
+  );
+  assert.equal(attempts, 1);
 });

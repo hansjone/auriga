@@ -271,6 +271,7 @@ async function exerciseRealSettings(delayed) {
   const socket = new Socket();
   let host;
   const shellCommands = [];
+  let shellSignedOut = false;
   const gate = deferred(),
     entered = deferred(),
     statusBody = deferred();
@@ -286,17 +287,24 @@ async function exerciseRealSettings(delayed) {
     const calls = [];
     host = surfaceHost(
       async (url, init = {}) => {
-        if (new URL(url).pathname.endsWith('/shell/command'))
+        const path = new URL(url).pathname;
+        if (path.endsWith('/shell/command')) {
           shellCommands.push(init);
-        const data = String(url).endsWith('/status')
-          ? {
-              loggedIn: true,
-              connected: true,
-              account: { subject: 'alice', displayName: 'alice' },
-              network: { connected: true, state: 'ready' },
-              connection: localBoot(true).connection,
-              csrf: 'native-csrf',
-            }
+          if (JSON.parse(init.body).action === 'logout') shellSignedOut = true;
+        }
+        if (path.endsWith('/uac/status'))
+          return response(200, { available: false });
+        const data = path.endsWith('/shell/status')
+          ? shellSignedOut
+            ? { loggedIn: false, platform: 'signed_out' }
+            : {
+                loggedIn: true,
+                connected: true,
+                account: { subject: 'alice', displayName: 'alice' },
+                network: { connected: true, state: 'ready' },
+                connection: localBoot(true).connection,
+                csrf: 'native-csrf',
+              }
           : localBoot(true);
         const result = response(200, data);
         if (new URL(url).pathname.endsWith('/shell/status')) {
@@ -379,8 +387,7 @@ async function exerciseRealSettings(delayed) {
       gate.resolve();
     }
     await ready;
-    const panel = main.root.querySelector('auriga-team-panel'),
-      context = panel.context;
+    const panel = main.root.querySelector('auriga-team-panel');
     const openSettingsNav = async (label) => {
       const item = [...settings.root.querySelectorAll('button')].find(
         (button) => button.textContent === label,
@@ -432,10 +439,10 @@ async function exerciseRealSettings(delayed) {
     assert.equal(shellCommands[0].credentials, 'same-origin');
     assert.equal(shellCommands[0].redirect, 'error');
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
-    assert.equal(panel.context, context);
+    assert.equal(panel.context, undefined, 'logout clears the catalog context');
     settings.close();
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
-    assert.equal(panel.context, context);
+    assert.equal(panel.context, undefined);
     main.close();
     host.dispose();
     assert.equal(host.counts.timers.size, 0);
@@ -465,6 +472,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
             configured: true,
             loggedIn: true,
             connected,
+            communication: connected ? 'ready' : 'idle',
             platform: 'authenticated',
             brokerAvailable: true,
             csrf: 'local-csrf',
@@ -477,6 +485,11 @@ test('local connection state drives the real shell entry and endpoint/acceptance
         settings = await openSettings(main);
       await flush();
       await flush();
+      const pane = settings.root.querySelector('.auriga-settings-main-inner');
+      assert.ok(pane);
+      const paneStyle = pane.ownerDocument.defaultView.getComputedStyle(pane);
+      assert.equal(paneStyle.width, '100%');
+      assert.ok(!paneStyle.maxWidth || paneStyle.maxWidth === 'none');
       const network = [...settings.root.querySelectorAll('button')].find(
         (button) => button.textContent === '消息网络',
       );
@@ -505,7 +518,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       assert.equal(!!start, connected, main.root.textContent);
       assert.match(
         main.root.textContent,
-        connected ? /平台已连接/ : /已登录，通信未就绪.*前往概览/,
+        connected ? /平台已连接/ : /已登录，平台连接不可用.*前往概览/,
       );
       main.close();
       settings.close();
@@ -908,6 +921,54 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
   }
 });
 
+for (const locale of ['zh-CN', 'en-US']) {
+  test(
+    'platform authentication stays connected independently of Team: ' + locale,
+    async () => {
+      const status = {
+        configured: true,
+        brokerAvailable: true,
+        loggedIn: true,
+        connected: true,
+        platform: 'authenticated',
+        communication: 'unavailable',
+        network: { connected: false },
+      };
+      const host = surfaceHost(
+        async (url) => {
+          const path = new URL(url).pathname;
+          if (path.endsWith('/auriga/shell/status'))
+            return response(200, status);
+          if (path.endsWith('/auriga/uac/status'))
+            return response(200, { available: false });
+          return response(200, localBoot(false));
+        },
+        { locale },
+      );
+      const main = host.mount('main');
+      try {
+        await flush();
+        await flush();
+        const overview = main.root.querySelector('#auriga-panel-overview');
+        assert.match(
+          overview.textContent,
+          locale === 'zh-CN'
+            ? /云平台已连接Team暂未开放消息网络未就绪/
+            : /Cloud platformConnectedTeamNot available yetMessage networkNot ready/,
+        );
+        assert.doesNotMatch(
+          overview.textContent,
+          /已认证，Team 通信未就绪|Authenticated; Team/,
+        );
+      } finally {
+        main.close();
+        host.dispose();
+        host.close();
+      }
+    },
+  );
+}
+
 test('Team availability follows the live authenticated shell without reloading bootstrap', async () => {
   const status = {
     available: true,
@@ -953,21 +1014,49 @@ test('Team availability follows the live authenticated shell without reloading b
       host.expire(4000);
       await flush();
     };
-    const signedIn = { ...status, loggedIn: true, platform: 'authenticated' };
-    const connected = { ...signedIn, connected: true };
+    const signedIn = {
+      ...status,
+      loggedIn: true,
+      platform: 'authenticated',
+      account: {
+        displayName: 'Alice',
+        avatarUrl: 'https://profile.example.com/alice.png',
+      },
+    };
+    const connected = { ...signedIn, connected: true, communication: 'ready' };
     assertState(false, /未登录平台/, /云平台.*未连接/);
     await update(response(200, signedIn));
-    assertState(false, /已登录，通信未就绪/, /已认证，未连接/);
+    const avatar = overview.querySelector(
+      '.auriga-overview-welcome-avatar img',
+    );
+    assert.equal(avatar?.getAttribute('src'), signedIn.account.avatarUrl);
+    assert.equal(avatar?.getAttribute('referrerpolicy'), 'no-referrer');
+    assertState(
+      false,
+      /已登录，平台连接不可用/,
+      /云平台.*已登录，平台连接不可用/,
+    );
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
-    await update(response(200, { ...signedIn, communication: 'unavailable' }));
-    assertState(false, /已登录，通信未就绪/, /已认证，未连接/);
+    assert.match(overview.textContent, /Team暂未开放/);
+    assert.match(overview.textContent, /消息网络未就绪/);
+    for (const communication of ['idle', 'connecting', undefined]) {
+      await update(response(200, { ...connected, communication }));
+      assertState(false, /Team暂未开放/, /云平台.*已连接/);
+      assert.doesNotMatch(overview.textContent, /已认证，Team 通信未就绪/);
+    }
+    await update(response(200, { ...connected, communication: 'unavailable' }));
+    assertState(false, /Team暂未开放/, /云平台.*已连接/);
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
     await update(
       response(200, { ...status, platform: 'revoked', connected: true }),
     );
-    assertState(false, /未登录平台/, /云平台.*未连接/);
+    assertState(false, /平台登录已过期/, /云平台.*登录已过期/);
+    assert.equal(
+      overview.querySelector('.auriga-overview-welcome-avatar img'),
+      null,
+    );
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
     await update(response(503, {}));

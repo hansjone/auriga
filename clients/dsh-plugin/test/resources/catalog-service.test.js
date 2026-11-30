@@ -20,6 +20,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { catalogFixture } from './catalog-fixture.js';
+import { waitForHostAvailability } from '../../src/resources/catalog-service.js';
+import { setTimeout as delay } from 'node:timers/promises';
 const action = (f) => ({
   packageId: f.packageId,
   versionId: f.versionId,
@@ -45,6 +47,172 @@ function service(f, extra = {}) {
   });
 }
 
+const hostBusyError = () =>
+  Object.assign(new Error('busy'), { hostLockOccupied: true, code: 'EEXIST' });
+test('availability probe retries only explicit contention, within deadline and attempt budgets', async () => {
+  let time = 0,
+    probes = 0,
+    checks = 0;
+  const waits = [];
+  const timing = {
+    clock: () => time,
+    wait: async (ms) => {
+      waits.push(ms);
+      time += ms;
+    },
+  };
+  const busy = hostBusyError();
+  await assert.rejects(
+    waitForHostAvailability(
+      () => {
+        probes++;
+        throw busy;
+      },
+      () => checks++,
+      timing,
+    ),
+    (e) => e === busy,
+  );
+  assert.equal(time, 3000);
+  assert.equal(probes, 6);
+  assert.equal(checks, 12);
+  assert.deepEqual(waits, [200, 400, 600, 600, 600, 600]);
+  probes = 0;
+  await assert.rejects(
+    waitForHostAvailability(
+      () => {
+        probes++;
+        throw busy;
+      },
+      () => {},
+      { clock: () => 0, wait: async () => {} },
+    ),
+    (e) => e === busy,
+  );
+  assert.equal(probes, 7);
+  for (const error of [
+    new Error('schema invalid'),
+    Object.assign(new Error('unrelated collision'), { code: 'EEXIST' }),
+  ]) {
+    probes = 0;
+    await assert.rejects(
+      waitForHostAvailability(
+        () => {
+          probes++;
+          throw error;
+        },
+        () => {},
+        { wait: async () => assert.fail('must not wait') },
+      ),
+      (e) => e === error,
+    );
+    assert.equal(probes, 1);
+  }
+});
+test('availability probe rechecks authority after waiting and never retries after identity loss', async () => {
+  let valid = true,
+    probes = 0;
+  const denied = new Error('authority changed');
+  await assert.rejects(
+    waitForHostAvailability(
+      () => {
+        probes++;
+        throw hostBusyError();
+      },
+      () => {
+        if (!valid) throw denied;
+      },
+      {
+        wait: async () => {
+          valid = false;
+        },
+      },
+    ),
+    (e) => e === denied,
+  );
+  assert.equal(probes, 1);
+});
+test('transient real host lock contention waits before selecting exactly once', async (t) => {
+  const f = catalogFixture(t);
+  const lock = acquireHostLock(f.home);
+  let released = false,
+    probes = 0,
+    release;
+  const s = service(f, {
+    desktop: {
+      ...f.desktop,
+      available() {
+        if (++probes === 1)
+          release = delay(50).then(() => {
+            lock.release();
+            released = true;
+          });
+        return f.desktop.available();
+      },
+    },
+  });
+  try {
+    await s.apply(action(f));
+    assert.ok(probes > 1);
+    assert.equal(
+      f.requests.filter(
+        (r) =>
+          r.options.method === 'POST' &&
+          r.path.endsWith('/member/installations'),
+      ).length,
+      1,
+    );
+  } finally {
+    await release;
+    if (!released) lock.release();
+  }
+});
+test('identity loss during contention sends no selection write', async (t) => {
+  const f = catalogFixture(t);
+  let probes = 0;
+  const s = service(f, {
+    desktop: {
+      ...f.desktop,
+      available() {
+        probes++;
+        f.setCurrent(undefined);
+        throw hostBusyError();
+      },
+    },
+  });
+  await assert.rejects(s.apply(action(f)));
+  assert.equal(probes, 1);
+  assert.equal(
+    f.requests.filter(
+      (r) =>
+        r.options.method === 'POST' && r.path.endsWith('/member/installations'),
+    ).length,
+    0,
+  );
+});
+test('post-selection contention is not retried or replayed', async (t) => {
+  const f = catalogFixture(t);
+  const busy = hostBusyError();
+  let switches = 0;
+  const s = service(f, {
+    desktop: {
+      ...f.desktop,
+      switchIdentity() {
+        switches++;
+        throw busy;
+      },
+    },
+  });
+  await assert.rejects(s.apply(action(f)), (e) => e === busy);
+  assert.equal(switches, 1);
+  assert.equal(
+    f.requests.filter(
+      (r) =>
+        r.options.method === 'POST' && r.path.endsWith('/member/installations'),
+    ).length,
+    1,
+  );
+});
 test('catalog lists resources during host lock contention and reconciles shortly after release', async (t) => {
   const f = catalogFixture(t);
   let now = 0;

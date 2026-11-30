@@ -5,6 +5,10 @@
       name: auriga-dsh
       config: {}
 
+# Do not ship agent-default-model here. Unbound / plain DSH installs must not
+# select a missing auriga/auriga route; Desktop injects that default only when
+# the install has a verified platform binding.
+
 # Suppress upstream DSH native sign-in, API-key onboarding and preview-notice popups
 # via public Cordis patch rows without modifying upstream DSH sources.
 - id: ui-settings-account

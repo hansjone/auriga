@@ -27,8 +27,8 @@ export interface AccessToken {
 /** Trusted native composition only. Never filled from browser settings or the
  * public model directory; the gateway independently checks policy and usage. */
 export interface GenerationPorts {
-  modelLimits: Record<string, Limits>;
-  countInputTokens(body: object): number;
+  modelLimits?: Record<string, Limits>;
+  countInputTokens?(body: object): number;
 }
 export interface AdapterOptions {
   hostApi: HostApi;
@@ -36,9 +36,15 @@ export interface AdapterOptions {
   apiBase: string;
   /** OS-authenticated fixed-operation backend port; never a platform token. */
   broker: any;
-  /** Trusted exact-model facts; absence never creates capacity/capabilities. */
+  /** Optional installation-owned restrictions; absent metadata does not block calls. */
   modelLimits?: Record<string, Limits>;
-  /** Exact token count from a trusted tokenizer, required for known contextWindow. */
+  /** Optional exact counter: local context enforcement runs only when both exist. */
   countInputTokens?(body: object): number;
   responseMode?: 'sse' | 'json';
+  /** Fixed structural diagnostics only; never request/response values. */
+  onDiagnostic?(event: {
+    code: string;
+    stage: string;
+    location?: string;
+  }): void;
 }

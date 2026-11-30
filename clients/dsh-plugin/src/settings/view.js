@@ -18,7 +18,6 @@ const messages = {
     navDesktop: '桌面更新',
     navNetwork: '消息网络',
     navConsent: '同意策略',
-    navSkills: '私有技能',
     navDiagnostics: '诊断信息',
     diagnosticsHint: '用于排查连接与运行状态的只读信息',
     copy: '复制',
@@ -78,12 +77,16 @@ const messages = {
     local: '本地功能仍可用，云平台相关功能暂不可用',
     localLogin: '本地登录',
     localSignedIn: '已登录',
+    localReconnecting: '已登录 · 正在重新确认',
     localSignedOut: '未登录',
     localUnknown: '状态未知',
     cloudConnection: '云平台连接',
     platformConnection: '平台连接',
     platformConnected: '已连接',
-    platformSignedIn: '已认证，未连接',
+    platformSignedIn: '未连接',
+    teamTitle: 'Team',
+    teamPlaceholder: '暂未开放',
+    teamPlaceholderHint: 'Team 独立展示，暂作功能占位，不影响云平台连接。',
     platformDisconnected: '未连接',
     reconnect: '重新连接',
     reauthenticate: '重新认证',
@@ -205,7 +208,6 @@ const messages = {
     navDesktop: 'Desktop updates',
     navNetwork: 'Message network',
     navConsent: 'Consent policy',
-    navSkills: 'Private skills',
     navDiagnostics: 'Diagnostics',
     diagnosticsHint:
       'Read-only details for connection and runtime troubleshooting',
@@ -270,12 +272,17 @@ const messages = {
       'Local features remain available; cloud features are temporarily unavailable',
     localLogin: 'Local sign-in',
     localSignedIn: 'Signed in',
+    localReconnecting: 'Signed in · Rechecking',
     localSignedOut: 'Signed out',
     localUnknown: 'Status unknown',
     cloudConnection: 'Cloud connection',
     platformConnection: 'Platform connection',
     platformConnected: 'Connected',
-    platformSignedIn: 'Authenticated, not connected',
+    platformSignedIn: 'Disconnected',
+    teamTitle: 'Team',
+    teamPlaceholder: 'Not available yet',
+    teamPlaceholderHint:
+      'Team is shown separately as a placeholder and does not affect the cloud connection.',
     platformDisconnected: 'Disconnected',
     reconnect: 'Reconnect',
     reauthenticate: 'Reauthenticate',
@@ -391,7 +398,7 @@ const messages = {
   },
 };
 
-/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:()=>boolean,subscribeIdentity?:(listener:()=>void)=>()=>void,identityChanged?:()=>void}} ports */
+/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:()=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void}} ports */
 export function createSettingsView(
   React,
   {
@@ -663,7 +670,13 @@ export function createSettingsView(
         body !== undefined &&
         (path.startsWith('auriga/uac/') || path === 'auriga/shell/command')
       )
-        identityChanged?.();
+        identityChanged?.(
+          path === 'auriga/uac/logout'
+            ? 'auriga/uac/status'
+            : path === 'auriga/shell/command' && body.action === 'logout'
+              ? 'auriga/shell/status'
+              : undefined,
+        );
       return value;
     } catch {
       throw new Error('invalidState');
@@ -1328,395 +1341,6 @@ export function createSettingsView(
     );
   }
 
-  function PrivateSkillsView(/** @type {{locale:string}} */ { locale }) {
-    const zh = locale?.startsWith('zh');
-    const t = zh
-      ? {
-          title: '私有技能',
-          hint: '内容仅保存在当前 DSH。修改、关闭和卸载后请新建会话。导入可粘贴原生 SKILL.md；不允许 YAML 别名或标签。',
-          refresh: '刷新',
-          create: '新建／导入',
-          edit: '打开',
-          save: '保存修改',
-          disable: '关闭',
-          enable: '启用',
-          remove: '卸载并保留本地副本',
-          freeze: '冻结本地快照',
-          frozen: '本地快照已冻结；尚未上传或送审',
-          conflict: '操作失败，请刷新检查内容是否已被修改或同名技能已存在。',
-          writeLock:
-            '私有写锁仍存在。若重启后仍不能写入，请先关闭此 DSH 的全部进程，确认没有写操作，再用文件管理器把下列私有锁目录移到备份位置后重启。不要处理 guardian 的共享锁：',
-          disabled: '已关闭',
-          unavailable: '内容格式不支持，请使用原生文件工具编辑',
-          source: 'SKILL.md 内容',
-        }
-      : {
-          title: 'Private skills',
-          hint: 'Stored only in this DSH. Start a new session after editing, disabling or removing. Paste native SKILL.md to import. YAML aliases and tags are not allowed.',
-          refresh: 'Refresh',
-          create: 'Create / import',
-          edit: 'Open',
-          save: 'Save changes',
-          disable: 'Disable',
-          enable: 'Enable',
-          remove: 'Remove and keep a local copy',
-          freeze: 'Freeze local snapshot',
-          frozen: 'Local snapshot frozen; not uploaded or submitted',
-          conflict:
-            'Operation failed. Refresh to check for edits or a name conflict.',
-          writeLock:
-            'A private write lock remains. If writes still fail after restart, close all processes for this DSH, confirm no writer remains, move this private lock directory to a backup location and restart. Do not touch the guardian shared lock:',
-          disabled: 'Disabled',
-          unavailable: 'Unsupported content; edit with native file tools',
-          source: 'SKILL.md content',
-        };
-    const [items, setItems] = React.useState([]);
-    const [frozen, setFrozen] = React.useState(null);
-    const [targets, setTargets] = React.useState([]);
-    const [submission, setSubmission] = React.useState({
-      version: '1.0.0',
-      license: '',
-      author: '',
-      reason: '',
-      tools: '',
-      outboundHosts: '',
-      dataAccess: '',
-      confirmed: false,
-      packageId: '',
-    });
-    const [selected, setSelected] = React.useState(null);
-    const [source, setSource] = React.useState(
-      '---\nname: my-skill\ndescription: "Describe this skill"\n---\n\n',
-    );
-    const [notice, setNotice] = React.useState('');
-    const [busy, setBusy] = React.useState(false);
-    const refresh = async () => {
-      const result = await call('auriga/settings/skills');
-      if (!Array.isArray(result.items)) throw new Error('invalidState');
-      setItems(result.items);
-      if (result.writeLock)
-        setNotice(t.writeLock + ' ' + result.writeLock.path);
-    };
-    React.useEffect(() => {
-      let live = true;
-      call('auriga/settings/skills')
-        .then((value) => {
-          if (!Array.isArray(value.items)) throw new Error('invalidState');
-          if (live) {
-            setItems(value.items);
-            if (value.writeLock)
-              setNotice(t.writeLock + ' ' + value.writeLock.path);
-          }
-        })
-        .catch(() => {
-          if (live) setNotice(t.conflict);
-        });
-      return () => {
-        live = false;
-      };
-    }, []);
-    const run = async (/** @type {()=>Promise<any>} */ work) => {
-      setBusy(true);
-      setNotice('');
-      try {
-        await work();
-        await refresh();
-      } catch {
-        setNotice(t.conflict);
-        try {
-          await refresh();
-        } catch {
-          /* Preserve the original failure. */
-        }
-      } finally {
-        setBusy(false);
-      }
-    };
-    const change = (/** @type {any} */ item, /** @type {string} */ action) =>
-      run(async () => {
-        const result = await call('auriga/settings/skills', {
-          action,
-          name: item.name,
-          enabled: item.enabled,
-          revision: item.revision,
-        });
-        if (action === 'freeze') {
-          const preview = await call('auriga/settings/skills', {
-            action: 'preview',
-            snapshotId: result.snapshotId,
-          });
-          setFrozen({
-            ...preview,
-            snapshotId: result.snapshotId,
-            key: globalThis.crypto.randomUUID(),
-          });
-          setSubmission({ ...submission, confirmed: false, packageId: '' });
-          setTargets([]);
-          try {
-            const value = await call(
-              'auriga/resources/catalog/submission-targets',
-              { snapshotId: result.snapshotId },
-            );
-            if (Array.isArray(value.items)) setTargets(value.items);
-          } catch {
-            /* The local snapshot remains available while signed out or offline. */
-          }
-          setNotice(t.frozen + ' · ' + result.snapshotId);
-        } else setSelected(null);
-      });
-    const button = (
-      /** @type {string} */ label,
-      /** @type {()=>any} */ onClick,
-      disabled = false,
-    ) =>
-      h(
-        'button',
-        { type: 'button', disabled: busy || disabled, onClick },
-        label,
-      );
-    return h(
-      'section',
-      { 'aria-label': t.title },
-      h('h3', null, t.title),
-      h('p', null, t.hint),
-      button(t.refresh, () => run(refresh)),
-      frozen &&
-        h(
-          'section',
-          { 'aria-label': zh ? '冻结送审预览' : 'Frozen submission preview' },
-          h('h4', null, zh ? '冻结送审预览' : 'Frozen submission preview'),
-          h(
-            'p',
-            null,
-            zh
-              ? '以下文件为冻结副本，后续私有编辑不会改变送审内容。命令、工具、外连和数据访问权限均须声明并由平台审核。'
-              : 'These frozen files remain independent of subsequent private edits. Declare commands, tools, outbound hosts and data access for platform review.',
-          ),
-          ...Object.entries(frozen.files).map(([path, content]) =>
-            h(
-              'details',
-              { key: path },
-              h('summary', null, path),
-              h('pre', null, String(content)),
-            ),
-          ),
-          h(
-            'label',
-            null,
-            zh ? '共享目标' : 'Shared target',
-            h(
-              'select',
-              {
-                value: submission.packageId,
-                disabled: busy,
-                onChange: (/** @type {any} */ event) => {
-                  setSubmission({
-                    ...submission,
-                    packageId: event.target.value,
-                    confirmed: false,
-                  });
-                  setFrozen({ ...frozen, key: globalThis.crypto.randomUUID() });
-                },
-              },
-              h(
-                'option',
-                { value: '' },
-                zh ? '新建共享技能' : 'Create a shared skill',
-              ),
-              ...targets.map((/** @type {any} */ target) =>
-                h(
-                  'option',
-                  { key: target.id, value: target.id },
-                  (zh
-                    ? '更新已有共享技能：'
-                    : 'Update existing shared skill: ') + target.name,
-                ),
-              ),
-            ),
-          ),
-          button(zh ? '刷新共享目标' : 'Refresh shared targets', () =>
-            run(async () => {
-              const value = await call(
-                'auriga/resources/catalog/submission-targets',
-                { snapshotId: frozen.snapshotId },
-              );
-              setTargets(value.items);
-            }),
-          ),
-          ...[
-            ['version', '版本', 'Version'],
-            ['license', '许可证', 'License'],
-            ['author', '作者显示名', 'Author display name'],
-            ['reason', '送审说明', 'Submission reason'],
-            ['tools', '工具声明（逗号分隔）', 'Tools (comma separated)'],
-            [
-              'outboundHosts',
-              '外连域名（逗号分隔）',
-              'Outbound hosts (comma separated)',
-            ],
-            [
-              'dataAccess',
-              '数据访问（workspace_read / workspace_write / user_selected_files）',
-              'Data access (workspace_read / workspace_write / user_selected_files)',
-            ],
-          ].map(([key, cn, en]) =>
-            h(
-              'label',
-              { key, style: { display: 'block' } },
-              zh ? cn : en,
-              h('input', {
-                value: submission[key],
-                disabled: busy,
-                onChange: (/** @type {any} */ event) => {
-                  setSubmission({
-                    ...submission,
-                    [key]: event.target.value,
-                    confirmed: false,
-                  });
-                  setFrozen({ ...frozen, key: globalThis.crypto.randomUUID() });
-                },
-              }),
-            ),
-          ),
-          h(
-            'label',
-            null,
-            h('input', {
-              type: 'checkbox',
-              checked: submission.confirmed,
-              disabled: busy,
-              onChange: (/** @type {any} */ event) =>
-                setSubmission({
-                  ...submission,
-                  confirmed: event.target.checked,
-                }),
-            }),
-            zh
-              ? '我确认上传以上冻结文件到平台供审核'
-              : 'I confirm uploading these frozen files to the platform for review',
-          ),
-          button(
-            zh ? '上传并送审' : 'Upload and submit',
-            () =>
-              run(async () => {
-                const list = (/** @type {string} */ value) =>
-                  value
-                    .split(',')
-                    .map((entry) => entry.trim())
-                    .filter(Boolean);
-                const response = await fetcher(
-                  localURL('auriga/resources/catalog/submissions'),
-                  {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    redirect: 'error',
-                    signal: AbortSignal.timeout(90000),
-                    headers: {
-                      'content-type': 'application/json',
-                      'x-auriga-catalog': '1',
-                    },
-                    body: JSON.stringify({
-                      snapshotId: frozen.snapshotId,
-                      key: frozen.key,
-                      version: submission.version,
-                      license: submission.license,
-                      author: submission.author,
-                      reason: submission.reason,
-                      permissions: {
-                        tools: list(submission.tools),
-                        outboundHosts: list(submission.outboundHosts),
-                        dataAccess: list(submission.dataAccess),
-                      },
-                      ...(submission.packageId
-                        ? { packageId: submission.packageId }
-                        : {}),
-                    }),
-                  },
-                );
-                if (!response.ok) throw new Error('submission failed');
-                const result = await response.json();
-                setFrozen(null);
-                setNotice(
-                  (zh ? '平台已接受送审：' : 'Submission accepted: ') +
-                    result.versionId +
-                    ' · ' +
-                    result.state,
-                );
-              }),
-            !submission.confirmed ||
-              !submission.license ||
-              !submission.author ||
-              !submission.reason,
-          ),
-        ),
-      ...items.map((/** @type {any} */ item) =>
-        h(
-          'div',
-          { key: item.name + item.enabled },
-          h(
-            'p',
-            null,
-            item.name,
-            item.enabled ? '' : ' · ' + t.disabled,
-            item.unavailable ? ' · ' + t.unavailable : '',
-          ),
-          !item.unavailable &&
-            h(
-              'div',
-              null,
-              button(t.edit, () =>
-                run(async () => {
-                  const result = await call('auriga/settings/skills', {
-                    action: 'read',
-                    name: item.name,
-                    enabled: item.enabled,
-                  });
-                  setSelected(result);
-                  setSource(result.files['SKILL.md']);
-                }),
-              ),
-              button(item.enabled ? t.disable : t.enable, () =>
-                change(item, item.enabled ? 'disable' : 'enable'),
-              ),
-              button(t.remove, () => change(item, 'remove')),
-              button(t.freeze, () => change(item, 'freeze')),
-            ),
-        ),
-      ),
-      h(
-        'label',
-        null,
-        t.source,
-        h('textarea', {
-          value: source,
-          rows: 12,
-          style: { display: 'block', width: '100%' },
-          onChange: (/** @type {any} */ event) => setSource(event.target.value),
-        }),
-      ),
-      button(t.create, () =>
-        run(async () => {
-          await call('auriga/settings/skills', { action: 'create', source });
-          setSelected(null);
-        }),
-      ),
-      selected &&
-        button(t.save, () =>
-          run(async () => {
-            const result = await call('auriga/settings/skills', {
-              action: 'edit',
-              name: selected.name,
-              enabled: selected.enabled,
-              revision: selected.revision,
-              source,
-            });
-            setSelected(result);
-          }),
-        ),
-      notice && h('p', { role: 'status' }, notice),
-    );
-  }
-
   return function SettingsView(
     /** @type {{locale:string,boot?:any,consent?:any,gotoOverview?:()=>void}} */ {
       locale,
@@ -1732,6 +1356,7 @@ export function createSettingsView(
     const [address, setAddress] = React.useState(''),
       [notice, setNotice] = React.useState(''),
       [statusError, setStatusError] = React.useState('');
+    const [settingsReadError, setSettingsReadError] = React.useState('');
     const [controlText, setControlText] = React.useState('');
     const [controlFile, setControlFile] = React.useState(
       /** @type {File|null} */ (null),
@@ -1742,7 +1367,18 @@ export function createSettingsView(
       (/** @type {number} */ n) => n + 1,
       0,
     );
-    React.useEffect(() => subscribeIdentity?.(reload), []);
+    const uacSeqRef = useRef(0);
+    React.useEffect(
+      () =>
+        subscribeIdentity?.((signedOutRoute) => {
+          ++stateSeqRef.current;
+          ++uacSeqRef.current;
+          if (signedOutRoute === 'auriga/uac/status') setLocalUac(null);
+          if (signedOutRoute === 'auriga/shell/status') setAccount(null);
+          reload();
+        }),
+      [],
+    );
     const explain = (/** @type {any} */ error) =>
       error.message?.startsWith('statusHttp:')
         ? t.statusHttp + error.message.split(':')[1]
@@ -1752,94 +1388,121 @@ export function createSettingsView(
             ? t.loadNetwork
             : (t[/** @type {keyof typeof t} */ (error.message)] ??
               t.unavailable);
+    const isAdmissionDenial = (/** @type {any} */ error) =>
+      ['auth', 'forbidden'].includes(error?.message);
     const stateSeqRef = useRef(0);
     const writeInFlightRef = useRef(0);
-    const readState = async () => {
+    const managed = state?.mode === 'managed' || boot?.mode === 'managed';
+    const readState = async (setInitialAddress = true, isLive = () => true) => {
       const seq = ++stateSeqRef.current;
-      const next = await call('auriga/settings/state');
-      if (writeInFlightRef.current === 0 && seq === stateSeqRef.current) {
-        setState(next);
-        setAddress(next.platformOrigin ?? '');
-      }
-      try {
-        const identity = await call('auriga/shell/status');
-        if (
-          typeof identity?.loggedIn !== 'boolean' ||
-          (identity.loggedIn && typeof identity.account?.subject !== 'string')
-        )
-          throw new Error('invalidState');
-        setAccount(identity);
-        setStatusError('');
-      } catch (error) {
-        setAccount(null);
-        setStatusError(explain(error));
-      }
+      const current = () => isLive() && seq === stateSeqRef.current;
+      const settingsRead = call('auriga/settings/state', undefined, {
+        timeoutMs: 5000,
+      })
+        .then((next) => {
+          if (!current() || writeInFlightRef.current !== 0) return false;
+          setState(next);
+          setSettingsReadError('');
+          if (setInitialAddress) setAddress(next.platformOrigin ?? '');
+          return true;
+        })
+        .catch((error) => {
+          if (current()) setSettingsReadError(explain(error));
+          throw error;
+        });
+      const accountRead = (async () => {
+        try {
+          const identity = await call('auriga/shell/status', undefined, {
+            timeoutMs: 5000,
+          });
+          if (
+            typeof identity?.loggedIn !== 'boolean' ||
+            (identity.loggedIn && typeof identity.account?.subject !== 'string')
+          )
+            throw new Error('invalidState');
+          if (!current()) return;
+          setAccount(identity);
+          setStatusError('');
+        } catch (error) {
+          if (!current()) return;
+          setAccount((/** @type {any} */ previous) =>
+            !managed && previous?.loggedIn && !isAdmissionDenial(error)
+              ? {
+                  ...previous,
+                  connected: false,
+                  recovering: true,
+                  statusStale: true,
+                  network: undefined,
+                  models: undefined,
+                }
+              : null,
+          );
+          setStatusError(explain(error));
+        }
+      })();
+      const [configResult] = await Promise.allSettled([
+        settingsRead,
+        accountRead,
+      ]);
+      if (configResult.status === 'rejected') throw configResult.reason;
+      return configResult.value;
     };
     React.useEffect(() => {
       let live = true;
       let first = true;
+      let reading = false;
       const update = async () => {
-        // Each read owns its cancellation guard; unmounted windows never publish.
-        const seq = ++stateSeqRef.current;
+        if (reading) return;
+        reading = true;
         try {
-          const next = await call('auriga/settings/state');
-          const identity = await call('auriga/shell/status').catch((error) => ({
-            readError: explain(error),
-          }));
-          if (!live) return;
-          if (writeInFlightRef.current === 0 && seq === stateSeqRef.current) {
-            setState(next);
-            if (first) setAddress(next.platformOrigin ?? '');
-          }
-          first = false;
-          if (
-            identity.readError ||
-            typeof identity.loggedIn !== 'boolean' ||
-            (identity.loggedIn && typeof identity.account?.subject !== 'string')
-          ) {
-            setAccount(null);
-            setStatusError(identity.readError ?? t.invalidState);
-          } else {
-            setAccount(identity);
-            setStatusError('');
-          }
-        } catch (error) {
-          if (live) {
-            setAccount(null);
-            setStatusError(explain(error));
-          }
-        }
-      };
-      void update();
-      const timer = setInterval(() => {
-        void update();
-      }, 5000);
-      return () => {
-        live = false;
-        clearInterval(timer);
-      };
-    }, [revision, locale]);
-    React.useEffect(() => {
-      if (state?.mode === 'managed' || boot?.mode === 'managed') return;
-      let live = true;
-      const update = async () => {
-        try {
-          const value = await call('auriga/uac/status');
-          if (live)
-            setLocalUac(typeof value?.available === 'boolean' ? value : null);
+          if (await readState(first, () => live)) first = false;
         } catch {
-          if (live) setLocalUac(null);
+          // A configuration read failure does not invalidate the account.
+        } finally {
+          reading = false;
         }
       };
       void update();
-      const timer = setInterval(() => {
-        void update();
-      }, 5000);
+      const timer = setInterval(update, 5000);
       return () => {
         live = false;
         clearInterval(timer);
       };
-    }, [revision, state?.mode, boot?.mode]);
+    }, [revision, locale, managed]);
+    React.useEffect(() => {
+      if (managed) return;
+      let live = true;
+      let reading = false;
+      const update = async () => {
+        if (reading) return;
+        reading = true;
+        const seq = ++uacSeqRef.current;
+        const current = () => live && seq === uacSeqRef.current;
+        try {
+          const value = await call('auriga/uac/status', undefined, {
+            timeoutMs: 5000,
+          });
+          if (typeof value?.available !== 'boolean')
+            throw new Error('invalidState');
+          if (current()) setLocalUac(value);
+        } catch (error) {
+          if (current())
+            setLocalUac((/** @type {any} */ previous) =>
+              previous?.state === 'authenticated' && !isAdmissionDenial(error)
+                ? { ...previous, statusStale: true }
+                : null,
+            );
+        } finally {
+          reading = false;
+        }
+      };
+      void update();
+      const timer = setInterval(update, 5000);
+      return () => {
+        live = false;
+        clearInterval(timer);
+      };
+    }, [revision, managed]);
     const run = async (/** @type {()=>Promise<void>} */ action) => {
       setBusy(true);
       setNotice('');
@@ -1851,7 +1514,6 @@ export function createSettingsView(
         setBusy(false);
       }
     };
-    const managed = state?.mode === 'managed' || boot?.mode === 'managed';
     const configured = managed || !!state?.platformOrigin;
     const loggedIn = account?.loggedIn === true;
     const localSignedIn =
@@ -1898,8 +1560,7 @@ export function createSettingsView(
             ? t.unconfiguredNetwork
             : ['connecting', 'registering', 'joining'].includes(network?.state)
               ? t.joining
-              : account?.communication === 'unavailable' ||
-                  ['unavailable', 'reconnecting', 'disconnected'].includes(
+              : ['unavailable', 'reconnecting', 'disconnected'].includes(
                     network?.state,
                   )
                 ? t.network
@@ -1961,7 +1622,14 @@ export function createSettingsView(
     const [copyNotice, setCopyNotice] = React.useState('');
     const [copiedKey, setCopiedKey] = React.useState('');
     const shellCommand = async (/** @type {string} */ action) => {
-      await call('auriga/shell/command', { action }, { csrf: account?.csrf });
+      await call(
+        'auriga/shell/command',
+        { action },
+        {
+          csrf: account?.csrf,
+          ...(action === 'reconnect' ? { timeoutMs: 35000 } : {}),
+        },
+      );
       await reload();
     };
     const enter = () =>
@@ -1974,6 +1642,11 @@ export function createSettingsView(
     const retryLocalConnect = () =>
       run(async () => {
         await shellCommand('retry_local_uac');
+      });
+    const reconnectCloud = () =>
+      run(async () => {
+        await shellCommand('reconnect');
+        await readState(false);
       });
     const goConfigure = () => {
       setCategory('platform');
@@ -2001,15 +1674,18 @@ export function createSettingsView(
         const failed = results.find((result) => result.status === 'rejected');
         if (failed?.status === 'rejected') throw failed.reason;
       });
-    const localTone = localSignedIn
-      ? 'success'
-      : localUac?.available === false
-        ? 'idle'
-        : localUac?.available
-          ? 'idle'
-          : 'idle';
+    const localRetrying =
+      localSignedIn &&
+      (localUac.statusStale || localUac.revalidation === 'retrying');
+    const localTone = localRetrying
+      ? 'processing'
+      : localSignedIn
+        ? 'success'
+        : 'idle';
     const localStatusLabel = localSignedIn
-      ? t.localSignedIn
+      ? localRetrying
+        ? t.localReconnecting
+        : t.localSignedIn
       : localUac?.available === false
         ? t.localUnknown
         : localUac?.available
@@ -2035,7 +1711,9 @@ export function createSettingsView(
             )
           : null;
     const needsReauth =
-      !loggedIn && account?.models?.reauthenticationRequired === true;
+      !loggedIn &&
+      (['revoked', 'reauth_required'].includes(account?.platform) ||
+        account?.models?.reauthenticationRequired === true);
     const cloudTone = managed
       ? managedFailure || statusError
         ? 'error'
@@ -2048,8 +1726,7 @@ export function createSettingsView(
               : 'idle'
       : statusError
         ? 'error'
-        : recovering ||
-            ['connecting', 'registering', 'joining'].includes(network?.state)
+        : recovering
           ? 'processing'
           : loggedIn && account?.connected
             ? 'success'
@@ -2101,7 +1778,7 @@ export function createSettingsView(
           : recovering
             ? h(
                 SettingAction,
-                { compact: true, disabled: busy, onClick: reload },
+                { compact: true, disabled: busy, onClick: reconnectCloud },
                 t.reconnect,
               )
             : canRetryWithLocal
@@ -2129,7 +1806,11 @@ export function createSettingsView(
                   : loggedIn && !account?.connected
                     ? h(
                         SettingAction,
-                        { compact: true, disabled: busy, onClick: reload },
+                        {
+                          compact: true,
+                          disabled: busy,
+                          onClick: reconnectCloud,
+                        },
                         t.reconnect,
                       )
                     : !localSignedIn
@@ -2200,7 +1881,7 @@ export function createSettingsView(
         : '';
     const versionValue = boot?.pluginVersion ? String(boot.pluginVersion) : '';
     const sourceValue = boot?.source ? String(boot.source) : '';
-    const reasonRaw = network?.reason ?? account?.communication;
+    const reasonRaw = network?.reason;
     const reasonValue =
       reasonRaw != null && String(reasonRaw) !== '' ? String(reasonRaw) : '';
     const modelTone = managed
@@ -2302,7 +1983,6 @@ export function createSettingsView(
             label: t.navDesktop,
             icon: 'Download',
           },
-          { id: 'skills', label: t.navSkills, icon: 'Package' },
         ].filter(Boolean),
       },
       {
@@ -2310,6 +1990,7 @@ export function createSettingsView(
         label: t.navMessaging,
         items: [
           { id: 'network', label: t.navNetwork, icon: 'Radio' },
+          { id: 'team', label: t.teamTitle, icon: 'UsersRound' },
           showConsent && {
             id: 'consent',
             label: t.navConsent,
@@ -2331,7 +2012,7 @@ export function createSettingsView(
     return h(
       SettingsLayout,
       {
-        notice: notice || copyNotice || undefined,
+        notice: notice || copyNotice || settingsReadError || undefined,
         nav: h(SettingsNavigation, {
           label: t.navLabel,
           groups: navGroups,
@@ -2748,6 +2429,26 @@ export function createSettingsView(
         ),
         loggedIn && receiveControls,
       ),
+      h(
+        SettingsPanel,
+        {
+          id: 'team',
+          active: active === 'team',
+          'aria-label': t.teamTitle,
+        },
+        h(
+          SettingsCard,
+          {
+            icon: 'UsersRound',
+            title: t.teamTitle,
+            status: h(StatusIndicator, {
+              tone: 'idle',
+              label: t.teamPlaceholder,
+            }),
+          },
+          h('p', { className: 'auriga-settings-hint' }, t.teamPlaceholderHint),
+        ),
+      ),
       showConsent &&
         h(
           SettingsPanel,
@@ -2758,15 +2459,6 @@ export function createSettingsView(
           },
           consent,
         ),
-      h(
-        SettingsPanel,
-        {
-          id: 'skills',
-          active: active === 'skills',
-          'aria-label': t.navSkills,
-        },
-        active === 'skills' ? h(PrivateSkillsView, { locale }) : null,
-      ),
       h(
         SettingsPanel,
         {

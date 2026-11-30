@@ -5,6 +5,8 @@ import { createManagedNetwork } from '../network/managed-device.js';
 import { installResourceChannel } from '../resources/channel.js';
 import { installManagedSessionGuard } from '../managed/session.js';
 import { installManagedSettingsOwnership } from '../managed/settings.js';
+import { openManagedModelCredentialWrites } from '../managed/settings-policy.js';
+import { MODEL_KEY_BLOCKED, MODEL_KEY_REF } from '../ai/native-credentials.js';
 import { createConsentRoutes } from '../local/consent-routes.js';
 import { createMessagingRoutes } from '../local/messaging-routes.js';
 import {
@@ -466,18 +468,50 @@ export async function createManaged(options = {}) {
               observerNetworkScope = scope;
               network = owned;
               void owned.start().catch(() => {});
-              networkCtx.inject(['llm'], (modelCtx) => {
-                let detach,
-                  disposed = false;
-                void owned.attachModels(modelCtx.llm).then((release) => {
-                  if (disposed) release();
-                  else detach = release;
-                });
-                modelCtx.effect(
-                  () => () => {
-                    disposed = true;
-                    detach?.();
+              networkCtx.inject(['credentials'], (modelCtx) => {
+                let releaseModels;
+                let writesOpen = true;
+                const writer = openManagedModelCredentialWrites(
+                  modelCtx.credentials,
+                );
+                // Lifecycle-only facade: generic credentials.set/unset still
+                // refuse AURIGA_MODEL_API_KEY on the shared service.
+                const modelCredentials = {
+                  set: async (ref, value) => {
+                    if (ref === MODEL_KEY_REF) return writer.write(value);
+                    return modelCtx.credentials.set(ref, value);
                   },
+                  unset: async (ref) => {
+                    if (ref === MODEL_KEY_REF)
+                      return writer.write(MODEL_KEY_BLOCKED);
+                    return modelCtx.credentials.unset(ref);
+                  },
+                };
+                const attaching = owned
+                  .attachModels(modelCredentials)
+                  .then((release) => {
+                    releaseModels = release;
+                    return release;
+                  });
+                const shutdown = () => {
+                  // Wait for attach to finish and for its cleanup to write the
+                  // refusal marker before closing the dedicated writer.
+                  void attaching
+                    .catch(() => {})
+                    .then((release) => {
+                      const done = releaseModels ?? release;
+                      releaseModels = undefined;
+                      return Promise.resolve(done?.()).catch(() => {});
+                    })
+                    .finally(() => {
+                      if (writesOpen) {
+                        writesOpen = false;
+                        writer.close();
+                      }
+                    });
+                };
+                modelCtx.effect(
+                  () => shutdown,
                   'auriga: managed broker models',
                 );
               });

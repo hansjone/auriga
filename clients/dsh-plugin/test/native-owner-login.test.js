@@ -32,6 +32,8 @@ test('admitted owner resumes without plugin cookies; logout and expiry fence nat
     code: 'common.unavailable',
   });
   connection.transition('authenticated');
+  // Empty-logout sets recovery stopped; reconnect restores the command path.
+  await runtime.command(request, 'reconnect');
   await runtime.command(request, 'logout');
   assert.equal(runtime.resolve(runtime.nativeRequest(peer)), undefined);
   assert.equal(runtime.vault.snapshot().credential, undefined);

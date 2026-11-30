@@ -53,6 +53,7 @@ export function resourceStamp(home) {
     'resources',
     'skills-active/current',
     'guardian/trusted-revocations',
+    'guardian/disable-receipts',
   ])
     walk(join(home, 'auriga', part));
   return canonicalize(found);
@@ -149,12 +150,49 @@ export class Supervisor {
     rmdirSync(retired);
   }
 
+  // Called only under the host lock. A retained receipt belongs to its own
+  // identity, not necessarily the candidate or the now-active guardian.
+  disableReceipt(state, ledgers) {
+    const receiptId = state?.lastDisableReceiptId;
+    if (!receiptId) return null;
+    const receipt = readRecord(
+      join(this.guardian.directory, 'disable-receipts', `${receiptId}.json`),
+      'UnifiedReceiptFile',
+    );
+    if (
+      receipt.recordType !== 'disable' ||
+      receipt.writer !== 'guardian' ||
+      receipt.receiptId !== receiptId ||
+      receipt.transactionId !== receiptId ||
+      receipt.quarantinePath !==
+        `auriga/skills-active/quarantine/${receiptId}` ||
+      receipt.processStopped !== true ||
+      receipt.viewCleared !== true ||
+      receipt.newSessionRequired !== true
+    )
+      throw new Error('invalid disable receipt');
+    const owners = ledgers.filter(({ ledger }) =>
+      identityMatches(ledger, receipt),
+    );
+    if (
+      owners.length !== 1 ||
+      !owners[0].ledger.processedDisableReceiptIds.includes(receiptId)
+    )
+      throw new Error('disable receipt not reconciled');
+    return receipt;
+  }
+
   snapshot() {
-    return this.guardian.locked(() => ({
-      state: this.guardian.read(),
-      ledgers: observeLedgers(this.home),
-      marks: this.marks(),
-    }));
+    return this.guardian.locked(() => {
+      const state = this.guardian.read();
+      const ledgers = observeLedgers(this.home);
+      return {
+        state,
+        ledgers,
+        marks: this.marks(),
+        disableReceipt: this.disableReceipt(state, ledgers),
+      };
+    });
   }
   privateResult(error) {
     this.privateOnly = true;
@@ -333,13 +371,6 @@ export class Supervisor {
       if (old?.pendingIsolation)
         throw new Error('pending isolation must recover before activation');
       if (
-        old?.lastDisableReceiptId &&
-        !candidate.ledger.processedDisableReceiptIds.includes(
-          old.lastDisableReceiptId,
-        )
-      )
-        throw new Error('disable receipt not reconciled');
-      if (
         old?.guardian.state === 'active' &&
         !identityMatches(old.guardian, candidate.ledger)
       )
@@ -446,9 +477,11 @@ export class Supervisor {
         await this.recoverLock();
       }
       this.guardian.locked((lock) => {
+        const ledgers = observeLedgers(this.home);
         if (
-          canonicalize(observeLedgers(this.home)) !==
-            canonicalize(snapshot.ledgers) ||
+          canonicalize(ledgers) !== canonicalize(snapshot.ledgers) ||
+          canonicalize(this.disableReceipt(old, ledgers)) !==
+            canonicalize(snapshot.disableReceipt) ||
           canonicalize(this.marks()) !== canonicalize(snapshot.marks) ||
           canonicalize(this.guardian.read()) !== canonicalize(old)
         )

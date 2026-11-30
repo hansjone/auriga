@@ -6,7 +6,7 @@ import { createBrokerNetworkProvider } from '../network/broker-provider.js';
 import { createControlInstallation } from '../network/trust/installation-control.js';
 import { createHostContexts } from './host-contexts.js';
 import { createTeam } from './team.js';
-import { createModelLifecycle } from '../ai/installation.js';
+import { createNativeModelLifecycle } from '../ai/native-credentials.js';
 import { randomBytes, createHash } from 'node:crypto';
 import { readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -80,6 +80,9 @@ export async function createConnectRuntime({
   /** Resident account projection for UI; survives ops fences until logout. */
   /** @type {any} */ let presentation;
   /** @type {{displayName?:string,avatarUrl?:string}|undefined} */ let memberProfile;
+  let profileRetryAt = 0;
+  let profileFailures = 0;
+  /** @type {object|undefined} */ let profileRead;
   /** @type {{reachable:boolean,lastSuccessAt:string}|undefined} */ let probeEvidence;
   /** @type {ReturnType<typeof createHostContexts>|undefined} */ let contexts;
   /** @type {ReturnType<typeof createHostContexts>|undefined} */ let enterpriseContexts;
@@ -108,7 +111,7 @@ export async function createConnectRuntime({
     closed = false;
   /** @type {ReturnType<typeof createEnterpriseAuth>|undefined} */ let enterprise;
   /** @type {ReturnType<typeof createEnterpriseEnvironment>|undefined} */ let environment;
-  /** @type {ReturnType<typeof createModelLifecycle>|undefined} */ let models;
+  /** @type {ReturnType<typeof createNativeModelLifecycle>|undefined} */ let models;
   /** @type {ReturnType<typeof createNetworkLifecycle>|undefined} */ let network;
   const installed =
     connection ??
@@ -131,26 +134,32 @@ export async function createConnectRuntime({
     checkBusinessAccess() {
       if (desktop?.status().required) return refuse('desktop.update_required');
     },
-    onInvalidate() {
-      // Fence ops immediately (including resolve()). Keep `presentation` for UI
-      // until onChange / expiry decides the resident outcome.
+    onInvalidate(event) {
+      // Fence operations immediately. A transport/lease outage does not revoke
+      // an issued model key: the model backend remains its authorization gate.
+      // Metadata describes the NEXT authority; current() is still the old view.
+      const keepModels = Boolean(
+        event?.authorization &&
+        (event.kind === 'unavailable' ||
+          (event.kind === 'transition' &&
+            !event.epochChanged &&
+            event.previousAuthorization === event.authorization &&
+            ['authenticated', 'unreachable'].includes(event.state))),
+      );
       principal = undefined;
-      retireBoundSessions({ keepModels: false });
+      retireBoundSessions({ keepModels });
+      if (keepModels && event.state !== 'authenticated') models?.suspend();
       defer(() => {
         if (closed) return;
         const s = shellNow.current?.() ?? latestShell;
         if (
           presentation &&
-          s &&
-          [
-            'authenticated',
-            'unreachable',
-            'reauth_required',
-            'revoked',
-            'authenticating',
-          ].includes(s.state)
+          (!s ||
+            ['authenticated', 'unreachable', 'authenticating'].includes(
+              s.state,
+            ))
         ) {
-          if (s.state === 'unreachable') models?.login();
+          // No credential issuance while the shell authority is unreachable.
           for (const listener of listeners)
             void Promise.resolve()
               .then(listener)
@@ -168,7 +177,14 @@ export async function createConnectRuntime({
     },
     onChange(snapshot) {
       latestShell = snapshot;
-      if (snapshot?.state === 'signed_out') {
+      if (
+        snapshot &&
+        ['signed_out', 'reauth_required', 'revoked'].includes(snapshot.state)
+      ) {
+        // Explicit authority denial must clear even after a missing snapshot.
+        models?.syncAuthority(null);
+        network?.logout();
+        key = '';
         principal = undefined;
         presentation = undefined;
         memberProfile = undefined;
@@ -181,18 +197,14 @@ export async function createConnectRuntime({
       }
       if (presentation && snapshot && snapshot.state !== 'authenticated') {
         if (snapshot.state === 'unreachable') {
-          models?.login();
+          models?.suspend();
           for (const listener of listeners)
             void Promise.resolve()
               .then(listener)
               .catch(() => {});
           return;
         }
-        if (
-          ['reauth_required', 'revoked', 'authenticating'].includes(
-            snapshot.state,
-          )
-        ) {
+        if (snapshot.state === 'authenticating') {
           for (const listener of listeners)
             void Promise.resolve()
               .then(listener)
@@ -220,7 +232,20 @@ export async function createConnectRuntime({
         : '';
       if (key === fingerprint) return;
       key = fingerprint;
-      memberProfile = undefined;
+      if (
+        !next ||
+        !presentation ||
+        next.memberId !== presentation.ownerId ||
+        next.tenantId !== presentation.tenantId ||
+        next.deviceId !== presentation.clientId ||
+        next.providerId !== presentation.providerId
+      ) {
+        presentation = undefined;
+        memberProfile = undefined;
+      }
+      profileRetryAt = 0;
+      profileFailures = 0;
+      profileRead = undefined;
       isolationPending = true;
       const expected = fingerprint;
       publishing = publishing
@@ -247,7 +272,7 @@ export async function createConnectRuntime({
           presentation = principal;
           isolationPending = false;
           if (principal) {
-            models?.login();
+            models?.syncAuthority(broker.state.authorization?.() ?? null);
             network?.login();
             void beginTeam();
             if (contexts) void refreshProfile(expected);
@@ -268,10 +293,9 @@ export async function createConnectRuntime({
   });
   /** @param {{keepModels:boolean}} opts */
   function retireBoundSessions({ keepModels }) {
-    if (!keepModels) {
-      models?.logout();
-      network?.logout();
-    }
+    if (!keepModels) models?.logout();
+    // Model-key continuity does not extend network/operation authority.
+    network?.logout();
     key = '';
     contexts?.invalidate();
     enterpriseContexts?.invalidate();
@@ -302,13 +326,11 @@ export async function createConnectRuntime({
   const stopLocalProof = installed?.ipc
     ? bindLocalUacProof({ identity: localUac, broker })
     : () => {};
-  models = createModelLifecycle({
-    broker,
-    origin: config.platformOrigin || 'https://unconfigured.invalid',
-  });
-  if (principal) models.login();
+  models = createNativeModelLifecycle({ broker });
+  if (principal)
+    void models.syncAuthority(broker.state.authorization?.() ?? null);
   const recoveringPlatform = (/** @type {any} */ s) =>
-    Boolean(presentation && s?.state === 'unreachable');
+    Boolean(presentation && (!s || s.state === 'unreachable'));
   // Ops/admission identity only while authenticated after isolation gates.
   // Presentation stays resident across retainable non-logout projections.
   const identity = () =>
@@ -317,14 +339,8 @@ export async function createConnectRuntime({
     if (!presentation) return undefined;
     const s = broker.state.current();
     if (
-      !s ||
-      ![
-        'authenticated',
-        'unreachable',
-        'reauth_required',
-        'revoked',
-        'authenticating',
-      ].includes(s.state)
+      s &&
+      !['authenticated', 'unreachable', 'authenticating'].includes(s.state)
     )
       return undefined;
     return presentation;
@@ -405,18 +421,17 @@ export async function createConnectRuntime({
 
   async function refreshProfile(/** @type {string} */ expected) {
     const who = identity();
-    if (!who) return;
+    if (closed || !who || profileRead || Date.now() < profileRetryAt) return;
+    const read = {};
+    profileRead = read;
     try {
       const check = broker.state.fence();
       const result = await broker.call('profile_read', {});
       check();
-      if (
-        closed ||
-        expected !== key ||
-        who !== identity() ||
-        result.body.memberId !== who.ownerId
-      )
-        return;
+      if (closed || expected !== key || who !== identity()) return;
+      profileFailures = 0;
+      profileRetryAt = Date.now() + 5 * 60_000;
+      if (result.body.memberId !== who.ownerId) return;
       const displayName = memberName(result.body.displayName);
       const avatarUrl = memberAvatar(result.body.avatarUrl);
       memberProfile =
@@ -431,7 +446,15 @@ export async function createConnectRuntime({
           .then(listener)
           .catch(() => {});
     } catch {
-      // Presentation failure cannot change the shell's identity authority.
+      // Presentation failure cannot change identity authority. Retry the fixed
+      // profile operation with bounded backoff, never ask the user to reload.
+      if (!closed && expected === key && who === identity()) {
+        profileRetryAt =
+          Date.now() +
+          Math.min(60_000, 5000 * 2 ** Math.min(profileFailures++, 4));
+      }
+    } finally {
+      if (profileRead === read) profileRead = undefined;
     }
   }
   async function beginTeam() {
@@ -759,7 +782,8 @@ export async function createConnectRuntime({
         available: true,
         configured: !!config.platformOrigin,
         loggedIn: !!who,
-        connected: !!live && !recovering && communication === 'ready',
+        // Platform authentication and Team transport are independent signals.
+        connected: !!live && !recovering,
         recovering,
         communication,
         connection: live && team ? team.summary : null,
@@ -787,6 +811,7 @@ export async function createConnectRuntime({
           ? { canRetryLocalUac: true }
           : {}),
         brokerAvailable: !!s,
+        modelState: models?.status.state,
         migrationRequired: legacy && !who,
         account: who
           ? {
@@ -851,7 +876,12 @@ export async function createConnectRuntime({
     ) {
       if (!requests.has(req)) return refuse('common.forbidden');
       if (action === 'reconnect') {
+        if (input !== undefined) return refuse('common.validation_failed');
         if (!broker.state.current()) await broker.state.connect();
+        // Discovery only restores IPC. The fixed broker command must also force
+        // platform credential refresh/revalidation without opening a new login.
+        await broker.state.command('reconnect');
+        await publishing;
         if (identity()) void beginTeam();
       } else {
         // Explicit logout must drop resident UI before the remote round-trip.
@@ -1026,12 +1056,12 @@ export async function createConnectRuntime({
       ];
       environment?.dispose();
       enterprise?.close();
-      models?.close();
+      const modelsClosed = models?.close();
       const networkClosed = network?.close();
       networkProvider?.close();
       broker.close();
       desktop?.close();
-      closing = Promise.allSettled([...storage, networkClosed]);
+      closing = Promise.allSettled([...storage, networkClosed, modelsClosed]);
       return closing;
     },
   };
@@ -1053,6 +1083,7 @@ export async function createConnectRuntime({
     );
   const teamRetry = setInterval(() => {
     void beginTeam();
+    void refreshProfile(key);
   }, 5000);
   teamRetry.unref();
   void beginTeam();

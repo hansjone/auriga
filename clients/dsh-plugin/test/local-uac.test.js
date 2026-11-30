@@ -511,24 +511,40 @@ test('local UAC: owner binding rejects a different employee', async (t) => {
   assert.equal(env.identity.status().state, 'authenticated');
 });
 
-test('local UAC: revalidation renews, retries faults, then returns to scan', async (t) => {
+test('local UAC: revalidation survives an outage beyond the fast retry budget, but definitive rejection still requires scan', async (t) => {
   const env = await setup(t);
   await loginFlow(env);
   env.upstream.script.verify = [ok('A1001', 'rotated')];
   await env.time.advance(600_000);
   assert.equal(env.identity.status().state, 'authenticated');
   assert.equal(env.identity.status().revalidation, 'ok');
-  // Transport/protocol faults are retried within the bounded budget.
+  const proof = env.identity.proofCredentials();
+  const verifiedAt = env.identity.status().verifiedAt;
   env.upstream.script.verify = [{ status: 502, body: {} }];
   await env.time.advance(600_000);
   assert.equal(env.identity.status().revalidation, 'retrying');
   await env.time.advance(30_000);
   const s = env.identity.status();
-  assert.equal(s.state, 'signed_out');
-  assert.equal(s.lastOutcome, 'revalidation_unreachable');
-  assert.equal(s.challenge, undefined);
+  assert.equal(s.state, 'authenticated');
+  assert.equal(s.revalidation, 'retrying');
+  assert.equal(s.verifiedAt, verifiedAt);
+  assert.deepEqual(env.identity.proofCredentials(), proof);
+  assert.equal(
+    env.identity.credentials(),
+    null,
+    'do not mint task env values after fast retries',
+  );
+  const calls = env.upstream.calls.length;
+  await env.time.advance(30_000);
+  assert.equal(env.upstream.calls.length, calls);
+  env.upstream.script.verify = [ok('A1001', 'recovered')];
+  await env.time.advance(120_000);
+  assert.equal(env.identity.status().revalidation, 'ok');
+  assert.equal(env.identity.credentials().token, 'recovered');
+  assert.equal(env.identity.proofCredentials().generation, proof.generation);
+  assert.equal(env.identity.proofCredentials().token, 'recovered');
+  assert.notEqual(env.identity.status().verifiedAt, verifiedAt);
   // Rejection signs out immediately.
-  await loginFlow(env);
   env.upstream.script.verify = [
     { body: { code: { code: '0000' }, bo: { code: '9999' } } },
   ];
@@ -554,11 +570,7 @@ test('local UAC: revalidation renews, retries faults, then returns to scan', asy
   await restarted.close();
 });
 
-for (const outcome of [
-  'user_logout',
-  'revalidation_rejected',
-  'revalidation_unreachable',
-])
+for (const outcome of ['user_logout', 'revalidation_rejected'])
   test(
     'local UAC: write failure cannot restore an invalidated session: ' +
       outcome,
@@ -588,13 +600,9 @@ for (const outcome of [
       if (outcome === 'user_logout') await env.identity.logout();
       else {
         env.upstream.script.verify = [
-          outcome === 'revalidation_rejected'
-            ? { body: { code: { code: '0000' }, bo: { code: '9999' } } }
-            : { status: 502, body: {} },
+          { body: { code: { code: '0000' }, bo: { code: '9999' } } },
         ];
         await env.time.advance(600_000);
-        if (outcome === 'revalidation_unreachable')
-          await env.time.advance(30_000);
       }
       assert.equal(env.identity.status().state, 'signed_out');
       assert.equal(env.identity.status().lastOutcome, outcome);
@@ -1030,8 +1038,20 @@ test('local UAC: department revalidation requires explicit success and a matchin
     identity.status().verifiedAt,
     new Date(env.time.now()).toISOString(),
   );
+  const verifiedAt = identity.status().verifiedAt;
+  env.upstream.script.info = [{ status: 503, body: {} }];
+  await env.time.advance(60_000);
+  assert.equal(identity.status().state, 'authenticated');
+  assert.equal(identity.status().revalidation, 'retrying');
+  assert.equal(identity.status().verifiedAt, verifiedAt);
+  env.upstream.script.info = [{ body: { ok: true, ...approved } }];
+  await env.time.advance(30_000);
+  assert.equal(identity.status().revalidation, 'ok');
   env.upstream.script.info = [{ body: approved }];
   await env.time.advance(60_000);
+  assert.equal(identity.status().revalidation, 'retrying');
+  env.upstream.script.info = [{ body: { ok: false, ...approved } }];
+  await env.time.advance(30_000);
   assert.equal(identity.status().state, 'signed_out');
   assert.equal(identity.status().lastOutcome, 'revalidation_rejected');
   assert.equal(identity.status().challenge, undefined);
@@ -1069,6 +1089,10 @@ test('local UAC: department checks the explicitly approved list at the RFC 6901 
   );
   env.upstream.script.info = [{ body: { 0: row } }];
   await env.time.advance(60_000);
+  assert.equal(identity.status().state, 'authenticated');
+  assert.equal(identity.status().revalidation, 'retrying');
+  env.upstream.script.info = [{ body: [{ ...row, employee: 'B2002' }] }];
+  await env.time.advance(30_000);
   assert.equal(identity.status().state, 'signed_out');
   assert.equal(identity.status().lastOutcome, 'revalidation_rejected');
   await identity.close();

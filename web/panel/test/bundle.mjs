@@ -12,6 +12,14 @@ const source = await readFile(
   new URL('../dist/auriga-team-panel.js', import.meta.url),
   'utf8',
 );
+const marketLicense = await readFile(
+  new URL('../DSH-MARKET-LICENSE.txt', import.meta.url),
+  'utf8',
+);
+assert.ok(
+  source.includes(marketLicense.trim()),
+  'the distributed bundle retains the adapted dshmarket MIT notice',
+);
 // Evaluate the built, self-contained ES module in a fresh document, with its exports removed.
 assert.ok(!/^import\s/m.test(source), 'the panel must bundle its runtime');
 dom.window.eval(source.replace(/export\s*\{[^}]*\};?\s*$/, ''));
@@ -161,14 +169,15 @@ assert.doesNotMatch(
   'native bundle must not contain a Vue runtime',
 );
 assert.ok(
-  Buffer.byteLength(source) < 110_000,
-  // Market chrome, version details and bilingual diagnostics stay without a UI runtime dependency.
-  'native market UI and diagnostics must stay below their 110 kB uncompressed budget',
+  Buffer.byteLength(source) < 120_000,
+  // Includes bounded background recovery, inline progress, restart guidance and the full MIT notice.
+  // No runtime dependency was added; retain a bounded budget for the expanded native panel.
+  'native market UI and diagnostics must stay below their 120 kB uncompressed budget',
 );
 const gzipBytes = gzipSync(source).byteLength;
 assert.ok(
-  gzipBytes < 30_000,
-  'the native panel must stay below its 30 kB gzip transfer budget',
+  gzipBytes < 35_000,
+  'the native panel must stay below its 35 kB gzip transfer budget',
 );
 console.log(
   JSON.stringify({

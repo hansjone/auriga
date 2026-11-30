@@ -12,14 +12,19 @@ const { Context } = await import(
   pathToFileURL(require.resolve('@deepseek-ai/cordis'))
 );
 
-test('production model lifecycle: public module resolution, registration, capability refusal, logout and provider removal', async () => {
+test('production model lifecycle: generation needs no metadata or output limit, logout and removal', async () => {
   const ctx = new Context();
   const fiber = await ctx.plugin(hostApi.LlmRuntime);
   let acquired = 0;
   const models = createModelLifecycle({
-    broker: responseBroker(() => {
+    broker: responseBroker((operation, input) => {
       acquired++;
-      throw Error('unexpected business call');
+      assert.equal(operation, 'createAiChatCompletionStream');
+      assert.equal(Object.hasOwn(input.body, 'max_tokens'), false);
+      return new Response(
+        `data: ${JSON.stringify({ id: 'response', object: 'chat.completion.chunk', created: 1, model: 'auriga', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
     }),
     origin: 'https://portal.example.com',
   });
@@ -31,13 +36,12 @@ test('production model lifecycle: public module resolution, registration, capabi
       { id: 'auriga', name: 'Auriga DSH' },
     ]);
     assert.equal(models.status.registered, true);
-    assert.equal(models.status.state, 'model_metadata_unavailable');
+    assert.equal(models.status.state, 'model_directory_pending');
     assert.equal(models.status.authorized, false);
     const result = [];
     for await (const chunk of ctx.llm.stream({
       provider: 'auriga',
-      model: 'unknown',
-      maxTokens: 8,
+      model: 'auriga',
       messages: [
         hostApi.createUserMessage({
           source: { kind: 'user' },
@@ -46,8 +50,12 @@ test('production model lifecycle: public module resolution, registration, capabi
       ],
     }))
       result.push(chunk);
-    assert.equal(result.at(-1).reason.kind, 'error');
-    assert.equal(acquired, 0);
+    assert.equal(result.at(-1).reason.kind, 'stop');
+    assert.equal(
+      result.some((chunk) => chunk.type === 'usage'),
+      false,
+    );
+    assert.equal(acquired, 1);
     models.logout();
     assert.deepEqual(ctx.llm.listProviders(), []);
     models.login();
@@ -57,6 +65,62 @@ test('production model lifecycle: public module resolution, registration, capabi
     assert.equal(models.status.state, 'llm_unavailable');
     models.close();
     models.close();
+  } finally {
+    models.close();
+    await fiber.dispose();
+  }
+});
+
+test('Desktop discovery uses only the fixed broker route and projects known model capacities', async () => {
+  const ctx = new Context();
+  const fiber = await ctx.plugin(hostApi.LlmRuntime);
+  let calls = 0;
+  const models = createModelLifecycle({
+    origin: 'https://portal.example.com',
+    broker: responseBroker((operation, input) => {
+      assert.equal(operation, 'listAiModels');
+      assert.deepEqual(input, {});
+      calls++;
+      return Response.json({
+        object: 'list',
+        data: [
+          { id: 'auriga', object: 'model', created: 0, owned_by: 'auriga' },
+          {
+            id: 'known',
+            object: 'model',
+            created: 0,
+            owned_by: 'auriga',
+            context_window: 128,
+            max_output_tokens: 32,
+          },
+        ],
+      });
+    }),
+  });
+  const ns = 'auriga-desktop-models';
+  const route = { provider: 'auriga' };
+  try {
+    const detach = await models.attach(ctx.llm);
+    await assert.rejects(ctx.llm.discoverModels(ns, route), { code: 'AUTH' });
+    models.login();
+    await assert.rejects(
+      ctx.llm.discoverModels(ns, {
+        ...route,
+        baseURL: 'https://other.example',
+      }),
+      { code: 'UNSUPPORTED_OPTION' },
+    );
+    assert.deepEqual(await ctx.llm.discoverModels(ns, route), [
+      { id: 'auriga', name: 'auriga' },
+      { id: 'known', name: 'known', contextWindow: 128, maxTokens: 32 },
+    ]);
+    models.logout();
+    await assert.rejects(ctx.llm.discoverModels(ns, route), { code: 'AUTH' });
+    detach();
+    await assert.rejects(ctx.llm.discoverModels(ns, route), {
+      code: 'NO_DISCOVERY',
+    });
+    assert.equal(calls, 1);
   } finally {
     models.close();
     await fiber.dispose();
@@ -178,19 +242,25 @@ for (const generation of [
     countInputTokens: 'not-a-port',
   },
 ])
-  test('model lifecycle: incomplete generation ports keep directory usable and refuse generation before exchange', async () => {
+  test('model lifecycle: missing or partial metadata keeps generation available without tokenizer', async () => {
     const ctx = new Context();
     const fiber = await ctx.plugin(hostApi.LlmRuntime);
     let acquired = 0;
-    const broker = responseBroker(async (operation) => {
+    const broker = responseBroker(async (operation, input) => {
       acquired++;
-      assert.equal(operation, 'listAiModels');
-      return Response.json({
-        object: 'list',
-        data: [
-          { id: 'trusted', object: 'model', created: 1, owned_by: 'auriga' },
-        ],
-      });
+      if (operation === 'listAiModels')
+        return Response.json({
+          object: 'list',
+          data: [
+            { id: 'trusted', object: 'model', created: 1, owned_by: 'auriga' },
+          ],
+        });
+      assert.equal(operation, 'createAiChatCompletionStream');
+      assert.equal(input.body.max_tokens, 8);
+      return new Response(
+        `data: ${JSON.stringify({ id: 'response', object: 'chat.completion.chunk', created: 1, model: 'trusted', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
     });
     const models = createModelLifecycle({
       broker,
@@ -202,7 +272,7 @@ for (const generation of [
       models.login();
       assert.equal((await ctx.llm.listModels('auriga')).length, 1);
       assert.equal(models.status.directoryAvailable, true);
-      assert.equal(models.status.available, false);
+      assert.equal(models.status.available, true);
       const result = await Array.fromAsync(
         ctx.llm.stream({
           provider: 'auriga',
@@ -216,8 +286,12 @@ for (const generation of [
           ],
         }),
       );
-      assert.equal(result.at(-1).reason.kind, 'error');
-      assert.equal(acquired, 1);
+      assert.equal(result.at(-1).reason.kind, 'stop');
+      assert.equal(
+        result.some((chunk) => chunk.type === 'usage'),
+        false,
+      );
+      assert.equal(acquired, 2);
     } finally {
       models.close();
       await fiber.dispose();

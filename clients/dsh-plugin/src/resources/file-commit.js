@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { closeSync, fsyncSync, openSync, renameSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, toNamespacedPath } from 'node:path';
-/** Persistent same-volume replacements. Windows uses MoveFileEx WRITE_THROUGH.
- * No generated executable, native npm module or credential on argv.
+import { durableHelper } from './durable-helper.js';
+
+/** Persistent same-volume replacements. Windows uses packaged MoveFileEx flags 9.
+ * This remains synchronous (one native process per batch), not an async API.
+ * Old/missing/unverified helpers fail closed; never compile or fall back to rename.
+ * Batches may partially commit if an OS error occurs after the first replacement.
  * @param {[string,string][]} moves */
 export function commitMoves(moves) {
   if (!moves.length) return;
@@ -14,24 +18,37 @@ export function commitMoves(moves) {
     )
       throw new Error('same-volume absolute commit paths required');
   if (process.platform === 'win32') {
-    const script = `Add-Type @"\nusing System; using System.Runtime.InteropServices;\npublic class AurigaResourceFile { [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern bool MoveFileEx(string a,string b,uint flags); }\n"@\n$taskReader=New-Object System.IO.StreamReader([Console]::OpenStandardInput(),[Text.Encoding]::UTF8)\n$taskMoves=ConvertFrom-Json ($taskReader.ReadToEnd())\nforeach($taskMove in $taskMoves){if(-not [AurigaResourceFile]::MoveFileEx($taskMove[0],$taskMove[1],9)){Write-Output ('{"win32":'+[Runtime.InteropServices.Marshal]::GetLastWin32Error()+'}');exit 1}}\n`;
     try {
-      execFileSync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', script],
-        {
-          input: JSON.stringify(
-            moves.map(([source, target]) => [
-              toNamespacedPath(source),
-              toNamespacedPath(target),
-            ]),
-          ),
+      const helper = durableHelper();
+      /** @type {string[]} */ let batch = [];
+      let length = 2;
+      const flush = () => {
+        if (!batch.length) return;
+        const output = execFileSync(helper, ['durable-move-v1'], {
+          input: '[' + batch.join(',') + ']',
           encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'ignore'],
           windowsHide: true,
           timeout: 10000,
           maxBuffer: 32768,
-        },
-      );
+        });
+        if (output.trim() !== 'auriga-durable-move-v1-ok')
+          throw new Error('missing durable replacement acknowledgement');
+        batch = [];
+        length = 2;
+      };
+      for (const [source, target] of moves) {
+        const pair = JSON.stringify([
+          toNamespacedPath(source),
+          toNamespacedPath(target),
+        ]);
+        if (pair.length + 2 > 1048576)
+          throw new Error('durable replacement input limit');
+        if (batch.length === 256 || length + pair.length + 1 > 1048576) flush();
+        batch.push(pair);
+        length += pair.length + 1;
+      }
+      flush();
     } catch (error) {
       let win32;
       try {
@@ -39,7 +56,7 @@ export function commitMoves(moves) {
           String(/** @type {any} */ (error).stdout).trim(),
         ).win32;
       } catch {
-        /* Preserve an unclassified I/O failure. */
+        /* Preserve an unclassified I/O failure without leaking paths. */
       }
       const code =
         win32 === 32 || win32 === 33
@@ -53,7 +70,6 @@ export function commitMoves(moves) {
                 : 'EIO';
       throw Object.assign(new Error('resource durable replacement failed'), {
         code,
-        cause: error,
       });
     }
     return;

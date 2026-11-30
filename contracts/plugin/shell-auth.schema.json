@@ -282,7 +282,8 @@
             "logout",
             "inline_login",
             "inline_advance",
-            "retry_local_uac"
+            "retry_local_uac",
+            "reconnect"
           ]
         },
         "input": {

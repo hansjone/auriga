@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import Ajv2020 from '../../services/contracts/node_modules/ajv/dist/2020.js';
@@ -944,6 +944,14 @@ test('AI SSE registers a stream and has data, end, cancel and safe error frames'
     max_tokens: 16,
   };
   assert.equal(json({ body }), true);
+  const withoutOutputLimit = { ...body };
+  delete withoutOutputLimit.max_tokens;
+  assert.equal(json({ body: withoutOutputLimit }), true);
+  assert.equal(
+    streaming({ body: { ...withoutOutputLimit, stream: true } }),
+    true,
+  );
+  assert.equal(json({ body: { ...withoutOutputLimit, max_tokens: 0 } }), false);
   assert.equal(json({ body: { ...body, stream: false } }), true);
   assert.equal(json({ body: { ...body, stream: true } }), false);
   assert.equal(streaming({ body: { ...body, stream: true } }), true);

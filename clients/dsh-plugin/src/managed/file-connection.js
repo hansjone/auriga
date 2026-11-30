@@ -110,6 +110,8 @@ export async function createManagedFileConnection(options) {
   let monotonicUntil = 0,
     retryAt = 0,
     failures = 0;
+  /** Opaque model/network authority scope; reminted when authentication drops. */
+  let authorizationKey = /** @type {string|null} */ (null);
   const epoch = randomUUID();
   const readModelStamp = () => {
     try {
@@ -154,6 +156,11 @@ export async function createManagedFileConnection(options) {
     state = next;
     revision++;
     generation++;
+    if (state === 'authenticated' && !closed && !rejected) {
+      if (!authorizationKey) authorizationKey = randomUUID();
+    } else {
+      authorizationKey = null;
+    }
     authority.emit('changed');
     for (const stop of invalidations) stop();
     callbacks.onInvalidate?.();
@@ -228,41 +235,46 @@ export async function createManagedFileConnection(options) {
           'createAiChatCompletionStream',
         ].includes(operation)
       ) {
-        if (!options.modelFile) throw fail('common.forbidden');
-        const modelRaw = readPrivate(options.modelFile);
-        const model = shared.requireValid(
-          'ManagedModelCredential',
-          parseStrictJson(Buffer.from(modelRaw)),
-        );
-        const parts = model.credential.split('.');
-        if (
-          model.tenantId !== material.tenantId ||
-          model.ownerId !== material.ownerId ||
-          model.instanceId !== material.instanceId ||
-          model.baseUrl !== config.platformOrigin + '/ai/v1' ||
-          parts.slice(1, 5).join('.') !==
-            [
-              material.tenantId,
-              material.ownerId,
-              material.instanceId,
-              material.deviceId,
-            ].join('.') ||
-          new Set(model.models.map((/** @type {any} */ item) => item.id))
-            .size !== model.models.length ||
-          model.models.some(
-            (/** @type {any} */ item) =>
-              item.contextWindow !== undefined &&
-              item.maxOutputTokens !== undefined &&
-              item.maxOutputTokens >= item.contextWindow,
-          )
-        )
-          throw fail('common.forbidden');
-        context.modelRaw = modelRaw;
-        return model.credential;
+        const loaded = loadModelCredential();
+        context.modelRaw = loaded.raw;
+        return loaded.credential;
       }
       return verified.token;
     },
   });
+  /** File-backed managed model material for both AI tokenFor and /host/model-key. */
+  function loadModelCredential() {
+    if (!options.modelFile) throw fail('common.forbidden');
+    const modelRaw = readPrivate(options.modelFile);
+    const model = shared.requireValid(
+      'ManagedModelCredential',
+      parseStrictJson(Buffer.from(modelRaw)),
+    );
+    const parts = model.credential.split('.');
+    if (
+      model.tenantId !== material.tenantId ||
+      model.ownerId !== material.ownerId ||
+      model.instanceId !== material.instanceId ||
+      model.baseUrl !== config.platformOrigin + '/ai/v1' ||
+      parts.slice(1, 5).join('.') !==
+        [
+          material.tenantId,
+          material.ownerId,
+          material.instanceId,
+          material.deviceId,
+        ].join('.') ||
+      new Set(model.models.map((/** @type {any} */ item) => item.id)).size !==
+        model.models.length ||
+      model.models.some(
+        (/** @type {any} */ item) =>
+          item.contextWindow !== undefined &&
+          item.maxOutputTokens !== undefined &&
+          item.maxOutputTokens >= item.contextWindow,
+      )
+    )
+      throw fail('common.forbidden');
+    return { raw: modelRaw, credential: model.credential, model };
+  }
   class ManagedHost extends shared.HostChannel {
     constructor(/** @type {any} */ broker, /** @type {any} */ streams) {
       super(broker, streams);
@@ -297,15 +309,15 @@ export async function createManagedFileConnection(options) {
     mode: 0o700,
   });
   const owner = business.host.peer.id;
-  async function refresh() {
+  async function refresh(force = false) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
       if (closed || rejected || !currentMaterial()) {
         publish('revoked');
         return;
       }
-      if (verified && verified.until - Date.now() > 60000) return;
-      if (Date.now() < retryAt) return;
+      if (!force && verified && verified.until - Date.now() > 60000) return;
+      if (!force && Date.now() < retryAt) return;
       const expected = generation;
       const verifiedAtStart = verified;
       const controller = new AbortController();
@@ -383,6 +395,31 @@ export async function createManagedFileConnection(options) {
         return {
           body: await business.host.command(message.body, business.host.peer),
         };
+      if (message.path === '/host/model-key') {
+        const body = shared.requireValid(
+          'ShellAuthModelKeyRequest',
+          message.body,
+        );
+        if (closed || rejected || snapshot().state !== 'authenticated')
+          throw fail();
+        if (body.shellEpoch !== epoch || body.expectedRevision !== revision)
+          throw fail('common.conflict');
+        const loaded = loadModelCredential();
+        // Native credential lifecycle rejects keys beyond its 3-day TTL window.
+        const ttlCap = Date.now() + 3 * 24 * 60 * 60 * 1000;
+        const expiry = Math.min(Date.parse(material.expiresAt), ttlCap);
+        if (!Number.isFinite(expiry) || expiry <= Date.now()) throw fail();
+        return {
+          body: shared.requireValid('ShellAuthModelKeyResult', {
+            protocolVersion: 1,
+            requestId: body.requestId,
+            shellEpoch: epoch,
+            revision,
+            apiKey: loaded.credential,
+            expiresAt: new Date(expiry).toISOString(),
+          }),
+        };
+      }
       if (message.path === '/host/credentials') throw fail('common.forbidden');
       throw fail('common.validation_failed');
     },
@@ -425,6 +462,7 @@ export async function createManagedFileConnection(options) {
       callbacks = options;
       return {
         current: snapshot,
+        authorization: () => authorizationKey,
         subscribeInvalidation(/** @type {()=>void} */ listener) {
           invalidations.add(listener);
           return () => invalidations.delete(listener);
@@ -436,6 +474,8 @@ export async function createManagedFileConnection(options) {
         async connect() {
           await refresh();
           if (closed) return;
+          if (state === 'authenticated' && !authorizationKey)
+            authorizationKey = randomUUID();
           callbacks.onChange?.(snapshot());
           timer = setInterval(() => {
             snapshot();
@@ -443,9 +483,18 @@ export async function createManagedFileConnection(options) {
           }, 1000);
           timer.unref();
         },
-        async command(/** @type {string} */ action) {
+        async command(
+          /** @type {string} */ action,
+          /** @type {any} */ input = undefined,
+        ) {
+          if (action === 'reconnect') {
+            if (input !== undefined) throw fail('common.validation_failed');
+            await refresh(true);
+            return;
+          }
           if (action !== 'logout') throw fail('common.forbidden');
           rejected = true;
+          authorizationKey = null;
           publish('revoked');
         },
         disconnect() {

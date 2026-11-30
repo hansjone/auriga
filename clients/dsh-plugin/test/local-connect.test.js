@@ -51,7 +51,8 @@ for (const noTeamCapabilities of [false, true])
         'default network register denial',
       );
       assert.equal(f.runtime.status(f.request).loggedIn, true);
-      assert.equal(f.runtime.status(f.request).connected, false);
+      assert.equal(f.runtime.status(f.request).connected, true);
+      assert.equal(f.runtime.isReady(), false);
       assert.equal(
         f.runtime.status(f.request).communication,
         noTeamCapabilities ? 'idle' : 'unavailable',

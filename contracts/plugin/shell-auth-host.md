@@ -35,6 +35,16 @@ C 用自己持有的当前平台凭据调用既有 `POST /api/iam/v1/me/uac/cred
 
 秘密仅经已认证 IPC 进入本人后端 handler 内存；不得落盘、进入访问/调试日志、诊断、stdout/stderr、环境全局变量、页面、模型参数或工具结果。响应不订阅、不广播、不缓存。raw 经既有受控 handler 才交本人 skill 进程即时使用；outbound 只输出业务响应。退出时立即清材料及本地能力，网络撤销排队不能延迟本地停权。
 
+## 原生 DSH 模型 Key 读取
+
+`/host/model-key` 是仅 OS 已认证 `plugin-backend` 可用的 IPC 投影，不是 HTTP、页面、工具或 generic business 操作。`ShellAuthModelKeyRequest` 仅携带上述短期信封；不能选择 provider/model、origin、audience、用户或设备。成功的 `ShellAuthModelKeyResult` 在结果信封中返回 `apiKey` 与 `expiresAt`，失败只有固定安全 error，二者互斥。秘密不得进入快照、广播、诊断、业务结果或浏览器。
+
+broker 使用同一个串行 refresh broker 换取并验签 `aud=auriga.ai-gateway` 的设备 Bearer；它可作为 DSH 原生 OpenAI 提供方的 API Key，但不是新建的独立 opaque key。真实 expiry 取已验证 JWT `exp`，仍受当前设备、成员、来源会话的在线撤销和期限限制；服务端上限 72 小时不保证每次满 72 小时。普通平台 Bearer 和 refresh 从不交给 DSH。
+
+同一当前 identity/generation 的模型 Key 仅在 broker 内存缓存，剩余不足 65 秒重新串行换票，并发获取合并为同一个请求；先持久保存后继 refresh 再继续，不因每轮对话签发新 key。退出、撤销、身份代次改变、关闭清缓存，提交前重核 peer、信封、generation 与身份，拒绝迟到结果。
+
+Desktop/DSH 插件经受信 `/host/model-key` 取得 Key 后，写入 DSH 原生凭据引用 `AURIGA_MODEL_API_KEY`（经 `credentials.set`，不进普通配置、浏览器或日志）。pi-ai 每次请求再解析该引用；到期、退出、身份代次变化时写入非秘密拒绝标记并硬清除可用 Key。产品路由 `providers.auriga.baseURL` 由当前发行绑定的平台 origin 派生为 `/ai/v1`；换绑时 Desktop 启动迁移只校正该产品路由的 baseURL/apiKeyEnv 等产品字段，不改写个人 provider。Auriga 不构造模型消息、不解析模型响应。
+
 ## K3 profile_read 的账号与成员边界
 
 选择以已验证 `/me/device-session` 的 memberId 为成员权威，不假定它与 accountId 相等。

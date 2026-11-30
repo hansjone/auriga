@@ -62,6 +62,26 @@ paths:
             application/problem+json:
               schema:
                 $ref: common.yaml#/components/schemas/Problem
+  /host/model-key:
+    post:
+      operationId: readShellAuthModelKey
+      summary: 原生 DSH 凭据解析器读取平台模型 Bearer Key
+      x-local-ipc-only: true
+      x-peer-role: plugin-backend
+      description: 仅 OS 已认证的原生后端 IPC。禁止映射为 HTTP/browser/business 操作。只返回专用 AI audience 凭据及真实到期时间，不返回平台/refresh 凭据或可选目标地址。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShellAuthModelKeyRequest"
+      responses:
+        "200":
+          description: 成功凭据或安全错误互斥，禁止记录或缓存于浏览器
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShellAuthModelKeyResult"
   /messages:
     post:
       operationId: exchangeShellAuthMessage
@@ -431,3 +451,7 @@ components:
       $ref: ../plugin/shell-auth-control.schema.json#/$defs/ShellAuthHostCredentials
     ShellAuthHostCredentialsResult:
       $ref: ../plugin/shell-auth-control.schema.json#/$defs/ShellAuthHostCredentialsResult
+    ShellAuthModelKeyRequest:
+      $ref: ../plugin/shell-auth-control.schema.json#/$defs/ShellAuthModelKeyRequest
+    ShellAuthModelKeyResult:
+      $ref: ../plugin/shell-auth-control.schema.json#/$defs/ShellAuthModelKeyResult

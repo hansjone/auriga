@@ -2,6 +2,7 @@ import { BRAND_NAME } from './brand.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
 import {
   cleanupDownloads,
+  clearSupersededUpdateFailure,
   holdsTransfer,
   transferLock,
   withUpdateStateLock,
@@ -1435,7 +1436,18 @@ export function install(options) {
       throw new Error('installer update ownership lost');
     const release = transfer ? null : transferLock(root);
     try {
-      return installStopped(options);
+      const result = installStopped(options);
+      if (!transfer && existsSync(join(root, 'desktop-update.json'))) {
+        try {
+          const active = readJson(
+            join(versionDir(root, result.id), 'manifest.json'),
+          );
+          clearSupersededUpdateFailure(root, active.bundleVersion);
+        } catch {
+          // An advisory updater record cannot undo a committed installation.
+        }
+      }
+      return result;
     } finally {
       release?.();
     }

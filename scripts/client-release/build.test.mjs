@@ -56,6 +56,7 @@ test('launchOfflineBuild sets worker TEMP/TMP to <out>/tmp and cleans it up by d
     { directory: kitDir, manifestSha256: '0'.repeat(64) },
     {
       root: sourceRoot,
+      checkIntegrity: () => {}, // No Windows host/API dependency in worker contract tests.
       spawn: (_cmd, _args, opts) => {
         capturedEnv = opts.env;
         tempExistedDuringBuild = existsSync(join(outDir, 'tmp'));
@@ -90,6 +91,7 @@ test('launchOfflineBuild respects explicit --temp and rejects temp inside readon
     { directory: kitDir, manifestSha256: '0'.repeat(64) },
     {
       root: sourceRoot,
+      checkIntegrity: () => {}, // No Windows host/API dependency in worker contract tests.
       spawn: (_cmd, _args, opts) => {
         capturedEnv = opts.env;
         return { status: 0 };
@@ -114,6 +116,29 @@ test('launchOfflineBuild respects explicit --temp and rejects temp inside readon
       ),
     /临时目录不得位于只读 devkit 内/,
   );
+});
+
+test('integrity preflight failure stops before creating output or launching worker', (t) => {
+  const base = makeTempDir(t, 'auriga-client-integrity-');
+  const out = join(base, 'out');
+  assert.throws(
+    () =>
+      launchOfflineBuild(
+        { out },
+        { directory: join(base, 'kit') },
+        {
+          root: base,
+          checkIntegrity: (path, options) => {
+            assert.equal(path, out);
+            assert.equal(options.directory, true);
+            throw new Error('Unsafe Low mandatory label');
+          },
+          spawn: () => assert.fail('worker must not start'),
+        },
+      ),
+    /Unsafe Low/,
+  );
+  assert.equal(existsSync(out), false);
 });
 
 test('collectPluginModulePaths merges env override, kit plugin-deps, and workspace node_modules in order', (t) => {

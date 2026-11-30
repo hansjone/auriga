@@ -25,10 +25,15 @@ export function buildRequest(input, limits, stream, countInputTokens) {
   text(options.model, 128, 1);
   // Public Runtime projects current messages/tools for routes without toolUpdate.
   // toolHistory remains non-wire metadata; validate the projected input below.
-  integer(limits.maxOutputTokens, 1);
-  const max = options.maxTokens ?? limits.defaultMaxTokens;
-  integer(max, 1);
-  check(max <= limits.maxOutputTokens);
+  // DSH owns output defaults. Omit an absent value rather than inventing one.
+  const max = options.maxTokens;
+  if (max !== undefined) {
+    integer(max, 1);
+    if (limits.maxOutputTokens !== undefined) {
+      integer(limits.maxOutputTokens, 1);
+      check(max <= limits.maxOutputTokens);
+    }
+  }
   check(
     Array.isArray(options.messages) &&
       options.messages.length > 0 &&
@@ -66,12 +71,18 @@ export function buildRequest(input, limits, stream, countInputTokens) {
         contentBytes += Buffer.byteLength(block.text);
         check(contentBytes <= 1048576);
         content += block.text;
+      } else if (block.type === 'reasoning') {
+        // Public DSH preserves displayed reasoning in assistant history. It is
+        // not ordinary answer text and must not be replayed as visible content.
+        only(block, ['type', 'text']);
+        check(msg.role === 'assistant');
+        text(block.text, 1048576);
       } else {
         only(block, ['type', 'id', 'name', 'arguments']);
         check(
           block.type === 'tool-call' &&
             msg.role === 'assistant' &&
-            limits.tools === true,
+            limits.tools !== false,
         );
         text(block.id, 128, 1);
         toolName(block.name);
@@ -109,10 +120,15 @@ export function buildRequest(input, limits, stream, countInputTokens) {
   }
   check(messages.length <= 256 && pending.size === 0);
   /** @type {import('./contract.js').components['schemas']['ChatCompletionRequest']} */
-  const body = { model: options.model, messages, stream, max_tokens: max };
+  const body = {
+    model: options.model,
+    messages,
+    stream,
+    ...(max === undefined ? {} : { max_tokens: max }),
+  };
   if (options.tools !== undefined) {
     check(
-      limits.tools === true &&
+      limits.tools !== false &&
         Array.isArray(options.tools) &&
         options.tools.length <= 128,
     );
@@ -136,7 +152,7 @@ export function buildRequest(input, limits, stream, countInputTokens) {
   }
   if (options.temperature !== undefined) {
     check(
-      limits.temperature === true &&
+      limits.temperature !== false &&
         Number.isFinite(options.temperature) &&
         options.temperature >= 0 &&
         options.temperature <= 2,
@@ -145,7 +161,7 @@ export function buildRequest(input, limits, stream, countInputTokens) {
   }
   if (options.stop !== undefined) {
     check(
-      limits.stop === true &&
+      limits.stop !== false &&
         Array.isArray(options.stop) &&
         options.stop.length >= 1 &&
         options.stop.length <= 4,
@@ -154,12 +170,18 @@ export function buildRequest(input, limits, stream, countInputTokens) {
     body.stop = options.stop;
   }
   check(Buffer.byteLength(JSON.stringify(body)) <= 1048576);
-  if (limits.contextWindow !== undefined) {
+  // Only enforce optional exact context accounting when both ports exist.
+  if (
+    limits.contextWindow !== undefined &&
+    typeof countInputTokens === 'function'
+  ) {
     integer(limits.contextWindow, 1);
-    check(typeof countInputTokens === 'function');
     const tokens = countInputTokens(JSON.parse(JSON.stringify(body)));
     integer(tokens);
-    check(tokens <= limits.contextWindow - max, 'CONTEXT_WINDOW_EXCEEDED');
+    check(
+      tokens <= limits.contextWindow - (max ?? 0),
+      'CONTEXT_WINDOW_EXCEEDED',
+    );
   }
   return body;
 }

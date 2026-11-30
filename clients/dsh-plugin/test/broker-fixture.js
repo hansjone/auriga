@@ -98,6 +98,16 @@ export function brokerFixture() {
             revision,
           }
         : {};
+      if (message.path === '/host/model-key') {
+        validate('ShellAuthModelKeyRequest', body);
+        return {
+          body: {
+            ...result,
+            apiKey: token,
+            expiresAt: new Date(Date.now() + 259200000).toISOString(),
+          },
+        };
+      }
       if (message.path === '/host/contexts') {
         validate('ShellAuthHostContextCommand', body);
         if (body.action === 'register') {
@@ -183,6 +193,9 @@ export function brokerFixture() {
     },
     refresh() {
       changed(event(sub));
+    },
+    disconnect() {
+      changed(undefined);
     },
     transition(next, patch = {}) {
       state = next;

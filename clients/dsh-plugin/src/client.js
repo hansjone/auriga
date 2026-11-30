@@ -41,19 +41,6 @@ window.__ModuleLoader__.load({
       failed: '加载失败',
       retry: '重试',
       refresh: '刷新状态',
-      syncModels: '同步已有模型能力',
-      syncHint:
-        '更新已添加模型的上下文和输出能力；新增模型请用原生“获取可用模型”。',
-      syncPreview: '将覆盖下列模型的本地容量设置，显示名称和其他模型设置保留。',
-      syncApply: '应用更新',
-      syncCancel: '取消',
-      syncCurrent: '没有需要更新的已知模型能力。',
-      syncDone: '已同步；已打开的编辑表单请取消后重新打开。',
-      syncConflict: '模型设置已更改，请重新获取后再确认。',
-      syncFailed: '暂时无法同步模型能力，请稍后重试。',
-      syncContext: '上下文',
-      syncOutput: '输出',
-      syncUnknown: '未设置',
       authRequired: '需要重新登录平台',
       dismiss: '关闭',
       connection: '总部连接',
@@ -64,7 +51,7 @@ window.__ModuleLoader__.load({
       standalone: '独立模式',
       connect: '连接模式',
       unconfigured: '尚未配置总部连接',
-      connected: '平台已连接，Team 工具可用',
+      connected: '平台已连接',
       disconnected: '平台连接暂不可用',
       endpoint: '本机通信端点',
       received: '已接受的消息',
@@ -231,7 +218,7 @@ window.__ModuleLoader__.load({
       platform_reauth: '平台登录已过期',
       platform_signedOut: '未登录平台',
       platform_connected: '平台已连接',
-      platform_degraded: '已登录，通信未就绪',
+      platform_degraded: '已登录，平台连接不可用',
       platformHint_managed: '连接由系统提供，无法在此修改。',
       platformHint_unconfigured: '在“设置”中填写团队平台地址后即可登录平台。',
       platformHint_authenticating: '请完成当前登录和设备确认。',
@@ -240,10 +227,8 @@ window.__ModuleLoader__.load({
         '仍保持当前登录信息，正在用已有身份重连；多次失败后再提示重新登录。',
       platformHint_reauth: '请重新登录平台；本机 DSH 和已有任务不受影响。',
       platformHint_signedOut: '登录平台后可使用资源市场、Team 工具和云端互通。',
-      platformHint_connected: '资源市场、我的资源和 Team 工具可用。',
-      platformHint_degraded: '平台已登录，消息网络仍在连接；稍后刷新。',
-      platformHint_communicationUnavailable:
-        '平台已登录，消息网络暂不可用。可以重新连接。',
+      platformHint_connected: '平台认证有效，可使用已获授权的平台资源。',
+      platformHint_degraded: '平台登录信息已保留，请检查平台连接或稍后重试。',
       platformHint_brokerUnavailable:
         '本机暂未连上平台认证服务。可先使用本机 DSH，再重新连接。',
       platformHint_accessDisabled:
@@ -262,11 +247,13 @@ window.__ModuleLoader__.load({
       overviewExplore: '探索 Auriga',
       overviewLocal: '本地登录',
       overviewCloud: '云平台',
+      overviewTeam: 'Team',
+      overviewTeamPlaceholder: '暂未开放',
       overviewNetwork: '消息网络',
       overviewStatusOn: '已登录',
       overviewStatusOff: '未登录',
       overviewCloudOn: '已连接',
-      overviewCloudAuth: '已认证，未连接',
+      overviewCloudAuth: '已登录，平台连接不可用',
       overviewCloudOff: '未连接',
       overviewNetworkOn: '就绪',
       overviewNetworkOff: '未就绪',
@@ -316,22 +303,6 @@ window.__ModuleLoader__.load({
       failed: 'Failed to load',
       retry: 'Retry',
       refresh: 'Refresh status',
-      syncModels: 'Sync existing model capabilities',
-      syncHint:
-        'Update context and output capabilities of added models. Use native Fetch available models to add more.',
-      syncPreview:
-        'This replaces the listed local capacity settings. Display names and other model settings are kept.',
-      syncApply: 'Apply updates',
-      syncCancel: 'Cancel',
-      syncCurrent: 'No known capability changes for existing models.',
-      syncDone:
-        'Synced. Cancel and reopen any model editor that was already open.',
-      syncConflict: 'Model settings changed. Fetch again before confirming.',
-      syncFailed:
-        'Model capability sync is temporarily unavailable. Please retry.',
-      syncContext: 'Context',
-      syncOutput: 'Output',
-      syncUnknown: 'Not set',
       authRequired: 'Platform sign-in required',
       dismiss: 'Dismiss',
       connection: 'Headquarters connection',
@@ -342,7 +313,7 @@ window.__ModuleLoader__.load({
       standalone: 'Standalone',
       connect: 'Connect',
       unconfigured: 'Headquarters connection is not configured',
-      connected: 'Platform connected; Team tools available',
+      connected: 'Platform connected',
       disconnected: 'Platform connection unavailable',
       endpoint: 'Local communication endpoint',
       received: 'Accepted messages',
@@ -523,7 +494,7 @@ window.__ModuleLoader__.load({
       platform_reauth: 'Platform sign-in expired',
       platform_signedOut: 'Not signed in to platform',
       platform_connected: 'Platform connected',
-      platform_degraded: 'Signed in; network not ready',
+      platform_degraded: 'Signed in; platform connection unavailable',
       platformHint_managed: 'The system supplies this connection.',
       platformHint_unconfigured:
         'Enter your team platform address in Settings, then sign in.',
@@ -538,11 +509,9 @@ window.__ModuleLoader__.load({
       platformHint_signedOut:
         'Sign in to use Marketplace, Team tools and cloud interop.',
       platformHint_connected:
-        'Marketplace, My resources and Team tools are available.',
+        'Platform authentication is valid. Authorized platform resources are available.',
       platformHint_degraded:
-        'Signed in; the message network is still connecting. Refresh shortly.',
-      platformHint_communicationUnavailable:
-        'Signed in; the message network is unavailable. Try reconnecting.',
+        'Platform sign-in is retained. Check the platform connection or retry shortly.',
       platformHint_brokerUnavailable:
         'This client cannot reach the platform sign-in service. You can use local DSH and reconnect later.',
       platformHint_accessDisabled:
@@ -560,11 +529,13 @@ window.__ModuleLoader__.load({
       overviewExplore: 'Explore Auriga',
       overviewLocal: 'Local sign-in',
       overviewCloud: 'Cloud platform',
+      overviewTeam: 'Team',
+      overviewTeamPlaceholder: 'Not available yet',
       overviewNetwork: 'Message network',
       overviewStatusOn: 'Signed in',
       overviewStatusOff: 'Signed out',
       overviewCloudOn: 'Connected',
-      overviewCloudAuth: 'Authenticated, not connected',
+      overviewCloudAuth: 'Signed in; platform connection unavailable',
       overviewCloudOff: 'Disconnected',
       overviewNetworkOn: 'Ready',
       overviewNetworkOff: 'Not ready',
@@ -606,10 +577,11 @@ window.__ModuleLoader__.load({
       gotoOverview: 'Go to Overview',
     };
     const css = `
-.auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(392px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:24px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:12px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 0 0 100vmax #0006}
+:where(.auriga-shell,.auriga-login-modal,.auriga-launcher-root){--auriga-line:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 36%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 50%,var(--dsw-alias-bg-layer-1,Canvas))}
+.auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(392px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:24px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 0 0 100vmax #0006}
 
 .auriga-shell{box-sizing:border-box;color:var(--dsw-alias-label-primary,inherit);font:inherit;min-width:0}
-.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close){font:inherit;padding:5px 10px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);cursor:pointer}
+.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close){font:inherit;padding:5px 10px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);cursor:pointer}
 .auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close):hover,.auriga-tabs-fallback button:hover{background:var(--dsw-alias-interactive-bg-hover,transparent)}
 .auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close):focus-visible,.auriga-nav-item:focus-visible,.auriga-nav-toggle:focus-visible,.auriga-settings-nav-item:focus-visible,.auriga-setting-icon-btn:focus-visible,.auriga-tabs-fallback button:focus-visible,.auriga-login-switch:focus-visible,.auriga-login-skip:focus-visible,.auriga-login-close:focus-visible,.auriga-shell summary:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,currentColor));outline-offset:2px}
 .auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close):disabled{opacity:.5;cursor:default}
@@ -617,7 +589,7 @@ window.__ModuleLoader__.load({
 .auriga-settings{box-sizing:border-box;height:100%;min-height:0;padding:0;font-size:14px;line-height:1.5;display:flex;flex-direction:column;overflow:hidden}
 .auriga-settings>h2{font-size:22px;font-weight:600;margin:0 0 8px;padding:16px 24px 0;flex:none}
 .auriga-settings-shell{flex:1;min-height:0;display:flex;overflow:hidden}
-.auriga-settings-nav{box-sizing:border-box;flex:none;width:176px;height:100%;overflow:auto;padding:12px 8px;border:0;border-inline-end:1px solid var(--dsw-alias-border-l1,currentColor);background:transparent}
+.auriga-settings-nav{box-sizing:border-box;flex:none;width:176px;height:100%;overflow:auto;padding:12px 8px;border:0;border-inline-end:1px solid var(--auriga-line);background:transparent}
 .auriga-settings-nav-group{margin-bottom:16px}
 .auriga-settings-nav-group-label{padding:4px 10px 8px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));text-transform:uppercase}
 .auriga-settings-nav-item{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;height:36px;margin:0 0 2px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:13px;text-align:start;cursor:pointer}
@@ -626,18 +598,18 @@ window.__ModuleLoader__.load({
 .auriga-settings-nav-icon{flex:none;display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center}
 .auriga-settings-nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auriga-settings-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.auriga-settings-main-inner{flex:1;min-height:0;overflow:auto;padding:32px;max-width:720px;width:100%;box-sizing:border-box;margin:0}
-.auriga-settings-notice{flex:none;margin:0;padding:10px 32px 16px;max-width:720px;color:var(--dsw-alias-label-secondary,inherit);font-size:12px}
+.auriga-settings-main-inner{flex:1;min-height:0;min-width:0;overflow:auto;padding:clamp(12px,3vw,32px);width:100%;box-sizing:border-box;margin:0}
+.auriga-settings-notice{flex:none;margin:0;padding:10px clamp(12px,3vw,32px) 16px;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary,inherit);font-size:12px}
 .auriga-settings-panel[hidden]{display:none}
 .auriga-settings-page-title{margin:0 0 20px;font-size:22px;font-weight:600;line-height:1.3}
 .auriga-settings-section{margin:0 0 24px}
 .auriga-settings-section-title{margin:0 0 8px;font-size:14px;font-weight:600}
 .auriga-settings-section-desc{margin:0 0 12px;color:var(--dsw-alias-label-secondary,inherit);font-size:12px}
 .auriga-settings-section-body{display:flex;flex-direction:column;gap:0}
-.auriga-setting-row{display:flex;align-items:center;justify-content:space-between;gap:16px;box-sizing:border-box;min-height:44px;padding:0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-setting-row{display:flex;align-items:center;justify-content:space-between;gap:16px;box-sizing:border-box;min-height:44px;padding:0;border-bottom:1px solid var(--auriga-line)}
 .auriga-setting-row.is-readonly{display:grid;grid-template-columns:minmax(96px,140px) minmax(0,1fr);align-items:center;column-gap:12px;min-height:44px}
 .auriga-setting-row.is-readonly.has-copy{grid-template-columns:minmax(96px,140px) minmax(0,1fr) 28px}
-.auriga-setting-row.is-status{display:grid;grid-template-columns:minmax(0,1fr) auto 80px;align-items:center;column-gap:16px;min-height:44px;padding:0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-setting-row.is-status{display:grid;grid-template-columns:minmax(0,1fr) auto 80px;align-items:center;column-gap:16px;min-height:44px;padding:0;border-bottom:1px solid var(--auriga-line)}
 .auriga-setting-row-stack{flex-direction:column;align-items:stretch;min-height:0}
 .auriga-setting-row-meta{min-width:0;flex:1;display:flex;align-items:center;gap:10px}
 .auriga-setting-row-icon{flex:none;color:var(--dsw-alias-label-secondary,inherit)}
@@ -652,11 +624,11 @@ window.__ModuleLoader__.load({
 .auriga-setting-row-action-slot{display:block;width:100%;min-height:28px}
 .auriga-setting-row-action-slot.is-icon{width:28px;min-width:28px;min-height:28px}
 .auriga-setting-row-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.auriga-setting-input{box-sizing:border-box;width:100%;min-width:180px;height:36px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit}
+.auriga-setting-input{box-sizing:border-box;width:100%;min-width:180px;height:36px;padding:0 10px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit}
 .auriga-setting-textarea{height:auto;padding:8px 10px;resize:vertical}
 .auriga-setting-filepicker{position:relative;display:flex;align-items:center;gap:6px;min-width:0;flex:1}
 .auriga-setting-filepicker-input{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
-.auriga-setting-filepicker-trigger{box-sizing:border-box;display:inline-flex;align-items:center;min-width:0;flex:1;height:36px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit;text-align:start;cursor:pointer}
+.auriga-setting-filepicker-trigger{box-sizing:border-box;display:inline-flex;align-items:center;min-width:0;flex:1;height:36px;padding:0 10px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit;text-align:start;cursor:pointer}
 .auriga-setting-filepicker-trigger:disabled{opacity:.5;cursor:default}
 .auriga-setting-filepicker-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-setting-filepicker-placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}
@@ -664,7 +636,7 @@ window.__ModuleLoader__.load({
 .auriga-setting-filepicker-clear:hover{background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-label-primary,inherit)}
 .auriga-setting-filepicker-clear:disabled{opacity:.5;cursor:default}
 .auriga-network-info{display:flex;flex-direction:column;gap:0;min-width:0}
-.auriga-network-info-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-network-info-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;border-bottom:1px solid var(--auriga-line)}
 .auriga-network-info-row:last-child{border-bottom:0}
 .auriga-network-info-label{flex:none;font-size:13px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-network-info-value{min-width:0;flex:1;display:flex;align-items:center;justify-content:flex-end;gap:6px;font-size:14px;color:var(--dsw-alias-label-primary,inherit)}
@@ -677,14 +649,14 @@ window.__ModuleLoader__.load({
 .auriga-receive-count{font-size:12px;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
 .auriga-receive-list{display:flex;flex-direction:column;gap:0;min-width:0;max-height:360px;overflow:auto}
 .auriga-receive-list .auriga-setting-row:last-child{border-bottom:0}
-.auriga-setting-action,.auriga-settings a.auriga-setting-action{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:0;min-height:32px;padding:0 12px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
+.auriga-setting-action,.auriga-settings a.auriga-setting-action{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:0;min-height:32px;padding:0 12px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
 .auriga-setting-action.has-icon{gap:6px}
 .auriga-setting-action-icon{flex:none}
 .auriga-setting-action.is-primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,transparent));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,inherit)}
 .auriga-setting-action.is-danger{color:var(--dsw-alias-state-error-label,var(--dsw-alias-state-error-primary,inherit));border-color:var(--dsw-alias-state-error-primary,currentColor);background:transparent}
 .auriga-setting-action.is-quiet{border-color:transparent;background:transparent;padding-inline:8px}
 .auriga-setting-action.is-compact{min-height:28px;padding:0 10px;border-radius:6px;font-size:12px}
-.auriga-setting-action.is-danger.is-compact{border-color:var(--dsw-alias-border-l2,currentColor);color:var(--dsw-alias-label-secondary,inherit);background:transparent}
+.auriga-setting-action.is-danger.is-compact{border-color:var(--auriga-line);color:var(--dsw-alias-label-secondary,inherit);background:transparent}
 .auriga-setting-action.is-danger.is-compact:hover{border-color:var(--dsw-alias-state-error-primary,currentColor);color:var(--dsw-alias-state-error-label,var(--dsw-alias-state-error-primary,inherit));background:var(--dsw-alias-interactive-bg-hover,transparent)}
 .auriga-setting-action:disabled{opacity:.5;cursor:default}
 .auriga-setting-icon-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);cursor:pointer}
@@ -714,8 +686,8 @@ window.__ModuleLoader__.load({
 .auriga-setting-switch[aria-checked=true]{background:var(--dsw-alias-state-business-primary,currentColor)}
 .auriga-setting-switch[aria-checked=true]::after{transform:translateX(18px)}
 .auriga-setting-select{position:relative;min-width:140px}
-.auriga-setting-select-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:140px;height:36px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit;cursor:pointer}
-.auriga-setting-select-menu{position:absolute;z-index:5;inset-inline-end:0;top:calc(100% + 4px);min-width:100%;padding:4px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,Canvas))}
+.auriga-setting-select-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:140px;height:36px;padding:0 10px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit;cursor:pointer}
+.auriga-setting-select-menu{position:absolute;z-index:5;inset-inline-end:0;top:calc(100% + 4px);min-width:100%;padding:4px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,Canvas))}
 .auriga-setting-select-option{display:block;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer}
 .auriga-setting-select-option:hover,.auriga-setting-select-option[aria-selected=true],.auriga-setting-select-option.is-selected{background:var(--dsw-alias-interactive-bg-hover,transparent)}
 .auriga-setting-select.is-rich{min-width:220px}
@@ -727,13 +699,13 @@ window.__ModuleLoader__.load({
 .auriga-consent-settings{display:flex;flex-direction:column;gap:0;min-width:0}
 .auriga-consent-settings>.auriga-settings-card{margin-bottom:24px}
 .auriga-consent-settings>.auriga-settings-card:last-child{margin-bottom:0}
-.auriga-consent-list-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor);cursor:pointer;list-style:none}
+.auriga-consent-list-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0;border-bottom:1px solid var(--auriga-line);cursor:pointer;list-style:none}
 .auriga-consent-list-entry:last-of-type{border-bottom:0}
 .auriga-consent-list-entry-meta{min-width:0;display:flex;flex-direction:column;gap:2px}
 .auriga-consent-list-entry-title{font-size:14px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-consent-list-entry-count{font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-consent-list-panel{padding:8px 0 4px;display:flex;flex-direction:column;gap:0;max-height:320px;overflow:auto}
-.auriga-consent-member{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:6px 0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-consent-member{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:6px 0;border-bottom:1px solid var(--auriga-line)}
 .auriga-consent-member:last-child{border-bottom:0}
 .auriga-consent-member-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
 .auriga-consent-member-name{display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:wrap}
@@ -745,7 +717,7 @@ window.__ModuleLoader__.load({
 .auriga-setting-readonly-value-wrap{min-width:0;display:flex;align-items:center;justify-content:flex-end}
 .auriga-setting-readonly-value{color:var(--dsw-alias-label-primary,inherit);overflow-wrap:anywhere;text-align:end;font-size:14px;line-height:1.35}
 .auriga-setting-readonly-value.is-muted{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}
-.auriga-account-card{box-sizing:border-box;margin:0 0 24px;padding:16px 18px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
+.auriga-account-card{box-sizing:border-box;margin:0 0 24px;padding:16px 18px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
 .auriga-account-card-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .auriga-account-card-profile{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
 .auriga-account-avatar{flex:none;width:48px;height:48px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font-size:16px;font-weight:600}
@@ -753,9 +725,9 @@ window.__ModuleLoader__.load({
 .auriga-account-card-name{font-size:20px;font-weight:600;line-height:1.2;overflow-wrap:normal}
 .auriga-account-card-empno{font-size:13px;line-height:1.2;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
 .auriga-account-card-refresh{flex:none;display:flex;align-items:center}
-.auriga-account-card-status{margin-top:14px;padding-top:4px;border-top:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-account-card-status{margin-top:14px;padding-top:4px;border-top:1px solid var(--auriga-line)}
 .auriga-account-card-status .auriga-setting-row.is-status:last-child{border-bottom:0}
-.auriga-platform-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
+.auriga-platform-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
 .auriga-platform-card-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 .auriga-platform-card-brand{display:flex;align-items:center;gap:10px;min-width:0}
 .auriga-platform-card-icon{flex:none;color:var(--dsw-alias-label-secondary,inherit)}
@@ -769,7 +741,7 @@ window.__ModuleLoader__.load({
 .auriga-platform-address .auriga-setting-input{padding-inline-start:36px}
 .auriga-platform-card-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px}
 .auriga-platform-card .auriga-setting-status{margin:12px 0 0}
-.auriga-settings-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
+.auriga-settings-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
 .auriga-settings-card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}
 .auriga-settings-card-header>.auriga-setting-action,.auriga-settings-card-header>.auriga-status-indicator{flex:none;margin-top:0}
 .auriga-settings-card-brand{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1}
@@ -791,7 +763,7 @@ window.__ModuleLoader__.load({
 .auriga-settings-card-footer-left{min-width:0;flex:1;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-settings-card-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-inline-start:auto}
 .auriga-proxy-rules{display:flex;flex-direction:column;gap:0;min-width:0}
-.auriga-proxy-rule{display:grid;grid-template-columns:auto minmax(0,1.2fr) minmax(100px,0.8fr) minmax(0,1fr) auto auto auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-proxy-rule{display:grid;grid-template-columns:auto minmax(0,1.2fr) minmax(100px,0.8fr) minmax(0,1fr) auto auto auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--auriga-line)}
 .auriga-proxy-rule:last-child{border-bottom:0}
 .auriga-proxy-rule .auriga-setting-input{min-width:0;height:32px}
 .auriga-proxy-rule .auriga-setting-select{min-width:100px}
@@ -801,7 +773,7 @@ window.__ModuleLoader__.load({
 .auriga-proxy-test-row .auriga-setting-action{flex:none;min-width:96px}
 .auriga-proxy-test-result{margin-top:12px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .auriga-proxy-test-result-detail{margin:0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary,inherit);overflow-wrap:anywhere}
-.auriga-desktop-summary-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
+.auriga-desktop-summary-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
 .auriga-desktop-summary-header{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .auriga-desktop-summary-brand{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
 .auriga-desktop-summary-logo{flex:none;border-radius:12px}
@@ -814,26 +786,26 @@ window.__ModuleLoader__.load({
 .auriga-desktop-progress-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .auriga-setting-progress{display:grid;gap:8px;margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-setting-progress progress{width:100%;height:6px}
-.auriga-setting{padding:14px 0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.auriga-setting{padding:14px 0;border-bottom:1px solid var(--auriga-line);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .auriga-setting>span:first-child{flex:1}.auriga-setting-value{color:var(--dsw-alias-label-secondary,inherit);overflow-wrap:anywhere}
 .auriga-settings-content{width:100%}
-.auriga-status-card{border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:10px;padding:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.auriga-status-card{border:1px solid var(--auriga-line);border-radius:10px;padding:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .auriga-status-card p:first-child{font-size:14px;font-weight:600;flex:1;min-width:220px;color:inherit}.auriga-status-card p{margin:0}.auriga-status-card p+ p{flex-basis:100%;order:2}
 .auriga-consent{padding:16px 0;min-width:0;overflow:auto}
 .auriga-consent.auriga-consent-settings{padding:0}
-.auriga-consent article{padding:16px 0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-consent article{padding:16px 0;border-bottom:1px solid var(--auriga-line)}
 .auriga-consent pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;max-height:12em;overflow:auto;unicode-bidi:plaintext}
-.auriga-consent select{font:inherit;max-width:100%;padding:6px 9px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit)}
+.auriga-consent select{font:inherit;max-width:100%;padding:6px 9px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit)}
 .auriga-consent select:focus-visible{outline:2px solid var(--dsw-alias-label-secondary,currentColor)}
 .auriga-consent-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .auriga-consent p{overflow-wrap:anywhere}.auriga-consent small{color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-consent-list>summary{list-style:none}
 .auriga-consent-list>summary::-webkit-details-marker{display:none}
 .auriga-app{height:100%;display:flex;flex-direction:row;gap:0;padding:0;overflow:hidden;min-height:0}
-.auriga-activity-bar{box-sizing:border-box;flex:none;width:64px;height:100%;min-height:0;display:flex;flex-direction:column;padding:8px 6px;border-inline-end:1px solid var(--dsw-alias-border-l1,currentColor);background:var(--dsw-alias-bg-layer-1,transparent);transition:width 180ms ease;overflow:hidden}
+.auriga-activity-bar{box-sizing:border-box;flex:none;width:64px;height:100%;min-height:0;display:flex;flex-direction:column;padding:8px 6px;border-inline-end:1px solid var(--auriga-line);background:var(--dsw-alias-bg-layer-1,transparent);transition:width 180ms ease;overflow:hidden}
 .auriga-app[data-nav-expanded=true] .auriga-activity-bar{width:176px}
 .auriga-activity-bar-top{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
-.auriga-activity-bar-bottom{flex:none;display:flex;flex-direction:column;gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-activity-bar-bottom{flex:none;display:flex;flex-direction:column;gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--auriga-line)}
 .auriga-nav-toggle,.auriga-nav-item{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;cursor:pointer;transition:background-color 150ms ease,color 150ms ease}
 .auriga-nav-toggle{flex:none;height:36px;margin-bottom:4px;gap:8px}
 .auriga-app[data-nav-expanded=true] .auriga-nav-toggle{justify-content:flex-start;padding:0 10px}
@@ -855,7 +827,7 @@ window.__ModuleLoader__.load({
 .auriga-tabs-scroll{box-sizing:border-box;flex:none;min-width:0;width:100%;overflow-x:auto}
 .auriga-tabs{box-sizing:border-box;min-width:max-content;width:100%;white-space:nowrap}
 .auriga-tabs button{flex:none;white-space:nowrap}
-.auriga-tabs-fallback{display:flex;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor)}
+.auriga-tabs-fallback{display:flex;gap:4px;border-bottom:1px solid var(--auriga-line)}
 .auriga-tabs-fallback>button{font:inherit;cursor:pointer;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 12px;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
 .auriga-tabs-fallback>button[aria-selected=true]{color:var(--dsw-alias-label-primary,inherit);border-bottom-color:var(--dsw-alias-state-business-primary,currentColor);font-weight:600}
 .auriga-tabpanel{min-width:0;min-height:0;flex:1;overflow:auto}.auriga-tabpanel[hidden],.auriga-tabpanel>auriga-team-panel[hidden]{display:none!important}
@@ -867,6 +839,7 @@ window.__ModuleLoader__.load({
 .auriga-overview-welcome-copy{min-width:0;flex:1}
 .auriga-overview-welcome-title{margin:0;font-size:28px;font-weight:650;letter-spacing:-.02em;line-height:1.25;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-welcome-tagline{margin:8px 0 0;font-size:14px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
+.auriga-avatar-image{display:grid;place-items:center;position:relative;width:100%;height:100%;border-radius:inherit;overflow:hidden}.auriga-avatar-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .auriga-overview-welcome-avatar{flex:none;width:48px;height:48px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-primary,inherit);font-size:18px;font-weight:600}
 .auriga-overview-status{display:flex;flex-direction:column;gap:12px;min-width:0}
 .auriga-overview-status-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;min-width:0}
@@ -879,19 +852,19 @@ window.__ModuleLoader__.load({
 .auriga-overview-status-copy{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
 .auriga-overview-status-label{font-size:13px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-overview-status-detail{font-size:13px;color:var(--dsw-alias-label-primary,inherit)}
-.auriga-overview-status-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,transparent)}
+.auriga-overview-status-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,transparent)}
 .auriga-overview-status-alert p{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-overview-status-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .auriga-overview-notifications{display:flex;flex-direction:column;gap:8px}
-.auriga-overview-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,transparent)}
+.auriga-overview-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,transparent)}
 .auriga-overview-notice-copy{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;font-size:13px;line-height:1.45;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-overview-notice-copy strong{font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-notice-action{flex:none;margin-inline-start:auto}
 .auriga-overview-section-title{margin:0;font-size:16px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-capabilities{display:flex;flex-direction:column;gap:14px;min-width:0}
 .auriga-overview-capability-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px}
-.auriga-overview-capability{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;min-height:132px;padding:16px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:12px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent));color:inherit;font:inherit;text-align:start;cursor:pointer}
-.auriga-overview-capability:hover{border-color:var(--dsw-alias-border-l2,currentColor);background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2,transparent))}
+.auriga-overview-capability{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;min-height:132px;padding:16px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent));color:inherit;font:inherit;text-align:start;cursor:pointer}
+.auriga-overview-capability:hover{border-color:var(--auriga-line-strong);background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2,transparent))}
 .auriga-overview-capability-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .auriga-overview-capability-icon{flex:none;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-overview-capability-arrow{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}
@@ -900,8 +873,8 @@ window.__ModuleLoader__.load({
 .auriga-overview-activity{display:flex;flex-direction:column;gap:12px;min-width:0}
 .auriga-overview-activity-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .auriga-overview-more{border:0;background:transparent;color:var(--dsw-alias-state-business-primary,inherit);font:inherit;font-size:13px;cursor:pointer;padding:0}
-.auriga-overview-activity-list{list-style:none;margin:0;padding:0;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:12px;background:var(--dsw-alias-bg-layer-2,transparent);overflow:hidden}
-.auriga-overview-activity-row{box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,currentColor);background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.auriga-overview-activity-list{list-style:none;margin:0;padding:0;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-2,transparent);overflow:hidden}
+.auriga-overview-activity-row{box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:0;border-bottom:1px solid var(--auriga-line);background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer}
 .auriga-overview-activity-list>li:last-child .auriga-overview-activity-row{border-bottom:0}
 .auriga-overview-activity-row:hover{background:var(--dsw-alias-interactive-bg-hover,transparent)}
 .auriga-overview-activity-icon{flex:none;width:32px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-state-business-primary,inherit);font-size:12px;font-weight:600}
@@ -909,7 +882,7 @@ window.__ModuleLoader__.load({
 .auriga-overview-activity-title{font-size:14px;font-weight:500;color:var(--dsw-alias-label-primary,inherit);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auriga-overview-activity-meta{margin-top:2px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auriga-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;width:100%;padding-bottom:24px}
-.auriga-card{border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:0;background:var(--dsw-alias-bg-layer-1,transparent)}
+.auriga-card{border:1px solid var(--auriga-line);border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:0;background:var(--dsw-alias-bg-layer-1,transparent)}
 .auriga-card header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .auriga-card h3{font-size:15px;font-weight:600;margin:0}
 .auriga-card p{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary,inherit);overflow-wrap:anywhere}
@@ -927,7 +900,7 @@ window.__ModuleLoader__.load({
 .auriga-scan{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
 .auriga-scan-side{flex:1;min-width:200px;display:flex;flex-direction:column;gap:8px}
 .auriga-lead{color:var(--dsw-alias-label-primary,inherit)!important;font-size:14px!important;font-weight:600}
-.auriga-qr{position:relative;width:168px;height:168px;margin:0;flex:none;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:8px;overflow:hidden}
+.auriga-qr{position:relative;width:168px;height:168px;margin:0;flex:none;border:1px solid var(--auriga-line);border-radius:8px;overflow:hidden}
 .auriga-qr svg{display:block}
 .auriga-qr-empty{display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-layer-2,transparent);text-align:center;font-size:12px;padding:12px;box-sizing:border-box;color:var(--dsw-alias-label-tertiary,inherit)}
 .auriga-qr-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;font-weight:600;background:var(--dsw-alias-bg-layer-1,transparent);opacity:.92;color:var(--dsw-alias-label-primary,inherit)}
@@ -938,7 +911,7 @@ window.__ModuleLoader__.load({
 .auriga-blocked p{margin:0;color:var(--dsw-alias-label-secondary,inherit);font-size:13px}
 .auriga-blocked button{align-self:flex-start}
 .auriga-brand-name{display:inline-flex;align-items:baseline;font-size:16px;font-weight:700;letter-spacing:.02em;color:var(--dsw-alias-label-primary,inherit);white-space:nowrap}
-.auriga-launcher-root{flex:1;min-width:0;position:relative}.auriga-launcher-anchor{width:100%}.auriga-launcher-trigger{user-select:none;display:flex;align-items:center;width:100%;height:44px;gap:8px;padding:6px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:14px;cursor:pointer;text-align:left}.auriga-launcher-trigger[data-collapsed="true"]{box-sizing:border-box;width:36px;height:36px;justify-content:center;gap:0;padding:0}.auriga-launcher-trigger:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.auriga-launcher-trigger[data-signed-out="true"]:not([data-collapsed="true"]){height:36px;padding:6px}.auriga-launcher-avatar{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--dsw-alias-brand-primary,#1f6feb);color:#fff;font-size:12px;font-weight:600;line-height:1;overflow:hidden}.auriga-launcher-avatar[data-signed-out="true"]{background:var(--dsw-alias-bg-skeleton,rgba(128,128,128,.18));color:var(--dsw-alias-label-secondary,inherit)}.auriga-launcher-text{display:flex;flex-direction:row;align-items:baseline;gap:8px;min-width:0;flex:1;line-height:1.25}.auriga-launcher-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500}.auriga-launcher-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none;font-size:12px;font-weight:400;color:var(--dsw-alias-label-primary,inherit);opacity:.82}.auriga-launcher-fallback-menu{position:absolute;left:0;bottom:calc(100% + 6px);min-width:168px;padding:4px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--dsw-alias-border-primary,rgba(128,128,128,.22));background:var(--dsw-alias-bg-elevated,#fff);box-shadow:0 8px 24px rgba(0,0,0,.16);z-index:100;display:flex;flex-direction:column;gap:2px}.auriga-launcher-fallback-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;cursor:pointer;text-align:left}.auriga-launcher-fallback-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}
+.auriga-launcher-root{flex:1;min-width:0;position:relative}.auriga-launcher-anchor{width:100%}.auriga-launcher-trigger{user-select:none;display:flex;align-items:center;width:100%;height:44px;gap:8px;padding:6px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:14px;cursor:pointer;text-align:left}.auriga-launcher-trigger[data-collapsed="true"]{box-sizing:border-box;width:36px;height:36px;justify-content:center;gap:0;padding:0}.auriga-launcher-trigger:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.auriga-launcher-trigger[data-signed-out="true"]:not([data-collapsed="true"]){height:36px;padding:6px}.auriga-launcher-avatar{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--dsw-alias-brand-primary,#1f6feb);color:#fff;font-size:12px;font-weight:600;line-height:1;overflow:hidden}.auriga-launcher-avatar[data-signed-out="true"]{background:var(--dsw-alias-bg-skeleton,rgba(128,128,128,.18));color:var(--dsw-alias-label-secondary,inherit)}.auriga-launcher-text{display:flex;flex-direction:row;align-items:baseline;gap:8px;min-width:0;flex:1;line-height:1.25}.auriga-launcher-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500}.auriga-launcher-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none;font-size:12px;font-weight:400;color:var(--dsw-alias-label-primary,inherit);opacity:.82}.auriga-launcher-fallback-menu{position:absolute;left:0;bottom:calc(100% + 6px);min-width:168px;padding:4px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--auriga-line-strong);background:var(--dsw-alias-bg-elevated,#fff);box-shadow:0 8px 24px rgba(0,0,0,.16);z-index:100;display:flex;flex-direction:column;gap:2px}.auriga-launcher-fallback-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;cursor:pointer;text-align:left}.auriga-launcher-fallback-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}
 .auriga-tools{margin:0;padding-left:18px;font-size:13px;display:grid;gap:4px}
 .auriga-app>.auriga-settings,.auriga-tabpanel .auriga-settings{padding:0;height:100%;min-height:0}
 .auriga-tabpanel:has(>.auriga-settings):not([hidden]){overflow:hidden;display:flex;flex-direction:column}
@@ -963,21 +936,21 @@ window.__ModuleLoader__.load({
 .auriga-login-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary,var(--dsw-alias-state-warn-label,inherit));text-align:center}
 .auriga-login-card .auriga-scan{display:flex;flex-direction:column;align-items:center;gap:16px;width:100%}
 .auriga-login-card .auriga-qr{align-self:center;width:auto;height:auto;margin:0;border:0;border-radius:0;overflow:visible;background:transparent;display:flex;flex-direction:column;align-items:center}
-.auriga-login-card .auriga-qr-frame{position:relative;display:inline-flex;padding:8px;border-radius:10px;background:#fff;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));overflow:hidden}
+.auriga-login-card .auriga-qr-frame{position:relative;display:inline-flex;padding:8px;border-radius:10px;background:#fff;border:1px solid rgba(0,0,0,.3);overflow:hidden}
 .auriga-login-card .auriga-qr svg{display:block;border-radius:4px}
 .auriga-login-card .auriga-qr figcaption{position:static;margin-top:10px;padding:0;text-align:center;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:13px}
 .auriga-login-card .auriga-qr .auriga-qr-overlay{position:absolute;inset:0;margin:0;border-radius:10px;background:rgba(255,255,255,.92);color:#111}
 .auriga-login-card .auriga-scan form{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:12px}
 .auriga-login-card .auriga-scan form h4{margin:0;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-login-card .auriga-scan form label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-login-card .auriga-scan form input:not([type=checkbox]),.auriga-login-card .auriga-scan form select{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px}
+.auriga-login-card .auriga-scan form input:not([type=checkbox]),.auriga-login-card .auriga-scan form select{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px}
 .auriga-login-card .auriga-scan form button[type=submit]{width:100%;min-height:38px;margin-top:4px;border-radius:8px;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,transparent));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,inherit);font-weight:500}
 .auriga-login-card>.auriga-actions{justify-content:center;margin-top:4px}
 .auriga-login-switch-wrap{display:flex;justify-content:center}
 .auriga-login-switch{margin:0;padding:4px 6px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:color .15s ease}
 .auriga-login-switch:hover{color:var(--dsw-alias-label-primary,inherit)}
 .auriga-login-switch:disabled{opacity:.5;cursor:default}
-.auriga-login-footer{display:flex;justify-content:center;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22))}
+.auriga-login-footer{display:flex;justify-content:center;padding-top:14px;border-top:1px solid var(--auriga-line)}
 .auriga-login-skip{margin:0;padding:4px 8px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:13px;line-height:1.4;cursor:pointer;transition:color .15s ease}
 .auriga-login-skip:hover{color:var(--dsw-alias-label-primary,inherit)}
 `;
@@ -2734,8 +2707,8 @@ window.__ModuleLoader__.load({
           identityListeners.add(listener);
           return () => identityListeners.delete(listener);
         };
-        const identityChanged = () => {
-          for (const listener of identityListeners) listener();
+        const identityChanged = (signedOutRoute) => {
+          for (const listener of identityListeners) listener(signedOutRoute);
         };
         let desktopCatalog;
         let shellReadSequence = 0;
@@ -2760,9 +2733,14 @@ window.__ModuleLoader__.load({
             return;
           if (shellSignOutFence && status.loggedIn) return;
           latestShellRead = sequence;
-          // Marketplace cache is resident until explicit sign-out. Transient
-          // offline / reauth must not clearCatalog or force a full prefetch.
-          if (!status.loggedIn) {
+          // Transient disconnects keep the existing account scope; definitive
+          // revocation, expiry or sign-out must invalidate the visible cache.
+          if (
+            !status.loggedIn ||
+            ['signed_out', 'revoked', 'reauth_required'].includes(
+              status.platform,
+            )
+          ) {
             if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
             desktopCatalog = undefined;
             emit();
@@ -2830,7 +2808,8 @@ window.__ModuleLoader__.load({
             })
             .finally(() => controllers.delete(controller));
         };
-        // Polls one authenticated local JSON status route. Errors become null.
+        // A failed local poll is not a sign-out. Keep the last presentation
+        // read-only on temporary failure; explicit admission failures clear it.
         const useLocalStatus = (
           path,
           interval,
@@ -2851,7 +2830,8 @@ window.__ModuleLoader__.load({
             let live = true;
             let reading = false;
             let readAgain = false;
-            const controller = new AbortController();
+            let pending;
+            let readTimeout;
             const read = async () => {
               if (reading) {
                 readAgain = true;
@@ -2861,19 +2841,33 @@ window.__ModuleLoader__.load({
               const started = revision.current;
               const shellRead =
                 path === 'auriga/shell/status' ? ++shellReadSequence : 0;
-              const next = await fetch(localURL(path), {
+              const request = new AbortController();
+              pending = request;
+              readTimeout = setTimeout(() => request.abort(), 5000);
+              const result = await fetch(localURL(path), {
                 credentials: 'same-origin',
                 cache: 'no-store',
                 redirect: 'error',
-                signal: controller.signal,
+                signal: request.signal,
               })
-                .then(async (response) =>
-                  response.ok ? await response.json() : null,
-                )
-                .catch(() => null);
+                .then(async (response) => {
+                  if (!response.ok)
+                    return { denied: [401, 403].includes(response.status) };
+                  const next = await response.json();
+                  return {
+                    next: shellRead
+                      ? typeof next?.loggedIn === 'boolean' && next
+                      : typeof next?.available === 'boolean' && next,
+                  };
+                })
+                .catch(() => ({}))
+                .finally(() => clearTimeout(readTimeout));
+              pending = undefined;
+              const { next, denied } = result;
               reading = false;
               if (live && !disposed && revision.current === started) {
-                if (shellRead && next) updateDesktopCatalog(next, shellRead);
+                if (shellRead && (next || denied))
+                  updateDesktopCatalog(next || { loggedIn: false }, shellRead);
                 setValue((previous) => {
                   if (
                     path === 'auriga/shell/status' &&
@@ -2893,6 +2887,7 @@ window.__ModuleLoader__.load({
                           brokerAvailable: previous?.brokerAvailable,
                         };
                   if (next) return next;
+                  if (denied) return null;
                   // Keep resident account fields across poll failures, but mark
                   // soft-offline so Team/actions do not stay falsely ready.
                   if (path === 'auriga/shell/status' && previous) {
@@ -2901,9 +2896,12 @@ window.__ModuleLoader__.load({
                       ...previous,
                       connected: false,
                       recovering: true,
+                      statusStale: true,
                       platform: 'unreachable',
                     };
                   }
+                  if (keepAvailability && previous?.state === 'authenticated')
+                    return { ...previous, csrf: undefined, statusStale: true };
                   if (keepAvailability && previous?.available)
                     return { available: true, reason: 'status_unavailable' };
                   return null;
@@ -2916,17 +2914,19 @@ window.__ModuleLoader__.load({
             };
             void read();
             const timer = setInterval(read, interval);
-            const unsubscribe = subscribeIdentity(() => {
+            const unsubscribe = subscribeIdentity((signedOutRoute) => {
               revision.current++;
+              if (signedOutRoute === path) setValue(null);
               void read();
             });
             return () => {
               unsubscribe();
               live = false;
-              controller.abort();
+              pending?.abort();
+              clearTimeout(readTimeout);
               clearInterval(timer);
             };
-          }, [tick, interval, enabled, keepAvailability]);
+          }, [tick, path, interval, enabled, keepAvailability]);
           return [value, bump, update.current];
         };
         const postLocal = async (path, csrf, body = {}, signal) => {
@@ -2945,9 +2945,14 @@ window.__ModuleLoader__.load({
           if (!response.ok)
             throw Object.assign(failure(), { status: response.status });
           const value = await response.json();
-          if (path === 'auriga/shell/command' && body.action === 'logout')
+          let signedOutRoute;
+          if (path === 'auriga/shell/command' && body.action === 'logout') {
             updateDesktopCatalog({ loggedIn: false }, ++shellReadSequence);
-          identityChanged();
+            signedOutRoute = 'auriga/shell/status';
+          } else if (path === 'auriga/uac/logout') {
+            signedOutRoute = 'auriga/uac/status';
+          }
+          identityChanged(signedOutRoute);
           return value;
         };
         // Native host controls when the public primitives expose them;
@@ -3480,13 +3485,12 @@ window.__ModuleLoader__.load({
               kind:
                 shell.platform === 'unreachable' || !shell.brokerAvailable
                   ? 'unreachable'
-                  : shell.platform === 'reauth_required'
+                  : ['revoked', 'reauth_required'].includes(shell.platform)
                     ? 'reauth'
                     : 'signedOut',
               tone: shell.platform === 'unreachable' ? 'warning' : 'idle',
             };
-          // Keep account visible; only unreachable is soft-recovering. Terminal
-          // reauth/revoked still offer sign-in while the market cache stays.
+          // Only unreachable is soft-recovering; terminal states offer sign-in.
           if (
             shell.platform === 'revoked' ||
             shell.platform === 'reauth_required'
@@ -3812,7 +3816,7 @@ window.__ModuleLoader__.load({
                       'dd',
                       null,
                       t(
-                        uac.revalidation === 'retrying'
+                        uac.statusStale || uac.revalidation === 'retrying'
                           ? 'revalidationRetrying'
                           : 'revalidationOk',
                       ),
@@ -3833,7 +3837,7 @@ window.__ModuleLoader__.load({
                     h(
                       Action,
                       {
-                        disabled: busy,
+                        disabled: busy || uac.statusStale,
                         onClick: () => run('auriga/uac/logout'),
                       },
                       t('uacLogout'),
@@ -4094,7 +4098,8 @@ window.__ModuleLoader__.load({
             if (shell === undefined) return;
             // Retry startup readiness slowly until the IPC broker appears (when no local UAC).
             setSettled(
-              hasLocalUac || !shell.configured || !!shell.brokerAvailable,
+              hasLocalUac ||
+                (!!shell && (!shell.configured || !!shell.brokerAvailable)),
             );
             const needsPlatform = platformAvailable && !shell?.loggedIn;
             if (
@@ -4652,10 +4657,7 @@ window.__ModuleLoader__.load({
             ? 'accessDisabled'
             : view.kind === 'unreachable' && !shell?.brokerAvailable
               ? 'brokerUnavailable'
-              : view.kind === 'degraded' &&
-                  shell?.communication === 'unavailable'
-                ? 'communicationUnavailable'
-                : view.kind;
+              : view.kind;
           return h(
             'section',
             {
@@ -4865,6 +4867,170 @@ window.__ModuleLoader__.load({
               ),
           );
         }
+        function localProfile(uac, shell) {
+          if (
+            uac?.available !== true ||
+            uac.reason ||
+            uac.state !== 'authenticated'
+          )
+            return undefined;
+          const matched =
+            shell?.loggedIn === true &&
+            uac.platformLink === 'matched' &&
+            typeof uac.platformBinding === 'string' &&
+            /^[0-9a-f]{64}$/.test(uac.platformBinding) &&
+            uac.platformBinding === shell.account?.profileBinding;
+          return { ...(matched ? shell.account : {}), ...uac };
+        }
+
+        function safeAvatar(value) {
+          if (
+            typeof value !== 'string' ||
+            value.length > 2048 ||
+            !/^https?:\/\//.test(value) ||
+            /[\s"'<>\\]/.test(value) ||
+            Array.from(value).some(
+              (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+            )
+          )
+            return undefined;
+          try {
+            const url = new URL(value);
+            if (
+              url.hostname &&
+              !url.username &&
+              !url.password &&
+              !url.hash &&
+              url.port !== '0'
+            )
+              return url;
+          } catch {
+            /* Optional profile data. */
+          }
+        }
+
+        // Only reuse a successfully displayed URL for the current, verified
+        // session. Browser HTTP caching owns image bytes; no avatar proxy.
+        const avatarCacheKey = 'auriga.account-avatar.v1';
+        const avatarCacheTtl = 60 * 60 * 1000;
+        function cacheAvatar(scope, url) {
+          if (!scope || !url || url.search) return;
+          try {
+            window.sessionStorage.setItem(
+              avatarCacheKey,
+              JSON.stringify({
+                scope,
+                url: url.href,
+                expires: Date.now() + avatarCacheTtl,
+              }),
+            );
+          } catch {
+            /* Browser storage is optional. */
+          }
+        }
+        function cachedAvatar(scope) {
+          if (!scope) return undefined;
+          try {
+            const saved = JSON.parse(
+              window.sessionStorage.getItem(avatarCacheKey),
+            );
+            if (saved?.scope === scope && saved.expires > Date.now()) {
+              const url = safeAvatar(saved.url);
+              if (url && !url.search) return url;
+            }
+          } catch {
+            /* Browser storage is optional. */
+          }
+        }
+        function clearAvatar() {
+          try {
+            window.sessionStorage.removeItem(avatarCacheKey);
+          } catch {
+            /* Optional. */
+          }
+        }
+        function avatarScope(local, account) {
+          if (local) {
+            // An inherited platform photo is scoped to BOTH live identities so
+            // an old platform photo can never fill a missing local avatar.
+            if (!local.empNo || !local.loginAt) return undefined;
+            const binding =
+              typeof account?.profileBinding === 'string' &&
+              /^[0-9a-f]{64}$/.test(account.profileBinding) &&
+              local.platformLink === 'matched' &&
+              local.platformBinding === account.profileBinding;
+            return JSON.stringify([
+              'uac',
+              local.empNo,
+              local.loginAt,
+              binding ? account.profileBinding : null,
+            ]);
+          }
+          if (
+            typeof account?.profileBinding === 'string' &&
+            /^[0-9a-f]{64}$/.test(account.profileBinding)
+          )
+            return JSON.stringify(['platform', account.profileBinding]);
+        }
+        function useAvatar(
+          candidate,
+          scope,
+          size,
+          fallback,
+          signedOut = false,
+        ) {
+          const url = safeAvatar(candidate) ?? cachedAvatar(scope);
+          const src = url?.href;
+          const key = src ? JSON.stringify([scope, src]) : undefined;
+          const [failure, setFailure] = React.useState(null);
+          const [loaded, setLoaded] = React.useState(null);
+          const active = React.useRef(null);
+          active.current = key;
+          const errors = failure?.key === key ? (failure?.count ?? 0) : 0;
+          const waiting = errors > 0 && !failure.retry;
+          React.useEffect(() => {
+            if (signedOut) clearAvatar();
+          }, [signedOut]);
+          React.useEffect(() => {
+            if (!waiting || errors > 2) return undefined;
+            const timer = setTimeout(
+              () => {
+                setFailure((current) =>
+                  current === failure ? { ...current, retry: true } : current,
+                );
+              },
+              errors === 1 ? 1500 : 6000,
+            );
+            return () => clearTimeout(timer);
+          }, [waiting, errors, failure]);
+          if (!src || waiting) return fallback;
+          return h(
+            'span',
+            { className: 'auriga-avatar-image' },
+            loaded !== key ? fallback : null,
+            h('img', {
+              key: `${key}:${errors}`,
+              src,
+              alt: '',
+              width: size,
+              height: size,
+              referrerPolicy: 'no-referrer',
+              draggable: false,
+              style: { opacity: loaded === key ? 1 : 0 },
+              onLoad: () => {
+                if (active.current !== key) return;
+                setLoaded(key);
+                cacheAvatar(scope, url);
+              },
+              onError: () => {
+                if (active.current !== key) return;
+                setLoaded(null);
+                setFailure({ key, count: errors + 1, retry: false });
+              },
+            }),
+          );
+        }
+
         function OverviewHome({
           shell,
           uac,
@@ -4878,6 +5044,17 @@ window.__ModuleLoader__.load({
         }) {
           const [View, setView] = React.useState(null);
           const [loadFailed, setLoadFailed] = React.useState(false);
+          const local = localProfile(uac, shell);
+          const account = shell?.loggedIn === true ? shell.account : undefined;
+          const profile = local ?? account;
+          const displayName = profile?.displayName || profile?.empNo || '';
+          const signedIn = !!local || shell?.loggedIn === true;
+          const avatar = useAvatar(
+            profile?.avatarUrl,
+            avatarScope(local, account),
+            48,
+            Array.from(displayName || 'A')[0].toUpperCase(),
+          );
           React.useEffect(() => {
             let live = true;
             import(localURL('auriga/shell-ui/overview.js'))
@@ -4926,42 +5103,59 @@ window.__ModuleLoader__.load({
             OverviewCapabilities,
             OverviewActivity,
           } = View;
-          const localSignedIn =
-            uac?.available === true && uac.state === 'authenticated';
+          const localSignedIn = !!local;
           const cloudConnected =
             shell?.loggedIn === true && shell?.connected === true;
-          const networkReady = shell?.network?.connected === true;
-          const displayName =
-            (localSignedIn && (uac.displayName || uac.empNo)) ||
-            shell?.account?.displayName ||
-            shell?.account?.empNo ||
-            '';
-          const signedIn = localSignedIn || shell?.loggedIn === true;
+          const cloudRecovering = shell?.recovering === true;
+          const cloudReauth = ['revoked', 'reauth_required'].includes(
+            shell?.platform,
+          );
+          const localRechecking =
+            localSignedIn &&
+            (uac.statusStale || uac.revalidation === 'retrying');
+          const networkReady =
+            !shell?.statusStale && shell?.network?.connected === true;
           const canRetryLocal =
             localSignedIn &&
             (shell?.canRetryLocalUac === true || shell?.loggedIn !== true);
           const statusItems = [
             {
               id: 'local',
-              tone: localSignedIn ? 'success' : 'idle',
+              tone: localRechecking
+                ? 'warn'
+                : localSignedIn
+                  ? 'success'
+                  : 'idle',
               label: t('overviewLocal'),
-              detail: localSignedIn
-                ? t('overviewStatusOn')
-                : t('overviewStatusOff'),
+              detail: localRechecking
+                ? t('revalidationRetrying')
+                : localSignedIn
+                  ? t('overviewStatusOn')
+                  : t('overviewStatusOff'),
             },
             {
               id: 'cloud',
               tone: cloudConnected
                 ? 'success'
-                : shell?.loggedIn
+                : cloudRecovering || cloudReauth || shell?.loggedIn
                   ? 'warn'
                   : 'idle',
               label: t('overviewCloud'),
               detail: cloudConnected
                 ? t('overviewCloudOn')
-                : shell?.loggedIn
-                  ? t('overviewCloudAuth')
-                  : t('overviewCloudOff'),
+                : cloudRecovering
+                  ? t('platform_recovering')
+                  : cloudReauth
+                    ? t('platform_reauth')
+                    : shell?.loggedIn
+                      ? t('overviewCloudAuth')
+                      : t('overviewCloudOff'),
+            },
+            {
+              id: 'team',
+              tone: 'idle',
+              label: t('overviewTeam'),
+              detail: t('overviewTeamPlaceholder'),
             },
             {
               id: 'network',
@@ -5063,6 +5257,7 @@ window.__ModuleLoader__.load({
             h(OverviewWelcome, {
               name: displayName,
               signedIn,
+              avatar,
               title: signedIn
                 ? t('overviewWelcomeBack') + (displayName || t('identityLabel'))
                 : t('overviewWelcome'),
@@ -5118,7 +5313,9 @@ window.__ModuleLoader__.load({
           );
           const platform = platformView(phase.boot, local ? shell : undefined);
           const teamReady = local
-            ? shell?.loggedIn === true && shell.connected === true
+            ? shell?.loggedIn === true &&
+              shell.connected === true &&
+              shell.communication === 'ready'
             : boot?.mode === 'managed' && boot.connection?.connected === true;
           const catalogSession =
             boot?.mode === 'connect' &&
@@ -5419,7 +5616,12 @@ window.__ModuleLoader__.load({
                       ),
                     ),
                   )
-                : platformBlocked(),
+                : platform.kind === 'connected'
+                  ? h(Blocked, {
+                      title: t('overviewTeam'),
+                      detail: t('overviewTeamPlaceholder'),
+                    })
+                  : platformBlocked(),
             ),
             panel('inbox', h(ConsentSection)),
             panel(
@@ -5536,7 +5738,6 @@ window.__ModuleLoader__.load({
           );
           const [open, setOpen] = React.useState(false);
           const [busy, setBusy] = React.useState(false);
-          const [failedAvatar, setFailedAvatar] = React.useState(null);
           const trigger = React.useRef(null);
           const [shell, reloadShell] = useLocalStatus(
             'auriga/shell/status',
@@ -5561,49 +5762,14 @@ window.__ModuleLoader__.load({
           const unknown = hasLocalUac
             ? !!uac.reason || !uac.state
             : !uac || !shell;
-          const selectedProfile = uacSignedIn
-            ? {
-                ...(platformSignedIn &&
-                uac.platformLink === 'matched' &&
-                typeof uac.platformBinding === 'string' &&
-                /^[0-9a-f]{64}$/.test(uac.platformBinding) &&
-                uac.platformBinding === shell?.account?.profileBinding
-                  ? shell.account
-                  : {}),
-                ...uac,
-              }
-            : !hasLocalUac
-              ? shell?.account
-              : undefined;
+          const localAccount = localProfile(uac, shell);
+          const account = platformSignedIn ? shell.account : undefined;
+          const selectedProfile =
+            localAccount ?? (signedIn ? account : undefined);
           const displayName =
             typeof selectedProfile?.displayName === 'string'
               ? selectedProfile.displayName.trim()
               : '';
-          let avatarUrl;
-          const candidate = selectedProfile?.avatarUrl;
-          if (
-            typeof candidate === 'string' &&
-            candidate.length <= 2048 &&
-            /^https?:\/\//.test(candidate) &&
-            !/[\s"'<>\\]/.test(candidate) &&
-            !Array.from(candidate).some(
-              (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
-            )
-          ) {
-            try {
-              const parsed = new URL(candidate);
-              if (
-                parsed.hostname &&
-                !parsed.username &&
-                !parsed.password &&
-                !parsed.hash &&
-                parsed.port !== '0'
-              )
-                avatarUrl = candidate;
-            } catch {
-              /* Optional presentation data must not interrupt login. */
-            }
-          }
           const empNo =
             signedIn && typeof selectedProfile?.empNo === 'string'
               ? selectedProfile.empNo.trim()
@@ -5672,6 +5838,18 @@ window.__ModuleLoader__.load({
               reloadShell();
             });
           };
+          const signedOut =
+            !signedIn &&
+            (hasLocalUac
+              ? !uac.reason && uac.state === 'signed_out'
+              : uac?.available === false && shell?.loggedIn === false);
+          const avatar = useAvatar(
+            selectedProfile?.avatarUrl,
+            signedIn ? avatarScope(localAccount, account) : undefined,
+            24,
+            avatarGlyph,
+            signedOut,
+          );
           const avatarNode = h(
             'span',
             {
@@ -5680,22 +5858,7 @@ window.__ModuleLoader__.load({
               'aria-hidden': true,
             },
             signedIn
-              ? avatarUrl && failedAvatar !== avatarUrl
-                ? h('img', {
-                    src: avatarUrl,
-                    alt: '',
-                    referrerPolicy: 'no-referrer',
-                    draggable: false,
-                    width: 24,
-                    height: 24,
-                    style: {
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                    },
-                    onError: () => setFailedAvatar(avatarUrl),
-                  })
-                : avatarGlyph
+              ? avatar
               : IconUserOutlineMedium
                 ? h(IconUserOutlineMedium, { size: 14 })
                 : IconEllipsisOutlineMedium
@@ -5836,6 +5999,22 @@ window.__ModuleLoader__.load({
             /* Older hosts without settings.launcher keep their default footer. */
           }
         }, 'auriga-shell: account launcher');
+        effect(
+          () =>
+            ctx.slots.inject('settings.section', () =>
+              ctx.slots.register(
+                {
+                  name: 'settings.section',
+                  id: 'auriga-dsh',
+                  order: 50,
+                  label: () => t('panel'),
+                  locale: NS,
+                },
+                () => h(Settings, { embedded: true }),
+              ),
+            ),
+          'auriga-shell: settings section',
+        );
         effect(() => {
           try {
             return ctx.slots.inject('shell.overlay', () => {
@@ -5892,250 +6071,8 @@ window.__ModuleLoader__.load({
             }),
           'auriga-shell: main',
         );
-        effect(
-          () =>
-            ctx.inject?.(
-              ['remote', 'remote.llm', 'remote.settings'],
-              (scope) => {
-                const remote = scope.remote;
-                if (
-                  typeof remote?.llm?.discoverModels !== 'function' ||
-                  typeof remote?.settings?.describe !== 'function' ||
-                  typeof remote?.settings?.mutate !== 'function'
-                )
-                  return;
-                let active = true;
-                scope.effect(
-                  () => () => {
-                    active = false;
-                  },
-                  'auriga-shell: model sync lifetime',
-                );
-                function ModelsSync({ provider }) {
-                  const [view, setView] = React.useState({});
-                  const operation = React.useRef({ live: true, busy: false });
-                  React.useEffect(() => {
-                    operation.current.live = true;
-                    return () => {
-                      operation.current.live = false;
-                    };
-                  }, []);
-                  if (provider.provider !== 'auriga-managed') return null;
-                  const alive = () =>
-                    operation.current.live && active && !disposed;
-                  const run = async (action) => {
-                    if (!alive() || operation.current.busy) return;
-                    operation.current.busy = true;
-                    setView((old) => ({
-                      ...old,
-                      busy: true,
-                      message: undefined,
-                    }));
-                    try {
-                      await action();
-                    } catch {
-                      if (alive()) setView({ message: 'syncFailed' });
-                    } finally {
-                      operation.current.busy = false;
-                      if (alive()) setView((old) => ({ ...old, busy: false }));
-                    }
-                  };
-                  const preview = () =>
-                    run(async () => {
-                      const found = await remote.llm.discoverModels(
-                        'llm-pi-ai',
-                        {
-                          provider: 'auriga-managed',
-                        },
-                      );
-                      if (!alive()) return;
-                      if (
-                        !found.ok ||
-                        !Array.isArray(found.value) ||
-                        found.value.length > 256
-                      )
-                        throw failure();
-                      const directory = new Map();
-                      for (const item of found.value) {
-                        if (
-                          typeof item?.id !== 'string' ||
-                          directory.has(item.id) ||
-                          ['contextWindow', 'maxTokens'].some(
-                            (key) =>
-                              item[key] !== undefined &&
-                              (!Number.isSafeInteger(item[key]) ||
-                                item[key] < 1),
-                          )
-                        )
-                          throw failure();
-                        directory.set(item.id, item);
-                      }
-                      const answer = await remote.settings.describe();
-                      if (!alive()) return;
-                      const namespace =
-                        answer.ok &&
-                        answer.value?.namespaces?.find(
-                          (row) => row.ns === 'llm-pi-ai',
-                        );
-                      const models =
-                        namespace?.value?.providers?.['auriga-managed']?.models;
-                      if (
-                        !Number.isSafeInteger(namespace?.revision) ||
-                        !Array.isArray(models) ||
-                        models.length > 256
-                      )
-                        throw failure();
-                      const changes = [];
-                      const operations = [];
-                      models.forEach((model, index) => {
-                        const candidate = directory.get(model.id);
-                        if (!candidate) return;
-                        const updated = { ...model };
-                        for (const key of ['contextWindow', 'maxTokens'])
-                          if (
-                            candidate[key] !== undefined &&
-                            candidate[key] !== model[key]
-                          ) {
-                            updated[key] = candidate[key];
-                            operations.push({
-                              op: 'set',
-                              path: [
-                                'providers',
-                                'auriga-managed',
-                                'models',
-                                String(index),
-                                key,
-                              ],
-                              value: candidate[key],
-                            });
-                          }
-                        if (
-                          updated.contextWindow !== model.contextWindow ||
-                          updated.maxTokens !== model.maxTokens
-                        )
-                          changes.push({ before: model, after: updated });
-                      });
-                      setView(
-                        changes.length
-                          ? {
-                              preview: {
-                                revision: namespace.revision,
-                                operations,
-                                changes,
-                              },
-                            }
-                          : { message: 'syncCurrent' },
-                      );
-                    });
-                  const apply = () =>
-                    run(async () => {
-                      if (!view.preview) return;
-                      const answer = await remote.settings.mutate(
-                        'llm-pi-ai',
-                        view.preview.operations,
-                        view.preview.revision,
-                      );
-                      if (!alive()) return;
-                      setView({
-                        message: answer.ok
-                          ? 'syncDone'
-                          : answer.error?.code === 'settings/conflict' ||
-                              answer.error?.code === 'SETTINGS_CONFLICT'
-                            ? 'syncConflict'
-                            : 'syncFailed',
-                      });
-                    });
-                  const capacity = (value) =>
-                    value === undefined ? t('syncUnknown') : String(value);
-                  return h(
-                    'section',
-                    {
-                      className: 'auriga-shell auriga-model-sync',
-                      'aria-label': t('syncModels'),
-                    },
-                    h('p', null, t('syncHint')),
-                    h(
-                      'button',
-                      { type: 'button', disabled: view.busy, onClick: preview },
-                      t('syncModels'),
-                    ),
-                    view.preview &&
-                      h(
-                        'div',
-                        null,
-                        h('p', null, t('syncPreview')),
-                        h(
-                          'ul',
-                          null,
-                          ...view.preview.changes.map(({ before, after }) =>
-                            h(
-                              'li',
-                              { key: before.id },
-                              before.name || before.id,
-                              ' · ',
-                              t('syncContext'),
-                              ': ',
-                              capacity(before.contextWindow),
-                              ' → ',
-                              capacity(after.contextWindow),
-                              ' · ',
-                              t('syncOutput'),
-                              ': ',
-                              capacity(before.maxTokens),
-                              ' → ',
-                              capacity(after.maxTokens),
-                            ),
-                          ),
-                        ),
-                        h(
-                          'div',
-                          { className: 'auriga-setting-actions' },
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              disabled: view.busy,
-                              onClick: apply,
-                            },
-                            t('syncApply'),
-                          ),
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              disabled: view.busy,
-                              onClick: () => setView({}),
-                            },
-                            t('syncCancel'),
-                          ),
-                        ),
-                      ),
-                    view.message &&
-                      h(
-                        'p',
-                        { role: 'status', 'aria-live': 'polite' },
-                        t(view.message),
-                      ),
-                  );
-                }
-                scope.effect(
-                  () =>
-                    ctx.slots.inject('settings.models.provider-card', () =>
-                      ctx.slots.register(
-                        {
-                          name: 'settings.models.provider-card',
-                          key: 'llm-pi-ai',
-                          locale: NS,
-                        },
-                        ModelsSync,
-                      ),
-                    ),
-                  'auriga-shell: native model sync',
-                );
-              },
-            ),
-          'auriga-shell: model sync services',
-        );
+        // Model providers, discovery, editing and streams belong to DSH's
+        // native Models settings and llm-pi-ai; no Auriga model UI is mounted.
         const dispose = () => {
           if (disposed) return;
           disposed = true;

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertLocalPath } from './host-lock.mjs';
 import { DESKTOP_CORE_DIR } from './verify.mjs';
+import { ensureNativeProvider } from './native-provider-config.mjs';
 
 const coreName = 'auriga-dsh';
 const dir = fileURLToPath(new URL('../../', import.meta.url));
@@ -66,29 +67,69 @@ if (mode === 'plugin') {
     'dsh',
     join(core, 'cordis.patch.yml'),
   );
+  const defaultsFile = join(dir, 'auriga', 'defaults.json');
+  let defaults = {};
+  try {
+    defaults = JSON.parse(readFileSync(defaultsFile, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  // Model URL migration, default selection, and auth all require the same
+  // verified install binding (desktop-origin.json). Packaged defaults alone do
+  // not establish a platform connection, so they must not seed auriga/auriga.
+  const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
+  let bindingOrigin = '';
+  if (desktopRoot) {
+    try {
+      const binding = JSON.parse(
+        readFileSync(join(desktopRoot, 'desktop-origin.json'), 'utf8'),
+      );
+      if (typeof binding?.origin === 'string') bindingOrigin = binding.origin;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  const platformOrigin = bindingOrigin || '';
+  const modelDefaults = platformOrigin
+    ? { ...defaults, platformOrigin }
+    : { ...defaults, platformOrigin: undefined };
+  // Product default model is not in the package patch: inject only when the
+  // current install actually has a platform binding, including plain DSH
+  // compositions that would otherwise load cordis.patch.yml unconditionally.
+  const defaultModelPatch = {
+    id: 'agent-default-model',
+    config: { provider: 'auriga', model: 'auriga' },
+  };
+  const corePatches = platformOrigin
+    ? [...packaged, defaultModelPatch]
+    : packaged;
   // Reuse DSH's normal bundle, profile and home precedence to read the
   // effective core configuration before pinning the executable and enablement.
-  const coreLayer = { packageName: coreName, patches: packaged };
-  const layers = profile.layers.some((layer) => layer.packageName === coreName)
+  const coreLayer = { packageName: coreName, patches: corePatches };
+  let layers = profile.layers.some((layer) => layer.packageName === coreName)
     ? profile.layers.map((layer) =>
         layer.packageName === coreName ? coreLayer : layer,
       )
     : [...profile.layers, coreLayer];
-  const config = boot
-    .composeEntries([
-      boot.readProfilePatches(
-        'dsh',
-        {
-          dir: profileDir,
-          home,
-          patchPath: profile.patchPath,
-          overlays: [],
-        },
-        { ...profile, layers },
-      ),
-    ])
-    .find((row) => row.id === coreName && row.name === coreName)?.config;
-  const coreEntries = packaged
+  // Do not inject an in-memory provider default. ConfigEditor recomposes from
+  // disk on every edit and would drop that layer; migration could also mistake
+  // the transient default for a durable declaration. Add the missing provider
+  // through the native settings writer after startup instead.
+  const runtimeProfile = { ...profile, layers };
+  const effectiveEntries = boot.composeEntries([
+    boot.readProfilePatches(
+      'dsh',
+      { dir: profileDir, home, patchPath: profile.patchPath, overlays: [] },
+      runtimeProfile,
+    ),
+  ]);
+  const config = effectiveEntries.find(
+    (row) => row.id === coreName && row.name === coreName,
+  )?.config;
+  // Keep product default selection below user/home settings, not final overlay.
+  // Packaged patches no longer carry agent-default-model; do not promote it here.
+  const overlayPatches = structuredClone(packaged);
+  const coreEntries = overlayPatches
     .flatMap((patch) => patch.insert ?? [])
     .filter((row) => row.id === coreName && row.name === coreName);
   if (coreEntries.length !== 1)
@@ -97,8 +138,18 @@ if (mode === 'plugin') {
   coreEntry.name = coreUrl;
   coreEntry.disabled = false;
   if (config !== undefined) coreEntry.config = config;
-  packaged.push({
+  // Seal durable model-key reads before the core can publish or resolve them.
+  overlayPatches.push({
     insert: [
+      {
+        id: 'auriga-model-route-seal',
+        name: new URL('./desktop-model-route-seal.mjs', import.meta.url).href,
+        config: {
+          credentialsModule: pathToFileURL(
+            join(core, 'src/ai/native-credentials.js'),
+          ).href,
+        },
+      },
       {
         id: 'auriga-desktop-core-policy',
         name: new URL('./desktop-core-policy.mjs', import.meta.url).href,
@@ -110,18 +161,66 @@ if (mode === 'plugin') {
   const overlay = join(working, 'core.yml');
   let runtime;
   try {
-    writeFileSync(overlay, JSON.stringify(packaged), {
+    writeFileSync(overlay, JSON.stringify(overlayPatches), {
       mode: 0o600,
       flag: 'wx',
     });
+    // Defer usable model keys until the product route matches this install
+    // binding. Profile inject can otherwise publish credentials against a
+    // stale providers.auriga URL before ensureNativeProvider finishes.
+    const {
+      deferNativeModelRoute,
+      armNativeModelRoute,
+      confirmNativeModelRouteSeal,
+      MODEL_KEY_REF,
+      MODEL_KEY_BLOCKED,
+      isNativeModelRouteSealConfirmed,
+    } = await import(
+      pathToFileURL(join(core, 'src/ai/native-credentials.js')).href
+    );
+    if (mode !== 'check') deferNativeModelRoute();
     runtime = await runProfile({
       environment: boot.loadLayeredEnv('dsh'),
       profile: profileName,
-      resolvedProfile: { profile, installAnchor: anchor },
+      resolvedProfile: { profile: runtimeProfile, installAnchor: anchor },
       patchFiles: [overlay],
       args: mode === 'check' ? ['--port', '0', '--no-open'] : args,
       packageManager: pnpm,
     });
+    // Use the public settings writer, never a final providers overlay: an
+    // overlay would reject every subsequent personal-provider settings edit.
+    if (mode !== 'check') {
+      const modelSetup = await ensureNativeProvider(
+        runtime.ctx.get('settings'),
+        modelDefaults,
+      );
+      if (
+        modelSetup === 'present' ||
+        modelSetup === 'updated' ||
+        modelSetup === 'added'
+      ) {
+        // Bind unseal to both route match and a confirmed refusal write.
+        try {
+          const credentials = runtime.ctx.get('credentials');
+          if (typeof credentials?.set === 'function') {
+            await credentials.set(MODEL_KEY_REF, MODEL_KEY_BLOCKED);
+            confirmNativeModelRouteSeal();
+          }
+          if (isNativeModelRouteSealConfirmed()) armNativeModelRoute();
+          else
+            console.warn(
+              'Auriga native model route remains sealed; refusal marker unconfirmed',
+            );
+        } catch {
+          console.warn(
+            'Auriga native model route remains sealed; refusal marker write failed',
+          );
+        }
+      } else if (modelSetup === 'unavailable') {
+        console.warn('Auriga native model provider setup unavailable');
+        // Keep publishing deferred so the refusal marker stays in place.
+      }
+    }
   } finally {
     rmSync(working, { recursive: true, force: true });
   }

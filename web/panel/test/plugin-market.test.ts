@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DesktopCatalog } from '../src/desktop-catalog';
+import { ResourceDiagnosticError } from '../src/resource-diagnostics';
 import {
   allPluginPackages,
   filterPlugins,
@@ -7,6 +8,10 @@ import {
   validateStar,
 } from '../../shared/src/plugin-market';
 
+function actionBody(call: unknown) {
+  const init = (call as [string, RequestInit?] | undefined)?.[1];
+  return JSON.parse(String(init?.body));
+}
 const market = {
   authorId: 'a',
   version: '1.0.0',
@@ -155,6 +160,525 @@ describe('plugin market', () => {
       }
     },
   );
+
+  it.each([408, 503])(
+    'releases the write fence after uncertain install polling expires (%s)',
+    async (status) => {
+      vi.useFakeTimers();
+      const host = vi.fn(async (path: string) => {
+        if (path.startsWith('catalog/packages'))
+          return Response.json({ items: [] });
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member' },
+            items: [],
+          });
+        if (path === 'catalog/plugin-progress')
+          return Response.json({ operation: null });
+        return Response.json({}, { status });
+      });
+      const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+      const input = {
+        packageId: 'tool',
+        versionId: 'v1',
+        revision: 0,
+        action: 'install',
+        key: 'original-key',
+      };
+      try {
+        await catalog.refresh();
+        await catalog.act(input, 'plugin');
+        // Observation budget + up to seven 10s reconciles, then unlock.
+        await vi.advanceTimersByTimeAsync(370000);
+        expect(catalog.isTrackingPlugin('tool')).toBe(false);
+        expect(catalog.pendingPluginResult).toBeUndefined();
+        expect(catalog.pluginOperation).toBeUndefined();
+        expect(catalog.error).toMatchObject({
+          reason: 'platform_unreachable',
+        });
+        expect(
+          host.mock.calls.filter(([path]) => path === 'catalog/actions'),
+        ).toHaveLength(1);
+        // Same selection retry must reuse the released request identity.
+        host.mockClear();
+        host.mockImplementation(async (path: string) => {
+          if (path.startsWith('catalog/packages'))
+            return Response.json({ items: [] });
+          if (path === 'catalog/installations')
+            return Response.json({
+              identity: { ownerId: 'member' },
+              items: [],
+            });
+          if (path === 'catalog/plugin-progress')
+            return Response.json({ operation: null });
+          return Response.json({}, { status });
+        });
+        await catalog.act({ ...input, key: 'new-retry-key' }, 'plugin');
+        const retry = host.mock.calls.find(
+          ([path]) => path === 'catalog/actions',
+        );
+        expect(actionBody(retry).key).toBe('original-key');
+      } finally {
+        catalog.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('keeps the released install key across other plugin actions', async () => {
+    vi.useFakeTimers();
+    const host = vi.fn(async (path: string) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member' },
+          items: [],
+        });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({ operation: null });
+      return Response.json({}, { status: 503 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'original-key',
+        },
+        'plugin',
+      );
+      await vi.advanceTimersByTimeAsync(370000);
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      host.mockClear();
+      // A different selection must proceed without dropping the retained key.
+      await catalog.act(
+        {
+          packageId: 'other',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'other-key',
+        },
+        'plugin',
+      );
+      const other = host.mock.calls.find(
+        ([path]) => path === 'catalog/actions',
+      );
+      expect(actionBody(other).key).toBe('other-key');
+      await vi.advanceTimersByTimeAsync(370000);
+      host.mockClear();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'new-retry-key',
+        },
+        'plugin',
+      );
+      const retry = host.mock.calls.find(
+        ([path]) => path === 'catalog/actions',
+      );
+      expect(actionBody(retry).key).toBe('original-key');
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a released install key when another plugin install succeeds', async () => {
+    vi.useFakeTimers();
+    const otherRow = {
+      state: 'enabled',
+      installationRevision: 1,
+      resource: {
+        identity: { packageId: 'other', versionId: 'v1', kind: 'plugin' },
+      },
+    };
+    let otherInstalled = false;
+    const host = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member' },
+          items: otherInstalled ? [otherRow] : [],
+        });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({ operation: null });
+      if (path === 'catalog/actions') {
+        const body = JSON.parse(String(init?.body));
+        if (body.packageId === 'other') {
+          otherInstalled = true;
+          return Response.json({ installation: otherRow });
+        }
+        return Response.json({}, { status: 503 });
+      }
+      return Response.json({}, { status: 503 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'original-key',
+        },
+        'plugin',
+      );
+      await vi.advanceTimersByTimeAsync(370000);
+      await catalog.act(
+        {
+          packageId: 'other',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'other-key',
+        },
+        'plugin',
+      );
+      host.mockClear();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'new-retry-key',
+        },
+        'plugin',
+      );
+      const retry = host.mock.calls.find(
+        ([path]) => path === 'catalog/actions',
+      );
+      expect(actionBody(retry).key).toBe('original-key');
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a successful install selection fenced until an authoritative row appears', async () => {
+    vi.useFakeTimers();
+    let resolved = false;
+    const row = {
+      state: 'failed',
+      installationRevision: 1,
+      resource: {
+        identity: { packageId: 'tool', versionId: 'v1', kind: 'plugin' },
+      },
+    };
+    const host = vi.fn(async (path: string) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member' },
+          items: resolved ? [row] : [],
+        });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({ operation: null });
+      return Response.json({}, { status: 200 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    const input = {
+      packageId: 'tool',
+      versionId: 'v1',
+      revision: 0,
+      action: 'install',
+    };
+    try {
+      await catalog.refresh();
+      await catalog.act(input, 'plugin');
+      await vi.advanceTimersByTimeAsync(301000);
+      expect(catalog.isTrackingPlugin('tool')).toBe(true);
+      expect(catalog.pluginOperation).toBeUndefined();
+      catalog.rejectAccess(
+        Object.assign(new ResourceDiagnosticError('unauthenticated'), {
+          status: 401,
+        }),
+      );
+      expect(catalog.isTrackingPlugin('tool')).toBe(true);
+      expect(catalog.stale).toBe(true);
+      await catalog.refresh();
+      await expect(catalog.act(input, 'plugin')).rejects.toThrow('unavailable');
+      expect(
+        host.mock.calls.filter(([path]) => path === 'catalog/actions'),
+      ).toHaveLength(1);
+      resolved = true;
+      await catalog.refresh();
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      expect(catalog.snapshot?.installations.items[0].state).toBe('failed');
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops polling an unchanged stuck operation and releases the write fence after the budget', async () => {
+    vi.useFakeTimers();
+    const host = vi.fn(async (path: string) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({ identity: { ownerId: 'member' }, items: [] });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({
+          operation: {
+            packageId: 'tool',
+            versionId: 'v1',
+            phase: 'downloading',
+          },
+        });
+      return Response.json({}, { status: 503 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await catalog.act(
+        { packageId: 'tool', versionId: 'v1', revision: 0, action: 'install' },
+        'plugin',
+      );
+      await vi.advanceTimersByTimeAsync(363000);
+      expect(catalog.pluginOperation).toBeUndefined();
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      expect(catalog.pendingPluginResult).toBeUndefined();
+      expect(catalog.error).toMatchObject({ reason: 'platform_unreachable' });
+      const reads = host.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(host.mock.calls.length).toBe(reads);
+      expect(
+        host.mock.calls.filter(([path]) => path === 'catalog/actions'),
+      ).toHaveLength(1);
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    'failed',
+    'applied',
+    'unchanged',
+    'network',
+    'hanging',
+    '401',
+    '403',
+    'tenant',
+    'owner',
+  ])(
+    'reconciles after the observation deadline with bounded reads (%s)',
+    async (outcome) => {
+      vi.useFakeTimers();
+      const start = Date.now();
+      const row = {
+        state: 'applying',
+        installationRevision: 1,
+        resource: {
+          identity: { packageId: 'tool', versionId: 'v1', kind: 'plugin' },
+        },
+      };
+      let reconciliationReads = 0;
+      const host = vi.fn(async (path: string) => {
+        if (path.startsWith('catalog/packages'))
+          return Response.json({ items: [] });
+        if (path === 'catalog/plugin-progress')
+          // A stuck progress endpoint must not hide the authoritative result.
+          return Response.json({
+            operation: {
+              packageId: 'tool',
+              versionId: 'v1',
+              phase: 'downloading',
+            },
+          });
+        if (path === 'catalog/installations') {
+          const elapsed = Date.now() - start;
+          if (elapsed >= 301000) reconciliationReads++;
+          if (elapsed >= 311000) {
+            if (outcome === 'network') throw new Error('offline');
+            if (outcome === 'hanging') return new Promise<Response>(() => {});
+            if (outcome === '401' || outcome === '403')
+              return Response.json(
+                { reason: 'unauthenticated' },
+                { status: Number(outcome) },
+              );
+          }
+          return Response.json({
+            identity: {
+              ownerId:
+                elapsed >= 311000 && outcome === 'owner' ? 'other' : 'member',
+              tenantId:
+                elapsed >= 311000 && outcome === 'tenant' ? 'other' : 'tenant',
+            },
+            hostBusy:
+              elapsed >= 311000 &&
+              elapsed < 341000 &&
+              ['failed', 'applied'].includes(outcome),
+            items: [
+              {
+                ...row,
+                state:
+                  elapsed >= 341000 && ['failed', 'applied'].includes(outcome)
+                    ? outcome
+                    : 'applying',
+              },
+            ],
+          });
+        }
+        throw new Error(path);
+      });
+      const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+      const listener = vi.fn();
+      try {
+        await catalog.refresh();
+        await vi.advanceTimersByTimeAsync(301000);
+        expect(catalog.snapshot?.installations.items[0].state).toBe('applying');
+        expect(reconciliationReads).toBe(1);
+        expect(catalog.pendingPluginResult).toBeUndefined();
+        catalog.listeners.add(listener);
+        await vi.advanceTimersByTimeAsync(10000);
+        if (outcome === 'failed' || outcome === 'applied') {
+          expect(catalog.snapshot?.installations.items[0].state).toBe(
+            'applying',
+          );
+          expect(listener).toHaveBeenCalledTimes(1);
+          expect(catalog.syncReason).toBe('host_busy');
+          expect(catalog.syncState).toBe('waiting');
+          const before = catalog.snapshot;
+          listener.mockClear();
+          await vi.advanceTimersByTimeAsync(30000);
+          expect(catalog.snapshot).toBe(before);
+          // Busy recovery backs off 1, 2, 4, 8, 16 seconds: read at +31s.
+          await vi.advanceTimersByTimeAsync(1000);
+          expect(catalog.snapshot?.installations.items[0].state).toBe(outcome);
+          expect(catalog.syncState).toBe('idle');
+        }
+        await vi.advanceTimersByTimeAsync(300000);
+        expect(reconciliationReads).toBe(
+          ['failed', 'applied'].includes(outcome)
+            ? 7
+            : ['401', '403', 'tenant', 'owner'].includes(outcome)
+              ? 2
+              : 7,
+        );
+        const reads = host.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(600000);
+        expect(host.mock.calls.length).toBe(reads);
+        expect(
+          host.mock.calls.some(([path]) => path === 'catalog/actions'),
+        ).toBe(false);
+        if (['unchanged', 'network', 'hanging'].includes(outcome)) {
+          expect(catalog.snapshot?.installations.items[0].state).toBe(
+            'applying',
+          );
+          expect(catalog.error).toMatchObject({
+            reason: 'platform_unreachable',
+          });
+          expect(listener).toHaveBeenCalledTimes(1);
+        }
+        if (['failed', 'applied'].includes(outcome))
+          expect(catalog.error).toBeUndefined();
+        if (outcome === '401') expect(catalog.stale).toBe(true);
+        if (['403', 'tenant', 'owner'].includes(outcome))
+          expect(catalog.snapshot).toBeUndefined();
+      } finally {
+        catalog.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('does not accept a contradictory installation result as success', async () => {
+    const host = vi.fn(async (path: string) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({ identity: { ownerId: 'member' }, items: [] });
+      return Response.json({
+        installation: {
+          installationRevision: 1,
+          state: 'applied',
+          resource: {
+            identity: { kind: 'plugin', packageId: 'other', versionId: 'v1' },
+          },
+        },
+      });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await expect(
+        catalog.act(
+          { packageId: 'tool', versionId: 'v1', revision: 0 },
+          'plugin',
+        ),
+      ).resolves.toEqual({ awaitingResult: true });
+      expect(catalog.snapshot?.installations.items).toEqual([]);
+      expect(catalog.isTrackingPlugin('tool')).toBe(true);
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('reports host_busy as a rejection rather than an accepted installation', async () => {
+    const host = vi.fn(async (path: string) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({ identity: { ownerId: 'member' }, items: [] });
+      return Response.json({ reason: 'host_busy' }, { status: 503 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await expect(
+        catalog.act(
+          { packageId: 'tool', versionId: 'v1', revision: 0 },
+          'plugin',
+        ),
+      ).rejects.toMatchObject({ reason: 'host_busy' });
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      expect(catalog.error).toBeUndefined();
+      expect(catalog.syncReason).toBe('host_busy');
+      expect(catalog.syncState).toBe('waiting');
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('does not serve cached version permissions after a stale refresh or disposal', async () => {
+    const catalog = new DesktopCatalog(async () => Response.json({}), {
+      ownerId: 'member',
+    });
+    const pack = { id: 'tool', kind: 'plugin', name: 'Tool' } as Parameters<
+      DesktopCatalog['versionsFor']
+    >[0];
+    catalog.versions.set(pack.id, { items: [] });
+    catalog.stale = true;
+    await expect(
+      catalog.versionsFor(pack, new AbortController().signal),
+    ).rejects.toThrow('unavailable');
+    catalog.stale = false;
+    await expect(
+      catalog.act(
+        { packageId: 'tool', versionId: 'v1', revision: 0 },
+        'plugin',
+      ),
+    ).rejects.toThrow('unavailable');
+    catalog.dispose();
+    await expect(
+      catalog.versionsFor(pack, new AbortController().signal),
+    ).rejects.toThrow('unavailable');
+  });
 
   it('builds filters and sorts over packages from every page', async () => {
     const { packages } = await allPluginPackages(async (cursor) =>

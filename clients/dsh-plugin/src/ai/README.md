@@ -1,91 +1,51 @@
-# Auriga 公开 LLM 适配层
+# Auriga 模型接入：只供应 Key，通信归 DSH 原生
 
-入口为 `index.js` 的 `createAurigaAdapter(options)` 与
-`registerAurigaAdapter(llm, options)`。Node `plugin.js` 通过独立的可选
-`ctx.inject(['llm'])` 生命周期装配公开 Adapter；原生登录、Team 工具不依赖 LLM 服务。
-浏览器不接收 AI token。目录可以独立于生成使用。原生可信组合层可向
-`createModelLifecycle` 提供 `generation: { modelLimits, countInputTokens }`；只接受
-精确模型容量及真实 tokenizer 端口，不能把浏览器设置、目录 id 或调用参数当作能力依据。
-两者不齐或容量不合法时，该模型生成在换票/POST 前拒绝，目录仍可读取。
-当前生产调用方未提供这些端口，仍报告 `model_metadata_unavailable`，不宣称生成已接通。
-假上游测试的明确计量规则不能用于生产。
+生产入口为 `native-credentials.js`。Auriga 不再注册自定义 LlmAdapter，不转换消息、不解析 JSON/SSE、不管理上下文、输出长度、思考或工具调用协议。
 
-`status.directoryAvailable` 表示最近一次目录请求成功且相应外壳快照仍有效；
-`authorized` 表示这次目录有可见模型；`available` 还要求其中至少一个模型具备完整的
-可信生成端口。目录为空、刷新失败、票据到期/撤销、退出或卸载均不能沿用旧状态。
-并发目录请求只接受最新一轮结果，迟到的旧权限响应被拒绝。该状态不是调用授权缓存，
-每次生成仍由网关在线核设备、成员、模型 ACL、额度及计量策略；目录可见不等于预算充足。
+## 内置供应商与模型
 
-平台模型只调用固定 broker 操作 `listAiModels`、`createAiChatCompletion` 和
-`createAiChatCompletionStream`，SSE 通过受控的 broker 流读取。平台令牌、刷新和换票
-由 C 的随包制品保管，适配层不接收平台凭据或通用 HTTP 传输。
+Desktop 从不可变发行 defaults 的 platformOrigin 生成原生 `llm-pi-ai` 配置：
 
-`installation.js` 管注册/注销及缺能力诊断，退出、吊销、身份切换、快照失效和卸载
-清缓存并取消流。同代快照正常续发不会把长生成截断在初始快照的 30 秒期限。
-托管装配同样继承 broker，缺少 OS 对端校验或当前租户/主人绑定时失败关闭。
-插件已删除旧刷新队列、托管凭据文件读取和直接模型连接；这些认证生命周期统一由 C 的 broker 管理。
+- provider：`auriga`
+- api：`openai-completions`
+- baseURL：发行平台 origin + `/ai/v1`
+- models：`[{ id: 'auriga' }]`
+- apiKeyEnv：`AURIGA_MODEL_API_KEY`
 
-组合层从 **`@deepseek-ai/dsh-llm` 公开包根**加载模块，将其作为 `hostApi`
-注入，再将公开服务 `ctx.llm` 传给注册入口。工厂继承实际 `LlmAdapter`，
-探测其公开能力，不检查版本号或源码哈希。缺少能力时抛出脱敏的 `NO_ADAPTER`。
-返回 `{ adapter, dispose }`，组合层须将 `dispose` 绑定到插件卸载/登出生命周期；
-它幂等注销路由并中止在途操作。直接创建的 adapter 通过 `adapter.dispose()` 终止。
-宿主仅自动释放路由不能替代此清理入口；后续装配必须挂接它。
+沿用 DSH 原生 OpenAI 供应商、模型设置、请求、流式响应、工具调用与参数默认。Auriga 不声明自定义容量、tokenizer、maxTokens。配置首先属于单一原生 llm-pi-ai 实例的 bundle 默认层。DSH 保存原生设置会整字典替换 providers，因此 Desktop 启动时检查用户/profile/home 合成后的配置：仅在缺少 auriga 项时，通过公开 settings.patch + expectedRevision 补入 providers.auriga；官方写入器负责锁、原子保存、失败回滚及动态应用，最多重试三次 CAS 冲突。check 模式不执行迁移；不使用会锁死个人字典编辑的最终 overlay。显式 auriga 配置仍予保留，个人供应商可继续编辑。删除 auriga 后下次 Desktop 启动会恢复；这是单次启动迁移，不是第二套模型注册表或运行中设置合并服务。默认模型 auriga/auriga 也仅在 bundle 层提供，不覆盖用户已保存的模型选择。
 
-注入端口见 `types.d.ts`：
+## 登录与三天 Key
 
-- `apiBase`：受信部署 origin，支持 HTTP/HTTPS；不得含路径、查询、片段或用户信息。
-  模块仅构造同源 `/ai/v1/models` 与 `/ai/v1/chat/completions`。
-- `broker`：已通过 OS 私有通道认证的固定操作接缝，包含状态围栏、失效订阅及流读取。
-  不支持 `fetch` 或 `getAccessToken` 传输选项；没有全局 fetch 回退、动态 URL 或自动重放。
-- `modelLimits`：受信的精确 model id → 已知容量/能力，创建时复制快照。
-  `maxOutputTokens` 必须已知；每次必须有正整数 maxTokens 或受信 defaultMaxTokens。
-  tools/temperature/stop 只有显式 true 才发送，未知能力失败关闭。
-- `countInputTokens`：受信 tokenizer 的准确输入 token 计数；已知 contextWindow 时必需。
-  字符数/字节数仅用于传输大小限制，不作为 token 数。未知上下文、价格和额度不编造。
-- `responseMode`：固定 `sse`（默认）或 `json`，每次 stream 调用只发一次 POST。
+Auriga 登录后通过 OS 校验的固定 broker `/host/model-key` 接缝获取 AI audience 专用 Bearer Key，写入 DSH 公共 credentials 引用。DSH 原生适配器每次调用按引用解析 Key，轮换无需重建 Adapter 或重启。
 
-`listModels('auriga')` 每次从受鉴权模型目录获取 id，不缓存权限；
-`resolveModel` 仅返回已知元数据，并不代表在线授权已成功。真正请求仍须经 broker 授权，
-最终 ACL/预算由网关在线验证。注册路由固定为 `auriga`，无可选 URL/供应商透传。
-宿主重试策略明确为 normal/maxRetries=0。
+复用平台已有 `urn:auriga:ai-gateway` resource 换票。其最大有效期 3 天，但不能超过设备身份/会话实际期限，`expiresAt` 以服务端验证后的值为准，不伪造完整 72 小时。此 Key 不是平台通用登录 access token，也不是独立的长效用户 API Key 服务。权限与吊销仍由服务端设备/会话绑定约束。
 
-请求仅投影文本、普通 function 工具及对应历史结果。未知选项、思考/媒体/文件块、
-真正残留的 developer/动态工具块、deferLoading、tool strict 等均拒绝。
-本路由不声明 toolUpdate，消费公开 Runtime 已投影的当前 messages/tools；
-增删工具后保留的非 wire toolHistory 元数据不导致拒绝，也不会序列化到上游。
-源身份与会话 metadata 不进入模型正文。D2 不允许 `n` 字段，故省略它，
-并只接受 index=0 的单个 choice；不为任务中的“固定 n=1”扩大契约。
+broker 缓存同一身份的 Key，不在每次对话换票；临近到期换新。客户端在到期前一分钟更新 DSH credentials，失败时保留尚有效 Key 并重试，到期即清除。登录退出、吊销、身份切换、卸载及关闭清除原生引用，异步迟到结果不得重新装入旧 Key。
 
-JSON 响应上限 1 MiB；SSE 每事件上限 256 KiB、整条流累计输入上限 8 MiB、
-可见文本累计上限 4 MiB，工具数量/参数遵守 D2；没有无限事件队列。
-取消、撤销、到期、30 秒获取/首字节/空闲超时、300 秒总超时均关闭 body。
-只有完整 JSON 或 `[DONE]`、finish 与完整 JSON 对象工具参数全部校验成功后才结束块，
-发送已确认 usage 和成功 finish。失败只发 error/aborted finish；不推断未计费，
-缺失 usage 不发送 usage，不将未知值写成 0。错误不包含上游正文、令牌或提示。
+退出/过期后的保留引用写入含控制字符的非秘密阻断标记（不是 API Key），DSH 原生凭据校验会在出网前拒绝它；不能简单 unset 后回退到环境变量中的陈旧 Key。已用隔离的安装版 credentials-local 与原生 Adapter 实测 resolve 命中文件层、INVALID_CREDENTIAL 且零 fetch。
 
-`contract.d.ts` 由 `node test/ai/generate-contract.js` 从实际 OpenAPI 数据面 schema
-依赖闭包生成，标准测试校验它未漂移。`types.d.ts` 的宿主类型来自公开包根，
-宿主为不限定版本的可选运行时 peer；开发依赖使用 npm 发布的精确 SDK 版本，
-只安装公开 SDK 及必要依赖，不安装整套 DSH，运行时仍按能力探测。
-`public-api.test.js` 会对可读的真实公开包执行类型检查与实际 Cordis/LlmRuntime
-注册、调用和注销。默认不可解析时明确 skip，不把传输 mock 算作宿主兼容证据。
-工具历史回归使用公开 createDeveloperMessage 与真实 Runtime，验证增删工具、
-文本/工具续轮、历史继承、D2 白名单/计量及直送非法输入零 POST。
-缺少该公开能力的旧构建入口会明确 skip 此回归；同版本号不代表相同编译产物，
-须将环境变量指向实际安装包实跑，不能以旧源码树 lib 的结果代替安装包验收。
-可将 `AURIGA_DSH_LLM_PACKAGE` 指向受许可只读的公开包 `package.json` 再运行：
+Key 不放配置、浏览器快照、模型目录、日志或错误正文。DSH 默认 credentials-local 使用宿主凭据文件保存，遵循它自身权限和存储机制；不能把它宣称为 DPAPI 加密。broker 的平台登录凭据保管机制不变。
 
-```powershell
-node --test "test/ai/*.test.js"
-```
+## 统一凭据维护的边界
 
-本机源码树构建入口的通过结果不证明系统安装包、完整 GUI 或生产装配兼容；
-测试不调用付费模型，不依赖上游内部运行文件。真实 DSH 正常入口验收单独记录。
+平台认证 Broker 是唯一的签发、换票和身份权威；模型生命周期仅负责把该权威提供的 AI audience 凭据同步到 DSH 公共 credentials，不维护另一份平台 refresh token。平台与模型 audience 不得混用。
 
-`content_filter` 是正式合法终态。公开 npm rc.2 没有内建过滤 finish，
-因此本适配层在完整响应和工具参数通过校验后，先交付已有可信 usage，
-再发标准 `error` finish：本地 failure code 为 `CONTENT_FILTER`，
-message 固定为“内容过滤/拒绝 (content filtered/refused)”，不带上游正文或 reason。
-这不是 wire catalog 错误，也不扩展宿主终态类型；原有 maxRetries=0 仍禁止自动重试。
-SSE 缺 usage 时仍省略计量；非法 usage、截断、缺 DONE 和损坏工具参数仍失败关闭。
+本地 IPC/认证快照短暂不可用应与明确登出、吊销、账号切换区分：暂失期间只能保留此前同一授权范围签发且尚未到期的模型 Key，暂停取新 Key；恢复后必须核对新的权威授权范围。期限同时检查墙钟与单调时钟，不能靠系统时间回拨延长。未知远端吊销在断链期间由 AI 后端校验，不能承诺客户端在未收到事件时即时清除；收到明确终止事件后仍必须屏蔽。
+
+公共 credentials.set 是异步接口，不提供 CAS/取消。客户端可以立即使本地状态失效并拒绝迟到结果，通过串行阻断写入避免旧 Key 最终复活；若底层存储写入永久挂起，不能宣称物理存储已经即时覆盖。
+
+原生模型请求与流式处理仍由 DSH 管理。没有原生公开的认证失败回调时，Auriga 不劫持网络、不自动重放已经提交或开始流式输出的生成请求；统一 Key 维护不等于模型请求可以无条件透明重试。
+
+## 兼容代码边界
+
+同目录旧 `index.js`/`installation.js`/`request.js`/`response.js` 是先前自定义 Adapter 的保留实现与回归材料，不再被生产 local/runtime 导入，不代表当前生产架构。不得重新启用它以代理原生模型通信。其历史响应兼容测试通过也不是现场模型生成成功证据。
+
+## 本轮源码验证（2026-11-29）
+
+统一授权标识、模型生命周期、runtime、shell-state 与 broker modelKey 集成回归 78/78 通过，插件 TypeScript 检查通过。覆盖暂失保留与暂停、同 scope 恢复、明确退出/账号及 epoch 切换、双时钟到期、刷新超时、迟到响应和旧 expiry 写入竞态。此结果不代表安装版或真实平台生成已验收。
+
+已知未覆盖能力：原生 provider 没有本轮接入的公开认证失败回调，因此未过期 Key 被服务端拒绝时，重复 modelKey 读取仍可能命中缓存。本轮不私自拦截或重放生成流；未来需公开回调及按凭据版本/授权代隔离的强制刷新协议。
+
+## 验收
+
+验证发布 overlay 中只有原生 auriga route，无重复 Adapter；登录安装引用、轮换更新、退出清除；真实 DSH 原生 Adapter 请求到固定平台且模型为 auriga。未安装新整包之前，现有客户端仍运行原来的实现。构建、安装、原生对话及现场权限验收分别记录，不以单元测试代替业务成功。

@@ -186,8 +186,64 @@ public static class Helper {
     var rule = (FileSystemAccessRule)rules[0];
     if (!user.Equals(rule.IdentityReference) || rule.AccessControlType != AccessControlType.Allow || (rule.FileSystemRights & FileSystemRights.FullControl) != FileSystemRights.FullControl || rule.IsInherited) throw new IOException("acl");
   }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool MoveFileEx(string source, string target, uint flags);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint GetFileAttributes(string path);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+  [StructLayout(LayoutKind.Sequential)] struct FileInfo { public uint attributes; public System.Runtime.InteropServices.ComTypes.FILETIME created, accessed, written; public uint volume, sizeHigh, sizeLow, links, indexHigh, indexLow; }
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfo info);
+  static string CommitPath(object value) {
+    var path = value as string;
+    // Only canonical drive-absolute paths, optionally with the long-path prefix.
+    // No UNC, device paths, ADS, dot traversal, wildcard or control characters.
+    if (path == null || path.Length > 32760) throw new IOException("path");
+    if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+    if (path.Length < 4 || !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) || path[1] != ':' || path[2] != '\\') throw new IOException("path");
+    var parts = path.Substring(3).Split('\\');
+    foreach (var part in parts) {
+      if (part.Length == 0 || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" ")) throw new IOException("path");
+      foreach (char c in part) if (c < 32 || "<>:\"/|?*".IndexOf(c) >= 0) throw new IOException("path");
+      var stem = part.Split('.')[0].ToUpperInvariant();
+      if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] >= '1' && stem[3] <= '9')) throw new IOException("path");
+    }
+    var extended = @"\\?\" + path;
+    for (int end = 7; end < extended.Length; end++) {
+      if (extended[end] != '\\') continue;
+      uint attributes = GetFileAttributes(extended.Substring(0, end));
+      if (attributes == UInt32.MaxValue || (attributes & 0x400) != 0) throw new IOException("parent");
+    }
+    uint last = GetFileAttributes(extended);
+    if (last != UInt32.MaxValue && (last & 0x400) != 0) throw new IOException("reparse");
+    return extended;
+  }
+  static uint Volume(string path) {
+    using (var file = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+      FileInfo info;
+      if (file.IsInvalid || !GetFileInformationByHandle(file, out info)) throw new IOException("volume");
+      return info.volume;
+    }
+  }
+  static int DurableMove() {
+    // Private inherited stdin only; no listener, scripting, elevation or selectable flags.
+    var line = Line(Input, 1048576);
+    if (line == null || Input.Read() != -1) throw new IOException("input");
+    var moves = Json.Deserialize<object[][]>(line);
+    if (moves == null || moves.Length == 0 || moves.Length > 256) throw new IOException("moves");
+    var paths = new List<string[]>();
+    foreach (var move in moves) {
+      if (move == null || move.Length != 2) throw new IOException("move");
+      var source = CommitPath(move[0]); var target = CommitPath(move[1]);
+      if (String.Equals(source, target, StringComparison.OrdinalIgnoreCase) || Volume(source) != Volume(target.Substring(0, target.LastIndexOf('\\')) + "\\")) throw new IOException("volume");
+      paths.Add(new [] { source, target });
+    }
+    foreach (var move in paths) {
+      // REPLACE_EXISTING | WRITE_THROUGH, deliberately NOT COPY_ALLOWED.
+      if (!MoveFileEx(move[0], move[1], 9)) { Emit(new { win32 = Marshal.GetLastWin32Error() }); return 1; }
+    }
+    Output.WriteLine("auriga-durable-move-v1-ok"); Output.Flush(); return 0;
+  }
   public static int Main(string[] args) {
     try {
+      if (args.Length == 1 && args[0] == "durable-move-v1") return DurableMove();
       if (args.Length == 2 && args[0] == "server") Server(args[1]);
       else if (args.Length == 2 && args[0] == "client") Client(args[1]);
       else if (args.Length == 2 && args[0] == "secure") { Secure(args[1]); Emit(new { sid = Sid, protectedAcl = Directory.GetAccessControl(args[1]).AreAccessRulesProtected }); }

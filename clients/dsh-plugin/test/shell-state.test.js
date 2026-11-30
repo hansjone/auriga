@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createShellState } from '../src/local/shell-state.js';
 
-async function fixture(t) {
+async function fixture(t, options = {}) {
   let time = Date.now(),
     mono = 0,
     callback,
@@ -58,12 +58,14 @@ async function fixture(t) {
     transport,
     now: () => time,
     monotonic: () => mono,
+    ...options,
   });
   t.after(() => shell.close());
   await shell.connect();
   return {
     shell,
     commands,
+    transport,
     ids,
     event(change = {}) {
       callback({
@@ -296,4 +298,134 @@ test('owner device attempt and platform error survive safe projection and clear 
   f.next('authenticating');
   f.event();
   assert.equal(f.shell.current().loginError, undefined);
+});
+
+test('expired lease fences immediately then automatically discovers fresh state singleflight', async (t) => {
+  const f = await fixture(t);
+  let reconnects = 0;
+  f.transport.reconnect = () => {
+    reconnects++;
+  };
+  const check = f.shell.fence();
+  f.expired();
+  assert.equal(f.shell.current(), undefined);
+  assert.throws(check);
+  const a = f.shell.connect(),
+    b = f.shell.connect();
+  assert.equal(a, b);
+  await a;
+  assert.equal(reconnects, 1);
+  assert.equal(f.shell.current().state, 'authenticated');
+  assert.throws(check);
+});
+
+test('duplicate disconnects back off once, recover and close cancels retries', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t);
+  let reconnects = 0;
+  f.transport.reconnect = () => {
+    reconnects++;
+  };
+  f.disconnect();
+  f.disconnect();
+  t.mock.timers.tick(249);
+  assert.equal(reconnects, 0);
+  t.mock.timers.tick(1);
+  await f.shell.connect();
+  assert.equal(reconnects, 1);
+  assert.equal(f.shell.current().state, 'authenticated');
+  f.transport.reconnect = () => {
+    reconnects++;
+    throw new Error('offline');
+  };
+  f.disconnect();
+  t.mock.timers.tick(250);
+  await f.shell.connect();
+  assert.equal(reconnects, 2);
+  t.mock.timers.tick(499);
+  assert.equal(reconnects, 2);
+  f.shell.close();
+  t.mock.timers.tick(60000);
+  assert.equal(reconnects, 2);
+});
+
+test('discovery rejects rollback and same revision identity substitution after loss', async (t) => {
+  const f = await fixture(t);
+  const old = f.shell.current();
+  f.next('revoked');
+  f.event();
+  f.disconnect();
+  f.override(async (command) => ({
+    type: 'snapshot',
+    requestId: command.requestId,
+    snapshot: old,
+  }));
+  await f.shell.connect();
+  assert.equal(f.shell.current(), undefined);
+});
+
+test('model authority metadata distinguishes outages, scope changes and logout before snapshot publication', async (t) => {
+  const events = [];
+  let shell;
+  const f = await fixture(t, {
+    onInvalidate: (event) => events.push({ event, observed: shell?.current() }),
+  });
+  shell = f.shell;
+  const scope = shell.authorization();
+  f.next('unreachable');
+  f.event();
+  assert.equal(events.at(-1).observed.state, 'authenticated');
+  assert.deepEqual(events.at(-1).event, {
+    kind: 'transition',
+    state: 'unreachable',
+    previousAuthorization: scope,
+    authorization: scope,
+    epochChanged: false,
+  });
+  f.disconnect();
+  assert.deepEqual(events.at(-1).event, {
+    kind: 'unavailable',
+    authorization: scope,
+  });
+  await assert.rejects(shell.command('logout'));
+  assert.deepEqual(events.at(-1).event, {
+    kind: 'unavailable',
+    authorization: null,
+  });
+});
+
+test('model authority metadata invalidates epoch and account changes', async (t) => {
+  const events = [];
+  const f = await fixture(t, { onInvalidate: (event) => events.push(event) });
+  const scope = f.shell.authorization();
+  f.ids.memberId = randomUUID();
+  f.next('authenticated');
+  f.event();
+  assert.notEqual(events.at(-1).authorization, scope);
+  assert.equal(events.at(-1).previousAuthorization, scope);
+  f.restart();
+  f.next('unreachable');
+  await f.shell.connect();
+  assert.equal(events.at(-1).epochChanged, true);
+  assert.equal(events.at(-1).authorization, null);
+});
+
+test('failed logout stops background recovery and fences old discovery revision', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t);
+  const old = f.shell.current();
+  f.override(async (command) => {
+    if (command.action === 'logout') {
+      f.disconnect();
+      throw new Error('offline');
+    }
+    return { type: 'snapshot', requestId: command.requestId, snapshot: old };
+  });
+  await assert.rejects(f.shell.command('logout'));
+  const count = f.commands.length;
+  t.mock.timers.tick(60000);
+  assert.equal(f.commands.length, count);
+  assert.equal(f.shell.authorization(), null);
+  await f.shell.connect();
+  assert.equal(f.shell.current(), undefined);
 });
