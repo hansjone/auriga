@@ -6,9 +6,10 @@ stream parsing, reasoning, tools and model settings remain owned by DSH.
 No Auriga model adapter or model-management card is installed.
 
 `native-provider-config.mjs` derives the initial `/ai/v1` endpoint from the
-current install binding: prefer `AURIGA_DESKTOP_ROOT/desktop-origin.json` (the
-same verified origin authentication uses), falling back to release
-`auriga/defaults.json` when no install binding exists. Provider `auriga`,
+verified install binding at `AURIGA_DESKTOP_ROOT/desktop-origin.json` (the same
+origin authentication uses). Packaged `auriga/defaults.json` alone does not
+count: without that binding there is no platform connection, so Desktop neither
+migrates `providers.auriga` nor selects `auriga/auriga`. Provider `auriga`,
 protocol `openai-completions`, model `auriga`, and credential reference
 `AURIGA_MODEL_API_KEY`. It never receives a key value. Desktop does not inject a
 startup-only provider layer: native ConfigEditor recomposes from disk on later
@@ -22,9 +23,10 @@ the migration supplies `expectedRevision` and retries at most three CAS conflict
 No final providers overlay is installed, because it would reject later
 personal-provider edits. Removing Auriga is temporary: next Desktop startup
 restores the product route. Missing APIs or failed writes produce only a fixed,
-non-secret diagnostic; startup remains available. No recurring settings listener
-or custom transport is installed. This migration intentionally persists the
-default through DSH, not through direct profile-file manipulation.
+non-secret diagnostic; startup remains available, and usable model credentials
+stay unpublished (refusal marker) until the route matches. No recurring settings
+listener or custom transport is installed. This migration intentionally persists
+the default through DSH, not through direct profile-file manipulation.
 
 The product default selection is a Desktop-injected `agent-default-model`
 patch, applied only when the install has a verified platform binding. It is not

@@ -594,8 +594,18 @@ export class DesktopCatalog {
           this.pluginOperation = undefined;
           // Keep the original request identity for a same-selection retry key,
           // but drop the write fence so other plugin actions can proceed.
-          if (this.pendingPlugin)
-            this.releasedPluginRequest = this.pendingPlugin;
+          // Do not replace an earlier retained identity with a different
+          // selection that later also exhausted its observation budget.
+          if (this.pendingPlugin) {
+            const released = this.releasedPluginRequest;
+            if (
+              !released ||
+              (released.packageId === this.pendingPlugin.packageId &&
+                released.versionId === this.pendingPlugin.versionId &&
+                released.action === this.pendingPlugin.action)
+            )
+              this.releasedPluginRequest = this.pendingPlugin;
+          }
           this.pendingPlugin = undefined;
           this.emit();
         }
@@ -1044,14 +1054,18 @@ export class DesktopCatalog {
         kind === 'plugin'
           ? (() => {
               const released = this.releasedPluginRequest;
-              const next =
-                released?.key &&
+              const sameSelection =
+                !!released?.key &&
                 released.packageId === body.packageId &&
                 released.versionId === body.versionId &&
-                released.action === body.action
-                  ? { ...body, key: released.key }
-                  : body;
-              this.releasedPluginRequest = undefined;
+                released.action === body.action;
+              const next = sameSelection
+                ? { ...body, key: released.key }
+                : body;
+              // Consuming the same selection clears the retained identity.
+              // A different plugin action must not drop it: a later retry of
+              // the uncertain install still needs the original idempotency key.
+              if (sameSelection) this.releasedPluginRequest = undefined;
               this.pendingPlugin = next;
               this.observePlugin();
               this.schedulePluginPoll();
@@ -1083,7 +1097,12 @@ export class DesktopCatalog {
           }
           if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugin = undefined;
-            this.releasedPluginRequest = undefined;
+            if (
+              this.releasedPluginRequest?.packageId === request.packageId &&
+              this.releasedPluginRequest?.versionId === request.versionId &&
+              this.releasedPluginRequest?.action === request.action
+            )
+              this.releasedPluginRequest = undefined;
           }
         }
         return result;
@@ -1102,7 +1121,12 @@ export class DesktopCatalog {
             return { awaitingResult: true };
           }
           this.pendingPlugin = undefined;
-          this.releasedPluginRequest = undefined;
+          if (
+            this.releasedPluginRequest?.packageId === request.packageId &&
+            this.releasedPluginRequest?.versionId === request.versionId &&
+            this.releasedPluginRequest?.action === request.action
+          )
+            this.releasedPluginRequest = undefined;
         }
         throw error;
       }

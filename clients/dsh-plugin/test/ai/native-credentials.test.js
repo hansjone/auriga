@@ -412,3 +412,32 @@ test('native credentials: suspension during store write restores the retained ke
   assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
   await f.lifecycle.close();
 });
+
+test('deferred route refuses usable keys until armed', async () => {
+  const {
+    deferNativeModelRoute,
+    armNativeModelRoute,
+    isNativeModelRouteArmed,
+  } = await import('../../src/ai/native-credentials.js');
+  const previouslyArmed = isNativeModelRouteArmed();
+  deferNativeModelRoute();
+  try {
+    const f = fixture();
+    const release = await f.lifecycle.attach(f.credentials);
+    f.lifecycle.login();
+    await tick();
+    assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+    assert.equal(f.lifecycle.status.available, false);
+    assert.equal(f.calls, 0);
+    armNativeModelRoute();
+    await tick();
+    assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
+    assert.equal(f.lifecycle.status.available, true);
+    assert.ok(f.calls >= 1);
+    await release();
+    await f.lifecycle.close();
+  } finally {
+    if (previouslyArmed) armNativeModelRoute();
+    else deferNativeModelRoute();
+  }
+});

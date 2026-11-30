@@ -74,9 +74,9 @@ if (mode === 'plugin') {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  // Prefer the install-root binding (desktop-origin.json) over the immutable
-  // release defaults. After an explicit rebind those can diverge; model URL
-  // migration and auth must share the same verified origin.
+  // Model URL migration, default selection, and auth all require the same
+  // verified install binding (desktop-origin.json). Packaged defaults alone do
+  // not establish a platform connection, so they must not seed auriga/auriga.
   const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
   let bindingOrigin = '';
   if (desktopRoot) {
@@ -89,7 +89,7 @@ if (mode === 'plugin') {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  const platformOrigin = bindingOrigin || defaults.platformOrigin || '';
+  const platformOrigin = bindingOrigin || '';
   const modelDefaults = platformOrigin
     ? { ...defaults, platformOrigin }
     : { ...defaults, platformOrigin: undefined };
@@ -155,6 +155,13 @@ if (mode === 'plugin') {
       mode: 0o600,
       flag: 'wx',
     });
+    // Defer usable model keys until the product route matches this install
+    // binding. Profile inject can otherwise publish credentials against a
+    // stale providers.auriga URL before ensureNativeProvider finishes.
+    const { deferNativeModelRoute, armNativeModelRoute } = await import(
+      pathToFileURL(join(core, 'src/ai/native-credentials.js')).href
+    );
+    if (mode !== 'check') deferNativeModelRoute();
     runtime = await runProfile({
       environment: boot.loadLayeredEnv('dsh'),
       profile: profileName,
@@ -170,8 +177,16 @@ if (mode === 'plugin') {
         runtime.ctx.get('settings'),
         modelDefaults,
       );
-      if (modelSetup === 'unavailable')
+      if (
+        modelSetup === 'present' ||
+        modelSetup === 'updated' ||
+        modelSetup === 'added'
+      ) {
+        armNativeModelRoute();
+      } else if (modelSetup === 'unavailable') {
         console.warn('Auriga native model provider setup unavailable');
+        // Keep publishing deferred so the refusal marker stays in place.
+      }
     }
   } finally {
     rmSync(working, { recursive: true, force: true });

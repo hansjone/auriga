@@ -6,6 +6,7 @@ import { installResourceChannel } from '../resources/channel.js';
 import { installManagedSessionGuard } from '../managed/session.js';
 import { installManagedSettingsOwnership } from '../managed/settings.js';
 import { openManagedModelCredentialWrites } from '../managed/settings-policy.js';
+import { MODEL_KEY_BLOCKED, MODEL_KEY_REF } from '../ai/native-credentials.js';
 import { createConsentRoutes } from '../local/consent-routes.js';
 import { createMessagingRoutes } from '../local/messaging-routes.js';
 import {
@@ -470,24 +471,40 @@ export async function createManaged(options = {}) {
               networkCtx.inject(['credentials'], (modelCtx) => {
                 let releaseModels;
                 let writesOpen = true;
-                const closeWrites = openManagedModelCredentialWrites(
+                const writer = openManagedModelCredentialWrites(
                   modelCtx.credentials,
                 );
+                // Lifecycle-only facade: generic credentials.set/unset still
+                // refuse AURIGA_MODEL_API_KEY on the shared service.
+                const modelCredentials = {
+                  set: async (ref, value) => {
+                    if (ref === MODEL_KEY_REF) return writer.write(value);
+                    return modelCtx.credentials.set(ref, value);
+                  },
+                  unset: async (ref) => {
+                    if (ref === MODEL_KEY_REF)
+                      return writer.write(MODEL_KEY_BLOCKED);
+                    return modelCtx.credentials.unset(ref);
+                  },
+                };
                 const shutdown = () => {
                   const release = releaseModels;
                   releaseModels = undefined;
-                  release?.();
-                  if (writesOpen) {
-                    writesOpen = false;
-                    closeWrites();
-                  }
+                  // Wait for queued refusal/clear writes before closing the
+                  // dedicated writer; closing early would reject the marker.
+                  void Promise.resolve(release?.())
+                    .catch(() => {})
+                    .finally(() => {
+                      if (writesOpen) {
+                        writesOpen = false;
+                        writer.close();
+                      }
+                    });
                 };
-                void owned
-                  .attachModels(modelCtx.credentials)
-                  .then((release) => {
-                    if (!writesOpen) release();
-                    else releaseModels = release;
-                  });
+                void owned.attachModels(modelCredentials).then((release) => {
+                  if (!writesOpen) void Promise.resolve(release?.());
+                  else releaseModels = release;
+                });
                 modelCtx.effect(
                   () => shutdown,
                   'auriga: managed broker models',

@@ -243,10 +243,16 @@ test('R9 platform credential refs reject set/unset, personal keys remain writabl
     denied,
   );
   await assert.rejects(service.unset('AURIGA_MODEL_API_KEY'), denied);
-  const closeWrites = openManagedModelCredentialWrites(service);
-  await service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked');
-  await service.unset('AURIGA_MODEL_API_KEY');
-  closeWrites();
+  const writer = openManagedModelCredentialWrites(service);
+  await writer.write('issued-or-blocked');
+  await writer.write('\u0001auriga-signed-out');
+  // Generic set/unset stay refused even while the dedicated writer is open.
+  await assert.rejects(
+    service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
+    denied,
+  );
+  writer.close();
+  await assert.rejects(writer.write('issued-or-blocked'), denied);
   await assert.rejects(
     service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
     denied,

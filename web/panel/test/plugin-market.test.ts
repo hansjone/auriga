@@ -221,6 +221,73 @@ describe('plugin market', () => {
     },
   );
 
+  it('keeps the released install key across other plugin actions', async () => {
+    vi.useFakeTimers();
+    const host = vi.fn(async (path: string, _init?: RequestInit) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member' },
+          items: [],
+        });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({ operation: null });
+      return Response.json({}, { status: 503 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'original-key',
+        },
+        'plugin',
+      );
+      await vi.advanceTimersByTimeAsync(370000);
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      host.mockClear();
+      // A different selection must proceed without dropping the retained key.
+      await catalog.act(
+        {
+          packageId: 'other',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'other-key',
+        },
+        'plugin',
+      );
+      const other = host.mock.calls.find(
+        ([path]) => path === 'catalog/actions',
+      );
+      expect(JSON.parse(String(other?.[1]?.body)).key).toBe('other-key');
+      await vi.advanceTimersByTimeAsync(370000);
+      host.mockClear();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'new-retry-key',
+        },
+        'plugin',
+      );
+      const retry = host.mock.calls.find(
+        ([path]) => path === 'catalog/actions',
+      );
+      expect(JSON.parse(String(retry?.[1]?.body)).key).toBe('original-key');
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a successful install selection fenced until an authoritative row appears', async () => {
     vi.useFakeTimers();
     let resolved = false;

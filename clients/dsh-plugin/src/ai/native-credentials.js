@@ -11,6 +11,31 @@ const owners = new WeakMap();
 const queues = new WeakMap();
 const TTL = 3 * 24 * 60 * 60 * 1000;
 
+/** Desktop defers publishing until ensureNativeProvider confirms the product
+ * route matches the install binding. Default armed so non-Desktop compositions
+ * and unit tests keep their existing attach → refresh behavior.
+ * @type {boolean}
+ */
+let nativeModelRouteArmed = true;
+/** @type {Set<() => void>} */
+const routeArmListeners = new Set();
+
+/** Keep usable model keys unpublished until armNativeModelRoute(). */
+export function deferNativeModelRoute() {
+  nativeModelRouteArmed = false;
+}
+
+/** Allow publishing after the product route matches the current binding. */
+export function armNativeModelRoute() {
+  if (nativeModelRouteArmed) return;
+  nativeModelRouteArmed = true;
+  for (const listener of [...routeArmListeners]) listener();
+}
+
+export function isNativeModelRouteArmed() {
+  return nativeModelRouteArmed;
+}
+
 /** @param {{broker:any,now?:()=>number,monotonicNow?:()=>number,setTimer?:typeof setTimeout,clearTimer?:typeof clearTimeout}} options */
 export function createNativeModelLifecycle({
   broker,
@@ -97,6 +122,13 @@ export function createNativeModelLifecycle({
       bound() && !suspended && requestGeneration === requestEpoch;
     const work = (async () => {
       try {
+        if (!nativeModelRouteArmed) {
+          // Hold the refusal marker until Desktop confirms providers.auriga
+          // matches the install binding. Do not fetch or publish a usable key.
+          state = 'credential_unavailable';
+          await unset(target, current).catch(safeFailure);
+          return;
+        }
         const wallStart = now();
         const monoStart = monotonicNow();
         /** @type {ReturnType<typeof setTimeout>|undefined} */ let deadline;
@@ -117,6 +149,11 @@ export function createNativeModelLifecycle({
           if (cancelRequest === cancel) cancelRequest = undefined;
         });
         if (!current()) return;
+        if (!nativeModelRouteArmed) {
+          state = 'credential_unavailable';
+          await unset(target, current).catch(safeFailure);
+          return;
+        }
         const expiry = Date.parse(key?.expiresAt);
         // Anchor to the request's wall/monotonic pair, not a potentially rolled
         // back wall clock at response time. Never extend an issued credential.
@@ -204,6 +241,10 @@ export function createNativeModelLifecycle({
     });
     return work;
   };
+  const onRouteArmed = () => {
+    if (!closed && signedIn && service) void refresh();
+  };
+  routeArmListeners.add(onRouteArmed);
   const logout = () => {
     signedIn = false;
     authority = undefined;
@@ -292,6 +333,7 @@ export function createNativeModelLifecycle({
     close() {
       closed = true;
       binding++;
+      routeArmListeners.delete(onRouteArmed);
       return logout();
     },
     get status() {
