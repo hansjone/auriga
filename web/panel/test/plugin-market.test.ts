@@ -161,7 +161,7 @@ describe('plugin market', () => {
     'releases the write fence after uncertain install polling expires (%s)',
     async (status) => {
       vi.useFakeTimers();
-      const host = vi.fn(async (path: string) => {
+      const host = vi.fn(async (path: string, _init?: RequestInit) => {
         if (path.startsWith('catalog/packages'))
           return Response.json({ items: [] });
         if (path === 'catalog/installations')
@@ -197,7 +197,7 @@ describe('plugin market', () => {
         ).toHaveLength(1);
         // Same selection retry must reuse the released request identity.
         host.mockClear();
-        host.mockImplementation(async (path: string) => {
+        host.mockImplementation(async (path: string, _init?: RequestInit) => {
           if (path.startsWith('catalog/packages'))
             return Response.json({ items: [] });
           if (path === 'catalog/installations')
