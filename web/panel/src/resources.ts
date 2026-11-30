@@ -8,6 +8,13 @@ export type SkillPackage = components['schemas']['UnifiedPackage'];
 export type SkillVersion = components['schemas']['UnifiedVersion'];
 export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   pluginFailure?: { reason: string; trace_id: string };
+  pluginObservation?: {
+    state: 'installed' | 'not_installed' | 'unknown';
+    installed?: boolean;
+    enabled?: boolean;
+    active?: boolean;
+    version?: string;
+  };
 };
 
 // The host owns authentication. Never fall back to window.fetch or apiBase.

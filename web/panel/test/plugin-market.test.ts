@@ -489,6 +489,8 @@ describe('plugin market', () => {
       };
       let reconciliationReads = 0;
       const host = vi.fn(async (path: string) => {
+        if (path === 'catalog/actions')
+          return Response.json({ installation: row });
         if (path.startsWith('catalog/packages'))
           return Response.json({ items: [] });
         if (path === 'catalog/plugin-progress')
@@ -540,10 +542,19 @@ describe('plugin market', () => {
       const listener = vi.fn();
       try {
         await catalog.refresh();
+        await catalog.act(
+          {
+            packageId: 'tool',
+            versionId: 'v1',
+            revision: 0,
+            action: 'install',
+          },
+          'plugin',
+        );
         await vi.advanceTimersByTimeAsync(301000);
         expect(catalog.snapshot?.installations.items[0].state).toBe('applying');
         expect(reconciliationReads).toBe(1);
-        expect(catalog.pendingPluginResult).toBeUndefined();
+        expect(catalog.pendingPluginResult?.packageId).toBe('tool');
         catalog.listeners.add(listener);
         await vi.advanceTimersByTimeAsync(10000);
         if (outcome === 'failed' || outcome === 'applied') {
@@ -574,8 +585,8 @@ describe('plugin market', () => {
         await vi.advanceTimersByTimeAsync(600000);
         expect(host.mock.calls.length).toBe(reads);
         expect(
-          host.mock.calls.some(([path]) => path === 'catalog/actions'),
-        ).toBe(false);
+          host.mock.calls.filter(([path]) => path === 'catalog/actions'),
+        ).toHaveLength(1);
         if (['unchanged', 'network', 'hanging'].includes(outcome)) {
           expect(catalog.snapshot?.installations.items[0].state).toBe(
             'applying',

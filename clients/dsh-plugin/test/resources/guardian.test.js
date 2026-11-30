@@ -51,18 +51,19 @@ async function routesFor(t, f, current = () => f.runtime) {
   await routes.ready;
   return routes;
 }
-test('profile discovery loads signed-out persisted L4 and stops it before any market request', async (t) => {
+test('profile discovery loads signed-out persisted L4 without native writes or market requests', async (t) => {
   const f = await fixture(t);
   f.pack.level = 'l4';
   f.pack.visibility = 'private';
   await f.engine.apply(input);
   await f.logout();
   f.hostCalls.length = 0;
+  f.calls.length = 0;
   await routesFor(t, f);
-  assert(f.hostCalls.includes('disable'));
-  assert(!f.hostCalls.includes('stop'));
+  assert.deepEqual(f.hostCalls, []);
+  assert.deepEqual(f.calls, []);
 });
-test('restoring the same persisted member keeps its installed private plugin running while offline', async (t) => {
+test('restoring the same persisted member preserves native state while offline and after logout', async (t) => {
   const f = await fixture(t);
   f.pack.level = 'l4';
   f.pack.visibility = 'private';
@@ -71,13 +72,13 @@ test('restoring the same persisted member keeps its installed private plugin run
   const routes = await routesFor(t, f, () => current);
   f.offline();
   current = f.runtime;
-  await routes.attach(current);
-  assert.equal((await f.host.observe(f.pack.name)).enabled, true);
-  assert(!f.hostCalls.includes('disable'));
+  await assert.rejects(routes.attach(current), /offline/);
+  assert.equal((await f.host.observe(f.pack.name)).enabled, false);
   await f.logout();
   assert.equal((await f.host.observe(f.pack.name)).enabled, false);
+  assert.deepEqual(f.hostCalls, ['install']);
 });
-test('an absent runtime cannot indefinitely defer private ownership enforcement', async (t) => {
+test('absent runtime discovery remains read-only', async (t) => {
   const f = await fixture(t);
   f.pack.level = 'l4';
   f.pack.visibility = 'private';
@@ -87,8 +88,9 @@ test('an absent runtime cannot indefinitely defer private ownership enforcement'
   t.mock.timers.tick(1000);
   await routes.reconcile();
   assert.equal((await f.host.observe(f.pack.name)).enabled, false);
+  assert.deepEqual(f.hostCalls, ['install']);
 });
-test('durable credential changes stop the old private plugin and switched members cannot read its manifest', async (t) => {
+test('credential changes preserve native state and switched members cannot read the old manifest', async (t) => {
   const f = await fixture(t);
   f.pack.level = 'l4';
   f.pack.visibility = 'private';
@@ -97,6 +99,7 @@ test('durable credential changes stop the old private plugin and switched member
   await routes.attach(f.runtime);
   await f.switchMember();
   assert.equal((await f.host.observe(f.pack.name)).enabled, false);
+  assert.deepEqual(f.hostCalls, ['install']);
   const owner = {};
   f.runtime.resolve = () => owner;
   f.runtime.checkCsrf = () => true;
@@ -122,7 +125,7 @@ test('durable credential changes stop the old private plugin and switched member
   assert(!response.body.includes(f.pack.name));
   assert(!response.body.includes(id(3)));
 });
-test('clearing a credential immediately enforces cached revocations without a subsequent UI read', async (t) => {
+test('clearing a credential with cached revocations never disables native plugins', async (t) => {
   const f = await fixture(t);
   await f.engine.apply(input);
   f.revocations.revision = 2;
@@ -133,7 +136,8 @@ test('clearing a credential immediately enforces cached revocations without a su
   await f.host.enable(f.pack.name, true);
   f.hostCalls.length = 0;
   await f.logout();
-  assert(f.hostCalls.includes('disable'));
+  assert.deepEqual(f.hostCalls, []);
+  assert.equal((await f.host.observe(f.pack.name)).enabled, true);
 });
 test('the vault publishes committed identity changes to resource guards before update completes', async (t) => {
   const f = await fixture(t);

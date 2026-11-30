@@ -538,7 +538,7 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await flushPromises();
     expect(w.find('.resource-read-notice').exists()).toBe(false);
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.get('.resource-card-action').text()).toBe('Installed');
+    expect(w.get('.resource-card-action').text()).toBe('Unknown');
     expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
       false,
     );
@@ -550,9 +550,9 @@ it('offers a working retry after background busy recovery is exhausted', async (
 });
 
 it.each([
-  ['applied', 'Installed'],
-  ['disabled', 'Disabled'],
-  ['overridden', 'Overridden'],
+  ['applied', 'Unknown'],
+  ['disabled', 'Unknown'],
+  ['overridden', 'Unknown'],
 ])(
   'labels same-version %s without offering an update',
   async (state, label) => {
@@ -569,13 +569,13 @@ it.each([
 );
 
 it.each([
-  ['0.9.0', 'Update'],
-  ['1.0.0', 'Switch version'],
-  ['2.0.0', 'Switch version'],
-  ['unknown', 'Switch version'],
-  ['1.0.0-rc.10', 'Update'],
+  ['0.9.0', 'Unknown'],
+  ['1.0.0', 'Unknown'],
+  ['2.0.0', 'Unknown'],
+  ['unknown', 'Unknown'],
+  ['1.0.0-rc.10', 'Unknown'],
 ])(
-  'distinguishes update from a version switch for installed %s',
+  'never offers update or version switching for installed %s',
   async (current, label) => {
     const f = desktopFixture();
     f.row.state = 'applied';
@@ -597,7 +597,7 @@ it.each(['DISABLED', 'REMOVED'])(
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    expect(w.get('.resource-card-action').text()).toBe('Restart required');
+    expect(w.get('.resource-card-action').text()).toBe('Unknown');
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -610,9 +610,7 @@ it('shows an installed restart-required result without offering another install'
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe(
-    'Installed · restart required',
-  );
+  expect(w.get('.resource-card-action').text()).toBe('Unknown');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -636,6 +634,11 @@ it('shows indeterminate accessible progress within an applying plugin card', asy
   );
   expect(slot.element.getAttribute('aria-live')).toBe('polite');
   expect(slot.text()).not.toContain('Refresh');
+  const progressSlots = w.findAll('.resource-install-progress');
+  expect(progressSlots).toHaveLength(1);
+  expect(
+    progressSlots.every((item) => item.element?.closest('.resource-card')),
+  ).toBe(true);
 });
 
 it('does not label an uncompleted plugin installation as an update', async () => {
@@ -643,7 +646,7 @@ it('does not label an uncompleted plugin installation as an update', async () =>
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Awaiting installation');
+  expect(w.get('.resource-card-action').text()).toBe('Unknown');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -796,7 +799,7 @@ it('updates the shared installation snapshot when an action completes on another
   complete!(json({ accepted: true, installation: f.row }, 202));
   await flushPromises();
   expect(w.text()).toContain(f.pack.name);
-  expect(w.text()).toContain('applying');
+  expect(w.text()).toContain('Unknown');
 });
 for (const kind of ['plugin', 'skill'] as const)
   describe('unified ' + kind, () => {
@@ -832,7 +835,7 @@ for (const kind of ['plugin', 'skill'] as const)
       });
       expect(r.init?.headers).toMatchObject({ 'x-auriga-catalog': '1' });
       expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Awaiting installation' : 'Install',
+        kind === 'plugin' ? 'Unknown' : 'Install',
       );
       expect(w.text()).not.toContain('Select version');
     });
@@ -845,7 +848,7 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).not.toContain('Not installed');
       expect(w.text()).not.toContain('未安装');
       expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Awaiting installation' : 'Install',
+        kind === 'plugin' ? 'Unknown' : 'Install',
       );
     });
     it.each(['required', 'default', 'optional'])(
@@ -857,9 +860,11 @@ for (const kind of ['plugin', 'skill'] as const)
         await click(w, 'My resources');
         for (const action of ['Disable', 'Remove']) {
           const b = w.findAll('button').find((b) => b.text() === action)!;
-          expect((b.element as HTMLButtonElement).disabled).toBe(
-            mode === 'required',
-          );
+          if (kind === 'plugin') expect(b).toBeUndefined();
+          else
+            expect((b.element as HTMLButtonElement).disabled).toBe(
+              mode === 'required',
+            );
         }
         expect(
           w.findAll('button').some((b) => b.text().includes('Check source')),
@@ -907,16 +912,14 @@ for (const kind of ['plugin', 'skill'] as const)
           personalPluginPolicyPendingRestart: restart,
         });
         const w = await render(kind, f.fetch);
-        expect(w.text()).toContain('personal-plugin');
-        expect(w.text()).toContain(
-          restart ? 'Restart DSH' : 'disabled by organization policy',
-        );
+        expect(w.text()).not.toContain('personal-plugin');
+        expect(w.text()).not.toContain('disabled by organization policy');
       },
     );
     it('displays an empty personal allowlist restriction', async () => {
       const f = fixture(kind, { allowPersonalPlugins: false });
       const w = await render(kind, f.fetch);
-      expect(w.text()).toContain('does not allow personal plugin');
+      expect(w.text()).not.toContain('does not allow personal plugin');
     });
     it('keeps the market visible and explains temporary host and cache problems', async () => {
       const f = fixture(kind, {
@@ -927,18 +930,25 @@ for (const kind of ['plugin', 'skill'] as const)
       const w = await render(kind, f.fetch);
       expect(w.text()).toContain(f.pack.name);
       expect(w.text()).toContain('synchronizing shared resources');
-      expect(w.text()).toContain('Could not save the personal plugin policy');
-      expect(w.text()).toContain(
+      expect(w.text()).not.toContain(
+        'Could not save the personal plugin policy',
+      );
+      expect(w.text()).not.toContain(
         'Personal plugin installation remains restricted.',
       );
       expect(w.text()).not.toContain('Restart DSH');
     });
-    it('requires a guardian for installation', async () => {
+    it('requires a guardian only for skill installation', async () => {
       const f = fixture(kind, { sharedAvailable: false });
-      const w = await render(kind, f.fetch);
+      const w = await render(kind, (path, init) =>
+        path === 'catalog/installations'
+          ? Promise.resolve(json({ items: [], sharedAvailable: false }))
+          : f.fetch(path, init),
+      );
       const b = w.get('.resource-card-action');
-      expect((b.element as HTMLButtonElement).disabled).toBe(true);
-      expect(w.text()).toContain('guardian');
+      expect((b.element as HTMLButtonElement).disabled).toBe(kind === 'skill');
+      if (kind === 'skill') expect(w.text()).toContain('guardian');
+      else expect(w.text()).not.toContain('guardian');
     });
     it('keeps filters across locale and theme changes', async () => {
       const f = fixture(kind);
@@ -1045,8 +1055,8 @@ for (const kind of ['plugin', 'skill'] as const)
         blockedPersonalPlugins: ['personal-plugin'],
       });
       const w = await render(kind, f.fetch);
-      expect(w.text()).toContain('last authenticated');
-      expect(w.text()).toContain('personal-plugin');
+      if (kind === 'skill') expect(w.text()).toContain('platform is offline');
+      expect(w.text()).not.toContain('personal-plugin');
     });
     it.each(['Enable', 'Disable', 'Remove'])(
       'sends a pinned member %s action through the catalog',
@@ -1054,6 +1064,15 @@ for (const kind of ['plugin', 'skill'] as const)
         const f = fixture(kind);
         const w = await render(kind, f.fetch);
         await click(w, 'My resources');
+        if (kind === 'plugin') {
+          expect(w.findAll('button').some((b) => b.text() === label)).toBe(
+            false,
+          );
+          expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(
+            false,
+          );
+          return;
+        }
         await click(w, label);
         const request = f.requests.find((r) => r.path === 'catalog/actions')!;
         expect(JSON.parse(String(request.init?.body))).toMatchObject({
@@ -1080,3 +1099,94 @@ it.each([
   expect(global).not.toHaveBeenCalled();
   expect(w.find('[role="status"]').exists()).toBe(true);
 });
+
+it.each(['installed', 'not_installed', 'unknown'] as const)(
+  'uses native observation %s rather than stale desired state',
+  async (state) => {
+    const f = fixture('plugin');
+    f.row.state = 'applied';
+    const w = await render('plugin', async (path, init) =>
+      path === 'catalog/installations'
+        ? json({
+            items: [{ ...f.row, pluginObservation: { state, enabled: true } }],
+            sharedAvailable: true,
+          })
+        : f.fetch(path, init),
+    );
+    const button = w.get('.resource-card-action');
+    expect(button.text()).toBe(
+      state === 'installed'
+        ? 'Installed'
+        : state === 'not_installed'
+          ? 'Install'
+          : 'Unknown',
+    );
+    expect((button.element as HTMLButtonElement).disabled).toBe(
+      state !== 'not_installed',
+    );
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(
+      w
+        .findAll('button')
+        .some((b) => b.text() === 'Install this exact version'),
+    ).toBe(state === 'not_installed');
+    expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+    await click(w, 'My resources');
+    expect(w.text()).toContain(
+      state === 'installed'
+        ? 'Installed'
+        : state === 'not_installed'
+          ? 'Not installed'
+          : 'Unknown',
+    );
+    expect(
+      w
+        .findAll('button')
+        .some((b) =>
+          ['Enable', 'Disable', 'Remove', 'Update', 'Switch version'].includes(
+            b.text(),
+          ),
+        ),
+    ).toBe(false);
+  },
+);
+
+it.each([
+  {
+    state: 'pending_restart',
+    observation: { state: 'installed', version: '9.0.0', enabled: true },
+    label: 'Installed · restart DSH required',
+  },
+  {
+    state: 'applied',
+    observation: { state: 'installed', version: '9.0.0', enabled: false },
+    label: 'Disabled',
+  },
+  { state: 'removed', observation: undefined, label: 'Unknown' },
+])(
+  'uses native version/status and never offers lifecycle writes: $label',
+  async ({ state, observation, label }) => {
+    const f = fixture('plugin');
+    const w = await render('plugin', (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              items: [{ ...f.row, state, pluginObservation: observation }],
+              sharedAvailable: false,
+              hostBusy: false,
+            }),
+          )
+        : f.fetch(path, init),
+    );
+    expect(w.get('.resource-card-action').text()).toBe(label);
+    expect(
+      (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await click(w, 'My resources');
+    expect(w.get('.resource-version-label').text()).toBe(
+      observation?.version ?? '—',
+    );
+    expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+  },
+);

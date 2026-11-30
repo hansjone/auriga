@@ -69,16 +69,6 @@ function durable(file, value) {
     }
   }
 }
-function operationResult(value, name) {
-  if (
-    !value ||
-    value.target !== name ||
-    value.error ||
-    !['applied', 'restart-required'].includes(value.application)
-  )
-    fail('resource.apply_failed');
-  return value.application === 'restart-required';
-}
 async function inventory(manager) {
   const [bundles, plugins] = await Promise.all([
     manager.listBundles(),
@@ -139,17 +129,6 @@ export function createDedicatedResources(
   )
     fail('common.unavailable');
   const manager = ctx.get?.('pluginManager') ?? ctx.pluginManager;
-  if (
-    !manager ||
-    ![
-      'listBundles',
-      'listPlugins',
-      'installBundle',
-      'setBundleEnabled',
-      'removeBundle',
-    ].every((key) => typeof manager[key] === 'function')
-  )
-    fail('common.unavailable');
   let closed = false,
     running,
     verified,
@@ -182,6 +161,7 @@ export function createDedicatedResources(
       fail('resource.apply_failed');
   }
   let definitions = new Map();
+  let pluginObservation = 'unknown';
   let receipt = {
     schemaVersion: 1,
     binding: clone(binding),
@@ -222,6 +202,7 @@ export function createDedicatedResources(
   };
   const setStatus = (intent, status, reason) => {
     verified = undefined;
+    pluginObservation = 'unknown';
     receipt = {
       schemaVersion: 1,
       binding: clone(binding),
@@ -261,52 +242,20 @@ export function createDedicatedResources(
   }
   async function observeAll(intent, wanted) {
     await fence(intent);
+    const plugins = wanted.filter((entry) => entry.kind === 'plugin');
+    if (!plugins.length) return true;
     const actual = await inventory(manager);
     await fence(intent);
-    const plugins = wanted.filter((entry) => entry.kind === 'plugin');
-    const expected = new Map(plugins.map((entry) => [entry.name, entry]));
-    for (const [name, owned] of Object.entries(state.managed)) {
-      if (expected.has(name)) continue;
-      const row = observed(actual, name);
-      if (
-        row?.enabled ||
-        row?.installed ||
-        actual.plugins.some(
-          (plugin) =>
-            owned.entryIds?.includes(plugin.entryId) &&
-            plugin.fiberPhase === 'active',
-        )
-      )
-        return false;
-    }
     for (const entry of plugins) {
       const row = observed(actual, entry.name);
-      const proof = state.managed[entry.name];
       if (
-        !proof ||
-        proof.installed !== true ||
-        proof.artifactDigest !== entry.artifactDigest ||
-        proof.manifestDigest !== entry.manifestDigest ||
         !row?.installed ||
         !row.enabled ||
         !row.active ||
         row.version !== entry.version
       )
         return false;
-      proof.entryIds = row.entryIds;
     }
-    // Installation-provided bundles are preserved. A new unowned profile
-    // dependency cannot silently join the Node's approved active catalog set.
-    if (
-      actual.bundles.some(
-        (row) =>
-          row.installed &&
-          row.availability === 'profile' &&
-          row.enabled &&
-          !Object.hasOwn(state.managed, row.name),
-      )
-    )
-      return false;
     await fence(intent);
     return true;
   }
@@ -332,110 +281,15 @@ export function createDedicatedResources(
         )
           fail('resource.state_conflict');
       }
-      const samePending = state.pending?.intentDigest === intent.intentDigest;
-      if (
-        samePending &&
-        (state.pending.status === 'failed' ||
-          (state.pending.status === 'applying' &&
-            state.pending.hostInstanceId !== instanceId))
-      ) {
-        setStatus(intent, 'failed', 'resource.state_conflict');
-        return receipt;
+      // This observer never repairs drift or enforces cloud ownership on DSH.
+      // Skill materialization remains independent of native plugin availability.
+      let pluginsObserved = false;
+      try {
+        pluginsObserved = await observeAll(intent, wanted);
+      } catch {
+        // Native inventory failure is diagnostic, not a skill admission failure.
       }
-      if (
-        samePending &&
-        state.pending.hostInstanceId === instanceId &&
-        state.pending.status === 'restart-required'
-      ) {
-        setStatus(intent, 'restart-required', 'resource.restart_required');
-        return receipt;
-      }
-      if (!(await observeAll(intent, wanted))) {
-        setStatus(intent, 'applying', 'resource.applying');
-        if (!(await quiescent())) return receipt;
-        await fence(intent);
-        let needsRestart = false;
-        state.pending = {
-          intentDigest: intent.intentDigest,
-          hostInstanceId: instanceId,
-          status: 'applying',
-        };
-        save();
-        const expected = new Map(
-          wanted
-            .filter((row) => row.kind === 'plugin')
-            .map((row) => [row.name, row]),
-        );
-        const apply = async (name, action) => {
-          await fence(intent);
-          const result = await action();
-          await fence(intent);
-          const restart = operationResult(result, name);
-          needsRestart ||= restart;
-          if (restart) {
-            state.pending.status = 'restart-required';
-            save();
-          }
-        };
-        for (const [name, proof] of Object.entries(state.managed)) {
-          const entry = expected.get(name);
-          if (
-            entry?.artifactDigest === proof.artifactDigest &&
-            entry.manifestDigest === proof.manifestDigest
-          )
-            continue;
-          const actual = observed(await inventory(manager), name);
-          if (actual?.enabled)
-            await apply(name, () => manager.setBundleEnabled(name, false));
-          if (actual?.installed)
-            await apply(name, () => manager.removeBundle(name));
-        }
-        for (const entry of expected.values()) {
-          const proof = state.managed[entry.name];
-          let actual = observed(await inventory(manager), entry.name);
-          if (
-            !proof ||
-            proof.artifactDigest !== entry.artifactDigest ||
-            proof.manifestDigest !== entry.manifestDigest ||
-            !actual?.installed ||
-            actual.version !== entry.version
-          ) {
-            if (actual?.installed) fail('resource.state_conflict');
-            // Persist ownership before a public install can commit without a
-            // response. Recovery never treats installed metadata as byte proof.
-            state.managed[entry.name] = {
-              resourceId: entry.resourceId,
-              artifactDigest: entry.artifactDigest,
-              manifestDigest: entry.manifestDigest,
-              version: entry.version,
-              entryIds: [],
-              installed: false,
-            };
-            save();
-            await apply(entry.name, () =>
-              manager.installBundle('file:' + entry.artifactFile, {
-                enabled: false,
-                approvedBuilds: [],
-                saveExact: true,
-              }),
-            );
-            state.managed[entry.name].installed = true;
-            save();
-          }
-          actual = observed(await inventory(manager), entry.name);
-          if (!actual?.enabled)
-            await apply(entry.name, () =>
-              manager.setBundleEnabled(entry.name, true),
-            );
-        }
-        if (needsRestart) {
-          state.pending.status = 'restart-required';
-          save();
-          setStatus(intent, 'restart-required', 'resource.restart_required');
-          return receipt;
-        }
-        if (!(await observeAll(intent, wanted))) fail('resource.apply_failed');
-      }
+      await fence(intent);
       const nextDefinitions = new Map(
         wanted
           .filter((entry) => entry.kind === 'skill')
@@ -453,6 +307,7 @@ export function createDedicatedResources(
       await fence(intent);
       save();
       definitions = nextDefinitions;
+      pluginObservation = pluginsObserved ? 'available' : 'unknown';
       receipt = {
         schemaVersion: 1,
         binding: clone(binding),
@@ -513,15 +368,20 @@ export function createDedicatedResources(
     isCurrent,
     invalidate() {
       verified = undefined;
+      pluginObservation = 'unknown';
       control.invalidate();
     },
     receipt() {
       return clone(receipt);
     },
+    pluginObservation() {
+      return pluginObservation;
+    },
     async close() {
       if (closed) return;
       closed = true;
       verified = undefined;
+      pluginObservation = 'unknown';
       prepared = undefined;
       definitions.clear();
       control?.invalidate();

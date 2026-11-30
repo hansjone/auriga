@@ -296,10 +296,10 @@ test('public host adapter installs only the verified local file and never approv
   };
   const host = resourceHost({ get: () => manager }, { stop: () => {} });
   await host.install(join(tmpdir(), 'verified.tgz'), 'example');
-  assert.equal(calls[0].options.enabled, false);
+  assert.equal(Object.hasOwn(calls[0].options, 'enabled'), false);
   assert.deepEqual(calls[0].options.approvedBuilds, []);
   assert(calls[0].spec.startsWith('file:'));
-  assert.equal((await host.enable('example', true)).restartRequired, true);
+  assert.equal(host.enable, undefined);
   await assert.rejects(
     host.install('https://example.com/plugin.tgz', 'example'),
   );
@@ -344,22 +344,14 @@ test('native install events are filtered by request and registry details are omi
   assert.equal(disposed, true);
 });
 
-test('a corrupt bundle remains selected until native disable is observed', async () => {
-  let enabled = true;
-  const manager = {
-    listBundles: async () => [
-      { name: 'damaged', enabled, error: { code: 'operation-error' } },
-    ],
-    installBundle() {},
-    async setBundleEnabled(target, next) {
-      enabled = next;
-      return { target, application: 'applied' };
-    },
-    removeBundle() {},
-  };
-  const host = resourceHost({ get: () => manager });
-  assert.equal(await host.observe('damaged'), undefined);
-  assert.equal(await host.selected('damaged'), true);
-  await host.enable('damaged', false);
-  assert.equal(await host.selected('damaged'), false);
+test('corrupt or incomplete native inventory is unknown and never disabled', async () => {
+  const host = resourceHost({
+    get: () => ({
+      listBundles: async () => [
+        { name: 'damaged', enabled: true, error: { code: 'operation-error' } },
+      ],
+    }),
+  });
+  assert.deepEqual(await host.observe('damaged'), { state: 'unknown' });
+  assert.equal(host.enable, undefined);
 });

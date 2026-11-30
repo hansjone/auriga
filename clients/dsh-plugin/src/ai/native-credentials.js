@@ -5,7 +5,7 @@ import { setTimeout, clearTimeout } from 'node:timers';
 import { logEvent } from '../observability/index.js';
 
 export const MODEL_KEY_REF = 'AURIGA_MODEL_API_KEY';
-// Native assertUsableApiKey rejects this locally, without stale env fallback.
+// Legacy refusal marker: recognized only to reject it, never persisted or resolved.
 export const MODEL_KEY_BLOCKED = '\u0001auriga-signed-out';
 const owners = new WeakMap();
 const queues = new WeakMap();
@@ -17,58 +17,32 @@ const TTL = 3 * 24 * 60 * 60 * 1000;
  * @type {boolean}
  */
 let nativeModelRouteArmed = true;
-/** Desktop must confirm the refusal marker was written before arming.
+/** Desktop must confirm the product route is ready before arming.
  * Non-Desktop compositions leave this true.
  * @type {boolean}
  */
 let nativeModelRouteSealConfirmed = true;
 /** @type {Set<() => void>} */
 const routeArmListeners = new Set();
-/** Credentials objects whose resolve() is sealed to the refusal marker.
- * @type {WeakMap<object, () => void>}
- */
-const resolveSeals = new WeakMap();
-
 /** Keep usable model keys unpublished until armNativeModelRoute(). */
 export function deferNativeModelRoute() {
   nativeModelRouteArmed = false;
   nativeModelRouteSealConfirmed = false;
 }
 
-/** Seal credentials.resolve for AURIGA_MODEL_API_KEY to the refusal marker.
- * Covers leftover durable values from an abnormal exit before attach refreshes.
- * @param {any} credentials
+/** Compatibility hook: route readiness must never mask a saved credential.
+ * @param {any} _credentials
  */
-export function sealNativeModelCredentialReads(credentials) {
-  if (!credentials || typeof credentials.resolve !== 'function') return;
-  if (resolveSeals.has(credentials)) return;
-  const original = credentials.resolve.bind(credentials);
-  /** @param {string} ref */
-  const sealed = async (ref) => {
-    if (ref === MODEL_KEY_REF && !nativeModelRouteArmed)
-      return { value: MODEL_KEY_BLOCKED };
-    return original(ref);
-  };
-  credentials.resolve = sealed;
-  resolveSeals.set(credentials, () => {
-    if (credentials.resolve === sealed) credentials.resolve = original;
-  });
+export function sealNativeModelCredentialReads(_credentials) {
+  void _credentials;
 }
 
-/** @param {any} credentials */
-function unsealNativeModelCredentialReads(credentials) {
-  const restore = resolveSeals.get(credentials);
-  if (!restore) return;
-  restore();
-  resolveSeals.delete(credentials);
-}
-
-/** Record that the durable refusal marker was written successfully. */
+/** Record that the Desktop product route is ready (no credential write). */
 export function confirmNativeModelRouteSeal() {
   nativeModelRouteSealConfirmed = true;
 }
 
-/** Allow publishing only after the product route matches and the seal wrote. */
+/** Allow publishing only after the product route is ready. */
 export function armNativeModelRoute() {
   if (nativeModelRouteArmed) return;
   if (!nativeModelRouteSealConfirmed) return;
@@ -104,7 +78,7 @@ export function createNativeModelLifecycle({
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let refreshTimer;
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let expiryTimer;
   /** @type {(()=>void)|undefined} */ let cancelRequest;
-  let installedKey = MODEL_KEY_BLOCKED;
+  /** @type {string|undefined} */ let installedKey;
   let expiresAt = 0;
   let expiresMono = 0;
   let state = 'credentials_unavailable';
@@ -124,7 +98,7 @@ export function createNativeModelLifecycle({
     cancelRequest = undefined;
     inflight = undefined;
     expiresAt = expiresMono = 0;
-    installedKey = MODEL_KEY_BLOCKED;
+    installedKey = undefined;
   };
   /** @param {any} target @param {()=>Promise<void>} write */
   const enqueue = (target, write) => {
@@ -132,13 +106,6 @@ export function createNativeModelLifecycle({
     const next = previous.catch(() => {}).then(write);
     queues.set(target, next);
     return next;
-  };
-  const unset = (target = service, permitted = () => true) => {
-    if (!target) return Promise.resolve();
-    return enqueue(target, async () => {
-      if (owners.get(target) === owner && permitted())
-        await target.set(MODEL_KEY_REF, MODEL_KEY_BLOCKED);
-    });
   };
   const safeFailure = () => {
     logEvent('WARN', 'Native model credential synchronization failed', {
@@ -152,7 +119,7 @@ export function createNativeModelLifecycle({
     timer.unref?.();
     return timer;
   };
-  /** True while the current inflight refresh is only writing the refusal marker. */
+  /** True while the current inflight refresh is waiting for route readiness. */
   let inflightWasDeferred = false;
   /** @returns {Promise<void>} */
   const refresh = () => {
@@ -192,10 +159,8 @@ export function createNativeModelLifecycle({
     const work = (async () => {
       try {
         if (!nativeModelRouteArmed) {
-          // Hold the refusal marker until Desktop confirms providers.auriga
-          // matches the install binding. Do not fetch or publish a usable key.
+          // Wait for the install binding without modifying the saved key.
           state = 'credential_unavailable';
-          await unset(target, current).catch(safeFailure);
           return;
         }
         const wallStart = now();
@@ -220,7 +185,6 @@ export function createNativeModelLifecycle({
         if (!current()) return;
         if (!nativeModelRouteArmed) {
           state = 'credential_unavailable';
-          await unset(target, current).catch(safeFailure);
           return;
         }
         const expiry = Date.parse(key?.expiresAt);
@@ -235,6 +199,7 @@ export function createNativeModelLifecycle({
           typeof key?.apiKey !== 'string' ||
           key.apiKey.length === 0 ||
           key.apiKey.length > 16384 ||
+          !/^[\x21-\x7e]+$/.test(key.apiKey) ||
           !Number.isFinite(expiry) ||
           expiry > wallStart + TTL + 30000 ||
           !usable()
@@ -244,15 +209,15 @@ export function createNativeModelLifecycle({
           if (!current()) return;
           if (!usable())
             throw new Error('model credential expired before write');
-          await target.set(MODEL_KEY_REF, key.apiKey);
-          if (!current() && owners.get(target) === owner) {
-            await target.set(
-              MODEL_KEY_REF,
-              bound() && valid() ? installedKey : MODEL_KEY_BLOCKED,
-            );
-          } else if (current() && usable()) {
-            // Commit the revision inside the write queue, before a queued
-            // expiry tombstone can run against this replacement credential.
+          // Only a successfully acquired, changed raw key may touch the store.
+          // Repeated responses can renew lifecycle metadata without rewriting it.
+          const saved =
+            typeof target.resolve === 'function'
+              ? (await target.resolve(MODEL_KEY_REF))?.value
+              : installedKey;
+          if (!current() || !usable()) return;
+          if (saved !== key.apiKey) await target.set(MODEL_KEY_REF, key.apiKey);
+          if (current() && usable()) {
             installedKey = key.apiKey;
             expiresAt = expiry;
             expiresMono = monoExpiry;
@@ -262,7 +227,6 @@ export function createNativeModelLifecycle({
         if (!current()) return;
         if (!usable()) {
           expiresAt = expiresMono = 0;
-          await unset(target, current);
           throw new Error('model credential expired during write');
         }
         const installed = revision;
@@ -278,9 +242,6 @@ export function createNativeModelLifecycle({
           }
           expiresAt = expiresMono = 0;
           state = 'credential_expired';
-          void unset(target, () => bound() && revision === installed).catch(
-            safeFailure,
-          );
         };
         expiryTimer = schedule(remaining(), expire);
         refreshTimer = schedule(Math.max(1000, remaining() - 60000), () => {
@@ -291,7 +252,6 @@ export function createNativeModelLifecycle({
         state = valid()
           ? 'credential_refresh_pending'
           : 'credential_unavailable';
-        if (!valid()) await unset(target, current).catch(safeFailure);
         if (!current()) return;
         safeFailure();
         clearTimer(refreshTimer);
@@ -311,7 +271,6 @@ export function createNativeModelLifecycle({
     return work;
   };
   const onRouteArmed = () => {
-    if (service) unsealNativeModelCredentialReads(service);
     if (!closed && signedIn && service) void refresh();
   };
   routeArmListeners.add(onRouteArmed);
@@ -320,33 +279,21 @@ export function createNativeModelLifecycle({
     authority = undefined;
     invalidate();
     state = closed ? 'closed' : 'sign_in_required';
-    return unset().catch(safeFailure);
+    return Promise.resolve();
   };
   return {
     async attach(/** @type {any} */ credentials) {
       if (closed) return () => {};
-      const old = service;
       const attached = ++binding;
       invalidate();
       service = credentials;
-      if (old && old !== credentials) {
-        unsealNativeModelCredentialReads(old);
-        await unset(old).catch(safeFailure);
-      }
       if (binding !== attached || closed) return () => {};
-      if (
-        typeof credentials?.set !== 'function' ||
-        typeof credentials?.unset !== 'function'
-      ) {
+      if (typeof credentials?.set !== 'function') {
         service = undefined;
         state = 'credentials_unavailable';
         return () => {};
       }
       owners.set(credentials, owner);
-      // Seal resolve before the durable value can be read for a model call,
-      // then write the refusal marker. Publishing waits for armNativeModelRoute.
-      if (!nativeModelRouteArmed) sealNativeModelCredentialReads(credentials);
-      await unset(credentials);
       if (binding !== attached || closed || service !== credentials)
         return () => {};
       state = 'sign_in_required';
@@ -357,8 +304,7 @@ export function createNativeModelLifecycle({
         invalidate();
         service = undefined;
         state = 'credentials_unavailable';
-        unsealNativeModelCredentialReads(credentials);
-        return unset(credentials).catch(safeFailure);
+        return Promise.resolve();
       };
     },
     // Compatibility for callers without an authority source. Runtime uses
@@ -389,10 +335,8 @@ export function createNativeModelLifecycle({
       authority = identity;
       signedIn = true;
       state = 'credential_unavailable';
-      // Queue the fence before any replacement write. Old requests cannot
-      // publish, and an already-running write is followed by this tombstone.
-      const cleared = unset().catch(safeFailure);
-      return Promise.all([cleared, refresh()]).then(() => {});
+      // Fence old responses in memory; retain the durable key until replacement.
+      return refresh();
     },
     suspend() {
       if (closed || suspended) return;
@@ -403,7 +347,7 @@ export function createNativeModelLifecycle({
       cancelRequest?.();
       cancelRequest = undefined;
       inflight = undefined;
-      // Keep the binding/expiry revision: expiry must still clear retained keys.
+      // Keep the binding/expiry revision: expiry still updates availability, without changing saved keys.
       state = valid() ? 'credential_refresh_pending' : 'credential_unavailable';
     },
     logout,

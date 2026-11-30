@@ -28,7 +28,7 @@ test('actual Node wire and protojson fixtures agree through dedicated typed norm
 });
 
 async function setup(t, kind = 'skill', restart = false) {
-  const f = catalogFixture(t, undefined, { kind });
+  const f = catalogFixture(t, undefined, { kind, desktop: false });
   const [{ Context }, { SkillRegistry }] = await Promise.all([
     load('cordis'),
     load('dsh-skill'),
@@ -168,6 +168,7 @@ async function setup(t, kind = 'skill', restart = false) {
     stateFile,
     bundles,
     operations,
+    manager,
     write,
     get view() {
       return view;
@@ -251,37 +252,117 @@ test('actual SkillRegistry exposes verified selected skill and removes it with a
   assert.equal(await f.ctx.skills.get('example'), undefined);
 });
 
-test('plugin enable/install/removal use exact manager outcomes, real active rows and durable restart receipts', async (t) => {
+test('dedicated receipt JSON preserves the strict agent field set through success and failure', async (t) => {
+  const f = await setup(t, 'plugin');
+  const fields = [
+    'schemaVersion',
+    'binding',
+    'viewId',
+    'intentDigest',
+    'status',
+    'reason',
+    'hostInstanceId',
+  ].sort();
+  const assertReceipt = (receipt) =>
+    assert.deepEqual(
+      Object.keys(JSON.parse(JSON.stringify(receipt))).sort(),
+      fields,
+    );
+  assertReceipt(f.resources.receipt());
+  const ready = await f.resources.reconcile();
+  assert.equal(ready.status, 'ready');
+  assertReceipt(ready);
+  assertReceipt(f.resources.receipt());
+  assertReceipt(await f.resources.verify());
+  f.setCurrent(() => ({ ...f.view, viewId: randomUUID() }));
+  await assert.rejects(f.resources.verify());
+  assert.equal(f.resources.receipt().status, 'failed');
+  assertReceipt(f.resources.receipt());
+});
+
+for (const throws of [false, true])
+  test(`selected skill remains readable when selected plugin observation fails (throws=${throws})`, async (t) => {
+    const f = await setup(t);
+    const plugin = catalogFixture(t, undefined, {
+      kind: 'plugin',
+      desktop: false,
+    });
+    for (const [digest, file, bytes] of [
+      [sha(plugin.raw), 'manifest.json', plugin.raw],
+      [sha(plugin.archive), 'payload.tgz', plugin.archive],
+    ]) {
+      const folder = join(f.artifactRoot, digest.slice(7));
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, file), bytes);
+    }
+    const intent = JSON.parse(readFileSync(f.intentFile, 'utf8'));
+    const resourceId = randomUUID();
+    intent.view.resources.push({
+      resourceId,
+      digest: sha(plugin.raw),
+      leaseId: randomUUID(),
+      expiresAt: 2000,
+    });
+    intent.resources.push({
+      resourceId,
+      manifestDigest: sha(plugin.raw),
+      artifactDigest: sha(plugin.archive),
+      artifactBytes: plugin.archive.length,
+      installationRevision: 1,
+    });
+    f.setView(intent.view, intent.resources);
+    if (throws)
+      f.manager.listBundles = async () => {
+        throw new Error('native inventory unavailable');
+      };
+    await f.resources.reconcile();
+    assert.match((await f.ctx.skills.get('example')).content, /Verified body/);
+    assert.equal(f.resources.receipt().status, 'ready');
+    assert.equal(f.resources.pluginObservation(), 'unknown');
+    assert.deepEqual(f.operations, []);
+    f.setCurrent(() => ({ ...f.view, viewId: randomUUID() }));
+    await assert.rejects(f.ctx.skills.get('example'));
+  });
+
+test('dedicated plugin observation never installs, enables or removes, even after restart or loss of authority', async (t) => {
   const f = await setup(t, 'plugin', true);
-  assert.equal((await f.resources.reconcile()).status, 'restart-required');
-  assert.deepEqual(
-    f.operations.map((row) => row[0]),
-    ['install', 'enable'],
-  );
-  assert.equal((await f.resources.reconcile()).status, 'restart-required');
-  assert.equal(f.operations.length, 2);
+  assert.equal((await f.resources.reconcile()).status, 'ready');
+  assert.equal(f.resources.pluginObservation(), 'unknown');
+  assert.deepEqual(f.operations, []);
+  const name = f.manifest.plugin.packageName;
+  f.bundles.set(name, {
+    name,
+    installed: true,
+    enabled: true,
+    version: '1.0.0',
+    rows: [{ entryId: 'native' }],
+  });
+  assert.equal((await f.resources.reconcile()).status, 'ready');
+  assert.equal(f.resources.pluginObservation(), 'available');
   const restarted = await f.restart();
   assert.equal((await restarted.reconcile()).status, 'ready');
   f.setView({ ...f.view, viewId: randomUUID(), resources: [] }, []);
-  assert.equal((await restarted.reconcile()).status, 'restart-required');
-  assert.deepEqual(
-    f.operations.slice(2).map((row) => row[0]),
-    ['enable', 'remove'],
-  );
-  assert.equal(
-    JSON.parse(readFileSync(f.stateFile, 'utf8')).pending.status,
-    'restart-required',
-  );
+  assert.equal((await restarted.reconcile()).status, 'ready');
+  assert.equal(f.bundles.get(name).enabled, true);
+  assert.deepEqual(f.operations, []);
 });
 
-test('failed active plugin and busy native work cannot be reported ready or mutated', async (t) => {
+test('native uninstall or inactive plugin is not repaired by dedicated observation', async (t) => {
   const f = await setup(t, 'plugin');
-  f.setIdle(false);
-  assert.equal((await f.resources.reconcile()).status, 'applying');
-  assert.equal(f.operations.length, 0);
-  f.setIdle(true);
+  const name = f.manifest.plugin.packageName;
+  f.bundles.set(name, {
+    name,
+    installed: true,
+    enabled: true,
+    version: '1.0.0',
+    rows: [{ entryId: 'native' }],
+  });
   assert.equal((await f.resources.reconcile()).status, 'ready');
-  f.bundles.values().next().value.active = false;
-  assert.equal((await f.resources.reconcile()).status, 'failed');
-  await assert.rejects(f.resources.verify());
+  f.bundles.get(name).active = false;
+  assert.equal((await f.resources.reconcile()).status, 'ready');
+  assert.equal(f.resources.pluginObservation(), 'unknown');
+  f.bundles.clear();
+  assert.equal((await f.resources.verify()).status, 'ready');
+  assert.equal(f.resources.pluginObservation(), 'unknown');
+  assert.deepEqual(f.operations, []);
 });

@@ -25,6 +25,8 @@ import {
 import { canonicalize, parseStrictJson } from './json.mjs';
 import { requireSchema } from './schema.mjs';
 
+const sharedSkillEnabled = (i) =>
+  i.resource.identity.kind === 'skill' && installationEnabled(i);
 const identityMatches = (a, b) =>
   ['tenantId', 'ownerId', 'hostId'].every((k) => a[k] === b[k]);
 const retryError = (message) =>
@@ -69,8 +71,6 @@ export class Supervisor {
       time: options.time,
       stopTree: () => tree.stopTree(),
       isStopped: () => tree.isStopped(),
-      clearPlugins: options.clearPlugins,
-      pluginsCleared: options.pluginsCleared,
       trust: () => this.trust,
     });
     this.watermarks = join(this.guardian.directory, 'high-watermarks.json');
@@ -190,7 +190,11 @@ export class Supervisor {
         state,
         ledgers,
         marks: this.marks(),
-        disableReceipt: this.disableReceipt(state, ledgers),
+        disableReceipt:
+          this.guardian.cleared() &&
+          !ledgers.some((s) => s.ledger.installations.some(sharedSkillEnabled))
+            ? null
+            : this.disableReceipt(state, ledgers),
       };
     });
   }
@@ -210,14 +214,24 @@ export class Supervisor {
     }
     return { privateOnly: true };
   }
-  async prepare() {
+  async prepareForUpdate() {
     await this.recoverLock();
-    // A launcher crash leaves a trusted process journal; stop it before recovery or updates.
+    // Updates need exclusive, stopped writers, not successful plugin maintenance.
+    // Never weaken this boundary when plugin isolation itself is broken.
     if (!(await this.tree.isStopped())) await this.tree.stopTree();
+    if (!(await this.tree.isStopped())) throw new Error('writers remain alive');
+  }
+  async prepare() {
+    await this.prepareForUpdate();
     const state = this.guardian.locked(() => this.guardian.read());
     if (
-      state?.pendingIsolation ||
-      (state && !['active', 'private_only'].includes(state.guardian.state))
+      (state?.pendingIsolation ||
+        (state &&
+          !['active', 'private_only'].includes(state.guardian.state))) &&
+      (!this.guardian.cleared() ||
+        observeLedgers(this.home).some((s) =>
+          s.ledger.installations.some(sharedSkillEnabled),
+        ))
     )
       await this.guardian.disable('verification_failed');
     await this.reconcile(true);
@@ -302,6 +316,17 @@ export class Supervisor {
     const snapshot = this.snapshot(),
       old = snapshot.state;
     this.lastState = old;
+    // Plugin-only ledgers, including legacy guardian/pending state, are observations.
+    // They cannot stop DSH or isolate the shared-skill view on identity/lease changes.
+    if (
+      this.guardian.cleared() &&
+      !snapshot.ledgers.some((s) =>
+        s.ledger.installations.some(sharedSkillEnabled),
+      )
+    ) {
+      this.privateOnly = true;
+      return { privateOnly: true };
+    }
     if (this.shellSnapshot) {
       const shell = this.shellSnapshot();
       const identity = shell?.identity;
@@ -313,7 +338,7 @@ export class Supervisor {
         identity &&
         snapshot.ledgers.every(
           (entry) =>
-            !entry.ledger.installations.some(installationEnabled) ||
+            !entry.ledger.installations.some(sharedSkillEnabled) ||
             (entry.ledger.tenantId === identity.tenantId &&
               entry.ledger.ownerId === identity.memberId &&
               entry.ledger.hostId === identity.deviceId),
@@ -353,7 +378,7 @@ export class Supervisor {
       return { privateOnly: true };
     }
     const candidates = snapshot.ledgers.filter((s) =>
-      s.ledger.installations.some(installationEnabled),
+      s.ledger.installations.some(sharedSkillEnabled),
     );
     if (!candidates.length) {
       if (old?.guardian.state === 'active' || !this.guardian.cleared()) {
@@ -425,13 +450,26 @@ export class Supervisor {
         const ledger = readRecord(this.authorizedLedger, 'UnifiedLedgerFile');
         if (identityMatches(ledger, candidate.ledger))
           previous = acceptedView(
-            { directory: candidate.directory, ledger },
+            {
+              directory: candidate.directory,
+              ledger: {
+                ...ledger,
+                installations: ledger.installations.filter(sharedSkillEnabled),
+              },
+            },
             this.trust,
             new Date(this.now()).toISOString(),
           );
       }
       const verified = verifySnapshot(
-        candidate,
+        {
+          ...candidate,
+          ledger: {
+            ...candidate.ledger,
+            installations:
+              candidate.ledger.installations.filter(sharedSkillEnabled),
+          },
+        },
         this.trust,
         snapshot.marks,
         new Date(this.now()).toISOString(),
@@ -450,7 +488,7 @@ export class Supervisor {
         old.clock.bootId !== sample.bootId;
       const issued = Math.min(
         ...candidate.ledger.installations
-          .filter(installationEnabled)
+          .filter(sharedSkillEnabled)
           .map((i) => Date.parse(i.resource.envelope.statement.issuedAt)),
       );
       if (fresh && issued < this.startedAt - (old ? 0 : 120000))
@@ -578,7 +616,7 @@ export class Supervisor {
         );
         if (
           candidate.ledger.installations
-            .filter(installationEnabled)
+            .filter(sharedSkillEnabled)
             .every((i) => i.state !== 'applying')
         ) {
           if (

@@ -574,9 +574,14 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
         r -> bound(r, c, body, etag, false),
         r -> {
           var doc = bound(r, c, body, etag, false);
-          if (installation(r, c, uuid(body.path("identity"), "packageId"))
-                  .get("collected_generation")
-              != null) throw CatalogStatePolicy.conflict();
+          // Member plugin reports describe native DSH facts, not acknowledgements of cloud intent.
+          // Old plugin removal tombstones must not permanently reject a later native reinstall.
+          boolean pluginObservation =
+              "plugin".equals(doc.path("resource").path("identity").path("kind").asString());
+          if (!pluginObservation
+              && installation(r, c, uuid(body.path("identity"), "packageId"))
+                      .get("collected_generation")
+                  != null) throw CatalogStatePolicy.conflict();
           if (!CatalogStatePolicy.tuple(
               doc.path("resource"),
               doc.path("selectionRevision").asLong(),
@@ -585,12 +590,14 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
               "member")) throw CatalogStatePolicy.conflict();
           String state = body.path("state").asString();
           if (Set.of("applied", "disabled", "removed").contains(state)
-              && !CatalogStatePolicy.acknowledged(
-                  doc.path("resource"),
-                  doc.path("selectionRevision").asLong(),
-                  doc.path("generation").asLong(),
-                  body,
-                  "member")) throw CatalogStatePolicy.conflict();
+              && (pluginObservation
+                  ? doc.path("generation").asLong() != body.path("observedGeneration").asLong()
+                  : !CatalogStatePolicy.acknowledged(
+                      doc.path("resource"),
+                      doc.path("selectionRevision").asLong(),
+                      doc.path("generation").asLong(),
+                      body,
+                      "member"))) throw CatalogStatePolicy.conflict();
           // The contract requires member; the server never derives node trust from this body.
           var report = body.deepCopy();
           report.put("reportSource", "member");
@@ -613,7 +620,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
               installation(r, c, uuid(body.path("identity"), "packageId")),
               doc,
               counter(body, "installationRevision"));
-          if (state.equals("removed")) {
+          if (state.equals("removed") && !pluginObservation) {
             var next = doc.deepCopy().put("generation", doc.path("generation").asLong() + 1);
             db.update(
                 "UPDATE resource.catalog_installation SET document=CAST(:doc AS jsonb),collected_generation=:generation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg AND revision=:revision",
