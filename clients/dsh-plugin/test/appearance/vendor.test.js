@@ -57,7 +57,10 @@ test('vendored client keeps late host-restore ownership across dispose races', (
   const client = readFileSync(join(appearance, 'client-bundle.js'), 'utf8');
   assert.match(client, /let sessionAlive = true/);
   assert.match(client, /const myOnHostReady = \(\) =>/);
-  assert.match(client, /if \(onHostReady === myOnHostReady\) onHostReady = null/);
+  assert.match(
+    client,
+    /if \(onHostReady === myOnHostReady\) onHostReady = null/,
+  );
   assert.match(client, /onHostReady = myOnHostReady/);
   assert.doesNotMatch(
     client,
