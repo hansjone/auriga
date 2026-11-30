@@ -33,7 +33,11 @@ test(
           windowsHide: true,
         })
         .trim();
-      if (short && /~/.test(short) && short.toLowerCase() !== longRoot.toLowerCase())
+      if (
+        short &&
+        /~/.test(short) &&
+        short.toLowerCase() !== longRoot.toLowerCase()
+      )
         root = short;
     } catch {
       // Keep the long path when short-name lookup is unavailable.
