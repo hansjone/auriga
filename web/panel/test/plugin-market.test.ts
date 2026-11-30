@@ -157,25 +157,17 @@ describe('plugin market', () => {
     },
   );
 
-  it.each([408, 503, 200])(
-    'keeps uncertain installation fenced after polling expires (%s)',
+  it.each([408, 503])(
+    'releases the write fence after uncertain install polling expires (%s)',
     async (status) => {
       vi.useFakeTimers();
-      let resolved = false;
-      const row = {
-        state: 'failed',
-        installationRevision: 1,
-        resource: {
-          identity: { packageId: 'tool', versionId: 'v1', kind: 'plugin' },
-        },
-      };
       const host = vi.fn(async (path: string) => {
         if (path.startsWith('catalog/packages'))
           return Response.json({ items: [] });
         if (path === 'catalog/installations')
           return Response.json({
             identity: { ownerId: 'member' },
-            items: resolved ? [row] : [],
+            items: [],
           });
         if (path === 'catalog/plugin-progress')
           return Response.json({ operation: null });
@@ -191,33 +183,80 @@ describe('plugin market', () => {
       try {
         await catalog.refresh();
         await catalog.act(input, 'plugin');
-        await vi.advanceTimersByTimeAsync(301000);
-        expect(catalog.isTrackingPlugin('tool')).toBe(true);
+        // Observation budget + up to seven 10s reconciles, then unlock.
+        await vi.advanceTimersByTimeAsync(370000);
+        expect(catalog.isTrackingPlugin('tool')).toBe(false);
+        expect(catalog.pendingPluginResult).toBeUndefined();
         expect(catalog.pluginOperation).toBeUndefined();
-        catalog.rejectAccess(
-          Object.assign(new ResourceDiagnosticError('unauthenticated'), {
-            status: 401,
-          }),
-        );
-        expect(catalog.isTrackingPlugin('tool')).toBe(true);
-        expect(catalog.stale).toBe(true);
-        await catalog.refresh();
-        await expect(catalog.act(input, 'plugin')).rejects.toThrow(
-          'unavailable',
-        );
+        expect(catalog.error).toMatchObject({
+          reason: 'platform_unreachable',
+        });
         expect(
           host.mock.calls.filter(([path]) => path === 'catalog/actions'),
         ).toHaveLength(1);
-        resolved = true;
-        await catalog.refresh();
-        expect(catalog.isTrackingPlugin('tool')).toBe(false);
-        expect(catalog.snapshot?.installations.items[0].state).toBe('failed');
       } finally {
         catalog.dispose();
         vi.useRealTimers();
       }
     },
   );
+
+  it('keeps a successful install selection fenced until an authoritative row appears', async () => {
+    vi.useFakeTimers();
+    let resolved = false;
+    const row = {
+      state: 'failed',
+      installationRevision: 1,
+      resource: {
+        identity: { packageId: 'tool', versionId: 'v1', kind: 'plugin' },
+      },
+    };
+    const host = vi.fn(async (path: string) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member' },
+          items: resolved ? [row] : [],
+        });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({ operation: null });
+      return Response.json({}, { status: 200 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    const input = {
+      packageId: 'tool',
+      versionId: 'v1',
+      revision: 0,
+      action: 'install',
+    };
+    try {
+      await catalog.refresh();
+      await catalog.act(input, 'plugin');
+      await vi.advanceTimersByTimeAsync(301000);
+      expect(catalog.isTrackingPlugin('tool')).toBe(true);
+      expect(catalog.pluginOperation).toBeUndefined();
+      catalog.rejectAccess(
+        Object.assign(new ResourceDiagnosticError('unauthenticated'), {
+          status: 401,
+        }),
+      );
+      expect(catalog.isTrackingPlugin('tool')).toBe(true);
+      expect(catalog.stale).toBe(true);
+      await catalog.refresh();
+      await expect(catalog.act(input, 'plugin')).rejects.toThrow('unavailable');
+      expect(
+        host.mock.calls.filter(([path]) => path === 'catalog/actions'),
+      ).toHaveLength(1);
+      resolved = true;
+      await catalog.refresh();
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      expect(catalog.snapshot?.installations.items[0].state).toBe('failed');
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
 
   it('stops polling an unchanged stuck operation and releases the write fence after the budget', async () => {
     vi.useFakeTimers();
