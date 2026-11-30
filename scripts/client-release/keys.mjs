@@ -34,10 +34,26 @@ function windows(path, kind) {
   };
   let result;
   try {
-    result = kind === 'verify'
-      ? spawnReleaseHelper('verify-private-path.ps1', command, flags, [], options)
-      : spawnSync(command, [...flags, '-File',
-        join(ROOT, 'scripts/resource-keys/protect-private-path.ps1'), '-Kind', kind], options);
+    result =
+      kind === 'verify'
+        ? spawnReleaseHelper(
+            'verify-private-path.ps1',
+            command,
+            flags,
+            [],
+            options,
+          )
+        : spawnSync(
+            command,
+            [
+              ...flags,
+              '-File',
+              join(ROOT, 'scripts/resource-keys/protect-private-path.ps1'),
+              '-Kind',
+              kind,
+            ],
+            options,
+          );
   } catch (error) {
     // Staging/spawn/cleanup exceptions must not expose the sensitive input path.
     throw privateKeyFailure({ error }, path);

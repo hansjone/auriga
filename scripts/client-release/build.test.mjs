@@ -121,17 +121,23 @@ test('launchOfflineBuild respects explicit --temp and rejects temp inside readon
 test('integrity preflight failure stops before creating output or launching worker', (t) => {
   const base = makeTempDir(t, 'auriga-client-integrity-');
   const out = join(base, 'out');
-  assert.throws(() => launchOfflineBuild(
-    { out }, { directory: join(base, 'kit') }, {
-      root: base,
-      checkIntegrity: (path, options) => {
-        assert.equal(path, out);
-        assert.equal(options.directory, true);
-        throw new Error('Unsafe Low mandatory label');
-      },
-      spawn: () => assert.fail('worker must not start'),
-    },
-  ), /Unsafe Low/);
+  assert.throws(
+    () =>
+      launchOfflineBuild(
+        { out },
+        { directory: join(base, 'kit') },
+        {
+          root: base,
+          checkIntegrity: (path, options) => {
+            assert.equal(path, out);
+            assert.equal(options.directory, true);
+            throw new Error('Unsafe Low mandatory label');
+          },
+          spawn: () => assert.fail('worker must not start'),
+        },
+      ),
+    /Unsafe Low/,
+  );
   assert.equal(existsSync(out), false);
 });
 

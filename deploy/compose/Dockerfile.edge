@@ -26,7 +26,7 @@ COPY web/admin/public ./web/admin/public
 COPY web/admin/src ./web/admin/src
 COPY web/admin/index.html web/admin/vite.config.ts ./web/admin/
 COPY web/panel/src ./web/panel/src
-COPY web/panel/vite.config.ts web/panel/tsconfig.json ./web/panel/
+COPY web/panel/vite.config.ts web/panel/tsconfig.json web/panel/DSH-MARKET-LICENSE.txt ./web/panel/
 RUN pnpm gen:api \
   && pnpm gen:steps \
   && pnpm --filter @auriga/portal build \

@@ -268,11 +268,13 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
   // Real win-x64 release builds must run on Windows (CLI still hard-fails via
   // checkWindowsBuildIntegrity). Linux CI only exercises the packaging harness
   // with injected spawn/checkIntegrity hooks and must not trip the host gate.
-  (hooks.checkIntegrity ??
+  (
+    hooks.checkIntegrity ??
     ((path, opts) => {
       if (process.platform !== 'win32') return;
       checkWindowsBuildIntegrity(path, opts);
-    }))(out, {
+    })
+  )(out, {
     target: options.target,
     directory: true,
   });
@@ -552,7 +554,8 @@ export async function buildWorker(optionsFile, hooks = {}) {
     throw new Error('离线构建检测到被拒绝的联网尝试');
   const packageArchive = result.exe ?? result.archive;
   if (target.target === 'win-x64') {
-    if (!result.exe) throw new Error('Windows build did not produce an executable');
+    if (!result.exe)
+      throw new Error('Windows build did not produce an executable');
     checkWindowsBuildIntegrity(result.exe, { target: target.target });
   }
   const record = makeRelease({

@@ -249,7 +249,10 @@ test('startup migration patches only missing Auriga with CAS and preserves subse
       }),
       'updated',
     );
-    assert.equal(value.providers.auriga.baseURL, 'https://rebound.example/ai/v1');
+    assert.equal(
+      value.providers.auriga.baseURL,
+      'https://rebound.example/ai/v1',
+    );
     assert.equal(value.providers.auriga.apiKeyEnv, MODEL_CREDENTIAL_REF);
     // Rebind must leave subsequent personal edits untouched.
     if (providers.personal)

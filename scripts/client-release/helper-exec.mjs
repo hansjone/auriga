@@ -35,7 +35,9 @@ function directoryChain(path) {
   for (const current of chain) {
     const stat = lstatSync(current);
     if (stat.isSymbolicLink() || !stat.isDirectory())
-      throw new Error('Helper execution root/ancestor must be a real directory');
+      throw new Error(
+        'Helper execution root/ancestor must be a real directory',
+      );
   }
 }
 function regular(path) {
@@ -64,7 +66,9 @@ export function spawnReleaseHelper(
     spawn(command, [...beforeFile, '-File', script, ...afterFile], options);
   if (rootValue === undefined || rootValue === '') return run(source);
   if (typeof rootValue !== 'string' || !isAbsolute(rootValue))
-    throw new Error('AURIGA_CLIENT_EXEC_ROOT must be an absolute existing directory');
+    throw new Error(
+      'AURIGA_CLIENT_EXEC_ROOT must be an absolute existing directory',
+    );
   const root = resolve(rootValue);
   directoryChain(root);
   const rootIdentity = lstatSync(root);
