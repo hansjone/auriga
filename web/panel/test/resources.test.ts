@@ -636,9 +636,9 @@ it('shows indeterminate accessible progress within an applying plugin card', asy
   expect(slot.text()).not.toContain('Refresh');
   const progressSlots = w.findAll('.resource-install-progress');
   expect(progressSlots).toHaveLength(1);
-  expect(progressSlots.every((item) => item.element.closest('.resource-card'))).toBe(
-    true,
-  );
+  expect(
+    progressSlots.every((item) => item.element?.closest('.resource-card')),
+  ).toBe(true);
 });
 
 it('does not label an uncompleted plugin installation as an update', async () => {

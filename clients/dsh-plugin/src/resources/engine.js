@@ -178,6 +178,7 @@ export async function openMemberResources(options) {
       ].includes(envelope.statement.arch)
     )
       refuse();
+    const verifiedAt = now();
     await gate.check(download.wire, download.archive, {
       expected: {
         tenantId: identity.tenantId,
@@ -194,7 +195,7 @@ export async function openMemberResources(options) {
         sizeBytes: ref.version.sizeBytes,
       },
       releaseKeys: trusted.releaseKeys,
-      now: now(),
+      now: verifiedAt,
     });
     await validateArchive(download.archive, {
       name: ref.pack.name,
@@ -224,7 +225,15 @@ export async function openMemberResources(options) {
     } finally {
       await handle?.close();
     }
-    return file;
+    return {
+      file,
+      admit: () =>
+        gate.admit(download.wire, download.archive, {
+          expected: { ...envelope, sizeBytes: ref.version.sizeBytes },
+          releaseKeys: trusted.releaseKeys,
+          now: verifiedAt,
+        }),
+    };
   }
   /** @param {any} pack @param {string} action */
   function policy(pack, action) {
@@ -264,14 +273,14 @@ export async function openMemberResources(options) {
     const { packageId, versionId, action, key } = op.input;
     const ref = await activeApi().reference(packageId, versionId);
     policy(ref.pack, action);
-    let file, verifiedEnvelope, verifiedWire;
+    let file, admit, verifiedEnvelope, verifiedWire;
     if (['install', 'enable'].includes(action)) {
       if (!ref.pack.enabled || ref.version.state !== 'published')
         refuse('resource.state_conflict');
       // Ticket issuance/consumption never retries automatically. A new attempt
       // receives fresh keys even when a selection intent is being recovered.
       const download = await activeApi().download(ref);
-      file = await verifyDownload(ref, download);
+      ({ file, admit } = await verifyDownload(ref, download));
       verifiedEnvelope = download.envelope;
       verifiedWire = download.wire;
     }
@@ -328,8 +337,10 @@ export async function openMemberResources(options) {
       if (action !== 'install') refuse('common.forbidden');
       if (actual?.state === 'unknown' || actual?.installed)
         refuse('resource.state_conflict');
-      if (!file) refuse('resource.apply_failed');
-      if (await changed(await host.install(file, record.name))) return;
+      if (!file || !admit) refuse('resource.apply_failed');
+      const outcome = await host.install(file, record.name);
+      await admit();
+      if (await changed(outcome)) return;
       actual = await host.observe(record.name);
       record.localVersion = actual?.installed ? actual.version : null;
       record.localEnabled = actual?.installed && actual.enabled === true;
@@ -451,6 +462,15 @@ export async function openMemberResources(options) {
         items.push(await observedProjection(record));
     return { identity, items, reportSource: 'member', offline: false };
   }
+  async function authenticatedSync() {
+    try {
+      activeApi().check();
+    } catch (error) {
+      if (/** @type {any} */ (error).code === 'common.unauthenticated') return;
+      throw error;
+    }
+    return sync();
+  }
   let watching = false,
     refreshed = 0;
   const timer = setInterval(() => {
@@ -460,7 +480,7 @@ export async function openMemberResources(options) {
       const refresh = now() - refreshed >= 30000;
       if (refresh) {
         refreshed = now();
-        await sync();
+        await authenticatedSync();
       }
     })
       .catch(() => {})
@@ -533,8 +553,8 @@ export async function openMemberResources(options) {
         return projection(record);
       });
     },
-    monitor: () => serial(sync),
-    enforce: () => serial(sync),
+    monitor: () => serial(authenticatedSync),
+    enforce: () => serial(authenticatedSync),
     cachedRevocations: () => state.revocation?.list,
     /** @param {any} list */
     acceptRevocations(list) {

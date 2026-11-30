@@ -129,13 +129,6 @@ export function createDedicatedResources(
   )
     fail('common.unavailable');
   const manager = ctx.get?.('pluginManager') ?? ctx.pluginManager;
-  if (
-    !manager ||
-    !['listBundles', 'listPlugins'].every(
-      (key) => typeof manager[key] === 'function',
-    )
-  )
-    fail('common.unavailable');
   let closed = false,
     running,
     verified,
@@ -247,9 +240,10 @@ export function createDedicatedResources(
   }
   async function observeAll(intent, wanted) {
     await fence(intent);
+    const plugins = wanted.filter((entry) => entry.kind === 'plugin');
+    if (!plugins.length) return true;
     const actual = await inventory(manager);
     await fence(intent);
-    const plugins = wanted.filter((entry) => entry.kind === 'plugin');
     for (const entry of plugins) {
       const row = observed(actual, entry.name);
       if (
@@ -287,7 +281,13 @@ export function createDedicatedResources(
       }
       // This observer never repairs drift or enforces cloud ownership on DSH.
       // Skill materialization remains independent of native plugin availability.
-      const pluginsObserved = await observeAll(intent, wanted);
+      let pluginsObserved = false;
+      try {
+        pluginsObserved = await observeAll(intent, wanted);
+      } catch {
+        // Native inventory failure is diagnostic, not a skill admission failure.
+      }
+      await fence(intent);
       const nextDefinitions = new Map(
         wanted
           .filter((entry) => entry.kind === 'skill')
@@ -310,8 +310,9 @@ export function createDedicatedResources(
         binding: clone(binding),
         viewId: intent.value.view.viewId,
         intentDigest: intent.intentDigest,
-        status: pluginsObserved ? 'ready' : 'failed',
-        reason: pluginsObserved ? 'verified' : 'resource.apply_failed',
+        status: 'ready',
+        reason: 'verified',
+        pluginObservation: pluginsObserved ? 'available' : 'unknown',
         hostInstanceId: instanceId,
       };
       verified = { normalized: intent.normalized, observedAt: now() };

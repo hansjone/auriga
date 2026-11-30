@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { resourceHost } from '../../src/resources/host.js';
 import { catalogFixture } from './catalog-fixture.js';
 import { catalogService } from './broker-fixture.js';
@@ -133,7 +136,7 @@ test('native adapter exposes only observe/install and lets native installation c
     }),
   });
   assert.deepEqual(Object.keys(host).sort(), ['install', 'observe']);
-  await host.install('D:/example.tgz', 'example');
+  await host.install(join(tmpdir(), 'example.tgz'), 'example');
   assert.equal(calls.length, 1);
   assert.equal(Object.hasOwn(calls[0].options, 'enabled'), false);
 });
@@ -149,9 +152,12 @@ test('native adapter refuses replacement and treats observation failures as unkn
         installBundle: async () => assert.fail('replacement forbidden'),
       }),
     });
-    await assert.rejects(host.install('D:/example.tgz', 'example'), {
-      code: 'resource.state_conflict',
-    });
+    await assert.rejects(
+      host.install(join(tmpdir(), 'example.tgz'), 'example'),
+      {
+        code: 'resource.state_conflict',
+      },
+    );
   }
   const host = resourceHost({
     get: () => ({
@@ -240,6 +246,42 @@ test('native install failure is surfaced and list never retries', async (t) => {
   assert.deepEqual(f.calls, ['install']);
 });
 
+test('explicit plugin install respects the inherited Guardian high water without native writes', async (t) => {
+  const f = setup(t, { releaseSequence: 2 });
+  f.allow();
+  const result = await f.service.apply(f.input);
+  assert.ok(result.installation.pluginFailure);
+  assert.deepEqual(f.calls, []);
+});
+
+test('failed explicit install leaves release high water uncommitted', async (t) => {
+  const f = setup(t, { releaseSequence: 2 });
+  f.pluginHost.install = async () => {
+    throw Object.assign(new Error('native install failed'), {
+      code: 'resource.apply_failed',
+    });
+  };
+  await assert.rejects(f.service.apply(f.input), {
+    code: 'resource.apply_failed',
+  });
+  const persisted = JSON.parse(
+    readFileSync(
+      join(
+        f.home,
+        'auriga/resources',
+        f.who.tenantId,
+        f.who.ownerId,
+        f.who.hostId,
+        'plugin-release',
+        f.packageId,
+        'ledger.json',
+      ),
+      'utf8',
+    ),
+  );
+  assert.deepEqual(persisted.watermarks.entries, []);
+});
+
 test('restart-required native outcome does not trigger follow-up enable or reinstall', async (t) => {
   const f = setup(t);
   f.pluginHost.install = async () => {
@@ -253,7 +295,7 @@ test('restart-required native outcome does not trigger follow-up enable or reins
   assert.deepEqual(f.calls, ['install']);
 });
 
-test('plugin observation and explicit install work without guardian storage', async (t) => {
+test('plugin observation works without storage but explicit install fails closed', async (t) => {
   const f = setup(t);
   const service = catalogService({
     ...f,
@@ -267,9 +309,64 @@ test('plugin observation and explicit install work without guardian storage', as
     (await service.list()).items[0].pluginObservation.state,
     'not_installed',
   );
-  assert.equal((await service.apply(f.input)).installation.state, 'applied');
-  assert.deepEqual(f.calls, ['install']);
+  await assert.rejects(service.apply(f.input), {
+    code: 'resource.storage_unavailable',
+  });
+  assert.deepEqual(f.calls, []);
 });
+
+for (const restartRequired of [false, true])
+  test(`explicit install persists release 2 and refuses release 1 after reopening (restart=${restartRequired})`, async (t) => {
+    const keys = {
+      release: generateKeyPairSync('ed25519'),
+      revocation: generateKeyPairSync('ed25519'),
+    };
+    const f = setup(t, { ...keys, releaseSequence: 2 });
+    if (restartRequired)
+      f.pluginHost.install = async () => {
+        f.calls.push('install');
+        return { restartRequired: true };
+      };
+    await f.service.apply(f.input);
+    const persisted = JSON.parse(
+      readFileSync(
+        join(
+          f.home,
+          'auriga/resources',
+          f.who.tenantId,
+          f.who.ownerId,
+          f.who.hostId,
+          'plugin-release',
+          f.packageId,
+          'ledger.json',
+        ),
+        'utf8',
+      ),
+    );
+    assert.equal(persisted.watermarks.entries[0].releaseSequence, 2);
+    const lower = setup(t, { ...keys, home: f.home, releaseSequence: 1 });
+    const result = await lower.service.apply(lower.input);
+    assert.ok(result.installation.pluginFailure);
+    assert.deepEqual(lower.calls, []);
+    assert.equal(
+      JSON.parse(
+        readFileSync(
+          join(
+            f.home,
+            'auriga/resources',
+            f.who.tenantId,
+            f.who.ownerId,
+            f.who.hostId,
+            'plugin-release',
+            f.packageId,
+            'ledger.json',
+          ),
+          'utf8',
+        ),
+      ).watermarks.entries[0].releaseSequence,
+      2,
+    );
+  });
 
 test('native restart-required is retained even when native inventory has not appeared yet', async (t) => {
   const f = setup(t);

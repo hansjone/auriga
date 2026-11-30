@@ -28,7 +28,7 @@ test('actual Node wire and protojson fixtures agree through dedicated typed norm
 });
 
 async function setup(t, kind = 'skill', restart = false) {
-  const f = catalogFixture(t, undefined, { kind });
+  const f = catalogFixture(t, undefined, { kind, desktop: false });
   const [{ Context }, { SkillRegistry }] = await Promise.all([
     load('cordis'),
     load('dsh-skill'),
@@ -168,6 +168,7 @@ async function setup(t, kind = 'skill', restart = false) {
     stateFile,
     bundles,
     operations,
+    manager,
     write,
     get view() {
       return view;
@@ -251,9 +252,54 @@ test('actual SkillRegistry exposes verified selected skill and removes it with a
   assert.equal(await f.ctx.skills.get('example'), undefined);
 });
 
+for (const throws of [false, true])
+  test(`selected skill remains readable when selected plugin observation fails (throws=${throws})`, async (t) => {
+    const f = await setup(t);
+    const plugin = catalogFixture(t, undefined, {
+      kind: 'plugin',
+      desktop: false,
+    });
+    for (const [digest, file, bytes] of [
+      [sha(plugin.raw), 'manifest.json', plugin.raw],
+      [sha(plugin.archive), 'payload.tgz', plugin.archive],
+    ]) {
+      const folder = join(f.artifactRoot, digest.slice(7));
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, file), bytes);
+    }
+    const intent = JSON.parse(readFileSync(f.intentFile, 'utf8'));
+    const resourceId = randomUUID();
+    intent.view.resources.push({
+      resourceId,
+      digest: sha(plugin.raw),
+      leaseId: randomUUID(),
+      expiresAt: 2000,
+    });
+    intent.resources.push({
+      resourceId,
+      manifestDigest: sha(plugin.raw),
+      artifactDigest: sha(plugin.archive),
+      artifactBytes: plugin.archive.length,
+      installationRevision: 1,
+    });
+    f.setView(intent.view, intent.resources);
+    if (throws)
+      f.manager.listBundles = async () => {
+        throw new Error('native inventory unavailable');
+      };
+    await f.resources.reconcile();
+    assert.match((await f.ctx.skills.get('example')).content, /Verified body/);
+    assert.equal(f.resources.receipt().status, 'ready');
+    assert.equal(f.resources.receipt().pluginObservation, 'unknown');
+    assert.deepEqual(f.operations, []);
+    f.setCurrent(() => ({ ...f.view, viewId: randomUUID() }));
+    await assert.rejects(f.ctx.skills.get('example'));
+  });
+
 test('dedicated plugin observation never installs, enables or removes, even after restart or loss of authority', async (t) => {
   const f = await setup(t, 'plugin', true);
-  assert.equal((await f.resources.reconcile()).status, 'failed');
+  assert.equal((await f.resources.reconcile()).status, 'ready');
+  assert.equal(f.resources.receipt().pluginObservation, 'unknown');
   assert.deepEqual(f.operations, []);
   const name = f.manifest.plugin.packageName;
   f.bundles.set(name, {
@@ -284,8 +330,10 @@ test('native uninstall or inactive plugin is not repaired by dedicated observati
   });
   assert.equal((await f.resources.reconcile()).status, 'ready');
   f.bundles.get(name).active = false;
-  assert.equal((await f.resources.reconcile()).status, 'failed');
+  assert.equal((await f.resources.reconcile()).status, 'ready');
+  assert.equal(f.resources.receipt().pluginObservation, 'unknown');
   f.bundles.clear();
-  await assert.rejects(f.resources.verify());
+  assert.equal((await f.resources.verify()).status, 'ready');
+  assert.equal(f.resources.receipt().pluginObservation, 'unknown');
   assert.deepEqual(f.operations, []);
 });

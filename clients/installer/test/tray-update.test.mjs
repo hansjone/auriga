@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tempBase } from './helpers.mjs';
 
-const source = readFileSync(new URL('../windows/tray/Tray.cs', import.meta.url), 'utf8');
+const source = readFileSync(
+  new URL('../windows/tray/Tray.cs', import.meta.url),
+  'utf8',
+);
 
 test('tray automatic download completion stays silent and schedules retry', () => {
   const start = source.indexOf('    void DownloadUpdate(bool background)');
@@ -16,7 +19,10 @@ test('tray automatic download completion stays silent and schedules retry', () =
   assert.match(download, /downloadForm = null;/);
   assert.match(download, /downloadingUpdate = false;/);
   assert.match(download, /updateRetryFailures = 0;/);
-  assert.match(source, /if \(busy \|\| updateApplying \|\| restarting \|\| exiting\) return;\s*checkTimer\.Interval = 6 \* 3600 \* 1000;/);
+  assert.match(
+    source,
+    /if \(busy \|\| updateApplying \|\| restarting \|\| exiting\) return;\s*checkTimer\.Interval = 6 \* 3600 \* 1000;/,
+  );
 });
 
 // Compile the actual production methods, not JS translations. Infrastructure is
@@ -29,12 +35,16 @@ function method(name) {
   return source.slice(start, next);
 }
 
-test('tray update: compiled C# retry cap, shared download observer and merged manual intent',
-  { skip: process.platform !== 'win32', timeout: 60000 }, (t) => {
+test(
+  'tray update: compiled C# retry cap, shared download observer and merged manual intent',
+  { skip: process.platform !== 'win32', timeout: 60000 },
+  (t) => {
     const base = tempBase(t);
     const cs = join(base, 'TrayUpdateHarness.cs');
     const exe = join(base, 'TrayUpdateHarness.exe');
-    writeFileSync(cs, `
+    writeFileSync(
+      cs,
+      `
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -119,12 +129,31 @@ class Harness {
   Console.WriteLine("PASS: retry cap; download reuse; manual intent; background policy; silent retry");
  }
 }
-`);
-    const csc = join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+`,
+    );
+    const csc = join(
+      process.env.WINDIR || 'C:\\Windows',
+      'Microsoft.NET',
+      'Framework64',
+      'v4.0.30319',
+      'csc.exe',
+    );
     assert.ok(existsSync(csc), 'Windows C# compiler is required');
-    const compile = spawnSync(csc, ['/nologo', `/out:${exe}`, cs], { encoding: 'utf8', timeout: 30000 });
-    assert.equal(compile.status, 0, `${compile.stdout}\n${compile.stderr}\n${compile.error || ''}`);
+    const compile = spawnSync(csc, ['/nologo', `/out:${exe}`, cs], {
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.equal(
+      compile.status,
+      0,
+      `${compile.stdout}\n${compile.stderr}\n${compile.error || ''}`,
+    );
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 15000 });
-    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}\n${run.error || ''}`);
+    assert.equal(
+      run.status,
+      0,
+      `${run.stdout}\n${run.stderr}\n${run.error || ''}`,
+    );
     assert.match(run.stdout, /PASS: retry cap/);
-  });
+  },
+);

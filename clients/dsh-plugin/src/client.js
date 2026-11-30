@@ -547,7 +547,8 @@ window.__ModuleLoader__.load({
       overviewConsentAction: 'Review',
       overviewConsentDetail: ' items',
       cap_market_desc: 'Discover plugins and skills to extend AI capabilities.',
-      cap_mine_desc: 'Monitor plugins and manage skills; manage installed plugins in DSH.',
+      cap_mine_desc:
+        'Monitor plugins and manage skills; manage installed plugins in DSH.',
       cap_team_desc: 'Connect team capabilities and collaborate.',
       cap_inbox_desc: 'Review member messages and requests.',
       loginDetails: 'Error details',

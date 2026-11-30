@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
 import { nativePluginPolicy } from './native-policy.js';
 import { pluginState } from './plugin-state.js';
+import { openPluginReleaseGate } from './plugin-release-gate.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSkills, sha } from './desktop-skills.js';
@@ -333,8 +334,9 @@ export function catalogService(options) {
   const preparationCandidates = (rows) =>
     rows.filter((row) => !row.pluginFailure);
   /** Revalidate and stage the exact current server selection; never resolve latest on retry.
-   * @param {any[]} rows */
-  async function prepareRows(rows, explicitPlugin = false) {
+   * @param {any[]} rows
+   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate] */
+  async function prepareRows(rows, explicitPlugin = false, gate) {
     if (!explicitPlugin && !desktop) refuse('resource.storage_unavailable');
     if (!explicitPlugin) desktop?.available();
     const downloads = [];
@@ -424,6 +426,10 @@ export function catalogService(options) {
             )
         )
           refuse('resource.signature_invalid');
+        if (explicitPlugin && plugin) {
+          if (!gate) refuse('resource.storage_unavailable');
+          await gate.check(release, list, roots);
+        }
         downloads.push(download);
       } catch (error) {
         if (!plugin || occupied(error) || selectionChanged(error)) throw error;
@@ -537,33 +543,43 @@ export function catalogService(options) {
   }
   /** @param {any} row */
   async function installPlugin(row) {
-    const { downloads } = await prepareRows([row], true);
-    if (row.pluginFailure || !downloads?.length) return;
-    const download = downloads[0];
-    const manifest = parseStrictJson(download.manifest);
-    pluginNames.set(
-      row.resource.identity.packageId,
-      manifest.plugin.packageName,
-    );
-    const directory = await mkdtemp(join(tmpdir(), 'auriga-plugin-'));
+    const gate = await openPluginReleaseGate({
+      home: options.home,
+      who,
+      packageId: row.resource.identity.packageId,
+    });
     try {
-      const file = join(directory, 'payload.tgz');
-      await writeFile(file, download.artifacts[0], { mode: 0o600 });
-      api.check();
-      const outcome = await pluginProgress(
-        row,
-        'installing_dependencies',
-        (progress) =>
-          options.pluginHost.install(
-            file,
-            manifest.plugin.packageName,
-            progress,
-          ),
+      const { downloads } = await prepareRows([row], true, gate);
+      if (row.pluginFailure || !downloads?.length) return;
+      const download = downloads[0];
+      const manifest = parseStrictJson(download.manifest);
+      pluginNames.set(
+        row.resource.identity.packageId,
+        manifest.plugin.packageName,
       );
-      row.nativeRestartRequired = outcome.restartRequired === true;
-      row.state = outcome.restartRequired ? 'pending_restart' : row.state;
+      const directory = await mkdtemp(join(tmpdir(), 'auriga-plugin-'));
+      try {
+        const file = join(directory, 'payload.tgz');
+        await writeFile(file, download.artifacts[0], { mode: 0o600 });
+        api.check();
+        const outcome = await pluginProgress(
+          row,
+          'installing_dependencies',
+          (progress) =>
+            options.pluginHost.install(
+              file,
+              manifest.plugin.packageName,
+              progress,
+            ),
+        );
+        await gate.admit();
+        row.nativeRestartRequired = outcome.restartRequired === true;
+        row.state = outcome.restartRequired ? 'pending_restart' : row.state;
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await gate.close();
     }
   }
   /** @type {Map<string,{fingerprint:string,etag?:string,retryPackageId?:string,expires:number}>} */
