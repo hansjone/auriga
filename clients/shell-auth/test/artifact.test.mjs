@@ -42,10 +42,14 @@ test(
       JSON.stringify({
         name: 'auriga-dsh',
         version: '1.2.3',
-        files: ['src', 'ui'],
+        files: ['src', 'ui', 'browser-entry.js'],
       }),
     );
-    for (const file of ['ui/auriga-team-panel.js', 'ui/metadata.json'])
+    for (const file of [
+      'ui/auriga-team-panel.js',
+      'ui/metadata.json',
+      'browser-entry.js',
+    ])
       writeFileSync(join(pluginSource, file), 'fixture');
     const packaged = await packagePlugin({
       root: directory,

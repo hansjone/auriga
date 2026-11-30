@@ -29,6 +29,7 @@ test(
         'LICENSE',
         'README.md',
         'cordis.patch.yml',
+        'browser-entry.js',
         'src/resources/file-commit.js',
         'src/resources/durable-helper.js',
       ])

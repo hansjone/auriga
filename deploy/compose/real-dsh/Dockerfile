@@ -60,6 +60,7 @@ RUN --network=none --mount=type=bind,source=runtime-dependencies,target=/offline
     && npm ci --offline --cache /tmp/plugin-npm-cache --omit=dev --include=optional --ignore-scripts --bin-links=false --no-audit --no-fund \
     && rm -rf /tmp/plugin-npm-cache
 COPY clients/dsh-plugin/src ./src
+COPY clients/dsh-plugin/browser-entry.js ./browser-entry.js
 COPY clients/dsh-plugin/LICENSE ./LICENSE
 COPY clients/dsh-plugin/cordis.patch.yml ./cordis.patch.yml
 COPY --from=broker /broker-package/shell-auth ./shell-auth
