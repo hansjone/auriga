@@ -17,7 +17,7 @@
     "./shared-ports": "./src/shared/ports-plugin.js",
     "./shared-browser": "./src/shared-browser/plugin.js",
     "./dedicated": "./src/dedicated/plugin.js",
-    "./client": "./src/client.js",
+    "./client": "./src/browser.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },

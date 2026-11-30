@@ -25,6 +25,7 @@ import { createMemberRoutes } from './resources/member-routes.js';
 import { createLocalUacIdentity } from './local/uac/session.js';
 import { createUacRoutes } from './local/uac/routes.js';
 import { desktopProxyController } from './local/desktop.js';
+import { apply as installAppearanceHost } from './appearance/host.js';
 
 export const name = 'auriga-dsh';
 export const inject = ['webServer', 'connection'];
@@ -59,6 +60,41 @@ export async function apply(ctx, config) {
     config,
     mode === 'managed' ? {} : { nativeAuth: localNativeAuth },
   );
+  try {
+    // If the user still has the standalone dream-skin plugin installed, skip
+    // our host routes so the two persistence APIs / cleanups do not fight.
+    const { createRequire } = await import('node:module');
+    const { fileURLToPath } = await import('node:url');
+    let standaloneDreamSkin = false;
+    try {
+      createRequire(fileURLToPath(import.meta.url)).resolve('dsh-dream-skin');
+      standaloneDreamSkin = true;
+    } catch {
+      /* standalone package absent — Auriga owns appearance. */
+    }
+    if (!standaloneDreamSkin) {
+      installAppearanceHost(ctx);
+    } else {
+      logEvent(
+        'INFO',
+        'appearance host skipped: standalone dsh-dream-skin present',
+        {
+          phase: 'host_install',
+          result: 'skipped',
+        },
+      );
+    }
+  } catch (error) {
+    logEvent(
+      'WARN',
+      'appearance host install failed',
+      {
+        phase: 'host_install',
+        result: 'failed',
+      },
+      error,
+    );
+  }
   const settings = installSettings(
     ctx,
     config,

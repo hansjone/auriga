@@ -3,3 +3,7 @@ node_modules/
 coverage/
 ui/
 shell-auth/
+# Vendored dream-skin sources — keep upstream formatting for sync diffs.
+src/appearance/client-bundle.js
+src/appearance/host.js
+src/appearance/locale/

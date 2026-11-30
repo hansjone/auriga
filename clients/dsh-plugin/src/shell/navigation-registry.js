@@ -72,6 +72,16 @@ export const AURIGA_NAVIGATION_ENTRIES = [
     placement: 'bottom',
   },
   {
+    id: 'appearance',
+    labelKey: 'tab_appearance',
+    shortLabelKey: 'tab_appearance',
+    icon: 'Palette',
+    route: 'appearance',
+    group: 'system',
+    order: 15,
+    placement: 'bottom',
+  },
+  {
     id: 'settings',
     labelKey: 'tab_settings',
     shortLabelKey: 'tab_settings',

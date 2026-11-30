@@ -10,6 +10,9 @@ export default [
       'ui/**',
       'dist/**',
       'shell-auth/**',
+      // Vendored dream-skin — keep upstream shape for re-vendor diffs.
+      'src/appearance/client-bundle.js',
+      'src/appearance/host.js',
     ],
   },
   js.configs.recommended,
