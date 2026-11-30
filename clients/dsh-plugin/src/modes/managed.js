@@ -466,13 +466,15 @@ export async function createManaged(options = {}) {
               observerNetworkScope = scope;
               network = owned;
               void owned.start().catch(() => {});
-              networkCtx.inject(['llm'], (modelCtx) => {
+              networkCtx.inject(['credentials'], (modelCtx) => {
                 let detach,
                   disposed = false;
-                void owned.attachModels(modelCtx.llm).then((release) => {
-                  if (disposed) release();
-                  else detach = release;
-                });
+                void owned
+                  .attachModels(modelCtx.credentials)
+                  .then((release) => {
+                    if (disposed) release();
+                    else detach = release;
+                  });
                 modelCtx.effect(
                   () => () => {
                     disposed = true;

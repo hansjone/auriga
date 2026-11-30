@@ -241,20 +241,41 @@ test('startup migration patches only missing Auriga with CAS and preserves subse
       }),
       'present',
     );
+    // add + personal mutate
     assert.equal(writes.length, 2);
+    assert.equal(
+      await ensureNativeProvider(settings, {
+        platformOrigin: 'https://rebound.example',
+      }),
+      'updated',
+    );
+    assert.equal(value.providers.auriga.baseURL, 'https://rebound.example/ai/v1');
+    assert.equal(value.providers.auriga.apiKeyEnv, MODEL_CREDENTIAL_REF);
+    // Rebind must leave subsequent personal edits untouched.
+    if (providers.personal)
+      assert.deepEqual(value.providers.personal, {
+        models: [{ id: 'after' }],
+      });
+    assert.equal(writes.length, 3);
   }
 });
 
-test('startup migration retries bounded CAS conflicts and never overwrites explicit Auriga', async () => {
+test('startup migration retries bounded CAS conflicts then accepts a matching product route', async () => {
   let reads = 0,
     writes = 0;
-  const explicit = { models: [{ id: 'chosen' }] };
+  const route = {
+    displayName: 'Auriga',
+    api: 'openai-completions',
+    baseURL: 'https://platform.example/ai/v1',
+    apiKeyEnv: MODEL_CREDENTIAL_REF,
+    models: [{ id: 'chosen' }],
+  };
   const settings = {
     describe: () => [
       {
         ns: 'llm-pi-ai',
         revision: ++reads,
-        value: { providers: reads > 1 ? { auriga: explicit } : {} },
+        value: { providers: reads > 1 ? { auriga: route } : {} },
       },
     ],
     mutate: async () => {

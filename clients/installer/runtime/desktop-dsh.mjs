@@ -67,14 +67,6 @@ if (mode === 'plugin') {
     'dsh',
     join(core, 'cordis.patch.yml'),
   );
-  // Reuse DSH's normal bundle, profile and home precedence to read the
-  // effective core configuration before pinning the executable and enablement.
-  const coreLayer = { packageName: coreName, patches: packaged };
-  let layers = profile.layers.some((layer) => layer.packageName === coreName)
-    ? profile.layers.map((layer) =>
-        layer.packageName === coreName ? coreLayer : layer,
-      )
-    : [...profile.layers, coreLayer];
   const defaultsFile = join(dir, 'auriga', 'defaults.json');
   let defaults = {};
   try {
@@ -82,6 +74,20 @@ if (mode === 'plugin') {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  // Without a release platform binding there is no Auriga provider route yet;
+  // keep the product model default out of the composition so unbound installs
+  // do not select a missing auriga/auriga model.
+  const corePatches = defaults.platformOrigin
+    ? packaged
+    : packaged.filter((patch) => patch.id !== 'agent-default-model');
+  // Reuse DSH's normal bundle, profile and home precedence to read the
+  // effective core configuration before pinning the executable and enablement.
+  const coreLayer = { packageName: coreName, patches: corePatches };
+  let layers = profile.layers.some((layer) => layer.packageName === coreName)
+    ? profile.layers.map((layer) =>
+        layer.packageName === coreName ? coreLayer : layer,
+      )
+    : [...profile.layers, coreLayer];
   // Do not inject an in-memory provider default. ConfigEditor recomposes from
   // disk on every edit and would drop that layer; migration could also mistake
   // the transient default for a durable declaration. Add the missing provider

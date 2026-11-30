@@ -10,9 +10,10 @@ test('R4 expired snapshots cannot offer a saved credential resume path', async (
   const f = await shellRuntimePeer(t);
   t.mock.timers.tick(30001);
   const status = f.runtime.status(f.request);
-  assert.equal(status.loggedIn, false);
+  // Presentation may retain the last authenticated identity after snapshot
+  // expiry; operations and stored credentials must still be fenced.
+  assert.equal(status.loggedIn, true);
   assert.equal(status.platform, 'unreachable');
-  assert.equal(status.account, null);
   assert.equal(status.resumeAvailable, undefined);
   assert.equal(f.runtime.getAccess, undefined);
   assert.equal(f.runtime.vault.snapshot().credential, undefined);

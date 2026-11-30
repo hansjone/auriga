@@ -572,13 +572,19 @@ export class DesktopCatalog {
       await this.reconcileInstallations(signal);
       if (!this.reconciliationRemaining || !this.trackingPlugin) {
         this.pollUntil = 0;
-        if (this.trackingPlugin && !this.error && !this.syncReason) {
-          this.error = new ResourceDiagnosticError('platform_unreachable');
+        // Budget exhausted without an authoritative newer revision: release the
+        // write fence so other plugin actions can proceed. A lost POST may still
+        // commit later; the next successful installations read / higher revision
+        // remains the only proof of completion, and we never retry the write.
+        if (this.trackingPlugin) {
+          if (!this.error && !this.syncReason) {
+            this.error = new ResourceDiagnosticError('platform_unreachable');
+          }
+          this.pluginOperation = undefined;
+          this.pendingPlugin = undefined;
           this.emit();
         }
       }
-      // Expiry is not an installation failure. Preserve the last snapshot and
-      // any unknown-write fence until an authoritative revision or disposal.
       return;
     }
     try {

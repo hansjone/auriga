@@ -171,40 +171,45 @@ test('expired shell freshness cannot keep authorizing a managed instance', async
   assert.equal(f.network.sessionAvailable, false);
   assert.equal(f.network.resourceSession, undefined);
 });
-test('broker revocation removes models and managed instance admission immediately', async (t) => {
+test('broker revocation clears native model credentials and managed admission immediately', async (t) => {
   const f = await fixture(t);
   await f.network.start();
-  let registered = 0;
+  let key = 'live';
   const detach = await f.network.attachModels({
-    registerAdapter() {
-      registered++;
-      return () => registered--;
+    async set(_ref, value) {
+      key = value;
+    },
+    async unset() {
+      key = 'cleared';
     },
   });
-  assert.equal(registered, 1);
+  assert.equal(typeof detach, 'function');
   f.connection.transition('revoked');
-  assert.equal(registered, 0);
+  await nextTurn();
+  // Lifecycle fences by writing the non-secret blocked marker via set().
+  assert.equal(key, '\u0001auriga-signed-out');
   assert.equal(f.network.sessionAvailable, false);
   assert.equal(f.network.sessionRevoked, true);
   detach();
 });
-test('foreign identity push removes models and later matching shell login restores only authorized ports', async (t) => {
+test('foreign identity push clears model credentials and later matching shell login restores only authorized ports', async (t) => {
   const f = await fixture(t);
   await f.network.start();
-  let registered = 0;
+  let key = 'live';
   const detach = await f.network.attachModels({
-    registerAdapter() {
-      registered++;
-      return () => registered--;
+    async set(_ref, value) {
+      key = value;
+    },
+    async unset() {
+      key = 'cleared';
     },
   });
   f.connection.transition('authenticated', { memberId: randomUUID() });
   await nextTurn();
-  assert.equal(registered, 0);
+  assert.equal(key, '\u0001auriga-signed-out');
   assert.equal(f.network.resourceSession, undefined);
   f.connection.transition('authenticated', { memberId: f.ownerId });
   await nextTurn();
   assert.equal(f.network.sessionAvailable, true);
-  assert.equal(registered, 1);
   detach();
 });

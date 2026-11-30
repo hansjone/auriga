@@ -366,7 +366,7 @@ test(
       jobs = [],
       sessions = new Map(),
       tools = new Map();
-    let adapter;
+    /** @type {string|undefined} */ let modelKey;
     const server = createServer(async (req, res) => {
       for (const route of [...routes].sort(
         (a, b) => b.path.length - a.path.length,
@@ -411,12 +411,12 @@ test(
         },
         prompt() {},
       },
-      llm: {
-        registerAdapter(_providers, value) {
-          adapter = value;
-          return () => {
-            adapter = undefined;
-          };
+      credentials: {
+        async set(ref, value) {
+          if (ref === 'AURIGA_MODEL_API_KEY') modelKey = value;
+        },
+        async unset() {
+          modelKey = undefined;
         },
       },
       on: () => () => {},
@@ -552,8 +552,13 @@ test(
       (await request('/auriga/resources/api/resource/v1/packages')).status,
       200,
     );
-    await until(() => adapter);
-    assert.equal((await adapter.listModels('auriga'))[0].id, 'managed-model');
+    await until(
+      () =>
+        typeof modelKey === 'string' &&
+        modelKey.length > 0 &&
+        modelKey !== '\u0001auriga-signed-out' &&
+        modelKey,
+    );
     assert.ok(calls.some((call) => call.path === '/ai/mcp'));
     await until(() =>
       calls.some(

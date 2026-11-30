@@ -219,7 +219,7 @@ describe('plugin market', () => {
     },
   );
 
-  it('stops polling an unchanged stuck operation without releasing the write fence', async () => {
+  it('stops polling an unchanged stuck operation and releases the write fence after the budget', async () => {
     vi.useFakeTimers();
     const host = vi.fn(async (path: string) => {
       if (path.startsWith('catalog/packages'))
@@ -245,7 +245,8 @@ describe('plugin market', () => {
       );
       await vi.advanceTimersByTimeAsync(363000);
       expect(catalog.pluginOperation).toBeUndefined();
-      expect(catalog.isTrackingPlugin('tool')).toBe(true);
+      expect(catalog.isTrackingPlugin('tool')).toBe(false);
+      expect(catalog.pendingPluginResult).toBeUndefined();
       expect(catalog.error).toMatchObject({ reason: 'platform_unreachable' });
       const reads = host.mock.calls.length;
       await vi.advanceTimersByTimeAsync(10000);

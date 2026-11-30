@@ -126,7 +126,11 @@ export function validateBuildOptions(o) {
     'sequence',
   ])
     if (typeof o[key] !== 'string' || !o[key]) throw new Error(`缺少 --${key}`);
-  checkWindowsBuildIntegrity(o.out, { target: o.target, directory: true });
+  // Option validation and Linux packaging harnesses must not trip the Windows
+  // mandatory-label host gate. Real win-x64 packaging still hard-fails later
+  // when producing the executable on a non-Windows host.
+  if (process.platform === 'win32')
+    checkWindowsBuildIntegrity(o.out, { target: o.target, directory: true });
   if (o.online === true) {
     const site = resolve(o['site-devkit']);
     const base = resolve(o.devkit);

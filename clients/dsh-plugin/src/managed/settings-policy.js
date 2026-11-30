@@ -241,10 +241,13 @@ export function guardManagedSettings(settings) {
 
 /** Managed device/model credentials are file-backed, outside this store.
  * Reserve their reference prefix as well; personal provider keys still work.
+ * The native model lifecycle alone may write AURIGA_MODEL_API_KEY (blocked
+ * marker or issued key); every other auriga_* ref stays refused.
  * @param {any} credentials
  */
 export function guardManagedCredentials(credentials) {
   return guard(credentials, ['set', 'unset'], (_method, args) => {
+    if (args[0] === 'AURIGA_MODEL_API_KEY') return;
     if (platformRef(args[0])) throw refuse();
   });
 }

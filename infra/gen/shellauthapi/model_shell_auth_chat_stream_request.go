@@ -23,7 +23,7 @@ type ShellAuthChatStreamRequest struct {
 	Model       string                                               `json:"model"`
 	Messages    []ShellAuthopenapiAiYamlComponentsSchemasChatMessage `json:"messages"`
 	Stream      bool                                                 `json:"stream"`
-	MaxTokens   int64                                                `json:"max_tokens"`
+	MaxTokens   *int64                                               `json:"max_tokens,omitempty"`
 	Temperature *float32                                             `json:"temperature,omitempty"`
 	TopP        *float32                                             `json:"top_p,omitempty"`
 	// 首批仅接受最多4个字符串的数组，不接受单字符串stop。
@@ -39,12 +39,11 @@ type _ShellAuthChatStreamRequest ShellAuthChatStreamRequest
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthChatStreamRequest(model string, messages []ShellAuthopenapiAiYamlComponentsSchemasChatMessage, stream bool, maxTokens int64) *ShellAuthChatStreamRequest {
+func NewShellAuthChatStreamRequest(model string, messages []ShellAuthopenapiAiYamlComponentsSchemasChatMessage, stream bool) *ShellAuthChatStreamRequest {
 	this := ShellAuthChatStreamRequest{}
 	this.Model = model
 	this.Messages = messages
 	this.Stream = stream
-	this.MaxTokens = maxTokens
 	return &this
 }
 
@@ -128,28 +127,36 @@ func (o *ShellAuthChatStreamRequest) SetStream(v bool) {
 	o.Stream = v
 }
 
-// GetMaxTokens returns the MaxTokens field value
+// GetMaxTokens returns the MaxTokens field value if set, zero value otherwise.
 func (o *ShellAuthChatStreamRequest) GetMaxTokens() int64 {
-	if o == nil {
+	if o == nil || IsNil(o.MaxTokens) {
 		var ret int64
 		return ret
 	}
-
-	return o.MaxTokens
+	return *o.MaxTokens
 }
 
-// GetMaxTokensOk returns a tuple with the MaxTokens field value
+// GetMaxTokensOk returns a tuple with the MaxTokens field value if set, nil otherwise
 // and a boolean to check if the value has been set.
 func (o *ShellAuthChatStreamRequest) GetMaxTokensOk() (*int64, bool) {
-	if o == nil {
+	if o == nil || IsNil(o.MaxTokens) {
 		return nil, false
 	}
-	return &o.MaxTokens, true
+	return o.MaxTokens, true
 }
 
-// SetMaxTokens sets field value
+// HasMaxTokens returns a boolean if a field has been set.
+func (o *ShellAuthChatStreamRequest) HasMaxTokens() bool {
+	if o != nil && !IsNil(o.MaxTokens) {
+		return true
+	}
+
+	return false
+}
+
+// SetMaxTokens gets a reference to the given int64 and assigns it to the MaxTokens field.
 func (o *ShellAuthChatStreamRequest) SetMaxTokens(v int64) {
-	o.MaxTokens = v
+	o.MaxTokens = &v
 }
 
 // GetTemperature returns the Temperature field value if set, zero value otherwise.
@@ -325,7 +332,9 @@ func (o ShellAuthChatStreamRequest) ToMap() (map[string]interface{}, error) {
 	toSerialize["model"] = o.Model
 	toSerialize["messages"] = o.Messages
 	toSerialize["stream"] = o.Stream
-	toSerialize["max_tokens"] = o.MaxTokens
+	if !IsNil(o.MaxTokens) {
+		toSerialize["max_tokens"] = o.MaxTokens
+	}
 	if !IsNil(o.Temperature) {
 		toSerialize["temperature"] = o.Temperature
 	}
@@ -357,7 +366,6 @@ func (o *ShellAuthChatStreamRequest) UnmarshalJSON(data []byte) (err error) {
 		"model",
 		"messages",
 		"stream",
-		"max_tokens",
 	}
 
 	allProperties := make(map[string]interface{})

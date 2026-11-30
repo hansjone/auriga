@@ -22,6 +22,7 @@ export default ts.config(
     languageOptions: {
       globals: {
         process: 'readonly',
+        Buffer: 'readonly',
         URL: 'readonly',
         setTimeout: 'readonly',
         console: 'readonly',
@@ -29,6 +30,7 @@ export default ts.config(
         customElements: 'readonly',
         RequestInit: 'readonly',
         Response: 'readonly',
+        Request: 'readonly',
       },
     },
     rules: { 'vue/multi-word-component-names': 'off' },

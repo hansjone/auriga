@@ -3,7 +3,9 @@
 export const MODEL_CREDENTIAL_REF = 'AURIGA_MODEL_API_KEY';
 
 /** One bounded startup migration through DSH's public CAS/atomic settings API.
- * Never copy a personal provider dictionary into a command-line overlay. */
+ * Never copy a personal provider dictionary into a command-line overlay.
+ * On rebind, only product-owned fields (baseURL/apiKeyEnv/api/models id) follow
+ * the current release origin; personal providers stay untouched. */
 export async function ensureNativeProvider(settings, defaults = {}) {
   if (!defaults.platformOrigin) return 'unbound';
   if (
@@ -19,14 +21,24 @@ export async function ensureNativeProvider(settings, defaults = {}) {
         (item) => item.ns === 'llm-pi-ai',
       );
       if (!row || !Number.isInteger(row.revision)) return 'unavailable';
-      if (Object.hasOwn(row.value?.providers ?? {}, 'auriga')) return 'present';
+      const current = row.value?.providers?.auriga;
+      if (current && productRouteMatches(current, provider)) return 'present';
+      // Preserve displayName/models; only product-owned route fields follow rebind.
+      const next = current
+        ? {
+            ...current,
+            api: provider.api,
+            baseURL: provider.baseURL,
+            apiKeyEnv: provider.apiKeyEnv,
+          }
+        : provider;
       try {
         await settings.mutate(
           'llm-pi-ai',
-          [{ op: 'set', path: ['providers', 'auriga'], value: provider }],
+          [{ op: 'set', path: ['providers', 'auriga'], value: next }],
           row.revision,
         );
-        return 'added';
+        return current ? 'updated' : 'added';
       } catch (error) {
         if (error?.name !== 'SettingsConflictError') return 'unavailable';
       }
@@ -35,6 +47,14 @@ export async function ensureNativeProvider(settings, defaults = {}) {
     // Fixed result only: configuration errors can carry secret field values.
   }
   return 'unavailable';
+}
+
+function productRouteMatches(current, expected) {
+  return (
+    current?.api === expected.api &&
+    current?.baseURL === expected.baseURL &&
+    current?.apiKeyEnv === expected.apiKeyEnv
+  );
 }
 
 export function nativeProviderPatch(entries, defaults = {}) {

@@ -237,6 +237,8 @@ test('R9 platform credential refs reject set/unset, personal keys remain writabl
   const cleanup = guardManagedCredentials(service);
   await service.set('PERSONAL_API_KEY', 'test-only');
   await service.unset('PERSONAL_API_KEY');
+  await service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked');
+  await service.unset('AURIGA_MODEL_API_KEY');
   for (const ref of [
     'AURIGA_INSTANCE_TOKEN',
     'auriga_device',
@@ -245,6 +247,6 @@ test('R9 platform credential refs reject set/unset, personal keys remain writabl
     await assert.rejects(service.set(ref, 'test-only'), denied);
     await assert.rejects(service.unset(ref), denied);
   }
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
   cleanup();
 });

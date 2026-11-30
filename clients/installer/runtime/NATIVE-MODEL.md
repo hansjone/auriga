@@ -11,20 +11,24 @@ immutable release `auriga/defaults.json` binding: provider `auriga`, protocol
 `AURIGA_MODEL_API_KEY`. It never receives a key value. Desktop does not inject a
 startup-only provider layer: native ConfigEditor recomposes from disk on later
 writes, which would lose a transient layer. After real startup (not check mode),
-Desktop uses the shipped public `settings.mutate` API to set only
-`providers.auriga` when it is absent. The writer owns file locking, atomic writes,
-rollback and live reconciliation; the migration supplies `expectedRevision` and
-retries at most three CAS conflicts. No final providers overlay is installed,
-because it would reject later personal-provider edits. Explicit Auriga edits
-remain authoritative. Removing Auriga is temporary: next Desktop startup restores
-it. Missing APIs or failed writes produce only a fixed, non-secret diagnostic;
-startup remains available. No recurring settings listener or custom transport is
-installed. This migration intentionally persists the default through DSH, not
-through direct profile-file manipulation.
+Desktop uses the shipped public `settings.mutate` API to ensure `providers.auriga`
+matches the current release platform origin. When absent it is added; when the
+product-owned fields (`baseURL`, `apiKeyEnv`, `api`, model id) drift after a
+rebind they are corrected. Display names and personal providers stay untouched.
+The writer owns file locking, atomic writes, rollback and live reconciliation;
+the migration supplies `expectedRevision` and retries at most three CAS conflicts.
+No final providers overlay is installed, because it would reject later
+personal-provider edits. Removing Auriga is temporary: next Desktop startup
+restores the product route. Missing APIs or failed writes produce only a fixed,
+non-secret diagnostic; startup remains available. No recurring settings listener
+or custom transport is installed. This migration intentionally persists the
+default through DSH, not through direct profile-file manipulation.
 
 The product default selection is a normal bundle-level `agent-default-model`
-patch. Desktop deliberately does not promote that patch into its final overlay,
-so a user-saved DSH default selection still wins. No Auriga-specific context or
+patch, applied only when the release includes a platform binding. Unbound
+installs omit that default so they do not select a missing `auriga/auriga` model.
+Desktop deliberately does not promote that patch into its final overlay, so a
+user-saved DSH default selection still wins. No Auriga-specific context or
 output limits are configured: the shipped DSH implementation owns its defaults.
 
 Auriga authentication obtains and rotates the three-day model credential using
