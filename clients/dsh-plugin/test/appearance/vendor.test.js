@@ -51,10 +51,19 @@ test('vendored host mounts Auriga persistence routes', () => {
   assert.equal(mod.name, 'auriga-appearance-host');
 });
 
-test('package client entry loads appearance before Auriga shell', () => {
+test('package client entry is a classic ModuleLoader bundle without ESM import', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.exports['./client'], './src/browser.js');
-  const browser = readFileSync(join(root, 'src/browser.js'), 'utf8');
-  assert.match(browser, /appearance\/client-bundle\.js/);
-  assert.match(browser, /client\.js/);
+  assert.equal(pkg.exports['./client'], './browser-entry.js');
+  const browser = readFileSync(join(root, 'browser-entry.js'), 'utf8');
+  assert.doesNotMatch(browser, /^\s*import\s/m);
+  assert.doesNotMatch(browser, /^\s*export\s/m);
+  assert.match(browser, /id: "auriga-dsh\/appearance"/);
+  assert.match(browser, /window\.__ModuleLoader__\.load/);
+  assert.match(browser, /auriga-appearance-page|tab_appearance/);
+});
+
+test('folder image path gate accepts Auriga appearance API links', () => {
+  const client = readFileSync(join(appearance, 'client-bundle.js'), 'utf8');
+  assert.match(client, /auriga\\\/appearance\\\/api\\\/folder\\\/file/);
+  assert.doesNotMatch(client, /dream-skin\\\/api\\\/folder\\\/file/);
 });

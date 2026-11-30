@@ -613,12 +613,27 @@ async function handleApi(req, res) {
 /**
  * Host loader entry: mount the fenced persistence API.
  * @param ctx - host cordis context (webServer, optionally webRuntime / webStartup).
+ * @param {{nativeAuth?:{requestRejection:(req:any)=>number|undefined}}} [options]
  */
-export function apply(ctx) {
+export function apply(ctx, { nativeAuth } = {}) {
+	const auth =
+		nativeAuth ??
+		(typeof ctx.connection?.requestRejection === "function"
+			? { requestRejection: (req) => ctx.connection.requestRejection(req) }
+			: undefined);
 	ctx.effect(() => ctx.webServer.register({
 		kind: "prefix",
 		path: API_PREFIX,
 		handler: async (req, res) => {
+			if (typeof auth?.requestRejection !== "function") {
+				writeJson(res, 503, { ok: false, error: { code: "unavailable", message: "unavailable" } });
+				return;
+			}
+			const rejected = auth.requestRejection(req);
+			if (rejected !== undefined) {
+				writeJson(res, rejected, { ok: false, error: { code: "forbidden", message: "auth" } });
+				return;
+			}
 			const hosts = trustedAuthorities(ctx);
 			if (!isTrustedApiRequest(req, hosts)) {
 				writeJson(res, 403, { ok: false, error: { code: "forbidden", message: "forbidden" } });

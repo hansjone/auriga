@@ -855,27 +855,18 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       login.click();
       await flush();
       await flush();
-      assert.match(text(), /本机身份|UAC 扫码|公司扫码登录|请扫码登录/);
-      // Login modal auto-starts company QR; clicking the same control again
-      // toggles it off, so only start when waiting copy is not already shown.
-      if (!/请扫码登录|Scan to sign in/.test(text())) {
-        const qrStart = [
-          ...(overlay?.root?.querySelectorAll('button') ?? []),
-          ...main.root.querySelectorAll('button'),
-        ].find((button) =>
-          /公司扫码登录|Company QR sign-in/.test(button.textContent),
-        );
-        if (qrStart) {
-          qrStart.click();
-          await flush();
-          await flush();
-        }
-      }
+      // Modal UAC caption is「公司扫码登录」; waiting state is the QR + progressbar.
+      assert.match(text(), /公司扫码登录|Company QR sign-in|本机身份|UAC 扫码/);
       assert.ok(
         overlay.root.querySelector('svg[role="img"] path') ||
           main.root.querySelector('svg[role="img"] path'),
+        text(),
       );
-      assert.match(text(), /请扫码登录/);
+      assert.ok(
+        overlay.root.querySelector('[role="progressbar"]') ||
+          main.root.querySelector('[role="progressbar"]'),
+        text(),
+      );
       assert.equal(writes[0].init.headers['X-Auriga-CSRF'], 'uac-csrf');
       host.expire(2000);
       await flush();

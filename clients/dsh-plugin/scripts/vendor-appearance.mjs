@@ -125,6 +125,12 @@ if (!client.includes('appearanceHostRequest')) {
   );
 }
 
+// Folder image gate must match the Auriga API prefix.
+client = client.replace(
+  '/^dream-skin\\/api\\/folder\\/file\\?name=',
+  '/^auriga\\/appearance\\/api\\/folder\\/file\\?name=',
+);
+
 // Prevent cordis from auto-activating this as a second client plugin.
 // Auriga's client explicitly calls exports.install(ctx).
 client = client.replace(

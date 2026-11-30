@@ -7,3 +7,5 @@ shell-auth/
 src/appearance/client-bundle.js
 src/appearance/host.js
 src/appearance/locale/
+# Generated classic client entry (concat of appearance + client).
+browser-entry.js

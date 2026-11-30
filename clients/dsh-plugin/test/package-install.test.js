@@ -12,7 +12,8 @@ test('package declares an installable root bundle and separate library/client ex
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.exports['.'], './src/plugin.js');
   assert.equal(pkg.exports['./library'], './src/index.js');
-  assert.equal(pkg.exports['./client'], './src/browser.js');
+  assert.equal(pkg.exports['./client'], './browser-entry.js');
+  assert.ok(pkg.files.includes('browser-entry.js'));
   assert.ok(pkg.files.includes('cordis.patch.yml'));
   assert.match(
     await readFile(join(source, 'cordis.patch.yml'), 'utf8'),

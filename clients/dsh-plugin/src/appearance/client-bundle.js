@@ -8854,7 +8854,7 @@ window.__ModuleLoader__.load({
 		 */
 		function isFolderImagePath(value) {
 			if (typeof value !== "string" || value.length > FOLDER_IMAGE_URL_MAX_LENGTH) return false;
-			const m = /^dream-skin\/api\/folder\/file\?name=((?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+)&v=\d{1,16}-\d{1,16}$/.exec(value);
+			const m = /^auriga\/appearance\/api\/folder\/file\?name=((?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-F]{2})+)&v=\d{1,16}-\d{1,16}$/.exec(value);
 			if (m === null) return false;
 			let name;
 			try {
@@ -10767,6 +10767,15 @@ window.__ModuleLoader__.load({
 			// Claim the page BEFORE anything is installed, so the cleanup effect below always
 			// carries a number at least as fresh as the residue it might be about to remove.
 			const owner = claimPageOwner();
+			// Drop late host-restore work after this apply fiber is disposed / replaced.
+			let sessionAlive = true;
+			ctx.effect(
+				() => () => {
+					sessionAlive = false;
+					if (typeof onHostReady === 'function') onHostReady = null;
+				},
+				'auriga-appearance: drop late host restore',
+			);
 			// A new generation must install its OWN token layer. On the hot-reload order
 			// "new apply first, old unload second" the retired fiber's cleanup returns early
 			// (it no longer owns the page) and never nulls the disposer handle, so without
@@ -12050,7 +12059,10 @@ window.__ModuleLoader__.load({
 			// skin / wallpaper / accent / packs survive the desktop app's
 			// per-launch random port (which changes the origin and would
 			// otherwise orphan the localStorage copy).
-			onHostReady = () => restorePersistedState(ctx);
+			onHostReady = () => {
+				if (!sessionAlive) return;
+				restorePersistedState(ctx);
+			};
 			loadFromHost();
 			// B-4: apply() ran to completion — only now may the snapshot say
 			// "ready". The async host adoption re-publishes later and inherits

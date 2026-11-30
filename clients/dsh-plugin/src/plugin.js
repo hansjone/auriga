@@ -73,7 +73,7 @@ export async function apply(ctx, config) {
       /* standalone package absent — Auriga owns appearance. */
     }
     if (!standaloneDreamSkin) {
-      installAppearanceHost(ctx);
+      installAppearanceHost(ctx, { nativeAuth: localNativeAuth });
     } else {
       logEvent(
         'INFO',

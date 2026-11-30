@@ -20,3 +20,6 @@
 7. 冲突：若运行时可解析到独立包 `dsh-dream-skin`，客户端与宿主均跳过本模块安装
 8. 出厂默认皮肤：`FACTORY_SKIN_ID` 由上游 `nebula` 改为 `ember`（首次安装 /「恢复出厂设置」）
 9. AUTH-K：宿主持久化请求经 `appearanceHostRequest`（`globalThis.fetch.bind`），禁止裸 `fetch(`
+10. 客户端入口：`browser-entry.js`（包根，非 src）由 `scripts/build-browser.mjs` 拼接为经典脚本；AUTH-K 仍只扫描 `src/client.js` 保留通道
+11. Host API 接入 `nativeAuth.requestRejection`；文件夹图链校验前缀 `auriga/appearance/api`
+12. 卸载后丢弃迟到的 host restore（`sessionAlive` / 清空 `onHostReady`）
