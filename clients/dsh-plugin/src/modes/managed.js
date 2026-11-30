@@ -487,13 +487,22 @@ export async function createManaged(options = {}) {
                     return modelCtx.credentials.unset(ref);
                   },
                 };
+                const attaching = owned
+                  .attachModels(modelCredentials)
+                  .then((release) => {
+                    releaseModels = release;
+                    return release;
+                  });
                 const shutdown = () => {
-                  const release = releaseModels;
-                  releaseModels = undefined;
-                  // Wait for queued refusal/clear writes before closing the
-                  // dedicated writer; closing early would reject the marker.
-                  void Promise.resolve(release?.())
+                  // Wait for attach to finish and for its cleanup to write the
+                  // refusal marker before closing the dedicated writer.
+                  void attaching
                     .catch(() => {})
+                    .then((release) => {
+                      const done = releaseModels ?? release;
+                      releaseModels = undefined;
+                      return Promise.resolve(done?.()).catch(() => {});
+                    })
                     .finally(() => {
                       if (writesOpen) {
                         writesOpen = false;
@@ -501,10 +510,6 @@ export async function createManaged(options = {}) {
                       }
                     });
                 };
-                void owned.attachModels(modelCredentials).then((release) => {
-                  if (!writesOpen) void Promise.resolve(release?.());
-                  else releaseModels = release;
-                });
                 modelCtx.effect(
                   () => shutdown,
                   'auriga: managed broker models',

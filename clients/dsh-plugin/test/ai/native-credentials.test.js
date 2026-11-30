@@ -23,6 +23,10 @@ const fixture = () => {
       values.delete(ref);
       writes.push(['unset', ref]);
     },
+    async resolve(ref) {
+      if (!values.has(ref)) return undefined;
+      return { value: values.get(ref) };
+    },
   };
   let result = async () => ({
     apiKey: 'test-only-key',
@@ -418,11 +422,18 @@ test('deferred route refuses usable keys until armed', async () => {
     deferNativeModelRoute,
     armNativeModelRoute,
     isNativeModelRouteArmed,
+    sealNativeModelCredentialReads,
   } = await import('../../src/ai/native-credentials.js');
   const previouslyArmed = isNativeModelRouteArmed();
   deferNativeModelRoute();
   try {
     const f = fixture();
+    f.values.set(MODEL_KEY_REF, 'stale-usable-key');
+    sealNativeModelCredentialReads(f.credentials);
+    assert.equal(
+      (await f.credentials.resolve(MODEL_KEY_REF)).value,
+      MODEL_KEY_BLOCKED,
+    );
     const release = await f.lifecycle.attach(f.credentials);
     f.lifecycle.login();
     await tick();
@@ -434,7 +445,50 @@ test('deferred route refuses usable keys until armed', async () => {
     assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
     assert.equal(f.lifecycle.status.available, true);
     assert.ok(f.calls >= 1);
+    assert.equal(
+      (await f.credentials.resolve(MODEL_KEY_REF)).value,
+      'test-only-key',
+    );
     await release();
+    await f.lifecycle.close();
+  } finally {
+    if (previouslyArmed) armNativeModelRoute();
+    else deferNativeModelRoute();
+  }
+});
+
+test('arming during a deferred seal write still publishes a usable key', async () => {
+  const {
+    deferNativeModelRoute,
+    armNativeModelRoute,
+    isNativeModelRouteArmed,
+  } = await import('../../src/ai/native-credentials.js');
+  const previouslyArmed = isNativeModelRouteArmed();
+  deferNativeModelRoute();
+  try {
+    const f = fixture();
+    let releaseFirstBlock;
+    let blockedSets = 0;
+    const originalSet = f.credentials.set.bind(f.credentials);
+    f.credentials.set = async (ref, value) => {
+      if (value === MODEL_KEY_BLOCKED && blockedSets++ === 0) {
+        await new Promise((resolve) => {
+          releaseFirstBlock = resolve;
+        });
+      }
+      return originalSet(ref, value);
+    };
+    const attached = f.lifecycle.attach(f.credentials);
+    await tick();
+    f.lifecycle.login();
+    await tick();
+    assert.equal(typeof releaseFirstBlock, 'function');
+    armNativeModelRoute();
+    releaseFirstBlock();
+    await attached;
+    for (let i = 0; i < 5; i++) await tick();
+    assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
+    assert.ok(f.calls >= 1);
     await f.lifecycle.close();
   } finally {
     if (previouslyArmed) armNativeModelRoute();

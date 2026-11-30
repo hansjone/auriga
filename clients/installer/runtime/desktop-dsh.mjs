@@ -138,8 +138,18 @@ if (mode === 'plugin') {
   coreEntry.name = coreUrl;
   coreEntry.disabled = false;
   if (config !== undefined) coreEntry.config = config;
+  // Seal durable model-key reads before the core can publish or resolve them.
   overlayPatches.push({
     insert: [
+      {
+        id: 'auriga-model-route-seal',
+        name: new URL('./desktop-model-route-seal.mjs', import.meta.url).href,
+        config: {
+          credentialsModule: pathToFileURL(
+            join(core, 'src/ai/native-credentials.js'),
+          ).href,
+        },
+      },
       {
         id: 'auriga-desktop-core-policy',
         name: new URL('./desktop-core-policy.mjs', import.meta.url).href,

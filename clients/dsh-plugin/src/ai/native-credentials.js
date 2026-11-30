@@ -19,10 +19,40 @@ const TTL = 3 * 24 * 60 * 60 * 1000;
 let nativeModelRouteArmed = true;
 /** @type {Set<() => void>} */
 const routeArmListeners = new Set();
+/** Credentials objects whose resolve() is sealed to the refusal marker.
+ * @type {WeakMap<object, () => void>}
+ */
+const resolveSeals = new WeakMap();
 
 /** Keep usable model keys unpublished until armNativeModelRoute(). */
 export function deferNativeModelRoute() {
   nativeModelRouteArmed = false;
+}
+
+/** Seal credentials.resolve for AURIGA_MODEL_API_KEY to the refusal marker.
+ * Covers leftover durable values from an abnormal exit before attach refreshes.
+ * @param {any} credentials
+ */
+export function sealNativeModelCredentialReads(credentials) {
+  if (!credentials || typeof credentials.resolve !== 'function') return;
+  if (resolveSeals.has(credentials)) return;
+  const original = credentials.resolve.bind(credentials);
+  const sealed = async (ref) => {
+    if (ref === MODEL_KEY_REF && !nativeModelRouteArmed)
+      return { value: MODEL_KEY_BLOCKED };
+    return original(ref);
+  };
+  credentials.resolve = sealed;
+  resolveSeals.set(credentials, () => {
+    if (credentials.resolve === sealed) credentials.resolve = original;
+  });
+}
+
+function unsealNativeModelCredentialReads(credentials) {
+  const restore = resolveSeals.get(credentials);
+  if (!restore) return;
+  restore();
+  resolveSeals.delete(credentials);
 }
 
 /** Allow publishing after the product route matches the current binding. */
@@ -106,7 +136,25 @@ export function createNativeModelLifecycle({
   };
   const refresh = () => {
     if (closed || suspended || !signedIn || !service) return Promise.resolve();
-    if (inflight) return inflight;
+    if (inflight) {
+      // A deferred seal/unset may still be in flight when the route is armed.
+      // Chain a real refresh after it settles; returning the same promise would
+      // leave the refusal marker in place with no further broker fetch.
+      if (nativeModelRouteArmed) {
+        const pending = inflight;
+        return pending.then(
+          () =>
+            !closed && signedIn && service && nativeModelRouteArmed
+              ? refresh()
+              : undefined,
+          () =>
+            !closed && signedIn && service && nativeModelRouteArmed
+              ? refresh()
+              : undefined,
+        );
+      }
+      return inflight;
+    }
     clearTimer(refreshTimer);
     refreshTimer = undefined;
     const target = service;
@@ -242,6 +290,7 @@ export function createNativeModelLifecycle({
     return work;
   };
   const onRouteArmed = () => {
+    if (service) unsealNativeModelCredentialReads(service);
     if (!closed && signedIn && service) void refresh();
   };
   routeArmListeners.add(onRouteArmed);
@@ -259,7 +308,10 @@ export function createNativeModelLifecycle({
       const attached = ++binding;
       invalidate();
       service = credentials;
-      if (old && old !== credentials) await unset(old).catch(safeFailure);
+      if (old && old !== credentials) {
+        unsealNativeModelCredentialReads(old);
+        await unset(old).catch(safeFailure);
+      }
       if (binding !== attached || closed) return () => {};
       if (
         typeof credentials?.set !== 'function' ||
@@ -270,6 +322,9 @@ export function createNativeModelLifecycle({
         return () => {};
       }
       owners.set(credentials, owner);
+      // Seal resolve before the durable value can be read for a model call,
+      // then write the refusal marker. Publishing waits for armNativeModelRoute.
+      if (!nativeModelRouteArmed) sealNativeModelCredentialReads(credentials);
       await unset(credentials);
       if (binding !== attached || closed || service !== credentials)
         return () => {};
@@ -281,6 +336,7 @@ export function createNativeModelLifecycle({
         invalidate();
         service = undefined;
         state = 'credentials_unavailable';
+        unsealNativeModelCredentialReads(credentials);
         return unset(credentials).catch(safeFailure);
       };
     },

@@ -483,19 +483,19 @@ export class DesktopCatalog {
   }
 
   private readPluginSelection(installations: InstallationSnapshot) {
-    const selection = this.pendingPlugin ?? this.releasedPluginRequest;
-    if (
-      selection &&
+    const matches = (selection?: Action) =>
+      !!selection &&
       installations.items.some(
         (row) =>
           row.resource.identity.packageId === selection.packageId &&
           row.resource.identity.versionId === selection.versionId &&
           row.installationRevision > selection.revision,
-      )
-    ) {
-      this.pendingPlugin = undefined;
+      );
+    // Clear only the request that the authoritative row settles. A success for
+    // a later plugin must not drop an earlier uncertain install's idempotency key.
+    if (matches(this.pendingPlugin)) this.pendingPlugin = undefined;
+    if (matches(this.releasedPluginRequest))
       this.releasedPluginRequest = undefined;
-    }
   }
 
   private schedulePluginPoll() {

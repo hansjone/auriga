@@ -292,6 +292,81 @@ describe('plugin market', () => {
     }
   });
 
+  it('keeps a released install key when another plugin install succeeds', async () => {
+    vi.useFakeTimers();
+    const otherRow = {
+      state: 'enabled',
+      installationRevision: 1,
+      resource: {
+        identity: { packageId: 'other', versionId: 'v1', kind: 'plugin' },
+      },
+    };
+    let otherInstalled = false;
+    const host = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({ items: [] });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member' },
+          items: otherInstalled ? [otherRow] : [],
+        });
+      if (path === 'catalog/plugin-progress')
+        return Response.json({ operation: null });
+      if (path === 'catalog/actions') {
+        const body = JSON.parse(String(init?.body));
+        if (body.packageId === 'other') {
+          otherInstalled = true;
+          return Response.json({ installation: otherRow });
+        }
+        return Response.json({}, { status: 503 });
+      }
+      return Response.json({}, { status: 503 });
+    });
+    const catalog = new DesktopCatalog(host, { ownerId: 'member' });
+    try {
+      await catalog.refresh();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'original-key',
+        },
+        'plugin',
+      );
+      await vi.advanceTimersByTimeAsync(370000);
+      await catalog.act(
+        {
+          packageId: 'other',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'other-key',
+        },
+        'plugin',
+      );
+      host.mockClear();
+      await catalog.act(
+        {
+          packageId: 'tool',
+          versionId: 'v1',
+          revision: 0,
+          action: 'install',
+          key: 'new-retry-key',
+        },
+        'plugin',
+      );
+      const retry = host.mock.calls.find(
+        ([path]) => path === 'catalog/actions',
+      );
+      expect(actionBody(retry).key).toBe('original-key');
+    } finally {
+      catalog.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a successful install selection fenced until an authoritative row appears', async () => {
     vi.useFakeTimers();
     let resolved = false;
