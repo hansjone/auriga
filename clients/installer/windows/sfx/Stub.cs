@@ -641,19 +641,36 @@ static class Setup
     public static void DeleteDirectoryBestEffort(string path)
     {
         if (string.IsNullOrEmpty(path)) return;
-        string fsPath = FileSystemPath(path);
-        for (int attempt = 0; attempt < 5; attempt++)
+        // Check/delete both the caller path and the \\?\ form. After legacy
+        // System.IO defaults are cached, Directory.Exists("\\?\...") can report
+        // false for a directory that still exists at the unprefixed path.
+        string original = Path.GetFullPath(path);
+        string fsPath = FileSystemPath(original);
+        for (int attempt = 0; attempt < 10; attempt++)
         {
+            bool present = Directory.Exists(original) || Directory.Exists(fsPath);
+            if (!present) return;
+            try { if (Directory.Exists(fsPath)) Directory.Delete(fsPath, true); }
+            catch (Exception) { }
+            try { if (Directory.Exists(original)) Directory.Delete(original, true); }
+            catch (Exception) { }
+            if (!Directory.Exists(original) && !Directory.Exists(fsPath)) return;
+            // AV/search indexers can briefly lock a fresh staging leaf. Move it
+            // aside so the original path is free, then keep deleting the rename.
             try
             {
-                if (!Directory.Exists(fsPath)) return;
-                Directory.Delete(fsPath, true);
-                return;
+                string live = Directory.Exists(original) ? original
+                    : Directory.Exists(fsPath) ? fsPath : null;
+                if (live != null)
+                {
+                    string moved = live.TrimEnd('\\', '/') + ".trash-" + Guid.NewGuid().ToString("N");
+                    Directory.Move(live, moved);
+                    original = moved.StartsWith("\\\\?\\", StringComparison.Ordinal) ? moved.Substring(4) : moved;
+                    fsPath = FileSystemPath(original);
+                }
             }
-            catch (Exception)
-            {
-                if (attempt < 4) Thread.Sleep(200);
-            }
+            catch (Exception) { }
+            if (attempt < 9) Thread.Sleep(100 * (attempt + 1));
         }
     }
 

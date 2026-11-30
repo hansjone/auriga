@@ -110,11 +110,18 @@ export function assertLocalPath(path) {
     )
       throw new Error('unsupported or non-local guardian filesystem');
     const canonical = realpathSync.native(current);
-    const equal =
-      process.platform === 'win32'
-        ? canonical.toLowerCase() === current.toLowerCase()
-        : canonical === current;
-    if (!equal) throw new Error('guardian path alias');
+    // Windows casing and native 8.3 names spell the same inode differently from
+    // realpath; only reject when the resolved target is a different object.
+    if (process.platform === 'win32') {
+      if (canonical.toLowerCase() !== current.toLowerCase()) {
+        const left = lstatSync(current, { bigint: true });
+        const right = lstatSync(canonical, { bigint: true });
+        if (left.dev !== right.dev || left.ino !== right.ino)
+          throw new Error('guardian path alias');
+      }
+    } else if (canonical !== current) {
+      throw new Error('guardian path alias');
+    }
   }
 }
 

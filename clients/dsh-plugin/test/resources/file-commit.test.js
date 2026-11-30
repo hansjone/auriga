@@ -22,7 +22,22 @@ test(
   'packaged Windows durable commit: native failures, trust and latency',
   { skip: process.platform !== 'win32' },
   async (t) => {
-    const root = mkdtempSync(join(tmpdir(), 'auriga-durable-test-'));
+    // Prefer the native 8.3 spelling when the volume provides one. GHA TEMP often
+    // surfaces as Users\RUNNER~1; string-unequal realpath must still accept it.
+    const longRoot = mkdtempSync(join(tmpdir(), 'auriga-durable-test-'));
+    let root = longRoot;
+    try {
+      const short = childProcess
+        .execSync(`cmd /c for %I in ("${longRoot}") do @echo %~sI`, {
+          encoding: 'utf8',
+          windowsHide: true,
+        })
+        .trim();
+      if (short && /~/.test(short) && short.toLowerCase() !== longRoot.toLowerCase())
+        root = short;
+    } catch {
+      // Keep the long path when short-name lookup is unavailable.
+    }
     const resources = join(root, 'package/src/resources');
     const artifact = join(root, 'package/shell-auth');
     mkdirSync(resources, { recursive: true });

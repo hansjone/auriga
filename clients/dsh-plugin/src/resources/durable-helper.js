@@ -16,12 +16,19 @@ function regular(path) {
 }
 export function durableHelper() {
   const manifestPath = join(base, 'broker-manifest.json');
-  const helper = join(base, 'windows/shell-helper.exe');
+  const helperPath = join(base, 'windows/shell-helper.exe');
   // Reject junction/reparse aliases in the executable ancestry, including base.
-  for (let dir = dirname(helper); dir !== parse(dir).root; dir = dirname(dir)) {
+  for (
+    let dir = dirname(helperPath);
+    dir !== parse(dir).root;
+    dir = dirname(dir)
+  ) {
     if (lstatSync(dir).isSymbolicLink()) throw new Error('linked helper path');
   }
-  if (realpathSync.native(helper).toLowerCase() !== helper.toLowerCase())
+  // Windows casing and native 8.3 names can identify the same regular file
+  // while differing from its realpath spelling (same pattern as trust roots).
+  const helper = realpathSync.native(helperPath);
+  if (regular(helper) !== regular(helperPath))
     throw new Error('helper path alias');
   const identity = regular(manifestPath) + '/' + regular(helper);
   if (cached?.identity === identity) return helper;

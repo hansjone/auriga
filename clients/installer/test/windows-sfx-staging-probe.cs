@@ -83,9 +83,11 @@ static class SfxStagingProbe
 
     static void RunProbe()
     {
+        // Opt into modern System.IO before any path API caches Framework 4 defaults.
+        // Calling tray/upgrade probes first leaves \\?\ existence checks unreliable.
+        Setup.ConfigurePaths();
         ProbeTrayStop();
         ProbeUpgradeOrdering();
-        Setup.ConfigurePaths();
         string originalTemp = Environment.GetEnvironmentVariable("TEMP");
         string originalTmp = Environment.GetEnvironmentVariable("TMP");
         string fixture = Path.Combine(Path.GetTempPath(), "auriga-staging-probe-" + Guid.NewGuid().ToString("N"));
@@ -99,6 +101,7 @@ static class SfxStagingProbe
             selected = Setup.CreateStagingDirectory(target, false, record);
             Expect(Path.GetDirectoryName(selected) == fixture && !Directory.Exists(target), "a sibling is preferred and target stays absent");
             Setup.DeleteDirectoryBestEffort(selected);
+            for (int i = 0; i < 20 && Directory.Exists(selected); i++) Thread.Sleep(100);
             Expect(!Directory.Exists(selected), "staging cleanup");
             selected = null;
 

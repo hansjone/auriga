@@ -12,9 +12,12 @@ There is no environment, browser, PATH, descriptor or argv helper override. Veri
 uses the same installation-owned manifest trust boundary as verifyBrokerPackage, not a
 new independent signature root. The signed Desktop package authenticates installation
 bytes. Hash verification is cached against dev/inode/size/mtime/ctime and invalidated
-on change. As elsewhere, this is not protection from a malicious same-user process
-that can rewrite both executable and installation manifest, or a concurrent malicious
-same-user replacement after verification. Do not describe it as such.
+on change. Windows casing and native 8.3 short-name spellings of the same inode are
+accepted (realpath string inequality alone is not an alias); junctions/symlinks in the
+ancestry still fail closed. As elsewhere, this is not protection from a malicious
+same-user process that can rewrite both executable and installation manifest, or a
+concurrent malicious same-user replacement after verification. Do not describe it as
+such.
 
 The native command accepts only bounded stdin JSON pairs of canonical local
 absolute paths, including drive-prefixed long paths. UNC/device/ADS/traversal and
