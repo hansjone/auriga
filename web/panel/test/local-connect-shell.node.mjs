@@ -505,7 +505,15 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),
-        ['概览', '资源市场', '我的资源', 'Team 工具', '收件箱', '设置'],
+        [
+          '概览',
+          '资源市场',
+          '我的资源',
+          'Team 工具',
+          '收件箱',
+          '外观设置',
+          '设置',
+        ],
       );
       tabs[3].click();
       await flush();
@@ -847,23 +855,18 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       login.click();
       await flush();
       await flush();
-      assert.match(text(), /本机身份|UAC 扫码|公司扫码登录|请扫码登录/);
-      const qrStart = [
-        ...(overlay?.root?.querySelectorAll('button') ?? []),
-        ...main.root.querySelectorAll('button'),
-      ].find((button) =>
-        /公司扫码登录|Company QR sign-in/.test(button.textContent),
-      );
-      if (qrStart) {
-        qrStart.click();
-        await flush();
-        await flush();
-      }
+      // Modal UAC caption is「公司扫码登录」; waiting state is the QR + progressbar.
+      assert.match(text(), /公司扫码登录|Company QR sign-in|本机身份|UAC 扫码/);
       assert.ok(
         overlay.root.querySelector('svg[role="img"] path') ||
           main.root.querySelector('svg[role="img"] path'),
+        text(),
       );
-      assert.match(text(), /请扫码登录/);
+      assert.ok(
+        overlay.root.querySelector('[role="progressbar"]') ||
+          main.root.querySelector('[role="progressbar"]'),
+        text(),
+      );
       assert.equal(writes[0].init.headers['X-Auriga-CSRF'], 'uac-csrf');
       host.expire(2000);
       await flush();

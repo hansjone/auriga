@@ -5,5 +5,9 @@
     "checkJs": true
   },
   "include": ["src/**/*.js", "src/**/*.d.ts"],
-  "exclude": ["src/client.js"]
+  "exclude": [
+    "src/client.js",
+    "src/appearance/client-bundle.js",
+    "src/appearance/host.js"
+  ]
 }
