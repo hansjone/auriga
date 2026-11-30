@@ -252,6 +252,34 @@ test('actual SkillRegistry exposes verified selected skill and removes it with a
   assert.equal(await f.ctx.skills.get('example'), undefined);
 });
 
+test('dedicated receipt JSON preserves the strict agent field set through success and failure', async (t) => {
+  const f = await setup(t, 'plugin');
+  const fields = [
+    'schemaVersion',
+    'binding',
+    'viewId',
+    'intentDigest',
+    'status',
+    'reason',
+    'hostInstanceId',
+  ].sort();
+  const assertReceipt = (receipt) =>
+    assert.deepEqual(
+      Object.keys(JSON.parse(JSON.stringify(receipt))).sort(),
+      fields,
+    );
+  assertReceipt(f.resources.receipt());
+  const ready = await f.resources.reconcile();
+  assert.equal(ready.status, 'ready');
+  assertReceipt(ready);
+  assertReceipt(f.resources.receipt());
+  assertReceipt(await f.resources.verify());
+  f.setCurrent(() => ({ ...f.view, viewId: randomUUID() }));
+  await assert.rejects(f.resources.verify());
+  assert.equal(f.resources.receipt().status, 'failed');
+  assertReceipt(f.resources.receipt());
+});
+
 for (const throws of [false, true])
   test(`selected skill remains readable when selected plugin observation fails (throws=${throws})`, async (t) => {
     const f = await setup(t);
@@ -290,7 +318,7 @@ for (const throws of [false, true])
     await f.resources.reconcile();
     assert.match((await f.ctx.skills.get('example')).content, /Verified body/);
     assert.equal(f.resources.receipt().status, 'ready');
-    assert.equal(f.resources.receipt().pluginObservation, 'unknown');
+    assert.equal(f.resources.pluginObservation(), 'unknown');
     assert.deepEqual(f.operations, []);
     f.setCurrent(() => ({ ...f.view, viewId: randomUUID() }));
     await assert.rejects(f.ctx.skills.get('example'));
@@ -299,7 +327,7 @@ for (const throws of [false, true])
 test('dedicated plugin observation never installs, enables or removes, even after restart or loss of authority', async (t) => {
   const f = await setup(t, 'plugin', true);
   assert.equal((await f.resources.reconcile()).status, 'ready');
-  assert.equal(f.resources.receipt().pluginObservation, 'unknown');
+  assert.equal(f.resources.pluginObservation(), 'unknown');
   assert.deepEqual(f.operations, []);
   const name = f.manifest.plugin.packageName;
   f.bundles.set(name, {
@@ -310,6 +338,7 @@ test('dedicated plugin observation never installs, enables or removes, even afte
     rows: [{ entryId: 'native' }],
   });
   assert.equal((await f.resources.reconcile()).status, 'ready');
+  assert.equal(f.resources.pluginObservation(), 'available');
   const restarted = await f.restart();
   assert.equal((await restarted.reconcile()).status, 'ready');
   f.setView({ ...f.view, viewId: randomUUID(), resources: [] }, []);
@@ -331,9 +360,9 @@ test('native uninstall or inactive plugin is not repaired by dedicated observati
   assert.equal((await f.resources.reconcile()).status, 'ready');
   f.bundles.get(name).active = false;
   assert.equal((await f.resources.reconcile()).status, 'ready');
-  assert.equal(f.resources.receipt().pluginObservation, 'unknown');
+  assert.equal(f.resources.pluginObservation(), 'unknown');
   f.bundles.clear();
   assert.equal((await f.resources.verify()).status, 'ready');
-  assert.equal(f.resources.receipt().pluginObservation, 'unknown');
+  assert.equal(f.resources.pluginObservation(), 'unknown');
   assert.deepEqual(f.operations, []);
 });

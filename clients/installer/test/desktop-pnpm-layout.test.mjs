@@ -16,7 +16,9 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { desktopPnpmLayout } from '../runtime/desktop-pnpm-layout.mjs';
 
 function fixture(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'auriga-pnpm-layout-')));
+  const root = realpathSync.native(
+    mkdtempSync(join(tmpdir(), 'auriga-pnpm-layout-')),
+  );
   // Only this newly allocated fixture is ever removed, never a Desktop profile.
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;

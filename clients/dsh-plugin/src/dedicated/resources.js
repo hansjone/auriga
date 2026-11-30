@@ -161,6 +161,7 @@ export function createDedicatedResources(
       fail('resource.apply_failed');
   }
   let definitions = new Map();
+  let pluginObservation = 'unknown';
   let receipt = {
     schemaVersion: 1,
     binding: clone(binding),
@@ -201,6 +202,7 @@ export function createDedicatedResources(
   };
   const setStatus = (intent, status, reason) => {
     verified = undefined;
+    pluginObservation = 'unknown';
     receipt = {
       schemaVersion: 1,
       binding: clone(binding),
@@ -305,6 +307,7 @@ export function createDedicatedResources(
       await fence(intent);
       save();
       definitions = nextDefinitions;
+      pluginObservation = pluginsObserved ? 'available' : 'unknown';
       receipt = {
         schemaVersion: 1,
         binding: clone(binding),
@@ -312,7 +315,6 @@ export function createDedicatedResources(
         intentDigest: intent.intentDigest,
         status: 'ready',
         reason: 'verified',
-        pluginObservation: pluginsObserved ? 'available' : 'unknown',
         hostInstanceId: instanceId,
       };
       verified = { normalized: intent.normalized, observedAt: now() };
@@ -366,15 +368,20 @@ export function createDedicatedResources(
     isCurrent,
     invalidate() {
       verified = undefined;
+      pluginObservation = 'unknown';
       control.invalidate();
     },
     receipt() {
       return clone(receipt);
     },
+    pluginObservation() {
+      return pluginObservation;
+    },
     async close() {
       if (closed) return;
       closed = true;
       verified = undefined;
+      pluginObservation = 'unknown';
       prepared = undefined;
       definitions.clear();
       control?.invalidate();
