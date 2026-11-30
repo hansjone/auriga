@@ -239,15 +239,41 @@ export function guardManagedSettings(settings) {
   );
 }
 
+/** Depth of open dedicated model-credential writers per credentials object.
+ * Generic set/unset stay refused for AURIGA_MODEL_API_KEY unless a lifecycle
+ * entry opened a write window on that same object.
+ * @type {WeakMap<object, number>}
+ */
+const modelCredentialWriteDepth = new WeakMap();
+
+/** Open a dedicated write window for the native/managed model-key lifecycle.
+ * @param {object} credentials
+ */
+export function openManagedModelCredentialWrites(credentials) {
+  if (!credentials || typeof credentials !== 'object')
+    throw new Error('auriga-dsh: managed credential writer unavailable');
+  modelCredentialWriteDepth.set(
+    credentials,
+    (modelCredentialWriteDepth.get(credentials) ?? 0) + 1,
+  );
+  return () => {
+    const next = (modelCredentialWriteDepth.get(credentials) ?? 1) - 1;
+    if (next <= 0) modelCredentialWriteDepth.delete(credentials);
+    else modelCredentialWriteDepth.set(credentials, next);
+  };
+}
+
 /** Managed device/model credentials are file-backed, outside this store.
  * Reserve their reference prefix as well; personal provider keys still work.
- * The native model lifecycle alone may write AURIGA_MODEL_API_KEY (blocked
- * marker or issued key); every other auriga_* ref stays refused.
+ * AURIGA_MODEL_API_KEY is writable only inside openManagedModelCredentialWrites.
  * @param {any} credentials
  */
 export function guardManagedCredentials(credentials) {
   return guard(credentials, ['set', 'unset'], (_method, args) => {
-    if (args[0] === 'AURIGA_MODEL_API_KEY') return;
+    if (args[0] === 'AURIGA_MODEL_API_KEY') {
+      if (!modelCredentialWriteDepth.get(credentials)) throw refuse();
+      return;
+    }
     if (platformRef(args[0])) throw refuse();
   });
 }

@@ -17,7 +17,13 @@ import type {
 type HostFetch = NonNullable<PanelContext['fetch']>;
 type CatalogScope = NonNullable<PanelContext['catalogSession']>;
 type Kind = 'plugin' | 'skill';
-type Action = { packageId: string; versionId: string; revision: number };
+type Action = {
+  packageId: string;
+  versionId: string;
+  revision: number;
+  key?: string;
+  action?: string;
+};
 type PluginOperation = {
   packageId: string;
   versionId: string;
@@ -364,6 +370,8 @@ export class DesktopCatalog {
     this.reconciliationRemaining = undefined;
   }
   private pendingPlugin?: Action;
+  /** Retained after write-fence release so a manual retry can reuse the original key. */
+  private releasedPluginRequest?: Action;
   constructor(
     private fetch: HostFetch,
     private scope: CatalogScope,
@@ -399,6 +407,7 @@ export class DesktopCatalog {
     this.reconciliationRemaining = undefined;
     this.pluginOperation = undefined;
     this.pendingPlugin = undefined;
+    this.releasedPluginRequest = undefined;
   }
 
   private recordFailure(error: unknown) {
@@ -474,7 +483,7 @@ export class DesktopCatalog {
   }
 
   private readPluginSelection(installations: InstallationSnapshot) {
-    const selection = this.pendingPlugin;
+    const selection = this.pendingPlugin ?? this.releasedPluginRequest;
     if (
       selection &&
       installations.items.some(
@@ -483,8 +492,10 @@ export class DesktopCatalog {
           row.resource.identity.versionId === selection.versionId &&
           row.installationRevision > selection.revision,
       )
-    )
+    ) {
       this.pendingPlugin = undefined;
+      this.releasedPluginRequest = undefined;
+    }
   }
 
   private schedulePluginPoll() {
@@ -581,6 +592,10 @@ export class DesktopCatalog {
             this.error = new ResourceDiagnosticError('platform_unreachable');
           }
           this.pluginOperation = undefined;
+          // Keep the original request identity for a same-selection retry key,
+          // but drop the write fence so other plugin actions can proceed.
+          if (this.pendingPlugin)
+            this.releasedPluginRequest = this.pendingPlugin;
           this.pendingPlugin = undefined;
           this.emit();
         }
@@ -1025,17 +1040,30 @@ export class DesktopCatalog {
   async act<T extends Action>(body: T, kind: Kind) {
     if (kind === 'plugin' && this.pendingPlugin) throw new Error('unavailable');
     return this.mutate(async (signal) => {
-      if (kind === 'plugin') {
-        this.pendingPlugin = body;
-        this.observePlugin();
-        this.schedulePluginPoll();
-      }
+      const request =
+        kind === 'plugin'
+          ? (() => {
+              const released = this.releasedPluginRequest;
+              const next =
+                released?.key &&
+                released.packageId === body.packageId &&
+                released.versionId === body.versionId &&
+                released.action === body.action
+                  ? { ...body, key: released.key }
+                  : body;
+              this.releasedPluginRequest = undefined;
+              this.pendingPlugin = next;
+              this.observePlugin();
+              this.schedulePluginPoll();
+              return next;
+            })()
+          : body;
       try {
         const result = await catalogRequest(
           this.fetch,
           'actions',
           signal,
-          body,
+          request,
           this.scope,
         );
         if (!signal.aborted) {
@@ -1053,8 +1081,10 @@ export class DesktopCatalog {
             this.updateInstallation(result.installation);
             this.readPluginSelection({ items: [result.installation] });
           }
-          if (kind === 'plugin' && result.confirmationRequired)
+          if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugin = undefined;
+            this.releasedPluginRequest = undefined;
+          }
         }
         return result;
       } catch (error) {
@@ -1072,6 +1102,7 @@ export class DesktopCatalog {
             return { awaitingResult: true };
           }
           this.pendingPlugin = undefined;
+          this.releasedPluginRequest = undefined;
         }
         throw error;
       }

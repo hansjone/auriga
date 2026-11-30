@@ -6,13 +6,15 @@ stream parsing, reasoning, tools and model settings remain owned by DSH.
 No Auriga model adapter or model-management card is installed.
 
 `native-provider-config.mjs` derives the initial `/ai/v1` endpoint from the
-immutable release `auriga/defaults.json` binding: provider `auriga`, protocol
-`openai-completions`, model `auriga`, and credential reference
+current install binding: prefer `AURIGA_DESKTOP_ROOT/desktop-origin.json` (the
+same verified origin authentication uses), falling back to release
+`auriga/defaults.json` when no install binding exists. Provider `auriga`,
+protocol `openai-completions`, model `auriga`, and credential reference
 `AURIGA_MODEL_API_KEY`. It never receives a key value. Desktop does not inject a
 startup-only provider layer: native ConfigEditor recomposes from disk on later
 writes, which would lose a transient layer. After real startup (not check mode),
 Desktop uses the shipped public `settings.mutate` API to ensure `providers.auriga`
-matches the current release platform origin. When absent it is added; when the
+matches that current binding origin. When absent it is added; when the
 product-owned fields (`baseURL`, `apiKeyEnv`, `api`, model id) drift after a
 rebind they are corrected. Display names and personal providers stay untouched.
 The writer owns file locking, atomic writes, rollback and live reconciliation;
@@ -24,12 +26,13 @@ non-secret diagnostic; startup remains available. No recurring settings listener
 or custom transport is installed. This migration intentionally persists the
 default through DSH, not through direct profile-file manipulation.
 
-The product default selection is a normal bundle-level `agent-default-model`
-patch, applied only when the release includes a platform binding. Unbound
-installs omit that default so they do not select a missing `auriga/auriga` model.
-Desktop deliberately does not promote that patch into its final overlay, so a
-user-saved DSH default selection still wins. No Auriga-specific context or
-output limits are configured: the shipped DSH implementation owns its defaults.
+The product default selection is a Desktop-injected `agent-default-model`
+patch, applied only when the install has a verified platform binding. It is not
+shipped in the plugin `cordis.patch.yml`, so unbound / plain DSH installs do not
+select a missing `auriga/auriga` model. Desktop deliberately does not promote
+that patch into its final overlay, so a user-saved DSH default selection still
+wins. No Auriga-specific context or output limits are configured: the shipped
+DSH implementation owns its defaults.
 
 Auriga authentication obtains and rotates the three-day model credential using
 DSH's `credentials.set` reference API. Native pi-ai resolves the reference again

@@ -179,6 +179,7 @@ describe('plugin market', () => {
         versionId: 'v1',
         revision: 0,
         action: 'install',
+        key: 'original-key',
       };
       try {
         await catalog.refresh();
@@ -194,6 +195,25 @@ describe('plugin market', () => {
         expect(
           host.mock.calls.filter(([path]) => path === 'catalog/actions'),
         ).toHaveLength(1);
+        // Same selection retry must reuse the released request identity.
+        host.mockClear();
+        host.mockImplementation(async (path: string) => {
+          if (path.startsWith('catalog/packages'))
+            return Response.json({ items: [] });
+          if (path === 'catalog/installations')
+            return Response.json({
+              identity: { ownerId: 'member' },
+              items: [],
+            });
+          if (path === 'catalog/plugin-progress')
+            return Response.json({ operation: null });
+          return Response.json({}, { status });
+        });
+        await catalog.act({ ...input, key: 'new-retry-key' }, 'plugin');
+        const retry = host.mock.calls.find(
+          ([path]) => path === 'catalog/actions',
+        );
+        expect(JSON.parse(String(retry?.[1]?.body)).key).toBe('original-key');
       } finally {
         catalog.dispose();
         vi.useRealTimers();

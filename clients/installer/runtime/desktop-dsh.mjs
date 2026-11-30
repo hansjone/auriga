@@ -74,12 +74,35 @@ if (mode === 'plugin') {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  // Without a release platform binding there is no Auriga provider route yet;
-  // keep the product model default out of the composition so unbound installs
-  // do not select a missing auriga/auriga model.
-  const corePatches = defaults.platformOrigin
-    ? packaged
-    : packaged.filter((patch) => patch.id !== 'agent-default-model');
+  // Prefer the install-root binding (desktop-origin.json) over the immutable
+  // release defaults. After an explicit rebind those can diverge; model URL
+  // migration and auth must share the same verified origin.
+  const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
+  let bindingOrigin = '';
+  if (desktopRoot) {
+    try {
+      const binding = JSON.parse(
+        readFileSync(join(desktopRoot, 'desktop-origin.json'), 'utf8'),
+      );
+      if (typeof binding?.origin === 'string') bindingOrigin = binding.origin;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  const platformOrigin = bindingOrigin || defaults.platformOrigin || '';
+  const modelDefaults = platformOrigin
+    ? { ...defaults, platformOrigin }
+    : { ...defaults, platformOrigin: undefined };
+  // Product default model is not in the package patch: inject only when the
+  // current install actually has a platform binding, including plain DSH
+  // compositions that would otherwise load cordis.patch.yml unconditionally.
+  const defaultModelPatch = {
+    id: 'agent-default-model',
+    config: { provider: 'auriga', model: 'auriga' },
+  };
+  const corePatches = platformOrigin
+    ? [...packaged, defaultModelPatch]
+    : packaged;
   // Reuse DSH's normal bundle, profile and home precedence to read the
   // effective core configuration before pinning the executable and enablement.
   const coreLayer = { packageName: coreName, patches: corePatches };
@@ -104,9 +127,8 @@ if (mode === 'plugin') {
     (row) => row.id === coreName && row.name === coreName,
   )?.config;
   // Keep product default selection below user/home settings, not final overlay.
-  const overlayPatches = structuredClone(packaged).filter(
-    (patch) => patch.id !== 'agent-default-model',
-  );
+  // Packaged patches no longer carry agent-default-model; do not promote it here.
+  const overlayPatches = structuredClone(packaged);
   const coreEntries = overlayPatches
     .flatMap((patch) => patch.insert ?? [])
     .filter((row) => row.id === coreName && row.name === coreName);
@@ -146,7 +168,7 @@ if (mode === 'plugin') {
     if (mode !== 'check') {
       const modelSetup = await ensureNativeProvider(
         runtime.ctx.get('settings'),
-        defaults,
+        modelDefaults,
       );
       if (modelSetup === 'unavailable')
         console.warn('Auriga native model provider setup unavailable');

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   guardManagedSettings,
   guardManagedCredentials,
+  openManagedModelCredentialWrites,
 } from '../src/managed/settings-policy.js';
 
 const denied = { code: 'common.forbidden' };
@@ -237,8 +238,19 @@ test('R9 platform credential refs reject set/unset, personal keys remain writabl
   const cleanup = guardManagedCredentials(service);
   await service.set('PERSONAL_API_KEY', 'test-only');
   await service.unset('PERSONAL_API_KEY');
+  await assert.rejects(
+    service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
+    denied,
+  );
+  await assert.rejects(service.unset('AURIGA_MODEL_API_KEY'), denied);
+  const closeWrites = openManagedModelCredentialWrites(service);
   await service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked');
   await service.unset('AURIGA_MODEL_API_KEY');
+  closeWrites();
+  await assert.rejects(
+    service.set('AURIGA_MODEL_API_KEY', 'issued-or-blocked'),
+    denied,
+  );
   for (const ref of [
     'AURIGA_INSTANCE_TOKEN',
     'auriga_device',

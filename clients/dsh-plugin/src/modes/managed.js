@@ -5,6 +5,7 @@ import { createManagedNetwork } from '../network/managed-device.js';
 import { installResourceChannel } from '../resources/channel.js';
 import { installManagedSessionGuard } from '../managed/session.js';
 import { installManagedSettingsOwnership } from '../managed/settings.js';
+import { openManagedModelCredentialWrites } from '../managed/settings-policy.js';
 import { createConsentRoutes } from '../local/consent-routes.js';
 import { createMessagingRoutes } from '../local/messaging-routes.js';
 import {
@@ -467,19 +468,28 @@ export async function createManaged(options = {}) {
               network = owned;
               void owned.start().catch(() => {});
               networkCtx.inject(['credentials'], (modelCtx) => {
-                let detach,
-                  disposed = false;
+                let releaseModels;
+                let writesOpen = true;
+                const closeWrites = openManagedModelCredentialWrites(
+                  modelCtx.credentials,
+                );
+                const shutdown = () => {
+                  const release = releaseModels;
+                  releaseModels = undefined;
+                  release?.();
+                  if (writesOpen) {
+                    writesOpen = false;
+                    closeWrites();
+                  }
+                };
                 void owned
                   .attachModels(modelCtx.credentials)
                   .then((release) => {
-                    if (disposed) release();
-                    else detach = release;
+                    if (!writesOpen) release();
+                    else releaseModels = release;
                   });
                 modelCtx.effect(
-                  () => () => {
-                    disposed = true;
-                    detach?.();
-                  },
+                  () => shutdown,
                   'auriga: managed broker models',
                 );
               });

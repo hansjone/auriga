@@ -84,8 +84,17 @@ test('native product default is below user selection in the shipped DSH composer
       'utf8',
     ),
   );
-  const defaults = patches.filter((row) => row.id === 'agent-default-model');
-  assert.equal(defaults.length, 1);
+  assert.equal(
+    patches.filter((row) => row.id === 'agent-default-model').length,
+    0,
+    'package patch must not force auriga/auriga on unbound installs',
+  );
+  const defaults = [
+    {
+      id: 'agent-default-model',
+      config: { provider: 'auriga', model: 'auriga' },
+    },
+  ];
   const base = [
     {
       insert: [
@@ -324,6 +333,9 @@ test('Desktop check mode never invokes the migration and no final provider overl
     source,
     /if \(mode !== 'check'\) \{\s*const modelSetup = await ensureNativeProvider/,
   );
+  assert.match(source, /AURIGA_DESKTOP_ROOT/);
+  assert.match(source, /desktop-origin\.json/);
+  assert.match(source, /modelDefaults/);
   assert.doesNotMatch(
     source,
     /overlayPatches\.push\((?:nativeModels|missingModels)\)/,
