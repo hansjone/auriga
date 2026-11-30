@@ -168,7 +168,14 @@ if (mode === 'plugin') {
     // Defer usable model keys until the product route matches this install
     // binding. Profile inject can otherwise publish credentials against a
     // stale providers.auriga URL before ensureNativeProvider finishes.
-    const { deferNativeModelRoute, armNativeModelRoute } = await import(
+    const {
+      deferNativeModelRoute,
+      armNativeModelRoute,
+      confirmNativeModelRouteSeal,
+      MODEL_KEY_REF,
+      MODEL_KEY_BLOCKED,
+      isNativeModelRouteSealConfirmed,
+    } = await import(
       pathToFileURL(join(core, 'src/ai/native-credentials.js')).href
     );
     if (mode !== 'check') deferNativeModelRoute();
@@ -192,7 +199,23 @@ if (mode === 'plugin') {
         modelSetup === 'updated' ||
         modelSetup === 'added'
       ) {
-        armNativeModelRoute();
+        // Bind unseal to both route match and a confirmed refusal write.
+        try {
+          const credentials = runtime.ctx.get('credentials');
+          if (typeof credentials?.set === 'function') {
+            await credentials.set(MODEL_KEY_REF, MODEL_KEY_BLOCKED);
+            confirmNativeModelRouteSeal();
+          }
+          if (isNativeModelRouteSealConfirmed()) armNativeModelRoute();
+          else
+            console.warn(
+              'Auriga native model route remains sealed; refusal marker unconfirmed',
+            );
+        } catch {
+          console.warn(
+            'Auriga native model route remains sealed; refusal marker write failed',
+          );
+        }
       } else if (modelSetup === 'unavailable') {
         console.warn('Auriga native model provider setup unavailable');
         // Keep publishing deferred so the refusal marker stays in place.

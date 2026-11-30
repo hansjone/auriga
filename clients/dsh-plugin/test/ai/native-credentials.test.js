@@ -421,6 +421,7 @@ test('deferred route refuses usable keys until armed', async () => {
   const {
     deferNativeModelRoute,
     armNativeModelRoute,
+    confirmNativeModelRouteSeal,
     isNativeModelRouteArmed,
     sealNativeModelCredentialReads,
   } = await import('../../src/ai/native-credentials.js');
@@ -442,6 +443,12 @@ test('deferred route refuses usable keys until armed', async () => {
     assert.equal(f.calls, 0);
     armNativeModelRoute();
     await tick();
+    // Arm without a confirmed seal must keep the refusal marker.
+    assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+    assert.equal(f.calls, 0);
+    confirmNativeModelRouteSeal();
+    armNativeModelRoute();
+    await tick();
     assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
     assert.equal(f.lifecycle.status.available, true);
     assert.ok(f.calls >= 1);
@@ -452,8 +459,10 @@ test('deferred route refuses usable keys until armed', async () => {
     await release();
     await f.lifecycle.close();
   } finally {
-    if (previouslyArmed) armNativeModelRoute();
-    else deferNativeModelRoute();
+    if (previouslyArmed) {
+      confirmNativeModelRouteSeal();
+      armNativeModelRoute();
+    } else deferNativeModelRoute();
   }
 });
 
@@ -461,6 +470,7 @@ test('arming during a deferred seal write still publishes a usable key', async (
   const {
     deferNativeModelRoute,
     armNativeModelRoute,
+    confirmNativeModelRouteSeal,
     isNativeModelRouteArmed,
   } = await import('../../src/ai/native-credentials.js');
   const previouslyArmed = isNativeModelRouteArmed();
@@ -483,6 +493,7 @@ test('arming during a deferred seal write still publishes a usable key', async (
     f.lifecycle.login();
     await tick();
     assert.equal(typeof releaseFirstBlock, 'function');
+    confirmNativeModelRouteSeal();
     armNativeModelRoute();
     releaseFirstBlock();
     await attached;
@@ -491,7 +502,9 @@ test('arming during a deferred seal write still publishes a usable key', async (
     assert.ok(f.calls >= 1);
     await f.lifecycle.close();
   } finally {
-    if (previouslyArmed) armNativeModelRoute();
-    else deferNativeModelRoute();
+    if (previouslyArmed) {
+      confirmNativeModelRouteSeal();
+      armNativeModelRoute();
+    } else deferNativeModelRoute();
   }
 });

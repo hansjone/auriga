@@ -12,11 +12,15 @@ export async function apply(ctx, config = {}) {
     MODEL_KEY_REF,
     MODEL_KEY_BLOCKED,
     sealNativeModelCredentialReads,
+    confirmNativeModelRouteSeal,
     isNativeModelRouteArmed,
   } = await import(moduleUrl);
   if (isNativeModelRouteArmed()) return;
   const credentials = ctx.credentials;
   if (typeof credentials.set !== 'function') return;
   sealNativeModelCredentialReads(credentials);
-  await credentials.set(MODEL_KEY_REF, MODEL_KEY_BLOCKED).catch(() => {});
+  // Do not swallow write failures: armNativeModelRoute stays refused until
+  // confirmNativeModelRouteSeal runs after a successful BLOCKED write.
+  await credentials.set(MODEL_KEY_REF, MODEL_KEY_BLOCKED);
+  confirmNativeModelRouteSeal();
 }

@@ -338,6 +338,7 @@ test('Desktop check mode never invokes the migration and no final provider overl
   assert.match(source, /modelDefaults/);
   assert.match(source, /deferNativeModelRoute/);
   assert.match(source, /armNativeModelRoute/);
+  assert.match(source, /confirmNativeModelRouteSeal/);
   assert.match(source, /auriga-model-route-seal/);
   assert.match(source, /const platformOrigin = bindingOrigin \|\| ''/);
   assert.doesNotMatch(

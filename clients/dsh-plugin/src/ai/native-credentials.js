@@ -17,6 +17,11 @@ const TTL = 3 * 24 * 60 * 60 * 1000;
  * @type {boolean}
  */
 let nativeModelRouteArmed = true;
+/** Desktop must confirm the refusal marker was written before arming.
+ * Non-Desktop compositions leave this true.
+ * @type {boolean}
+ */
+let nativeModelRouteSealConfirmed = true;
 /** @type {Set<() => void>} */
 const routeArmListeners = new Set();
 /** Credentials objects whose resolve() is sealed to the refusal marker.
@@ -27,6 +32,7 @@ const resolveSeals = new WeakMap();
 /** Keep usable model keys unpublished until armNativeModelRoute(). */
 export function deferNativeModelRoute() {
   nativeModelRouteArmed = false;
+  nativeModelRouteSealConfirmed = false;
 }
 
 /** Seal credentials.resolve for AURIGA_MODEL_API_KEY to the refusal marker.
@@ -37,6 +43,7 @@ export function sealNativeModelCredentialReads(credentials) {
   if (!credentials || typeof credentials.resolve !== 'function') return;
   if (resolveSeals.has(credentials)) return;
   const original = credentials.resolve.bind(credentials);
+  /** @param {string} ref */
   const sealed = async (ref) => {
     if (ref === MODEL_KEY_REF && !nativeModelRouteArmed)
       return { value: MODEL_KEY_BLOCKED };
@@ -48,6 +55,7 @@ export function sealNativeModelCredentialReads(credentials) {
   });
 }
 
+/** @param {any} credentials */
 function unsealNativeModelCredentialReads(credentials) {
   const restore = resolveSeals.get(credentials);
   if (!restore) return;
@@ -55,15 +63,25 @@ function unsealNativeModelCredentialReads(credentials) {
   resolveSeals.delete(credentials);
 }
 
-/** Allow publishing after the product route matches the current binding. */
+/** Record that the durable refusal marker was written successfully. */
+export function confirmNativeModelRouteSeal() {
+  nativeModelRouteSealConfirmed = true;
+}
+
+/** Allow publishing only after the product route matches and the seal wrote. */
 export function armNativeModelRoute() {
   if (nativeModelRouteArmed) return;
+  if (!nativeModelRouteSealConfirmed) return;
   nativeModelRouteArmed = true;
   for (const listener of [...routeArmListeners]) listener();
 }
 
 export function isNativeModelRouteArmed() {
   return nativeModelRouteArmed;
+}
+
+export function isNativeModelRouteSealConfirmed() {
+  return nativeModelRouteSealConfirmed;
 }
 
 /** @param {{broker:any,now?:()=>number,monotonicNow?:()=>number,setTimer?:typeof setTimeout,clearTimer?:typeof clearTimeout}} options */
@@ -134,29 +152,32 @@ export function createNativeModelLifecycle({
     timer.unref?.();
     return timer;
   };
+  /** True while the current inflight refresh is only writing the refusal marker. */
+  let inflightWasDeferred = false;
+  /** @returns {Promise<void>} */
   const refresh = () => {
     if (closed || suspended || !signedIn || !service) return Promise.resolve();
     if (inflight) {
-      // A deferred seal/unset may still be in flight when the route is armed.
-      // Chain a real refresh after it settles; returning the same promise would
-      // leave the refusal marker in place with no further broker fetch.
-      if (nativeModelRouteArmed) {
+      // Only the deferred→armed transition needs a follow-up publish. Ordinary
+      // concurrent refresh callers must keep sharing the same in-flight work.
+      if (nativeModelRouteArmed && inflightWasDeferred) {
         const pending = inflight;
         return pending.then(
-          () =>
-            !closed && signedIn && service && nativeModelRouteArmed
-              ? refresh()
-              : undefined,
-          () =>
-            !closed && signedIn && service && nativeModelRouteArmed
-              ? refresh()
-              : undefined,
+          async () => {
+            if (!closed && signedIn && service && nativeModelRouteArmed)
+              await refresh();
+          },
+          async () => {
+            if (!closed && signedIn && service && nativeModelRouteArmed)
+              await refresh();
+          },
         );
       }
       return inflight;
     }
     clearTimer(refreshTimer);
     refreshTimer = undefined;
+    inflightWasDeferred = !nativeModelRouteArmed;
     const target = service;
     const epoch = generation;
     const requestEpoch = requestGeneration;
