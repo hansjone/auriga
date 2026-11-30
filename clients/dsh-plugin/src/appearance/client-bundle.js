@@ -2196,7 +2196,6 @@ window.__ModuleLoader__.load({
 		 * `/auriga/appearance/api`, unchanged.
 		 */
 		const HOST_API = new URL("auriga/appearance/api", document.baseURI || "http://localhost/").pathname;
-		// AUTH-K: do not call bare fetch(); bind a local host helper for /auriga/appearance/api only.
 		const appearanceHostRequest = globalThis.fetch.bind(globalThis);
 		/** In-memory key -> string|null cache (null = cleared/absent). */
 		const stateCache = new Map();
@@ -9649,8 +9648,9 @@ window.__ModuleLoader__.load({
 		 * guard.
 		 */
 		/**
-		 * Factory defaults (round-6): Auriga ships ember as the first-launch
-		 * skin (plus the factory wallpaper / glass numbers / bing-daily URL).
+		 * Factory defaults (round-6): the author's shipped look - users get
+		 * this exact setup on first launch (nebula skin, the bundled abstract
+		 * diffused-glow wallpaper, tuned glass numbers, bing-daily timed URL).
 		 * Applied ONLY when a key has no stored value yet: a user who changed
 		 * anything keeps their own choice. Dynamic/trail keys (history,
 		 * favorites, packs, builtin-last) are deliberately NOT defaulted.
@@ -10768,11 +10768,17 @@ window.__ModuleLoader__.load({
 			// carries a number at least as fresh as the residue it might be about to remove.
 			const owner = claimPageOwner();
 			// Drop late host-restore work after this apply fiber is disposed / replaced.
+			// Only clear the shared callback when we still own it — a newer apply may
+			// already have replaced onHostReady; wiping that would skip its restore.
 			let sessionAlive = true;
+			const myOnHostReady = () => {
+				if (!sessionAlive) return;
+				restorePersistedState(ctx);
+			};
 			ctx.effect(
 				() => () => {
 					sessionAlive = false;
-					if (typeof onHostReady === 'function') onHostReady = null;
+					if (onHostReady === myOnHostReady) onHostReady = null;
 				},
 				'auriga-appearance: drop late host restore',
 			);
@@ -12059,10 +12065,7 @@ window.__ModuleLoader__.load({
 			// skin / wallpaper / accent / packs survive the desktop app's
 			// per-launch random port (which changes the origin and would
 			// otherwise orphan the localStorage copy).
-			onHostReady = () => {
-				if (!sessionAlive) return;
-				restorePersistedState(ctx);
-			};
+			onHostReady = myOnHostReady;
 			loadFromHost();
 			// B-4: apply() ran to completion — only now may the snapshot say
 			// "ready". The async host adoption re-publishes later and inherits

@@ -104,7 +104,7 @@ const FOLDER_MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 const FOLDER_NAME_ORDER = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /** Plugin identity for cordis.yml rows. */
-/** Not a cordis plugin row — installed by auriga-dsh plugin.js. */
+/** Not a cordis plugin row - installed by auriga-dsh plugin.js. */
 export const name = "auriga-appearance-host";
 /** Services required before mounting: the web server routes only. Trust fence hosts come from webRuntime (DSH ≤ 0.2.0) or webStartup (DSH ≥ 0.2.1). */
 export const inject = ["webServer"];

@@ -46,9 +46,34 @@ test('vendored host mounts Auriga persistence routes', () => {
   assert.match(host, /\/auriga\/appearance\/api/);
   assert.match(host, /auriga-appearance\.json/);
   assert.doesNotMatch(host, /\/dream-skin\/api/);
+  assert.match(host, /requestRejection/);
+  assert.match(host, /nativeAuth/);
   const mod = require(join(appearance, 'host.js'));
   assert.equal(typeof mod.apply, 'function');
   assert.equal(mod.name, 'auriga-appearance-host');
+});
+
+test('vendored client keeps late host-restore ownership across dispose races', () => {
+  const client = readFileSync(join(appearance, 'client-bundle.js'), 'utf8');
+  assert.match(client, /let sessionAlive = true/);
+  assert.match(client, /const myOnHostReady = \(\) =>/);
+  assert.match(client, /if \(onHostReady === myOnHostReady\) onHostReady = null/);
+  assert.match(client, /onHostReady = myOnHostReady/);
+  assert.doesNotMatch(
+    client,
+    /if \(typeof onHostReady === 'function'\) onHostReady = null/,
+  );
+});
+
+test('vendor-appearance script re-applies auth and lifecycle patches', () => {
+  const script = readFileSync(
+    join(root, 'scripts/vendor-appearance.mjs'),
+    'utf8',
+  );
+  assert.match(script, /requestRejection/);
+  assert.match(script, /sessionAlive/);
+  assert.match(script, /myOnHostReady/);
+  assert.match(script, /appearanceHostRequest/);
 });
 
 test('package client entry is a classic ModuleLoader bundle without ESM import', () => {
