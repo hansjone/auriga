@@ -8,6 +8,10 @@ import {
   validateStar,
 } from '../../shared/src/plugin-market';
 
+function actionBody(call: unknown) {
+  const init = (call as [string, RequestInit?] | undefined)?.[1];
+  return JSON.parse(String(init?.body));
+}
 const market = {
   authorId: 'a',
   version: '1.0.0',
@@ -161,7 +165,7 @@ describe('plugin market', () => {
     'releases the write fence after uncertain install polling expires (%s)',
     async (status) => {
       vi.useFakeTimers();
-      const host = vi.fn(async (path: string, _init?: RequestInit) => {
+      const host = vi.fn(async (path: string) => {
         if (path.startsWith('catalog/packages'))
           return Response.json({ items: [] });
         if (path === 'catalog/installations')
@@ -197,7 +201,7 @@ describe('plugin market', () => {
         ).toHaveLength(1);
         // Same selection retry must reuse the released request identity.
         host.mockClear();
-        host.mockImplementation(async (path: string, _init?: RequestInit) => {
+        host.mockImplementation(async (path: string) => {
           if (path.startsWith('catalog/packages'))
             return Response.json({ items: [] });
           if (path === 'catalog/installations')
@@ -213,7 +217,7 @@ describe('plugin market', () => {
         const retry = host.mock.calls.find(
           ([path]) => path === 'catalog/actions',
         );
-        expect(JSON.parse(String(retry?.[1]?.body)).key).toBe('original-key');
+        expect(actionBody(retry).key).toBe('original-key');
       } finally {
         catalog.dispose();
         vi.useRealTimers();
@@ -223,7 +227,7 @@ describe('plugin market', () => {
 
   it('keeps the released install key across other plugin actions', async () => {
     vi.useFakeTimers();
-    const host = vi.fn(async (path: string, _init?: RequestInit) => {
+    const host = vi.fn(async (path: string) => {
       if (path.startsWith('catalog/packages'))
         return Response.json({ items: [] });
       if (path === 'catalog/installations')
@@ -265,7 +269,7 @@ describe('plugin market', () => {
       const other = host.mock.calls.find(
         ([path]) => path === 'catalog/actions',
       );
-      expect(JSON.parse(String(other?.[1]?.body)).key).toBe('other-key');
+      expect(actionBody(other).key).toBe('other-key');
       await vi.advanceTimersByTimeAsync(370000);
       host.mockClear();
       await catalog.act(
@@ -281,7 +285,7 @@ describe('plugin market', () => {
       const retry = host.mock.calls.find(
         ([path]) => path === 'catalog/actions',
       );
-      expect(JSON.parse(String(retry?.[1]?.body)).key).toBe('original-key');
+      expect(actionBody(retry).key).toBe('original-key');
     } finally {
       catalog.dispose();
       vi.useRealTimers();
