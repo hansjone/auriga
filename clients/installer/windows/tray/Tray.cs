@@ -295,6 +295,11 @@ sealed class TrayApp : ApplicationContext
     readonly object logLock = new object();
     Process updateWorker;
     ProgressForm updateForm;
+    ProgressForm downloadForm;
+    bool checkingUpdate, downloadingUpdate, manualCheckPending;
+    int updateRetryFailures;
+    string downloadDetail = "正在下载更新包…";
+    int downloadPercent = -1;
     long lastUpdateActivityTicks;
     volatile bool updateApplying;
     bool openWhenReady, exiting, restarting, busy, restartRequired, updateEnabled = true, versionSyncing;
@@ -340,7 +345,12 @@ sealed class TrayApp : ApplicationContext
             else if (availableVersion != null) DownloadUpdate();
         };
         icon.Visible = true;
-        checkTimer.Tick += delegate { checkTimer.Interval = 6 * 3600 * 1000; CheckUpdate(false); };
+        checkTimer.Tick += delegate
+        {
+            if (busy || updateApplying || restarting || exiting) return;
+            checkTimer.Interval = 6 * 3600 * 1000;
+            CheckUpdate(false);
+        };
         // An update downloaded from the DSH settings page also waits for a restart: offer it here.
         pendingTimer.Interval = 30 * 1000;
         pendingTimer.Tick += delegate
@@ -614,7 +624,8 @@ sealed class TrayApp : ApplicationContext
         autoCheckItem.Checked = updateEnabled;
         autoDownloadItem.Checked = AutoDownload;
         fallbackLoginItem.Enabled = launcher != null && !launcher.HasExited && platformState != "authenticated" && !exiting;
-        checkItem.Enabled = !busy && !updateApplying && !exiting && Desktop.Flag(info, "updatesConfigured");
+        checkItem.Text = downloadingUpdate ? "查看更新下载进度" : checkingUpdate ? "正在检查更新…" : "检查更新";
+        checkItem.Enabled = (!busy || downloadingUpdate || checkingUpdate) && !updateApplying && !restarting && !exiting && Desktop.Flag(info, "updatesConfigured");
         pythonResetItem.Enabled = !busy && !restarting && !updateApplying && !exiting;
         exitItem.Enabled = !exiting;
         exitItem.Text = exiting ? "正在退出…" : "退出";
@@ -934,11 +945,37 @@ sealed class TrayApp : ApplicationContext
         }
     }
 
+    void ScheduleUpdateRetry()
+    {
+        // Transient failures are silent; retry after 1, 2, 4, 8, 16, then 30 minutes.
+        updateRetryFailures = Math.Min(updateRetryFailures + 1, 6);
+        checkTimer.Interval = Math.Min(30, 1 << (updateRetryFailures - 1)) * 60 * 1000;
+    }
+
+    void ShowDownloadProgress()
+    {
+        if (downloadForm == null || downloadForm.IsDisposed)
+        {
+            // Observing an automatic download must not turn it into a cancellable
+            // foreground job or change its failure/approval policy.
+            downloadForm = new ProgressForm("正在下载更新 " + availableVersion, downloadDetail, false);
+            downloadForm.ControlBox = true; // Closing this observer never cancels the worker.
+            downloadForm.Show();
+        }
+        downloadForm.Report(downloadDetail, downloadPercent);
+        downloadForm.Activate();
+    }
+
     void CheckUpdate(bool manual)
     {
+        if (exiting || restarting || updateApplying) return;
+        if (downloadingUpdate) { if (manual) ShowDownloadProgress(); return; }
+        if (checkingUpdate) { manualCheckPending |= manual; return; }
         if (busy) return;
         if (!Desktop.Flag(info, "updatesConfigured")) return;
         if (!manual && !updateEnabled) return;
+        checkingUpdate = true;
+        manualCheckPending = manual;
         busy = true; UpdateMenu();
         string arguments = "update check --root " + Desktop.Quote(root);
         ThreadPool.QueueUserWorkItem(delegate
@@ -951,8 +988,12 @@ sealed class TrayApp : ApplicationContext
             {
                 if (exiting) return;
                 busy = false;
+                checkingUpdate = false;
+                manual = manualCheckPending;
+                manualCheckPending = false;
                 if (result == null)
                 {
+                    ScheduleUpdateRetry();
                     Log("update check failed: " + error);
                     if (manual) MessageBox.Show("检查更新失败：无法连接平台或发行信息无效。请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
@@ -961,13 +1002,19 @@ sealed class TrayApp : ApplicationContext
                     availableVersion = Desktop.Str(result, "available");
                     restartRequired = Desktop.Flag(result, "restartRequired");
                     pendingVersion = Desktop.Str(result, "pendingVersion");
+                    if (availableVersion == null)
+                    {
+                        updateRetryFailures = 0;
+                        checkTimer.Interval = 6 * 3600 * 1000;
+                    }
                     if (availableVersion != null)
                     {
                         bool required = Desktop.Flag(result, "required");
-                        if (!manual && (AutoDownload || required))
+                        if (AutoDownload || required)
                         {
-                            // Silently download and pre-stage in background; only notify once ready to restart.
+                            // A manual check observes automatic delivery without changing its policy.
                             DownloadUpdate(true);
+                            if (manual) ShowDownloadProgress();
                         }
                         else if (manual)
                         {
@@ -999,13 +1046,15 @@ sealed class TrayApp : ApplicationContext
     {
         if (busy) return;
         bool wasRestartRequired = restartRequired;
+        downloadingUpdate = true;
+        downloadDetail = "正在下载更新包…";
+        downloadPercent = -1;
         busy = true; UpdateMenu();
-        ProgressForm form = null;
         if (!background)
         {
-            form = new ProgressForm("正在下载更新 " + availableVersion, "正在下载更新包…", true);
-            form.Cancelled += delegate { StopUpdateWorker(); };
-            form.Show();
+            downloadForm = new ProgressForm("正在下载更新 " + availableVersion, downloadDetail, true);
+            downloadForm.Cancelled += delegate { StopUpdateWorker(); };
+            downloadForm.Show();
         }
         string arguments = "update download --root " + Desktop.Quote(root) + (background ? " --background --auto-apply" : "");
         ThreadPool.QueueUserWorkItem(delegate
@@ -1014,7 +1063,7 @@ sealed class TrayApp : ApplicationContext
             string error = null;
             try
             {
-                if (form != null && form.WasCancelled) throw new OperationCanceledException();
+                if (downloadForm != null && downloadForm.WasCancelled) throw new OperationCanceledException();
                 using (var child = StartUpdateWorker(Desktop.NodeStart(root, arguments)))
                 {
                     if (background)
@@ -1028,24 +1077,18 @@ sealed class TrayApp : ApplicationContext
                         Dictionary<string, object> value;
                         try { value = Desktop.Json.Deserialize<Dictionary<string, object>>(line); } catch (Exception) { continue; }
                         last = value;
-                        if (form != null)
+                        long done = Convert.ToInt64(value.ContainsKey("downloadedBytes") ? value["downloadedBytes"] : 0);
+                        long total = Convert.ToInt64(value.ContainsKey("totalBytes") ? value["totalBytes"] : 0);
+                        string phase = Desktop.Str(value, "phase");
+                        string stage = Desktop.Str(value, "stage");
+                        Post(delegate
                         {
-                            long done = Convert.ToInt64(value.ContainsKey("downloadedBytes") ? value["downloadedBytes"] : 0);
-                            long total = Convert.ToInt64(value.ContainsKey("totalBytes") ? value["totalBytes"] : 0);
-                            string phase = Desktop.Str(value, "phase");
-                            string stage = Desktop.Str(value, "stage");
-                            Post(delegate
-                            {
-                                if (form.IsDisposed) return;
-                                string detail = UpdateDownloadMessage(phase, stage);
-                                if (detail != null)
-                                    form.Report(detail, -1);
-                                else
-                                    form.Report(
-                                        string.Format("已下载 {0:0.0} / {1:0.0} MB", done / 1048576.0, total / 1048576.0),
-                                        total > 0 ? (int)(done * 100 / total) : -1);
-                            });
-                        }
+                            string detail = UpdateDownloadMessage(phase, stage);
+                            downloadDetail = detail ?? string.Format("已下载 {0:0.0} / {1:0.0} MB", done / 1048576.0, total / 1048576.0);
+                            downloadPercent = detail != null || total <= 0 ? -1 : (int)(done * 100 / total);
+                            if (downloadForm != null && !downloadForm.IsDisposed)
+                                downloadForm.Report(downloadDetail, downloadPercent);
+                        });
                     }
                     child.WaitForExit();
                     if (child.ExitCode != 0) last = null;
@@ -1055,15 +1098,19 @@ sealed class TrayApp : ApplicationContext
             Post(delegate
             {
                 busy = false;
-                bool cancelled = form != null && form.WasCancelled;
-                if (form != null)
+                downloadingUpdate = false;
+                bool cancelled = downloadForm != null && downloadForm.WasCancelled;
+                if (downloadForm != null)
                 {
-                    if (!form.IsDisposed) form.Close();
-                    form.Dispose();
+                    if (!downloadForm.IsDisposed) downloadForm.Close();
+                    downloadForm.Dispose();
+                    downloadForm = null;
                 }
                 if (exiting) return;
                 if (last != null && Desktop.Flag(last, "queued"))
                 {
+                    updateRetryFailures = 0;
+                    checkTimer.Interval = 6 * 3600 * 1000;
                     restartRequired = true;
                     availableVersion = null;
                     pendingVersion = Desktop.Str(last, "pendingVersion") ?? pendingVersion;
@@ -1084,6 +1131,7 @@ sealed class TrayApp : ApplicationContext
                 else if (!cancelled)
                 {
                     Log("update download failed: " + error);
+                    if (background) ScheduleUpdateRetry();
                     if (!background) MessageBox.Show("下载更新失败，已下载的部分会保留以便续传。请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 UpdateMenu();

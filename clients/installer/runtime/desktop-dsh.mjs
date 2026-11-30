@@ -138,7 +138,7 @@ if (mode === 'plugin') {
   coreEntry.name = coreUrl;
   coreEntry.disabled = false;
   if (config !== undefined) coreEntry.config = config;
-  // Seal durable model-key reads before the core can publish or resolve them.
+  // Retain the compatibility patch without changing durable model-key reads.
   overlayPatches.push({
     insert: [
       {
@@ -172,9 +172,6 @@ if (mode === 'plugin') {
       deferNativeModelRoute,
       armNativeModelRoute,
       confirmNativeModelRouteSeal,
-      MODEL_KEY_REF,
-      MODEL_KEY_BLOCKED,
-      isNativeModelRouteSealConfirmed,
     } = await import(
       pathToFileURL(join(core, 'src/ai/native-credentials.js')).href
     );
@@ -199,26 +196,13 @@ if (mode === 'plugin') {
         modelSetup === 'updated' ||
         modelSetup === 'added'
       ) {
-        // Bind unseal to both route match and a confirmed refusal write.
-        try {
-          const credentials = runtime.ctx.get('credentials');
-          if (typeof credentials?.set === 'function') {
-            await credentials.set(MODEL_KEY_REF, MODEL_KEY_BLOCKED);
-            confirmNativeModelRouteSeal();
-          }
-          if (isNativeModelRouteSealConfirmed()) armNativeModelRoute();
-          else
-            console.warn(
-              'Auriga native model route remains sealed; refusal marker unconfirmed',
-            );
-        } catch {
-          console.warn(
-            'Auriga native model route remains sealed; refusal marker write failed',
-          );
-        }
+        // Confirm route readiness only. Never overwrite an existing key merely
+        // to unlock publication of a newly issued credential.
+        confirmNativeModelRouteSeal();
+        armNativeModelRoute();
       } else if (modelSetup === 'unavailable') {
         console.warn('Auriga native model provider setup unavailable');
-        // Keep publishing deferred so the refusal marker stays in place.
+        // Keep new-key publication deferred and preserve the existing key.
       }
     }
   } finally {

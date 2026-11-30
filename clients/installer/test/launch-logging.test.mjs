@@ -40,6 +40,7 @@ for (const code of ['desktop.smoke_failed', 'unexpected_failure'])
       join(runtime, 'supervisor.mjs'),
       `export class Supervisor {
         guardian = { read: () => null };
+        async prepareForUpdate() {}
         async prepare() {}
         async reconcile() {}
       }
@@ -108,7 +109,8 @@ test('launch stops after initial apply when control already requested stop', asy
     join(runtime, 'supervisor.mjs'),
     `export class Supervisor {
       guardian = { read: () => null };
-      async prepare() {}
+      async prepareForUpdate() {}
+        async prepare() {}
       async reconcile() { throw new Error('should not reconcile after stop'); }
     }
     export function packagedTrust() { return {}; }`,

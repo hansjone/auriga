@@ -3,10 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { shellRuntimePeer } from '../shell-runtime-peer.js';
-import {
-  MODEL_KEY_REF,
-  MODEL_KEY_BLOCKED,
-} from '../../src/ai/native-credentials.js';
+import { MODEL_KEY_REF } from '../../src/ai/native-credentials.js';
 
 async function models(t, options = {}) {
   const f = await shellRuntimePeer(t, options),
@@ -62,18 +59,21 @@ test('runtime supplies native credentials independently of Team, with zero adapt
   );
 });
 for (const state of ['reauth_required', 'revoked', 'signed_out'])
-  test(`runtime shell ${state} removes native model key and identity authority`, async (t) => {
+  test(`runtime shell ${state} preserves model key while removing identity authority`, async (t) => {
     const f = await models(t);
-    assert.ok(f.keys.has(MODEL_KEY_REF));
+    const key = f.keys.get(MODEL_KEY_REF);
+    const writes = f.writes.length;
     f.connection.transition(state);
-    await waitFor(() => f.keys.get(MODEL_KEY_REF) === MODEL_KEY_BLOCKED);
+    await waitFor(() => !f.runtime.modelStatus.available);
+    assert.equal(f.keys.get(MODEL_KEY_REF), key);
+    assert.equal(f.writes.length, writes);
     assert.equal(f.runtime.modelStatus.available, false);
     assert.equal(f.runtime.resolve(f.request), undefined);
     assert.equal(f.runtime.getAccess, undefined);
     assert.equal(f.runtime.vault.snapshot().credential, undefined);
   });
 for (const scenario of ['other_member', 'other_tenant', 'other_generation'])
-  test(`runtime ${scenario} removes the old key before isolated identity is restored`, async (t) => {
+  test(`runtime ${scenario} retains the old key until isolated identity is restored`, async (t) => {
     const f = await models(t),
       gate = Promise.withResolvers(),
       entered = Promise.withResolvers();
@@ -82,6 +82,7 @@ for (const scenario of ['other_member', 'other_tenant', 'other_generation'])
       await gate.promise;
     });
     t.after(off);
+    const key = f.keys.get(MODEL_KEY_REF);
     const patch =
       scenario === 'other_member'
         ? { memberId: randomUUID() }
@@ -95,7 +96,8 @@ for (const scenario of ['other_member', 'other_tenant', 'other_generation'])
             };
     f.connection.transition('authenticated', patch);
     await entered.promise;
-    await waitFor(() => f.keys.get(MODEL_KEY_REF) === MODEL_KEY_BLOCKED);
+    await waitFor(() => !f.runtime.modelStatus.available);
+    assert.equal(f.keys.get(MODEL_KEY_REF), key);
     assert.equal(f.runtime.resolve(f.request), undefined);
     gate.resolve();
     await waitFor(() => f.runtime.modelStatus.available);
@@ -104,7 +106,7 @@ for (const scenario of ['other_member', 'other_tenant', 'other_generation'])
       f.connection.identity.memberId,
     );
   });
-test('runtime retains issued model key on same-scope revision and platform outage, but clears explicit logout', async (t) => {
+test('runtime retains issued model key on same-scope revision and platform outage, including explicit logout', async (t) => {
   const f = await models(t);
   const key = f.keys.get(MODEL_KEY_REF);
   const count = () =>
@@ -121,11 +123,11 @@ test('runtime retains issued model key on same-scope revision and platform outag
   assert.equal(f.runtime.resolve(f.request), undefined);
   assert.equal(count(), before, 'outage must not issue another credential');
   f.connection.transition('signed_out');
-  await waitFor(() => f.keys.get(MODEL_KEY_REF) === MODEL_KEY_BLOCKED);
+  await waitFor(() => !f.runtime.modelStatus.available);
   assert.equal(f.runtime.modelStatus.available, false);
 });
 
-test('runtime retains key across missing IPC snapshot but explicit logout still clears it', async (t) => {
+test('runtime retains key across missing IPC snapshot but explicit logout preserves it', async (t) => {
   const f = await models(t);
   const key = f.keys.get(MODEL_KEY_REF);
   f.connection.disconnect();
@@ -133,8 +135,8 @@ test('runtime retains key across missing IPC snapshot but explicit logout still 
   assert.equal(f.keys.get(MODEL_KEY_REF), key);
   assert.equal(f.runtime.resolve(f.request), undefined);
   await f.rpc('aurigaAuth/logout');
-  await waitFor(() => f.keys.get(MODEL_KEY_REF) === MODEL_KEY_BLOCKED);
-  assert.notEqual(key, MODEL_KEY_BLOCKED);
+  await waitFor(() => !f.runtime.modelStatus.available);
+  assert.equal(f.keys.get(MODEL_KEY_REF), key);
 });
 
 test('runtime model key failure is sanitized without custom discovery or generation transport', async (t) => {
@@ -154,7 +156,7 @@ test('runtime model key failure is sanitized without custom discovery or generat
       keys.delete(r);
     },
   });
-  assert.equal(keys.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(keys.get(MODEL_KEY_REF), undefined);
   assert.equal(f.runtime.modelStatus.available, false);
   assert.ok(f.runtime.resolve(f.request));
   assert.doesNotMatch(

@@ -64,7 +64,21 @@ export function validateInstallations(value: InstallationSnapshot) {
     value.items.some(
       (row) =>
         !row?.resource?.identity ||
-        !['plugin', 'skill'].includes(row.resource.identity.kind),
+        !['plugin', 'skill'].includes(row.resource.identity.kind) ||
+        (row.pluginObservation !== undefined &&
+          (!row.pluginObservation ||
+            !['installed', 'not_installed', 'unknown'].includes(
+              row.pluginObservation.state,
+            ) ||
+            ['installed', 'enabled', 'active'].some(
+              (key) =>
+                key in row.pluginObservation! &&
+                typeof row.pluginObservation![
+                  key as 'installed' | 'enabled' | 'active'
+                ] !== 'boolean',
+            ) ||
+            (row.pluginObservation.version !== undefined &&
+              typeof row.pluginObservation.version !== 'string'))),
     )
   )
     throw new Error('invalid');
@@ -466,7 +480,10 @@ export class DesktopCatalog {
   private get waitingForPlugin() {
     return this.snapshot?.installations.items.some(
       (row) =>
-        row.resource.identity.kind === 'plugin' && row.state === 'applying',
+        row.resource.identity.kind === 'plugin' &&
+        row.resource.identity.packageId === this.pendingPlugin?.packageId &&
+        row.resource.identity.versionId === this.pendingPlugin?.versionId &&
+        row.state === 'applying',
     );
   }
 
@@ -489,7 +506,8 @@ export class DesktopCatalog {
         (row) =>
           row.resource.identity.packageId === selection.packageId &&
           row.resource.identity.versionId === selection.versionId &&
-          row.installationRevision > selection.revision,
+          row.installationRevision > selection.revision &&
+          (row.pluginObservation !== undefined || row.state !== 'applying'),
       );
     // Clear only the request that the authoritative row settles. A success for
     // a later plugin must not drop an earlier uncertain install's idempotency key.

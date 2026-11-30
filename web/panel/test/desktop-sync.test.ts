@@ -32,6 +32,39 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe('desktop bounded synchronization', () => {
+  it('does not start plugin progress polling from stale cloud applying intent', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.host.mockImplementation(async (path) =>
+      path.startsWith('catalog/packages')
+        ? Response.json({ items: [] })
+        : Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [
+              {
+                resource: {
+                  identity: {
+                    kind: 'plugin',
+                    packageId: 'tool',
+                    versionId: 'v1',
+                  },
+                },
+                installationRevision: 2,
+                state: 'applying',
+                pluginObservation: { state: 'unknown' },
+              },
+            ],
+          }),
+    );
+    await f.catalog.refresh();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(f.catalog.isTrackingPlugin('tool')).toBe(false);
+    expect(f.catalog.pendingPluginResult).toBeUndefined();
+    expect(
+      f.host.mock.calls.filter(([path]) => path === 'catalog/plugin-progress'),
+    ).toHaveLength(0);
+    f.catalog.dispose();
+  });
   it('retains the complete snapshot silently and recovers without a pending plugin', async () => {
     vi.useFakeTimers();
     const f = fixture();

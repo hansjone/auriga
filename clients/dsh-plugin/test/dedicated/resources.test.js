@@ -251,37 +251,41 @@ test('actual SkillRegistry exposes verified selected skill and removes it with a
   assert.equal(await f.ctx.skills.get('example'), undefined);
 });
 
-test('plugin enable/install/removal use exact manager outcomes, real active rows and durable restart receipts', async (t) => {
+test('dedicated plugin observation never installs, enables or removes, even after restart or loss of authority', async (t) => {
   const f = await setup(t, 'plugin', true);
-  assert.equal((await f.resources.reconcile()).status, 'restart-required');
-  assert.deepEqual(
-    f.operations.map((row) => row[0]),
-    ['install', 'enable'],
-  );
-  assert.equal((await f.resources.reconcile()).status, 'restart-required');
-  assert.equal(f.operations.length, 2);
+  assert.equal((await f.resources.reconcile()).status, 'failed');
+  assert.deepEqual(f.operations, []);
+  const name = f.manifest.plugin.packageName;
+  f.bundles.set(name, {
+    name,
+    installed: true,
+    enabled: true,
+    version: '1.0.0',
+    rows: [{ entryId: 'native' }],
+  });
+  assert.equal((await f.resources.reconcile()).status, 'ready');
   const restarted = await f.restart();
   assert.equal((await restarted.reconcile()).status, 'ready');
   f.setView({ ...f.view, viewId: randomUUID(), resources: [] }, []);
-  assert.equal((await restarted.reconcile()).status, 'restart-required');
-  assert.deepEqual(
-    f.operations.slice(2).map((row) => row[0]),
-    ['enable', 'remove'],
-  );
-  assert.equal(
-    JSON.parse(readFileSync(f.stateFile, 'utf8')).pending.status,
-    'restart-required',
-  );
+  assert.equal((await restarted.reconcile()).status, 'ready');
+  assert.equal(f.bundles.get(name).enabled, true);
+  assert.deepEqual(f.operations, []);
 });
 
-test('failed active plugin and busy native work cannot be reported ready or mutated', async (t) => {
+test('native uninstall or inactive plugin is not repaired by dedicated observation', async (t) => {
   const f = await setup(t, 'plugin');
-  f.setIdle(false);
-  assert.equal((await f.resources.reconcile()).status, 'applying');
-  assert.equal(f.operations.length, 0);
-  f.setIdle(true);
+  const name = f.manifest.plugin.packageName;
+  f.bundles.set(name, {
+    name,
+    installed: true,
+    enabled: true,
+    version: '1.0.0',
+    rows: [{ entryId: 'native' }],
+  });
   assert.equal((await f.resources.reconcile()).status, 'ready');
-  f.bundles.values().next().value.active = false;
+  f.bundles.get(name).active = false;
   assert.equal((await f.resources.reconcile()).status, 'failed');
+  f.bundles.clear();
   await assert.rejects(f.resources.verify());
+  assert.deepEqual(f.operations, []);
 });

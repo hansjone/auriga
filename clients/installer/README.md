@@ -15,6 +15,24 @@ node scripts/e2e.mjs --old <包目录或setup.exe> --sandbox <目录> --disposab
 
 本包是 pnpm 工作区成员 `@auriga/installer`，脚本只用 Node 内置模块。输出默认在已忽略的 `target/`。原生 E2E 会写入当前 Windows 用户的测试登记和快捷方式，请在一次性 Windows 测试用户或临时虚拟机中运行。
 
+## 插件故障恢复与升级回归
+
+启动分两阶段：`prepareForUpdate()` 只恢复可信写锁并确认受管进程全部停止；在持有版本/数据锁与桌面会话的前提下应用待更新包，再执行 `prepare()` 的插件隔离和资源对账。切换版本后先核对新包，再加载新版本的 Supervisor、插件清理控制器和信任读取器。未完成隔离仍禁止业务启动，不可删除 `pendingIsolation` 或忽略异常绕过。
+
+安全隔离只清理本机实际插件，不代表用户撤销资源选择。恢复仍必须满足当前身份、授权、签名、租约及选择版本；用户主动移除的普通插件不应随 Desktop 升级复活（必装管理策略另行处理）。这次修复不新增恢复 Web 界面，也不改变平台选择协议。
+
+已安装旧启动器若在应用更新之前就失败，不能靠新包内代码反向修复旧进程。发布修复包后须验证完整安装器升级路径；不要原地修改签名目录或要求用户手动移除插件。
+
+真实包管理器回归必须使用目标发行包的工具，且不得以 `--help` 成功替代实际操作：
+
+```powershell
+$env:AURIGA_TEST_NODE='<目标包>/upstream/node/node.exe'
+$env:AURIGA_TEST_PNPM_CLI='<目标包>/tools/pnpm/node_modules/pnpm/bin/pnpm.cjs'
+& $env:AURIGA_TEST_NODE --test clients/installer/test/desktop-pnpm-layout.test.mjs
+```
+
+以上命令从仓库根运行，在独立临时 HOME、配置、store 和 profile 中离线测试本地包 add、依赖重建和 remove。未指定工具时集成用例会明确 skip，发布验收不得把 skip 算通过。另运行 `launch-recovery*.test.mjs`、`plugin-maintenance-error.test.mjs`、`resource-plugins.test.mjs` 和 Supervisor 回归，确认写入者未停时拒绝更新、隔离失败不启动业务、篡改新运行时在导入前被拒绝，以及诊断不泄露子进程原始输出。
+
 ## 发布新版本
 
 ### 版本与发行钥

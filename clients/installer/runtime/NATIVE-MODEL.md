@@ -24,7 +24,7 @@ No final providers overlay is installed, because it would reject later
 personal-provider edits. Removing Auriga is temporary: next Desktop startup
 restores the product route. Missing APIs or failed writes produce only a fixed,
 non-secret diagnostic; startup remains available, and usable model credentials
-stay unpublished (refusal marker) until the route matches. No recurring settings
+stay unpublished until the route matches; existing saved credentials remain unchanged. No recurring settings
 listener or custom transport is installed. This migration intentionally persists
 the default through DSH, not through direct profile-file manipulation.
 
@@ -42,14 +42,19 @@ for every operation; updating it needs no provider restart. Configuration contai
 only the reference. The current DSH local credential provider stores values in its
 permission-restricted credentials document, not in configuration or browser state.
 
-A normal `unset` exposes environment and `.env` fallbacks. For the reserved model
-reference, signed-out/expired state must instead be represented by a non-secret,
-nonempty control-character marker that DSH's native key validator refuses locally.
-An isolated test against the shipped DSH confirms `INVALID_CREDENTIAL` with zero
-fetch requests for `\u0001auriga-signed-out`. This marker is state, not a real key.
-Authentication lifecycle, expiry and server-side revocation remain Auriga's
-responsibility; changing a reference does not itself cancel an already-started
-native request.
+Only a successfully acquired, valid, changed raw model key updates the reserved
+reference. Repeated identical keys renew lifecycle metadata without rewriting the
+stored value. Startup, route deferral, logout, revoked sessions, expiry, detach,
+and failed refreshes do not set or unset the reference, nor replace resolved reads
+with a refusal marker. Invalid keys (including the legacy control-character marker)
+are rejected before writing. An already-started valid credential write may finish,
+but late responses from invalidated acquisition requests are ignored.
+
+Authentication lifecycle status still reflects logout/expiry. Retaining a saved
+key is not proof of authorization or continued model availability: actual model
+credential expiry and revocation are enforced by the server. Existing stores that
+were already overwritten by a legacy marker require a successful new key
+acquisition; this policy cannot reconstruct an overwritten key.
 
 Validation: native configuration helper tests; shipped public DSH `Config` and
 `composeEntries` tests (set `AURIGA_DSH_PACKAGE` to the installed app package.json);

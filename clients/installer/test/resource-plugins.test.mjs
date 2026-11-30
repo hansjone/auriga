@@ -1,106 +1,116 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { resourceFixture, id } from './resource-fixture.mjs';
 import { tempBase } from './helpers.mjs';
 import { Supervisor } from '../runtime/supervisor.mjs';
 import { resourcePluginControl } from '../runtime/resource-plugins.mjs';
 import { durableJson } from '../runtime/host-lock.mjs';
 
-test('plugin payload is verified independently without a skill scan and revocation removes it after stopping the host', async (t) => {
-  const f = resourceFixture(tempBase(t), Date.now(), 3600000, true);
-  const events = [];
-  let stopped = true;
-  const profileFile = join(f.home, 'profiles/auriga/package.json');
-  mkdirSync(join(profileFile, '..'), { recursive: true });
-  const profile = (installed) =>
-    writeFileSync(
+for (const event of [
+  'revoked',
+  'identity_changed',
+  'lease_expired',
+  'pending_isolation',
+]) {
+  test(`plugin-only ${event} never stops DSH or changes local plugin inputs`, async (t) => {
+    const f = resourceFixture(tempBase(t), Date.now(), 3600000, true);
+    const profileFile = join(f.home, 'profiles/auriga/package.json');
+    mkdirSync(join(profileFile, '..'), { recursive: true });
+    const original = JSON.stringify({
+      dependencies: { '@example/catalog-plugin': 'file:verified.tgz' },
+    });
+    writeFileSync(profileFile, original);
+    let stops = 0;
+    const control = resourcePluginControl({
+      home: f.home,
+      trust: f.trust,
       profileFile,
-      JSON.stringify({
-        dependencies: installed
-          ? { '@example/catalog-plugin': 'file:verified.tgz' }
-          : {},
-      }),
-    );
-  profile(false);
-  const control = resourcePluginControl({
-    home: f.home,
-    trust: f.trust,
-    profileFile,
-    remove: async (names) => {
-      assert.equal(stopped, true);
-      assert.deepEqual(names, ['@example/catalog-plugin']);
-      events.push('remove');
-      profile(false);
-    },
-  });
-  const supervisor = new Supervisor(
-    f.home,
-    {
-      record: { launcher: null, root: null, children: [] },
-      isStopped: async () => stopped,
-      stopTree: async () => {
-        events.push('stop');
-        stopped = true;
+      remove: () => {
+        throw new Error('must not remove');
       },
-    },
-    f.trust,
-    { ...control, time: () => ({ bootId: id(9), monotonicMillis: 1000 }) },
-  );
-  await supervisor.prepare();
-  assert.equal(supervisor.guardian.read().guardian.state, 'active');
-  assert.equal(supervisor.marks().entries[0].releaseSequence, 7);
-  profile(true);
-  stopped = false;
-  f.cache(
-    JSON.stringify(
-      f.revocations(2, [
-        {
-          packageId: id(2),
-          versionId: id(4),
-          digest: f.ref.identity.manifestDigest,
+    });
+    const supervisor = new Supervisor(
+      f.home,
+      {
+        record: { launcher: null, root: null, children: [] },
+        isStopped: async () => true,
+        stopTree: async () => {
+          stops++;
         },
-      ]),
-    ),
-  );
-  const result = await supervisor.reconcile();
-  assert.equal(result.privateOnly, true);
-  assert.deepEqual(events, ['stop', 'remove']);
-  assert.equal(supervisor.guardian.read().guardian.reason, 'revoked');
-  assert.equal(control.pluginsCleared(), true);
-});
+      },
+      f.trust,
+      { ...control, time: () => ({ bootId: id(9), monotonicMillis: 1000 }) },
+    );
+    await supervisor.prepare();
+    assert.equal(supervisor.guardian.read(), null);
+    if (event === 'revoked') {
+      f.cache(
+        JSON.stringify(
+          f.revocations(2, [
+            {
+              packageId: id(2),
+              versionId: id(4),
+              digest: f.ref.identity.manifestDigest,
+            },
+          ]),
+        ),
+      );
+    } else if (event === 'identity_changed') {
+      supervisor.shellSnapshot = () => ({ state: 'revoked' });
+    } else if (event === 'lease_expired') {
+      supervisor.now = () => Date.now() + 7200000;
+    } else {
+      // Simulate legacy state without requiring old plugin authorization to be replayed.
+      const legacy = {
+        guardian: { state: 'isolating' },
+        pendingIsolation: { phase: 'rename_pending' },
+        lastDisableReceiptId: id(12),
+      };
+      supervisor.guardian.read = () => legacy;
+      await supervisor.prepare();
+      assert.equal(legacy.pendingIsolation.phase, 'rename_pending');
+    }
+    await supervisor.reconcile();
+    await control.clearPlugins();
+    assert.equal(stops, 0);
+    assert.equal(readFileSync(profileFile, 'utf8'), original);
+    assert.equal(control.pluginsCleared(), false);
+  });
+}
 
-test('failed public plugin removal blocks private-only restart', async (t) => {
-  const f = resourceFixture(tempBase(t), Date.now(), 3600000, true);
-  let installed = false;
+test('mixed ledger ignores invalid plugin authorization while verifying shared skills', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const plugin = globalThis.structuredClone(f.ledger.installations[0]);
+  plugin.resource.identity.kind = 'plugin';
+  plugin.resource.identity.packageId = id(20);
+  plugin.resource.envelope.signature.value = 'A'.repeat(86);
+  plugin.resource.lease.expiresAt = '2000-01-01T00:00:00.000Z';
+  f.ledger.installations.push(plugin);
+  durableJson(join(f.directory, 'ledger.json'), f.ledger);
+  let stops = 0;
   const supervisor = new Supervisor(
     f.home,
     {
       record: { launcher: null, root: null, children: [] },
       isStopped: async () => true,
-      stopTree: async () => {},
+      stopTree: async () => {
+        stops++;
+      },
     },
     f.trust,
-    {
-      pluginsCleared: () => !installed,
-      clearPlugins: async () => {
-        throw new Error('public removal failed');
-      },
-      time: () => ({ bootId: id(9), monotonicMillis: 1000 }),
-    },
+    { time: () => ({ bootId: id(9), monotonicMillis: 1000 }) },
   );
   await supervisor.prepare();
-  installed = true;
-  await assert.rejects(
-    supervisor.guardian.disable('revoked'),
-    /public removal failed/,
-  );
-  assert.equal(supervisor.guardian.read().guardian.state, 'blocked');
-  assert.equal(supervisor.guardian.cleared(), false);
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  assert.equal(supervisor.marks().entries.length, 1);
+  await supervisor.reconcile(true);
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  assert.equal(stops, 0);
 });
 
-test('tampered unsigned cleanup metadata cannot select a public plugin uninstall target', async (t) => {
+test('tampered cleanup metadata cannot trigger a legacy plugin mutation', async (t) => {
   const f = resourceFixture(tempBase(t), Date.now(), 3600000, true);
   const profileFile = join(f.home, 'profiles/auriga/package.json');
   mkdirSync(join(profileFile, '..'), { recursive: true });
@@ -112,16 +122,14 @@ test('tampered unsigned cleanup metadata cannot select a public plugin uninstall
   );
   f.ref.envelope.signature.value = 'A'.repeat(86);
   durableJson(join(f.directory, 'ledger.json'), f.ledger);
-  let removed = false;
   const control = resourcePluginControl({
     home: f.home,
     profileFile,
     trust: f.trust,
-    remove: async () => {
-      removed = true;
+    remove: () => {
+      throw new Error('must not remove');
     },
   });
   assert.throws(() => control.pluginsCleared(), /plugin manifest binding/);
-  await assert.rejects(control.clearPlugins(), /plugin manifest binding/);
-  assert.equal(removed, false);
+  await control.clearPlugins();
 });

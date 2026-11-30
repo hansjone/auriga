@@ -324,6 +324,14 @@ test('unconfirmed process stop keeps current and blocks startup', async (t) => {
 
 test('restart after rename finishes isolation and durable receipt', async (t) => {
   const f = fixture(t);
+  // Legacy pending isolation must complete skills-only, even when plugin
+  // callbacks from an older caller would fail or try to mutate the profile.
+  f.guardian.ports.clearPlugins = () => {
+    throw new Error('must not mutate plugins');
+  };
+  f.guardian.ports.pluginsCleared = () => {
+    throw new Error('must not gate on plugins');
+  };
   const state = f.guardian.read();
   const transactionId = '019a0000-0000-7000-8000-000000000002';
   state.pendingIsolation = {

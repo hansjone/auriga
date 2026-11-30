@@ -2535,6 +2535,114 @@ class CatalogWorkflowTest {
     return n;
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"install", "disable", "remove"})
+  void memberPluginObservationsIgnoreIntentButPreserveCasAndRecover(String action)
+      throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          try {
+            var u = upload(false, "plugin");
+            approvePublish(u);
+            var d = delivery(null);
+            UUID client = UUID.randomUUID();
+            var initial =
+                d.select(actor(GENERAL), memberSelection(u, client, "install"), key(), "\"0\"");
+            var installed =
+                action.equals("install")
+                    ? initial
+                    : d.select(actor(GENERAL), memberSelection(u, client, action), key(), "\"1\"");
+            String tag = "\"" + installed.path("installationRevision").asLong() + "\"";
+            long generation = installed.path("generation").asLong();
+            String desired = installed.path("resource").path("desiredState").asString();
+            for (String state : List.of("applied", "disabled", "removed", "applied")) {
+              var reported = d.report(actor(GENERAL), memberReport(installed, state), key(), tag);
+              assertEquals(state, reported.path("state").asString());
+              assertEquals(generation, reported.path("generation").asLong());
+              assertEquals(desired, reported.path("resource").path("desiredState").asString());
+              var row =
+                  tx.read(
+                      () ->
+                          db.row(
+                              "SELECT collected_generation,market_installed FROM resource.catalog_installation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
+                              db.args("owner", GENERAL, "client", client, "pkg", u.pkg)));
+              assertNull(row.get("collected_generation"));
+              assertEquals(!state.equals("removed"), row.get("market_installed"));
+            }
+            for (String field :
+                List.of(
+                    "generation",
+                    "observedGeneration",
+                    "selectionRevision",
+                    "installationRevision")) {
+              var stale = memberReport(installed, "removed");
+              stale.put(field, stale.path(field).asLong() + 1);
+              assertError(
+                  CatalogStatePolicy.conflict().errorCode(),
+                  () -> d.report(actor(GENERAL), stale, key(), tag));
+            }
+            assertError(
+                CommonErrors.PRECONDITION_FAILED,
+                () -> d.report(actor(GENERAL), memberReport(installed, "removed"), key(), "\"0\""));
+            assertThrows(
+                AurigaException.class,
+                () -> d.report(actor(AUTHOR), memberReport(installed, "removed"), key(), tag));
+            assertThrows(
+                AurigaException.class,
+                () ->
+                    TenantContext.call(
+                        UUID.randomUUID(),
+                        () ->
+                            d.report(
+                                actor(GENERAL), memberReport(installed, "removed"), key(), tag)));
+            for (String field : List.of("state", "reportSource", "clientId")) {
+              var invalid = memberReport(installed, "removed");
+              invalid.put(
+                  field,
+                  field.equals("clientId")
+                      ? UUID.randomUUID().toString()
+                      : field.equals("state") ? "unknown" : "node");
+              assertThrows(
+                  AurigaException.class, () -> d.report(actor(GENERAL), invalid, key(), tag));
+            }
+            var forged = memberReport(installed, "removed").deepCopy();
+            ((ObjectNode) forged.path("identity")).put("versionId", UUID.randomUUID().toString());
+            assertThrows(AurigaException.class, () -> d.report(actor(GENERAL), forged, key(), tag));
+            // Simulate a pre-boundary tombstone: keep its current generation/CAS, clear only
+            // the collection marker once a valid native fact arrives.
+            tx.write(
+                () ->
+                    db.update(
+                        "UPDATE resource.catalog_installation SET collected_generation=:generation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
+                        db.args(
+                            "generation",
+                            generation,
+                            "owner",
+                            GENERAL,
+                            "client",
+                            client,
+                            "pkg",
+                            u.pkg)));
+            assertEquals(
+                "applied",
+                d.report(actor(GENERAL), memberReport(installed, "applied"), key(), tag)
+                    .path("state")
+                    .asString());
+            assertNull(
+                tx.read(
+                        () ->
+                            db.row(
+                                "SELECT collected_generation FROM resource.catalog_installation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
+                                db.args("owner", GENERAL, "client", client, "pkg", u.pkg)))
+                    .get("collected_generation"));
+            return null;
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
+  }
+
   @Test
   void memberRemovalAcknowledgementAndReinstallKeepPersistentCas() throws Exception {
     TenantContext.call(

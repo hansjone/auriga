@@ -6,7 +6,7 @@ import { installResourceChannel } from '../resources/channel.js';
 import { installManagedSessionGuard } from '../managed/session.js';
 import { installManagedSettingsOwnership } from '../managed/settings.js';
 import { openManagedModelCredentialWrites } from '../managed/settings-policy.js';
-import { MODEL_KEY_BLOCKED, MODEL_KEY_REF } from '../ai/native-credentials.js';
+import { MODEL_KEY_REF } from '../ai/native-credentials.js';
 import { createConsentRoutes } from '../local/consent-routes.js';
 import { createMessagingRoutes } from '../local/messaging-routes.js';
 import {
@@ -477,13 +477,26 @@ export async function createManaged(options = {}) {
                 // Lifecycle-only facade: generic credentials.set/unset still
                 // refuse AURIGA_MODEL_API_KEY on the shared service.
                 const modelCredentials = {
+                  ...(typeof modelCtx.credentials.resolve === 'function'
+                    ? { resolve: (ref) => modelCtx.credentials.resolve(ref) }
+                    : {}),
                   set: async (ref, value) => {
-                    if (ref === MODEL_KEY_REF) return writer.write(value);
+                    if (ref === MODEL_KEY_REF) {
+                      // Compatibility callers may still signal invalidation.
+                      // Only an actual new key may replace the durable value.
+                      if (
+                        typeof value !== 'string' ||
+                        value.length === 0 ||
+                        value.length > 16384 ||
+                        !/^[\x21-\x7e]+$/.test(value)
+                      )
+                        return;
+                      return writer.write(value);
+                    }
                     return modelCtx.credentials.set(ref, value);
                   },
                   unset: async (ref) => {
-                    if (ref === MODEL_KEY_REF)
-                      return writer.write(MODEL_KEY_BLOCKED);
+                    if (ref === MODEL_KEY_REF) return;
                     return modelCtx.credentials.unset(ref);
                   },
                 };
@@ -494,8 +507,8 @@ export async function createManaged(options = {}) {
                     return release;
                   });
                 const shutdown = () => {
-                  // Wait for attach to finish and for its cleanup to write the
-                  // refusal marker before closing the dedicated writer.
+                  // Wait for attach and lifecycle cleanup before closing the
+                  // dedicated writer; cleanup preserves the durable model key.
                   void attaching
                     .catch(() => {})
                     .then((release) => {

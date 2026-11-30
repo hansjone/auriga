@@ -8,6 +8,7 @@ import {
   withUpdateStateLock,
 } from './update-state.mjs';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { upgradeSkillPatch, yamlParser } from './skill-config.mjs';
 import * as processTreeModule from './process-tree.mjs';
 const {
@@ -19,7 +20,6 @@ const {
   notifySharedRestart,
 } = processTreeModule;
 import { Supervisor, packagedTrust } from './supervisor.mjs';
-import { resourcePluginControl } from './resource-plugins.mjs';
 import { superviseDsh } from './desktop-supervision.mjs';
 import { startShellAuth, registerFallbackLogin } from './shell-auth.mjs';
 import { createDesktopReporter } from './desktop-report.mjs';
@@ -60,14 +60,12 @@ import {
   openSync,
   closeSync,
   readdirSync,
-  readlinkSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   rmdirSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {
@@ -103,7 +101,6 @@ import {
   pythonUserFailureStage,
 } from './python-user.mjs';
 import { ensureDataHomeWritable } from './data-home-access.mjs';
-import { desktopPnpmLayout } from './desktop-pnpm-layout.mjs';
 
 export const PROFILE = 'auriga';
 /** Fixed loopback port for the published Auriga desktop DSH web UI. */
@@ -320,10 +317,16 @@ function assertOwned(root) {
 /** Seed profile manifest and (only when absent) the patch with the platform address. */
 function seedProfile(dataHome, { platformOrigin, target, isolated = false }) {
   const dir = profileDir(dataHome);
+  // Existing DSH profiles (including damaged manifests) belong to the user.
+  // Only a genuinely new profile may receive the baseline initialization.
+  if (existsSync(dir)) {
+    syncBundledUacConfig(dir, target);
+    return;
+  }
   mkdirSync(join(dir, 'node_modules'), { recursive: true });
   writeFileSync(join(dir, DATA_MARKER), 'Auriga Desktop profile\n');
   const manifestFile = join(dir, 'package.json');
-  const existing = existsSync(manifestFile) ? readJson(manifestFile) : {};
+  const existing = {};
   const dependencies = { ...existing.dependencies };
   if (isolated) delete dependencies[PLUGIN];
   else dependencies[PLUGIN] = PLUGIN_SPEC;
@@ -473,34 +476,6 @@ function snapshotProfile(dataHome, label) {
   renameWithRetry(partial, finalDir);
 }
 
-function completeSnapshot(dataHome, label) {
-  const dir = join(backupsDir(dataHome), label);
-  return existsSync(join(dir, '.complete')) ? join(dir, 'profile') : null;
-}
-
-/** Put the whole profile back exactly as it was in the snapshot. */
-function restoreProfile(dataHome, label) {
-  const source = completeSnapshot(dataHome, label);
-  if (!source) throw new Error(`no complete profile backup for ${label}`);
-  const dir = profileDir(dataHome);
-  rmSync(dir, { recursive: true, force: true });
-  copyTree(source, dir);
-}
-
-/** Restore only the plugin-related parts (manual rollback keeps newer user settings). */
-function restorePluginParts(dataHome, label) {
-  const source = completeSnapshot(dataHome, label);
-  if (!source) return false;
-  const dir = profileDir(dataHome);
-  rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
-  rmSync(join(dir, '.auriga'), { recursive: true, force: true });
-  cpSync(join(source, 'package.json'), join(dir, 'package.json'));
-  for (const part of ['node_modules', '.auriga'])
-    if (existsSync(join(source, part)))
-      copyTree(join(source, part), join(dir, part));
-  return true;
-}
-
 /** Copy the plugin closure into the profile. */
 function syncPlugin(dir, dataHome) {
   const profile = profileDir(dataHome);
@@ -526,158 +501,6 @@ function syncPlugin(dir, dataHome) {
       rmSync(target, { recursive: true, force: true });
       copyTree(join(source, entry), target);
     }
-  }
-}
-
-/** A staged pnpm tree may contain absolute NTFS junctions to its own paths. */
-function rebaseStagedLinks(dir, stage, destination) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) rebaseStagedLinks(path, stage, destination);
-    if (!entry.isSymbolicLink()) continue;
-    const link = readlinkSync(path);
-    if (!isAbsolute(link) || !isInside(stage, link)) continue;
-    const kind = statSync(path).isDirectory()
-      ? process.platform === 'win32'
-        ? 'junction'
-        : 'dir'
-      : 'file';
-    rmSync(path);
-    symlinkSync(join(destination, relative(stage, link)), path, kind);
-  }
-}
-
-function migrateLegacyPluginTree(target, dataHome) {
-  const profile = profileDir(dataHome);
-  const manifestFile = join(profile, 'package.json');
-  if (!existsSync(manifestFile)) return;
-  assertLocalPath(profile);
-  assertLocalPath(manifestFile);
-  const manifest = readJson(manifestFile);
-  const oldBundle = join(profile, '.auriga', 'auriga-dsh.tgz');
-  assertLocalPath(oldBundle);
-  if (
-    !Object.hasOwn(manifest.dependencies ?? {}, PLUGIN) &&
-    !existsSync(oldBundle) &&
-    !existsSync(join(profile, 'node_modules', PLUGIN))
-  )
-    return;
-
-  const stage = mkdtempSync(
-    join(dirname(profile), '.auriga-package-migration-'),
-  );
-  try {
-    const dependencies = { ...manifest.dependencies };
-    delete dependencies[PLUGIN];
-    writeJsonAtomic(join(stage, 'package.json'), { ...manifest, dependencies });
-    const specs = [
-      ...Object.values(dependencies),
-      ...Object.values(manifest.optionalDependencies ?? {}),
-      ...Object.values(manifest.devDependencies ?? {}),
-    ];
-    const lock = 'pnpm-lock.yaml';
-    const modules = 'node_modules';
-    if (specs.length) {
-      const lockFile = join(profile, lock);
-      assertLocalPath(lockFile);
-      if (existsSync(lockFile)) cpSync(lockFile, join(stage, lock));
-      for (const spec of specs) {
-        const local = /^(?:file|link):(.+)$/.exec(spec)?.[1];
-        if (!local || isAbsolute(local)) continue;
-        const source = resolve(profile, local);
-        if (source === profile || !isInside(profile, source)) continue;
-        assertLocalPath(source);
-        const staged = join(stage, relative(profile, source));
-        mkdirSync(dirname(staged), { recursive: true });
-        copyTree(source, staged);
-      }
-      const env = Object.fromEntries(
-        Object.entries(launchEnv(target, dataHome)).filter(
-          ([key]) =>
-            !/^(?:npm_config_|pnpm_|node_options$|node_path$)/i.test(key),
-        ),
-      );
-      const result = spawnSync(
-        nodeBin(target),
-        [
-          join(target, 'tools/pnpm/node_modules/pnpm/bin/pnpm.cjs'),
-          'install',
-          '--offline',
-          '--ignore-scripts',
-          '--no-frozen-lockfile',
-          ...desktopPnpmLayout(stage, join(dataHome, 'pnpm-store')),
-        ],
-        { cwd: stage, env, timeout: 120000, windowsHide: true },
-      );
-      if (
-        result.status !== 0 ||
-        !existsSync(join(stage, modules)) ||
-        !existsSync(join(stage, lock))
-      )
-        throw Object.assign(
-          new Error('无法从本地缓存重建业务插件依赖，已保留原 profile'),
-          {
-            code: 'desktop.plugin_migration_failed',
-          },
-        );
-      rebaseStagedLinks(join(stage, modules), stage, profile);
-      // pnpm 11 records an explicitly configured virtual store as an absolute
-      // path. The promoted tree has the same '.pnpm' directory under modules.
-      const modulesMetadata = join(stage, modules, '.modules.yaml');
-      const metadata = readJson(modulesMetadata);
-      metadata.virtualStoreDir = '.pnpm';
-      writeJsonAtomic(modulesMetadata, metadata);
-    }
-    rmSync(join(profile, modules), { recursive: true, force: true });
-    rmSync(join(profile, lock), { force: true });
-    if (specs.length) {
-      renameWithRetry(join(stage, modules), join(profile, modules));
-      renameWithRetry(join(stage, lock), join(profile, lock));
-    }
-    rmSync(oldBundle, { force: true });
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
-  }
-}
-
-/** Clear only plugin inputs after transition() has sealed a complete backup. */
-function recoverPluginProfile(target, dataHome) {
-  const profile = profileDir(dataHome);
-  assertLocalPath(profile);
-  for (const name of [
-    'node_modules',
-    'package.json',
-    'pnpm-lock.yaml',
-    'pnpm-workspace.yaml',
-    '.auriga/auriga-dsh.tgz',
-  ]) {
-    const file = join(profile, name);
-    assertLocalPath(file);
-    rmSync(file, { recursive: name === 'node_modules', force: true });
-  }
-  const patch = join(profile, 'cordis.patch.yml');
-  assertLocalPath(patch);
-  if (existsSync(patch)) {
-    const require = createRequire(join(target, 'upstream/app/package.json'));
-    const parse = yamlParser(require('yaml'));
-    let config;
-    try {
-      config = parse(readFileSync(patch, 'utf8'))?.findLast(
-        (row) =>
-          row?.id === PLUGIN &&
-          !row.insert &&
-          (!row.name || row.name === PLUGIN) &&
-          row.config,
-      )?.config;
-    } catch {
-      /* The original patch is preserved in the transaction's backup. */
-    }
-    if (config && typeof config === 'object' && !Array.isArray(config))
-      writeAtomic(
-        patch,
-        `- id: auriga-dsh\n  config: ${JSON.stringify(config)}\n`,
-      );
-    else rmSync(patch);
   }
 }
 
@@ -925,8 +748,9 @@ function restoreLaunchers(root) {
 /** Put everything back as it was before the transaction started. */
 function abort(root, dataHome, txn) {
   restoreLaunchers(root);
-  if (txn.profileExisted) restoreProfile(dataHome, txn.label);
-  else rmSync(profileDir(dataHome), { recursive: true, force: true });
+  // Never replay legacy profile backups: they may overwrite user-managed plugins.
+  if (!txn.profileExisted)
+    rmSync(profileDir(dataHome), { recursive: true, force: true });
   if (txn.from) writeState(root, { dataHome, ...txn.from });
   else {
     rmSync(join(root, 'install.json'), { force: true });
@@ -1466,7 +1290,6 @@ function installStopped({
   cancelled = () => false,
   beginCommit = () => {},
   movePayload = false,
-  recoverPlugins = false,
   preverifiedManifest = null,
   prestaged = false,
   skipPreverifiedSmoke = false,
@@ -1546,9 +1369,7 @@ function installStopped({
     profile: false,
   };
   const firstInstall = !existing;
-  const recoveryBackup = recoverPlugins
-    ? 'plugin-recovery-' + randomUUID()
-    : undefined;
+  // Legacy recovery requests no longer authorize local plugin management.
   mkdirSync(join(root, 'versions'), { recursive: true });
   writeFileSync(
     join(root, INSTALL_MARKER),
@@ -1646,20 +1467,12 @@ function installStopped({
       target,
       fault,
       dataOwner,
-      backupLabel: recoveryBackup,
       apply() {
         progress('profile', 0);
         created.profile = !existsSync(profileDir(dataHome));
         const isolated = scopedCore(target);
-        if (recoverPlugins) {
-          if (!isolated || created.profile)
-            throw new Error(
-              '离线插件恢复需要已有 profile 和安装级核心发行包。',
-            );
-          recoverPluginProfile(target, dataHome);
-        } else if (isolated) migrateLegacyPluginTree(target, dataHome);
         seedProfile(dataHome, { platformOrigin, target, isolated });
-        if (!isolated) syncPlugin(target, dataHome);
+        if (!isolated && created.profile) syncPlugin(target, dataHome);
         checkpoint();
         if (!(skipPreverifiedSmoke && smoke === defaultSmoke && isolated)) {
           progress('smoke', 0);
@@ -1682,13 +1495,10 @@ function installStopped({
     id,
     previous,
     upgraded: Boolean(previous && previous !== id),
-    ...(recoveryBackup && {
-      profileBackup: completeSnapshot(dataHome, recoveryBackup),
-    }),
   };
 }
 
-/** Switch back to the previous version and restore its plugin files. */
+/** Switch back to the previous release without modifying user plugin inputs. */
 export function rollback(options) {
   const root = resolve(options.root);
   assertOwned(root);
@@ -1735,13 +1545,7 @@ function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
     target: dir,
     fault,
     apply() {
-      if (isolated) {
-        migrateLegacyPluginTree(dir, state.dataHome);
-        seedProfile(state.dataHome, { target: dir, isolated });
-      } else if (!restorePluginParts(state.dataHome, state.previous)) {
-        seedProfile(state.dataHome, { target: dir });
-        syncPlugin(dir, state.dataHome);
-      }
+      seedProfile(state.dataHome, { target: dir, isolated });
       smoke(dir, state.dataHome);
     },
   });
@@ -2005,33 +1809,10 @@ async function launchLocked({
   assertNTFS(initial.dataHome);
   const tree = new ProcessTree(initial.dataHome);
   const writers = desktopWriters(root, initial.dataHome);
-  const supervisor = new Supervisor(
+  let supervisor = new Supervisor(
     initial.dataHome,
     tree,
     packagedTrust(versionDir(root, initial.current)),
-    resourcePluginControl({
-      home: initial.dataHome,
-      trust: () => packagedTrust(versionDir(root, readState(root).current)),
-      profileFile: join(profileDir(initial.dataHome), 'package.json'),
-      remove: (names) => {
-        const dir = versionDir(root, readState(root).current);
-        const result = spawnSync(
-          nodeBin(dir),
-          dshArgs(dir, ['remove', ...names], 'plugin'),
-          {
-            env: {
-              ...launchEnv(dir, initial.dataHome, env),
-              npm_config_ignore_scripts: 'true',
-            },
-            windowsHide: true,
-            encoding: 'utf8',
-            timeout: 120000,
-          },
-        );
-        if (result.error || result.status !== 0)
-          throw new Error('managed plugin removal failed');
-      },
-    }),
   );
   const releaseSingleton = tree.singleton();
   let session,
@@ -2046,7 +1827,9 @@ async function launchLocked({
   if (hasShell) supervisor.shellSnapshot = () => shellAuth?.snapshot();
 
   try {
-    await supervisor.prepare();
+    // Stop and verify all writers before applying a repair update. Do not run
+    // optional-plugin isolation with the broken version before this boundary.
+    await supervisor.prepareForUpdate();
     session = desktopSession(root, writers.staleSession);
     recover(root);
     const current = readState(root);
@@ -2101,7 +1884,21 @@ async function launchLocked({
         throw new Error('updated release does not match its version pointer');
     }
     syncBundledUacConfig(profileDir(state.dataHome), dir);
-    supervisor.trust = packagedTrust(dir);
+    if (updatedBeforeLaunch || state.current !== initial.current) {
+      // The repaired release owns isolation recovery. Retaining the old class
+      // here would still execute the defective recovery code after an update.
+      const next = await import(
+        pathToFileURL(join(dir, 'auriga/runtime/supervisor.mjs')).href
+      );
+      supervisor = new next.Supervisor(
+        state.dataHome,
+        tree,
+        next.packagedTrust(dir),
+      );
+    } else supervisor.trust = packagedTrust(dir);
+    if (existsSync(join(dir, 'auriga/shell-auth/desktop.mjs')))
+      supervisor.shellSnapshot = () => shellAuth?.snapshot();
+    await supervisor.prepare();
     const proxyStore = createProxyConfigStore({
       dataHome: state.dataHome,
       defaultsFile: bundledDefaultsPath(dir),
