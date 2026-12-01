@@ -658,10 +658,22 @@ final class UacWorker
       done(job);
       return "failure";
     }
+    Instant now = uac.clock.instant();
+    boolean department = "department".equals(job.path("roundPolicy").path("strategy").asString());
+    boolean success =
+        department ? result.path("available").asBoolean() : result.path("success").asBoolean();
+    boolean transport =
+        result.path("temporaryTransport").asBoolean()
+            || "transport_error".equals(result.path("faultReason").asString());
     if (credential.has("retryDeadline")
-        && !uac.clock
-            .instant()
-            .isBefore(Instant.parse(credential.path("retryDeadline").asString()))) {
+        && !now.isBefore(Instant.parse(credential.path("retryDeadline").asString()))) {
+      // Membership checks read the credential from the store. Publish the current failure
+      // inside this transaction before adjudicating the expired round. A late success cannot
+      // authorize the old round; an already eligible suspended device starts a fresh probe.
+      if (!success) {
+        credential.put("recoverableTransport", transport);
+        store.save("uac_credential", credential);
+      }
       invalidate(credential, "revalidation_unreachable");
       return "failure";
     }
@@ -679,10 +691,6 @@ final class UacWorker
       done(job);
       return "skipped";
     }
-    Instant now = uac.clock.instant();
-    boolean department = "department".equals(job.path("roundPolicy").path("strategy").asString());
-    boolean success =
-        department ? result.path("available").asBoolean() : result.path("success").asBoolean();
     if (success) {
       if (!department) {
         IamError.validate(
@@ -725,9 +733,6 @@ final class UacWorker
       }
       return "success";
     }
-    boolean transport =
-        result.path("temporaryTransport").asBoolean()
-            || "transport_error".equals(result.path("faultReason").asString());
     credential.put("recoverableTransport", transport);
     if (department && transport) {
       invalidate(credential, "revalidation_unreachable");

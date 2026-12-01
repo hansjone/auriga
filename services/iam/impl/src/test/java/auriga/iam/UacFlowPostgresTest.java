@@ -404,7 +404,7 @@ class UacFlowPostgresTest {
     final SigningKeys keys;
     final org.springframework.test.web.servlet.MockMvc mvc;
     final String origin;
-    String sid, access, refresh, device, cookie;
+    String sid, access, refresh, device, cookie, deviceCode;
 
     NativeApi(Fixture f) throws Exception {
       this.f = f;
@@ -492,6 +492,7 @@ class UacFlowPostgresTest {
           TokenService.withSigningKey(f.portalSigner, () -> f.complete(challenge)).session();
       sid = issuedSession.session().path("id").asString();
       cookie = issuedSession.cookie();
+      deviceCode = challenge.challenge().path("nativeDevice").path("deviceCode").asString();
       var issued =
           f.call(
               () ->
@@ -502,7 +503,7 @@ class UacFlowPostgresTest {
                           "grant_type",
                           OAuthProvider.DEVICE,
                           "device_code",
-                          challenge.challenge().path("nativeDevice").path("deviceCode").asString(),
+                          deviceCode,
                           "code_verifier",
                           verifier)));
       access = issued.path("access_token").asString();
@@ -748,6 +749,61 @@ class UacFlowPostgresTest {
         assertFalse(f.session(id).has("uacRecoveryIdleExpiresAt"), id);
         assertTrue(f.session(id).has("lastRevalidatedAt"), id);
       }
+    }
+  }
+
+  @Test
+  void exchangedDeviceCodeIsNeverTreatedAsRefreshReplay() throws Exception {
+    try (var f = new Fixture("department", 0)) {
+      var api = new NativeApi(f);
+      api.connect();
+      assertEquals("invalid_grant", api.refresh(api.deviceCode, 400).path("error").asString());
+      api.identity("device-session", api.access, 200);
+      api.outage("department", 503);
+      assertEquals("invalid_grant", api.refresh(api.deviceCode, 400).path("error").asString());
+      api.refresh(api.refresh, 503);
+      f.departmentStatus.set(200);
+      f.time.advance(30);
+      f.run();
+      var successor = api.refresh(api.refresh, 200);
+      api.identity("device-session", successor.path("access_token").asString(), 200);
+      assertFalse(f.session(api.sid).path("revoked").asBoolean());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void currentHttpFailureAtDeadlineDeterminesRecovery(boolean latestTransport) throws Exception {
+    try (var f = new Fixture("token-verify", 1)) {
+      var api = new NativeApi(f);
+      api.connect();
+      var healthy = f.verifyBody.get();
+      var oversized = Json.object("padding", "x".repeat(UacTokenVerification.MAX_BODY));
+      f.verifyStatus.set(latestTransport ? 200 : 503);
+      f.verifyBody.set(latestTransport ? oversized : healthy);
+      f.time.advance(7231);
+      f.run();
+      f.verifyStatus.set(latestTransport ? 503 : 200);
+      f.verifyBody.set(latestTransport ? healthy : oversized);
+      f.verifyEntered.set(new CountDownLatch(1));
+      f.verifyRelease.set(new CountDownLatch(1));
+      f.time.advance(5);
+      var worker = CompletableFuture.supplyAsync(f::run);
+      try {
+        assertTrue(f.verifyEntered.get().await(10, TimeUnit.SECONDS));
+        f.time.advance(4);
+      } finally {
+        f.verifyRelease.get().countDown();
+      }
+      worker.get(15, TimeUnit.SECONDS);
+      assertEquals(latestTransport, f.session(api.sid).has("uacRecoveryIdleExpiresAt"));
+      assertEquals(!latestTransport, f.session(api.sid).path("revoked").asBoolean());
+      api.refresh(api.refresh, latestTransport ? 503 : 400);
+      f.verifyStatus.set(200);
+      f.verifyBody.set(healthy);
+      f.time.advance(30);
+      f.run();
+      api.refresh(api.refresh, latestTransport ? 200 : 400);
     }
   }
 
