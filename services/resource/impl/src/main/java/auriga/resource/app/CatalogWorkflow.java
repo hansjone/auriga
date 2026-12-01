@@ -1887,6 +1887,13 @@ public final class CatalogWorkflow {
                       "SELECT COUNT(*)::bigint AS total FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND package_id=:p AND market_installed",
                       db.args("p", p)),
                   "total");
+          long placementInstalls =
+              number(
+                  db.row(
+                      "SELECT COUNT(DISTINCT placement_id)::bigint AS total FROM resource.catalog_placement_selection WHERE tenant_id=:tenant AND package_id=:p AND desired_state IN ('ENABLED','DISABLED')"
+                          + (v != null ? " AND identity->>'versionId'=:vid" : ""),
+                      v != null ? db.args("p", p, "vid", v.toString()) : db.args("p", p)),
+                  "total");
           var out =
               JSON.createObjectNode()
                   .put("packageId", p.toString())
@@ -1895,7 +1902,7 @@ public final class CatalogWorkflow {
                   .put("requiredAssignmentCount", req)
                   .put("defaultAssignmentCount", def)
                   .put("optionalAssignmentCount", opt)
-                  .put("installationCount", desktopInstalls + cloudInstalls);
+                  .put("installationCount", desktopInstalls + cloudInstalls + placementInstalls);
           if (v == null) out.putNull("versionId");
           else out.put("versionId", v.toString());
           return out;
