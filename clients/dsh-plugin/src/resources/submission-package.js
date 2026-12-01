@@ -179,12 +179,44 @@ function rangeValid(range) {
  * @param {{
  *  cwd:string, directory:string, kind:'plugin'|'skill',
  *  metadata:{
- *    name?:string, version?:string, description?:string, author?:string, license?:string,
+ *    name?:string, version?:string,
+ *    displayName:{en:string,'zh-CN':string},
+ *    description:{en:string,'zh-CN':string},
+ *    author?:string, license?:string,
  *    permissions:{tools:string[],outboundHosts:string[],dataAccess:string[]},
  *    dshVersionRange?:string, tags?:string[], changeNotes?:string
  *  }
  * }} input
  */
+function bilingual(value, field, max) {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    typeof value.en !== 'string' ||
+    typeof value['zh-CN'] !== 'string'
+  )
+    invalid(
+      field,
+      `${field} must be { en, "zh-CN" } with both non-empty strings`,
+    );
+  const en = value.en.trim();
+  const zh = value['zh-CN'].trim();
+  if (
+    !en ||
+    !zh ||
+    en.length > max ||
+    zh.length > max ||
+    value.en !== en ||
+    value['zh-CN'] !== zh
+  )
+    invalid(
+      field,
+      `${field}.en and ${field}["zh-CN"] must be trimmed 1..${max} characters`,
+    );
+  return { en, 'zh-CN': zh };
+}
+
 export async function prepareDirectory({ cwd, directory, kind, metadata }) {
   if (!metadata || (kind !== 'plugin' && kind !== 'skill'))
     invalid('metadata', 'expected plugin or skill submission metadata');
@@ -192,6 +224,7 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
   const source = submissionFiles(await openSubmissionDirectory(cwd, directory));
   let name,
     version,
+    displayName,
     description,
     license,
     archive,
@@ -199,6 +232,8 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     hasScripts = false,
     detail,
     dshVersionRange;
+  displayName = bilingual(metadata.displayName, 'metadata.displayName', 128);
+  description = bilingual(metadata.description, 'metadata.description', 1024);
   if (kind === 'plugin') {
     const {
       pkg,
@@ -215,9 +250,13 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
         'package.json',
         'version and engines.dsh must match submission metadata',
       );
+    if (pkg.description !== description.en)
+      invalid(
+        'package.json',
+        'package.json description must equal metadata.description.en',
+      );
     name = metadata.name ?? pkg.name.split('/').at(-1);
     version = pkg.version;
-    description = metadata.description ?? pkg.description;
     license =
       metadata.license ??
       (typeof pkg.license === 'string' && pkg.license.trim()
@@ -244,16 +283,14 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     hasScripts = skillHasScripts;
     if (
       (metadata.name !== undefined && metadata.name !== skill.name) ||
-      (metadata.description !== undefined &&
-        metadata.description !== skill.description)
+      skill.description !== description.en
     )
       invalid(
         'SKILL.md',
-        'name and description must match submission metadata',
+        'name must match metadata.name when provided; SKILL.md description must equal metadata.description.en',
       );
     name = skill.name;
     version = metadata.version;
-    description = skill.description;
     license = metadata.license;
     dshVersionRange = metadata.dshVersionRange ?? defaultDshRange;
     detail = {
@@ -284,15 +321,6 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     invalid(
       'metadata.version',
       `version must be strict SemVer such as 1.0.0 (got ${JSON.stringify(version)})`,
-    );
-  if (
-    typeof description !== 'string' ||
-    !description.trim() ||
-    description.length > 1024
-  )
-    invalid(
-      'metadata.description',
-      'description must be 1..1024 non-empty characters (provide in package.json, SKILL.md or metadata.description)',
     );
   if (typeof license !== 'string' || !license.trim() || license.length > 128)
     invalid(
@@ -333,7 +361,8 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     kind,
     name,
     version,
-    description: description.trim(),
+    displayName,
+    description,
     author: { displayName: authorDisplayName },
     license: license.trim(),
     permissions: {

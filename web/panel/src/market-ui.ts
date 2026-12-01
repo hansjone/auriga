@@ -98,13 +98,8 @@ export function refreshCwIcon(size = 16) {
   return lucideIcon('refresh-cw', size);
 }
 
-export function resourceHeading(
-  name: string,
-  kind: 'plugin' | 'skill',
-  label: string,
-) {
-  const header = element('header', undefined, 'resource-heading');
-  const icon = element('span', undefined, 'resource-icon');
+export function resourceIcon(kind: 'plugin' | 'skill', className = 'resource-icon') {
+  const icon = element('span', undefined, className);
   icon.setAttribute('aria-hidden', 'true');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -120,14 +115,54 @@ export function resourceHeading(
   );
   svg.append(path);
   icon.append(svg);
+  return icon;
+}
+
+export function resourceHeading(
+  name: string,
+  kind: 'plugin' | 'skill',
+  label: string,
+) {
+  const header = element('header', undefined, 'resource-heading');
   const title = element('div');
   title.append(element('h3', name), element('span', label, 'resource-kind'));
-  header.append(icon, title);
+  header.append(resourceIcon(kind), title);
   return header;
 }
+
 export function fieldList(fields: [string, string][]) {
   const list = element('dl', undefined, 'resource-fields');
   for (const [label, value] of fields)
     list.append(element('dt', label), element('dd', value));
   return list;
+}
+
+/** Prefer the leaf department label; keep the full path in title for hover. */
+export function departmentDisplay(path: string | undefined) {
+  const full = path?.trim();
+  if (!full) return undefined;
+  const leaf = full
+    .split(/[/\\|>]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (!leaf || leaf === full) return { text: full };
+  return { text: leaf, title: full };
+}
+
+export function formatResourceTime(
+  value: string | number | undefined,
+  locale: string,
+) {
+  const timestamp =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Date.parse(value)
+        : Number.NaN;
+  if (!Number.isFinite(timestamp)) return undefined;
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(timestamp);
 }

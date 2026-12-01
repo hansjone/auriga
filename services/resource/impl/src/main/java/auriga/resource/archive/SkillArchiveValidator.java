@@ -197,7 +197,8 @@ public final class SkillArchiveValidator {
                 "user-invocable")
             .containsAll(map.keySet())
         || !manifest.path("name").asString().equals(map.get("name"))
-        || !manifest.path("description").asString().equals(map.get("description"))) throw invalid();
+        || !manifest.path("description").path("en").asString().equals(map.get("description")))
+      throw invalid();
     for (String key : List.of("disable-model-invocation", "user-invocable"))
       if (map.containsKey(key) && !(map.get(key) instanceof Boolean)) throw invalid();
     if (map.containsKey("whenToUse")

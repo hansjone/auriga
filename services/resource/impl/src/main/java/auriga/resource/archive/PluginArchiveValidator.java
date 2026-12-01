@@ -32,7 +32,9 @@ public final class PluginArchiveValidator {
     String name = text(pkg, "name", 214);
     if (!validPackageName(name)
         || !text(manifest.path("plugin"), "packageName", 214).equals(name)
-        || !text(manifest, "version", 128).equals(text(pkg, "version", 128))) throw invalid();
+        || !text(manifest, "version", 128).equals(text(pkg, "version", 128))
+        || !manifest.path("description").path("en").asString().equals(text(pkg, "description", 1024)))
+      throw invalid();
     if (pkg.has("engines")) {
       if (!pkg.path("engines").isObject()) throw invalid();
       if (pkg.path("engines").has("dsh")

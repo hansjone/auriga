@@ -49,7 +49,8 @@ class SkillArchiveValidatorTest {
   private static tools.jackson.databind.JsonNode manifest() {
     var root = JSON.createObjectNode();
     root.put("name", "example-skill");
-    root.put("description", "Example skill");
+    root.putObject("displayName").put("en", "Example skill").put("zh-CN", "示例技能");
+    root.putObject("description").put("en", "Example skill").put("zh-CN", "示例技能");
     var perms = root.putObject("permissions");
     perms.putArray("tools");
     perms.putArray("outboundHosts");

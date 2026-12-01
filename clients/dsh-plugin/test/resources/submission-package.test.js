@@ -19,6 +19,8 @@ import { unpackSkill } from '../../src/resources/skill-package.js';
 const metadata = {
   author: 'Alice',
   license: 'MIT',
+  displayName: { en: 'Hello', 'zh-CN': '你好' },
+  description: { en: 'Hello bundle', 'zh-CN': '示例插件' },
   permissions: { tools: [], outboundHosts: [], dataAccess: [] },
 };
 
@@ -138,10 +140,18 @@ test('skill validates metadata, packs scripts and dependency manifests, and reje
   await put('references/config.json', '{"ignored":true}\n');
   await put('references/secret.txt', 'excluded-sample');
   await put('__pycache__/run.cpython-312.pyc', 'excluded-cache');
+  const skillMeta = {
+    ...metadata,
+    version: '1.0.0',
+    description: { en: 'Greeting', 'zh-CN': '问候' },
+  };
   const { manifest, archive, hasScripts } = await prepare('skill', {
-    metadata: { ...metadata, version: '1.0.0' },
+    metadata: skillMeta,
   });
-  const files = unpackSkill(archive, manifest);
+  const files = unpackSkill(archive, {
+    name: manifest.name,
+    description: manifest.description.en,
+  });
   assert.equal(manifest.name, 'hello');
   assert.equal(hasScripts, true);
   assert.equal(files['SKILL.md'].toString(), skill);
@@ -158,14 +168,14 @@ test('skill validates metadata, packs scripts and dependency manifests, and reje
   ]);
   await assert.rejects(
     prepare('skill', {
-      metadata: { ...metadata, version: '1.0.0', name: 'wrong' },
+      metadata: { ...skillMeta, name: 'wrong' },
     }),
     /SKILL.md/,
   );
   // Disallowed extension inside references/ must fail loudly instead of silently skipping.
   await put('references/run.sh', 'echo nope\n');
   await assert.rejects(
-    prepare('skill', { metadata: { ...metadata, version: '1.0.0' } }),
+    prepare('skill', { metadata: skillMeta }),
     /references\/run\.sh/,
   );
 });
@@ -213,7 +223,13 @@ test('source preflight rejects oversized skill files before packaging', async (t
   await put('SKILL.md', '---\nname: hello\ndescription: Greeting\n---\n');
   await put('assets/large.txt', 'a'.repeat(2097153));
   await assert.rejects(
-    prepare('skill', { metadata: { ...metadata, version: '1.0.0' } }),
+    prepare('skill', {
+      metadata: {
+        ...metadata,
+        version: '1.0.0',
+        description: { en: 'Greeting', 'zh-CN': '问候' },
+      },
+    }),
     /assets\/large.txt.*size limit/,
   );
 });

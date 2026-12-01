@@ -93,7 +93,11 @@ it('reads folded and quoted skill frontmatter, extracts version, and excludes ad
   );
   expect(source.manifest).toMatchObject({
     version: '2.1.0',
-    description: 'Useful skill for teams',
+    displayName: { en: 'sample', 'zh-CN': 'sample' },
+    description: {
+      en: 'Useful skill for teams',
+      'zh-CN': 'Useful skill for teams',
+    },
     author: { displayName: 'Current' },
     license: 'UNLICENSED',
   });
@@ -109,7 +113,8 @@ it('honors an embedded advanced manifest and replaces stale artifact metadata', 
   const manifest = {
     ...base.manifest,
     name: 'custom-name',
-    description: 'Custom',
+    displayName: { en: 'Custom', 'zh-CN': '自定义' },
+    description: { en: 'Custom', 'zh-CN': '自定义' },
     artifacts: [],
   };
   const source = await parseResourceSource(
@@ -118,7 +123,10 @@ it('honors an embedded advanced manifest and replaces stale artifact metadata', 
     'Current',
   );
   expect(source.manifest.name).toBe('custom-name');
-  expect(source.manifest.description).toBe('Custom');
+  expect(source.manifest.description).toEqual({
+    en: 'Custom',
+    'zh-CN': '自定义',
+  });
   expect(source.manifest.artifacts[0]!.sizeBytes).toBe(source.payload.size);
 });
 it.each([
@@ -193,7 +201,11 @@ it('uses skill advanced metadata, synchronizes the editable preview, and keeps o
   const embedded = {
     ...original.manifest,
     name: 'advanced-skill',
-    description: 'Advanced description',
+    displayName: { en: 'Advanced', 'zh-CN': '高级' },
+    description: {
+      en: 'Advanced description',
+      'zh-CN': '高级说明',
+    },
     version: '3.0.0',
   };
   const source = await parseResourceSource(
@@ -369,7 +381,7 @@ it('allows correcting oversized and legacy npm metadata in the preview before st
     'Current',
   );
   expect(source.manifest.name).toHaveLength(80);
-  expect(source.manifest.description).toHaveLength(1025);
+  expect(source.manifest.description.en).toHaveLength(1025);
   expect(source.manifest.author.displayName).toHaveLength(129);
   expect(source.manifest.license).toBe('MIT');
   expect(source.warnings).toEqual(
@@ -385,7 +397,8 @@ it('allows correcting oversized and legacy npm metadata in the preview before st
   const ready = await finalizeResourceUpload(source, {
     ...source.manifest,
     name: 'edited',
-    description: 'Edited',
+    displayName: { en: 'Edited', 'zh-CN': '已编辑' },
+    description: { en: 'Edited', 'zh-CN': '已编辑' },
     author: { displayName: 'Alice' },
   });
   expect(ready.manifest.name).toBe('edited');
@@ -406,7 +419,7 @@ it.each([
       'skill',
       'Current',
     );
-    expect(source.manifest.description).toBe(description);
+    expect(source.manifest.description.en).toBe(description);
   },
 );
 it.each(['*alias', '&anchor text', '!tag text'])(

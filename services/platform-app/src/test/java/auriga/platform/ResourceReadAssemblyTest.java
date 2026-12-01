@@ -612,7 +612,8 @@ class ResourceReadAssemblyTest {
     String manifest =
         """
         {"kind":"plugin","name":"market-example","version":"1.2.3",
-         "description":"Synthetic market fixture",
+         "displayName":{"en":"Market example","zh-CN":"市场示例"},
+         "description":{"en":"Synthetic market fixture","zh-CN":"合成市场夹具"},
          "plugin":{"dshVersionRange":">=0.2.1-rc.3","tags":["operations","network"]}}
         """;
     byte[] bytes = manifest.getBytes(StandardCharsets.UTF_8);
@@ -1396,7 +1397,9 @@ class ResourceReadAssemblyTest {
     byte[] manifest =
         """
         {"schemaVersion":1,"kind":"skill","name":"example-skill","version":"1.0.0",
-         "description":"Review fixture","author":{"displayName":"Fixture"},"license":"MIT",
+         "displayName":{"en":"Review fixture","zh-CN":"审核夹具"},
+         "description":{"en":"Review fixture","zh-CN":"审核夹具"},
+         "author":{"displayName":"Fixture"},"license":"MIT",
          "permissions":{"tools":[],"outboundHosts":[],"dataAccess":[]},"runtimes":[],
          "signature":{"mode":"detached","algorithm":"Ed25519"},
          "artifacts":[{"id":"payload","role":"payload","digest":"%s","sizeBytes":%d,

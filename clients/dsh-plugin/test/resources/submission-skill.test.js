@@ -20,6 +20,10 @@ const assertSkill = (skill) => {
     'plugins/example/package.json',
     'pending_review',
     'common.not_found',
+    'displayName',
+    'zh-CN',
+    '只改别名',
+    'metadata.description.zh-CN',
   ])
     assert.ok(skill.content.includes(item), item);
 };

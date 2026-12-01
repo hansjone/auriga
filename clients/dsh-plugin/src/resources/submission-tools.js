@@ -28,11 +28,27 @@ const metadataFields = {
     description:
       '严格 SemVer 版本号，如 1.0.0。技能必填；插件默认读取 package.json 的 version，升级时须递增。/ Strict SemVer (e.g. 1.0.0). Required for skills; plugins use package.json version.',
   },
-  description: {
-    ...str,
-    maxLength: 1024,
+  displayName: {
+    type: 'object',
     description:
-      '资源简介（1-1024 字符）。插件默认读取 package.json 的 description，技能须与 SKILL.md 一致。请写明用途与适用场景。/ Clear resource summary (1-1024 chars).',
+      '必填中英别名 { en, "zh-CN" }，给人看的展示名；升级时改名只改别名，不要改技术 name。/ Required bilingual aliases { en, "zh-CN" }. Renaming means changing aliases only.',
+    properties: {
+      en: { ...str, maxLength: 128 },
+      'zh-CN': { ...str, maxLength: 128 },
+    },
+    required: ['en', 'zh-CN'],
+    additionalProperties: false,
+  },
+  description: {
+    type: 'object',
+    description:
+      '必填中英简介 { en, "zh-CN" }。技能 SKILL.md frontmatter description 必须等于 description.en；插件 package.json description 必须等于 description.en。/ Required bilingual summaries; host single-line description must equal description.en.',
+    properties: {
+      en: { ...str, maxLength: 1024 },
+      'zh-CN': { ...str, maxLength: 1024 },
+    },
+    required: ['en', 'zh-CN'],
+    additionalProperties: false,
   },
   license: {
     ...str,
@@ -142,12 +158,20 @@ function checkPrepare(args) {
   )
     validationFailed();
   const { permissions, tags: pluginTags, ...fields } = args.metadata;
+  const bilingualOk = (value, max) =>
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    text(value.en, max) &&
+    text(value['zh-CN'], max);
   if (
-    Object.entries(fields).some(
-      ([key, value]) =>
-        !Object.hasOwn(metadataFields, key) ||
-        !text(value, key === 'changeNotes' ? maxChangeNotes : 1024),
-    ) ||
+    !bilingualOk(fields.displayName, 128) ||
+    !bilingualOk(fields.description, 1024) ||
+    Object.entries(fields).some(([key, value]) => {
+      if (!Object.hasOwn(metadataFields, key)) return true;
+      if (key === 'displayName' || key === 'description') return false;
+      return !text(value, key === 'changeNotes' ? maxChangeNotes : 1024);
+    }) ||
     (args.kind === 'skill' &&
       (!text(fields.version) || !text(fields.license))) ||
     (pluginTags !== undefined &&
@@ -429,7 +453,12 @@ export function installSubmissionTools(
             kind,
             name: manifest.name,
             version: manifest.version,
-            description: manifest.description ?? '',
+            displayName: manifest.displayName
+              ? globalThis.structuredClone(manifest.displayName)
+              : undefined,
+            description: manifest.description
+              ? globalThis.structuredClone(manifest.description)
+              : undefined,
             license: manifest.license ?? '',
             ...(dshVersionRange ? { dshVersionRange } : {}),
             ...(kind === 'plugin' && Array.isArray(manifest.plugin?.tags)
@@ -638,7 +667,7 @@ export function installSubmissionTools(
                         tags,
                         permissions: permissionsSchema,
                       },
-                      required: ['permissions'],
+                      required: ['displayName', 'description', 'permissions'],
                       additionalProperties: false,
                     },
                   },

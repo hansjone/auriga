@@ -1563,8 +1563,9 @@ class CatalogWorkflowTest {
             .put("kind", "skill")
             .put("name", name)
             .put("version", "1.0.0")
-            .put("description", "Example")
             .put("license", "MIT");
+    manifest.putObject("displayName").put("en", "Example").put("zh-CN", "示例");
+    manifest.putObject("description").put("en", "Example").put("zh-CN", "示例");
     manifest.set("author", JSON.createObjectNode().put("displayName", "Example"));
     var permission = JSON.createObjectNode();
     permission.putArray("tools");

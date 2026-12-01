@@ -1,19 +1,23 @@
+import { pickResourceText } from '../../shared/src/locale';
 import {
   marketAuthor,
-  marketDate,
   marketDepartment,
   marketOptions,
+  marketSummary,
+  marketTitle,
   validateStar,
   type MarketSort,
-  type PluginMarket,
 } from '../../shared/src/plugin-market';
 import {
+  departmentDisplay,
   element,
+  fieldList,
+  formatResourceTime,
   lucideIcon,
   pageWindow,
   refreshCwIcon,
   resourceHeading,
-  fieldList,
+  resourceIcon,
 } from './market-ui';
 import {
   resourceErrorMessage,
@@ -43,6 +47,9 @@ export class SkillPanel {
   private rows: Installation[] = [];
   private versions: Version[] = [];
   private selected?: Package;
+  private detailTab: 'overview' | 'versions' = 'overview';
+  private expandedVersionIds = new Set<string>();
+  private pendingListScroll?: number;
   private cursor?: string;
   private versionCursor?: string;
   private busy = false;
@@ -621,6 +628,8 @@ export class SkillPanel {
   }
   private async open(pack: Package) {
     if (this.actionsBlocked) return;
+    this.pendingListScroll =
+      this.root.querySelector('.cards')?.scrollTop ?? 0;
     await this.run(async () => {
       const value = this.desktop
         ? await this.desktop.versionsFor(pack, this.controller!.signal)
@@ -635,9 +644,20 @@ export class SkillPanel {
       )
         throw new Error('invalid');
       this.selected = pack;
+      this.detailTab = 'overview';
+      this.expandedVersionIds = new Set();
       this.versions = value.items;
       this.versionCursor = value.nextCursor;
     });
+  }
+
+  private backToMarket() {
+    this.selected = undefined;
+    this.versions = [];
+    this.versionCursor = undefined;
+    this.detailTab = 'overview';
+    this.expandedVersionIds = new Set();
+    this.render();
   }
   private action(
     packageId: string,
@@ -1163,27 +1183,16 @@ export class SkillPanel {
     this.root.append(pager);
   }
 
-  private marketFacts(market: PluginMarket) {
-    const unknown = this.text('未知', 'Unknown');
-    const timestamp = marketDate(market);
-    return fieldList([
-      [this.text('作者', 'Author'), marketAuthor(market) ?? unknown],
-      [this.text('部门', 'Department'), marketDepartment(market) ?? unknown],
-      [
-        this.text('发布时间', 'Published'),
-        timestamp === undefined
-          ? unknown
-          : new Intl.DateTimeFormat(this.zh ? 'zh-CN' : 'en', {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            }).format(timestamp),
-      ],
-      [this.text('版本', 'Version'), market.version],
-      [this.text('DSH 兼容范围', 'DSH compatibility'), market.dshVersionRange],
-      [this.text('标签', 'Tags'), market.tags.join(' · ') || '—'],
-      [this.text('安装数', 'Installations'), String(market.installationCount)],
-      [this.text('点赞数', 'Likes'), String(market.starCount)],
-    ]);
+  private formatTime(value: string | number | undefined) {
+    return formatResourceTime(value, this.zh ? 'zh-CN' : 'en');
+  }
+
+  private departmentNode(path: string | undefined) {
+    const display = departmentDisplay(path);
+    if (!display) return document.createTextNode(this.text('未知', 'Unknown'));
+    const node = element('span', display.text, 'resource-department-label');
+    if (display.title) node.title = display.title;
+    return node;
   }
 
   private starButton(pack: Package) {
@@ -1236,6 +1245,7 @@ export class SkillPanel {
     pack: Package,
     row: Installation | undefined,
     version: Version | undefined,
+    options?: { emphasize?: boolean },
   ) {
     const kind = this.resourceKind(pack);
     const defaultId = version?.id ?? pack.defaultVersionId;
@@ -1282,8 +1292,12 @@ export class SkillPanel {
         this.pluginInProgress(pack.id, row, defaultId, kind) ||
         (version && version.state !== 'published'),
     );
-    button.className = installed || retry ? 'primary' : 'secondary';
-    button.classList.add('resource-card-action');
+    if (options?.emphasize) {
+      button.className = 'primary resource-detail-action';
+    } else {
+      button.className = installed || retry ? 'primary' : 'secondary';
+      button.classList.add('resource-card-action');
+    }
     return button;
   }
 
@@ -1431,6 +1445,416 @@ export class SkillPanel {
     }
   }
 
+  private defaultDetailVersion(pack: Package) {
+    const summary = this.summaries.get(pack.id);
+    if (summary) return summary;
+    const marketVersion = pack.market?.version;
+    return (
+      this.versions.find(
+        (version) =>
+          version.state === 'published' &&
+          (version.id === pack.defaultVersionId ||
+            version.version === marketVersion),
+      ) ?? this.versions.find((version) => version.state === 'published')
+    );
+  }
+
+  private renderMarketDetail(pack: Package) {
+    const locale = this.zh ? 'zh-CN' : 'en';
+    const kind = this.resourceKind(pack);
+    const title = marketTitle(pack, locale);
+    const summary = marketSummary(pack, locale) || '';
+    const installed = this.installation(pack.id);
+    const defaultVersion = this.defaultDetailVersion(pack);
+    const page = element('div', undefined, 'resource-detail');
+    page.append(
+      this.detailBackNav(),
+      this.detailHero(pack, title, kind, installed, defaultVersion),
+      this.detailTabs(),
+    );
+    if (this.detailTab === 'overview')
+      page.append(this.detailOverview(pack, summary, defaultVersion));
+    else page.append(this.detailVersions(pack, installed));
+    this.root.append(page);
+  }
+
+  private detailBackNav() {
+    const nav = element('nav', undefined, 'resource-detail-nav');
+    nav.setAttribute(
+      'aria-label',
+      this.text('资源详情导航', 'Resource detail navigation'),
+    );
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'resource-detail-back';
+    back.append(
+      lucideIcon('chevron-left', 16),
+      document.createTextNode(this.text('资源市场', 'Marketplace')),
+    );
+    back.onclick = () => this.backToMarket();
+    nav.append(back);
+    return nav;
+  }
+
+  private detailHero(
+    pack: Package,
+    title: string,
+    kind: 'plugin' | 'skill',
+    installed: Installation | undefined,
+    defaultVersion: Version | undefined,
+  ) {
+    const hero = element('header', undefined, 'resource-detail-hero');
+    const main = element('div', undefined, 'resource-detail-hero-main');
+    const copy = element('div', undefined, 'resource-detail-hero-copy');
+    const meta = element('div', undefined, 'resource-detail-hero-meta');
+    meta.append(
+      element('span', this.packLabel(pack), 'resource-kind'),
+      element(
+        'span',
+        defaultVersion?.version ?? pack.market?.version ?? '—',
+        'resource-detail-version',
+      ),
+    );
+    copy.append(element('h2', title, 'resource-detail-title'), meta);
+    if (pack.market) {
+      const stats = element('div', undefined, 'resource-detail-stats');
+      const installs = element('span', undefined, 'resource-stat');
+      installs.title = this.text('安装数', 'Installations');
+      installs.append(
+        lucideIcon('download', 14),
+        document.createTextNode(String(pack.market.installationCount)),
+      );
+      const likes = element('span', undefined, 'resource-stat');
+      likes.title = this.text('点赞数', 'Likes');
+      likes.append(
+        lucideIcon('heart', 14, { filled: pack.market.starred }),
+        document.createTextNode(String(pack.market.starCount)),
+      );
+      stats.append(installs, likes);
+      copy.append(stats);
+    }
+    main.append(resourceIcon(kind, 'resource-icon resource-detail-icon'), copy);
+    const actions = element('div', undefined, 'resource-detail-actions');
+    const primary = this.marketPrimaryButton(
+      pack,
+      installed,
+      defaultVersion ?? this.summaries.get(pack.id),
+      { emphasize: true },
+    );
+    if (primary) actions.append(primary);
+    if (pack.market) actions.append(this.starButton(pack));
+    hero.append(main, actions);
+    return hero;
+  }
+
+  private detailTabs() {
+    const tabs = element('div', undefined, 'resource-detail-tabs');
+    tabs.setAttribute('role', 'tablist');
+    for (const [id, zh, en] of [
+      ['overview', '概览', 'Overview'],
+      ['versions', '版本记录', 'Versions'],
+    ] as const) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'resource-detail-tab';
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(this.detailTab === id));
+      tab.textContent = this.text(zh, en);
+      tab.onclick = () => {
+        if (this.detailTab === id) return;
+        this.detailTab = id;
+        this.render();
+      };
+      tabs.append(tab);
+    }
+    return tabs;
+  }
+
+  private detailOverview(
+    pack: Package,
+    summary: string,
+    defaultVersion: Version | undefined,
+  ) {
+    const layout = element('div', undefined, 'resource-detail-layout');
+    const main = element('section', undefined, 'resource-detail-main');
+    main.setAttribute(
+      'aria-label',
+      this.text('资源介绍', 'Resource overview'),
+    );
+    if (summary)
+      main.append(element('p', summary, 'resource-detail-summary'));
+    if (pack.market?.tags?.length) {
+      const tags = element('div', undefined, 'resource-detail-tags');
+      for (const tag of pack.market.tags)
+        tags.append(element('span', tag, 'resource-tag'));
+      main.append(tags);
+    }
+    if (defaultVersion) {
+      const capabilities = element(
+        'div',
+        undefined,
+        'resource-detail-capabilities',
+      );
+      capabilities.append(
+        element(
+          'h3',
+          this.text('权限与能力', 'Permissions'),
+          'resource-detail-section-title',
+        ),
+        this.permissions(defaultVersion),
+      );
+      main.append(capabilities);
+    }
+    const side = element('aside', undefined, 'resource-detail-side');
+    side.setAttribute(
+      'aria-label',
+      this.text('资源信息', 'Resource information'),
+    );
+    side.append(this.detailInfo(pack, defaultVersion));
+    const identity = element('details', undefined, 'resource-origin');
+    identity.append(
+      element(
+        'summary',
+        this.text('来源与资源标识', 'Source and resource identity'),
+      ),
+      fieldList([
+        [
+          this.text('资源所有者 ID', 'Resource owner ID'),
+          pack.ownerId ?? '—',
+        ],
+        [this.text('资源 ID', 'Resource ID'), pack.id],
+        ...(pack.market
+          ? [
+              [this.text('作者 ID', 'Author ID'), pack.market.authorId] as [
+                string,
+                string,
+              ],
+            ]
+          : []),
+        [this.text('技术名称', 'Technical name'), pack.name],
+      ]),
+    );
+    side.append(identity);
+    layout.append(main, side);
+    return layout;
+  }
+
+  private detailInfo(pack: Package, defaultVersion: Version | undefined) {
+    const list = element('dl', undefined, 'resource-detail-info');
+    const add = (label: string, value: Node | string | undefined) => {
+      if (value == null || value === '') return;
+      list.append(element('dt', label));
+      const dd = element('dd');
+      if (typeof value === 'string') dd.textContent = value;
+      else dd.append(value);
+      list.append(dd);
+    };
+    const author =
+      (pack.market && marketAuthor(pack.market)) ||
+      defaultVersion?.authorName ||
+      defaultVersion?.manifest.author?.displayName;
+    add(this.text('作者', 'Author'), author);
+    if (pack.market?.authorId)
+      add(
+        this.text('作者账号', 'Author account'),
+        element('span', pack.market.authorId, 'resource-mono'),
+      );
+    const department =
+      (pack.market && marketDepartment(pack.market)) ||
+      defaultVersion?.authorDepartment;
+    if (department) {
+      list.append(element('dt', this.text('部门', 'Department')));
+      const dd = element('dd');
+      dd.append(this.departmentNode(department));
+      list.append(dd);
+    }
+    add(
+      this.text('发布时间', 'Published'),
+      this.formatTime(pack.market?.publishedAt) ||
+        this.formatTime(defaultVersion?.createdAt),
+    );
+    const range =
+      pack.market?.dshVersionRange ||
+      (defaultVersion?.manifest.kind === 'plugin'
+        ? defaultVersion.manifest.plugin?.dshVersionRange
+        : defaultVersion?.manifest.kind === 'skill'
+          ? defaultVersion.manifest.skill?.dshVersionRange
+          : undefined);
+    add(this.text('DSH 兼容范围', 'DSH compatibility'), range);
+    add(
+      this.text('许可证', 'License'),
+      defaultVersion?.manifest.license,
+    );
+    if (defaultVersion?.manifest.kind === 'plugin')
+      add(
+        this.text('npm 包名', 'npm package'),
+        defaultVersion.manifest.plugin?.packageName,
+      );
+    return list;
+  }
+
+  private detailVersions(pack: Package, installed: Installation | undefined) {
+    const kind = this.resourceKind(pack);
+    const list = element('div', undefined, 'resource-version-list');
+    list.setAttribute(
+      'aria-label',
+      this.text('版本记录', 'Version history'),
+    );
+    const latest = pack.market?.version;
+    for (const version of this.versions) {
+      const expanded = this.expandedVersionIds.has(version.id);
+      const row = element(
+        'article',
+        undefined,
+        'resource-version-row' + (expanded ? ' is-expanded' : ''),
+      );
+      const head = element('div', undefined, 'resource-version-row-head');
+      const identity = element('div', undefined, 'resource-version-row-id');
+      identity.append(element('strong', version.version));
+      if (latest && version.version === latest)
+        identity.append(
+          this.badge(this.text('最新', 'Latest')),
+        );
+      if (version.state !== 'published')
+        identity.append(this.badge(this.status(version.state)));
+      if (installed?.resource.identity.versionId === version.id)
+        identity.append(this.badge(this.status(installed.state)));
+      const time = this.formatTime(version.createdAt);
+      if (time)
+        identity.append(element('span', time, 'resource-version-time'));
+      const actions = element('div', undefined, 'resource-version-row-actions');
+      const install = this.button(
+        this.retryPluginInstall(installed, version.id, kind)
+          ? this.text('重试', 'Retry')
+          : installed?.resource.identity.versionId === version.id
+            ? this.text('已安装', 'Installed')
+            : this.text('安装此版本', 'Install'),
+        () =>
+          this.action(
+            pack.id,
+            version.id,
+            'install',
+            undefined,
+            undefined,
+            kind,
+          ),
+        this.actionsBlocked ||
+          version.state !== 'published' ||
+          !this.sharedAvailable ||
+          this.pluginInProgress(pack.id, installed, version.id, kind) ||
+          installed?.resource.identity.versionId === version.id,
+      );
+      install.className = 'secondary resource-version-install';
+      const toggle = this.button(
+        expanded
+          ? this.text('收起', 'Hide')
+          : this.text('详情', 'Details'),
+        () => {
+          if (expanded) this.expandedVersionIds.delete(version.id);
+          else this.expandedVersionIds.add(version.id);
+          this.render();
+        },
+      );
+      toggle.className = 'resource-version-toggle';
+      actions.append(install, toggle);
+      head.append(identity, actions);
+      row.append(head);
+      if (installed?.resource.identity.versionId === version.id)
+        this.pluginFailure(row, installed);
+      if (expanded) row.append(this.versionExpanded(pack, version));
+      list.append(row);
+    }
+    if (!this.versions.length && !this.pending)
+      list.append(
+        element(
+          'p',
+          this.text(
+            '当前没有可见版本，请刷新或联系管理员。',
+            'No visible versions. Refresh or contact an administrator.',
+          ),
+          'notice',
+        ),
+      );
+    if (this.versionCursor)
+      list.append(
+        this.button(
+          this.text('更多版本', 'More versions'),
+          () => this.moreVersions(),
+          this.actionsBlocked,
+        ),
+      );
+    return list;
+  }
+
+  private versionExpanded(pack: Package, version: Version) {
+    const body = element('div', undefined, 'resource-version-row-body');
+    const notes = version.changeNotes?.trim();
+    if (notes)
+      body.append(
+        element(
+          'h4',
+          this.text('更新说明', 'Release notes'),
+          'resource-detail-section-title',
+        ),
+        element('p', notes, 'resource-detail-summary'),
+      );
+    const marketSummaryText = pack.market
+      ? marketSummary(pack, this.zh ? 'zh-CN' : 'en')
+      : '';
+    const versionSummary = pickResourceText(
+      version.manifest.description,
+      this.zh ? 'zh-CN' : 'en',
+    );
+    if (
+      versionSummary &&
+      versionSummary.trim() &&
+      versionSummary.trim() !== marketSummaryText.trim()
+    )
+      body.append(
+        element(
+          'h4',
+          this.text('本版简介', 'Version summary'),
+          'resource-detail-section-title',
+        ),
+        element('p', versionSummary, 'resource-detail-summary'),
+      );
+    body.append(
+      element(
+        'h4',
+        this.text('权限与内容摘要', 'Permissions and content digest'),
+        'resource-detail-section-title',
+      ),
+      this.permissions(version),
+    );
+    const fields: [string, string][] = [
+      [this.text('内容摘要', 'Content digest'), version.digest ?? '—'],
+      [
+        this.text('签名', 'Signature'),
+        version.resourceEnvelope?.signature?.kid ??
+          this.text('安装时核验签名', 'Verified during installation'),
+      ],
+    ];
+    if (version.manifest.license)
+      fields.push([this.text('许可证', 'License'), version.manifest.license]);
+    if (version.manifest.kind === 'plugin') {
+      fields.push([
+        this.text('npm 包名', 'npm package'),
+        version.manifest.plugin?.packageName ?? '—',
+      ]);
+      fields.push([
+        this.text('DSH 兼容范围', 'DSH compatibility'),
+        version.manifest.plugin?.dshVersionRange ?? '—',
+      ]);
+    } else if (version.manifest.kind === 'skill') {
+      fields.push([
+        this.text('DSH 兼容范围', 'DSH compatibility'),
+        version.manifest.skill?.dshVersionRange ?? '—',
+      ]);
+    }
+    body.append(fieldList(fields));
+    return body;
+  }
+
   render() {
     const marketList = !this.mine && !this.selected;
     const rootNode = this.root.getRootNode();
@@ -1447,7 +1871,8 @@ export class SkillPanel {
     const scrollTop =
       marketKey === this.renderedMarketKey
         ? (this.root.querySelector('.cards')?.scrollTop ?? 0)
-        : 0;
+        : (this.pendingListScroll ?? 0);
+    if (marketKey) this.pendingListScroll = undefined;
     this.renderedMarketKey = marketKey;
     const keepChrome =
       marketList &&
@@ -1578,153 +2003,7 @@ export class SkillPanel {
       this.root.append(loading);
     }
     if (this.selected && !this.mine) {
-      const pack = this.selected;
-      this.root.append(
-        this.button(this.text('返回列表', 'Back'), () => {
-          this.selected = undefined;
-          this.render();
-        }),
-        resourceHeading(
-          pack.name,
-          this.resourceKind(pack),
-          this.packLabel(pack),
-        ),
-      );
-      if (pack.market)
-        this.root.append(
-          element('p', pack.market.description, 'resource-description'),
-          this.marketFacts(pack.market),
-          this.starButton(pack),
-        );
-      const identity = element('details', undefined, 'resource-origin');
-      identity.append(
-        element(
-          'summary',
-          this.text('来源与资源标识', 'Source and resource identity'),
-        ),
-        fieldList([
-          [
-            this.text('资源所有者 ID', 'Resource owner ID'),
-            pack.ownerId ?? '—',
-          ],
-          [this.text('资源 ID', 'Resource ID'), pack.id],
-          ...(pack.market
-            ? [
-                [this.text('作者 ID', 'Author ID'), pack.market.authorId] as [
-                  string,
-                  string,
-                ],
-              ]
-            : []),
-        ]),
-      );
-      this.root.append(
-        identity,
-        element(
-          'h3',
-          this.text('可用版本', 'Available versions'),
-          'section-title',
-        ),
-      );
-      for (const version of this.versions) {
-        const card = element('article', undefined, 'resource-version');
-        const header = element('header', undefined, 'resource-version-header');
-        const label = element('div');
-        label.append(
-          element('h4', version.version),
-          this.badge(this.status(version.state)),
-        );
-        const installed = this.installation(pack.id);
-        const kind = this.resourceKind(pack);
-        const action = this.button(
-          this.retryPluginInstall(installed, version.id, kind)
-            ? this.text('重试此版本', 'Retry this version')
-            : this.text('安装此精确版本', 'Install this exact version'),
-          () =>
-            this.action(
-              pack.id,
-              version.id,
-              'install',
-              undefined,
-              undefined,
-              kind,
-            ),
-          this.actionsBlocked ||
-            version.state !== 'published' ||
-            !this.sharedAvailable ||
-            this.pluginInProgress(pack.id, installed, version.id, kind),
-        );
-        action.className = 'primary';
-        header.append(label, action);
-        card.append(
-          header,
-          element('p', version.manifest.description, 'resource-description'),
-        );
-        if (installed?.resource.identity.versionId === version.id) {
-          card.append(this.badge(this.status(installed.state)));
-          this.pluginFailure(card, installed);
-        }
-        card.append(
-          fieldList([
-            [
-              this.text('作者', 'Author'),
-              version.manifest.author?.displayName ??
-                this.text('未提供', 'Not provided'),
-            ],
-            [this.text('许可证', 'License'), version.manifest.license ?? '—'],
-            [
-              this.text('签名', 'Signature'),
-              version.resourceEnvelope?.signature?.kid ??
-                this.text('安装时核验签名', 'Verified during installation'),
-            ],
-          ]),
-        );
-        const details = element('details', undefined, 'resource-origin');
-        details.append(
-          element(
-            'summary',
-            this.text('权限与内容摘要', 'Permissions and content digest'),
-          ),
-          this.permissions(version),
-          fieldList([
-            [this.text('内容摘要', 'Content digest'), version.digest ?? '—'],
-          ]),
-        );
-        card.append(details);
-        if (version.manifest.kind === 'plugin')
-          card.append(
-            fieldList([
-              [
-                this.text('npm 包名', 'npm package'),
-                version.manifest.plugin?.packageName ?? '—',
-              ],
-              [
-                this.text('DSH 兼容范围', 'DSH compatibility'),
-                version.manifest.plugin?.dshVersionRange ?? '—',
-              ],
-            ]),
-          );
-        this.root.append(card);
-      }
-      if (!this.versions.length && !this.pending)
-        this.root.append(
-          element(
-            'p',
-            this.text(
-              '当前没有可见版本，请刷新或联系管理员。',
-              'No visible versions. Refresh or contact an administrator.',
-            ),
-            'notice',
-          ),
-        );
-      if (this.versionCursor)
-        this.root.append(
-          this.button(
-            this.text('更多版本', 'More versions'),
-            () => this.moreVersions(),
-            this.actionsBlocked,
-          ),
-        );
+      this.renderMarketDetail(this.selected);
     } else {
       const cards = element('div', undefined, 'cards');
       this.root.append(cards);
@@ -1814,11 +2093,13 @@ export class SkillPanel {
           const card = element('article', undefined, 'card resource-card');
           card.tabIndex = this.actionsBlocked ? -1 : 0;
           if (this.actionsBlocked) card.setAttribute('aria-disabled', 'true');
+          const locale = this.zh ? 'zh-CN' : 'en';
+          const title = marketTitle(pack, locale);
           card.setAttribute(
             'aria-label',
             this.text(
-              '查看 ' + pack.name + ' 的版本与权限',
-              'Review versions and permissions for ' + pack.name,
+              '查看 ' + title + ' 的版本与权限',
+              'Review versions and permissions for ' + title,
             ),
           );
           const openDetails = () => void this.open(pack);
@@ -1835,7 +2116,7 @@ export class SkillPanel {
           const top = element('div', undefined, 'resource-card-top');
           top.append(
             resourceHeading(
-              pack.name,
+              title,
               this.resourceKind(pack),
               this.packLabel(pack),
             ),
@@ -1849,8 +2130,10 @@ export class SkillPanel {
             top,
             element(
               'p',
-              pack.market?.description ??
-                version?.manifest.description ??
+              marketSummary(
+                { market: pack.market, latestVersion: version?.manifest },
+                locale,
+              ) ||
                 this.text(
                   '查看版本、权限与来源，选择适合的技能。',
                   'Review versions, permissions and source to choose a skill.',

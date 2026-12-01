@@ -1,6 +1,11 @@
 ﻿/* global File, TextEncoder, TextDecoder, DecompressionStream */
 import type { components } from '../../../shared/src/generated/resource';
 import {
+  bilingualDraft,
+  isBilingual,
+  type BilingualText,
+} from '../../../shared/src/locale';
+import {
   packSkillFolder,
   prepareUpload,
   type CatalogKind,
@@ -45,6 +50,27 @@ function npmName(value: unknown): value is string {
     npmPattern.test(value) &&
     !['node_modules', 'favicon.ico'].includes(value)
   );
+}
+/** Seed both locales from package/skill text so the preview is editable and uploadable. */
+function seedBilingual(value: unknown, fallbackEn: string): BilingualText {
+  const draft = bilingualDraft(value);
+  const en = draft.en || fallbackEn.trim();
+  const zh = draft['zh-CN'] || en;
+  return { en, 'zh-CN': zh };
+}
+function bilingualOk(value: unknown, max: number, preview: boolean) {
+  const draft = bilingualDraft(value);
+  if (
+    !draft.en ||
+    draft.en.length > max ||
+    draft['zh-CN'].length > max ||
+    (!preview && (!draft['zh-CN'] || !isBilingual(draft)))
+  )
+    return false;
+  return preview || isBilingual(value);
+}
+function englishDescription(value: unknown) {
+  return bilingualDraft(value).en;
 }
 function text(bytes: Uint8Array, path: string) {
   try {
@@ -556,15 +582,18 @@ export async function parseResourceSource(
       defaultDshRange;
     const range = validRange(derivedRange) ? derivedRange : defaultDshRange;
     if (!validRange(derivedRange)) warnings.push('rangeDefaulted');
+    const catalogName = String(pkg.name)
+      .split('/')
+      .at(-1)!
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const summary = String(pkg.description ?? pkg.name);
     base = {
-      name: String(pkg.name)
-        .split('/')
-        .at(-1)!
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, ''),
+      name: catalogName,
       version: pkg.version,
-      description: pkg.description ?? pkg.name,
+      displayName: seedBilingual(undefined, catalogName),
+      description: seedBilingual(summary, catalogName),
       author: {
         displayName:
           typeof pkg.author === 'string'
@@ -656,7 +685,8 @@ export async function parseResourceSource(
     }
     base = {
       name: fm.values.name,
-      description: fm.values.description,
+      displayName: seedBilingual(undefined, fm.values.name!),
+      description: seedBilingual(fm.values.description, fm.values.name!),
       version: fm.values.version ?? '1.0.0',
       author: { displayName: fm.values.author || author || 'Author' },
       license: fm.values.license || 'UNLICENSED',
@@ -688,7 +718,26 @@ export async function parseResourceSource(
   };
   manifest.name = editableText(manifest.name, '');
   manifest.version = editableText(manifest.version, '');
-  manifest.description = editableText(manifest.description, '');
+  const fallbackTitle = manifest.name || String(base.name ?? '');
+  if (
+    typeof manifest.displayName === 'string' ||
+    (manifest.displayName != null &&
+      typeof manifest.displayName === 'object' &&
+      !isBilingual(manifest.displayName))
+  )
+    warnings.push('metadataAdjusted');
+  if (
+    typeof manifest.description === 'string' ||
+    (manifest.description != null &&
+      typeof manifest.description === 'object' &&
+      !isBilingual(manifest.description))
+  )
+    warnings.push('metadataAdjusted');
+  manifest.displayName = seedBilingual(manifest.displayName, fallbackTitle);
+  manifest.description = seedBilingual(
+    manifest.description,
+    englishDescription(base.description) || fallbackTitle,
+  );
   manifest.author = {
     ...object(manifest.author),
     displayName: editableText(manifest.author?.displayName, author || 'Author'),
@@ -705,8 +754,8 @@ export async function parseResourceSource(
   if (!semver.test(manifest.version) || manifest.version.length > 128)
     warnings.push('versionInvalid');
   if (
-    !manifest.description.trim() ||
-    manifest.description.length > 1024 ||
+    !bilingualOk(manifest.displayName, 128, false) ||
+    !bilingualOk(manifest.description, 1024, false) ||
     !manifest.author.displayName.trim() ||
     manifest.author.displayName.length > 128 ||
     !manifest.license.trim() ||
@@ -748,6 +797,7 @@ export function validateManifest(
     'kind',
     'name',
     'version',
+    'displayName',
     'description',
     'author',
     'license',
@@ -772,8 +822,11 @@ export function validateManifest(
       !semver.test(m.version))
   )
     fail('versionInvalid');
+  if (!preview && !bilingualOk(m.displayName, 128, false))
+    fail('metadataInvalid');
+  if (!preview && !bilingualOk(m.description, 1024, false))
+    fail('metadataInvalid');
   for (const [value, max] of [
-    [m.description, 1024],
     [m.author?.displayName, 128],
     [m.license, 128],
   ] as const)
@@ -925,7 +978,7 @@ async function snapshotPayload(source: ResourceSource, m: Manifest) {
         const fm = frontmatter(await f.text());
         return skillFile(
           'SKILL.md',
-          `---\nname: ${JSON.stringify(m.name)}\ndescription: ${JSON.stringify(m.description)}\n${fm.rest ? fm.rest + '\n' : ''}---\n${fm.body}`,
+          `---\nname: ${JSON.stringify(m.name)}\ndescription: ${JSON.stringify(englishDescription(m.description))}\n${fm.rest ? fm.rest + '\n' : ''}---\n${fm.body}`,
         );
       }),
     );

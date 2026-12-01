@@ -73,6 +73,10 @@ export const catalogMessages = {
     dropPlugin: '或将 .tgz 拖到这里',
     skillFilesHint: '文件夹根目录需要 SKILL.md，仅支持文本资料。',
     description: '介绍',
+    displayNameEn: '英文展示名',
+    displayNameZh: '中文展示名',
+    descriptionEn: '英文简介',
+    descriptionZh: '中文简介',
     authorName: '作者',
     submitter: '提交人',
     submitterAutoHint: '提交人姓名与部门由平台根据当前登录认证信息自动记录。',
@@ -223,7 +227,8 @@ export const catalogMessages = {
     parse_npmNameInvalid: 'package.json 中的 npm 名称不合法。',
     parse_nameInvalid: '名称须为小写字母、数字和连字符，长度不超过 64。',
     parse_versionInvalid: '版本须使用完整版本号，如 1.0.0。',
-    parse_metadataInvalid: '请填写介绍、作者和许可证，并检查字段长度。',
+    parse_metadataInvalid:
+      '请填写中英展示名、中英简介、作者和许可证，并检查字段长度。',
     parse_manifestInvalid:
       '包内高级配置不符合当前资源规范，请核对类型和必填字段。',
     parse_jsonInvalid: 'JSON 内容无效：{path}',
@@ -483,6 +488,10 @@ export const catalogMessages = {
     skillFilesHint:
       'The folder needs a root SKILL.md and text attachments only.',
     description: 'Description',
+    displayNameEn: 'Display name (EN)',
+    displayNameZh: 'Display name (ZH)',
+    descriptionEn: 'Description (EN)',
+    descriptionZh: 'Description (ZH)',
     authorName: 'Author',
     submitter: 'Submitter',
     submitterAutoHint:
@@ -647,7 +656,7 @@ export const catalogMessages = {
       'Use lowercase letters, numbers and hyphens, up to 64 characters.',
     parse_versionInvalid: 'Use a complete semantic version, such as 1.0.0.',
     parse_metadataInvalid:
-      'Provide a description, author and license within their length limits.',
+      'Provide bilingual display names and descriptions, plus author and license within their length limits.',
     parse_manifestInvalid:
       'Embedded advanced settings do not match the resource specification.',
     parse_jsonInvalid: 'Invalid JSON: {path}',

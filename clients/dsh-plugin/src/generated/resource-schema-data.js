@@ -204,6 +204,28 @@ export default {
         maxLength: 64,
         pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$',
       },
+      BilingualName: {
+        description:
+          'Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required.',
+        type: 'object',
+        properties: {
+          en: { type: 'string', minLength: 1, maxLength: 128 },
+          'zh-CN': { type: 'string', minLength: 1, maxLength: 128 },
+        },
+        required: ['en', 'zh-CN'],
+        additionalProperties: false,
+      },
+      BilingualDescription: {
+        description:
+          'Market summaries. Skill SKILL.md frontmatter description must equal description.en. Plugin package.json description should equal description.en.',
+        type: 'object',
+        properties: {
+          en: { type: 'string', minLength: 1, maxLength: 1024 },
+          'zh-CN': { type: 'string', minLength: 1, maxLength: 1024 },
+        },
+        required: ['en', 'zh-CN'],
+        additionalProperties: false,
+      },
       Version: {
         type: 'string',
         minLength: 1,
@@ -454,7 +476,8 @@ export default {
           schemaVersion: { type: 'integer', const: 1 },
           name: { $ref: '#/$defs/Name' },
           version: { $ref: '#/$defs/Version' },
-          description: { type: 'string', minLength: 1, maxLength: 1024 },
+          displayName: { $ref: '#/$defs/BilingualName' },
+          description: { $ref: '#/$defs/BilingualDescription' },
           author: {
             type: 'object',
             properties: {
@@ -493,6 +516,7 @@ export default {
           'schemaVersion',
           'name',
           'version',
+          'displayName',
           'description',
           'author',
           'license',
@@ -511,7 +535,8 @@ export default {
           schemaVersion: { type: 'integer', const: 1 },
           name: { $ref: '#/$defs/Name' },
           version: { $ref: '#/$defs/Version' },
-          description: { type: 'string', minLength: 1, maxLength: 1024 },
+          displayName: { $ref: '#/$defs/BilingualName' },
+          description: { $ref: '#/$defs/BilingualDescription' },
           author: {
             type: 'object',
             properties: {
@@ -550,6 +575,7 @@ export default {
           'schemaVersion',
           'name',
           'version',
+          'displayName',
           'description',
           'author',
           'license',

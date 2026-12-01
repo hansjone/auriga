@@ -5,7 +5,13 @@ export { default as BrandMark } from './BrandMark.vue';
 export { default as LoginMethods } from './LoginMethods.vue';
 export { default as LoginTopBar } from './LoginTopBar.vue';
 export { default as HintTrigger } from './HintTrigger.vue';
-export { pickLocalized } from './locale';
+export {
+  pickLocalized,
+  pickResourceText,
+  bilingualDraft,
+  isBilingual,
+  type BilingualText,
+} from './locale';
 
 export {
   createApiClient,

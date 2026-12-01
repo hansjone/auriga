@@ -10,6 +10,8 @@ import {
   marketDate,
   marketDepartment,
   marketOptions,
+  marketSummary,
+  marketTitle,
   PluginPaginationError,
   type MarketSort,
   type PluginMarket,
@@ -415,9 +417,9 @@ onBeforeUnmount(() => {
         </p>
         <ul class="resource-list">
           <li v-for="pack in displayed" :key="pack.id">
-            <strong>{{ pack.name }}</strong>
+            <strong>{{ marketTitle(pack, locale) }}</strong>
             <template v-if="pack.market">
-              <p>{{ pack.market.description }}</p>
+              <p>{{ marketSummary(pack, locale) }}</p>
               <dl class="market-facts">
                 <template
                   v-for="[label, value] in facts(pack.market)"

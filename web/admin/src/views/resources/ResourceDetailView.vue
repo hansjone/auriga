@@ -18,7 +18,7 @@ import {
   ElTable,
   ElTableColumn,
 } from 'element-plus';
-import { isApiError } from '@auriga/shared';
+import { isApiError, pickResourceText } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import {
   catalogKey,
@@ -57,7 +57,10 @@ const props = defineProps<{
 
 const route = useRoute();
 const router = useRouter();
-const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+const { t, locale } = useI18n({
+  useScope: 'local',
+  messages: catalogMessages,
+});
 
 type Tab = 'overview' | 'versions' | 'permissions' | 'files' | 'review';
 type FileState =
@@ -698,9 +701,9 @@ onBeforeUnmount(() => {
         <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
         <p class="resource-detail-head__desc">
           {{
-            selected.manifest.description ||
-            pack.latestVersion?.description ||
-            pack.market?.description ||
+            pickResourceText(selected.manifest.description, locale) ||
+            pickResourceText(pack.latestVersion?.description, locale) ||
+            pickResourceText(pack.market?.description, locale) ||
             t('noDescription')
           }}
         </p>
