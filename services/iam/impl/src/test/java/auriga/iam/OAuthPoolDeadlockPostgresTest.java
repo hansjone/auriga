@@ -328,4 +328,55 @@ class OAuthPoolDeadlockPostgresTest {
       assertTrue(executed.get(), "Callback must run synchronously after connection release");
     }
   }
+
+  @Test
+  void externalTransactionAfterCompletionDoesNotDeadlockSingleConnectionPool() throws Exception {
+    try (HikariDataSource tiny = new HikariDataSource()) {
+      tiny.setJdbcUrl(roles.runtime().jdbcUrl());
+      tiny.setMaximumPoolSize(1);
+      tiny.setConnectionTimeout(2_000L);
+      var txManager = new TenantTransactionManager(tiny);
+      IamStore tinyStore = new IamStore(new JdbcTemplate(tiny), txManager);
+      var externalTx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+      var completed = new CountDownLatch(1);
+      var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+
+      TenantContext.call(
+          tenant,
+          () ->
+              externalTx.execute(
+                  status -> {
+                    tinyStore.tx(
+                        () -> {
+                          org.springframework.transaction.support.TransactionSynchronizationManager
+                              .registerSynchronization(
+                                  new org.springframework.transaction.support
+                                      .TransactionSynchronization() {
+                                    @Override
+                                    public void afterCompletion(int completionStatus) {
+                                      tinyStore.afterConnectionReleased(
+                                          () -> {
+                                            try {
+                                              tinyStore.isolated(
+                                                  SigningKeys.PLATFORM,
+                                                  () -> tinyStore.all("signing_key"));
+                                            } catch (Throwable t) {
+                                              failure.set(t);
+                                            } finally {
+                                              completed.countDown();
+                                            }
+                                          });
+                                    }
+                                  });
+                          return null;
+                        });
+                    return null;
+                  }));
+
+      assertTrue(
+          completed.await(5, TimeUnit.SECONDS),
+          "External transaction afterCompletion isolated work must complete on 1-connection pool");
+      assertNull(failure.get(), "Post-release isolated work should succeed without timeout");
+    }
+  }
 }
