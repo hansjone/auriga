@@ -157,14 +157,25 @@ jobs:
           $env:AURIGA_TEST_GIT_RUNTIME = Join-Path $env:INSTALLER_STAGE 'payload/runtime/git'
           pnpm --filter @auriga/installer test
       - name: Isolated install from the setup exe, launch, uninstall
+        id: desktop_e2e
         working-directory: clients/installer
         shell: pwsh
-        run: node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox (Join-Path $env:RUNNER_TEMP 'sandbox') --disposable-windows-user true
+        run: |
+          # The runner's temporary build volume need not be NTFS. The desktop data home requires local NTFS.
+          $base = Join-Path $env:LOCALAPPDATA 'Temp'
+          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($base))
+          if ($drive.DriveType -ne 'Fixed' -or $drive.DriveFormat -ne 'NTFS') {
+            throw "Desktop E2E requires a local NTFS data home on $($drive.Name)"
+          }
+          $sandbox = Join-Path $base ("auriga-e2e-" + [guid]::NewGuid().ToString('N'))
+          "sandbox=$sandbox" >> $env:GITHUB_OUTPUT
+          node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox $sandbox --disposable-windows-user true
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() && steps.desktop_e2e.outputs.sandbox != ''
         with:
           name: desktop-e2e-diagnostics-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sandbox/result.json
+          path: ${{ steps.desktop_e2e.outputs.sandbox }}/result.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
