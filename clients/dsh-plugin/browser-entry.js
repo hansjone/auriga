@@ -18410,8 +18410,31 @@ window.__ModuleLoader__.load({
           if (signedOutClick)
             return h(
               'div',
-              { className: 'auriga-launcher-root' },
+              {
+                className: 'auriga-launcher-root',
+                style: {
+                  display: 'flex',
+                  flexDirection: wide ? 'row' : 'column',
+                  alignItems: 'center',
+                },
+              },
               triggerButton,
+              openSettings &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'auriga-launcher-trigger',
+                    'data-collapsed': 'true',
+                    'aria-label': t('launcherSettings'),
+                    title: t('launcherSettings'),
+                    style: { flexShrink: 0 },
+                    onClick: openSettings,
+                  },
+                  IconSettingsOutlineMedium
+                    ? h(IconSettingsOutlineMedium, { size: 16 })
+                    : '⚙',
+                ),
             );
           const items = [
             {

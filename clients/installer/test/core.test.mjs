@@ -307,12 +307,29 @@ test('upgrade keeps user data and settings and keeps the previous version', (t) 
   assert.match(dataOwner, /^[a-f0-9-]{36}$/);
   mkdirSync(join(f.dataHome, 'sessions'), { recursive: true });
   writeFileSync(join(f.dataHome, 'sessions', 's1.json'), 'user-session');
+  for (const [folder, filename] of [
+    ['memwiki', 'note.md'],
+    ['memwiki-private', 'secrets.json'],
+    ['memwiki-private', 'secrets-access.log'],
+  ]) {
+    mkdirSync(join(f.dataHome, folder), { recursive: true });
+    writeFileSync(join(f.dataHome, folder, filename), `fixture:${filename}`);
+  }
   const patchFile = join(profileDir(f.dataHome), 'cordis.patch.yml');
   writeFileSync(patchFile, text(patchFile) + '# user edit\n');
   const b = put(f, { name: 'b', pluginVersion: '1.1.0' });
   assert.equal(b.upgraded, true);
   assert.equal(b.previous, a.id);
   assert.equal(text(join(f.dataHome, 'sessions', 's1.json')), 'user-session');
+  assert.equal(text(join(f.dataHome, 'memwiki', 'note.md')), 'fixture:note.md');
+  assert.equal(
+    text(join(f.dataHome, 'memwiki-private', 'secrets.json')),
+    'fixture:secrets.json',
+  );
+  assert.equal(
+    text(join(f.dataHome, 'memwiki-private', 'secrets-access.log')),
+    'fixture:secrets-access.log',
+  );
   assert.match(text(patchFile), /# user edit/);
   assert.equal(pluginVersion(f.dataHome), '1.0.0');
   assert.equal(
@@ -968,6 +985,7 @@ test('launch environment: own data home, bundled Python, node and pnpm first on 
   mkdirSync(pythonPath, { recursive: true });
   const env = launchEnv(dir, join(tmpdir(), 'h'), { PATH: 'base', Foo: '1' });
   assert.equal(env.DSH_HOME, join(tmpdir(), 'h'));
+  assert.equal(env.AURIGA_MEMWIKI_HOME, env.DSH_HOME);
   assert.equal(env.npm_config_store_dir, join(tmpdir(), 'h', 'pnpm-store'));
   const parts = env.PATH.split(delimiter);
   assert.equal(parts[0], pythonPath);
