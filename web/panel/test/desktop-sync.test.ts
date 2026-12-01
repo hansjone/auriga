@@ -65,7 +65,8 @@ describe('desktop bounded synchronization', () => {
       await catalog.refresh(undefined, query);
       expect(catalog.snapshot?.installations.localResources).toEqual([native]);
       expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
-      expect(catalog.error).toBeUndefined();
+      expect(catalog.stale).toBe(true);
+      expect(catalog.error).toBeTruthy();
       await expect(catalog.act(action, 'plugin')).rejects.toThrow(
         'unavailable',
       );

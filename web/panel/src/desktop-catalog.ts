@@ -1027,6 +1027,7 @@ export class DesktopCatalog {
           this.commitInstallationsDespiteMarket(
             pair.installations,
             marketQuery,
+            pair.marketError,
           );
           return;
         }
@@ -1089,7 +1090,11 @@ export class DesktopCatalog {
         if (marketFailures.some(isHardCatalogFailure))
           throw preferredCatalogFailure(marketFailures);
         if (signal.aborted) return;
-        this.commitInstallationsDespiteMarket(installationsResult.value);
+        this.commitInstallationsDespiteMarket(
+          installationsResult.value,
+          undefined,
+          preferredCatalogFailure(marketFailures),
+        );
         return;
       }
       const plugin = (
@@ -1143,6 +1148,7 @@ export class DesktopCatalog {
   private commitInstallationsDespiteMarket(
     installations: InstallationSnapshot,
     marketQuery?: MarketListQuery,
+    marketError?: unknown,
   ) {
     const nextInstallations: InstallationSnapshot = {
       ...installations,
@@ -1150,6 +1156,8 @@ export class DesktopCatalog {
     };
     const before = this.snapshot;
     if (before) {
+      // Keep the previous market page identity so query-scoped stale display and
+      // alerts still work; pageFor() will not reuse it for a different query.
       this.readPluginSelection(nextInstallations);
       this.snapshot = { ...before, installations: nextInstallations };
     } else {
@@ -1168,6 +1176,8 @@ export class DesktopCatalog {
       this.readPluginSelection(nextInstallations);
     }
     if (this.waitingForPlugin) this.observePlugin();
+    // Soft-fail the market read: retain presentation, fence writes, show alert.
+    if (marketError !== undefined) this.recordFailure(marketError);
   }
 
   async more(kind: Kind) {
