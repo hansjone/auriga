@@ -168,7 +168,8 @@ class OrgBuiltinPermissionsUpgradeTest {
         () ->
             store.tx(
                 () -> {
-                  assertTrue(service.memberJson(bare).path("roleKeys").toString().contains("\"member\""));
+                  assertTrue(
+                      service.memberJson(bare).path("roleKeys").toString().contains("\"member\""));
                   assertTrue(
                       service
                           .getEffectivePermissions(bare)

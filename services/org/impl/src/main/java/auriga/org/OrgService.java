@@ -169,6 +169,19 @@ public final class OrgService {
   }
 
   /**
+   * Ordinary member invites always include the builtin member floor in the grant ceiling, even when
+   * {@code role_ids} omitted it. External invites are unchanged.
+   */
+  private List<UUID> invitationGrantRoles(String memberType, List<UUID> roleIds) {
+    List<UUID> roles = new ArrayList<>(roleIds == null ? List.of() : roleIds);
+    if ("member".equals(memberType)) {
+      UUID floor = builtinMemberRoleId();
+      if (floor != null && !roles.contains(floor)) roles.add(floor);
+    }
+    return List.copyOf(roles);
+  }
+
+  /**
    * Bind builtin {@code member} when the account is an active ordinary member without that direct
    * role. Must run inside the current tenant transaction.
    */
@@ -1549,7 +1562,7 @@ public final class OrgService {
           store.lockGroupHierarchy();
           List<UUID> roles = roleIds == null ? List.of() : roleIds;
           List<UUID> groups = groupIds == null ? List.of() : groupIds;
-          ensureGrantAllowed(requireActor(), roles, null);
+          ensureGrantAllowed(requireActor(), invitationGrantRoles(memberType, roles), null);
           for (UUID g : groups) ensureGrantAllowed(requireActor(), null, g);
           if (deploymentAccess == null
               || !store.tenantId().toString().equals(deploymentAccess.tenantId())) {
@@ -1818,9 +1831,14 @@ public final class OrgService {
                     if (inserted > 0)
                       audit.record("org.role_binding.create", "role_binding", bindingId, accountId);
                   }
-                  // Ordinary members keep builtin member as the floor even when the invite lists
-                  // extra roles or left role_ids empty.
-                  if ("member".equals(inv.get("member_type"))) ensureBuiltinMemberRole(accountId);
+                  // Ordinary members keep builtin member as the floor. Re-check the inviter's
+                  // grant ceiling so pre-upgrade invites cannot mint permissions the creator
+                  // never held or no longer holds.
+                  if ("member".equals(inv.get("member_type"))) {
+                    UUID createdBy = (UUID) inv.get("created_by");
+                    ensureGrantAllowed(createdBy, invitationGrantRoles("member", List.of()), null);
+                    ensureBuiltinMemberRole(accountId);
+                  }
                   for (UUID groupId : groupIds) {
                     store
                         .jdbc()

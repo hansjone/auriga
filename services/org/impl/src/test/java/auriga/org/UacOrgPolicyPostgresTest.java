@@ -155,8 +155,7 @@ class UacOrgPolicyPostgresTest {
           assertTrue(policy.provisionVerifiedMember(provider, "009Xy", candidate, "Test member"));
           assertEquals(candidate, policy.resolve(provider, "009Xy").orElseThrow());
           assertEquals("member", store.member(candidate).orElseThrow().memberType());
-          assertTrue(
-              org.memberJson(candidate).path("roleKeys").toString().contains("\"member\""));
+          assertTrue(org.memberJson(candidate).path("roleKeys").toString().contains("\"member\""));
           assertTrue(
               org.getEffectivePermissions(candidate)
                   .permissions()
