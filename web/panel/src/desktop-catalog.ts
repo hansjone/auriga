@@ -1035,7 +1035,18 @@ export class DesktopCatalog {
         const current =
           selected &&
           marketPage.packages.find((pack) => pack.id === selected.id);
-        const details = current && (await this.readVersions(current, signal));
+        // Inventory + market already succeeded; a selected-version 503 must not
+        // discard them. Soft-fail versions only; 401/403/identity still throw.
+        let details: VersionPage | undefined;
+        let versionError: unknown;
+        if (current) {
+          try {
+            details = await this.readVersions(current, signal);
+          } catch (error) {
+            if (isHardCatalogFailure(error)) throw error;
+            versionError = error;
+          }
+        }
         if (signal.aborted) return;
         if (
           current &&
@@ -1068,6 +1079,7 @@ export class DesktopCatalog {
         }
         this.readPluginSelection(installations);
         if (this.waitingForPlugin) this.observePlugin();
+        if (versionError !== undefined) this.recordFailure(versionError);
         return;
       }
       const marketReads = await Promise.allSettled([
@@ -1115,10 +1127,21 @@ export class DesktopCatalog {
         throw new Error('invalid');
       const current =
         selected && packages.find((pack) => pack.id === selected.id);
-      const [summaries, details] = await readTogether([
-        this.summaries(packages, signal),
-        current && this.readVersions(current, signal),
-      ] as const);
+      let summaries: Map<string, SkillVersion>;
+      let details: VersionPage | undefined;
+      try {
+        [summaries, details] = await readTogether([
+          this.summaries(packages, signal),
+          current && this.readVersions(current, signal),
+        ] as const);
+      } catch (error) {
+        // Packages + identity-checked installations already succeeded. Transient
+        // summary/version failures must not discard inventory; hard auth still fails.
+        if (isHardCatalogFailure(error)) throw error;
+        if (signal.aborted) return;
+        this.commitInstallationsDespiteMarket(installations, undefined, error);
+        return;
+      }
       if (signal.aborted) return;
       this.stale = false;
       const next = {

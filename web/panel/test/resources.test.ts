@@ -345,6 +345,109 @@ it('uses stale data only for the requested market query', async () => {
   );
 });
 
+it('keeps authenticated local resources when non-paginated summary enrichment returns 503', async () => {
+  const f = desktopFixture();
+  const native = {
+    id: 'plugin:cnms',
+    name: 'Manual local plugin',
+    kind: 'plugin',
+    state: 'installed',
+    version: '2.0.0',
+    enabled: false,
+  };
+  let failSummary = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path === 'catalog/installations') {
+        const response = await f.fetch(path, init);
+        const body = await response.json();
+        return json({
+          ...body,
+          localResources: [native],
+          localInventory: { plugins: 'available', skills: 'available' },
+        });
+      }
+      // My resources refresh uses the non-paginated path; summaries hit /versions/<id>.
+      if (failSummary && /\/versions\/[^?]+$/.test(path)) return json({}, 503);
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'My resources');
+  expect(w.text()).toContain(native.name);
+  failSummary = true;
+  await click(w, 'Refresh');
+  expect(w.text()).toContain(native.name);
+  expect(w.text()).toContain('Installed · Disabled');
+  expect(w.text()).toContain(
+    'Platform unavailable: local inventory remains visible',
+  );
+  await click(w, 'Resource market');
+  await click(w, 'Plugins');
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
+});
+
+it('keeps authenticated local resources when paginated selected version list returns 503', async () => {
+  const f = desktopFixture();
+  const native = {
+    id: 'plugin:cnms',
+    name: 'Manual local plugin',
+    kind: 'plugin',
+    state: 'installed',
+    version: '2.0.0',
+    enabled: false,
+  };
+  let failVersionList = false;
+  const catalogSession = { ownerId: desktopOwner.ownerId };
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path === 'catalog/installations') {
+        const response = await f.fetch(path, init);
+        const body = await response.json();
+        return json({
+          ...body,
+          localResources: [native],
+          localInventory: { plugins: 'available', skills: 'available' },
+        });
+      }
+      if (failVersionList && path.includes('/versions?')) return json({}, 503);
+      return f.fetch(path, init);
+    },
+    { catalogSession },
+  );
+  expect(w.text()).toContain(f.pack.name);
+  failVersionList = true;
+  const live = (
+    AurigaTeamPanel as unknown as {
+      desktopCatalogs: WeakMap<object, DesktopCatalog>;
+    }
+  ).desktopCatalogs.get(catalogSession);
+  expect(live).toBeDefined();
+  await live!.refresh(f.pack as never, {
+    page: 1,
+    pageSize: 12,
+    kind: 'plugin',
+    search: '',
+    sort: '',
+  });
+  await flushPromises();
+  expect(live!.snapshot?.installations.localResources).toEqual([native]);
+  expect(live!.snapshot?.marketPage?.packages.map((pack) => pack.id)).toEqual([
+    f.pack.id,
+  ]);
+  expect(w.text()).toContain(f.pack.name);
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
+  await click(w, 'My resources');
+  expect(w.text()).toContain(native.name);
+  expect(w.text()).toContain('Installed · Disabled');
+});
+
 it('keeps the old desktop snapshot until a manual refresh completes and retains it on temporary failure', async () => {
   const f = desktopFixture();
   f.row.state = 'applied';

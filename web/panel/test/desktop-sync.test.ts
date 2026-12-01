@@ -125,6 +125,194 @@ describe('desktop bounded synchronization', () => {
       catalog.dispose();
     }
   });
+  it.each([
+    {
+      label: 'paginated first load',
+      mode: 'page' as const,
+      cached: false,
+      fail: 'versions' as const,
+    },
+    {
+      label: 'paginated refresh with cache',
+      mode: 'page' as const,
+      cached: true,
+      fail: 'versions' as const,
+    },
+    {
+      label: 'non-paginated first load',
+      mode: 'all' as const,
+      cached: false,
+      fail: 'summary' as const,
+    },
+    {
+      label: 'non-paginated refresh with cache',
+      mode: 'all' as const,
+      cached: true,
+      fail: 'summary' as const,
+    },
+  ])(
+    'keeps identity-checked local inventory when $fail returns 503 ($label)',
+    async ({ mode, cached, fail }) => {
+      const native = {
+        id: 'plugin:cnms',
+        kind: 'plugin',
+        name: 'cnms',
+        state: 'installed',
+        enabled: false,
+      };
+      const pack = {
+        id: 'tool',
+        tenantId: 'tenant',
+        ownerId: 'member',
+        name: 'Tool',
+        kind: 'plugin' as const,
+        enabled: true,
+        defaultVersionId: 'v1',
+        revision: 1,
+      };
+      const version = {
+        id: 'v1',
+        packageId: pack.id,
+        kind: 'plugin',
+        version: '1.0.0',
+        state: 'published',
+        manifest: {
+          kind: 'plugin',
+          name: pack.name,
+          version: '1.0.0',
+          description: 'Tool',
+          author: { displayName: 'Author' },
+          license: 'MIT',
+          permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+          plugin: { packageName: '@example/tool' },
+        },
+        digest: 'sha256:' + 'a'.repeat(64),
+      };
+      const query = {
+        page: 1,
+        pageSize: 12,
+        search: '',
+        sort: '' as const,
+      };
+      let resources = cached ? [] : [native];
+      let failEnrichment = !cached;
+      const catalog = new DesktopCatalog(
+        async (path) => {
+          if (path === 'catalog/installations')
+            return Response.json({
+              identity: { ownerId: 'member', tenantId: 'tenant' },
+              items: [],
+              localResources: resources,
+              localInventory: { plugins: 'available', skills: 'available' },
+            });
+          if (path.startsWith('catalog/packages')) {
+            if (path.includes('/versions?')) {
+              // Selected version list: soft-fail target for the paginated path.
+              if (failEnrichment && fail === 'versions')
+                return Response.json({}, { status: 503 });
+              return Response.json({ items: [version] });
+            }
+            if (path.includes('/versions/')) {
+              // Default-version summary: soft-fail target for the non-page path.
+              if (failEnrichment && fail === 'summary')
+                return Response.json({}, { status: 503 });
+              return Response.json(version);
+            }
+            if (path.includes('kind=skill'))
+              return Response.json(
+                path.includes('page=')
+                  ? { items: [], total: 0 }
+                  : { items: [] },
+              );
+            return Response.json(
+              path.includes('page=')
+                ? { items: [pack], total: 1 }
+                : { items: [pack] },
+            );
+          }
+          throw new Error(path);
+        },
+        { ownerId: 'member' },
+      );
+      try {
+        if (mode === 'page') {
+          await catalog.refresh(cached ? undefined : pack, query);
+          if (cached) {
+            expect(catalog.snapshot?.installations.localResources).toEqual([]);
+            resources = [native];
+            failEnrichment = true;
+            await catalog.refresh(pack, query);
+          }
+        } else {
+          await catalog.refresh(cached ? undefined : pack);
+          if (cached) {
+            expect(catalog.snapshot?.installations.localResources).toEqual([]);
+            resources = [native];
+            failEnrichment = true;
+            await catalog.refresh(pack);
+          }
+        }
+        expect(catalog.snapshot?.installations.localResources).toEqual([
+          native,
+        ]);
+        expect(catalog.error).toBeTruthy();
+        expect(
+          catalog.stale || catalog.snapshot?.installations.cloudUnavailable,
+        ).toBeTruthy();
+        if (mode === 'page') {
+          expect(catalog.snapshot?.marketPage?.packages).toEqual([pack]);
+        }
+        await expect(catalog.act(action, 'plugin')).rejects.toThrow(
+          'unavailable',
+        );
+      } finally {
+        catalog.dispose();
+      }
+    },
+  );
+  it('still fails overall when version enrichment returns 403 after inventory succeeds', async () => {
+    const native = {
+      id: 'plugin:cnms',
+      kind: 'plugin',
+      name: 'cnms',
+      state: 'installed',
+    };
+    const pack = {
+      id: 'tool',
+      tenantId: 'tenant',
+      ownerId: 'member',
+      name: 'Tool',
+      kind: 'plugin' as const,
+      enabled: true,
+      defaultVersionId: 'v1',
+      revision: 1,
+    };
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            localResources: [native],
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        if (path.startsWith('catalog/packages')) {
+          if (path.includes('/versions'))
+            return Response.json({}, { status: 403 });
+          return Response.json({ items: [pack] });
+        }
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh(pack);
+      expect(catalog.snapshot?.installations.localResources).toBeUndefined();
+      expect(catalog.error).toBeTruthy();
+    } finally {
+      catalog.dispose();
+    }
+  });
   it('retains native and cloud observations when providers become unavailable', async () => {
     let unavailable = false;
     const native = {
