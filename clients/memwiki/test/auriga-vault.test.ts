@@ -75,6 +75,27 @@ test('Auriga retains an initialized default when a separate legacy Vault appears
   assert.equal((await resolveConfig(options)).dir, initial.dir)
 })
 
+test('legacy settings stay bound to the legacy Vault when it is temporarily unavailable', async t => {
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: data } }
+  const legacy = path.join(home, 'memwiki')
+  const defaultDir = path.join(data, 'memwiki')
+  await initVault(legacy)
+  await writeDshConfig({ autoPush: true }, dshConfigFile(home))
+  assert.equal((await resolveConfig(options)).git.autoPush, true)
+  await initVault(defaultDir)
+  const marker = path.join(legacy, 'memwiki.json')
+  await rename(marker, marker + '.off')
+  assert.equal((await new MemwikiSettingsService(options).config()).effectiveDir, legacy)
+  await assert.rejects(resolveConfig(options), code('NOT_A_VAULT'))
+  assert.equal((await resolveConfig({ ...options, dir: defaultDir })).git.autoPush, false)
+  await rename(marker + '.off', marker)
+  const restored = await resolveConfig(options)
+  assert.equal(restored.dir, legacy)
+  assert.equal(restored.git.autoPush, true)
+})
+
 test('a real stdio MCP child with no Git initializes, writes, searches, merges, restores and follows directory changes', async t => {
   const client = new Client({ name: 'isolated-auriga', version: '1.0.0' })
   t.after(() => client.close())

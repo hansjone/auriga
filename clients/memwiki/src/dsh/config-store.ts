@@ -69,7 +69,13 @@ export async function readDshConfig(file = dshConfigFile()): Promise<DshConfig> 
 export async function readVaultSettings(opts: VaultLocationOptions = {}): Promise<DshConfig> {
   const file = settingsFile(opts)
   const legacy = dshConfigFile(opts.home)
-  return readDshConfig(opts.configFile || file === legacy || await exists(file) ? file : legacy)
+  const source = opts.configFile || vaultKey(file) === vaultKey(legacy) || await exists(file) ? file : legacy
+  const saved = await readDshConfig(source)
+  // The old settings file used ~/memwiki when it did not specify a directory.
+  if (vaultKey(source) === vaultKey(legacy) && !saved.dir && !saved.useDefault && saved.autoPush !== undefined) {
+    return { ...saved, dir: path.join(opts.home ?? os.homedir(), 'memwiki') }
+  }
+  return saved
 }
 
 export async function writeDshConfig(config: unknown, file = dshConfigFile()): Promise<DshConfig> {
