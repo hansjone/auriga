@@ -112,37 +112,36 @@ interface RemoteEndpoints {
   pushUrl: string
 }
 
-async function currentRemote(
-  dir: string,
-): Promise<RemoteEndpoints | undefined> {
+async function configuredRemoteUrls(dir: string, remote: string): Promise<{ fetch: string[]; push: string[] }> {
+  const fetch: string[] = []
+  const push: string[] = []
+  const prefix = `remote.${remote}.`
+  const config = await git(dir, ['config', '--null', '--list', '--includes'])
+  for (const record of config.split('\0')) {
+    if (!record.startsWith(prefix)) continue
+    const newline = record.indexOf('\n')
+    const property = record.slice(prefix.length, newline < 0 ? undefined : newline)
+    const value = newline < 0 ? '' : record.slice(newline + 1)
+    if (property === 'url') fetch.push(value)
+    else if (property === 'pushurl') push.push(value)
+  }
+  return { fetch, push }
+}
+
+async function currentRemote(dir: string): Promise<RemoteEndpoints | undefined> {
   const name = await preferredRemote(dir)
   if (!name) return undefined
-  const readUrls = async (push: boolean) =>
-    (
-      await git(dir, [
-        'remote',
-        'get-url',
-        '--all',
-        ...(push ? ['--push'] : []),
-        name,
-      ])
-    )
-      .trim()
-      .split(/\r?\n/)
-  const [fetch, push] = await Promise.all([readUrls(false), readUrls(true)])
-  if (
-    fetch.length !== 1 ||
-    push.length !== 1 ||
-    !supportedRemote(fetch[0]) ||
-    !supportedRemote(push[0])
-  )
+  const { fetch, push } = await configuredRemoteUrls(dir, name)
+  const pushUrl = push[0] ?? fetch[0]
+  if (fetch.length !== 1 || push.length > 1 || !supportedRemote(fetch[0]) || !supportedRemote(pushUrl))
     return undefined
   // A plain relative address could be interpreted as another remote's name.
+  const repository = await realpath(dir)
   const literal = (url: string) =>
     path.isAbsolute(url) || /^[^/\\:]+:/.test(url)
       ? url
-      : path.resolve(dir, url)
-  return { name, fetchUrl: literal(fetch[0]), pushUrl: literal(push[0]) }
+      : path.resolve(repository, url)
+  return { name, fetchUrl: literal(fetch[0]), pushUrl: literal(pushUrl) }
 }
 
 function supportedRemote(url: string): boolean {
@@ -199,10 +198,7 @@ export async function configureRemote(
     change(),
 ): Promise<void> {
   const url = input?.trim() ?? ''
-  if (
-    input !== null &&
-    (!supportedRemote(url) || /^https?:\/\/[^/]*@/i.test(url))
-  )
+  if (input !== null && !supportedRemote(url))
     throw new MemwikiError(
       'INVALID_META',
       '请输入 Git 远程地址，认证凭据由 Git 管理',
@@ -220,21 +216,8 @@ export async function configureRemote(
       return
     }
     if (current) {
-      const ownPush = (
-        await git(dir, [
-          'config',
-          '--get-all',
-          `remote.${current}.pushurl`,
-        ]).catch(() => '')
-      ).trim()
-      const fetchUrls = (
-        await git(dir, ['config', '--get-all', `remote.${current}.url`]).catch(
-          () => '',
-        )
-      )
-        .trim()
-        .split(/\r?\n/)
-      if (ownPush || fetchUrls.length > 1)
+      const { fetch, push } = await configuredRemoteUrls(dir, current)
+      if (push.length || fetch.length > 1)
         throw new MemwikiError(
           'INVALID_META',
           '此远程有独立推送地址或多个地址，请通过 Git 管理',

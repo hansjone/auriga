@@ -87,3 +87,12 @@ condition = "AND"
 paths = ['''(^|/)deploy/offline/deploy_workflow_test\.go$''']
 regexTarget = "secret"
 regexes = ['''(SITEPRIVKEYMATERIAL99|MULTILINEKEYLEAK|NOSPACEKEYLEAK|UNPAIREDLEAK|TRUNCATEDKEYLEAK)''']
+
+# Public MinGit file digest pinned for the installer package scan.
+[[allowlists]]
+description = "Known SHA-256 digest of official MinGit ssh-keysign"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|[/\\])clients/installer/locks/git-win-x64\.json$''']
+regexTarget = "secret"
+regexes = ['''^a8c7d75ec31932fb235f70b04ddc366154d8797407a96e657c8125a1d501c013$''']

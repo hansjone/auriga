@@ -401,16 +401,21 @@ test('a failed remote edit preserves its fetch URL and automatic push preference
   const original = path.join(home, 'primary.git')
   await service.version({ action: 'remote', url: original })
   await service.saveConfig({ autoPush: true })
-  await git(dir, 'config', 'remote.origin.pushurl', 'ext::unapproved')
-  await assert.rejects(
-    service.version({ action: 'remote', url: path.join(home, 'other.git') }),
-    /独立推送地址/,
-  )
-  assert.equal(
-    (await git(dir, 'config', '--get', 'remote.origin.url')).stdout.trim(),
-    original,
-  )
-  assert.equal((await service.config()).autoPush, true)
+  for (const [key, value] of [
+    ['remote.origin.pushurl', 'ext::unapproved'],
+    ['remote.origin.pushurl', ''],
+    ['remote.origin.url', ''],
+  ]) {
+    await git(dir, 'config', '--add', key, value)
+    await assert.rejects(
+      service.version({ action: 'remote', url: path.join(home, 'other.git') }),
+      /独立推送地址或多个地址/,
+    )
+    const actual = (await git(dir, 'config', '-z', '--get-all', 'remote.origin.url')).stdout
+    assert.equal(actual, original + (key.endsWith('.pushurl') ? '\0' : '\0\0'))
+    assert.equal((await service.config()).autoPush, true)
+    await git(dir, 'config', '--unset-all', 'remote.origin.pushurl').catch(() => {})
+  }
 })
 
 test('Auriga imports credential ciphertext and audit once and retains access after Vault changes', async t => {

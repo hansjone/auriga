@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { commit, gitInit, isGitRepo, listUncommitted, push } from '../src/core/git.ts'
@@ -126,4 +126,26 @@ test('changing a remote name after the push target was checked does not redirect
     (await exec('git', ['for-each-ref'], { cwd: other })).stdout,
     '',
   )
+})
+
+test('a relative remote uses the physical repository path when the Vault is an alias', async t => {
+  const home = await temporary(t)
+  const dir = path.join(home, 'real', 'vault')
+  const alias = path.join(home, 'alias', 'vault')
+  const approved = path.join(home, 'real', 'remote.git')
+  const other = path.join(home, 'alias', 'remote.git')
+  for (const target of [approved, other]) {
+    await mkdir(target, { recursive: true })
+    await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: target })
+  }
+  await mkdir(dir, { recursive: true })
+  await symlink(dir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  await gitInit(dir)
+  await writeFile(path.join(dir, 'page.md'), '# Test page\n')
+  const id = await commit(dir, ['page.md'], { agent: 'test', message: 'initial' })
+  assert.ok(id)
+  await exec('git', ['remote', 'add', 'origin', '../remote.git'], { cwd: dir })
+  await push(alias)
+  assert.equal((await exec('git', ['rev-parse', 'refs/heads/main'], { cwd: approved })).stdout.trim(), id)
+  assert.equal((await exec('git', ['for-each-ref'], { cwd: other })).stdout, '')
 })
