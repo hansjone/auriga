@@ -432,11 +432,13 @@ public final class OAuthProvider {
     boolean ai = input.containsKey("resource");
     ObjectNode grant =
         store.get("oauth_grant", Secrets.hash(input.getOrDefault("refresh_token", "")), true);
-    if (grant != null && StandardDevices.MODE.equals(grant.path("authorizationMode").asString()))
+    if (grant == null
+        || !"refresh".equals(grant.path("kind").asString())
+        || StandardDevices.MODE.equals(grant.path("authorizationMode").asString()))
       return error("invalid_grant");
-    if (ai && (grant == null || !grant.path("authorizationMode").asString().equals("native_tx")))
-      return error("invalid_grant");
-    if (grant != null && grant.path("authorizationMode").asString().equals("native_tx")) {
+    boolean nativeGrant = "native_tx".equals(grant.path("authorizationMode").asString());
+    if (ai && !nativeGrant) return error("invalid_grant");
+    if (nativeGrant) {
       if (!Set.of("grant_type", "client_id", "client_secret", "refresh_token", "scope", "resource")
           .containsAll(input.keySet())) return error("invalid_request");
       // Even a previously rotated native token must first respect device revocation.
@@ -471,9 +473,7 @@ public final class OAuthProvider {
           || !device.path("accountId").asString().equals(backing.path("accountId").asString()))
         return error("invalid_grant");
     }
-    if (grant != null
-        && grant.path("used").asBoolean()
-        && grant.path("clientId").asString().equals(c.id())) {
+    if (grant.path("used").asBoolean() && grant.path("clientId").asString().equals(c.id())) {
       ObjectNode session = sessions.activeById(grant.path("sessionId").asString());
       if (session != null) sessions.revokeOne(session, "security");
       return error("invalid_grant");

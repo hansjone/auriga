@@ -66,6 +66,8 @@ UacSessionBinding 保留 sourceSessionId/authGeneration/providerId；UacCredenti
 
 部署配置使用 UacRevalidationPolicy：默认 token-verify、7200秒、30秒重试间隔、3次额外重试。边界与默认值由 schema 定义；配置键为 auriga.iam.uac.revalidation 下 strategy/interval-seconds/retry-interval-seconds/max-retries。配置整组 revision 持久化到当轮；重启不重置 nextRevalidateAt、attempt/retryDeadline；只有到期才做判定复验。token-verify 仅完整 HTTP2xx 双层明确失败码/有效主体不符立即撤销，其余运输/格式故障进入有界重试，耗尽后停止授权。department 首次失败即停止授权。对于绑定有效且已批准原生设备的扫码会话，若由连接异常或上游 HTTP 408、429、5xx 触发停用，后台继续复验。在成功前，绑定正确的有效设备身份和刷新请求返回 HTTP 503，业务访问继续拒绝。复验成功后沿用原设备及有效期。其他会话、过期、撤权、明确业务拒绝及工号不符仍按原规则处理。登录取得 token/工号即成功，异步 login_info 失败仅 WARN，不改到期时间、不撤销。reason 使用已有 ShellAuth 枚举，新 failureClass/faultReason 使用 UacRevalidationFailureClass/UacFaultReason；旧 UacRevalidationReason 同枚举保留兼容。
 
+滚动升级时，旧 IAM 副本会按已有空闲期限检查拒绝挂起会话。若它处理复验任务，可能按旧规则完成终局撤销。自动恢复要求处理该轮任务的 IAM 副本支持挂起协议；历史撤销继续有效。
+
 UacCredentialEnvelope 为 AES256-GCM，nonce12字节随机，AAD 使用明确 UTF-8 编码的 tenant/provider/purpose（长度前缀，禁止分隔拼接歧义）；ciphertext 为 base64url 的密文与16字节 tag。keyId 非秘密，实际32字节密钥只从受保护部署密钥源取，不进 API/日志。UacDecryptionKeyring 只公开键标识，activeKeyId 必须在解密集；未知 keyId 拒绝，不尝试全环猜测。旧无 keyId 密文只能映射部署显式 legacyKeyId，不可静默当新活动键。
 
 轮换：先向全部副本分发旧+新解密集并确认就绪，再切 activeKeyId；新写使用新键，分批断点重加密旧记录并 CAS credentialVersion；验证全量可解密及无旧引用后再移除旧键。回滚保留旧/新解密材料；轮换不改认证代次，不覆盖并发换发的新 token。
