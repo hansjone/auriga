@@ -1024,7 +1024,10 @@ export class DesktopCatalog {
         );
         if (signal.aborted) return;
         if ('marketError' in pair) {
-          this.commitInstallationsDespiteMarket(pair.installations, marketQuery);
+          this.commitInstallationsDespiteMarket(
+            pair.installations,
+            marketQuery,
+          );
           return;
         }
         const { installations, marketPage } = pair;

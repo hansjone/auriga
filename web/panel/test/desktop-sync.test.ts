@@ -46,24 +46,29 @@ describe('desktop bounded synchronization', () => {
       search: '',
       sort: '' as const,
     };
-    const catalog = new DesktopCatalog(async (path) => {
-      if (path.startsWith('catalog/packages'))
-        return Response.json({}, { status: 503 });
-      if (path === 'catalog/installations')
-        return Response.json({
-          identity: { ownerId: 'member', tenantId: 'tenant' },
-          items: [],
-          localResources: [native],
-          localInventory: { plugins: 'available', skills: 'available' },
-        });
-      throw new Error(path);
-    }, { ownerId: 'member' });
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path.startsWith('catalog/packages'))
+          return Response.json({}, { status: 503 });
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            localResources: [native],
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
     try {
       await catalog.refresh(undefined, query);
       expect(catalog.snapshot?.installations.localResources).toEqual([native]);
       expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
       expect(catalog.error).toBeUndefined();
-      await expect(catalog.act(action, 'plugin')).rejects.toThrow('unavailable');
+      await expect(catalog.act(action, 'plugin')).rejects.toThrow(
+        'unavailable',
+      );
     } finally {
       catalog.dispose();
     }
@@ -82,20 +87,23 @@ describe('desktop bounded synchronization', () => {
       state: string;
     }> = [];
     let marketDown = false;
-    const catalog = new DesktopCatalog(async (path) => {
-      if (path.startsWith('catalog/packages')) {
-        if (marketDown) return Response.json({}, { status: 503 });
-        return Response.json({ items: [], total: 0 });
-      }
-      if (path === 'catalog/installations')
-        return Response.json({
-          identity: { ownerId: 'member', tenantId: 'tenant' },
-          items: [],
-          localResources: resources,
-          localInventory: { plugins: 'available', skills: 'available' },
-        });
-      throw new Error(path);
-    }, { ownerId: 'member' });
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path.startsWith('catalog/packages')) {
+          if (marketDown) return Response.json({}, { status: 503 });
+          return Response.json({ items: [], total: 0 });
+        }
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            localResources: resources,
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
     try {
       await catalog.refresh(undefined, query);
       expect(catalog.snapshot?.installations.localResources).toEqual([]);
