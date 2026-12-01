@@ -1766,6 +1766,21 @@ public final class CatalogWorkflow {
           db.update(
               "UPDATE resource.catalog_version SET state='deprecated',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
               db.args("id", v));
+          if (v.equals(pack.get("default_version_id"))) {
+            var remaining =
+                db.rows(
+                    "SELECT id FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND id<>:v AND state='published' ORDER BY release_sequence DESC NULLS LAST, id DESC LIMIT 1",
+                    db.args("p", p, "v", v));
+            if (remaining.isEmpty()) {
+              db.update(
+                  "UPDATE resource.catalog_package SET default_version_id=NULL,enabled=false,revision=revision+1 WHERE tenant_id=:tenant AND id=:p",
+                  db.args("p", p));
+            } else {
+              db.update(
+                  "UPDATE resource.catalog_package SET default_version_id=:fb,revision=revision+1 WHERE tenant_id=:tenant AND id=:p",
+                  db.args("p", p, "fb", remaining.getFirst().get("id")));
+            }
+          }
           operations.recorded(r, "resource.version.deprecate", v);
           return versionJson(r, ver(r, p, v, true));
         });

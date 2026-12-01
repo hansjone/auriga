@@ -426,9 +426,10 @@ export const catalogMessages = {
     cancelSubmission: '撤回送审',
     cancelSubmissionPlaceholder: '请输入撤回原因',
     submissionCancelled: '已撤回送审，版本恢复为草稿。',
-    deprecateVersion: '标记过时',
-    deprecateReasonPlaceholder: '请输入标记过时的说明（如建议升级到的版本）',
-    versionDeprecated: '版本已标记为过时（存量用户不受影响）。',
+    deprecateVersion: '下架（老用户保留）',
+    deprecateReasonPlaceholder:
+      '请输入下架说明（新用户不可见，老用户保留使用并标示已下架）',
+    versionDeprecated: '已下架：新用户不可见，老用户保留使用并标示已下架。',
     setAsDefault: '设为默认版本',
     defaultVersionUpdated: '默认版本已更新。',
     packageUpdated: '资源设置已更新。',
@@ -904,10 +905,11 @@ export const catalogMessages = {
     cancelSubmission: 'Cancel submission',
     cancelSubmissionPlaceholder: 'Reason for cancelling submission',
     submissionCancelled: 'Submission cancelled; version returned to draft.',
-    deprecateVersion: 'Deprecate',
-    deprecateReasonPlaceholder: 'Deprecation note (e.g. recommended upgrade)',
+    deprecateVersion: 'Delist (keep existing)',
+    deprecateReasonPlaceholder:
+      'Delist note (hidden from new users; existing users keep it marked delisted)',
     versionDeprecated:
-      'Version marked as deprecated (existing installations remain active).',
+      'Delisted: hidden from new users; existing installations remain active and marked delisted.',
     setAsDefault: 'Set as default',
     defaultVersionUpdated: 'Default version updated.',
     packageUpdated: 'Package settings updated.',
