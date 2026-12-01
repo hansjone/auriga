@@ -420,17 +420,18 @@ class OAuthSigningKeyPrefetchTest {
     clock.advance(10);
     nestedIsolatedCalls.set(0);
 
-    // Invalid client should still get invalid_client, not 503.
+    // Registered confidential non-standard client with wrong secret goes through controller
+    // prefetch and must still get invalid_client (401), not 503.
     MockHttpServletRequest req = new MockHttpServletRequest("POST", "/oauth2/token");
-    req.setParameter("grant_type", "refresh_token");
-    req.setParameter("client_id", "unknown-client");
-    req.setParameter("refresh_token", "bogus");
+    req.setParameter("grant_type", "client_credentials");
+    req.setParameter("client_id", "example-service");
+    req.setParameter("client_secret", "wrong-secret");
     var invalidResp =
         controller.token(
             Map.of(
-                "grant_type", "refresh_token",
-                "client_id", "unknown-client",
-                "refresh_token", "bogus"),
+                "grant_type", "client_credentials",
+                "client_id", "example-service",
+                "client_secret", "wrong-secret"),
             req);
     assertEquals(401, invalidResp.getStatusCode().value());
     assertEquals("invalid_client", invalidResp.getBody().path("error").asString());
@@ -533,5 +534,73 @@ class OAuthSigningKeyPrefetchTest {
           assertEquals(otherKid, parsed.getHeader().getKeyID());
           assertNotEquals(keys.current().getKeyID(), parsed.getHeader().getKeyID());
         });
+  }
+
+  @Test
+  void unstubbedMockTokenServiceExecutesWorkOnlyOnceWhenCallbackThrows() {
+    TokenService mockTokens = mock(TokenService.class);
+    AtomicInteger invocations = new AtomicInteger(0);
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                TokenService.withSigningKey(
+                    mockTokens,
+                    () -> {
+                      invocations.incrementAndGet();
+                      throw new IllegalStateException("boom");
+                    }));
+    assertEquals("boom", thrown.getMessage());
+    assertEquals(1, invocations.get(), "Callback must not be executed twice on exception");
+  }
+
+  @Test
+  void staleLoadCannotOverwriteCacheAfterConcurrentActivation() throws Exception {
+    String oldKid = keys.current().getKeyID();
+    String nextKid = keys.publishNext();
+    clock.advance(31);
+
+    // Expire cache so the next current() call must load from store.isolated().
+    clock.advance(10);
+
+    var loadEntered = new java.util.concurrent.CountDownLatch(1);
+    var releaseLoad = new java.util.concurrent.CountDownLatch(1);
+    var interceptNextLoad = new AtomicBoolean(true);
+
+    doAnswer(
+            i -> {
+              isolatedCalls.incrementAndGet();
+              if (txActive.get()) nestedIsolatedCalls.incrementAndGet();
+              Object result =
+                  TenantContext.call(
+                      i.getArgument(0), () -> ((Supplier<?>) i.getArgument(1)).get());
+              if (interceptNextLoad.compareAndSet(true, false)) {
+                loadEntered.countDown();
+                try {
+                  assertTrue(releaseLoad.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+              }
+              return result;
+            })
+        .when(store)
+        .isolated(any(), any());
+
+    var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    try {
+      var staleFuture = executor.submit(() -> keys.current().getKeyID());
+      assertTrue(loadEntered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+      // Activate nextKid while stale loader is paused right before CAS write-back.
+      keys.activate(nextKid);
+      releaseLoad.countDown();
+
+      assertEquals(oldKid, staleFuture.get(5, java.util.concurrent.TimeUnit.SECONDS));
+      // Subsequent read must NOT see the stale key written back into cache.
+      assertEquals(nextKid, keys.current().getKeyID());
+    } finally {
+      executor.shutdownNow();
+    }
   }
 }

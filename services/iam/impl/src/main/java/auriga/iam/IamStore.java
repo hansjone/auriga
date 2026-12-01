@@ -246,10 +246,37 @@ public final class IamStore {
         java.sql.Timestamp.from(now));
   }
 
+  private final ThreadLocal<List<Runnable>> postReleaseCallbacks = new ThreadLocal<>();
+
+  /**
+   * Registers a best-effort callback to run synchronously after the outermost {@link #tx} finishes
+   * and Spring has returned the JDBC connection to HikariCP.
+   */
+  void afterConnectionReleased(Runnable action) {
+    List<Runnable> callbacks = postReleaseCallbacks.get();
+    if (callbacks != null) {
+      callbacks.add(action);
+    } else {
+      action.run();
+    }
+  }
+
   public <T> T tx(Supplier<T> work) {
     TenantContext.require();
     TenantTransactionManager.verifyTransactionTenant();
-    return transactions.execute(s -> work.get());
+    if (postReleaseCallbacks.get() != null) {
+      return transactions.execute(s -> work.get());
+    }
+    List<Runnable> callbacks = new ArrayList<>();
+    postReleaseCallbacks.set(callbacks);
+    try {
+      return transactions.execute(s -> work.get());
+    } finally {
+      postReleaseCallbacks.remove();
+      for (Runnable callback : callbacks) {
+        callback.run();
+      }
+    }
   }
 
   /** An explicit response owner, never a transaction synchronization callback. */

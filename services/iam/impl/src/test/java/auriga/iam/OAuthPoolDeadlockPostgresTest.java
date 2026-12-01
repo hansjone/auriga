@@ -298,4 +298,34 @@ class OAuthPoolDeadlockPostgresTest {
       exec.shutdownNow();
     }
   }
+
+  @Test
+  void afterConnectionReleasedRunsIsolatedWorkOnSingleConnectionPool() {
+    try (HikariDataSource tiny = new HikariDataSource()) {
+      tiny.setJdbcUrl(roles.runtime().jdbcUrl());
+      tiny.setMaximumPoolSize(1);
+      tiny.setConnectionTimeout(2_000L);
+      IamStore tinyStore = new IamStore(new JdbcTemplate(tiny), new TenantTransactionManager(tiny));
+      var executed = new java.util.concurrent.atomic.AtomicBoolean(false);
+      TenantContext.call(
+          tenant,
+          () ->
+              tinyStore.tx(
+                  () -> {
+                    tinyStore.afterConnectionReleased(
+                        () ->
+                            tinyStore.isolated(
+                                SigningKeys.PLATFORM,
+                                () -> {
+                                  executed.set(true);
+                                  return tinyStore.all("signing_key");
+                                }));
+                    assertFalse(
+                        executed.get(),
+                        "Callback must wait until outer tx releases its connection");
+                    return null;
+                  }));
+      assertTrue(executed.get(), "Callback must run synchronously after connection release");
+    }
+  }
 }

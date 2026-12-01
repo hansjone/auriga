@@ -130,118 +130,121 @@ public final class IamManagedDevices implements ManagedDeviceCredentials {
         modelPermissions != null
             && modelPermissions.getStatus() == MemberStatus.MEMBER_STATUS_ACTIVE
             && modelPermissions.getPermissionsList().contains(DeviceAiResource.INVOKE);
-    return store.tx(
-        () -> {
-          store.lock("managed:" + request.getInstanceId());
-          var account = store.get("account", request.getOwnerId(), false);
-          require(account != null && "active".equals(account.path("status").asString()));
-          var previous = store.get("managed_device", request.getInstanceId(), true);
-          if (previous != null) {
-            long version = previous.path("version").asLong();
-            require(version <= request.getCredentialVersion());
-            if (version == request.getCredentialVersion()) {
-              require(
-                  !previous.path("revoked").asBoolean()
-                      && request.getOwnerId().equals(previous.path("owner").asString()));
-              var device = store.get("device", previous.path("device").asString(), false);
-              require(device != null && !device.path("revoked").asBoolean());
-              if (sessions.activeById(device.path("sessionId").asString()) == null)
-                throw new AurigaException(REVOKED);
-              if (!previous.has("modelCredential")) {
-                addModelCredential(previous, request.getInstanceId());
-                store.save("managed_device", previous);
-              }
-              return response(previous, models);
-            }
-            retire(previous);
-          }
-          Instant expiry = clock.instant().plus(Duration.ofDays(30));
-          UUID device = UuidV7.next(clock);
-          // No browser cookie, user JWT, refresh grant or KV projection is ever issued.
-          var session =
-              store.insert(
-                  "session",
-                  Secrets.hash(Secrets.random()),
-                  Json.object(
-                      "kind",
-                      "managed_device",
-                      "accountId",
-                      request.getOwnerId(),
-                      "tenantId",
-                      request.getTenantId(),
-                      "audience",
-                      "portal",
-                      "cookieHash",
-                      Secrets.hash(Secrets.random()),
-                      "authTime",
-                      clock.instant().toString(),
-                      "expiresAt",
-                      expiry.toString(),
-                      "idleExpiresAt",
-                      expiry.toString(),
-                      "revoked",
-                      false,
-                      "managedInstance",
-                      request.getInstanceId(),
-                      "managedVersion",
-                      request.getCredentialVersion()),
-                  expiry);
-          // Store generates the row primary key; its canonical session id must be that key.
-          session.put("sessionId", session.path("id").asString());
-          store.save("session", session);
-          String credential = Secrets.random();
-          store.insert(
-              "device",
-              device.toString(),
-              Json.object(
-                  "deviceId",
-                  device.toString(),
-                  "accountId",
-                  request.getOwnerId(),
-                  "sessionId",
-                  session.path("sessionId").asString(),
-                  "deviceType",
-                  "managed",
-                  "deviceName",
-                  "Managed DSH",
-                  "createdAt",
-                  clock.instant().toString(),
-                  "managedInstance",
-                  request.getInstanceId(),
-                  "managedVersion",
-                  request.getCredentialVersion(),
-                  "scope",
-                  "auriga.connect",
-                  "revoked",
-                  false,
-                  "credentialHash",
-                  Secrets.hash(credential)),
-              expiry);
-          var lineage =
-              Json.object(
-                  "owner",
-                  request.getOwnerId(),
-                  "device",
-                  device.toString(),
-                  "version",
-                  request.getCredentialVersion(),
-                  "revoked",
-                  false,
-                  "expiresAt",
-                  expiry.toString(),
-                  "credential",
-                  secrets.encrypt(
-                      credential,
-                      purpose(request.getInstanceId(), request.getCredentialVersion())));
-          addModelCredential(lineage, request.getInstanceId());
-          if (previous == null)
-            store.insert("managed_device", request.getInstanceId(), lineage, null);
-          else {
-            lineage.put("id", previous.path("id").asString());
-            store.save("managed_device", lineage);
-          }
-          return response(lineage, models);
-        });
+    return TokenService.withSigningKey(
+        tokens,
+        () ->
+            store.tx(
+                () -> {
+                  store.lock("managed:" + request.getInstanceId());
+                  var account = store.get("account", request.getOwnerId(), false);
+                  require(account != null && "active".equals(account.path("status").asString()));
+                  var previous = store.get("managed_device", request.getInstanceId(), true);
+                  if (previous != null) {
+                    long version = previous.path("version").asLong();
+                    require(version <= request.getCredentialVersion());
+                    if (version == request.getCredentialVersion()) {
+                      require(
+                          !previous.path("revoked").asBoolean()
+                              && request.getOwnerId().equals(previous.path("owner").asString()));
+                      var device = store.get("device", previous.path("device").asString(), false);
+                      require(device != null && !device.path("revoked").asBoolean());
+                      if (sessions.activeById(device.path("sessionId").asString()) == null)
+                        throw new AurigaException(REVOKED);
+                      if (!previous.has("modelCredential")) {
+                        addModelCredential(previous, request.getInstanceId());
+                        store.save("managed_device", previous);
+                      }
+                      return response(previous, models);
+                    }
+                    retire(previous);
+                  }
+                  Instant expiry = clock.instant().plus(Duration.ofDays(30));
+                  UUID device = UuidV7.next(clock);
+                  // No browser cookie, user JWT, refresh grant or KV projection is ever issued.
+                  var session =
+                      store.insert(
+                          "session",
+                          Secrets.hash(Secrets.random()),
+                          Json.object(
+                              "kind",
+                              "managed_device",
+                              "accountId",
+                              request.getOwnerId(),
+                              "tenantId",
+                              request.getTenantId(),
+                              "audience",
+                              "portal",
+                              "cookieHash",
+                              Secrets.hash(Secrets.random()),
+                              "authTime",
+                              clock.instant().toString(),
+                              "expiresAt",
+                              expiry.toString(),
+                              "idleExpiresAt",
+                              expiry.toString(),
+                              "revoked",
+                              false,
+                              "managedInstance",
+                              request.getInstanceId(),
+                              "managedVersion",
+                              request.getCredentialVersion()),
+                          expiry);
+                  // Store generates the row primary key; its canonical session id must be that key.
+                  session.put("sessionId", session.path("id").asString());
+                  store.save("session", session);
+                  String credential = Secrets.random();
+                  store.insert(
+                      "device",
+                      device.toString(),
+                      Json.object(
+                          "deviceId",
+                          device.toString(),
+                          "accountId",
+                          request.getOwnerId(),
+                          "sessionId",
+                          session.path("sessionId").asString(),
+                          "deviceType",
+                          "managed",
+                          "deviceName",
+                          "Managed DSH",
+                          "createdAt",
+                          clock.instant().toString(),
+                          "managedInstance",
+                          request.getInstanceId(),
+                          "managedVersion",
+                          request.getCredentialVersion(),
+                          "scope",
+                          "auriga.connect",
+                          "revoked",
+                          false,
+                          "credentialHash",
+                          Secrets.hash(credential)),
+                      expiry);
+                  var lineage =
+                      Json.object(
+                          "owner",
+                          request.getOwnerId(),
+                          "device",
+                          device.toString(),
+                          "version",
+                          request.getCredentialVersion(),
+                          "revoked",
+                          false,
+                          "expiresAt",
+                          expiry.toString(),
+                          "credential",
+                          secrets.encrypt(
+                              credential,
+                              purpose(request.getInstanceId(), request.getCredentialVersion())));
+                  addModelCredential(lineage, request.getInstanceId());
+                  if (previous == null)
+                    store.insert("managed_device", request.getInstanceId(), lineage, null);
+                  else {
+                    lineage.put("id", previous.path("id").asString());
+                    store.save("managed_device", lineage);
+                  }
+                  return response(lineage, models);
+                }));
   }
 
   private String purpose(String instance, long version) {

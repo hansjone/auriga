@@ -13,15 +13,9 @@ public final class SigningKeys {
   public static final UUID PLATFORM = new UUID(0, 0);
   private static final Duration CACHE_TTL = Duration.ofSeconds(5);
 
-  private record CachedKey(ECKey key, Instant loadedAt, Instant expiresAt) {
+  private record CacheSlot<T>(long epoch, T value, Instant loadedAt, Instant expiresAt) {
     boolean validAt(Instant now) {
-      return !now.isBefore(loadedAt) && now.isBefore(expiresAt);
-    }
-  }
-
-  private record CachedJwks(ObjectNode jwks, Instant loadedAt, Instant expiresAt) {
-    boolean validAt(Instant now) {
-      return !now.isBefore(loadedAt) && now.isBefore(expiresAt);
+      return value != null && !now.isBefore(loadedAt) && now.isBefore(expiresAt);
     }
   }
 
@@ -31,10 +25,12 @@ public final class SigningKeys {
   private final Duration propagation;
   private final Object currentLock = new Object();
   private final Object jwksLock = new Object();
-  private final java.util.concurrent.atomic.AtomicLong cacheEpoch =
-      new java.util.concurrent.atomic.AtomicLong();
-  private volatile CachedKey cachedCurrent;
-  private volatile CachedJwks cachedJwks;
+  private final java.util.concurrent.atomic.AtomicReference<CacheSlot<ECKey>> currentSlot =
+      new java.util.concurrent.atomic.AtomicReference<>(
+          new CacheSlot<>(0L, null, Instant.EPOCH, Instant.EPOCH));
+  private final java.util.concurrent.atomic.AtomicReference<CacheSlot<ObjectNode>> jwksSlot =
+      new java.util.concurrent.atomic.AtomicReference<>(
+          new CacheSlot<>(0L, null, Instant.EPOCH, Instant.EPOCH));
 
   public SigningKeys(IamStore store, Secrets secrets, Clock clock, Duration propagation) {
     this.store = store;
@@ -108,20 +104,20 @@ public final class SigningKeys {
   }
 
   private void invalidateCache() {
-    cacheEpoch.incrementAndGet();
-    cachedCurrent = null;
-    cachedJwks = null;
+    currentSlot.updateAndGet(
+        prev -> new CacheSlot<>(prev.epoch() + 1, null, Instant.EPOCH, Instant.EPOCH));
+    jwksSlot.updateAndGet(
+        prev -> new CacheSlot<>(prev.epoch() + 1, null, Instant.EPOCH, Instant.EPOCH));
   }
 
   public ECKey current() {
     Instant now = clock.instant();
-    CachedKey cached = cachedCurrent;
-    if (cached != null && cached.validAt(now)) return cached.key();
+    CacheSlot<ECKey> slot = currentSlot.get();
+    if (slot.validAt(now)) return slot.value();
     synchronized (currentLock) {
       now = clock.instant();
-      cached = cachedCurrent;
-      if (cached != null && cached.validAt(now)) return cached.key();
-      long epoch = cacheEpoch.get();
+      slot = currentSlot.get();
+      if (slot.validAt(now)) return slot.value();
       ECKey loaded =
           store.isolated(
               PLATFORM,
@@ -132,9 +128,8 @@ public final class SigningKeys {
                       .map(this::privateKey)
                       .orElseThrow(() -> IamError.error("signing_key_unavailable", 503)));
       Instant loadedAt = clock.instant();
-      if (cacheEpoch.get() == epoch) {
-        cachedCurrent = new CachedKey(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
-      }
+      currentSlot.compareAndSet(
+          slot, new CacheSlot<>(slot.epoch(), loaded, loadedAt, loadedAt.plus(CACHE_TTL)));
       return loaded;
     }
   }
@@ -156,18 +151,16 @@ public final class SigningKeys {
   /** Short-lived in-process JWKS cache for high-QPS internal verification with miss fallback. */
   ObjectNode jwksCached() {
     Instant now = clock.instant();
-    CachedJwks cached = cachedJwks;
-    if (cached != null && cached.validAt(now)) return cached.jwks().deepCopy();
+    CacheSlot<ObjectNode> slot = jwksSlot.get();
+    if (slot.validAt(now)) return slot.value().deepCopy();
     synchronized (jwksLock) {
       now = clock.instant();
-      cached = cachedJwks;
-      if (cached != null && cached.validAt(now)) return cached.jwks().deepCopy();
-      long epoch = cacheEpoch.get();
+      slot = jwksSlot.get();
+      if (slot.validAt(now)) return slot.value().deepCopy();
       ObjectNode loaded = loadJwks();
       Instant loadedAt = clock.instant();
-      if (cacheEpoch.get() == epoch) {
-        cachedJwks = new CachedJwks(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
-      }
+      jwksSlot.compareAndSet(
+          slot, new CacheSlot<>(slot.epoch(), loaded, loadedAt, loadedAt.plus(CACHE_TTL)));
       return loaded.deepCopy();
     }
   }

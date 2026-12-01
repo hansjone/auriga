@@ -85,10 +85,11 @@ final class UacSessions implements VerifiedAuthorDepartment {
                       new org.springframework.transaction.support.TransactionSynchronization() {
                         @Override
                         public void afterCompletion(int status) {
-                          finish.accept(success && status == STATUS_COMMITTED);
+                          boolean committed = success && status == STATUS_COMMITTED;
+                          store.afterConnectionReleased(() -> finish.accept(committed));
                         }
                       });
-            else finish.accept(success);
+            else store.afterConnectionReleased(() -> finish.accept(success));
           };
         });
   }

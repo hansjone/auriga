@@ -64,14 +64,16 @@ public final class TokenService
     if (REQUEST_SIGNING_KEY.isBound() && REQUEST_SIGNING_KEY.get().owner() == tokens) {
       return work.get();
     }
-    SigningKeySnapshot snapshot;
+    ECKey key;
+    RuntimeException failure = null;
     try {
-      ECKey key = tokens.prefetchSigningKey();
-      if (key == null) return work.get();
-      snapshot = new SigningKeySnapshot(tokens, key, null);
-    } catch (RuntimeException failure) {
-      snapshot = new SigningKeySnapshot(tokens, null, failure);
+      key = tokens.prefetchSigningKey();
+    } catch (RuntimeException ex) {
+      key = null;
+      failure = ex;
     }
+    if (key == null && failure == null) return work.get();
+    SigningKeySnapshot snapshot = new SigningKeySnapshot(tokens, key, failure);
     return ScopedValue.where(REQUEST_SIGNING_KEY, snapshot).call(work::get);
   }
 
