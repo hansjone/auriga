@@ -1,7 +1,8 @@
 /*
 Auriga ShellAuth 本地通道草案
 
-仅描述经 OS 身份验证后的 IPC 消息�?messages 是生成器投影路径，禁止注册为公网�?DSH HTTP 路由。订阅事件使用同一 ShellAuthEvent�?
+仅描述经 OS 身份验证后的 IPC 消息。/messages 是生成器投影路径，禁止注册为公网或 DSH HTTP 路由。订阅事件使用同一 ShellAuthEvent。
+
 API version: 1.0.0
 */
 

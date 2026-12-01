@@ -1,7 +1,8 @@
 /*
 Auriga Resource
 
-R1首批仅plugin。权�?错误/事件引用catalog/m3.json；等级、审签、分发、下载与离线撤销规范见resource/README.md。内部下载只接受节点mTLS，公网不路由�?
+R1首批仅plugin。权限/错误/事件引用catalog/m3.json；等级、审签、分发、下载与离线撤销规范见resource/README.md。内部下载只接受节点mTLS，公网不路由。
+
 API version: 1.0.0
 */
 
