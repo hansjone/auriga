@@ -1792,6 +1792,14 @@ public final class OrgService {
 
                   // Completed redemptions above stay idempotent even after target deletion.
                   requireInvitationTargets(List.of(roleIds), List.of(groupIds));
+                  // Re-check the inviter grant ceiling before any first-redeem writes so a
+                  // self-redeem cannot count bindings from this same transaction.
+                  UUID createdBy = (UUID) inv.get("created_by");
+                  ensureGrantAllowed(
+                      createdBy,
+                      invitationGrantRoles((String) inv.get("member_type"), List.of(roleIds)),
+                      null);
+                  for (UUID groupId : groupIds) ensureGrantAllowed(createdBy, null, groupId);
                   boolean created = store.member(accountId).isEmpty();
                   if (created) {
                     String dn =
@@ -1826,19 +1834,12 @@ public final class OrgService {
                                 store.tenantId(),
                                 roleId,
                                 accountId,
-                                inv.get("created_by"),
+                                createdBy,
                                 java.sql.Timestamp.from(clock.instant()));
                     if (inserted > 0)
                       audit.record("org.role_binding.create", "role_binding", bindingId, accountId);
                   }
-                  // Ordinary members keep builtin member as the floor. Re-check the inviter's
-                  // grant ceiling so pre-upgrade invites cannot mint permissions the creator
-                  // never held or no longer holds.
-                  if ("member".equals(inv.get("member_type"))) {
-                    UUID createdBy = (UUID) inv.get("created_by");
-                    ensureGrantAllowed(createdBy, invitationGrantRoles("member", List.of()), null);
-                    ensureBuiltinMemberRole(accountId);
-                  }
+                  if ("member".equals(inv.get("member_type"))) ensureBuiltinMemberRole(accountId);
                   for (UUID groupId : groupIds) {
                     store
                         .jdbc()

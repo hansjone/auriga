@@ -570,6 +570,41 @@ class OrgInvitationIntegrityTest {
             TenantContext.call(
                 TENANT,
                 () -> svc.redeemInvitation("stale-invite", UuidV7.next(), "stale", null, null)));
+    // Self-redeem must not count role bindings written in this same transaction.
+    // Listing builtin member in role_ids would previously bind first and then pass the floor check.
+    store.tenant(
+        TENANT,
+        () -> {
+          OrgArrays.update(
+              store.jdbc(),
+              "INSERT INTO invitation(id,tenant_id,code_hash,status,display_name,member_type,role_ids,group_ids,provider_ids,max_uses,uses,expires_at,created_by,created_at)"
+                  + " VALUES (?,?,?,'active','self','member',?,?,?,1,0,?,?,?)",
+              UuidV7.next(),
+              TENANT,
+              OrgService.hashCode("self-redeem"),
+              new UUID[] {OrgIds.ROLE_MEMBER},
+              new UUID[0],
+              new UUID[0],
+              java.sql.Timestamp.from(Instant.now().plusSeconds(3600)),
+              limited,
+              java.sql.Timestamp.from(Instant.now()));
+          return null;
+        });
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            TenantContext.call(
+                TENANT,
+                () -> svc.redeemInvitation("self-redeem", limited, "delegated", null, null)));
+    assertEquals(0, count("invitation_redemption", "account_id='" + limited + "'"));
+    assertEquals(
+        0,
+        count(
+            "role_binding",
+            "subject_id='" + limited + "' AND role_id='" + OrgIds.ROLE_MEMBER + "'"));
+    assertEquals(
+        0,
+        count("invitation", "code_hash='" + OrgService.hashCode("self-redeem") + "' AND uses>0"));
   }
 
   private ObjectNode asInviter(
