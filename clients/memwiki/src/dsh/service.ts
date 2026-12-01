@@ -30,10 +30,7 @@ export class MemwikiSettingsService {
   private env() { return this.opts.env ?? process.env }
   private location() { return resolveVaultLocation(this.opts) }
   async prepare(): Promise<string> {
-    const { dir, initialize } = await this.location()
-    await assertVaultLocation(dir, this.opts)
-    await (initialize ? ensureVault(dir) : readManifest(dir))
-    return dir
+    return (await resolveConfig({ ...this.opts, git: false })).dir
   }
   async config(): Promise<ConfigView> {
     const { dir: effectiveDir, saved, preferenceDir } = await this.location()

@@ -319,10 +319,15 @@ export class Store {
           if (body !== page.body) rewritten.push(page.id)
           pending.push({ id: page.id, raw: this.prepare(this.updated(meta, page.id, op.ctx), body) })
         }
+        const originals = await Promise.all(freshSources.map(async source => {
+          const raw = await readFile(safeResolve(this.config.dir, idToRelPath(source.id)))
+          this.checkSecrets(raw.toString('utf8'))
+          return { id: source.id, raw }
+        }))
         const trashPaths: string[] = []
-        for (const source of freshSources) {
-          const rel = await this.trashPath(source.id, true)
-          await atomicWrite(this.config.dir, rel, await readFile(safeResolve(this.config.dir, idToRelPath(source.id))), true)
+        for (const { id, raw } of originals) {
+          const rel = await this.trashPath(id, true)
+          await atomicWrite(this.config.dir, rel, raw, true)
           trashPaths.push(rel)
         }
         for (const change of pending) await atomicWrite(this.config.dir, idToRelPath(change.id), change.raw)

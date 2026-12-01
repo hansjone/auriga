@@ -124,7 +124,7 @@ export async function resolveVaultLocation(opts: VaultLocationOptions = {}): Pro
   const explicit = opts.dir || env.MEMWIKI_DIR?.trim()
   const defaultDir = defaultVaultDir(opts)
   const legacy = path.join(home, 'memwiki')
-  const useLegacy = !saved.dir && !saved.useDefault && !await exists(path.join(defaultDir, 'memwiki.json')) && await exists(path.join(legacy, 'memwiki.json'))
+  const useLegacy = !saved.dir && !saved.useDefault && await exists(path.join(legacy, 'memwiki.json'))
   const preferenceDir = saved.dir ? expandDir(saved.dir, home) : useLegacy ? legacy : defaultDir
   return { dir: explicit ? expandDir(explicit, home) : preferenceDir, initialize: !explicit && !saved.dir && !useLegacy, saved, preferenceDir }
 }

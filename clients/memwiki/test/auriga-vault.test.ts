@@ -38,6 +38,10 @@ test('Auriga reuses the selected data home and retains legacy Vault and settings
   assert.equal((await resolveConfig(options)).git.autoPush, true)
   assert.equal((await resolveConfig({ ...options, dir: external })).git.autoPush, false)
   assert.equal((await resolveConfig({ ...options, env: { ...env, MEMWIKI_DIR: external } })).git.autoPush, false)
+  await initVault(defaultDir)
+  assert.equal((await resolveConfig(options)).dir, legacy)
+  assert.equal((await resolveConfig(options)).git.autoPush, true)
+  assert.equal((await resolveConfig({ ...options, dir: defaultDir })).git.autoPush, false)
   await writeDshConfig({ dir: external, autoPush: true }, dshConfigFile(home))
   assert.equal((await resolveConfig(options)).dir, external)
   assert.equal((await resolveConfig(options)).git.autoPush, true)
@@ -59,6 +63,16 @@ test('Auriga reuses the selected data home and retains legacy Vault and settings
   await assert.rejects(service.saveConfig({ dir: path.join(data, 'missing') }), code('INVALID_META'))
   await writeDshConfig({ dir: path.join(home, 'missing') }, path.join(data, 'dsh-memwiki.json'))
   await assert.rejects(resolveConfig(options), code('NOT_A_VAULT'))
+})
+
+test('Auriga retains an initialized default when a separate legacy Vault appears later', async t => {
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: data } }
+  const initial = await resolveConfig(options)
+  assert.equal(initial.dir, path.join(data, 'memwiki'))
+  await initVault(path.join(home, 'memwiki'))
+  assert.equal((await resolveConfig(options)).dir, initial.dir)
 })
 
 test('a real stdio MCP child with no Git initializes, writes, searches, merges, restores and follows directory changes', async t => {
@@ -125,6 +139,15 @@ test('a real stdio MCP child with no Git initializes, writes, searches, merges, 
   assert.equal(await readFile(path.join(external, 'existing.md'), 'utf8'), '# Existing Obsidian note\n')
   assert.equal(await readFile(path.join(external, 'metadata.md'), 'utf8'), originalMetadata)
   assert.equal(await readFile(path.join(external, '.hidden.md'), 'utf8'), 'This auxiliary file must stay intact.\n')
+  const existingScanExample = '# Example note\npassword=' + ['Fixture', 'Value', '41'].join('') + '\n'
+  await writeFile(path.join(external, 'example.md'), existingScanExample)
+  const ownerBefore = await readFile(path.join(external, 'topics/owner.md'))
+  const beforeRev = /rev：([a-f0-9]+)/.exec(await call('memwiki_read', { page: 'topics/owner' }))![1]
+  const rejectedMerge = await client.callTool({ name: 'memwiki_merge', arguments: { from: ['example'], into: 'topics/owner', rev: beforeRev, reason: 'Fixture' } })
+  assert.equal(rejectedMerge.isError, true)
+  assert.match(JSON.stringify(rejectedMerge.content), /SECRET_DETECTED/)
+  assert.equal(await readFile(path.join(external, 'example.md'), 'utf8'), existingScanExample)
+  assert.deepEqual(await readFile(path.join(external, 'topics/owner.md')), ownerBefore)
   await service.saveConfig({ useDefault: true })
   assert.ok((await call('memwiki_context')).includes(dir))
   assert.match(await call('memwiki_read', { page: 'topics/source' }), /Original-omega contents/)

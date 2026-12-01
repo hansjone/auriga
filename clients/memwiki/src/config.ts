@@ -2,7 +2,7 @@ import { MemwikiError } from './types.ts'
 import type { MemwikiConfig } from './types.ts'
 import { ensureVault, readManifest } from './core/vault.ts'
 import { isGitRepo } from './core/git.ts'
-import { assertVaultLocation, resolveVaultLocation, savedAutoPush } from './dsh/config-store.ts'
+import { assertVaultLocation, resolveVaultLocation, savedAutoPush, updateVaultSettings } from './dsh/config-store.ts'
 
 export interface ResolveConfigOpts {
   dir?: string
@@ -23,6 +23,12 @@ export async function resolveConfig(opts: ResolveConfigOpts = {}): Promise<Memwi
   const { dir, initialize, saved, preferenceDir } = await resolveVaultLocation(opts)
   if (env.AURIGA_MEMWIKI_HOME) await assertVaultLocation(dir, opts)
   const manifest = initialize ? await ensureVault(dir) : await readManifest(dir)
+  if (initialize && !saved.useDefault && env.AURIGA_MEMWIKI_HOME) {
+    await updateVaultSettings(opts, async current => {
+      const latest = await resolveVaultLocation(opts)
+      return latest.initialize && latest.dir === dir ? { ...current, useDefault: true } : current
+    })
+  }
   const settings = manifest.settings ?? {}
   const contextBudget = opts.budget ?? (env.MEMWIKI_CONTEXT_BUDGET !== undefined ? Number(env.MEMWIKI_CONTEXT_BUDGET) : settings.contextBudget ?? 4096)
   const staleDays = settings.staleDays ?? 90
