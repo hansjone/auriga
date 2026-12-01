@@ -158,12 +158,13 @@ function checkPrepare(args) {
   )
     validationFailed();
   const { permissions, tags: pluginTags, ...fields } = args.metadata;
+  /** @param {unknown} value @param {number} max */
   const bilingualOk = (value, max) =>
     !!value &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
-    text(value.en, max) &&
-    text(value['zh-CN'], max);
+    text(/** @type {{en?:unknown}} */ (value).en, max) &&
+    text(/** @type {{'zh-CN'?:unknown}} */ (value)['zh-CN'], max);
   if (
     !bilingualOk(fields.displayName, 128) ||
     !bilingualOk(fields.description, 1024) ||

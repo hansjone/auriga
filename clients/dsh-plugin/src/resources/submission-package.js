@@ -175,6 +175,44 @@ function rangeValid(range) {
 }
 
 /**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {number} max
+ * @returns {{en:string,'zh-CN':string}}
+ */
+function bilingual(value, field, max) {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    typeof /** @type {{en?:unknown,'zh-CN'?:unknown}} */ (value).en !==
+      'string' ||
+    typeof /** @type {{en?:unknown,'zh-CN'?:unknown}} */ (value)['zh-CN'] !==
+      'string'
+  )
+    invalid(
+      field,
+      `${field} must be { en, "zh-CN" } with both non-empty strings`,
+    );
+  const bilingualValue = /** @type {{en:string,'zh-CN':string}} */ (value);
+  const en = bilingualValue.en.trim();
+  const zh = bilingualValue['zh-CN'].trim();
+  if (
+    !en ||
+    !zh ||
+    en.length > max ||
+    zh.length > max ||
+    bilingualValue.en !== en ||
+    bilingualValue['zh-CN'] !== zh
+  )
+    invalid(
+      field,
+      `${field}.en and ${field}["zh-CN"] must be trimmed 1..${max} characters`,
+    );
+  return { en, 'zh-CN': zh };
+}
+
+/**
  * Freeze a local source directory without executing package code or resolving dependencies.
  * @param {{
  *  cwd:string, directory:string, kind:'plugin'|'skill',
@@ -188,35 +226,6 @@ function rangeValid(range) {
  *  }
  * }} input
  */
-function bilingual(value, field, max) {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    typeof value.en !== 'string' ||
-    typeof value['zh-CN'] !== 'string'
-  )
-    invalid(
-      field,
-      `${field} must be { en, "zh-CN" } with both non-empty strings`,
-    );
-  const en = value.en.trim();
-  const zh = value['zh-CN'].trim();
-  if (
-    !en ||
-    !zh ||
-    en.length > max ||
-    zh.length > max ||
-    value.en !== en ||
-    value['zh-CN'] !== zh
-  )
-    invalid(
-      field,
-      `${field}.en and ${field}["zh-CN"] must be trimmed 1..${max} characters`,
-    );
-  return { en, 'zh-CN': zh };
-}
-
 export async function prepareDirectory({ cwd, directory, kind, metadata }) {
   if (!metadata || (kind !== 'plugin' && kind !== 'skill'))
     invalid('metadata', 'expected plugin or skill submission metadata');
