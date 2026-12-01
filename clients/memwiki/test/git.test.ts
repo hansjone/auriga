@@ -7,6 +7,8 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { commit, gitInit, isGitRepo, listUncommitted, push } from '../src/core/git.ts'
 import { code, temporary } from './helpers.ts'
+import { resolveConfig } from '../src/config.ts'
+import { MemwikiSettingsService } from '../src/dsh/service.ts'
 import { desktopGit } from '../../installer/runtime/git-runtime.mjs'
 
 const exec = promisify(execFile)
@@ -148,4 +150,33 @@ test('a relative remote uses the physical repository path when the Vault is an a
   await push(alias)
   assert.equal((await exec('git', ['rev-parse', 'refs/heads/main'], { cwd: approved })).stdout.trim(), id)
   assert.equal((await exec('git', ['for-each-ref'], { cwd: other })).stdout, '')
+})
+
+test('a failed remote edit preserves its fetch URL and automatic push preference', async (t) => {
+  const git = (cwd: string, ...args: string[]) => exec('git', args, { cwd })
+  const home = await temporary(t)
+  const options = {
+    home,
+    env: { AURIGA_MEMWIKI_HOME: path.join(home, 'data') },
+  }
+  const service = new MemwikiSettingsService(options)
+  const dir = (await resolveConfig(options)).dir
+  const original = path.join(home, 'primary.git')
+  await service.version({ action: 'remote', url: original })
+  await service.saveConfig({ autoPush: true })
+  for (const [key, value] of [
+    ['remote.origin.pushurl', 'ext::unapproved'],
+    ['remote.origin.pushurl', ''],
+    ['remote.origin.url', ''],
+  ]) {
+    await git(dir, 'config', '--add', key, value)
+    await assert.rejects(
+      service.version({ action: 'remote', url: path.join(home, 'other.git') }),
+      /独立推送地址或多个地址/,
+    )
+    const actual = (await git(dir, 'config', '-z', '--get-all', 'remote.origin.url')).stdout
+    assert.equal(actual, original + (key.endsWith('.pushurl') ? '\0' : '\0\0'))
+    assert.equal((await service.config()).autoPush, true)
+    await git(dir, 'config', '--unset-all', 'remote.origin.pushurl').catch(() => {})
+  }
 })
