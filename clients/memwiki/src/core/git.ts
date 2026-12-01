@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { lstat, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { safeResolve } from './ids.ts'
 import { withLock } from './lock.ts'
@@ -10,9 +11,9 @@ import { scanSecrets } from './secrets.ts'
 import { MemwikiError } from '../types.ts'
 import { desktopGit } from '../../../installer/runtime/git-runtime.mjs'
 
-async function git(dir: string, args: string[], network = false): Promise<string> {
+async function git(dir: string, args: string[], network = false, snapshot?: string): Promise<string> {
   const discovery = args[0] === 'init' || (args[0] === 'rev-parse' && args[1] === '--show-toplevel')
-  return desktopGit.run(args, { cwd: path.resolve(dir), network, repository: !discovery })
+  return desktopGit.run(args, { cwd: path.resolve(dir), network, repository: !discovery, snapshot })
 }
 
 export type GitState = 'unavailable' | 'disabled' | 'parent' | 'local' | 'remote' | 'error'
@@ -27,7 +28,10 @@ async function repositoryState(dir: string): Promise<GitState> {
     const actual = await realpath(dir)
     try {
       const top = await realpath((await git(actual, ['rev-parse', '--show-toplevel'])).trim())
-      return path.relative(actual, top) ? 'parent' : 'local'
+      if (path.relative(actual, top)) return 'parent'
+      // A gitfile can set this worktree's root while actually targeting another
+      // repository. The shared boundary also verifies ownership of the metadata.
+      return (await git(actual, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true' ? 'local' : 'error'
     } catch (error) {
       const stderr = (error as { stderr?: string }).stderr ?? ''
       if (!/not a git repository/.test(stderr)) return 'error'
@@ -130,15 +134,17 @@ export async function initVersionControl(dir: string, options: { resume?: boolea
   })
 }
 
-export async function configureRemote(dir: string, input: string | null): Promise<void> {
+export async function configureRemote(dir: string, input: string | null,
+  persist: (change: () => Promise<void>) => Promise<void> = change => change()): Promise<void> {
   const url = input?.trim() ?? ''
   if (input !== null && (!supportedRemote(url) || /^https?:\/\/[^/]*@/i.test(url)))
     throw new MemwikiError('INVALID_META', '请输入 Git 远程地址，认证凭据由 Git 管理')
   await withLock(dir, gitLock, async () => {
     if (!await isGitRepo(dir)) throw new MemwikiError('INVALID_META', '请先启用本地版本管理')
     const current = await currentRemote(dir)
+    const apply = (args: string[]) => persist(async () => { await git(dir, args) })
     if (input === null) {
-      if (current) await git(dir, ['remote', 'remove', current])
+      if (current) await apply(['remote', 'remove', current])
       return
     }
     if (current) {
@@ -146,11 +152,11 @@ export async function configureRemote(dir: string, input: string | null): Promis
       const fetchUrls = (await git(dir, ['remote', 'get-url', '--all', current])).trim().split(/\r?\n/)
       if (ownPush || fetchUrls.length > 1)
         throw new MemwikiError('INVALID_META', '此远程有独立推送地址或多个地址，请通过 Git 管理')
-      await git(dir, ['remote', 'set-url', current, url])
+      await apply(['remote', 'set-url', current, url])
       return
     }
     const remotes = (await git(dir, ['remote'])).trim().split(/\r?\n/)
-    await git(dir, remotes.includes('origin') ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', 'origin', url])
+    await apply(remotes.includes('origin') ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', 'origin', url])
     if (!await currentRemote(dir)) throw new MemwikiError('INVALID_META', 'Git 远程未生效，请检查现有远程设置')
   })
 }
@@ -203,6 +209,7 @@ export async function commit(dir: string, paths: string[], opts: { agent: string
   return withLock(dir, gitLock, async () => {
     if (!await isGitRepo(dir)) return undefined
     for (let attempt = 0; ; attempt++) {
+      let snapshot: string | undefined
       try {
         const dirty = new Set(await listUncommitted(dir))
         const touched = selected.filter(p => dirty.has(p))
@@ -210,6 +217,12 @@ export async function commit(dir: string, paths: string[], opts: { agent: string
         const literal = touched.map(p => ':(literal)' + p)
         // Already-staged deletions are absent from the index and cannot be passed to git add.
         const indexed = new Set((await git(dir, ['ls-files', '-z', '--', ...literal])).split('\0'))
+        snapshot = await mkdtemp(path.join(tmpdir(), 'auriga-memwiki-commit-'))
+        const attributes = (await git(dir, ['check-attr', '--cached', '-z', 'working-tree-encoding', 'filter', '--', ...touched], false, snapshot)).split('\0')
+        for (let i = 2; i < attributes.length; i += 3) {
+          if (!['unset', 'unspecified'].includes(attributes[i]))
+            throw new MemwikiError('INVALID_META', '页面配置了 Git 内容转换，已阻止自动提交')
+        }
         const stage: string[] = []
         for (const rel of touched) {
           let exists = false
@@ -219,20 +232,25 @@ export async function commit(dir: string, paths: string[], opts: { agent: string
             if (!stat.isFile() || stat.isSymbolicLink()) throw new MemwikiError('OUT_OF_VAULT', 'Git 仅跟踪库内的普通文件')
             if (stat.size > 8 * 1024 * 1024)
               throw new MemwikiError('INVALID_META', '文件过大，无法完成 Git 提交前检查')
-            if (scanSecrets(await readFile(file, 'utf8')).length)
+            const bytes = await readFile(file)
+            const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+            if (content.includes('\0') || scanSecrets(content).length)
               throw new MemwikiError('SECRET_DETECTED', '页面含有疑似凭据，已阻止 Git 提交')
+            const copy = path.join(snapshot, rel)
+            await mkdir(path.dirname(copy), { recursive: true })
+            await writeFile(copy, bytes, { flag: 'wx', mode: 0o600 })
             exists = true
           }
           catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
           if (exists || indexed.has(rel)) stage.push(':(literal)' + rel)
         }
-        if (stage.length) await git(dir, ['add', '-A', '--', ...stage])
+        if (stage.length) await git(dir, ['add', '-A', '--', ...stage], false, snapshot)
         if (!(await git(dir, ['diff', '--cached', '--name-only', '-z', '--', ...literal]))) return undefined
         const actor = remoteActor.getStore()
         const author = actor ? `${actor.name} (${actor.sub})`.replace(/[<>\r\n]/g, '') : `${opts.agent} (memwiki)`
         const email = actor ? `${encodeURIComponent(actor.sub)}@memwiki.local` : `${opts.agent}@memwiki.local`
         const identity = ['-c', `user.name=${author}`, '-c', `user.email=${email}`]
-        await git(dir, [...identity, 'commit', ...(actor ? [`--author=${author} <${email}>`] : []), '--only', '-m', shortDescription(opts.message), '--', ...literal])
+        await git(dir, [...identity, 'commit', ...(actor ? [`--author=${author} <${email}>`] : []), '--only', '-m', shortDescription(opts.message), '--', ...literal], false, snapshot)
         const sha = (await git(dir, ['rev-parse', 'HEAD'])).trim()
         await recordGitActivity(dir, 'commit', 'ok')
         return sha
@@ -243,6 +261,8 @@ export async function commit(dir: string, paths: string[], opts: { agent: string
           throw e
         }
         await delay(50 * 2 ** attempt)
+      } finally {
+        if (snapshot) await rm(snapshot, { recursive: true, force: true }).catch(() => {})
       }
     }
   })
@@ -292,9 +312,10 @@ async function pushCheckedHead(dir: string, remote: string, ref: string): Promis
   await git(dir, ['push', '--no-follow-tags', remote, `${head}:${ref}`], true)
 }
 
-export async function push(dir: string): Promise<void> {
+export async function push(dir: string, allowed?: () => Promise<boolean>): Promise<void> {
   await withLock(dir, gitLock, async () => {
     try {
+      if (allowed && !await allowed()) return
       const { remote, ref } = await remoteBranch(dir)
       if ((await unmergedPaths(dir)).length) throw new MemwikiError('CONFLICT', '请先解决 Git 工作区冲突')
       await pushCheckedHead(dir, remote, ref)

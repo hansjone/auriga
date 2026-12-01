@@ -1,13 +1,20 @@
 /** Shared Desktop Git process boundary. It never changes the parent environment. */
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, realpath, stat } from 'node:fs/promises';
+import { access, lstat, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const executable = windows ? 'git.exe' : 'git';
+const credentialHelpers = [
+  'manager',
+  'manager-core',
+  'wincred',
+  'libsecret',
+  'cache',
+];
 export const GIT_RUNTIME_DIR = 'runtime/git';
 export const gitRuntimeEntry = (root, platform = process.platform) =>
   path.join(root, platform === 'win32' ? 'cmd/git.exe' : 'bin/git');
@@ -104,6 +111,44 @@ function invoke(
   });
 }
 
+async function repositoryDirectory(runtime, options) {
+  const read = async (args) =>
+    (await invoke(runtime, ['rev-parse', ...args], options)).stdout.trim();
+  const root = options.cwd;
+  const marker = path.join(root, '.git');
+  const markerType = await lstat(marker);
+  const [directory, shared] = (
+    await read([
+      '--path-format=absolute',
+      '--absolute-git-dir',
+      '--git-common-dir',
+    ])
+  ).split(/\r?\n/);
+  const [gitDir, common] = await Promise.all([
+    realpath(directory),
+    realpath(shared),
+  ]);
+  if (
+    markerType.isDirectory() &&
+    !path.relative(marker, gitDir) &&
+    !path.relative(gitDir, common)
+  )
+    return gitDir;
+  if (markerType.isFile()) {
+    if (!path.relative(path.join(common, 'worktrees'), path.dirname(gitDir))) {
+      const backlink = (
+        await readFile(path.join(gitDir, 'gitdir'), 'utf8')
+      ).trim();
+      const owner = await realpath(path.resolve(gitDir, backlink));
+      if (!path.relative(await realpath(marker), owner)) return gitDir;
+    }
+  }
+  throw Object.assign(
+    new Error('Git metadata does not belong to this worktree'),
+    { code: 'GIT_REPOSITORY' },
+  );
+}
+
 export function createGitService({ env = process.env } = {}) {
   let selected;
   async function detect() {
@@ -136,6 +181,24 @@ export function createGitService({ env = process.env } = {}) {
         if (version) {
           // Existing working trees may have been checked out with CRLF conversion.
           // Read only this typed, non-executable policy from the native config.
+          const native = {
+            cwd: path.dirname(file),
+            env,
+            timeout: 3000,
+            readNativeConfig: true,
+          };
+          const helpers = await invoke(
+            runtime,
+            ['config', '--global', '--get-all', 'credential.helper'],
+            native,
+          ).then(
+            (result) =>
+              result.stdout
+                .trim()
+                .split(/\r?\n/)
+                .filter((value) => credentialHelpers.includes(value)),
+            () => [],
+          );
           for (const scope of ['--global', '--system']) {
             const setting = await invoke(
               runtime,
@@ -151,12 +214,13 @@ export function createGitService({ env = process.env } = {}) {
               () => '',
             );
             if (['true', 'false', 'input'].includes(setting))
-              return { ...runtime, version, autocrlf: setting };
+              return { ...runtime, version, autocrlf: setting, helpers };
           }
           return {
             ...runtime,
             version,
             autocrlf: windows ? 'true' : undefined,
+            helpers,
           };
         }
       } catch {
@@ -177,7 +241,14 @@ export function createGitService({ env = process.env } = {}) {
     status,
     async run(
       args,
-      { cwd, network = false, repository = false, timeout, signal } = {},
+      {
+        cwd,
+        network = false,
+        repository = false,
+        timeout,
+        signal,
+        snapshot,
+      } = {},
     ) {
       if (
         !path.isAbsolute(cwd ?? '') ||
@@ -218,20 +289,29 @@ export function createGitService({ env = process.env } = {}) {
         'protocol.ext.allow=never',
         '-c',
         'maintenance.auto=false',
+        '-c',
+        'core.attributesFile=/dev/null',
       ];
       if (network) {
         for (const protocol of ['file', 'https', 'ssh', 'http', 'git'])
           safe.push('-c', `protocol.${protocol}.allow=always`);
-        const helper =
-          variable(env, 'AURIGA_GIT_CREDENTIAL_HELPER') ??
-          (runtime.source === 'bundled' && windows ? 'manager' : undefined);
-        if (
-          ['manager', 'manager-core', 'wincred', 'libsecret', 'cache'].includes(
-            helper,
-          )
-        )
-          safe.push('-c', `credential.helper=${helper}`);
+        const explicit = variable(env, 'AURIGA_GIT_CREDENTIAL_HELPER');
+        const helpers =
+          explicit !== undefined
+            ? [explicit]
+            : runtime.helpers.length
+              ? runtime.helpers
+              : runtime.source === 'bundled' && windows
+                ? ['manager']
+                : [];
+        for (const helper of helpers)
+          if (credentialHelpers.includes(helper))
+            safe.push('-c', `credential.helper=${helper}`);
       }
+      if (snapshot && (!repository || network || !path.isAbsolute(snapshot)))
+        throw new TypeError(
+          'A Git snapshot requires a local repository operation',
+        );
       if (repository) {
         const probe = await invoke(
           runtime,
@@ -243,6 +323,7 @@ export function createGitService({ env = process.env } = {}) {
             new Error('Git working directory is not the repository root'),
             { code: 'GIT_REPOSITORY' },
           );
+        const gitDir = await repositoryDirectory(runtime, options);
         // Listing configuration only parses it. Block repository-controlled executable
         // configuration before running any command that could invoke it.
         const { stdout } = await invoke(
@@ -266,6 +347,10 @@ export function createGitService({ env = process.env } = {}) {
           );
         if (runtime.autocrlf && !keys.includes('core.autocrlf'))
           safe.push('-c', `core.autocrlf=${runtime.autocrlf}`);
+        if (snapshot) {
+          options.cwd = await realpath(snapshot);
+          safe.push(`--git-dir=${gitDir}`, `--work-tree=${options.cwd}`);
+        }
       }
       try {
         return (await invoke(runtime, [...safe, ...args], options)).stdout;

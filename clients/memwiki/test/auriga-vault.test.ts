@@ -287,7 +287,7 @@ test('version management guards parent repositories, supports local history and 
 
   const remote = path.join(home, 'bare')
   await mkdir(remote)
-  await git(remote, 'init', '--bare')
+  await git(remote, 'init', '--bare', '--initial-branch=main')
   await service.version({ action: 'remote', url: remote })
   assert.equal((await service.status()).version.state, 'remote')
   assert.equal((await service.version({ action: 'sync' })).sync?.pushed, true)
@@ -335,7 +335,7 @@ test('merge keeps source bytes when commit fails and blocks private files from G
   assert.match((await wiki.read(source.id)).page.body, /Recover these bytes/)
 
   const remote = await temporary(t)
-  await git(remote, 'init', '--bare')
+  await git(remote, 'init', '--bare', '--initial-branch=main')
   await git(dir, 'remote', 'add', 'origin', remote)
   await writeFile(path.join(dir, '.memwiki', 'audit.jsonl'), 'fixture-only')
   await git(dir, 'add', '-f', '.memwiki/audit.jsonl')
@@ -367,7 +367,7 @@ test('manual sync surfaces a conflict reapplying local edits and does not report
   const peer = await temporary(t)
   const commit = (cwd: string, message: string) => git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', message)
   await initVault(dir, { git: true })
-  await git(remote, 'init', '--bare')
+  await git(remote, 'init', '--bare', '--initial-branch=main')
   await writeFile(path.join(dir, 'topics', 'note.md'), 'Original note.\n')
   await git(dir, 'add', 'topics/note.md')
   await commit(dir, 'Add common note')

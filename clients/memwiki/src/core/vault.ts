@@ -43,7 +43,8 @@ async function initialize(dir: string, opts: { name?: string; existing: boolean;
       return readManifest(root)
     }
     if (opts.autoGit && (await readdir(root)).every(name => name === '.memwiki') &&
-      (await readdir(safeResolve(root, '.memwiki'))).every(name => name === 'locks' || name === 'initial-git')) {
+      (await readdir(safeResolve(root, '.memwiki'))).every(name =>
+        name === 'locks' || name === 'initial-git' || /^initial-git\.[a-f0-9-]{36}\.tmp$/i.test(name))) {
       await atomicWrite(root, initialGit, 'pending\n', true).catch(error => {
         if (error.code !== 'EEXIST') throw error
       })

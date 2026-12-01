@@ -144,3 +144,55 @@ test('Git isolates repository environment, bypasses hooks and rejects executable
   });
   await assert.rejects(service.run(['status'], { cwd: 'relative' }), TypeError);
 });
+
+test('Git rejects a foreign gitfile and accepts a registered linked worktree', async (t) => {
+  const source = await sandbox(t);
+  const foreign = await sandbox(t);
+  const linked = await sandbox(t);
+  const service = createGitService();
+  await service.run(['init', '--initial-branch=main'], { cwd: source });
+  const options = { cwd: source, repository: true };
+  await service.run(
+    [
+      '-c',
+      'user.name=Auriga',
+      '-c',
+      'user.email=test@localhost',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'initial',
+    ],
+    options,
+  );
+  await writeFile(
+    path.join(foreign, '.git'),
+    `gitdir: ${path.join(source, '.git')}\n`,
+  );
+  await assert.rejects(
+    service.run(['status'], { cwd: foreign, repository: true }),
+    { code: 'GIT_REPOSITORY' },
+  );
+  await service.run(['worktree', 'add', '--detach', linked], options);
+  await service.run(['status'], { cwd: linked, repository: true });
+});
+
+test('trusted global credential helpers are available only for remote requests', async (t) => {
+  const home = await sandbox(t);
+  const cwd = await sandbox(t);
+  await writeFile(
+    path.join(home, '.gitconfig'),
+    '[credential]\n\thelper = manager\n\thelper = !unapproved\n',
+  );
+  const service = createGitService({
+    env: { ...baseEnv, HOME: home, USERPROFILE: home },
+  });
+  await service.run(['init'], { cwd });
+  const options = { cwd, repository: true };
+  const query = ['config', '--get-all', 'credential.helper'];
+  assert.equal((await service.run(query, options)).trim(), '');
+  assert.equal(
+    (await service.run(query, { ...options, network: true })).trim(),
+    'manager',
+  );
+});

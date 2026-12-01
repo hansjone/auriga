@@ -7,6 +7,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { commit, gitInit, isGitRepo, listUncommitted } from '../src/core/git.ts'
 import { code, temporary } from './helpers.ts'
+import { desktopGit } from '../../installer/runtime/git-runtime.mjs'
 
 const exec = promisify(execFile)
 test('git commits touched paths only, uses local identity, and handles no changes and deletion', async t => {
@@ -72,4 +73,24 @@ test('Git will not commit externally edited Markdown containing a credential', a
     code('SECRET_DETECTED'))
   assert.deepEqual(await listUncommitted(dir), ['outside-edit.md'])
   assert.equal((await exec('git', ['ls-files'], { cwd: dir })).stdout, '')
+})
+
+test('an external save during Git commit cannot replace the scanned file snapshot', async t => {
+  const dir = await temporary(t)
+  await gitInit(dir)
+  const file = path.join(dir, 'page.md')
+  await writeFile(file, '# Scanned page\n')
+  const run = desktopGit.run.bind(desktopGit)
+  const changed = 'password=' + ['Synthetic', 'Fixture', '891'].join('') + '\n'
+  const hook = t.mock.method(desktopGit, 'run', async (args, options) => {
+    if (args.includes('commit')) await writeFile(file, changed)
+    return run(args, options)
+  })
+  try {
+    assert.ok(await commit(dir, ['page.md'], { agent: 'external', message: '外部编辑' }))
+    assert.equal((await exec('git', ['show', 'HEAD:page.md'], { cwd: dir })).stdout, '# Scanned page\n')
+    assert.equal(await readFile(file, 'utf8'), changed)
+  } finally {
+    hook.mock.restore()
+  }
 })

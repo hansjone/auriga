@@ -273,9 +273,8 @@ export class Memwiki {
 
   private async doPush(): Promise<void> {
     try {
-      if (this.autoPushAllowed && !await this.autoPushAllowed()) return
       if (!(await hasRemote(this.config.dir))) return
-      await push(this.config.dir)
+      await push(this.config.dir, this.autoPushAllowed)
     } catch {
       console.warn('[memwiki] Git 推送失败，请查看版本管理状态')
     }

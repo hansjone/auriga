@@ -5,7 +5,7 @@ import type { MemwikiConfig, PageRecord } from '../types.ts'
 import { MemwikiError } from '../types.ts'
 import { resolveConfig } from '../config.ts'
 import { Store } from '../core/store.ts'
-import { configureRemote, gitHistory, initVersionControl, isGitRepo, listUncommitted, syncRepository, versionControl } from '../core/git.ts'
+import { configureRemote, gitHistory, initialGitPending, initVersionControl, isGitRepo, listUncommitted, syncRepository, versionControl } from '../core/git.ts'
 import { ensureVault, readManifest, resumeInitialGit } from '../core/vault.ts'
 import { readLog } from '../core/log.ts'
 import { createResolver, extractLinks } from '../core/links.ts'
@@ -38,7 +38,8 @@ export class MemwikiSettingsService {
     const autoPush = this.env().MEMWIKI_GIT_PUSH !== undefined ? this.env().MEMWIKI_GIT_PUSH === '1'
       : await savedAutoPush(saved, effectiveDir, preferenceDir) ?? (await readManifest(effectiveDir).catch(() => undefined))?.settings?.autoPush ?? false
     const commitOverridden = this.env().MEMWIKI_GIT !== undefined
-    const autoCommit = (commitOverridden ? this.env().MEMWIKI_GIT !== '0' : await savedAutoCommit(saved, effectiveDir) ?? true)
+    const autoCommit = !await initialGitPending(effectiveDir)
+      && (commitOverridden ? this.env().MEMWIKI_GIT !== '0' : await savedAutoCommit(saved, effectiveDir) ?? true)
       && await isGitRepo(effectiveDir)
     return { dir, effectiveDir, defaultDir: defaultVaultDir(this.opts), autoPush, autoCommit, commitOverridden, overridden: !!this.env().MEMWIKI_DIR?.trim(),
       pushOverridden: this.env().MEMWIKI_GIT_PUSH !== undefined, canPick: !!this.opts.directoryPicker?.(), canOpen }
@@ -54,6 +55,7 @@ export class MemwikiSettingsService {
   }
   async saveConfig(body: unknown): Promise<ConfigView> {
     const next = validateDshConfig(body)
+    let freshDefault: string | undefined
     await updateVaultSettings(this.opts, async config => {
       const { dir, preferenceDir } = await this.location()
       let effectiveDir = dir
@@ -68,7 +70,7 @@ export class MemwikiSettingsService {
         await assertVaultLocation(effectiveDir, this.opts)
         const autoGit = !!next.useDefault && !!this.env().AURIGA_MEMWIKI_HOME
         await ensureVault(effectiveDir, { autoGit })
-        if (autoGit && this.env().MEMWIKI_GIT !== '0') await resumeInitialGit(effectiveDir)
+        if (autoGit && this.env().MEMWIKI_GIT !== '0') freshDefault = effectiveDir
         if (next.dir) {
           config.dir = effectiveDir
           delete config.useDefault
@@ -89,6 +91,7 @@ export class MemwikiSettingsService {
       }
       return config
     })
+    if (freshDefault) await resumeInitialGit(freshDefault)
     return this.config()
   }
   async directory(action: unknown, signal: AbortSignal) {
@@ -110,11 +113,26 @@ export class MemwikiSettingsService {
     if (body.action === 'init') await initVersionControl(dir)
     else if ((body.action === 'remote' && typeof body.url === 'string') || body.action === 'removeRemote') {
       const url = body.action === 'removeRemote' ? null : body.url as string
-      await updateVaultSettings(this.opts, async config => {
-        config.autoPushByDir = { ...config.autoPushByDir, [await vaultKey(dir)]: false }
-        return config
+      await configureRemote(dir, url, async change => {
+        const key = await vaultKey(dir)
+        let old: boolean | undefined
+        await updateVaultSettings(this.opts, async config => {
+          old = config.autoPushByDir?.[key]
+          config.autoPushByDir = { ...config.autoPushByDir, [key]: false }
+          return config
+        })
+        try { await change() }
+        catch (error) {
+          await updateVaultSettings(this.opts, async config => {
+            if (config.autoPushByDir?.[key] === false) {
+              if (old === undefined) delete config.autoPushByDir[key]
+              else config.autoPushByDir[key] = old
+            }
+            return config
+          })
+          throw error
+        }
       })
-      await configureRemote(dir, url)
     }
     else if (body.action === 'history') return { history: await gitHistory(dir) }
     else if (body.action === 'sync') {
