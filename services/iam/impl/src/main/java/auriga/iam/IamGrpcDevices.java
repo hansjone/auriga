@@ -158,6 +158,18 @@ public class IamGrpcDevices extends DeviceAccessServiceGrpc.DeviceAccessServiceI
     observer.onCompleted();
   }
 
+  @Override
+  @AuthenticatedOnly
+  public void verifyOrgDevice(
+      VerifyOrgDeviceRequest request, StreamObserver<VerifyOrgDeviceResponse> observer) {
+    caller("svc:org");
+    var identity =
+        authority.businessCredential(
+            request.getTenantId(), request.getAccountId(), request.getDeviceId());
+    observer.onNext(VerifyOrgDeviceResponse.newBuilder().setActive(identity != null).build());
+    observer.onCompleted();
+  }
+
   private static Timestamp timestamp(DeviceAccessAuthority.Identity identity) {
     return Timestamp.newBuilder()
         .setSeconds(identity.expiresAt().getEpochSecond())

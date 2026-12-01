@@ -11,9 +11,12 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.web.context.NullSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.core.type.TypeReference;
@@ -53,7 +56,10 @@ class DeviceBusinessHttpPostgresTest {
       var mvc =
           MockMvcBuilders.standaloneSetup(
                   new IamMeController(store, f.sessions, null, null, null, f.time, api.tokens))
-              .addFilters(bearer, new PrincipalBindingFilter())
+              .addFilters(
+                  new SecurityContextHolderFilter(new NullSecurityContextRepository()),
+                  bearer,
+                  new PrincipalBindingFilter())
               .addInterceptors(security)
               .setControllerAdvice(
                   new ProblemExceptionHandler(
@@ -84,6 +90,7 @@ class DeviceBusinessHttpPostgresTest {
           mvc.perform(get("/api/iam/v1/me/" + route).header("Authorization", "Bearer " + bearer))
               .andReturn()
               .getResponse();
+      assertNull(SecurityContextHolder.getContext().getAuthentication());
       assertEquals(expected, response.getStatus(), route);
       if (expected == 200)
         assertTrue(Json.read(response.getContentAsString()).path("items").isArray());

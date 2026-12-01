@@ -262,54 +262,48 @@ class IamGrpcDevicesSpringTest {
             });
   }
 
-  @Test
-  void workspaceDeviceCheckRequiresItsOwnServiceAndDelegatedTenant() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"svc:workspace", "svc:org"})
+  void businessDeviceCheckRequiresItsOwnServiceAndDelegatedTenant(String owner) {
     var authority = new DeviceAccessAuthority(mock(IamStore.class), null, null);
     var service = new IamGrpcDevices(authority);
-    var request = VerifyWorkspaceDeviceRequest.newBuilder().setTenantId(tenant.toString()).build();
-    var result = new Capture<VerifyWorkspaceDeviceResponse>();
-    Runnable check = () -> service.verifyWorkspaceDevice(request, result);
-    for (String wrongCaller : List.of("svc:edge", "svc:collab", "svc:ai-gateway")) {
-      error(
-          "common.forbidden",
-          () ->
-              as(
-                  wrongCaller,
-                  tenant,
-                  () -> {
-                    check.run();
-                    return null;
-                  }));
-    }
-    error(
-        "common.forbidden",
-        () ->
-            as(
-                "svc:workspace",
-                null,
-                () -> {
-                  check.run();
-                  return null;
-                }));
-    error(
-        "common.forbidden",
-        () ->
-            as(
-                "svc:workspace",
-                UUID.randomUUID(),
-                () -> {
-                  check.run();
-                  return null;
-                }));
-    as(
-        "svc:workspace",
-        tenant,
+    var workspace = new Capture<VerifyWorkspaceDeviceResponse>();
+    var org = new Capture<VerifyOrgDeviceResponse>();
+    Runnable check =
         () -> {
-          check.run();
+          if (owner.equals("svc:workspace")) {
+            service.verifyWorkspaceDevice(
+                VerifyWorkspaceDeviceRequest.newBuilder().setTenantId(tenant.toString()).build(),
+                workspace);
+          } else {
+            service.verifyOrgDevice(
+                VerifyOrgDeviceRequest.newBuilder().setTenantId(tenant.toString()).build(), org);
+          }
+        };
+    for (String caller :
+        List.of("svc:workspace", "svc:org", "svc:collab", "svc:edge", "svc:ai-gateway")) {
+      if (!owner.equals(caller)) error("common.forbidden", () -> runAs(caller, tenant, check));
+    }
+    error("common.forbidden", () -> runAs(owner, null, check));
+    error("common.forbidden", () -> runAs(owner, UUID.randomUUID(), check));
+    runAs(owner, tenant, check);
+    if (owner.equals("svc:workspace")) {
+      assertTrue(workspace.completed);
+      assertEquals(List.of(VerifyWorkspaceDeviceResponse.getDefaultInstance()), workspace.values);
+    } else {
+      assertTrue(org.completed);
+      assertEquals(List.of(VerifyOrgDeviceResponse.getDefaultInstance()), org.values);
+    }
+  }
+
+  void runAs(String caller, UUID delegated, Runnable work) {
+    as(
+        caller,
+        delegated,
+        () -> {
+          work.run();
           return null;
         });
-    assertTrue(result.completed);
-    assertEquals(List.of(VerifyWorkspaceDeviceResponse.getDefaultInstance()), result.values);
   }
 
   <T> T as(String subject, UUID delegated, Supplier<T> work) {
