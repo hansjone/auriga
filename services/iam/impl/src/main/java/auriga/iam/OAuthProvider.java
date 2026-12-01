@@ -374,7 +374,7 @@ public final class OAuthProvider {
     return org.springframework.transaction.support.TransactionSynchronizationManager
             .isActualTransactionActive()
         ? exchange.get()
-        : tokens.withSigningKey(exchange);
+        : TokenService.withSigningKey(tokens, exchange);
   }
 
   private ObjectNode exchangeCode(OAuthClient c, Map<String, String> input) {

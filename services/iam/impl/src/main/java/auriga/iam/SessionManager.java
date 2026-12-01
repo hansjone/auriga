@@ -109,7 +109,17 @@ public final class SessionManager implements Sessions {
   }
 
   <T> T withSigningKey(java.util.function.Supplier<T> work) {
-    return tokens.withSigningKey(work);
+    return TokenService.withSigningKey(tokens, work);
+  }
+
+  static <T> T withSigningKey(SessionManager sessions, java.util.function.Supplier<T> work) {
+    return sessions == null
+        ? work.get()
+        : TokenService.withSigningKey(sessions.tokenService(), work);
+  }
+
+  TokenService tokenService() {
+    return tokens;
   }
 
   private void refresh(ObjectNode row) {
@@ -254,7 +264,7 @@ public final class SessionManager implements Sessions {
                 });
     if (org.springframework.transaction.support.TransactionSynchronizationManager
         .isActualTransactionActive()) work.get();
-    else tokens.withSigningKey(work);
+    else TokenService.withSigningKey(tokens, work);
   }
 
   // Called only after a native device refresh lineage and its device are validated.
@@ -514,7 +524,7 @@ public final class SessionManager implements Sessions {
     return org.springframework.transaction.support.TransactionSynchronizationManager
             .isActualTransactionActive()
         ? work.get()
-        : tokens.withSigningKey(work);
+        : TokenService.withSigningKey(tokens, work);
   }
 
   @Override

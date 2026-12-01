@@ -387,7 +387,8 @@ public final class IamManagedDevices implements ManagedDeviceCredentials {
       } catch (AurigaException malformed) {
         throw new InvalidCredential();
       }
-      return tokens.withSigningKey(
+      return TokenService.withSigningKey(
+          tokens,
           () ->
               store.tx(
                   () -> {

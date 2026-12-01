@@ -28,6 +28,7 @@ public final class TokenService
 
   private static final org.slf4j.Logger LOG =
       org.slf4j.LoggerFactory.getLogger(TokenService.class);
+  private static final ScopedValue<ECKey> REQUEST_SIGNING_KEY = ScopedValue.newInstance();
 
   private final java.util.concurrent.ConcurrentMap<
           String, auriga.iam.api.CredentialMetadataSource.Entry>
@@ -40,16 +41,28 @@ public final class TokenService
   private final String issuer;
   private final Set<String> acceptedIssuers;
   private final Map<String, String> internalSecrets;
-  private final ScopedValue<ECKey> requestSigningKey = ScopedValue.newInstance();
 
   /**
    * Snapshot the current authoritative key before a transaction, for this request only. Reentrant
    * when a caller already bound a request signing key.
    */
   <T> T withSigningKey(java.util.function.Supplier<T> work) {
-    if (requestSigningKey.isBound()) return work.get();
-    ECKey key = keys.current();
-    return ScopedValue.where(requestSigningKey, key).call(work::get);
+    return withSigningKey(this, work);
+  }
+
+  /**
+   * Static entry point so callers still execute {@code work} when {@code tokens} is an unstubbed
+   * test mock, while real {@link TokenService} instances always prefetch outside transactions.
+   */
+  static <T> T withSigningKey(TokenService tokens, java.util.function.Supplier<T> work) {
+    if (REQUEST_SIGNING_KEY.isBound() || tokens == null) return work.get();
+    ECKey key = tokens.prefetchSigningKey();
+    if (key == null) return work.get();
+    return ScopedValue.where(REQUEST_SIGNING_KEY, key).call(work::get);
+  }
+
+  ECKey prefetchSigningKey() {
+    return keys == null ? null : keys.current();
   }
 
   public TokenService(
@@ -435,8 +448,8 @@ public final class TokenService
   private String sign(ObjectNode claims, String typ) {
     try {
       ECKey key;
-      if (requestSigningKey.isBound()) {
-        key = requestSigningKey.get();
+      if (REQUEST_SIGNING_KEY.isBound()) {
+        key = REQUEST_SIGNING_KEY.get();
       } else {
         if (org.springframework.transaction.support.TransactionSynchronizationManager
             .isActualTransactionActive()) {

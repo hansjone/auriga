@@ -76,8 +76,8 @@ public class OAuthController {
                   var parameters = credentials(input, request);
                   return oauth.standardToken(parameters)
                       ? oauth.token(parameters)
-                      : sessions.withSigningKey(
-                          () -> sessions.response(() -> oauth.token(parameters)));
+                      : SessionManager.withSigningKey(
+                          sessions, () -> sessions.response(() -> oauth.token(parameters)));
                 }));
   }
 
