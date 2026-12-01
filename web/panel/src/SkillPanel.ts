@@ -1778,28 +1778,6 @@ export class SkillPanel {
       const time = this.formatTime(version.createdAt);
       if (time) identity.append(element('span', time, 'resource-version-time'));
       const actions = element('div', undefined, 'resource-version-row-actions');
-      const install = this.button(
-        this.retryPluginInstall(installed, version.id, kind)
-          ? this.text('重试', 'Retry')
-          : installed?.resource.identity.versionId === version.id
-            ? this.text('已安装', 'Installed')
-            : this.text('安装此版本', 'Install'),
-        () =>
-          this.action(
-            pack.id,
-            version.id,
-            'install',
-            undefined,
-            undefined,
-            kind,
-          ),
-        this.actionsBlocked ||
-          version.state !== 'published' ||
-          !this.sharedAvailable ||
-          this.pluginInProgress(pack.id, installed, version.id, kind) ||
-          installed?.resource.identity.versionId === version.id,
-      );
-      install.className = 'secondary resource-version-install';
       const toggle = this.button(
         expanded ? this.text('收起', 'Hide') : this.text('详情', 'Details'),
         () => {
@@ -1809,7 +1787,38 @@ export class SkillPanel {
         },
       );
       toggle.className = 'resource-version-toggle';
-      actions.append(install, toggle);
+      // Plugin lifecycle follows native observation: not_installed can reinstall
+      // even if a stale selection row still points at this versionId.
+      if (kind === 'plugin' && !this.canInstallPlugin(installed)) {
+        actions.append(this.badge(this.pluginStatus(installed)), toggle);
+      } else {
+        const currentVersion =
+          kind !== 'plugin' &&
+          installed?.resource.identity.versionId === version.id;
+        const install = this.button(
+          this.retryPluginInstall(installed, version.id, kind)
+            ? this.text('重试', 'Retry')
+            : currentVersion
+              ? this.text('已安装', 'Installed')
+              : this.text('安装此精确版本', 'Install this exact version'),
+          () =>
+            this.action(
+              pack.id,
+              version.id,
+              'install',
+              undefined,
+              undefined,
+              kind,
+            ),
+          this.actionsBlocked ||
+            version.state !== 'published' ||
+            !this.sharedAvailable ||
+            this.pluginInProgress(pack.id, installed, version.id, kind) ||
+            !!currentVersion,
+        );
+        install.className = 'secondary resource-version-install';
+        actions.append(install, toggle);
+      }
       head.append(identity, actions);
       row.append(head);
       if (installed?.resource.identity.versionId === version.id)

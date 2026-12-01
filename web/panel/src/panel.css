@@ -992,8 +992,12 @@ button.resource-detail-action {
   vertical-align: bottom;
 }
 .resource-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font:
+    12px/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
 }
 .resource-detail-side .resource-origin {
   margin-top: 18px;

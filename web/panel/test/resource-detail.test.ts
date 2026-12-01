@@ -143,7 +143,7 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   expect(w.find('.resource-version-list').exists()).toBe(true);
   expect(w.text()).toContain('1.2.0');
   expect(w.text()).toContain('Latest');
-  expect(w.text()).not.toContain('Install this exact version');
+  expect(w.text()).toContain('Install this exact version');
 
   await click(w, 'Details');
   expect(w.text()).toContain('Adds export helpers');
