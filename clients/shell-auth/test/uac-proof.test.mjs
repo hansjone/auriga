@@ -423,6 +423,8 @@ test('three offline recovery cycles preserve one device and use the existing ref
       throw Object.assign(new Error('offline'), { status: 503 });
     };
     await f.broker.check();
+    await f.broker.check();
+    await f.broker.check();
     assert.equal(f.broker.snapshot().state, 'unreachable');
     f.platform.profile = profile;
     await f.broker.check();

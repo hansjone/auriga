@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { isIP } from 'node:net';
+import { performance } from 'node:perf_hooks';
 import { requireValid } from './schema.mjs';
 
 export class PlatformError extends Error {
@@ -98,6 +99,61 @@ export async function boundedBody(response, limit = 2097152) {
 /** Only installation-owned routes. Callers never receive OAuth responses. */
 export function createPlatform(config, fetcher = globalThis.fetch) {
   const issuerPath = new URL(config.issuer).pathname.replace(/\/$/, '');
+  const JWKS_TTL_MS = 15 * 60 * 1000;
+  const JWKS_STALE_MAX_MS = 60 * 60 * 1000;
+  let jwksCache;
+  let jwksPending;
+  const matchingKeys = (jwks, kid) =>
+    jwks?.keys?.filter(
+      (k) =>
+        k.kid === kid &&
+        k.kty === 'EC' &&
+        k.crv === 'P-256' &&
+        !k.d &&
+        (!k.use || k.use === 'sig') &&
+        (!k.alg || k.alg === 'ES256'),
+    );
+  async function fetchJwks() {
+    if (!jwksPending) {
+      jwksPending = request(issuerPath + '/oauth2/jwks')
+        .then((value) => {
+          jwksCache = { value, fetchedAt: performance.now() };
+          return value;
+        })
+        .finally(() => {
+          jwksPending = undefined;
+        });
+    }
+    return jwksPending;
+  }
+  async function loadJwks(kid) {
+    const now = performance.now();
+    const fresh =
+      jwksCache &&
+      now >= jwksCache.fetchedAt &&
+      now - jwksCache.fetchedAt < JWKS_TTL_MS;
+    if (fresh && matchingKeys(jwksCache.value, kid)?.length === 1)
+      return jwksCache.value;
+    const joinedInFlight = Boolean(jwksPending);
+    try {
+      let value = await fetchJwks();
+      // If we joined an earlier in-flight fetch during key rotation and the
+      // new kid is still missing, allow one fresh fetch before rejecting.
+      if (joinedInFlight && matchingKeys(value, kid)?.length !== 1)
+        value = await fetchJwks();
+      return value;
+    } catch (cause) {
+      if (
+        jwksCache &&
+        now >= jwksCache.fetchedAt &&
+        now - jwksCache.fetchedAt < JWKS_STALE_MAX_MS &&
+        matchingKeys(jwksCache.value, kid)?.length === 1
+      )
+        return jwksCache.value;
+      // This request is anonymous: its HTTP status never rejects the device grant.
+      throw new Error('signing keys unavailable', { cause });
+    }
+  }
   /** @param {string} path @param {{form?:boolean,token?:string,method?:string,body?:object,signal?:AbortSignal,headers?:object}} options */
   async function requestOnce(
     path,
@@ -311,19 +367,8 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         ))
     )
       throw new Error('credential identity changed');
-    const jwks = await request(issuerPath + '/oauth2/jwks').catch((cause) => {
-      // This request is anonymous: its HTTP status never rejects the device grant.
-      throw new Error('signing keys unavailable', { cause });
-    });
-    const keys = jwks.keys?.filter(
-      (k) =>
-        k.kid === header.kid &&
-        k.kty === 'EC' &&
-        k.crv === 'P-256' &&
-        !k.d &&
-        (!k.use || k.use === 'sig') &&
-        (!k.alg || k.alg === 'ES256'),
-    );
+    const jwks = await loadJwks(header.kid);
+    const keys = matchingKeys(jwks, header.kid);
     if (
       keys?.length !== 1 ||
       !verify(
