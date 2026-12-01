@@ -349,26 +349,32 @@ public final class OAuthProvider {
       if (input.containsKey("audience")) return error("invalid_target");
       return standardDevices.token(registered, input);
     }
-    return store.tx(
-        () -> {
-          OAuthClient c = client(input.get("client_id"));
-          if (!authenticated(c, input.get("client_secret"))) return error("invalid_client");
-          String type = input.getOrDefault("grant_type", "");
-          if (!c.grants().contains(type)) return error("unauthorized_client");
-          if (input.containsKey("audience")
-              || input.containsKey("resource")
-                  && (!type.equals("refresh_token")
-                      || !c.nativeConnect()
-                      || !DeviceAiResource.RESOURCE.equals(input.get("resource"))))
-            return error("invalid_target");
-          return switch (type) {
-            case "authorization_code" -> exchangeCode(c, input);
-            case "refresh_token" -> refresh(c, input);
-            case "client_credentials" -> credentials(c, input);
-            case DEVICE -> exchangeDevice(c, input);
-            default -> error("unsupported_grant_type");
-          };
-        });
+    java.util.function.Supplier<ObjectNode> exchange =
+        () ->
+            store.tx(
+                () -> {
+                  OAuthClient c = client(input.get("client_id"));
+                  if (!authenticated(c, input.get("client_secret"))) return error("invalid_client");
+                  String type = input.getOrDefault("grant_type", "");
+                  if (!c.grants().contains(type)) return error("unauthorized_client");
+                  if (input.containsKey("audience")
+                      || input.containsKey("resource")
+                          && (!type.equals("refresh_token")
+                              || !c.nativeConnect()
+                              || !DeviceAiResource.RESOURCE.equals(input.get("resource"))))
+                    return error("invalid_target");
+                  return switch (type) {
+                    case "authorization_code" -> exchangeCode(c, input);
+                    case "refresh_token" -> refresh(c, input);
+                    case "client_credentials" -> credentials(c, input);
+                    case DEVICE -> exchangeDevice(c, input);
+                    default -> error("unsupported_grant_type");
+                  };
+                });
+    return org.springframework.transaction.support.TransactionSynchronizationManager
+            .isActualTransactionActive()
+        ? exchange.get()
+        : tokens.withSigningKey(exchange);
   }
 
   private ObjectNode exchangeCode(OAuthClient c, Map<String, String> input) {

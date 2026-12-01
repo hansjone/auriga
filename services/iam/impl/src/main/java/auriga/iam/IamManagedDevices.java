@@ -387,8 +387,10 @@ public final class IamManagedDevices implements ManagedDeviceCredentials {
       } catch (AurigaException malformed) {
         throw new InvalidCredential();
       }
-      return store.tx(
-          () -> {
+      return tokens.withSigningKey(
+          () ->
+              store.tx(
+                  () -> {
             var row = store.get("managed_device", instance, false);
             if (!(row != null && owner.equals(row.path("owner").asString())))
               throw new InvalidCredential();
@@ -439,7 +441,7 @@ public final class IamManagedDevices implements ManagedDeviceCredentials {
                 "auriga.connect",
                 "expires_in",
                 token.expiresAt().getEpochSecond() - clock.instant().getEpochSecond());
-          });
+          }));
     } catch (InvalidCredential rejected) {
       // Only failed credential checks consume these independent, persisted failure buckets.
       // Authenticated callers do not consult or increment them, even when a bucket is full.

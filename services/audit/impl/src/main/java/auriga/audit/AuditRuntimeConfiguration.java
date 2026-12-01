@@ -43,7 +43,9 @@ public class AuditRuntimeConfiguration {
     ds.setJdbcUrl(url);
     ds.setUsername(env.getRequiredProperty("auriga.audit.username"));
     ds.setPassword(env.getRequiredProperty("auriga.audit.password"));
-    ds.setMaximumPoolSize(3);
+    ds.setMaximumPoolSize(
+        Math.max(2, env.getProperty("auriga.audit.pool-max-size", Integer.class, 6)));
+    ds.setConnectionTimeout(5_000L);
     ds.setPoolName("auriga-audit");
     try {
       rejectPrivilegedRole(ds, true);

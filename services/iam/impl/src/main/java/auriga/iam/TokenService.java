@@ -26,6 +26,9 @@ public final class TokenService
    */
   static final long ACCESS_EXP_SKEW_SECONDS = 120;
 
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(TokenService.class);
+
   private final java.util.concurrent.ConcurrentMap<
           String, auriga.iam.api.CredentialMetadataSource.Entry>
       credentialMetadata = new java.util.concurrent.ConcurrentHashMap<>();
@@ -39,8 +42,12 @@ public final class TokenService
   private final Map<String, String> internalSecrets;
   private final ScopedValue<ECKey> requestSigningKey = ScopedValue.newInstance();
 
-  /** Snapshot the current authoritative key before a login transaction, for this request only. */
+  /**
+   * Snapshot the current authoritative key before a transaction, for this request only. Reentrant
+   * when a caller already bound a request signing key.
+   */
   <T> T withSigningKey(java.util.function.Supplier<T> work) {
+    if (requestSigningKey.isBound()) return work.get();
     ECKey key = keys.current();
     return ScopedValue.where(requestSigningKey, key).call(work::get);
   }
@@ -427,7 +434,18 @@ public final class TokenService
 
   private String sign(ObjectNode claims, String typ) {
     try {
-      ECKey key = requestSigningKey.isBound() ? requestSigningKey.get() : keys.current();
+      ECKey key;
+      if (requestSigningKey.isBound()) {
+        key = requestSigningKey.get();
+      } else {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+            .isActualTransactionActive()) {
+          LOG.warn(
+              "Token signing invoked inside an active transaction without withSigningKey(); "
+                  + "prefetch signing key before starting the transaction to avoid REQUIRES_NEW pool deadlock");
+        }
+        key = keys.current();
+      }
       SignedJWT jwt =
           new SignedJWT(
               new JWSHeader.Builder(JWSAlgorithm.ES256)

@@ -233,23 +233,28 @@ public final class SessionManager implements Sessions {
   }
 
   public void stepUp(ObjectNode row) {
-    store.tx(
-        () -> {
-          ObjectNode locked = activeById(row.path("id").asString());
-          if (locked == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
-          locked.put("mfa", true);
-          locked.put("stepUpAt", clock.instant().toString());
-          refresh(locked);
-          IamAudit.record(
-              audit,
-              IamAudit.entry(
-                      "iam.session.step_up",
-                      "session",
-                      locked.path("sessionId").asString(),
-                      locked.path("accountId").asString())
-                  .build());
-          return null;
-        });
+    java.util.function.Supplier<Void> work =
+        () ->
+            store.tx(
+                () -> {
+                  ObjectNode locked = activeById(row.path("id").asString());
+                  if (locked == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+                  locked.put("mfa", true);
+                  locked.put("stepUpAt", clock.instant().toString());
+                  refresh(locked);
+                  IamAudit.record(
+                      audit,
+                      IamAudit.entry(
+                              "iam.session.step_up",
+                              "session",
+                              locked.path("sessionId").asString(),
+                              locked.path("accountId").asString())
+                          .build());
+                  return null;
+                });
+    if (org.springframework.transaction.support.TransactionSynchronizationManager
+        .isActualTransactionActive()) work.get();
+    else tokens.withSigningKey(work);
   }
 
   // Called only after a native device refresh lineage and its device are validated.
@@ -474,34 +479,42 @@ public final class SessionManager implements Sessions {
 
   @Override
   public IntrospectSessionResponse introspect(IntrospectSessionRequest request) {
-    return store.tx(
-        () -> {
-          ObjectNode row =
-              activeByCookie(request.getSessionToken(), audience(request.getAudience()));
-          if (row == null) return IntrospectSessionResponse.getDefaultInstance();
-          if (!clock
-              .instant()
-              .plusSeconds(60)
-              .isBefore(Instant.parse(row.path("accessTokenExpiresAt").asString()))) refresh(row);
-          Session.Builder s =
-              Session.newBuilder()
-                  .setSessionId(row.path("sessionId").asString())
-                  .setAccountId(row.path("accountId").asString())
-                  .setTenantId(row.path("tenantId").asString())
-                  .setAudience(request.getAudience())
-                  .setProviderId(row.path("providerId").asString())
-                  .setMfa(row.path("mfa").asBoolean())
-                  .setCreatedAt(timestamp(row.path("authTime").asString()))
-                  .setExpiresAt(timestamp(row.path("expiresAt").asString()))
-                  .setIdleExpiresAt(timestamp(row.path("idleExpiresAt").asString()));
-          if (row.has("stepUpAt")) s.setStepUpAt(timestamp(row.path("stepUpAt").asString()));
-          return IntrospectSessionResponse.newBuilder()
-              .setActive(true)
-              .setSession(s)
-              .setAccessToken(row.path("accessToken").asString())
-              .setAccessTokenExpiresAt(timestamp(row.path("accessTokenExpiresAt").asString()))
-              .build();
-        });
+    java.util.function.Supplier<IntrospectSessionResponse> work =
+        () ->
+            store.tx(
+                () -> {
+                  ObjectNode row =
+                      activeByCookie(request.getSessionToken(), audience(request.getAudience()));
+                  if (row == null) return IntrospectSessionResponse.getDefaultInstance();
+                  if (!clock
+                      .instant()
+                      .plusSeconds(60)
+                      .isBefore(Instant.parse(row.path("accessTokenExpiresAt").asString())))
+                    refresh(row);
+                  Session.Builder s =
+                      Session.newBuilder()
+                          .setSessionId(row.path("sessionId").asString())
+                          .setAccountId(row.path("accountId").asString())
+                          .setTenantId(row.path("tenantId").asString())
+                          .setAudience(request.getAudience())
+                          .setProviderId(row.path("providerId").asString())
+                          .setMfa(row.path("mfa").asBoolean())
+                          .setCreatedAt(timestamp(row.path("authTime").asString()))
+                          .setExpiresAt(timestamp(row.path("expiresAt").asString()))
+                          .setIdleExpiresAt(timestamp(row.path("idleExpiresAt").asString()));
+                  if (row.has("stepUpAt")) s.setStepUpAt(timestamp(row.path("stepUpAt").asString()));
+                  return IntrospectSessionResponse.newBuilder()
+                      .setActive(true)
+                      .setSession(s)
+                      .setAccessToken(row.path("accessToken").asString())
+                      .setAccessTokenExpiresAt(
+                          timestamp(row.path("accessTokenExpiresAt").asString()))
+                      .build();
+                });
+    return org.springframework.transaction.support.TransactionSynchronizationManager
+            .isActualTransactionActive()
+        ? work.get()
+        : tokens.withSigningKey(work);
   }
 
   @Override

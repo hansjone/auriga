@@ -51,35 +51,78 @@ public class PlatformCombinedConfiguration {
     return Clock.systemUTC();
   }
 
+  private static final int DEFAULT_IAM_POOL_MAX_SIZE = 20;
+  private static final int DEFAULT_ORG_POOL_MAX_SIZE = 15;
+  private static final long DEFAULT_CONNECTION_TIMEOUT_MS = 5_000L;
+  private static final String RUNTIME_CONNECTION_INIT_SQL =
+      "SET lock_timeout = '5s'; SET statement_timeout = '15s'";
+
   @Bean(name = "iamDataSource", destroyMethod = "close")
   DataSource iamDataSource(Environment env) {
-    DataSource ds =
-        dataSource(
-            env.getRequiredProperty("auriga.platform.iam.jdbc-url"),
-            env.getRequiredProperty("auriga.platform.iam.username"),
-            env.getProperty("auriga.platform.iam.password", ""));
-    migrateSchema("iam", ds, "classpath:db/iam");
-    return ds;
+    String url = env.getRequiredProperty("auriga.platform.iam.jdbc-url");
+    String user = env.getRequiredProperty("auriga.platform.iam.username");
+    String password = env.getProperty("auriga.platform.iam.password", "");
+    try (var migration = dataSource(url, user, password, 2, 30_000L, null, "auriga-iam-migration")) {
+      migrateSchema("iam", migration, "classpath:db/iam");
+    }
+    return dataSource(
+        url,
+        user,
+        password,
+        poolSize(env, "auriga.platform.iam.pool-max-size", DEFAULT_IAM_POOL_MAX_SIZE),
+        connectionTimeoutMs(
+            env, "auriga.platform.iam.pool-connection-timeout-ms", DEFAULT_CONNECTION_TIMEOUT_MS),
+        RUNTIME_CONNECTION_INIT_SQL,
+        "auriga-" + user);
   }
 
   @Bean(name = "orgDataSource", destroyMethod = "close")
   DataSource orgDataSource(Environment env) {
-    DataSource ds =
-        dataSource(
-            env.getRequiredProperty("auriga.platform.org.jdbc-url"),
-            env.getRequiredProperty("auriga.platform.org.username"),
-            env.getProperty("auriga.platform.org.password", ""));
-    migrateSchema("org", ds, "classpath:db/org");
-    return ds;
+    String url = env.getRequiredProperty("auriga.platform.org.jdbc-url");
+    String user = env.getRequiredProperty("auriga.platform.org.username");
+    String password = env.getProperty("auriga.platform.org.password", "");
+    try (var migration = dataSource(url, user, password, 2, 30_000L, null, "auriga-org-migration")) {
+      migrateSchema("org", migration, "classpath:db/org");
+    }
+    return dataSource(
+        url,
+        user,
+        password,
+        poolSize(env, "auriga.platform.org.pool-max-size", DEFAULT_ORG_POOL_MAX_SIZE),
+        connectionTimeoutMs(
+            env, "auriga.platform.org.pool-connection-timeout-ms", DEFAULT_CONNECTION_TIMEOUT_MS),
+        RUNTIME_CONNECTION_INIT_SQL,
+        "auriga-" + user);
   }
 
-  private static HikariDataSource dataSource(String url, String user, String password) {
+  private static int poolSize(Environment env, String key, int fallback) {
+    int configured = env.getProperty(key, Integer.class, fallback);
+    return Math.max(2, configured);
+  }
+
+  private static long connectionTimeoutMs(Environment env, String key, long fallback) {
+    long configured = env.getProperty(key, Long.class, fallback);
+    return Math.max(1_000L, configured);
+  }
+
+  private static HikariDataSource dataSource(
+      String url,
+      String user,
+      String password,
+      int maxPoolSize,
+      long connectionTimeoutMs,
+      String connectionInitSql,
+      String poolName) {
     HikariDataSource ds = new HikariDataSource();
     ds.setJdbcUrl(url);
     ds.setUsername(user);
     ds.setPassword(password);
-    ds.setMaximumPoolSize(5);
-    ds.setPoolName("auriga-" + user);
+    ds.setMaximumPoolSize(maxPoolSize);
+    ds.setConnectionTimeout(connectionTimeoutMs);
+    if (connectionInitSql != null && !connectionInitSql.isBlank()) {
+      ds.setConnectionInitSql(connectionInitSql);
+    }
+    ds.setPoolName(poolName);
     return ds;
   }
 

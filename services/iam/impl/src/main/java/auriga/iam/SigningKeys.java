@@ -11,10 +11,28 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class SigningKeys {
   public static final UUID PLATFORM = new UUID(0, 0);
+  private static final Duration CACHE_TTL = Duration.ofSeconds(10);
+
+  private record CachedKey(ECKey key, Instant loadedAt, Instant expiresAt) {
+    boolean validAt(Instant now) {
+      return !now.isBefore(loadedAt) && now.isBefore(expiresAt);
+    }
+  }
+
+  private record CachedJwks(ObjectNode jwks, Instant loadedAt, Instant expiresAt) {
+    boolean validAt(Instant now) {
+      return !now.isBefore(loadedAt) && now.isBefore(expiresAt);
+    }
+  }
+
   private final IamStore store;
   private final Secrets secrets;
   private final Clock clock;
   private final Duration propagation;
+  private final Object currentLock = new Object();
+  private final Object jwksLock = new Object();
+  private volatile CachedKey cachedCurrent;
+  private volatile CachedJwks cachedJwks;
 
   public SigningKeys(IamStore store, Secrets secrets, Clock clock, Duration propagation) {
     this.store = store;
@@ -26,33 +44,36 @@ public final class SigningKeys {
   }
 
   public String publishNext() {
-    return store.isolated(
-        PLATFORM,
-        () -> {
-          store.lock("signing-keys");
-          try {
-            String kid = auriga.common.persistence.UuidV7.next().toString();
-            ECKey key = new ECKeyGenerator(Curve.P_256).keyID(kid).generate();
-            store.insert(
-                "signing_key",
-                kid,
-                Json.object(
-                    "kid",
-                    kid,
-                    "state",
-                    "next",
-                    "publishedAt",
-                    clock.instant().toString(),
-                    "private",
-                    secrets.encrypt(key.toJSONString(), "signing:" + kid),
-                    "public",
-                    Json.read(key.toPublicJWK().toJSONString())),
-                null);
-            return kid;
-          } catch (com.nimbusds.jose.JOSEException e) {
-            throw new IllegalStateException(e);
-          }
-        });
+    String kid =
+        store.isolated(
+            PLATFORM,
+            () -> {
+              store.lock("signing-keys");
+              try {
+                String id = auriga.common.persistence.UuidV7.next().toString();
+                ECKey key = new ECKeyGenerator(Curve.P_256).keyID(id).generate();
+                store.insert(
+                    "signing_key",
+                    id,
+                    Json.object(
+                        "kid",
+                        id,
+                        "state",
+                        "next",
+                        "publishedAt",
+                        clock.instant().toString(),
+                        "private",
+                        secrets.encrypt(key.toJSONString(), "signing:" + id),
+                        "public",
+                        Json.read(key.toPublicJWK().toJSONString())),
+                    null);
+                return id;
+              } catch (com.nimbusds.jose.JOSEException e) {
+                throw new IllegalStateException(e);
+              }
+            });
+    invalidateCache();
+    return kid;
   }
 
   public void activate(String kid) {
@@ -81,17 +102,35 @@ public final class SigningKeys {
           store.save("signing_key", next);
           return null;
         });
+    invalidateCache();
+  }
+
+  private void invalidateCache() {
+    cachedCurrent = null;
+    cachedJwks = null;
   }
 
   public ECKey current() {
-    return store.isolated(
-        PLATFORM,
-        () ->
-            store.all("signing_key").stream()
-                .filter(k -> k.path("state").asString().equals("current"))
-                .findFirst()
-                .map(this::privateKey)
-                .orElseThrow(() -> IamError.error("signing_key_unavailable", 503)));
+    Instant now = clock.instant();
+    CachedKey cached = cachedCurrent;
+    if (cached != null && cached.validAt(now)) return cached.key();
+    synchronized (currentLock) {
+      now = clock.instant();
+      cached = cachedCurrent;
+      if (cached != null && cached.validAt(now)) return cached.key();
+      ECKey loaded =
+          store.isolated(
+              PLATFORM,
+              () ->
+                  store.all("signing_key").stream()
+                      .filter(k -> k.path("state").asString().equals("current"))
+                      .findFirst()
+                      .map(this::privateKey)
+                      .orElseThrow(() -> IamError.error("signing_key_unavailable", 503)));
+      Instant loadedAt = clock.instant();
+      cachedCurrent = new CachedKey(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
+      return loaded;
+    }
   }
 
   private ECKey privateKey(ObjectNode row) {
@@ -104,19 +143,31 @@ public final class SigningKeys {
   }
 
   public ObjectNode jwks() {
-    return store.isolated(
-        PLATFORM,
-        () ->
-            Json.object(
-                "keys",
-                store.all("signing_key").stream()
-                    .filter(
-                        k ->
-                            !k.path("state").asString().equals("retiring")
-                                || clock
-                                    .instant()
-                                    .isBefore(Instant.parse(k.path("retainUntil").asString())))
-                    .map(k -> k.get("public"))
-                    .toList()));
+    Instant now = clock.instant();
+    CachedJwks cached = cachedJwks;
+    if (cached != null && cached.validAt(now)) return cached.jwks().deepCopy();
+    synchronized (jwksLock) {
+      now = clock.instant();
+      cached = cachedJwks;
+      if (cached != null && cached.validAt(now)) return cached.jwks().deepCopy();
+      ObjectNode loaded =
+          store.isolated(
+              PLATFORM,
+              () ->
+                  Json.object(
+                      "keys",
+                      store.all("signing_key").stream()
+                          .filter(
+                              k ->
+                                  !k.path("state").asString().equals("retiring")
+                                      || clock
+                                          .instant()
+                                          .isBefore(Instant.parse(k.path("retainUntil").asString())))
+                          .map(k -> k.get("public"))
+                          .toList()));
+      Instant loadedAt = clock.instant();
+      cachedJwks = new CachedJwks(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
+      return loaded.deepCopy();
+    }
   }
 }
