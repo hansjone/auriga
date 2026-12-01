@@ -12579,8 +12579,7 @@ window.__ModuleLoader__.load({
       platformHint_unconfigured: '在“设置”中填写团队平台地址后即可登录平台。',
       platformHint_authenticating: '请完成当前登录和设备确认。',
       platformHint_unreachable: '本机 DSH 照常可用；网络恢复后可重新连接。',
-      platformHint_recovering:
-        '仍保持当前登录信息，正在用已有身份重连；多次失败后再提示重新登录。',
+      platformHint_recovering: '正在使用已有身份恢复平台连接。',
       platformHint_reauth: '请重新登录平台；本机 DSH 和已有任务不受影响。',
       platformHint_signedOut: '登录平台后可使用资源市场、Team 工具和云端互通。',
       platformHint_connected: '平台认证有效，可使用已获授权的平台资源。',
@@ -12596,7 +12595,6 @@ window.__ModuleLoader__.load({
         '平台无法验证本机身份。可以重试，或请管理员核对平台配置。',
       loginPlatformFailed: '平台连接需要重试',
       retryLocalUac: '用本机身份重新连接平台',
-      retryConnect: '重试连接',
       overviewWelcome: '欢迎使用 Auriga',
       overviewWelcomeBack: '欢迎回来，',
       overviewTagline: '探索更多能力，连接无限可能。',
@@ -12862,8 +12860,7 @@ window.__ModuleLoader__.load({
         'Complete this sign-in and device confirmation.',
       platformHint_unreachable:
         'Local DSH keeps working. Reconnect when the network returns.',
-      platformHint_recovering:
-        'Keeping the current sign-in while reconnecting with saved identity. Ask to sign in again only after repeated failures.',
+      platformHint_recovering: 'Reconnecting with the existing identity.',
       platformHint_reauth:
         'Sign in to the platform again. Local DSH and running tasks are unaffected.',
       platformHint_signedOut:
@@ -12882,7 +12879,6 @@ window.__ModuleLoader__.load({
         'The platform could not verify your local identity. Try again or ask your administrator to check the platform configuration.',
       loginPlatformFailed: 'Platform connection needs attention',
       retryLocalUac: 'Reconnect with local identity',
-      retryConnect: 'Retry connection',
       overviewWelcome: 'Welcome to Auriga',
       overviewWelcomeBack: 'Welcome back, ',
       overviewTagline: 'Explore more capabilities and stay connected.',
@@ -16457,14 +16453,19 @@ window.__ModuleLoader__.load({
           const [uac, reloadUac, setUac] = useLocalStatus(
             'auriga/uac/status',
             open ? 2000 : 15000,
-            local && (!settled || (open && ownsLogin)),
+            local &&
+              (!settled || (open && ownsLogin) || uacAuthenticated.current),
             true,
           );
           const hasLocalUac = !!uac?.available;
           const hasLocalUacRef = React.useRef(hasLocalUac);
           hasLocalUacRef.current = hasLocalUac;
           const uacSignedIn = hasLocalUac && uac.state === 'authenticated';
-          uacAuthenticated.current = uacSignedIn;
+          // A failed status read cannot establish that the company session ended.
+          // This ref only governs polling and the automatic dialog.
+          if (uac?.available === false || uac?.state === 'signed_out')
+            uacAuthenticated.current = false;
+          else if (uacSignedIn) uacAuthenticated.current = true;
           const platformAvailable =
             !!shell?.configured && !!shell?.brokerAvailable;
           const show = (action) => {
@@ -16571,13 +16572,15 @@ window.__ModuleLoader__.load({
             );
             const needsPlatform = platformAvailable && !shell?.loggedIn;
             if (
-              uacSignedIn &&
               !manualPlatform.current &&
               !manual.current &&
-              !(
-                shell?.localUacProof &&
-                shell?.inlineLogin?.step?.type === 'form'
-              )
+              (uacAuthenticated.current ||
+                (uac?.state === 'signed_out' &&
+                  [
+                    'revalidation_rejected',
+                    'revalidation_unreachable',
+                    'user_logout',
+                  ].includes(uac.lastOutcome)))
             ) {
               setOpen(false);
               return;
@@ -17507,7 +17510,6 @@ window.__ModuleLoader__.load({
           pendingCount = 0,
           onNavigate,
           onLogin,
-          onRetryLocal,
           phase,
           retry,
         }) {
@@ -17518,6 +17520,9 @@ window.__ModuleLoader__.load({
           const profile = local ?? account;
           const displayName = profile?.displayName || profile?.empNo || '';
           const signedIn = !!local || shell?.loggedIn === true;
+          const companyRejected =
+            uac?.state === 'signed_out' &&
+            uac.lastOutcome === 'revalidation_rejected';
           const avatar = useAvatar(
             profile?.avatarUrl,
             avatarScope(local, account),
@@ -17584,9 +17589,6 @@ window.__ModuleLoader__.load({
             (uac.statusStale || uac.revalidation === 'retrying');
           const networkReady =
             !shell?.statusStale && shell?.network?.connected === true;
-          const canRetryLocal =
-            localSignedIn &&
-            (shell?.canRetryLocalUac === true || shell?.loggedIn !== true);
           const statusItems = [
             {
               id: 'local',
@@ -17614,7 +17616,7 @@ window.__ModuleLoader__.load({
                 ? t('overviewCloudOn')
                 : cloudRecovering
                   ? t('platform_recovering')
-                  : cloudReauth
+                  : cloudReauth && !localSignedIn
                     ? t('platform_reauth')
                     : shell?.loggedIn
                       ? t('overviewCloudAuth')
@@ -17664,7 +17666,7 @@ window.__ModuleLoader__.load({
             });
           }
           const actions = [];
-          if (!signedIn && typeof onLogin === 'function') {
+          if ((!signedIn || companyRejected) && typeof onLogin === 'function') {
             actions.push(
               h(
                 Action,
@@ -17673,20 +17675,7 @@ window.__ModuleLoader__.load({
                   primary: true,
                   onClick: onLogin,
                 },
-                t('platformLogin'),
-              ),
-            );
-          } else if (canRetryLocal) {
-            actions.push(
-              h(
-                Action,
-                {
-                  key: 'retry-local',
-                  primary: true,
-                  disabled: !shell?.csrf,
-                  onClick: onRetryLocal,
-                },
-                t('retryConnect'),
+                t(companyRejected ? 'uacTab' : 'platformLogin'),
               ),
             );
           }
@@ -17734,10 +17723,7 @@ window.__ModuleLoader__.load({
             }),
             h(OverviewStatus, {
               items: statusItems,
-              alert:
-                localSignedIn && !cloudConnected
-                  ? t('overviewLocalOnly')
-                  : null,
+              alert: companyRejected ? t('uacExpiredRescan') : undefined,
               actions: actions.length ? actions : null,
             }),
             h(OverviewNotifications, { items: notices }),
@@ -17920,13 +17906,32 @@ window.__ModuleLoader__.load({
             { onClick: () => setTab('overview') },
             t('gotoOverview'),
           );
-          const platformBlocked = () =>
-            h(Blocked, {
+          const platformBlocked = () => {
+            if (
+              local &&
+              localProfile(uac, shell) &&
+              platform.kind !== 'unconfigured'
+            )
+              return h(Blocked, {
+                tone: platform.tone,
+                title: t('overviewCloudOff'),
+                detail: t(
+                  [
+                    'source_disabled',
+                    'admin_disabled',
+                    'member_disabled',
+                  ].includes(shell?.reason)
+                    ? 'platformHint_accessDisabled'
+                    : 'overviewLocalOnly',
+                ),
+              });
+            return h(Blocked, {
               tone: platform.tone,
               title: t('platform_' + platform.kind),
               detail: t('platformNeeded'),
               action: gotoOverview,
             });
+          };
           const panel = (id, ...children) =>
             h(
               'section',
@@ -18025,19 +18030,6 @@ window.__ModuleLoader__.load({
                         notify({
                           level: 'warning',
                           message: t('loginEntryUnavailable'),
-                        });
-                    }
-                  : undefined,
-                onRetryLocal: local
-                  ? () => {
-                      if (!shell?.csrf) return;
-                      postLocal('auriga/shell/command', shell.csrf, {
-                        action: 'retry_local_uac',
-                      })
-                        .catch(() => {})
-                        .finally(() => {
-                          reloadShell();
-                          reloadUac();
                         });
                     }
                   : undefined,

@@ -1572,9 +1572,11 @@ export function createSettingsView(
         : !loggedIn
           ? recovering
             ? t.recovering
-            : account?.models?.reauthenticationRequired
-              ? t.expired
-              : t.signedOut
+            : localSignedIn
+              ? t.platformDisconnected
+              : account?.models?.reauthenticationRequired
+                ? t.expired
+                : t.signedOut
           : network?.state === 'unconfigured' ||
               network?.reason === 'configuration_missing'
             ? t.unconfiguredNetwork
@@ -1731,6 +1733,7 @@ export function createSettingsView(
             )
           : null;
     const needsReauth =
+      !localSignedIn &&
       !loggedIn &&
       (['revoked', 'reauth_required'].includes(account?.platform) ||
         account?.models?.reauthenticationRequired === true);
@@ -1847,8 +1850,9 @@ export function createSettingsView(
                       : null;
     const cloudDescription =
       !managed &&
-      (localSignedIn || loggedIn) &&
-      (!!statusError || !loggedIn || !account?.connected)
+      !localSignedIn &&
+      loggedIn &&
+      (!!statusError || !account?.connected)
         ? t.local
         : undefined;
     const connectionTone = cloudTone;
