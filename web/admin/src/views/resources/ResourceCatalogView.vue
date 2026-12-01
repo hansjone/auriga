@@ -1051,10 +1051,8 @@ onBeforeUnmount(() => {
                 :kind="kind"
                 :name="row.version.manifest.name"
                 :description="
-                  pickResourceText(
-                    row.version.manifest.description,
-                    locale,
-                  ) || t('noDescription')
+                  pickResourceText(row.version.manifest.description, locale) ||
+                  t('noDescription')
                 "
                 :disabled="locked"
                 @open="goReviewWorkbench(row as CatalogReview)"
