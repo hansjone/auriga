@@ -47,6 +47,18 @@ test('safe reads retry once but writes, auth rejection and cancellation never re
   );
   await assert.rejects(offline.request('/read'));
   assert.equal(failures, 2);
+  let redirects = 0;
+  const redirected = createPlatform(
+    trustedConfig({ platformOrigin: 'https://example.com' }),
+    async () => {
+      redirects++;
+      throw Object.assign(new TypeError('fetch failed'), {
+        cause: new Error('unexpected redirect'),
+      });
+    },
+  );
+  await assert.rejects(redirected.request('/read'));
+  assert.equal(redirects, 1);
 });
 
 test('standard and native clients coexist and each token operation retains its client', async () => {

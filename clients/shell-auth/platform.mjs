@@ -220,19 +220,18 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
     const signal = options.signal
       ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
       : AbortSignal.timeout(15000);
+    const retryable = (error) => {
+      if ([502, 503, 504].includes(error?.status)) return true;
+      // redirect:'error' also surfaces as TypeError; that is policy, not transport.
+      if (!(error instanceof TypeError)) return false;
+      return !/redirect/i.test(`${error.message}\n${error.cause ?? ''}`);
+    };
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
       try {
         return await requestOnce(path, { ...options, signal });
       } catch (error) {
-        if (
-          !safe ||
-          attempt >= 1 ||
-          signal.aborted ||
-          !(
-            error instanceof TypeError || [502, 503, 504].includes(error.status)
-          )
-        )
+        if (!safe || attempt >= 1 || signal.aborted || !retryable(error))
           throw error;
       }
     }
