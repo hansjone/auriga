@@ -562,12 +562,31 @@ func (g *Gateway) proxyAPI(w http.ResponseWriter, r *http.Request, target *url.U
 	}
 
 	if sess != nil && isUpgradeRequest(r) {
+		// Introspection may have supplied the bearer. Bind the stream to the actual KV revision.
+		key := g.sessionKey(r, audience)
+		if sess.projection == nil {
+			projected, err := g.boundSession(r.Context(), key, sess.SessionID)
+			if err != nil || !sameSessionBinding(sess, projected) || projected.Valid(g.Now().UTC(), audience) != nil {
+				writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "session invalid", rid))
+				return
+			}
+			sess = projected
+		}
 		deadline := sess.ExpiresAt
 		if !sess.IdleExpiresAt.IsZero() && (deadline.IsZero() || sess.IdleExpiresAt.Before(deadline)) {
 			deadline = sess.IdleExpiresAt
 		}
-		ctx, stop := g.Conns.Attach(r.Context(), sess.SessionID, deadline)
+		ctx, stop, watchErr := g.Conns.attachSession(r.Context(), sess, deadline)
+		if watchErr != nil {
+			writeProblem(w, problem(http.StatusServiceUnavailable, "common.unavailable", "Unavailable", "session updates unavailable", rid))
+			return
+		}
 		defer stop()
+		fresh, err := g.boundSession(ctx, key, sess.SessionID)
+		if err != nil || !sameSessionBinding(sess, fresh) || fresh.Valid(g.Now().UTC(), audience) != nil || ctx.Err() != nil {
+			writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "session invalid", rid))
+			return
+		}
 		r = r.WithContext(ctx)
 	}
 
@@ -855,12 +874,16 @@ func (g *Gateway) serveInstance(w http.ResponseWriter, r *http.Request, instance
 	if !sess.IdleExpiresAt.IsZero() && (deadline.IsZero() || sess.IdleExpiresAt.Before(deadline)) {
 		deadline = sess.IdleExpiresAt
 	}
-	ctx, stop := g.Conns.Attach(r.Context(), sess.SessionID, deadline)
+	ctx, stop, watchErr := g.Conns.attachSession(r.Context(), sess, deadline)
+	if watchErr != nil {
+		writeProblem(w, problem(http.StatusServiceUnavailable, "common.unavailable", "Unavailable", "session updates unavailable", rid))
+		return
+	}
 	defer stop()
 	r = r.WithContext(ctx)
 	// A revoke between the first lookup and Attach must not leave an untracked upgrade.
 	freshSession, err := g.boundSession(ctx, binding.SessionKey, binding.SessionID)
-	if err != nil || freshSession.Valid(g.Now().UTC(), "portal") != nil {
+	if err != nil || freshSession.Valid(g.Now().UTC(), "portal") != nil || ctx.Err() != nil {
 		writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "portal session invalid", rid))
 		return
 	}

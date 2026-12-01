@@ -23,13 +23,14 @@ const (
 // NATSSessionStore reads the auriga-sessions KV bucket and listens for
 // identity.session_revoked events to cancel long-lived connections.
 type NATSSessionStore struct {
-	mu          sync.RWMutex
-	nc          *nats.Conn
-	kv          jetstream.KeyValue
-	log         *slog.Logger
-	onRevoke    func(sessionID string)
-	cancel      context.CancelFunc
-	revokeReady chan struct{}
+	mu              sync.RWMutex
+	nc              *nats.Conn
+	kv              jetstream.KeyValue
+	log             *slog.Logger
+	onRevoke        func(sessionID string)
+	cancel          context.CancelFunc
+	revokeReady     chan struct{}
+	projectionWatch *projectionWatch
 }
 
 // NewNATSSessionStore connects to NATS (URL may embed user:password) and opens the sessions KV.
@@ -71,6 +72,7 @@ func NewNATSSessionStore(url string, credsFile string, log *slog.Logger) (*NATSS
 	runCtx, runCancel := context.WithCancel(context.Background())
 	store.cancel = runCancel
 	go store.ensureRevokeConsumer(runCtx, js)
+	go store.watchProjections(runCtx, js)
 	return store, nil
 }
 
@@ -103,6 +105,9 @@ func (n *NATSSessionStore) Get(ctx context.Context, cookieHash string) (*Session
 	if n == nil || n.kv == nil || cookieHash == "" {
 		return nil, ErrSessionNotFound
 	}
+	n.mu.RLock()
+	watch := n.projectionWatch
+	n.mu.RUnlock()
 	entry, err := n.kv.Get(ctx, cookieHash)
 	if err != nil {
 		return nil, ErrSessionNotFound
@@ -111,6 +116,7 @@ func (n *NATSSessionStore) Get(ctx context.Context, cookieHash string) (*Session
 	if err != nil {
 		return nil, ErrSessionNotFound
 	}
+	s.projection = &sessionProjection{n, watch, cookieHash, entry.Revision()}
 	return s, nil
 }
 

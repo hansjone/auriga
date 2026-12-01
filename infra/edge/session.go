@@ -26,6 +26,8 @@ type Session struct {
 	StepUpAt             time.Time `json:"stepUpAt"`
 	CSRFHash             string    `json:"csrfHash"`
 	Revoked              bool      `json:"-"`
+
+	projection *sessionProjection // metadata from the authoritative KV read; never serialized
 }
 
 // SessionStore looks up sessions by SHA-256 hex of the raw cookie value.
