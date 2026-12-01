@@ -105,7 +105,7 @@ func TestUACProjectionDeleteClosesEveryEdgeInstanceStreamAndAllowsRecovery(t *te
 			node = testNode(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/ws") {
 					ws := websocket.Server{Handshake: func(*websocket.Config, *http.Request) error { return nil }, Handler: func(c *websocket.Conn) {
-						defer c.Close()
+						defer func() { _ = c.Close() }()
 						for {
 							var value string
 							if websocket.Message.Receive(c, &value) != nil || websocket.Message.Send(c, value) != nil {
@@ -188,7 +188,7 @@ func TestUACProjectionDeleteClosesEveryEdgeInstanceStreamAndAllowsRecovery(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer openSocket.Close()
+			defer func() { _ = openSocket.Close() }()
 		}
 		requests = append(requests, request)
 		res := request()
@@ -196,7 +196,7 @@ func TestUACProjectionDeleteClosesEveryEdgeInstanceStreamAndAllowsRecovery(t *te
 			_ = res.Body.Close()
 			t.Fatalf("stream admission: %d", res.StatusCode)
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if _, err = io.ReadFull(res.Body, make([]byte, 1)); err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestUACProjectionDeleteClosesEveryEdgeInstanceStreamAndAllowsRecovery(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer renewed.Close()
+	defer func() { _ = renewed.Close() }()
 	if err = websocket.Message.Send(renewed, "recovered"); err != nil {
 		t.Fatal(err)
 	}
