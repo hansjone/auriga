@@ -7,18 +7,40 @@ import { createHash } from 'node:crypto';
  * A missing capability cannot be turned into a successful installation report.
  * @param {any} ctx */
 export function catalogHost(ctx) {
+  /** @type {any} */
+  let skillsCtx = null;
+  /** @type {any} */
+  let sessionCtx = null;
+  const usesCordisInject = typeof ctx?.inject === 'function';
+  if (usesCordisInject) {
+    ctx.inject(['skills'], (/** @type {any} */ scoped) => {
+      skillsCtx = scoped;
+      scoped.on?.('dispose', () => {
+        if (skillsCtx === scoped) skillsCtx = null;
+      });
+    });
+    ctx.inject(['sessionController'], (/** @type {any} */ scoped) => {
+      sessionCtx = scoped;
+      scoped.on?.('dispose', () => {
+        if (sessionCtx === scoped) sessionCtx = null;
+      });
+    });
+  }
+  const getSkills = () => (usesCordisInject ? skillsCtx?.skills : ctx?.skills);
+  const getSessionController = () =>
+    usesCordisInject ? sessionCtx?.sessionController : ctx?.sessionController;
   return {
     /** Read all globally visible native skills without loading content or creating sessions. */
     async list() {
-      if (typeof ctx?.skills?.list !== 'function')
-        refuse('resource.apply_failed');
+      const skills = getSkills();
+      if (typeof skills?.list !== 'function') refuse('resource.apply_failed');
       // skills.list for the current cwd is a complete observation; only an
       // explicit snapshot may report incomplete discovery as unknown.
       const snapshot =
-        typeof ctx.skills.snapshot === 'function'
-          ? await ctx.skills.snapshot({ cwd: process.cwd() })
+        typeof skills.snapshot === 'function'
+          ? await skills.snapshot({ cwd: process.cwd() })
           : {
-              skills: await ctx.skills.list({ cwd: process.cwd() }),
+              skills: await skills.list({ cwd: process.cwd() }),
               complete: true,
             };
       if (!Array.isArray(snapshot.skills)) refuse('resource.apply_failed');
@@ -35,10 +57,10 @@ export function catalogHost(ctx) {
     },
     /** Public, read-only known-root check; never creates a session. @param {string} name */
     async inspect(name) {
-      if (typeof ctx?.skills?.list !== 'function')
-        return [{ provider: 'unknown' }];
+      const skills = getSkills();
+      if (typeof skills?.list !== 'function') return [{ provider: 'unknown' }];
       try {
-        return (await ctx.skills.list({ cwd: process.cwd() }))
+        return (await skills.list({ cwd: process.cwd() }))
           .filter((/** @type {any} */ row) => row.name === name)
           .map((/** @type {any} */ row) => ({
             provider: row.provider,
@@ -50,12 +72,14 @@ export function catalogHost(ctx) {
     },
     /** @param {string} name @param {string} preset */
     async observe(name, preset = 'standard') {
+      const skills = getSkills();
+      const sessionController = getSessionController();
       if (
         !['cordis', 'standard', 'ptc'].includes(preset) ||
-        !ctx?.sessionController?.create ||
-        !ctx?.sessionController?.resolveAgent ||
-        !ctx?.skills?.list ||
-        !ctx?.skills?.get ||
+        !sessionController?.create ||
+        !sessionController?.resolveAgent ||
+        !skills?.list ||
+        !skills?.get ||
         !process.argv[1]
       )
         refuse('resource.apply_failed');
@@ -63,20 +87,18 @@ export function catalogHost(ctx) {
       const { scopeOf } = await import(
         pathToFileURL(require.resolve('@deepseek-ai/dsh-scope')).href
       );
-      const session = await ctx.sessionController.create({
+      const session = await sessionController.create({
         cwd: process.cwd(),
         agentPreset: preset,
       });
-      const resolved = await ctx.sessionController.resolveAgent(
-        session.sessionId,
-      );
+      const resolved = await sessionController.resolveAgent(session.sessionId);
       if (!resolved.agent || resolved.error) refuse('resource.apply_failed');
       const scope = scopeOf(resolved.agent.ctx);
       if (!scope) refuse('resource.apply_failed');
       const options = { cwd: process.cwd(), scope },
-        rows = await ctx.skills.list(options),
+        rows = await skills.list(options),
         found = rows.find((/** @type {any} */ row) => row.name === name);
-      const loaded = await ctx.skills.get(name, options);
+      const loaded = await skills.get(name, options);
       if (!found || !loaded)
         return { state: 'pending_restart', sessionId: session.sessionId };
       return {
