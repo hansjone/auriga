@@ -268,7 +268,7 @@ final class UacSessions implements VerifiedAuthorDepartment {
     if (!session.has("uacCredentialId")) return !session.has("uacSessionBinding");
     ObjectNode credential = credentialFor(session);
     return credential != null
-        && !session.path("uacRecoveryPending").asBoolean()
+        && !session.has("uacRecoveryIdleExpiresAt")
         && !pastRetryDeadline(credential, session);
   }
 
@@ -276,7 +276,7 @@ final class UacSessions implements VerifiedAuthorDepartment {
     if (!session.has("uacCredentialId")) return false;
     ObjectNode credential = credentialFor(session);
     return credential != null
-        && (session.path("uacRecoveryPending").asBoolean()
+        && (session.has("uacRecoveryIdleExpiresAt")
             || credential.path("recoverableTransport").asBoolean()
                 && pastRetryDeadline(credential, session));
   }

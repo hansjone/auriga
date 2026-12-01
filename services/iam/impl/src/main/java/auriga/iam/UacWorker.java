@@ -337,7 +337,8 @@ final class UacWorker
     if (credential.has("retryAt")) job.set("retryAt", credential.path("retryAt"));
     if (credential.has("retryDeadline")) job.set("retryDeadline", credential.path("retryDeadline"));
     var dueSessions = Json.MAPPER.createArrayNode();
-    for (ObjectNode candidate : store.uacDueSessions(credential.path("id").asString(), now))
+    for (ObjectNode candidate :
+        store.uacDueSessions(credential.path("id").asString(), session.path("id").asString(), now))
       if (candidate.path("uacCredentialId").equals(credential.path("id"))
           && !candidate.path("revoked").asBoolean()
           && candidate.has("nextRevalidateAt")) {
@@ -644,9 +645,13 @@ final class UacWorker
       done(job);
       return "skipped";
     }
+    if (Set.of("business_rejected", "identity_mismatch")
+        .contains(result.path("failureClass").asString(""))) {
+      invalidate(credential, "revalidation_rejected");
+      done(job);
+      return "failure";
+    }
     if (credential.has("retryDeadline")
-        && !Set.of("business_rejected", "identity_mismatch")
-            .contains(result.path("failureClass").asString(""))
         && !uac.clock
             .instant()
             .isBefore(Instant.parse(credential.path("retryDeadline").asString()))) {
@@ -682,17 +687,7 @@ final class UacWorker
         credential.put("version", credential.path("version").asLong() + 1);
         credential.put("updatedAt", now.toString());
       }
-      for (String field :
-          List.of(
-              "recoverableTransport",
-              "leaseToken",
-              "leaseUntil",
-              "retryAt",
-              "retryDeadline",
-              "roundPolicy",
-              "roundStartedAt",
-              "attempt",
-              "roundSessions")) credential.remove(field);
+      clearRound(credential);
       store.save("uac_credential", credential);
       ObjectNode policy = uac.policy.policy();
       for (JsonNode due : job.path("dueSessions")) {
@@ -701,7 +696,11 @@ final class UacWorker
             || !session.path("authGeneration").equals(due.path("generation"))
             || !session.path("nextRevalidateAt").equals(due.path("due"))
             || !canRevalidate(session)) continue;
-        session.remove("uacRecoveryPending");
+        if (session.has("uacRecoveryIdleExpiresAt")) {
+          session.set("idleExpiresAt", session.path("uacRecoveryIdleExpiresAt"));
+          session.remove("uacRecoveryIdleExpiresAt");
+          session.remove("uacRecoveryProbeAt");
+        }
         Instant next = now.plusSeconds(policy.path("intervalSeconds").asLong());
         session.put("lastRevalidatedAt", now.toString());
         session.put("nextRevalidateAt", next.toString());
@@ -727,9 +726,7 @@ final class UacWorker
       invalidate(credential, "revalidation_unreachable");
       return "failure";
     }
-    if (department
-        || Set.of("business_rejected", "identity_mismatch")
-            .contains(result.path("failureClass").asString())) {
+    if (department) {
       invalidate(credential, "revalidation_rejected");
       done(job);
       return "failure";
@@ -768,17 +765,15 @@ final class UacWorker
           && hasNativeDevice(session)
           && (uac.sessions.valid(session) || uac.sessions.uacUnavailable(session))) {
         // The old authorization window ends here. Only the original device generation can recover.
-        uac.sessions.suspendUac(session);
+        Instant retry =
+            uac.clock
+                .instant()
+                .plusSeconds(
+                    Math.max(
+                        30, credential.path("roundPolicy").path("retryIntervalSeconds").asLong()));
+        uac.sessions.suspendUac(session, retry);
         ObjectNode job = store.get("uac_job", "revalidate:" + session.path("id").asString(), true);
-        if (job != null && !job.path("done").asBoolean())
-          release(
-              job,
-              uac.clock
-                  .instant()
-                  .plusSeconds(
-                      Math.max(
-                          30,
-                          credential.path("roundPolicy").path("retryIntervalSeconds").asLong())));
+        if (job != null && !job.path("done").asBoolean()) release(job, retry);
       } else {
         uac.sessions.revokeOne(session, reason);
       }

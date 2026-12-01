@@ -115,7 +115,42 @@ class UacFlowPostgresTest {
     final String token = Secrets.random(), replacement = Secrets.random();
     final String envelopeKey = UacProviderPostgresTest.key();
 
+    final SigningKeys portalKeys;
+    final TokenService portalSigner;
+    final AtomicReference<Set<String>> portalPermissions =
+        new AtomicReference<>(Set.of("resource.packages.read"));
+
     Fixture(String strategy, int retries) throws Exception {
+      this(strategy, retries, false);
+    }
+
+    Fixture(String strategy, int retries, boolean signPortalTokens) throws Exception {
+      if (signPortalTokens) {
+        var key =
+            new com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256)
+                .keyID(UUID.randomUUID().toString())
+                .generate();
+        portalKeys = mock(SigningKeys.class);
+        when(portalKeys.current()).thenReturn(key);
+        when(portalKeys.jwks())
+            .thenReturn(Json.object("keys", List.of(Json.read(key.toPublicJWK().toJSONString()))));
+        var resolver = mock(PermissionResolver.class);
+        when(resolver.resolve(tenant, account.toString(), "portal"))
+            .thenAnswer(i -> portalPermissions.get());
+        when(resolver.resolve(tenant, account.toString(), "device"))
+            .thenReturn(Set.of("auriga.connect.collab.use"));
+        portalSigner =
+            new TokenService(
+                portalKeys,
+                new ContractSchemas(),
+                resolver,
+                time,
+                "https://portal.example.com",
+                Map.of());
+      } else {
+        portalKeys = null;
+        portalSigner = mock(TokenService.class);
+      }
       server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       origin = "http://127.0.0.1:" + server.getAddress().getPort();
       verifyBody.set(
@@ -199,8 +234,7 @@ class UacFlowPostgresTest {
       var providers =
           new ProviderManager(store, registry, secrets, audit, time, "https://portal.example.com");
       sessions =
-          new SessionManager(
-              store, mock(SessionKv.class), mock(TokenService.class), time, events, audit);
+          new SessionManager(store, mock(SessionKv.class), portalSigner, time, events, audit);
       var config = new UacProviderService(store, providers, adapter, sessions, audit, time);
       var policy =
           new UacRevalidationConfiguration(
@@ -366,29 +400,34 @@ class UacFlowPostgresTest {
     final SigningKeys keys;
     final org.springframework.test.web.servlet.MockMvc mvc;
     final String origin;
-    String sid, access, refresh, device;
+    String sid, access, refresh, device, cookie;
 
     NativeApi(Fixture f) throws Exception {
       this.f = f;
-      var key =
-          new com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256)
-              .keyID(UUID.randomUUID().toString())
-              .generate();
-      keys = mock(SigningKeys.class);
-      when(keys.current()).thenReturn(key);
-      when(keys.jwks())
-          .thenReturn(Json.object("keys", List.of(Json.read(key.toPublicJWK().toJSONString()))));
-      var permissions = mock(PermissionResolver.class);
-      when(permissions.resolve(f.tenant, f.account.toString(), "device"))
-          .thenReturn(Set.of("auriga.connect.collab.use"));
-      tokens =
-          new TokenService(
-              keys,
-              new ContractSchemas(),
-              permissions,
-              f.time,
-              "https://portal.example.com",
-              Map.of());
+      if (f.portalKeys != null) {
+        keys = f.portalKeys;
+        tokens = f.portalSigner;
+      } else {
+        var key =
+            new com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256)
+                .keyID(UUID.randomUUID().toString())
+                .generate();
+        keys = mock(SigningKeys.class);
+        when(keys.current()).thenReturn(key);
+        when(keys.jwks())
+            .thenReturn(Json.object("keys", List.of(Json.read(key.toPublicJWK().toJSONString()))));
+        var permissions = mock(PermissionResolver.class);
+        when(permissions.resolve(f.tenant, f.account.toString(), "device"))
+            .thenReturn(Set.of("auriga.connect.collab.use"));
+        tokens =
+            new TokenService(
+                keys,
+                new ContractSchemas(),
+                permissions,
+                f.time,
+                "https://portal.example.com",
+                Map.of());
+      }
       oauth =
           new OAuthProvider(
               store,
@@ -445,7 +484,10 @@ class UacFlowPostgresTest {
                   "S256"));
       var challenge = f.call(() -> f.flow.create(body, "portal", origin, "127.0.0.1", null, null));
       f.run();
-      sid = f.complete(challenge).session().session().path("id").asString();
+      var issuedSession =
+          TokenService.withSigningKey(f.portalSigner, () -> f.complete(challenge)).session();
+      sid = issuedSession.session().path("id").asString();
+      cookie = issuedSession.cookie();
       var issued =
           f.call(
               () ->
@@ -516,7 +558,7 @@ class UacFlowPostgresTest {
   @CsvSource({"token-verify,503", "department,503", "department,429"})
   void approvedDesktopStopsThenRecoversOnOriginalGrantOverHttp(String strategy, int upstream)
       throws Exception {
-    try (var f = new Fixture(strategy, 1)) {
+    try (var f = new Fixture(strategy, 1, true)) {
       // Keep the backing session live across the independent three-day access token limit.
       f.call(
           () ->
@@ -530,11 +572,47 @@ class UacFlowPostgresTest {
       var api = new NativeApi(f);
       api.connect();
       api.identity("device-profile", api.access, 200);
+      assertTrue(
+          f.portalSigner
+              .verify(f.session(api.sid).path("accessToken").asString())
+              .path("perms")
+              .toString()
+              .contains("resource.packages.read"));
+      var originalIdle = f.session(api.sid).path("idleExpiresAt");
       api.outage(strategy, upstream);
-      assertTrue(f.session(api.sid).path("uacRecoveryPending").asBoolean());
+      assertEquals(Instant.EPOCH.toString(), f.session(api.sid).path("idleExpiresAt").asString());
+      assertTrue(f.session(api.sid).has("uacRecoveryIdleExpiresAt"));
       for (String endpoint : List.of("device-session", "device-profile"))
         api.identity(endpoint, api.access, 503);
       api.refresh(api.refresh, 503);
+      var otherTenant = UUID.randomUUID();
+      assertEquals(
+          "common.forbidden",
+          assertThrows(
+                  AurigaException.class,
+                  () ->
+                      TenantContext.call(
+                          otherTenant, () -> api.oauth.nativeIdentity(api.access, true)))
+              .errorCode()
+              .code());
+      assertEquals(
+          "iam.invalid_client",
+          assertThrows(
+                  AurigaException.class,
+                  () ->
+                      TenantContext.call(
+                          otherTenant,
+                          () ->
+                              api.oauth.token(
+                                  Map.of(
+                                      "grant_type",
+                                      "refresh_token",
+                                      "client_id",
+                                      "inline-test",
+                                      "refresh_token",
+                                      api.refresh))))
+              .errorCode()
+              .code());
       assertEquals("invalid_grant", api.refresh(Secrets.random(), 400).path("error").asString());
       assertNull(
           f.call(
@@ -544,11 +622,31 @@ class UacFlowPostgresTest {
       f.time.advance(TokenService.ACCESS_TTL_SECONDS);
       api.identity("device-session", api.access, 401);
       api.refresh(api.refresh, 503);
+      f.portalPermissions.set(Set.of());
+      f.call(
+          () -> {
+            f.sessions.permissionsChanged(f.account.toString());
+            return null;
+          });
       f.verifyStatus.set(200);
       f.departmentStatus.set(200);
       f.run();
-      assertFalse(f.session(api.sid).has("uacRecoveryPending"));
+      assertFalse(f.session(api.sid).has("uacRecoveryIdleExpiresAt"));
+      assertEquals(originalIdle, f.session(api.sid).path("idleExpiresAt"));
       var renewed = api.refresh(api.refresh, 200);
+      var introspected =
+          f.call(
+              () ->
+                  f.sessions.introspect(
+                      auriga.contracts.iam.v1.IntrospectSessionRequest.newBuilder()
+                          .setSessionToken(api.cookie)
+                          .setAudience(
+                              auriga.contracts.iam.v1.SessionAudience.SESSION_AUDIENCE_PORTAL)
+                          .build()));
+      assertTrue(introspected.getActive());
+      assertTrue(f.portalSigner.verify(introspected.getAccessToken()).path("perms").isEmpty());
+      assertEquals(
+          introspected.getAccessToken(), f.session(api.sid).path("accessToken").asString());
       String access = renewed.path("access_token").asString();
       assertEquals(api.device, api.tokens.verify(access).path("did").asString());
       api.identity("device-profile", access, 200);
@@ -563,6 +661,120 @@ class UacFlowPostgresTest {
     }
   }
 
+  @Test
+  void overdueDesktopGroupLargerThanOneBatchCannotStarveItsLastSource() throws Exception {
+    try (var f = new Fixture("token-verify", 0)) {
+      var api = new NativeApi(f);
+      api.connect();
+      List<String> ids =
+          f.call(
+              () ->
+                  store.tx(
+                      () -> {
+                        var group = new ArrayList<>(List.of(api.sid));
+                        var original = store.byId("session", api.sid, false);
+                        var device = store.get("device", api.device, false);
+                        var probe = store.get("uac_job", "revalidate:" + api.sid, false);
+                        for (int i = 1; i <= 50; i++) {
+                          var session = original.deepCopy();
+                          var row =
+                              store.insert(
+                                  "session",
+                                  Secrets.hash(Secrets.random()),
+                                  session,
+                                  Instant.parse(session.path("expiresAt").asString()));
+                          String id = row.path("id").asString();
+                          long generation = i + 1;
+                          row.put("sessionId", id);
+                          row.put("authGeneration", generation);
+                          row.withObject("/uacSessionBinding")
+                              .put("sourceSessionId", id)
+                              .put("authGeneration", generation);
+                          if (i == 50)
+                            row.put(
+                                "nextRevalidateAt",
+                                Instant.parse(row.path("nextRevalidateAt").asString())
+                                    .plusSeconds(1)
+                                    .toString());
+                          store.save("session", row);
+                          String did = UUID.randomUUID().toString();
+                          var bound = device.deepCopy().put("deviceId", did).put("sessionId", id);
+                          bound.set("uacSessionBinding", row.path("uacSessionBinding"));
+                          store.insert("device", did, bound, null);
+                          var job =
+                              probe
+                                  .deepCopy()
+                                  .put("sessionId", id)
+                                  .put("authGeneration", generation);
+                          job.set("nextRevalidateAt", row.path("nextRevalidateAt"));
+                          store.insert("uac_job", "revalidate:" + id, job, null);
+                          group.add(id);
+                        }
+                        return group;
+                      }));
+      f.verifyStatus.set(503);
+      f.time.advance(7232);
+      f.run();
+      for (var id : ids) assertTrue(f.session(id).has("uacRecoveryIdleExpiresAt"), id);
+      f.time.advance(30);
+      f.run();
+      for (var id : ids)
+        assertTrue(
+            Instant.parse(f.session(id).path("uacRecoveryProbeAt").asString())
+                .isAfter(f.time.instant()),
+            id);
+      f.verifyStatus.set(200);
+      f.time.advance(30);
+      f.run();
+      for (var id : ids) {
+        assertFalse(f.session(id).has("uacRecoveryIdleExpiresAt"), id);
+        assertTrue(f.session(id).has("lastRevalidatedAt"), id);
+      }
+    }
+  }
+
+  @Test
+  void explicitCompanyRejectionAtRetryDeadlineStillRevokesPortalSource() throws Exception {
+    try (var f = new Fixture("token-verify", 1)) {
+      String sid = f.login().session().session().path("id").asString();
+      f.run();
+      f.verifyBody.set(Json.object("missing", "codes"));
+      f.time.advance(7231);
+      f.run();
+      f.verifyBody.set(
+          Json.object("code", Json.object("code", "rejected"), "bo", Json.object("code", "0000")));
+      f.verifyEntered.set(new CountDownLatch(1));
+      f.verifyRelease.set(new CountDownLatch(1));
+      f.time.advance(5);
+      var worker = CompletableFuture.supplyAsync(f::run);
+      try {
+        assertTrue(f.verifyEntered.get().await(10, TimeUnit.SECONDS));
+        f.time.advance(4);
+      } finally {
+        f.verifyRelease.get().countDown();
+      }
+      worker.get(15, TimeUnit.SECONDS);
+      assertTrue(f.session(sid).path("revoked").asBoolean());
+      assertThrows(AurigaException.class, () -> f.read(sid));
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"department,200", "department,403", "token-verify,200", "token-verify,403"})
+  void malformedOversizedResponseDoesNotSuspendNativeDevice(String strategy, int status)
+      throws Exception {
+    try (var f = new Fixture(strategy, 1)) {
+      var api = new NativeApi(f);
+      api.connect();
+      var oversized = Json.object("padding", "x".repeat(UacTokenVerification.MAX_BODY));
+      if ("department".equals(strategy)) f.departmentBody.set(oversized);
+      else f.verifyBody.set(oversized);
+      api.outage(strategy, status);
+      assertTrue(f.session(api.sid).path("revoked").asBoolean());
+      assertEquals("invalid_grant", api.refresh(api.refresh, 400).path("error").asString());
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -574,12 +786,22 @@ class UacFlowPostgresTest {
         "idle",
         "absolute",
         "rejected",
-        "mismatch"
+        "mismatch",
+        "departmentRejected",
+        "departmentMismatch",
+        "replay",
+        "binding"
       })
   void suspendedDesktopCannotUndoAuthorityLoss(String reason) throws Exception {
-    try (var f = new Fixture("token-verify", 1)) {
+    String strategy = reason.startsWith("department") ? "department" : "token-verify";
+    try (var f = new Fixture(strategy, 1)) {
       var api = new NativeApi(f);
       api.connect();
+      String predecessor = api.refresh;
+      if ("replay".equals(reason)) {
+        api.refresh = api.refresh(predecessor, 200).path("refresh_token").asString();
+        assertNotEquals(predecessor, api.refresh);
+      }
       Runnable revoke =
           () ->
               f.call(
@@ -588,13 +810,17 @@ class UacFlowPostgresTest {
                     return null;
                   });
       if ("before".equals(reason)) revoke.run();
-      api.outage("token-verify", 503);
-      if (!"before".equals(reason))
-        assertTrue(f.session(api.sid).path("uacRecoveryPending").asBoolean());
+      api.outage(strategy, 503);
+      if (!"before".equals(reason)) assertTrue(f.session(api.sid).has("uacRecoveryIdleExpiresAt"));
       f.verifyStatus.set(200);
+      f.departmentStatus.set(200);
       f.time.advance(30);
       switch (reason) {
         case "during" -> revoke.run();
+        case "replay" -> {
+          assertEquals("invalid_grant", api.refresh(predecessor, 400).path("error").asString());
+          assertTrue(f.session(api.sid).path("revoked").asBoolean());
+        }
         case "inflight" -> {
           f.verifyEntered.set(new CountDownLatch(1));
           f.verifyRelease.set(new CountDownLatch(1));
@@ -618,6 +844,24 @@ class UacFlowPostgresTest {
                           var account = store.get("account", f.account.toString(), true);
                           account.put("status", "inactive");
                           store.save("account", account);
+                          return null;
+                        }));
+        case "departmentRejected" -> f.departmentBody.set(Json.object("ok", false));
+        case "departmentMismatch" ->
+            f.departmentBody.set(
+                Json.object(
+                    "ok",
+                    true,
+                    "rows",
+                    List.of(Json.object("employee", "different", "department", "Test"))));
+        case "binding" ->
+            f.call(
+                () ->
+                    store.tx(
+                        () -> {
+                          var device = store.get("device", api.device, true);
+                          device.withObject("/uacSessionBinding").put("authGeneration", 99999);
+                          store.save("device", device);
                           return null;
                         }));
         case "idle" -> f.time.advance(86400);

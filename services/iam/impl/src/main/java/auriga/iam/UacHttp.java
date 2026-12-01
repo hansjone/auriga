@@ -23,6 +23,15 @@ final class UacHttp {
     InetAddress[] resolve(String host) throws UnknownHostException;
   }
 
+  static final class ResponseLimitExceeded extends IOException {
+    final int status;
+
+    ResponseLimitExceeded(int status) {
+      super("UAC response limit exceeded");
+      this.status = status;
+    }
+  }
+
   record Response(int status, byte[] body, Map<String, List<String>> headers) {
     Response(int status, byte[] body) {
       this(status, body, Map.of());
@@ -260,13 +269,13 @@ final class UacHttp {
               if (entity == null) return new Response(response.getCode(), new byte[0], received);
               if (entity.getContentLength() > maximum) {
                 request.cancel();
-                throw new IOException("UAC response limit exceeded");
+                throw new ResponseLimitExceeded(response.getCode());
               }
               try (var input = entity.getContent()) {
                 byte[] bytes = input.readNBytes(maximum + 1);
                 if (bytes.length > maximum) {
                   request.cancel();
-                  throw new IOException("UAC response limit exceeded");
+                  throw new ResponseLimitExceeded(response.getCode());
                 }
                 return new Response(response.getCode(), bytes, received);
               }

@@ -236,14 +236,21 @@ public final class IamStore {
         java.sql.Timestamp.from(now));
   }
 
-  List<ObjectNode> uacDueSessions(String credential, Instant now) {
+  // Always include the job that acquired the lease. The remaining slots prioritize sources
+  // reaching their first deadline before suspended sources whose next probe is due.
+  List<ObjectNode> uacDueSessions(String credential, String source, Instant now) {
     return jdbc.query(
         "SELECT data::text FROM iam.session WHERE tenant_id=? AND uac_credential_id=? AND data->>'revoked'='false'"
-            + " AND (data->>'nextRevalidateAt')::timestamptz<=? ORDER BY (data->>'nextRevalidateAt')::timestamptz,id LIMIT 50",
+            + " AND (data->>'nextRevalidateAt')::timestamptz<=?"
+            + " AND (data->>'uacRecoveryProbeAt' IS NULL OR (data->>'uacRecoveryProbeAt')::timestamptz<=?)"
+            + " ORDER BY CASE WHEN id=? THEN 0 WHEN data->>'uacRecoveryProbeAt' IS NULL THEN 1 ELSE 2 END,"
+            + " COALESCE(data->>'uacRecoveryProbeAt',data->>'nextRevalidateAt')::timestamptz,id LIMIT 50",
         (rs, i) -> Json.read(rs.getString(1)),
         TenantContext.require(),
         UUID.fromString(credential),
-        java.sql.Timestamp.from(now));
+        java.sql.Timestamp.from(now),
+        java.sql.Timestamp.from(now),
+        UUID.fromString(source));
   }
 
   private final ThreadLocal<List<Runnable>> postReleaseCallbacks = new ThreadLocal<>();
