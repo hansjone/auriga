@@ -90,6 +90,7 @@ class OrgInvitationIntegrityTest {
             events,
             Clock.systemUTC(),
             DeploymentAccess.load(OrgJson.MAPPER.writeValueAsBytes(data)));
+    svc.initializeBuiltinPermissions();
     store.tenant(
         FOREIGN,
         () -> {
@@ -467,6 +468,166 @@ class OrgInvitationIntegrityTest {
     } catch (AurigaException e) {
       return e.errorCode().code();
     }
+  }
+
+  @Test
+  void ordinaryInviteRequiresInviterCanGrantBuiltinMemberFloor() {
+    UUID limited = UuidV7.next();
+    UUID leanRole = UuidV7.next();
+    store.tenant(
+        TENANT,
+        () -> {
+          store.insertMember(
+              new OrgStore.MemberRow(
+                  limited,
+                  "delegated",
+                  "delegated@example.com",
+                  "member",
+                  "active",
+                  1,
+                  Instant.now(),
+                  null,
+                  null));
+          OrgArrays.update(
+              store.jdbc(),
+              "INSERT INTO role(id,tenant_id,key,name_en,name_zh,builtin,permissions)"
+                  + " VALUES (?,?,?,?,?,false,?)",
+              leanRole,
+              TENANT,
+              "invite-only",
+              "Invite only",
+              "仅邀请",
+              new String[] {"org.invitations.write", "org.members.read"});
+          store
+              .jdbc()
+              .update(
+                  "INSERT INTO role_binding(id,tenant_id,role_id,subject_type,subject_id) VALUES (?,?,?,'member',?)",
+                  UuidV7.next(),
+                  TENANT,
+                  leanRole,
+                  limited);
+          return null;
+        });
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            asInviter(
+                limited,
+                () ->
+                    svc.createInvitation(
+                        null, "member", "member", List.of(), List.of(), null, null, 1)));
+    ObjectNode invitation =
+        asInviter(
+            actor,
+            () ->
+                svc.createInvitation(
+                    null, "member", "member", List.of(role), List.of(), null, null, 1));
+    UUID account = UuidV7.next();
+    ObjectNode member = redeem(invitation, account);
+    assertTrue(member.path("roleKeys").toString().contains("\"member\""));
+    assertTrue(
+        TenantContext.call(
+            TENANT,
+            () ->
+                svc.getEffectivePermissions(account)
+                    .permissions()
+                    .contains("resource.packages.read")));
+    ObjectNode external =
+        asInviter(
+            actor,
+            () ->
+                svc.createInvitation(
+                    null, "guest", "external", List.of(), List.of(), null, null, 1));
+    UUID guest = UuidV7.next();
+    ObjectNode guestMember = redeem(external, guest);
+    assertFalse(guestMember.path("roleKeys").toString().contains("\"member\""));
+    assertEquals(
+        0,
+        count(
+            "role_binding", "subject_id='" + guest + "' AND role_id='" + OrgIds.ROLE_MEMBER + "'"));
+    store.tenant(
+        TENANT,
+        () -> {
+          // Pre-upgrade invite: empty roles, created by a limited grantor, still blocked at redeem.
+          OrgArrays.update(
+              store.jdbc(),
+              "INSERT INTO invitation(id,tenant_id,code_hash,status,display_name,member_type,role_ids,group_ids,provider_ids,max_uses,uses,expires_at,created_by,created_at)"
+                  + " VALUES (?,?,?,'active','stale','member',?,?,?,1,0,?,?,?)",
+              UuidV7.next(),
+              TENANT,
+              OrgService.hashCode("stale-invite"),
+              new UUID[0],
+              new UUID[0],
+              new UUID[0],
+              java.sql.Timestamp.from(Instant.now().plusSeconds(3600)),
+              limited,
+              java.sql.Timestamp.from(Instant.now()));
+          return null;
+        });
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            TenantContext.call(
+                TENANT,
+                () -> svc.redeemInvitation("stale-invite", UuidV7.next(), "stale", null, null)));
+    // Self-redeem must not count role bindings written in this same transaction.
+    // Listing builtin member in role_ids would previously bind first and then pass the floor check.
+    store.tenant(
+        TENANT,
+        () -> {
+          OrgArrays.update(
+              store.jdbc(),
+              "INSERT INTO invitation(id,tenant_id,code_hash,status,display_name,member_type,role_ids,group_ids,provider_ids,max_uses,uses,expires_at,created_by,created_at)"
+                  + " VALUES (?,?,?,'active','self','member',?,?,?,1,0,?,?,?)",
+              UuidV7.next(),
+              TENANT,
+              OrgService.hashCode("self-redeem"),
+              new UUID[] {OrgIds.ROLE_MEMBER},
+              new UUID[0],
+              new UUID[0],
+              java.sql.Timestamp.from(Instant.now().plusSeconds(3600)),
+              limited,
+              java.sql.Timestamp.from(Instant.now()));
+          return null;
+        });
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            TenantContext.call(
+                TENANT,
+                () -> svc.redeemInvitation("self-redeem", limited, "delegated", null, null)));
+    assertEquals(0, count("invitation_redemption", "account_id='" + limited + "'"));
+    assertEquals(
+        0,
+        count(
+            "role_binding",
+            "subject_id='" + limited + "' AND role_id='" + OrgIds.ROLE_MEMBER + "'"));
+    assertEquals(
+        0,
+        count("invitation", "code_hash='" + OrgService.hashCode("self-redeem") + "' AND uses>0"));
+  }
+
+  private ObjectNode asInviter(
+      UUID account, java.lang.ScopedValue.CallableOp<ObjectNode, RuntimeException> work) {
+    return TenantContext.call(
+        TENANT,
+        () ->
+            RequestContext.start("invitation-integrity", null)
+                .withPrincipal(
+                    new AurigaPrincipal(
+                        account.toString(),
+                        TENANT,
+                        PrincipalType.USER,
+                        TokenContext.ADMIN,
+                        null,
+                        null,
+                        "member",
+                        List.of(),
+                        Set.of("org.invitations.write"),
+                        null,
+                        null,
+                        null))
+                .call(work));
   }
 
   private ObjectNode create(String kind, UUID id) {
