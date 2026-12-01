@@ -194,6 +194,10 @@ class UacFlowPostgresTest {
               }
               default -> throw new AssertionError();
             }
+            if (status == 0) {
+              exchange.close();
+              return;
+            }
             byte[] bytes = response.toString().getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, bytes.length);
             exchange.getResponseBody().write(bytes);
@@ -555,7 +559,13 @@ class UacFlowPostgresTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"token-verify,503", "department,503", "department,429"})
+  @CsvSource({
+    "token-verify,503",
+    "department,503",
+    "department,429",
+    "token-verify,0",
+    "department,0"
+  })
   void approvedDesktopStopsThenRecoversOnOriginalGrantOverHttp(String strategy, int upstream)
       throws Exception {
     try (var f = new Fixture(strategy, 1, true)) {

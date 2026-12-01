@@ -287,6 +287,13 @@ final class UacWorker
       return false;
     }
     if (credential.has("roundSessions") && !UacSessions.roundContains(credential, session)) {
+      // The sweep ran before job selection. A previous round may have crossed its
+      // cutoff in the meantime; enforce it before another source can replace it.
+      if (credential.has("retryDeadline")
+          && !now.isBefore(Instant.parse(credential.path("retryDeadline").asString()))) {
+        invalidate(credential, "revalidation_unreachable");
+        return false;
+      }
       boolean live = false;
       for (JsonNode member : credential.path("roundSessions")) {
         ObjectNode source = store.byId("session", member.path("id").asString(), false);
