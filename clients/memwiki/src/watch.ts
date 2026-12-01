@@ -1,5 +1,8 @@
 import { watch as fsWatch, type FSWatcher } from 'node:fs'
+import { lstat, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { safeResolve } from './core/ids.ts'
+import { computeRev } from './core/page.ts'
 
 const IGNORED = new Set(['.git', '.memwiki', '.trash', '.obsidian', 'node_modules'])
 
@@ -36,22 +39,31 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
     return parts.some(p => IGNORED.has(p.toLowerCase()))
   }
 
-  const shouldSkip = (rel: string) => {
-    const key = rel.replaceAll('\\', '/')
-    const marked = own.get(key)
+  const shouldSkip = async (rel: string) => {
+    const marked = own.get(rel)
     if (!marked) return false
     if (Date.now() > marked.until) {
-      own.delete(key)
+      own.delete(rel)
       return false
     }
-    return true
+    if (!marked.rev) return true
+    try {
+      const file = safeResolve(root, rel)
+      // The path may have been saved again by an editor inside the own-write
+      // window. Suppress only the exact revision written by this process.
+      return (await lstat(file)).isFile()
+        && computeRev(await readFile(safeResolve(root, rel))) === marked.rev
+    } catch {
+      return false
+    }
   }
 
-  const schedule = (rel: string) => {
-    if (closed || isIgnored(rel) || shouldSkip(rel)) return
+  const schedule = async (rel: string) => {
+    if (closed || isIgnored(rel)) return
     if (!/\.md$/i.test(rel) && rel !== 'memwiki.json') return
-    pending.add(rel.replaceAll('\\', '/'))
-    commitPending.add(rel.replaceAll('\\', '/'))
+    if (await shouldSkip(rel) || closed) return
+    pending.add(rel)
+    commitPending.add(rel)
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
       const batch = [...pending]
@@ -69,7 +81,7 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
   const onEvent = (eventType: string, filename: string | Buffer | null | undefined) => {
     if (!filename) return
     const name = typeof filename === 'string' ? filename : filename.toString()
-    schedule(name.replaceAll('\\', '/'))
+    void schedule(name.replaceAll('\\', '/'))
   }
 
   try {
@@ -110,9 +122,9 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
       await walk('')
       if (last.size) {
         for (const [rel, mtime] of next) {
-          if (last.get(rel) !== mtime) schedule(rel)
+          if (last.get(rel) !== mtime) void schedule(rel)
         }
-        for (const rel of last.keys()) if (!next.has(rel)) schedule(rel)
+        for (const rel of last.keys()) if (!next.has(rel)) void schedule(rel)
       }
       last = next
     }
