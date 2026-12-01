@@ -1,4 +1,5 @@
 import { BRAND_NAME } from './brand.mjs';
+import { GIT_RUNTIME_DIR } from './git-runtime.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
 import {
   cleanupDownloads,
@@ -565,6 +566,7 @@ export function launchEnv(
       : {}),
     DSH_HOME: dataHome,
     AURIGA_MEMWIKI_HOME: dataHome,
+    AURIGA_GIT_RUNTIME: join(dir, GIT_RUNTIME_DIR),
     // Keep the pnpm package store (plugin manager) with the user data, not the system.
     npm_config_store_dir: join(dataHome, 'pnpm-store'),
     [pathKey]: [...extra, base[pathKey]].filter(Boolean).join(delimiter),

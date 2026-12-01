@@ -152,7 +152,10 @@ jobs:
           expiry=$(node -e 'console.log(new Date(Date.now()+30*86400000).toISOString())')
           node scripts/make-release.mjs "payload=$INSTALLER_STAGE/payload" "archive=$INSTALLER_EXE" "exe=$INSTALLER_EXE" "output=$RUNNER_TEMP/installer" "sequence=$RELEASE_SEQUENCE" "minimumVersion=$MINIMUM_VERSION" "notAfter=$expiry" "workflowRun=$GITHUB_RUN_ID" "schema=$RELEASE_SCHEMA" "channel=$RELEASE_CHANNEL" "rolloutPercentage=$ROLLOUT" "rollbackFrom=$ROLLBACK_FROM"
       - name: Package checks (manifest, checksums, version lock, licences, pnpm, no secrets)
-        run: pnpm --filter @auriga/installer test
+        shell: pwsh
+        run: |
+          $env:AURIGA_TEST_GIT_RUNTIME = Join-Path $env:INSTALLER_STAGE 'payload/runtime/git'
+          pnpm --filter @auriga/installer test
       - name: Isolated install from the setup exe, launch, uninstall
         working-directory: clients/installer
         shell: pwsh

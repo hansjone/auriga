@@ -18,6 +18,7 @@ import { canonical } from '../../clients/installer/runtime/release.mjs';
 import { verifySignedInventory } from './trust.mjs';
 import { checkRequires, stampRequires } from './compat.mjs';
 import { assertToolsAllowed, readBaseline } from './baseline.mjs';
+import { GIT_LOCK } from '../../clients/installer/scripts/git-runtime.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const HASH = /^[a-f0-9]{64}$/;
@@ -62,7 +63,11 @@ export const BUILD_NODE_PIN = readBuildNodePin(ROOT, CLIENT_TARGET);
 export const BUILD_NODE = BUILD_NODE_PIN.version;
 export const BUILD_NODE_ZIP_SHA256 = BUILD_NODE_PIN.winX64ZipSha256;
 export function lockPathsForTarget(target = CLIENT_TARGET) {
-  return [...SHARED_LOCK_PATHS, clientPlatform(target).pythonLock];
+  return [
+    ...SHARED_LOCK_PATHS,
+    clientPlatform(target).pythonLock,
+    ...(target === 'win-x64' ? [GIT_LOCK] : []),
+  ];
 }
 /** @deprecated Prefer lockPathsForTarget(target); default remains win-x64. */
 export const LOCK_PATHS = lockPathsForTarget(CLIENT_TARGET);

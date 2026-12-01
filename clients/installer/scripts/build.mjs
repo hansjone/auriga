@@ -55,6 +55,11 @@ import {
   hostClientTarget,
 } from '../../../scripts/client-release/platform.mjs';
 import { assemblePython, pythonLockForTarget } from './python-runtime.mjs';
+import {
+  readGitLock,
+  prepareGitArchive,
+  stageGitRuntime,
+} from './git-runtime.mjs';
 import { packageMemwiki } from '../../memwiki/package.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -221,6 +226,9 @@ export function scanForSecrets(stage, tgz, work) {
         p.startsWith('/payload/' + DESKTOP_CORE_DIR + '/node_modules/'))) ||
     p.startsWith('/payload/tools/pnpm/node_modules/') ||
     p.startsWith('/payload/upstream/node/') ||
+    (p.startsWith('/payload/runtime/git/') &&
+      !p.endsWith('/auriga-git.json') &&
+      !p.endsWith('/SOURCE.txt')) ||
     (p.startsWith('/payload/runtime/python/') &&
       p !== '/payload/runtime/python/runtime.json') ||
     (p.startsWith('/payload/auriga/plugin/node_modules/') &&
@@ -418,6 +426,17 @@ export async function build(args) {
       offline,
       lockFile: pythonLockForTarget(target.target),
     });
+  }
+  const gitLock = readGitLock(resolve(installerDir, '../..'), target.target);
+  if (gitLock) {
+    const gitArchive = await prepareGitArchive(
+      gitLock,
+      inputs ? join(inputs.directory, 'runtime') : cache,
+      offline ? undefined : download,
+    );
+    stageGitRuntime(gitLock, gitArchive, payload, (archive, directory) =>
+      run(TAR, ['-xf', archive, '-C', directory]),
+    );
   }
 
   const app = join(payload, 'upstream', 'app');

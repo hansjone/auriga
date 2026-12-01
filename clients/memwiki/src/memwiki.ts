@@ -83,15 +83,15 @@ export class Memwiki {
   }
 
   /** Opens a vault: loads pages into the search index and starts the file watcher. */
-  static async open(config: MemwikiConfig, options: { watch?: boolean; autoPushAllowed?: () => Promise<boolean> } = {}): Promise<Memwiki> {
+  static async open(config: MemwikiConfig, options: { watch?: boolean; autoCommitAllowed?: () => Promise<boolean>; autoPushAllowed?: () => Promise<boolean> } = {}): Promise<Memwiki> {
     const wiki = new Memwiki(config)
     wiki.autoPushAllowed = options.autoPushAllowed
+    wiki.autoCommitAllowed = options.autoCommitAllowed
     await wiki.rebuildIndex()
     if (options.watch === false) return wiki
     wiki.watcher = watchVault(wiki.config.dir, {
       onExternalChange: async () => { await wiki.refreshFromDisk() },
       onExternalCommit: async (changed) => {
-        if (!wiki.config.git.autoCommit) return
         const pages = changed.filter(p => /\.md$/i.test(p) && !p.startsWith('.trash/') && !p.startsWith('.memwiki/'))
         if (!pages.length) return
         const sha = await wiki.tryCommit(pages, { agent: 'external', message: `[external] 外部编辑 ${pages.length} 个页面` })
@@ -251,8 +251,10 @@ export class Memwiki {
   }
 
   private async tryCommit(paths: string[], opts: { agent: string; message: string }): Promise<string | undefined> {
-    if (!this.config.git.autoCommit) return undefined
-    try { return await commit(this.config.dir, paths, opts) }
+    try {
+      if (!(this.autoCommitAllowed ? await this.autoCommitAllowed() : this.config.git.autoCommit)) return undefined
+      return await commit(this.config.dir, paths, opts)
+    }
     catch (e) {
       await recordGitActivity(this.config.dir, 'commit', gitFailure(e))
       console.warn('[memwiki] Git 提交失败，请查看版本管理状态')
@@ -266,6 +268,7 @@ export class Memwiki {
     this.pushTimer = setTimeout(() => { void this.doPush() }, 30_000)
   }
 
+  private autoCommitAllowed?: () => Promise<boolean>
   private autoPushAllowed?: () => Promise<boolean>
 
   private async doPush(): Promise<void> {

@@ -5,7 +5,7 @@ import { atomicWrite } from '../core/fs.ts'
 import { withLock } from '../core/lock.ts'
 import { MemwikiError } from '../types.ts'
 
-export interface DshConfig { dir?: string; useDefault?: boolean; autoPush?: boolean; autoPushByDir?: Record<string, boolean> }
+export interface DshConfig { dir?: string; useDefault?: boolean; autoPush?: boolean; autoCommit?: boolean; autoPushByDir?: Record<string, boolean>; autoCommitByDir?: Record<string, boolean> }
 export function dshConfigFile(home = os.homedir()): string { return path.join(home, '.dsh', 'dsh-memwiki.json') }
 
 export interface VaultLocationOptions {
@@ -36,15 +36,19 @@ export async function exists(file: string): Promise<boolean> {
 export function validateDshConfig(raw: unknown): DshConfig {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MemwikiError('INVALID_META', '记忆库设置格式无效')
   const c = raw as DshConfig
+  const invalidPreferences = (value: Record<string, boolean> | undefined) => value !== undefined &&
+    (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.entries(value).some(([dir, enabled]) => !path.isAbsolute(dir) || typeof enabled !== 'boolean'))
   if ((c.dir !== undefined && (typeof c.dir !== 'string' || !c.dir.trim() || c.useDefault === true)) ||
       (c.useDefault !== undefined && typeof c.useDefault !== 'boolean') ||
       (c.autoPush !== undefined && typeof c.autoPush !== 'boolean') ||
-      (c.autoPushByDir !== undefined && (!c.autoPushByDir || typeof c.autoPushByDir !== 'object' || Array.isArray(c.autoPushByDir) ||
-        Object.entries(c.autoPushByDir).some(([dir, value]) => !path.isAbsolute(dir) || typeof value !== 'boolean')))) {
+      (c.autoCommit !== undefined && typeof c.autoCommit !== 'boolean') ||
+      invalidPreferences(c.autoPushByDir) || invalidPreferences(c.autoCommitByDir)) {
     throw new MemwikiError('INVALID_META', '库目录或自动推送设置无效')
   }
   return { ...(c.dir !== undefined ? { dir: c.dir.trim() } : {}), ...(c.useDefault ? { useDefault: true } : {}),
-    ...(c.autoPush !== undefined ? { autoPush: c.autoPush } : {}), ...(c.autoPushByDir ? { autoPushByDir: c.autoPushByDir } : {}) }
+    ...(c.autoPush !== undefined ? { autoPush: c.autoPush } : {}), ...(c.autoPushByDir ? { autoPushByDir: c.autoPushByDir } : {}),
+    ...(c.autoCommit !== undefined ? { autoCommit: c.autoCommit } : {}), ...(c.autoCommitByDir ? { autoCommitByDir: c.autoCommitByDir } : {}) }
 }
 
 function pathKey(dir: string): string {
@@ -54,6 +58,11 @@ function pathKey(dir: string): string {
 
 export async function vaultKey(dir: string): Promise<string> {
   return pathKey(await physical(dir).catch(() => dir))
+}
+
+export async function savedAutoCommit(config: DshConfig, dir: string): Promise<boolean | undefined> {
+  const key = await vaultKey(dir)
+  return config.autoCommitByDir?.[key]
 }
 
 async function legacyWindowsKey(dir: string): Promise<string | undefined> {

@@ -15,6 +15,14 @@ node scripts/e2e.mjs --old <包目录或setup.exe> --sandbox <目录> --disposab
 
 本包是 pnpm 工作区成员 `@auriga/installer`，脚本只用 Node 内置模块。输出默认在已忽略的 `target/`。原生 E2E 会写入当前 Windows 用户的测试登记和快捷方式，请在一次性 Windows 测试用户或临时虚拟机中运行。
 
+## Git 运行时
+
+Windows x64 安装包包含官方 MinGit 2.56.1.windows.2。构建和离线开发套件使用同一 SHA-256 锁定归档。安装后文件位于当前版本的 `runtime/git`。归档保留 HTTPS、SSH、CA、凭据助手、运行依赖和上游许可。Linux x64 构建配方使用系统 Git。
+
+公共执行接口位于 `runtime/git-runtime.mjs`。它先检查 `AURIGA_GIT_PATH` 指定的绝对路径，再检查内置 Git，最后查询 PATH 中的系统 Git。子进程使用明确的工作目录和参数数组。仓库定位变量和全局配置的隔离只应用于子进程。
+
+Windows 内置 Git 可使用 Git Credential Manager。可信启动配置可用 `AURIGA_GIT_CREDENTIAL_HELPER`、`AURIGA_GIT_SSH`、`AURIGA_GIT_ASKPASS` 指定认证方式，也可用 `GIT_SSL_CAINFO` 提供 CA。TLS 校验保持开启。安装包内 `runtime/git/SOURCE.txt` 记录上游源码入口，`etc/package-versions.txt` 记录组件版本。发行方需要确认对应源码与二进制一同可取得。
+
 ## 插件故障恢复与升级回归
 
 启动分两阶段：`prepareForUpdate()` 只恢复可信写锁并确认受管进程全部停止；在持有版本/数据锁与桌面会话的前提下应用待更新包，再执行 `prepare()` 的共享技能资源对账。切换版本后先核对新包，再加载新版本的 Supervisor 和信任读取器。共享技能未完成隔离仍禁止业务启动，不可删除相关 `pendingIsolation` 或忽略异常绕过。

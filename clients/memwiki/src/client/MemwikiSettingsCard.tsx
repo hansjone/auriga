@@ -16,8 +16,8 @@ const versionLabels = {
   unavailable: '未检测到 Git', disabled: '未启用版本管理', parent: '当前目录位于另一个 Git 仓库内',
   local: '本地版本管理已启用', remote: '已配置 Git 远程', error: '无法读取 Git 状态',
 }
-const operationLabels = { commit: '提交', push: '自动推送', sync: '同步' }
-const outcomeLabels = { ok: '成功', failed: '失败，请检查 Git 配置和远程地址', conflict: '遇到冲突', denied: '认证或访问被拒绝', timeout: '超时，请检查网络', offline: '失败，无法连接远程', 'private-files': '已停止，Git 索引或历史含有本机私有文件' }
+const operationLabels = { init: '初始化', commit: '提交', push: '自动推送', sync: '同步' }
+const outcomeLabels = { ok: '成功', failed: '失败，请检查 Git 配置和远程地址', conflict: '遇到冲突', denied: '认证或访问被拒绝', timeout: '超时，请检查网络', offline: '失败，无法连接远程', sensitive: '已阻止，页面含疑似凭据', 'private-files': '已停止，Git 索引或历史含有本机私有文件' }
 
 /** Desktop settings section; password inputs are write-only and cleared on every attempt. */
 export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
@@ -25,6 +25,8 @@ export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
   const [status, setStatus] = useState<VaultStatus>()
   const [dirInput, setDirInput] = useState<string>()
   const [remoteInput, setRemoteInput] = useState<string>()
+  const [history, setHistory] = useState<{ id: string; author: string; at: string; summary: string }[]>()
+  const [removeRemote, setRemoveRemote] = useState(false)
   const [entries, setEntries] = useState<SecretMeta[]>([])
   const [protection, setProtection] = useState('')
   const [issues, setIssues] = useState<LintIssue[]>()
@@ -70,16 +72,20 @@ export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
     finally { setBusy(false) }
   }
   const saveLocation = async (next: { dir?: string; useDefault?: boolean }) => {
-    setConfig(await api.save(next)); setStatus(await api.status()); setIssues(undefined); setDirInput(undefined); setRemoteInput(undefined)
+    setConfig(await api.save(next)); setStatus(await api.status()); setIssues(undefined); setDirInput(undefined); setRemoteInput(undefined); setHistory(undefined); setRemoveRemote(false)
   }
-  const changeVersion = async (action: 'init' | 'remote' | 'sync') => {
+  const changeVersion = async (action: 'init' | 'remote' | 'removeRemote' | 'sync') => {
     try {
       const result = await api.version(action, action === 'remote' ? remoteInput : undefined)
       if (action === 'remote') setRemoteInput(undefined)
+      if (action === 'removeRemote') setRemoveRemote(false)
       if (result.sync?.pushed) setMessage('同步完成')
       else if (result.sync?.conflicts?.length) setError(`请处理冲突文件 ${result.sync.conflicts.join('、')}`)
       else if (result.sync?.pulled) setMessage('已拉取远程更新，推送未完成')
-    } finally { setStatus(await api.status()) }
+    } finally {
+      const [currentConfig, currentStatus] = await Promise.all([api.config(), api.status()])
+      setConfig(currentConfig); setStatus(currentStatus)
+    }
   }
   const version = status?.version
   return <section ref={section} aria-label="记忆库" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) revealController.current?.hide() }} style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '4px 4px 24px', color: 'var(--dsw-alias-label-primary, #1f2329)', fontSize: 13 }}>
@@ -121,27 +127,49 @@ export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
     <div style={field}>
       <strong>版本管理</strong>
       {version && <p style={{ margin: 0 }}>{versionLabels[version.state]}</p>}
-      {version?.activity && version.activity.outcome !== 'ok' && <p role="status" style={hint}>
+      {version?.initializing && <p role="status" style={hint}>初始 Git 提交待完成，记忆库仍可使用。</p>}
+      {version?.activity && <p role="status" style={hint}>
         最近一次{operationLabels[version.activity.action]}{outcomeLabels[version.activity.outcome]}
       </p>}
       {status?.valid && version?.state === 'disabled' && <div>
         <button style={button} disabled={busy} onClick={() => void run(() => changeVersion('init'))}>启用本地版本管理</button>
       </div>}
-      {status?.valid && version?.state === 'local' && <>
-        {remoteInput === undefined ? <div><button style={button} disabled={busy} onClick={() => setRemoteInput('')}>配置远程仓库</button></div> : <>
+      {status?.valid && status.git && <>
+        <div style={actions}>
+          <label><input type="checkbox" checked={config?.autoCommit ?? false} disabled={busy || !config || config.commitOverridden}
+            onChange={e => void run(async () => setConfig(await api.save({ autoCommit: e.target.checked })))} />自动提交</label>
+          <button style={button} disabled={busy} onClick={() => void run(async () => setHistory(history ? undefined : (await api.history()).history))}>{history ? '收起版本历史' : '查看版本历史'}</button>
+        </div>
+        {history && (history.length ? <ul>{history.map(entry => <li key={entry.id}>{entry.summary} · {entry.author} · {entry.at}</li>)}</ul> : <p style={hint}>暂无提交</p>)}
+        <p style={hint}>{status.remote ? '远程已配置' : '远程未配置'}</p>
+        {remoteInput === undefined ? <div style={actions}>
+          <button style={button} disabled={busy} onClick={() => setRemoteInput('')}>{status.remote ? '修改远程地址' : '配置远程仓库'}</button>
+          {status.remote && <button style={button} disabled={busy} onClick={() => setRemoveRemote(true)}>解除远程</button>}
+        </div> : <>
           <label htmlFor="memwiki-remote">Git 远程地址</label>
           <input id="memwiki-remote" style={input} value={remoteInput} disabled={busy} onChange={e => setRemoteInput(e.target.value)} />
+          <p style={hint}>同步会将记忆内容发送到此地址，建议使用私有仓库。</p>
           <div style={actions}>
             <button style={button} disabled={busy || !remoteInput.trim()} onClick={() => void run(() => changeVersion('remote'))}>保存远程地址</button>
             <button style={button} disabled={busy} onClick={() => setRemoteInput(undefined)}>取消</button>
           </div>
         </>}
+        {removeRemote && <div style={actions}>
+          <button style={button} disabled={busy} onClick={() => void run(() => changeVersion('removeRemote'))}>确认解除</button>
+          <button style={button} disabled={busy} onClick={() => setRemoveRemote(false)}>取消</button>
+        </div>}
       </>}
       {status?.valid && version?.state === 'remote' && <div style={actions}>
         <button style={button} disabled={busy} onClick={() => void run(() => changeVersion('sync'))}>立即同步</button>
         <label><input type="checkbox" checked={config?.autoPush ?? false} disabled={busy || !config || config.pushOverridden}
           onChange={e => { const autoPush = e.target.checked; void run(async () => setConfig(await api.save({ autoPush }))) }} /> 自动推送</label>
       </div>}
+      {status?.remote && version?.lastSync && version.lastSync.at !== version.activity?.at &&
+        <p style={hint}>最近{operationLabels[version.lastSync.action]}{outcomeLabels[version.lastSync.outcome]} · {version.lastSync.at}</p>}
+      {version?.runtime?.version && <details><summary>Git 运行时</summary>
+        <p style={hint}>{version.runtime.source === 'bundled' ? 'Auriga 内置' : version.runtime.source === 'override' ? '用户指定' : '系统 Git'} · {version.runtime.version}</p>
+        <code style={{ overflowWrap: 'anywhere' }}>{version.runtime.path}</code>
+      </details>}
     </div>
     <div style={field}>
       <strong>凭据库</strong><p style={hint}>{zh['secrets.hint']}</p>

@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
@@ -8,26 +6,23 @@ import { withLock } from './lock.ts'
 import { remoteActor } from './actor.ts'
 import { shortDescription } from './limits.ts'
 import { atomicWrite } from './fs.ts'
+import { scanSecrets } from './secrets.ts'
 import { MemwikiError } from '../types.ts'
+import { desktopGit } from '../../../installer/runtime/git-runtime.mjs'
 
-const exec = promisify(execFile)
 async function git(dir: string, args: string[], network = false): Promise<string> {
-  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' }
-  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE']) delete (env as NodeJS.ProcessEnv)[key]
-  const protocols = network ? ['-c', 'protocol.allow=never', ...['file', 'ssh', 'https', 'http', 'git'].flatMap(name => ['-c', `protocol.${name}.allow=always`])] : []
-  const { stdout } = await exec('git', [...protocols, ...args], { cwd: path.resolve(dir), env, windowsHide: true, encoding: 'utf8', timeout: network ? 60_000 : 10_000, maxBuffer: 8 * 1024 * 1024 })
-  return stdout
+  const discovery = args[0] === 'init' || (args[0] === 'rev-parse' && args[1] === '--show-toplevel')
+  return desktopGit.run(args, { cwd: path.resolve(dir), network, repository: !discovery })
 }
 
 export type GitState = 'unavailable' | 'disabled' | 'parent' | 'local' | 'remote' | 'error'
-export type GitAction = 'commit' | 'push' | 'sync'
-export type GitOutcome = 'ok' | 'failed' | 'conflict' | 'denied' | 'timeout' | 'offline' | 'private-files'
+export type GitAction = 'init' | 'commit' | 'push' | 'sync'
+export type GitOutcome = 'ok' | 'failed' | 'conflict' | 'denied' | 'timeout' | 'offline' | 'private-files' | 'sensitive'
 export interface GitActivity { action: GitAction; outcome: GitOutcome; at: string }
-export interface VersionControl { state: GitState; activity?: GitActivity }
+export interface VersionControl { state: GitState; activity?: GitActivity; lastSync?: GitActivity; initializing?: boolean; runtime?: { source: string; path?: string; version?: string } }
 
 async function repositoryState(dir: string): Promise<GitState> {
-  try { await git(process.cwd(), ['--version']) }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'unavailable' : 'error' }
+  if ((await desktopGit.status()).source === 'unavailable') return 'unavailable'
   try {
     const actual = await realpath(dir)
     try {
@@ -53,18 +48,28 @@ export async function gitInit(dir: string): Promise<void> {
   if (state === 'local') return
   if (state === 'parent') throw new MemwikiError('INVALID_META', '记忆库位于另一个 Git 仓库内，无法启用独立版本管理')
   if (state !== 'disabled') throw new MemwikiError('INVALID_META', state === 'unavailable' ? '本机未安装 Git' : '无法检查 Git 仓库')
-  await git(dir, ['init'])
+  await git(dir, ['init', '--initial-branch=main', '--template='])
 }
 
 const gitLock = ':git-commit'
 const activityFile = '.memwiki/git-operation.json'
+const lastSyncFile = '.memwiki/git-sync.json'
+export const gitBootstrapMarker = '.memwiki/initial-git'
+
+export async function initialGitPending(dir: string): Promise<boolean> {
+  try { return (await lstat(safeResolve(dir, gitBootstrapMarker))).isFile() }
+  catch (error) { return error.code !== 'ENOENT' }
+}
 
 export async function recordGitActivity(dir: string, action: GitAction, outcome: GitOutcome): Promise<void> {
-  await atomicWrite(dir, activityFile, JSON.stringify({ action, outcome, at: new Date().toISOString() }) + '\n').catch(() => {})
+  const data = JSON.stringify({ action, outcome, at: new Date().toISOString() }) + '\n'
+  const files = action === 'sync' || action === 'push' ? [activityFile, lastSyncFile] : [activityFile]
+  await Promise.all(files.map(file => atomicWrite(dir, file, data).catch(() => {})))
 }
 
 export function gitFailure(error: unknown): GitOutcome {
   if (error instanceof MemwikiError && error.code === 'OUT_OF_VAULT') return 'private-files'
+  if (error instanceof MemwikiError && error.code === 'SECRET_DETECTED') return 'sensitive'
   if (error instanceof MemwikiError && error.code === 'CONFLICT') return 'conflict'
   const e = error as { killed?: boolean; stderr?: string; code?: string }
   if (e.killed || e.code === 'ETIMEDOUT') return 'timeout'
@@ -96,40 +101,79 @@ export async function versionControl(dir: string): Promise<VersionControl> {
     try { if (await currentRemote(dir)) state = 'remote' }
     catch { state = 'error' }
   }
-  let activity: GitActivity | undefined
-  try { activity = JSON.parse(await readFile(safeResolve(dir, activityFile), 'utf8')) as GitActivity }
-  catch { /* missing or unreadable status does not affect the Vault */ }
-  return { state, ...(activity ? { activity } : {}) }
+  const readActivity = async (file: string): Promise<GitActivity | undefined> => {
+    try { return JSON.parse(await readFile(safeResolve(dir, file), 'utf8')) as GitActivity }
+    catch { return undefined }
+  }
+  const [activity, lastSync] = await Promise.all([readActivity(activityFile), readActivity(lastSyncFile)])
+  const { source, path: executable, version } = await desktopGit.status()
+  return { state, initializing: await initialGitPending(dir),
+    runtime: { source, path: executable, version }, activity, lastSync }
 }
 
-export async function initVersionControl(dir: string): Promise<void> {
+export async function initVersionControl(dir: string, options: { resume?: boolean } = {}): Promise<void> {
   await withLock(dir, ':git-init', async () => {
     const state = await repositoryState(dir)
-    if (state === 'local') return
+    if (state === 'local' && !options.resume) return
     await gitInit(dir)
     try {
-      await commit(dir, ['memwiki.json', '_guide.md', '.gitignore', 'index.md', ...await listUncommitted(dir)], { agent: 'memwiki', message: '[memwiki] 初始化记忆库版本管理' })
+      const head = await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(error => {
+        if (error.code === 1 && !error.stderr) return ''
+        throw error
+      })
+      if (head.trim()) return
+      await commit(dir, ['memwiki.json', '_guide.md', '.gitignore', 'index.md'], { agent: 'memwiki', message: '[memwiki] 初始化记忆库' })
+      if (!(await git(dir, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim()) throw new Error('Missing initial commit')
     } catch {
       throw new MemwikiError('INVALID_META', 'Git 仓库已创建，但首次提交失败')
     }
   })
 }
 
-export async function configureRemote(dir: string, input: string): Promise<void> {
-  const url = input.trim()
-  if (!supportedRemote(url) || /^https?:\/\/[^/]*@/i.test(url)) throw new MemwikiError('INVALID_META', '请输入 Git 远程地址，认证凭据由 Git 管理')
+export async function configureRemote(dir: string, input: string | null): Promise<void> {
+  const url = input?.trim() ?? ''
+  if (input !== null && (!supportedRemote(url) || /^https?:\/\/[^/]*@/i.test(url)))
+    throw new MemwikiError('INVALID_META', '请输入 Git 远程地址，认证凭据由 Git 管理')
   await withLock(dir, gitLock, async () => {
     if (!await isGitRepo(dir)) throw new MemwikiError('INVALID_META', '请先启用本地版本管理')
     const current = await currentRemote(dir)
-    if (current) throw new MemwikiError('INVALID_META', '当前记忆库已配置 Git 远程')
+    if (input === null) {
+      if (current) await git(dir, ['remote', 'remove', current])
+      return
+    }
+    if (current) {
+      const ownPush = (await git(dir, ['config', '--get-all', `remote.${current}.pushurl`]).catch(() => '')).trim()
+      const fetchUrls = (await git(dir, ['remote', 'get-url', '--all', current])).trim().split(/\r?\n/)
+      if (ownPush || fetchUrls.length > 1)
+        throw new MemwikiError('INVALID_META', '此远程有独立推送地址或多个地址，请通过 Git 管理')
+      await git(dir, ['remote', 'set-url', current, url])
+      return
+    }
     const remotes = (await git(dir, ['remote'])).trim().split(/\r?\n/)
     await git(dir, remotes.includes('origin') ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', 'origin', url])
     if (!await currentRemote(dir)) throw new MemwikiError('INVALID_META', 'Git 远程未生效，请检查现有远程设置')
   })
 }
 
+export async function gitHistory(dir: string): Promise<{ id: string; author: string; at: string; summary: string }[]> {
+  if (!await isGitRepo(dir)) return []
+  const head = await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(error => {
+    if (error.code === 1 && !error.stderr) return ''
+    throw error
+  })
+  if (!head.trim()) return []
+  const fields = (await git(dir, ['log', '-30', '-z', '--format=%h%x00%an%x00%aI%x00%s'])).split('\0')
+  const rows = []
+  for (let i = 0; i + 3 < fields.length; i += 4) {
+    const [id, author, at, summary] = fields.slice(i, i + 4)
+    rows.push({ id, author: scanSecrets(author).length ? '已隐藏' : author, at,
+      summary: scanSecrets(summary).length ? '提交说明含疑似凭据' : summary })
+  }
+  return rows
+}
+
 function privatePath(rel: string): boolean {
-  return /(?:^|\/)(?:\.git|\.memwiki|node_modules|memwiki-private)(?:\/|$)|(?:^|\/)(?:secrets\.json|secrets-access\.log|audit[^/]*\.jsonl)(?:$|\/)|(?:^|\/)\.obsidian\/(?:workspace[^/]*\.json|cache|graph\.json)(?:$|\/)|^\.trash\/.*\.\d+\.merged\.md$/i.test(rel)
+  return /(?:^|\/)(?:\.git|\.memwiki|node_modules|memwiki-private|\.ssh)(?:\/|$)|(?:^|\/)(?:secrets\.json|secrets-access\.log|audit[^/]*\.jsonl|\.env(?:\.[^/]*)?|\.git-credentials|[^/]+\.(?:p12|pfx|key|pem))(?:$|\/)|(?:^|\/)\.obsidian\/(?:workspace[^/]*\.json|cache|graph\.json)(?:$|\/)|^\.trash\/.*\.\d+\.merged\.md$/i.test(rel)
 }
 
 function versionedPath(rel: string): boolean {
@@ -169,7 +213,16 @@ export async function commit(dir: string, paths: string[], opts: { agent: string
         const stage: string[] = []
         for (const rel of touched) {
           let exists = false
-          try { await lstat(safeResolve(dir, rel)); exists = true }
+          try {
+            const file = safeResolve(dir, rel)
+            const stat = await lstat(file)
+            if (!stat.isFile() || stat.isSymbolicLink()) throw new MemwikiError('OUT_OF_VAULT', 'Git 仅跟踪库内的普通文件')
+            if (stat.size > 8 * 1024 * 1024)
+              throw new MemwikiError('INVALID_META', '文件过大，无法完成 Git 提交前检查')
+            if (scanSecrets(await readFile(file, 'utf8')).length)
+              throw new MemwikiError('SECRET_DETECTED', '页面含有疑似凭据，已阻止 Git 提交')
+            exists = true
+          }
           catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
           if (exists || indexed.has(rel)) stage.push(':(literal)' + rel)
         }
@@ -269,7 +322,9 @@ export async function pullRebase(dir: string, target?: { remote: string; ref: st
   }
   try {
     const priorStash = (await git(dir, ['rev-parse', '--verify', '--quiet', 'refs/stash']).catch(() => '')).trim()
-    await git(dir, incoming ? ['rebase', '--autostash', incoming] : ['pull', '--rebase', '--autostash'], !incoming)
+    const identity = ['-c', 'user.name=memwiki (Auriga)', '-c', 'user.email=memwiki@memwiki.local']
+    const command = incoming ? ['rebase', '--autostash', incoming] : ['pull', '--rebase', '--autostash']
+    await git(dir, [...identity, ...command], !incoming)
     const conflicts = await unmergedPaths(dir)
     const currentStash = (await git(dir, ['rev-parse', '--verify', '--quiet', 'refs/stash']).catch(() => '')).trim()
     return conflicts.length || priorStash !== currentStash ? { ok: false, conflicts } : { ok: true }

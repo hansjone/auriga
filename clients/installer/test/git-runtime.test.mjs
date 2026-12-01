@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createGitService } from '../runtime/git-runtime.mjs';
+
+const baseEnv = { ...process.env };
+for (const name of ['AURIGA_GIT_PATH', 'AURIGA_GIT_RUNTIME'])
+  delete baseEnv[name];
+
+async function sandbox(t) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'auriga Git 中文 '));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  return dir;
+}
+
+test(
+  'the packaged Git runs offline without system PATH and respects a valid override',
+  {
+    skip: !process.env.AURIGA_TEST_GIT_RUNTIME,
+  },
+  async (t) => {
+    const dir = await sandbox(t);
+    const env = {
+      ...baseEnv,
+      PATH: '',
+      AURIGA_GIT_RUNTIME: process.env.AURIGA_TEST_GIT_RUNTIME,
+    };
+    for (const key of Object.keys(env))
+      if (key !== 'PATH' && key.toUpperCase() === 'PATH') delete env[key];
+    const service = createGitService({ env });
+    const bundled = await service.status();
+    assert.equal(bundled.source, 'bundled');
+    await service.run(['init', '--initial-branch=main', '--template='], {
+      cwd: dir,
+    });
+    const options = { cwd: dir, repository: true };
+    assert.equal(
+      (await service.run(['branch', '--show-current'], options)).trim(),
+      'main',
+    );
+    assert.equal(await service.run(['remote'], options), '');
+    const remote = await sandbox(t);
+    await service.run(['init', '--bare', '--initial-branch=main'], {
+      cwd: remote,
+    });
+    await writeFile(path.join(dir, 'page.md'), '# Page\n');
+    await service.run(['add', '--', 'page.md'], options);
+    await service.run(
+      [
+        '-c',
+        'user.name=Auriga',
+        '-c',
+        'user.email=test@localhost',
+        'commit',
+        '-m',
+        'page',
+      ],
+      options,
+    );
+    await service.run(['remote', 'add', 'origin', remote], options);
+    await service.run(['push', 'origin', 'main'], {
+      ...options,
+      network: true,
+    });
+    await service.run(['pull', '--rebase', '--autostash', 'origin', 'main'], {
+      ...options,
+      network: true,
+    });
+    assert.equal(
+      (
+        await createGitService({
+          env: { ...env, AURIGA_GIT_PATH: bundled.path },
+        }).status()
+      ).source,
+      'override',
+    );
+  },
+);
+
+test('Git falls back to system or reports unavailable', async () => {
+  const service = createGitService({
+    env: {
+      ...baseEnv,
+      AURIGA_GIT_RUNTIME: path.resolve('missing-git'),
+      AURIGA_GIT_PATH: 'relative/git',
+    },
+  });
+  assert.equal((await service.status()).source, 'system');
+  assert.equal(
+    (await createGitService({ env: {} }).status()).source,
+    'unavailable',
+  );
+});
+
+test('Git isolates repository environment, bypasses hooks and rejects executable filters', async (t) => {
+  const dir = await sandbox(t);
+  const nested = path.join(dir, 'child');
+  await mkdir(nested);
+  const globalConfig = path.join(dir, 'global.cfg');
+  const original = '[user]\n\tname = Outside\n';
+  await writeFile(globalConfig, original);
+  const service = createGitService({
+    env: {
+      ...baseEnv,
+      GIT_DIR: path.join(nested, 'foreign'),
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_INDEX_FILE: path.join(nested, 'index'),
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'core.bare',
+      GIT_CONFIG_VALUE_0: 'true',
+    },
+  });
+  await service.run(['init', '--initial-branch=main'], { cwd: dir });
+  const options = { cwd: dir, repository: true };
+  await writeFile(
+    path.join(dir, '.git', 'hooks', 'pre-commit'),
+    '#!/bin/sh\nexit 1\n',
+    { mode: 0o755 },
+  );
+  await writeFile(path.join(dir, 'page.md'), '# Page\n');
+  await service.run(['add', '--', 'page.md'], options);
+  await service.run(
+    [
+      '-c',
+      'user.name=Auriga',
+      '-c',
+      'user.email=test@localhost',
+      'commit',
+      '-m',
+      'page',
+    ],
+    options,
+  );
+  assert.equal(await readFile(globalConfig, 'utf8'), original);
+  await assert.rejects(
+    service.run(['status'], { cwd: nested, repository: true }),
+    { code: 'GIT_REPOSITORY' },
+  );
+  await service.run(['config', 'filter.external.process', 'false'], options);
+  await assert.rejects(service.run(['status'], options), {
+    code: 'GIT_CONFIG',
+  });
+  await assert.rejects(service.run(['status'], { cwd: 'relative' }), TypeError);
+});

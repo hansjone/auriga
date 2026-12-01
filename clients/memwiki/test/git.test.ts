@@ -6,7 +6,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { commit, gitInit, isGitRepo, listUncommitted } from '../src/core/git.ts'
-import { temporary } from './helpers.ts'
+import { code, temporary } from './helpers.ts'
 
 const exec = promisify(execFile)
 test('git commits touched paths only, uses local identity, and handles no changes and deletion', async t => {
@@ -59,4 +59,17 @@ test('git retries transient index.lock and lists staged rename paths', async t =
   assert.ok(await commit(dir, ['old.md', 'new.md'], { agent: 'test', message: 'rename' }))
   await release
   assert.equal(await readFile(path.join(dir, 'new.md'), 'utf8'), 'body')
+})
+
+test('Git will not commit externally edited Markdown containing a credential', async t => {
+  const dir = await temporary(t)
+  await gitInit(dir)
+  await mkdir(path.join(dir, '.git', 'info'), { recursive: true })
+  await writeFile(path.join(dir, '.git', 'info', 'exclude'), '.memwiki/\n')
+  const file = path.join(dir, 'outside-edit.md')
+  await writeFile(file, 'password=' + ['Synthetic', 'Fixture', '321'].join('') + '\n')
+  await assert.rejects(commit(dir, ['outside-edit.md'], { agent: 'external', message: '外部编辑' }),
+    code('SECRET_DETECTED'))
+  assert.deepEqual(await listUncommitted(dir), ['outside-edit.md'])
+  assert.equal((await exec('git', ['ls-files'], { cwd: dir })).stdout, '')
 })
