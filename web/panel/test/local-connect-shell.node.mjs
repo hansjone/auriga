@@ -166,6 +166,21 @@ test('desktop login starts verified market prefetch before the Auriga main panel
     await flush();
     const panel = main.root.querySelector('auriga-team-panel');
     assert.equal(panel.context.catalogSession, prefetched[0]);
+    panel.dispatchEvent(new host.window.CustomEvent('auriga-auth-required'));
+    await flush();
+    assert.equal(suspended.at(-1), prefetched[0]);
+    assert.equal(
+      resumed.length,
+      0,
+      'a resource 401 must wait for the normal status poll',
+    );
+    assert.equal(
+      main.root.querySelector('.auriga-tabpanel > .auriga-banner'),
+      null,
+    );
+    host.expire(4000);
+    await flush();
+    assert.equal(resumed.at(-1), prefetched[0]);
     host.expire(15000);
     await flush();
     assert.equal(prefetched.length, 1);

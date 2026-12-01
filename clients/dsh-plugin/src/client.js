@@ -5478,13 +5478,18 @@ window.__ModuleLoader__.load({
             const onNav = (ev) => navigate(ev.detail?.to);
             const onNotify = (ev) => notify(ev.detail);
             const onAuth = () => {
-              setAuthRequired(true);
-              if (local) {
-                catalogSuspended = !!desktopCatalog;
-                if (desktopCatalog)
+              if (local && desktopCatalog) {
+                // The market already presents the failed read. Fence writes now,
+                // then let the regular shell poll check for recovery. An immediate
+                // poll can repeatedly resume a market that is still returning 401.
+                if (!catalogSuspended) {
+                  catalogSuspended = true;
                   verifiedPanel()?.suspendCatalog?.(desktopCatalog);
-                reloadShell();
+                }
+                return;
               }
+              setAuthRequired(true);
+              if (local) reloadShell();
             };
             el.addEventListener('auriga-navigate', onNav);
             el.addEventListener('auriga-notify', onNotify);
