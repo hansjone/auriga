@@ -166,3 +166,8 @@ HTTP 纯 IP 与 HTTPS 非默认端口、跨租户配置拒绝、缺配置和歧�
 `org.tenant.write`、`org.members.read|write|offboard`、`org.groups.read|write`、
 `org.roles.read|write|grant`、`org.policies.read|write`、`org.quotas.read|write`、
 `org.invitations.read|write`。
+
+
+## 桌面设备的业务访问
+
+Org 在处理持有设备令牌的业务请求前核验设备当前授权，包括个人资料、配额、租户和管理接口。服务在设备暂时挂起或无法核验时返回 503，已撤权设备返回 403。公开邀请预览保留原入口。合并部署直接使用 IAM；独立部署配置 `auriga.remote.iam.target` 及 `auriga.org.iam-client-certificate-file`、`auriga.org.iam-client-key-file`、`auriga.org.iam-ca-file`。Org 使用自身服务令牌和 mTLS，IAM 的 `auriga.grpc.server.tenant-delegates` 需包含 `svc:org`。

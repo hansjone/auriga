@@ -40,6 +40,9 @@ service DeviceAccessService {
   // Only svc:workspace for an authenticated business request in its delegated tenant.
   // A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
   rpc VerifyWorkspaceDevice(VerifyWorkspaceDeviceRequest) returns (VerifyWorkspaceDeviceResponse);
+  // Only svc:org for an authenticated business request in its delegated tenant.
+  // A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
+  rpc VerifyOrgDevice(VerifyOrgDeviceRequest) returns (VerifyOrgDeviceResponse);
 }
 
 message VerifyStandardDeviceAiAccessRequest {
@@ -337,5 +340,14 @@ message VerifyWorkspaceDeviceRequest {
   string device_id = 3;
 }
 message VerifyWorkspaceDeviceResponse {
+  bool active = 1;
+}
+
+message VerifyOrgDeviceRequest {
+  string tenant_id = 1;
+  string account_id = 2;
+  string device_id = 3;
+}
+message VerifyOrgDeviceResponse {
   bool active = 1;
 }

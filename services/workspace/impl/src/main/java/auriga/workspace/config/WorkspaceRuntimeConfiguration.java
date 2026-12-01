@@ -1,11 +1,11 @@
 package auriga.workspace.config;
 
-import auriga.common.error.*;
 import auriga.common.events.EventPublisher;
 import auriga.common.persistence.TenantTransactionManager;
 import auriga.common.security.*;
 import auriga.contracts.iam.v1.*;
 import auriga.contracts.node.v1.*;
+import auriga.iam.api.BusinessDeviceClient;
 import auriga.iam.api.DeviceBusinessAccess;
 import auriga.iam.api.DeviceBusinessRequests;
 import auriga.workspace.api.WorkspaceInputs;
@@ -14,13 +14,11 @@ import auriga.workspace.domain.*;
 import auriga.workspace.grpc.*;
 import auriga.workspace.persistence.WorkspaceStore;
 import auriga.workspace.web.model.ConnectManifest;
-import io.grpc.StatusRuntimeException;
 import java.nio.file.*;
 import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.*;
 import javax.sql.DataSource;
-import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.*;
@@ -43,28 +41,17 @@ public class WorkspaceRuntimeConfiguration {
   DeviceBusinessAccess workspaceBusinessDeviceAccess(
       @Qualifier("iamBusinessDeviceAccess") ObjectProvider<DeviceBusinessAccess> local,
       @Qualifier("workspaceIamChannel") ObjectProvider<io.grpc.ManagedChannel> channels) {
-    return (tenant, account, device) -> {
-      var authority = local.getIfAvailable();
-      if (authority != null) {
-        authority.require(tenant, account, device);
-        return;
-      }
-      var request =
-          VerifyWorkspaceDeviceRequest.newBuilder()
-              .setTenantId(tenant.toString())
-              .setAccountId(account)
-              .setDeviceId(device)
-              .build();
-      VerifyWorkspaceDeviceResponse reply;
-      try {
-        var channel = channels.getIfAvailable();
-        if (channel == null) throw new AurigaException(CommonErrors.UNAVAILABLE);
-        reply = DeviceAccessServiceGrpc.newBlockingStub(channel).verifyWorkspaceDevice(request);
-      } catch (StatusRuntimeException | BeansException e) {
-        throw new AurigaException(CommonErrors.UNAVAILABLE, null, null, e);
-      }
-      if (!reply.getActive()) throw new AurigaException(CommonErrors.FORBIDDEN);
-    };
+    return BusinessDeviceClient.route(
+        local::getIfAvailable,
+        channels::getIfAvailable,
+        (iam, tenant, account, device) ->
+            iam.verifyWorkspaceDevice(
+                    VerifyWorkspaceDeviceRequest.newBuilder()
+                        .setTenantId(tenant.toString())
+                        .setAccountId(account)
+                        .setDeviceId(device)
+                        .build())
+                .getActive());
   }
 
   @Bean
