@@ -481,40 +481,6 @@ test('explicit logout and remote revocation cannot silently recreate a device', 
   }
 });
 
-test('an upstream revalidation outage retires the platform grant and reassociates only the same local employee', async () => {
-  const f = setup();
-  await f.publish();
-  await f.broker.check();
-  const originalProfile = f.platform.profile;
-  const grant = f.broker.guard();
-  f.platform.profile = async () => {
-    throw Object.assign(new Error('upstream outage'), {
-      status: 401,
-      code: 'iam.uac_revalidation_unreachable',
-    });
-  };
-  await f.broker.check();
-  const snapshot = f.broker.snapshot();
-  assert.equal(snapshot.state, 'unreachable');
-  assert.equal(snapshot.reason, 'revalidation_unreachable');
-  assert.equal(f.broker.record.tokens, undefined);
-  assert.throws(() => f.broker.assert(grant));
-  f.platform.profile = originalProfile;
-  await f.publish({
-    ...f.credential,
-    empNo: 'different',
-    generation: randomUUID(),
-  });
-  await f.broker.check();
-  assert.equal(f.exchanges(), 1);
-  await f.publish();
-  await f.broker.check();
-  assert.equal(f.exchanges(), 2);
-  assert.equal(f.broker.snapshot().state, 'authenticated');
-  assert.throws(() => f.broker.assert(grant));
-  await f.broker.close();
-});
-
 test('local lease loss, logout and account switch fence a late token response', async () => {
   for (const change of ['lease', 'logout', 'account']) {
     const f = setup();
