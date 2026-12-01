@@ -32,6 +32,90 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe('desktop bounded synchronization', () => {
+  it('keeps authenticated local inventory when market returns 503', async () => {
+    const native = {
+      id: 'plugin:cnms',
+      kind: 'plugin',
+      name: 'cnms',
+      state: 'installed',
+      enabled: false,
+    };
+    const query = {
+      page: 1,
+      pageSize: 12,
+      search: '',
+      sort: '' as const,
+    };
+    const catalog = new DesktopCatalog(async (path) => {
+      if (path.startsWith('catalog/packages'))
+        return Response.json({}, { status: 503 });
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member', tenantId: 'tenant' },
+          items: [],
+          localResources: [native],
+          localInventory: { plugins: 'available', skills: 'available' },
+        });
+      throw new Error(path);
+    }, { ownerId: 'member' });
+    try {
+      await catalog.refresh(undefined, query);
+      expect(catalog.snapshot?.installations.localResources).toEqual([native]);
+      expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+      expect(catalog.error).toBeUndefined();
+      await expect(catalog.act(action, 'plugin')).rejects.toThrow('unavailable');
+    } finally {
+      catalog.dispose();
+    }
+  });
+  it('updates local inventory on refresh even when market stays 503', async () => {
+    const query = {
+      page: 1,
+      pageSize: 12,
+      search: '',
+      sort: '' as const,
+    };
+    let resources: Array<{
+      id: string;
+      kind: string;
+      name: string;
+      state: string;
+    }> = [];
+    let marketDown = false;
+    const catalog = new DesktopCatalog(async (path) => {
+      if (path.startsWith('catalog/packages')) {
+        if (marketDown) return Response.json({}, { status: 503 });
+        return Response.json({ items: [], total: 0 });
+      }
+      if (path === 'catalog/installations')
+        return Response.json({
+          identity: { ownerId: 'member', tenantId: 'tenant' },
+          items: [],
+          localResources: resources,
+          localInventory: { plugins: 'available', skills: 'available' },
+        });
+      throw new Error(path);
+    }, { ownerId: 'member' });
+    try {
+      await catalog.refresh(undefined, query);
+      expect(catalog.snapshot?.installations.localResources).toEqual([]);
+      resources = [
+        {
+          id: 'plugin:cnms',
+          kind: 'plugin',
+          name: 'cnms',
+          state: 'installed',
+        },
+      ];
+      marketDown = true;
+      await catalog.refresh(undefined, query);
+      expect(catalog.snapshot?.installations.localResources).toEqual(resources);
+      expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+      expect(catalog.snapshot?.marketPage?.packages).toEqual([]);
+    } finally {
+      catalog.dispose();
+    }
+  });
   it('retains native and cloud observations when providers become unavailable', async () => {
     let unavailable = false;
     const native = {

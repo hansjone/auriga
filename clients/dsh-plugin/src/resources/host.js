@@ -3,6 +3,26 @@ import { randomUUID } from 'node:crypto';
 import { refuse } from './trust.js';
 import { nativePluginFailure } from './diagnostics.js';
 
+/**
+ * Infer a package name from a module specifier. Path-like or traversal
+ * specifiers stay unknown instead of inventing an installed package.
+ * @param {string} moduleName
+ */
+function packageNameFromModule(moduleName) {
+  if (
+    !moduleName ||
+    isAbsolute(moduleName) ||
+    moduleName.includes('\\') ||
+    moduleName.includes('\0') ||
+    moduleName.startsWith('.') ||
+    /(^|\/)\.\.?(\/|$)/.test(moduleName)
+  )
+    return;
+  return /^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9][a-z0-9._-]*)(?=\/|$)/.exec(
+    moduleName,
+  )?.[0];
+}
+
 /** Only an explicit catalog install may write through the public native manager. */
 /** @param {any} ctx */
 export function resourceHost(ctx) {
@@ -54,10 +74,7 @@ export function resourceHost(ctx) {
             typeof entry.moduleName !== 'string'
           )
             continue;
-          const name =
-            /^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9][a-z0-9._-]*)(?=\/|$)/.exec(
-              entry.moduleName,
-            )?.[0];
+          const name = packageNameFromModule(entry.moduleName);
           if (
             !name ||
             name === 'auriga-dsh' ||

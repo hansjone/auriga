@@ -237,23 +237,70 @@ class CatalogIdentityMismatch extends ResourceDiagnosticError {
 }
 
 // A denial or contradictory identity must win over concurrent transport errors.
+function preferredCatalogFailure(failures: unknown[]) {
+  return (
+    failures.find((error) => error instanceof CatalogIdentityMismatch) ??
+    failures.find((error) => catalogStatus(error) === 403) ??
+    failures.find((error) => !isTransientCatalogError(error)) ??
+    failures.find((error) => catalogStatus(error) === 401) ??
+    failures[0]
+  );
+}
+
+function isHardCatalogFailure(error: unknown) {
+  return (
+    error instanceof CatalogIdentityMismatch ||
+    catalogStatus(error) === 403 ||
+    catalogStatus(error) === 401 ||
+    !isTransientCatalogError(error)
+  );
+}
+
 async function readTogether<T extends readonly unknown[]>(tasks: T) {
   const results = await Promise.allSettled(tasks);
   const failures = results.flatMap((result) =>
     result.status === 'rejected' ? [result.reason as unknown] : [],
   );
-  if (failures.length)
-    throw (
-      failures.find((error) => error instanceof CatalogIdentityMismatch) ??
-      failures.find((error) => catalogStatus(error) === 403) ??
-      failures.find((error) => !isTransientCatalogError(error)) ??
-      failures.find((error) => catalogStatus(error) === 401) ??
-      failures[0]
-    );
+  if (failures.length) throw preferredCatalogFailure(failures);
   return results.map(
     (result) => (result as PromiseFulfilledResult<unknown>).value,
   ) as {
     -readonly [K in keyof T]: Awaited<T[K]>;
+  };
+}
+
+/** Local inventory may commit even when the market side is only transiently down. */
+async function readInstallationsWithMarket<I, M>(
+  installationsTask: Promise<I> | I,
+  marketTask: Promise<M> | M,
+): Promise<
+  | { installations: I; marketPage: M }
+  | { installations: I; marketError: unknown }
+> {
+  const results = await Promise.allSettled([
+    Promise.resolve(installationsTask),
+    Promise.resolve(marketTask),
+  ]);
+  const installationsResult = results[0];
+  const marketResult = results[1];
+  if (installationsResult.status === 'rejected') {
+    throw preferredCatalogFailure(
+      marketResult.status === 'rejected'
+        ? [installationsResult.reason, marketResult.reason]
+        : [installationsResult.reason],
+    );
+  }
+  if (marketResult.status === 'fulfilled') {
+    return {
+      installations: installationsResult.value,
+      marketPage: marketResult.value,
+    };
+  }
+  if (isHardCatalogFailure(marketResult.reason))
+    throw preferredCatalogFailure([marketResult.reason]);
+  return {
+    installations: installationsResult.value,
+    marketError: marketResult.reason,
   };
 }
 
@@ -969,12 +1016,18 @@ export class DesktopCatalog {
           !recheckInstallations && !selected && this.cachedPage(marketQuery);
         // Validate current identity when recovering, even if the list request
         // would independently fail. Do not mask an account mismatch with a 503.
-        const [installations, marketPage] = await readTogether([
+        const pair = await readInstallationsWithMarket(
           recheckInstallations
             ? this.readInstallations(signal)
             : this.snapshot!.installations,
           cached || this.packagesPage(marketQuery, signal),
-        ] as const);
+        );
+        if (signal.aborted) return;
+        if ('marketError' in pair) {
+          this.commitInstallationsDespiteMarket(pair.installations, marketQuery);
+          return;
+        }
+        const { installations, marketPage } = pair;
         const current =
           selected &&
           marketPage.packages.find((pack) => pack.id === selected.id);
@@ -1013,11 +1066,42 @@ export class DesktopCatalog {
         if (this.waitingForPlugin) this.observePlugin();
         return;
       }
-      const [plugin, skill, installations] = await readTogether([
+      const marketReads = await Promise.allSettled([
         allPluginPackages((cursor) => this.packages('plugin', signal, cursor)),
         this.packages('skill', signal),
         this.readInstallations(signal),
-      ] as const);
+      ]);
+      const [pluginResult, skillResult, installationsResult] = marketReads;
+      if (installationsResult.status === 'rejected') {
+        throw preferredCatalogFailure(
+          marketReads.flatMap((result) =>
+            result.status === 'rejected' ? [result.reason] : [],
+          ),
+        );
+      }
+      const marketFailures = [pluginResult, skillResult].flatMap((result) =>
+        result.status === 'rejected' ? [result.reason as unknown] : [],
+      );
+      if (marketFailures.length) {
+        if (marketFailures.some(isHardCatalogFailure))
+          throw preferredCatalogFailure(marketFailures);
+        if (signal.aborted) return;
+        this.commitInstallationsDespiteMarket(installationsResult.value);
+        return;
+      }
+      const plugin = (
+        pluginResult as PromiseFulfilledResult<{
+          packages: SkillPackage[];
+          cursor?: string;
+        }>
+      ).value;
+      const skill = (
+        skillResult as PromiseFulfilledResult<{
+          packages: SkillPackage[];
+          cursor?: string;
+        }>
+      ).value;
+      const installations = installationsResult.value;
       const packages = [...plugin.packages, ...skill.packages];
       if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
         throw new Error('invalid');
@@ -1050,6 +1134,37 @@ export class DesktopCatalog {
       this.readPluginSelection(installations);
       if (this.waitingForPlugin) this.observePlugin();
     });
+  }
+
+  /** Keep identity-checked local inventory when only the market side is down. */
+  private commitInstallationsDespiteMarket(
+    installations: InstallationSnapshot,
+    marketQuery?: MarketListQuery,
+  ) {
+    const nextInstallations: InstallationSnapshot = {
+      ...installations,
+      cloudUnavailable: true,
+    };
+    const before = this.snapshot;
+    if (before) {
+      this.readPluginSelection(nextInstallations);
+      this.snapshot = { ...before, installations: nextInstallations };
+    } else {
+      const empty = (): Listing => ({ packages: [], summaries: new Map() });
+      this.snapshot = {
+        market: { plugin: empty(), skill: empty() },
+        marketPage: marketQuery && {
+          packages: [],
+          summaries: new Map(),
+          total: 0,
+          query: marketQuery,
+          requestedPage: marketQuery.page,
+        },
+        installations: nextInstallations,
+      };
+      this.readPluginSelection(nextInstallations);
+    }
+    if (this.waitingForPlugin) this.observePlugin();
   }
 
   async more(kind: Kind) {

@@ -5,6 +5,45 @@ import { tmpdir } from 'node:os';
 import { resourceHost } from '../../src/resources/host.js';
 const file = join(tmpdir(), 'verified.tgz');
 
+test('list skips path-traversal module names instead of inventing packages', async () => {
+  const host = resourceHost({
+    get: () => ({
+      listBundles: async () => [],
+      listPlugins: async () => [
+        {
+          entryId: 'traversal',
+          moduleName: 'not-a-package/../prettier/bin/prettier.cjs',
+          enabled: true,
+        },
+        {
+          entryId: 'relative',
+          moduleName: './local-plugin.js',
+          enabled: true,
+        },
+        {
+          entryId: 'dotdot',
+          moduleName: '../outside/plugin.js',
+          enabled: false,
+        },
+        {
+          entryId: 'manual',
+          moduleName: '@third-party/manual/plugin',
+          enabled: false,
+        },
+        {
+          entryId: 'subpath',
+          moduleName: 'prettier/bin/prettier.cjs',
+          enabled: true,
+        },
+      ],
+    }),
+  });
+  assert.deepEqual(await host.list(), [
+    { name: '@third-party/manual', enabled: false },
+    { name: 'prettier', enabled: true },
+  ]);
+});
+
 test('core install refuses before accessing manager; no lifecycle write methods exist', async () => {
   const host = resourceHost({
     get: () => assert.fail('must not access profile'),
