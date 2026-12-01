@@ -91,11 +91,11 @@ jobs:
           node --test scripts/client-release/cleanup.test.mjs scripts/client-release/project-references.test.mjs
           pnpm --filter @auriga/installer lint && pnpm --filter @auriga/installer test
           pnpm --filter @auriga/memwiki-source test
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: auth-broker
           path: dist/broker
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: auriga-dsh
           path: dist/plugin
