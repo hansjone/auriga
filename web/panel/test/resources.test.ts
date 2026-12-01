@@ -287,9 +287,9 @@ it('uses placeholders only on cold navigation and reuses catalog pages without r
     const query = new URLSearchParams(path.split('?')[1]);
     if (
       path.startsWith('catalog/packages?') &&
-      query.get('kind') === 'plugin'
+      (!query.get('kind') || query.get('kind') === 'plugin')
     ) {
-      if (query.get('page') === '2') {
+      if (query.get('kind') === 'plugin' && query.get('page') === '2') {
         await blocked;
         return json({ items: [second], total: 13 });
       }
@@ -320,6 +320,41 @@ it('uses placeholders only on cold navigation and reuses catalog pages without r
   expect(
     fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
   ).toHaveLength(1);
+});
+
+it('filters single-page catalogs locally across kinds and keeps version details cached', async () => {
+  const f = desktopFixture();
+  const skillPack = {
+    ...f.pack,
+    id: id(21),
+    kind: 'skill' as const,
+    name: 'Local skill',
+    defaultVersionId: undefined,
+  };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith('catalog/packages?')) {
+      const query = new URLSearchParams(path.split('?')[1]);
+      const kind = query.get('kind');
+      const all = [f.pack, skillPack];
+      const items = kind ? all.filter((p) => p.kind === kind) : all;
+      return json({ items, total: items.length });
+    }
+    return f.fetch(path, init);
+  });
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  const afterInitial = fetch.mock.calls.length;
+  await click(w, 'Skills');
+  expect(w.text()).toContain(skillPack.name);
+  expect(w.text()).not.toContain(f.pack.name);
+  await click(w, 'Plugins');
+  expect(w.text()).toContain(f.pack.name);
+  expect(w.text()).not.toContain(skillPack.name);
+  await click(w, 'All');
+  expect(w.text()).toContain(f.pack.name);
+  expect(w.text()).toContain(skillPack.name);
+  expect(fetch.mock.calls).toHaveLength(afterInitial);
 });
 
 it('uses stale data only for the requested market query', async () => {

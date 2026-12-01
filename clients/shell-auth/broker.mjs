@@ -113,6 +113,8 @@ export class Broker extends EventEmitter {
     now = Date.now,
     mono = () => performance.now(),
     wait = delay,
+    maxTransientFailures = 3,
+    keepaliveGraceMs = 60000,
   }) {
     super();
     this.platform = platform;
@@ -129,6 +131,11 @@ export class Broker extends EventEmitter {
     this.now = now;
     this.mono = mono;
     this.wait = wait;
+    this.maxTransientFailures = Math.max(1, maxTransientFailures);
+    this.keepaliveGraceMs = Math.max(0, keepaliveGraceMs);
+    this.transientFailures = 0;
+    this.firstTransientFailureMono = undefined;
+    this.lastHealthSuccessMono = undefined;
     this.epoch = randomUUID();
     this.revision = 0;
     this.state = 'signed_out';
@@ -211,6 +218,10 @@ export class Broker extends EventEmitter {
     this.state = state;
     this.reason = reason;
     this.projection = projection;
+    if (['authenticated', 'signed_out', 'revoked'].includes(state)) {
+      this.transientFailures = 0;
+      this.firstTransientFailureMono = undefined;
+    }
     this.revision++;
     const generationChanged =
       this.lastAuthenticatedGeneration !== undefined &&
@@ -1308,8 +1319,10 @@ export class Broker extends EventEmitter {
       const generation = this.generation,
         old = this.record.tokens;
       let next;
+      let saveAttempted = false;
       try {
         if (this.uncommittedRotation === old) {
+          saveAttempted = true;
           await this.flushRotation();
           if (generation !== this.generation || this.closed)
             return { rotated: false, generation };
@@ -1333,7 +1346,10 @@ export class Broker extends EventEmitter {
           if (next !== old) toRevoke = next;
           return { rotated: false, generation };
         }
-        if (next !== old) await this.checkpointRotation(old, next);
+        if (next !== old) {
+          saveAttempted = true;
+          await this.checkpointRotation(old, next);
+        }
         if (generation !== this.generation || this.closed) {
           if (next !== old && (!this.closed || !this.record.tokens))
             toRevoke = next;
@@ -1356,13 +1372,19 @@ export class Broker extends EventEmitter {
           this.uncommittedRotation === this.record.tokens;
         this.record.tokens = next;
         this.record.tokensIssuer = issuer;
-        if (needsSave) await this.save();
+        if (needsSave) {
+          saveAttempted = true;
+          await this.save();
+        }
         if (generation !== this.generation || this.closed) {
           if (next !== old && (!this.closed || !this.record.tokens))
             toRevoke = next;
           return { rotated: false, generation };
         }
         this.acceptVerified(verified);
+        this.transientFailures = 0;
+        this.firstTransientFailureMono = undefined;
+        this.lastHealthSuccessMono = this.mono();
         if (
           this.state !== 'authenticated' ||
           JSON.stringify(verified.projection) !==
@@ -1383,7 +1405,39 @@ export class Broker extends EventEmitter {
           this.transition('revoked', reasonFor(error));
           await this.save();
           toRevoke = next ?? old;
-        } else this.transition('unreachable', 'offline');
+        } else {
+          const rotated = next !== undefined && next !== old;
+          const tokenHealthy =
+            Number.isFinite(this.tokenUntil) &&
+            Number.isFinite(this.tokenMonoUntil) &&
+            this.tokenUntil - this.now() > 5000 &&
+            this.tokenMonoUntil - this.mono() > 5000;
+          const nowMono = this.mono();
+          if (
+            this.state === 'authenticated' &&
+            !forceRefresh &&
+            !rotated &&
+            !saveAttempted &&
+            tokenHealthy
+          ) {
+            this.transientFailures++;
+            this.firstTransientFailureMono ??= nowMono;
+            const withinGrace =
+              this.transientFailures < this.maxTransientFailures &&
+              nowMono - this.firstTransientFailureMono < this.keepaliveGraceMs;
+            if (withinGrace) {
+              this.log({
+                stage: 'shell_identity_keepalive',
+                phase: 'end',
+                result: 'degraded',
+                failures: this.transientFailures,
+                correlationId: randomUUID(),
+              });
+              return { rotated: false, generation };
+            }
+          }
+          this.transition('unreachable', 'offline');
+        }
         return { rotated: false, generation };
       }
     }).finally(() => {

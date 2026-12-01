@@ -407,3 +407,59 @@ test('platform 4xx retains status and correlation for JSON and non-JSON errors',
     );
   }
 });
+
+test('verifyDevice caches JWKS by kid and refreshes on unknown kid', async () => {
+  const config = trustedConfig({ platformOrigin: 'https://example.com' });
+  const keyA = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const keyB = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const jwkA = {
+    ...keyA.publicKey.export({ format: 'jwk' }),
+    kid: randomUUID(),
+    alg: 'ES256',
+    use: 'sig',
+  };
+  const jwkB = {
+    ...keyB.publicKey.export({ format: 'jwk' }),
+    kid: randomUUID(),
+    alg: 'ES256',
+    use: 'sig',
+  };
+  let jwksCalls = 0;
+  const platform = createPlatform(config, async (url) => {
+    assert.ok(url.endsWith('/oauth2/jwks'));
+    jwksCalls++;
+    return Response.json({ keys: jwksCalls === 1 ? [jwkA] : [jwkA, jwkB] });
+  });
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: config.issuer,
+    aud: 'auriga',
+    ptyp: 'device',
+    ctx: 'device',
+    scope: 'auriga.connect',
+    sub: randomUUID(),
+    tid: randomUUID(),
+    did: randomUUID(),
+    iat: now,
+    exp: now + 300,
+  };
+  const mint = (privateKey, kid) => {
+    const body = [
+      Buffer.from(JSON.stringify({ alg: 'ES256', kid })).toString('base64url'),
+      Buffer.from(JSON.stringify(claims)).toString('base64url'),
+    ].join('.');
+    return (
+      body +
+      '.' +
+      sign('sha256', Buffer.from(body), {
+        key: privateKey,
+        dsaEncoding: 'ieee-p1363',
+      }).toString('base64url')
+    );
+  };
+  await platform.verifyDevice(mint(keyA.privateKey, jwkA.kid));
+  await platform.verifyDevice(mint(keyA.privateKey, jwkA.kid));
+  assert.equal(jwksCalls, 1);
+  await platform.verifyDevice(mint(keyB.privateKey, jwkB.kid));
+  assert.equal(jwksCalls, 2);
+});

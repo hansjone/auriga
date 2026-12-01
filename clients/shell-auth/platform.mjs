@@ -98,6 +98,48 @@ export async function boundedBody(response, limit = 2097152) {
 /** Only installation-owned routes. Callers never receive OAuth responses. */
 export function createPlatform(config, fetcher = globalThis.fetch) {
   const issuerPath = new URL(config.issuer).pathname.replace(/\/$/, '');
+  const JWKS_TTL_MS = 15 * 60 * 1000;
+  const JWKS_STALE_MAX_MS = 60 * 60 * 1000;
+  let jwksCache;
+  let jwksPending;
+  const matchingKeys = (jwks, kid) =>
+    jwks?.keys?.filter(
+      (k) =>
+        k.kid === kid &&
+        k.kty === 'EC' &&
+        k.crv === 'P-256' &&
+        !k.d &&
+        (!k.use || k.use === 'sig') &&
+        (!k.alg || k.alg === 'ES256'),
+    );
+  async function loadJwks(kid) {
+    const now = Date.now();
+    const fresh = jwksCache && now - jwksCache.fetchedAt < JWKS_TTL_MS;
+    if (fresh && matchingKeys(jwksCache.value, kid)?.length === 1)
+      return jwksCache.value;
+    if (!jwksPending) {
+      jwksPending = request(issuerPath + '/oauth2/jwks')
+        .then((value) => {
+          jwksCache = { value, fetchedAt: Date.now() };
+          return value;
+        })
+        .finally(() => {
+          jwksPending = undefined;
+        });
+    }
+    try {
+      return await jwksPending;
+    } catch (cause) {
+      if (
+        jwksCache &&
+        now - jwksCache.fetchedAt < JWKS_STALE_MAX_MS &&
+        matchingKeys(jwksCache.value, kid)?.length === 1
+      )
+        return jwksCache.value;
+      // This request is anonymous: its HTTP status never rejects the device grant.
+      throw new Error('signing keys unavailable', { cause });
+    }
+  }
   /** @param {string} path @param {{form?:boolean,token?:string,method?:string,body?:object,signal?:AbortSignal,headers?:object}} options */
   async function requestOnce(
     path,
@@ -311,19 +353,8 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         ))
     )
       throw new Error('credential identity changed');
-    const jwks = await request(issuerPath + '/oauth2/jwks').catch((cause) => {
-      // This request is anonymous: its HTTP status never rejects the device grant.
-      throw new Error('signing keys unavailable', { cause });
-    });
-    const keys = jwks.keys?.filter(
-      (k) =>
-        k.kid === header.kid &&
-        k.kty === 'EC' &&
-        k.crv === 'P-256' &&
-        !k.d &&
-        (!k.use || k.use === 'sig') &&
-        (!k.alg || k.alg === 'ES256'),
-    );
+    const jwks = await loadJwks(header.kid);
+    const keys = matchingKeys(jwks, header.kid);
     if (
       keys?.length !== 1 ||
       !verify(

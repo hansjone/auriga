@@ -117,8 +117,17 @@ export async function startDesktopAuth({
       const nowWall = Date.now();
       const wakeJump = Math.abs(nowWall - lastWall) > 30000;
       lastWall = nowWall;
+      const steadyKeepalive =
+        !wakeJump &&
+        broker.state === 'authenticated' &&
+        broker.transientFailures === 0 &&
+        broker.lastHealthSuccessMono !== undefined &&
+        broker.mono() - broker.lastHealthSuccessMono < 30000 &&
+        Number.isFinite(broker.tokenUntil) &&
+        broker.tokenUntil - nowWall > 120000;
+      if (steadyKeepalive) return;
       broker.check(wakeJump).catch(() => {});
-    }, 10000);
+    }, 15000);
     timer.unref();
     return {
       broker,

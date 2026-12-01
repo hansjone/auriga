@@ -1392,12 +1392,13 @@ export function createSettingsView(
       ['auth', 'forbidden'].includes(error?.message);
     const stateSeqRef = useRef(0);
     const writeInFlightRef = useRef(0);
+    const accountFailureCountRef = useRef(0);
     const managed = state?.mode === 'managed' || boot?.mode === 'managed';
     const readState = async (setInitialAddress = true, isLive = () => true) => {
       const seq = ++stateSeqRef.current;
       const current = () => isLive() && seq === stateSeqRef.current;
       const settingsRead = call('auriga/settings/state', undefined, {
-        timeoutMs: 5000,
+        timeoutMs: 10000,
       })
         .then((next) => {
           if (!current() || writeInFlightRef.current !== 0) return false;
@@ -1413,7 +1414,7 @@ export function createSettingsView(
       const accountRead = (async () => {
         try {
           const identity = await call('auriga/shell/status', undefined, {
-            timeoutMs: 5000,
+            timeoutMs: 10000,
           });
           if (
             typeof identity?.loggedIn !== 'boolean' ||
@@ -1421,12 +1422,30 @@ export function createSettingsView(
           )
             throw new Error('invalidState');
           if (!current()) return;
+          accountFailureCountRef.current = 0;
           setAccount(identity);
           setStatusError('');
         } catch (error) {
           if (!current()) return;
-          setAccount((/** @type {any} */ previous) =>
-            !managed && previous?.loggedIn && !isAdmissionDenial(error)
+          const denial = isAdmissionDenial(error);
+          if (denial) {
+            accountFailureCountRef.current = 0;
+            setAccount(null);
+            setStatusError(explain(error));
+            return;
+          }
+          accountFailureCountRef.current += 1;
+          let absorbed = false;
+          setAccount((/** @type {any} */ previous) => {
+            if (
+              !managed &&
+              previous?.loggedIn &&
+              accountFailureCountRef.current < 2
+            ) {
+              absorbed = true;
+              return previous;
+            }
+            return !managed && previous?.loggedIn
               ? {
                   ...previous,
                   connected: false,
@@ -1435,9 +1454,9 @@ export function createSettingsView(
                   network: undefined,
                   models: undefined,
                 }
-              : null,
-          );
-          setStatusError(explain(error));
+              : null;
+          });
+          if (!absorbed) setStatusError(explain(error));
         }
       })();
       const [configResult] = await Promise.allSettled([
@@ -1480,7 +1499,7 @@ export function createSettingsView(
         const current = () => live && seq === uacSeqRef.current;
         try {
           const value = await call('auriga/uac/status', undefined, {
-            timeoutMs: 5000,
+            timeoutMs: 10000,
           });
           if (typeof value?.available !== 'boolean')
             throw new Error('invalidState');

@@ -147,7 +147,7 @@ export async function catalogRequest(
     };
     parent?.addEventListener('abort', cancel, { once: true });
     if (parent?.aborted) cancel();
-    else timer = setTimeout(cancel, body === undefined ? 15000 : 90000);
+    else timer = setTimeout(cancel, body === undefined ? 25000 : 90000);
   });
   try {
     return await Promise.race([
@@ -335,7 +335,7 @@ export function marketQueryKey(query: MarketListQuery) {
   ]);
 }
 
-const marketCacheMaxAge = 60_000;
+const marketCacheMaxAge = 300_000;
 const marketCacheLimit = 24;
 
 function sameCatalogValue(a: unknown, b: unknown) {
@@ -434,8 +434,38 @@ export class DesktopCatalog {
   private marketPages = new Map<string, { page: MarketPage; at: number }>();
 
   private cachedPage(query: MarketListQuery) {
+    const now = Date.now();
     const entry = this.marketPages.get(marketQueryKey(query));
-    if (entry && Date.now() - entry.at < marketCacheMaxAge) return entry.page;
+    if (entry && now - entry.at < marketCacheMaxAge) return entry.page;
+    // When the unfiltered catalog already fits on a single page (e.g. a few
+    // skills/plugins), derive kind-filtered views locally with zero network round-trips.
+    if (query.kind && query.page === 1) {
+      const allKey = marketQueryKey({ ...query, kind: undefined });
+      const allEntry = this.marketPages.get(allKey);
+      if (
+        allEntry &&
+        now - allEntry.at < marketCacheMaxAge &&
+        allEntry.page.total <= allEntry.page.packages.length
+      ) {
+        const packages = allEntry.page.packages.filter(
+          (pack) => pack.kind === query.kind,
+        );
+        const summaries = new Map<string, SkillVersion>();
+        for (const pack of packages) {
+          const summary = allEntry.page.summaries.get(pack.id);
+          if (summary) summaries.set(pack.id, summary);
+        }
+        const derived: MarketPage = {
+          packages,
+          summaries,
+          total: packages.length,
+          query,
+          requestedPage: query.page,
+        };
+        this.rememberPage(derived);
+        return derived;
+      }
+    }
   }
 
   pageFor(query: MarketListQuery) {
@@ -448,6 +478,7 @@ export class DesktopCatalog {
     )
       return page;
     if (this.stale) return this.marketPages.get(key)?.page;
+    return this.cachedPage(query);
   }
 
   private rememberPage(page: MarketPage) {
@@ -1001,7 +1032,6 @@ export class DesktopCatalog {
       if (cached && this.snapshot) {
         if (cached !== this.snapshot.marketPage) {
           this.snapshot = { ...this.snapshot, marketPage: cached };
-          this.versions.clear();
         }
         this.emit();
         return;
@@ -1064,7 +1094,8 @@ export class DesktopCatalog {
             ),
           ),
         });
-        if (force || this.stale) this.marketPages.clear();
+        const shouldClearVersions = force || this.stale;
+        if (shouldClearVersions) this.marketPages.clear();
         if (!cached) this.rememberPage(marketPage);
         this.stale = false;
         const next = {
@@ -1073,7 +1104,7 @@ export class DesktopCatalog {
           installations,
         };
         if (!sameCatalogValue(this.snapshot, next)) {
-          this.versions.clear();
+          if (shouldClearVersions) this.versions.clear();
           if (current && details) this.versions.set(current.id, details);
           this.snapshot = next;
         }

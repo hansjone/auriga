@@ -184,12 +184,17 @@ test('logout stops local access before remote revoke; durable outbox survives fa
   );
   await f.broker.close();
 });
-test('transient platform failure becomes unreachable; explicit source disable revokes and clears identity', async () => {
+test('transient platform failure absorbs brief blips before becoming unreachable; explicit source disable revokes and clears identity', async () => {
   const f = fixture();
   await login(f);
   f.platform.profile = async () => {
     throw new PlatformError(503, 'common.unavailable');
   };
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  assert.ok(f.broker.guard());
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
   await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'unreachable');
   assert.throws(() => f.broker.guard(), /common.unauthenticated/);
@@ -200,6 +205,30 @@ test('transient platform failure becomes unreachable; explicit source disable re
   assert.equal(f.broker.snapshot().state, 'revoked');
   assert.equal(f.broker.snapshot().reason, 'source_disabled');
   assert.equal(f.broker.snapshot().identity, undefined);
+  await f.broker.close();
+});
+test('keepalive transient failure counter resets on recovery and never delays explicit revocation', async () => {
+  const f = fixture();
+  await login(f);
+  const originalProfile = f.platform.profile;
+  f.platform.profile = async () => {
+    throw new PlatformError(503, 'common.unavailable');
+  };
+  await f.broker.check();
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  // One healthy check resets the grace counter.
+  f.platform.profile = originalProfile;
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  assert.equal(f.broker.transientFailures, 0);
+  // Explicit rejection revokes immediately even on the first failure.
+  f.platform.profile = async () => {
+    throw new PlatformError(403, 'iam.member_disabled');
+  };
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'revoked');
+  assert.equal(f.broker.snapshot().reason, 'member_disabled');
   await f.broker.close();
 });
 test('post-rotation platform failure keeps only the successor grant and revalidates after restart without replay', async () => {
