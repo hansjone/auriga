@@ -1002,7 +1002,30 @@ test('company sign-in stays visible while the platform reconnects without reques
     async (url, init = {}) => {
       const path = new URL(url).pathname;
       if (init.method === 'POST') writes.push(path);
+      if (path.endsWith('/auriga/shell/command')) {
+        const command = JSON.parse(init.body);
+        assert.equal(command.action, 'inline_advance');
+        assert.equal(command.input.formId, 'mfa');
+        platform = 'authenticated';
+        return response(200, {});
+      }
       if (path.endsWith('/auriga/uac/status')) return response(200, local);
+      if (path.endsWith('/auriga/uac/start')) {
+        local = {
+          ...local,
+          challenge: {
+            id: '00000000-0000-4000-8000-0000000000aa',
+            state: 'waiting',
+            expiresAt: new Date(Date.now() + 60000).toISOString(),
+            qr: { size: 29, path: 'M4 4h1v1h-1z' },
+          },
+        };
+        return response(200, local);
+      }
+      if (path.endsWith('/auriga/uac/poll')) {
+        local = { available: true, state: 'authenticated', empNo: 'A1001' };
+        return response(200, local);
+      }
       if (path.endsWith('/auriga/shell/status')) {
         const connected = platform === 'authenticated';
         return response(200, {
@@ -1012,7 +1035,18 @@ test('company sign-in stays visible while the platform reconnects without reques
           connected,
           platform,
           localUacProof: !connected,
-          inlineLogin: connected ? undefined : { step: { type: 'form' } },
+          csrf: 'shell-csrf',
+          inlineLogin: connected
+            ? undefined
+            : {
+                providerId: 'team',
+                providers: [],
+                step: {
+                  type: 'form',
+                  formId: 'mfa',
+                  fields: [{ name: 'code', kind: 'text' }],
+                },
+              },
           account: connected ? { subject: 'alice' } : null,
         });
       }
@@ -1039,16 +1073,53 @@ test('company sign-in stays visible while the platform reconnects without reques
       );
       assert.equal(overlay.root.textContent.trim(), '');
     }
+    platform = 'authenticating';
+    host.expire(4000);
+    host.expire(15000);
+    await flush();
+    assert.equal(overlay.root.textContent.trim(), '');
+    [...overview.querySelectorAll('button')]
+      .find((el) => el.textContent === '完成平台验证')
+      .click();
+    await flush();
+    await flush();
+    const form = overlay.root.querySelector('form');
+    assert.ok(form);
+    form.dispatchEvent(
+      new host.window.Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    assert.deepEqual(
+      writes.map((path) => path.split('/').at(-1)),
+      ['command'],
+    );
+    writes.length = 0;
     local = {
       available: true,
       state: 'signed_out',
       lastOutcome: 'revalidation_rejected',
+      csrf: 'local-csrf',
     };
     host.expire(15000);
     await flush();
     assert.match(overview.textContent, /登录已失效，请重新扫码/);
     assert.match(overview.textContent, /公司扫码登录/);
     assert.deepEqual(writes, []);
+    [...overview.querySelectorAll('button')]
+      .find((el) => el.textContent === '公司扫码登录')
+      .click();
+    await flush();
+    await flush();
+    assert.ok(overlay.root.querySelector('svg[role="img"] path'));
+    host.expire(2000);
+    await flush();
+    await flush();
+    assert.deepEqual(
+      writes.map((path) => path.split('/').at(-1)),
+      ['start', 'poll'],
+    );
+    assert.equal(overlay.root.textContent.trim(), '');
   } finally {
     main.close();
     overlay.close();

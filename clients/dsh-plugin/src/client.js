@@ -249,6 +249,7 @@ window.__ModuleLoader__.load({
       overviewExplore: '探索 Auriga',
       overviewLocal: '本地登录',
       overviewCloud: '云平台',
+      completePlatformStep: '完成平台验证',
       overviewTeam: 'Team',
       overviewTeamPlaceholder: '暂未开放',
       overviewNetwork: '消息网络',
@@ -533,6 +534,7 @@ window.__ModuleLoader__.load({
       overviewExplore: 'Explore Auriga',
       overviewLocal: 'Local sign-in',
       overviewCloud: 'Cloud platform',
+      completePlatformStep: 'Complete platform verification',
       overviewTeam: 'Team',
       overviewTeamPlaceholder: 'Not available yet',
       overviewNetwork: 'Message network',
@@ -4223,7 +4225,8 @@ window.__ModuleLoader__.load({
               !manualPlatform.current &&
               !manual.current &&
               (uacAuthenticated.current ||
-                (uac?.state === 'signed_out' &&
+                (!open &&
+                  uac?.state === 'signed_out' &&
                   [
                     'revalidation_rejected',
                     'revalidation_unreachable',
@@ -5314,16 +5317,31 @@ window.__ModuleLoader__.load({
             });
           }
           const actions = [];
-          if ((!signedIn || companyRejected) && typeof onLogin === 'function') {
+          const pendingPlatformForm =
+            localSignedIn &&
+            shell?.platform === 'authenticating' &&
+            shell.localUacProof &&
+            shell.inlineLogin?.step?.type === 'form';
+          if (
+            (!signedIn || companyRejected || pendingPlatformForm) &&
+            typeof onLogin === 'function'
+          ) {
             actions.push(
               h(
                 Action,
                 {
                   key: 'login',
                   primary: true,
-                  onClick: onLogin,
+                  onClick: () =>
+                    onLogin(pendingPlatformForm ? 'platform' : undefined),
                 },
-                t(companyRejected ? 'uacTab' : 'platformLogin'),
+                t(
+                  pendingPlatformForm
+                    ? 'completePlatformStep'
+                    : companyRejected
+                      ? 'uacTab'
+                      : 'platformLogin',
+                ),
               ),
             );
           }
@@ -5408,12 +5426,7 @@ window.__ModuleLoader__.load({
             // Managed instances also expose shell status for overview connection state.
             local || phase.boot?.mode === 'managed',
           );
-          const [uac, reloadUac] = useLocalStatus(
-            'auriga/uac/status',
-            15000,
-            local,
-            true,
-          );
+          const [uac] = useLocalStatus('auriga/uac/status', 15000, local, true);
           const platform = platformView(phase.boot, local ? shell : undefined);
           const teamReady = local
             ? shell?.loggedIn === true &&
@@ -5673,8 +5686,8 @@ window.__ModuleLoader__.load({
                 retry,
                 onNavigate: setTab,
                 onLogin: local
-                  ? () => {
-                      if (!openPlatformLogin())
+                  ? (mode) => {
+                      if (!openPlatformLogin(mode))
                         notify({
                           level: 'warning',
                           message: t('loginEntryUnavailable'),
