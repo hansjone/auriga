@@ -32,10 +32,12 @@ public final class PluginArchiveValidator {
     String name = text(pkg, "name", 214);
     if (!validPackageName(name)
         || !text(manifest.path("plugin"), "packageName", 214).equals(name)
-        || !text(manifest, "version", 128).equals(text(pkg, "version", 128))
-        || !englishDescription(manifest.path("description"))
-            .equals(text(pkg, "description", 1024)))
-      throw invalid();
+        || !text(manifest, "version", 128).equals(text(pkg, "version", 128))) throw invalid();
+    // package.json description is optional npm metadata; when present it must equal
+    // description.en (or the plain-string legacy manifest description).
+    if (pkg.path("description").isTextual()
+        && !englishDescription(manifest.path("description"))
+            .equals(text(pkg, "description", 1024))) throw invalid();
     if (pkg.has("engines")) {
       if (!pkg.path("engines").isObject()) throw invalid();
       if (pkg.path("engines").has("dsh")

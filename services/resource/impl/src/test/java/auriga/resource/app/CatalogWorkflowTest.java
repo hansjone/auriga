@@ -1564,8 +1564,9 @@ class CatalogWorkflowTest {
             .put("name", name)
             .put("version", "1.0.0")
             .put("license", "MIT");
-    manifest.putObject("displayName").put("en", "Example").put("zh-CN", "示例");
-    manifest.putObject("description").put("en", "Example").put("zh-CN", "示例");
+    String summary = kind.equals("npm-plugin") ? "pack validation fixture" : "Example";
+    manifest.putObject("displayName").put("en", summary).put("zh-CN", "示例");
+    manifest.putObject("description").put("en", summary).put("zh-CN", "示例");
     manifest.set("author", JSON.createObjectNode().put("displayName", "Example"));
     var permission = JSON.createObjectNode();
     permission.putArray("tools");
@@ -1928,7 +1929,11 @@ class CatalogWorkflowTest {
                 () -> catalog.detail(actor(GENERAL), u.pkg, u.version, false));
             var own = catalog.packageDetail(actor(AUTHOR), u.pkg);
             assertEquals("pending_review", own.path("latestVersion").path("state").asString());
-            assertFalse(own.path("latestVersion").path("description").asString().isBlank());
+            var latestDescription = own.path("latestVersion").path("description");
+            assertTrue(
+                latestDescription.isObject()
+                    && latestDescription.path("en").isTextual()
+                    && !latestDescription.path("en").asString().isBlank());
             assertEquals(
                 u.version.toString(), own.path("latestVersion").path("versionId").asString());
             var review =
