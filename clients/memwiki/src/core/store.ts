@@ -187,15 +187,19 @@ export class Store {
     return next
   }
 
+  private checkSecrets(raw: string): void {
+    if (this.config.secretScan) {
+      const findings = scanSecrets(raw)
+      if (findings.length) throw new MemwikiError('SECRET_DETECTED', '内容包含敏感信息，拒绝写入', { findings })
+    }
+  }
+
   private prepare(meta: PageMeta, body: string): string {
     if (Array.isArray(meta.sources) && meta.sources.every(s => typeof s === 'string')) {
       meta = { ...meta, sources: [...new Set([...meta.sources].reverse())].reverse().slice(-10) }
     }
     const raw = serializePage(meta, body)
-    if (this.config.secretScan) {
-      const findings = scanSecrets(raw)
-      if (findings.length) throw new MemwikiError('SECRET_DETECTED', '内容包含敏感信息，拒绝写入', { findings })
-    }
+    this.checkSecrets(raw)
     const parsed = parsePage(raw)
     if (parsed.metaIssues?.length) throw new MemwikiError('INVALID_META', parsed.metaIssues.map(e => `${e.field} ${e.reason}`).join('；'), { errors: parsed.metaIssues })
     return raw
@@ -271,9 +275,9 @@ export class Store {
     return op.kind === 'create' ? withLock(this.config.dir, STRUCTURE_LOCK, run) : run()
   }
 
-  private async trashPath(id: string): Promise<string> {
+  private async trashPath(id: string, merged = false): Promise<string> {
     for (let stamp = Date.now(); ; stamp++) {
-      const rel = `.trash/${id}.${stamp}.md`
+      const rel = `.trash/${id}.${stamp}${merged ? '.merged' : ''}.md`
       try { await stat(safeResolve(this.config.dir, rel)) }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return rel; throw error }
     }
@@ -317,7 +321,7 @@ export class Store {
         }
         const trashPaths: string[] = []
         for (const source of freshSources) {
-          const rel = await this.trashPath(source.id)
+          const rel = await this.trashPath(source.id, true)
           await atomicWrite(this.config.dir, rel, await readFile(safeResolve(this.config.dir, idToRelPath(source.id))), true)
           trashPaths.push(rel)
         }
@@ -422,19 +426,26 @@ export class Store {
   async restore(trashPath: string, ctx: WriteContext): Promise<WriteResult> {
     const rel = trashPath.replaceAll('\\', '/')
     safeResolve(this.config.dir, rel)
-    const match = /^\.trash\/(.+)\.(\d+)\.md$/i.exec(rel)
+    const match = /^\.trash\/(.+)\.(\d+)(\.merged)?\.md$/i.exec(rel)
     if (!match) throw new MemwikiError('INVALID_ID', '无效的回收站路径')
     return withLock(this.config.dir, STRUCTURE_LOCK, async () => {
       const id = await this.newId(this.ensurePageId(match[1]))
       return this.locks([id, rel], async () => {
         if (await this.existingId(id)) throw new MemwikiError('EXISTS', '原页面 ID 已被占用')
-        let raw: string
-        try { raw = await readFile(safeResolve(this.config.dir, rel), 'utf8') }
+        let raw: Buffer
+        try { raw = await readFile(safeResolve(this.config.dir, rel)) }
         catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new MemwikiError('NOT_FOUND', '回收站页面不存在'); throw e }
-        const parsed = parsePage(raw)
-        const summary = parsed.meta.summary || [...(parsed.meta.title.trim() || id).replace(/\s+/g, ' ')].slice(0, 120).join('')
-        const meta = this.updated({ ...parsed.meta, summary }, id, ctx)
-        await atomicWrite(this.config.dir, idToRelPath(id), this.prepare(meta, parsed.body), true)
+        let restored: Buffer | string = raw
+        if (match[3] && !remoteActor.getStore()) {
+          // A local merge snapshot restores the exact Markdown and Obsidian metadata.
+          this.checkSecrets(raw.toString('utf8'))
+        } else {
+          const parsed = parsePage(raw.toString('utf8'))
+          const summary = parsed.meta.summary || [...(parsed.meta.title.trim() || id).replace(/\s+/g, ' ')].slice(0, 120).join('')
+          const meta = this.updated({ ...parsed.meta, summary }, id, ctx)
+          restored = this.prepare(meta, parsed.body)
+        }
+        await atomicWrite(this.config.dir, idToRelPath(id), restored, true)
         await unlink(safeResolve(this.config.dir, rel))
         return { page: await this.load(id, true), created: true, changedPaths: [idToRelPath(id), rel] }
       })

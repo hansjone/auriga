@@ -36,10 +36,10 @@ export class MemwikiSettingsService {
     return dir
   }
   async config(): Promise<ConfigView> {
-    const { dir: effectiveDir, saved } = await this.location()
+    const { dir: effectiveDir, saved, preferenceDir } = await this.location()
     const dir = saved.dir ? expandDir(saved.dir, this.opts.home) : effectiveDir
     const autoPush = this.env().MEMWIKI_GIT_PUSH !== undefined ? this.env().MEMWIKI_GIT_PUSH === '1'
-      : savedAutoPush(saved, effectiveDir, this.opts.home) ?? (await readManifest(effectiveDir).catch(() => undefined))?.settings?.autoPush ?? false
+      : savedAutoPush(saved, effectiveDir, preferenceDir) ?? (await readManifest(effectiveDir).catch(() => undefined))?.settings?.autoPush ?? false
     return { dir, effectiveDir, defaultDir: defaultVaultDir(this.opts), autoPush, overridden: !!this.env().MEMWIKI_DIR?.trim(),
       pushOverridden: this.env().MEMWIKI_GIT_PUSH !== undefined, canPick: !!this.opts.directoryPicker?.(), canOpen }
   }
@@ -55,10 +55,10 @@ export class MemwikiSettingsService {
   async saveConfig(body: unknown): Promise<ConfigView> {
     const next = validateDshConfig(body)
     await updateVaultSettings(this.opts, async config => {
-      const { dir } = await this.location()
+      const { dir, preferenceDir } = await this.location()
       let effectiveDir = dir
       if (config.autoPush !== undefined) {
-        const key = vaultKey(config.dir ? expandDir(config.dir, this.opts.home) : dir)
+        const key = vaultKey(preferenceDir)
         config.autoPushByDir = { [key]: config.autoPush, ...config.autoPushByDir }
         delete config.autoPush
       }

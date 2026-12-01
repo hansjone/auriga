@@ -77,8 +77,11 @@ async function openWiki(flags: { dir?: string; agent?: string; git?: boolean; pu
 function mcpCommandBlock(agent: string, vaultDir?: string) {
   const env: Record<string, string> = { MEMWIKI_AGENT: agent }
   if (vaultDir) env.MEMWIKI_DIR = vaultDir
-  for (const key of ['AURIGA_MEMWIKI_HOME', 'DSH_HOME', 'MEMWIKI_SECRETS_FILE']) {
+  for (const key of ['AURIGA_MEMWIKI_HOME', 'AURIGA_DESKTOP_ROOT', 'DSH_HOME', 'MEMWIKI_SECRETS_FILE']) {
     if (process.env[key]) env[key] = expandDir(process.env[key])
+  }
+  for (const key of ['MEMWIKI_GIT', 'MEMWIKI_GIT_PUSH']) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]
   }
   return {
     command: process.execPath,
@@ -416,7 +419,7 @@ async function main() {
       } else if (cmd === 'sync') {
         const result = await wiki.sync()
         if (result.conflicts?.length) {
-          console.error('同步冲突，已中止变基。冲突文件：')
+          console.error('同步遇到冲突，请处理以下文件：')
           for (const f of result.conflicts) console.error('  ' + f)
           process.exitCode = 1
         } else if (result.pushed) {

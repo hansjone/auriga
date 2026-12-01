@@ -17,7 +17,7 @@ export class MemwikiApi {
   health() { return this.request<HealthResult>(API.lint, 'POST') }
   location(action: 'pick' | 'open') { return this.request<{ dir?: string; opened?: boolean }>(API.location, 'POST', { action }) }
   version(action: 'init' | 'remote' | 'sync', url?: string) {
-    return this.request<{ version: VersionControl; sync?: { pulled: boolean; pushed: boolean } }>(API.version, 'POST', { action, url })
+    return this.request<{ version: VersionControl; sync?: { pulled: boolean; pushed: boolean; conflicts?: string[] } }>(API.version, 'POST', { action, url })
   }
   secrets() { return this.request<{ entries: SecretMeta[]; protection: Protector['kind'] }>(API.secrets) }
   async set(name: string, scope: string, value: string) { await this.request(API.secrets, 'POST', { name, scope, value }) }

@@ -4,6 +4,7 @@ memwiki-private/
 secrets.json
 secrets-access.log
 audit*.jsonl
+.trash/**/*.merged.md
 # Obsidian per-device workspace state
 .obsidian/workspace*.json
 .obsidian/cache

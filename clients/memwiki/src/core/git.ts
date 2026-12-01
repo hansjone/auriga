@@ -12,7 +12,7 @@ import { MemwikiError } from '../types.ts'
 
 const exec = promisify(execFile)
 async function git(dir: string, args: string[], network = false): Promise<string> {
-  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }
+  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' }
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE']) delete (env as NodeJS.ProcessEnv)[key]
   const protocols = network ? ['-c', 'protocol.allow=never', ...['file', 'ssh', 'https', 'http', 'git'].flatMap(name => ['-c', `protocol.${name}.allow=always`])] : []
   const { stdout } = await exec('git', [...protocols, ...args], { cwd: path.resolve(dir), env, windowsHide: true, encoding: 'utf8', timeout: network ? 60_000 : 10_000, maxBuffer: 8 * 1024 * 1024 })
@@ -65,6 +65,7 @@ export async function recordGitActivity(dir: string, action: GitAction, outcome:
 
 export function gitFailure(error: unknown): GitOutcome {
   if (error instanceof MemwikiError && error.code === 'OUT_OF_VAULT') return 'private-files'
+  if (error instanceof MemwikiError && error.code === 'CONFLICT') return 'conflict'
   const e = error as { killed?: boolean; stderr?: string; code?: string }
   if (e.killed || e.code === 'ETIMEDOUT') return 'timeout'
   if (/permission denied|authentication failed|could not read username|access denied/i.test(e.stderr ?? '')) return 'denied'
@@ -128,7 +129,7 @@ export async function configureRemote(dir: string, input: string): Promise<void>
 }
 
 function privatePath(rel: string): boolean {
-  return /(?:^|\/)(?:\.git|\.memwiki|node_modules|memwiki-private)(?:\/|$)|(?:^|\/)(?:secrets\.json|secrets-access\.log|audit[^/]*\.jsonl)(?:$|\/)|(?:^|\/)\.obsidian\/(?:workspace[^/]*\.json|cache|graph\.json)(?:$|\/)/i.test(rel)
+  return /(?:^|\/)(?:\.git|\.memwiki|node_modules|memwiki-private)(?:\/|$)|(?:^|\/)(?:secrets\.json|secrets-access\.log|audit[^/]*\.jsonl)(?:$|\/)|(?:^|\/)\.obsidian\/(?:workspace[^/]*\.json|cache|graph\.json)(?:$|\/)|^\.trash\/.*\.\d+\.merged\.md$/i.test(rel)
 }
 
 function versionedPath(rel: string): boolean {
@@ -228,12 +229,22 @@ async function assertSyncSafe(dir: string, ref = 'HEAD'): Promise<void> {
   }
 }
 
+async function unmergedPaths(dir: string): Promise<string[]> {
+  return (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean)
+}
+
+async function pushCheckedHead(dir: string, remote: string, ref: string): Promise<void> {
+  const head = (await git(dir, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim()
+  await assertSyncSafe(dir, head)
+  await git(dir, ['push', '--no-follow-tags', remote, `${head}:${ref}`], true)
+}
+
 export async function push(dir: string): Promise<void> {
   await withLock(dir, gitLock, async () => {
     try {
       const { remote, ref } = await remoteBranch(dir)
-      await assertSyncSafe(dir)
-      await git(dir, ['push', '--no-follow-tags', remote, `HEAD:${ref}`], true)
+      if ((await unmergedPaths(dir)).length) throw new MemwikiError('CONFLICT', '请先解决 Git 工作区冲突')
+      await pushCheckedHead(dir, remote, ref)
       await recordGitActivity(dir, 'push', 'ok')
     } catch (error) {
       await recordGitActivity(dir, 'push', gitFailure(error))
@@ -250,13 +261,18 @@ export interface PullRebaseResult {
 
 /** Pulls with rebase + autostash; on conflict aborts rebase and returns conflict paths. */
 export async function pullRebase(dir: string, target?: { remote: string; ref: string }): Promise<PullRebaseResult> {
+  let incoming: string | undefined
   if (target) {
     await git(dir, ['fetch', '--no-tags', target.remote, target.ref], true)
-    await assertSyncSafe(dir, 'FETCH_HEAD')
+    incoming = (await git(dir, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}'])).trim()
+    await assertSyncSafe(dir, incoming)
   }
   try {
-    await git(dir, target ? ['rebase', '--autostash', 'FETCH_HEAD'] : ['pull', '--rebase', '--autostash'], !target)
-    return { ok: true }
+    const priorStash = (await git(dir, ['rev-parse', '--verify', '--quiet', 'refs/stash']).catch(() => '')).trim()
+    await git(dir, incoming ? ['rebase', '--autostash', incoming] : ['pull', '--rebase', '--autostash'], !incoming)
+    const conflicts = await unmergedPaths(dir)
+    const currentStash = (await git(dir, ['rev-parse', '--verify', '--quiet', 'refs/stash']).catch(() => '')).trim()
+    return conflicts.length || priorStash !== currentStash ? { ok: false, conflicts } : { ok: true }
   } catch (e) {
     const err = e as Error & { stderr?: string; stdout?: string }
     const text = `${err.stderr ?? ''}\n${err.stdout ?? ''}\n${err.message}`
@@ -281,6 +297,12 @@ export async function syncRepository(dir: string): Promise<{ pulled: boolean; pu
   return withLock(dir, gitLock, async () => {
     let pulled = false
     try {
+      if (!await isGitRepo(dir)) throw new MemwikiError('INVALID_META', '当前记忆库没有独立的 Git 仓库')
+      const conflicts = await unmergedPaths(dir)
+      if (conflicts.length) {
+        await recordGitActivity(dir, 'sync', 'conflict')
+        return { pulled, pushed: false, conflicts }
+      }
       const target = await remoteBranch(dir)
       await assertSyncSafe(dir)
       const remoteHead = await git(dir, ['ls-remote', '--refs', target.remote, target.ref], true)
@@ -291,9 +313,8 @@ export async function syncRepository(dir: string): Promise<{ pulled: boolean; pu
           return { pulled, pushed: false, conflicts: result.conflicts }
         }
         pulled = true
-        await assertSyncSafe(dir)
       }
-      await git(dir, ['push', '--no-follow-tags', target.remote, `HEAD:${target.ref}`], true)
+      await pushCheckedHead(dir, target.remote, target.ref)
       await recordGitActivity(dir, 'sync', 'ok')
       return { pulled, pushed: true }
     } catch (error) {

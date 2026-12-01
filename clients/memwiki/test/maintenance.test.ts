@@ -128,6 +128,7 @@ test('merge rewrites links/suffixes, transfers names, backs up sources and makes
   assert.ok(!(await readFile(path.join(dir, 'index.md'), 'utf8')).includes('[[topics/a|'))
   assert.equal(result.trashPaths.length, 2)
   for (const backup of result.trashPaths) assert.match(await readFile(path.join(dir, backup), 'utf8'), /summary:/)
+  assert.equal((await exec('git', ['ls-files', '.trash'], { cwd: dir })).stdout, '')
   assert.deepEqual((await wiki.read('topics/owner')).backlinks, ['howto/links'])
   assert.equal((await wiki.read('howto/links')).page.body, '[[topics/owner#章节|显示]] [[topics/owner]] [[topics/owner|A]] [[topics/owner]] `[[B]]`\n```\n[[topics/a]]\n```\n')
   assert.equal((await exec('git', ['status', '--porcelain'], { cwd: dir })).stdout, '')

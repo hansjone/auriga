@@ -20,7 +20,7 @@ export interface ResolveConfigOpts {
 /** Resolves CLI > environment > vault settings > defaults; requires a supported vault manifest. */
 export async function resolveConfig(opts: ResolveConfigOpts = {}): Promise<MemwikiConfig> {
   const env = opts.env ?? process.env
-  const { dir, initialize, saved } = await resolveVaultLocation(opts)
+  const { dir, initialize, saved, preferenceDir } = await resolveVaultLocation(opts)
   if (env.AURIGA_MEMWIKI_HOME) await assertVaultLocation(dir, opts)
   const manifest = initialize ? await ensureVault(dir) : await readManifest(dir)
   const settings = manifest.settings ?? {}
@@ -38,7 +38,7 @@ export async function resolveConfig(opts: ResolveConfigOpts = {}): Promise<Memwi
     throw new MemwikiError('INVALID_META', '记忆库配置无效')
   }
   const autoCommit = opts.git ?? (env.MEMWIKI_GIT !== undefined ? env.MEMWIKI_GIT !== '0' : await isGitRepo(dir))
-  const autoPush = opts.push ?? (env.MEMWIKI_GIT_PUSH !== undefined ? env.MEMWIKI_GIT_PUSH === '1' : savedAutoPush(saved, dir, opts.home) ?? settings.autoPush ?? false)
+  const autoPush = opts.push ?? (env.MEMWIKI_GIT_PUSH !== undefined ? env.MEMWIKI_GIT_PUSH === '1' : savedAutoPush(saved, dir, preferenceDir) ?? settings.autoPush ?? false)
   return {
     dir,
     agent: opts.agent ?? env.MEMWIKI_AGENT ?? 'agent',

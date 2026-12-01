@@ -77,6 +77,8 @@ export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
       const result = await api.version(action, action === 'remote' ? remoteInput : undefined)
       if (action === 'remote') setRemoteInput(undefined)
       if (result.sync?.pushed) setMessage('同步完成')
+      else if (result.sync?.conflicts?.length) setError(`请处理冲突文件 ${result.sync.conflicts.join('、')}`)
+      else if (result.sync?.pulled) setMessage('已拉取远程更新，推送未完成')
     } finally { setStatus(await api.status()) }
   }
   const version = status?.version

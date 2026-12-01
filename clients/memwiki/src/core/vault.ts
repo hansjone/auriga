@@ -1,5 +1,4 @@
-import { copyFile, lstat, mkdir, readFile } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { lstat, mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { MemwikiError } from '../types.ts'
 import type { VaultManifest } from '../types.ts'
@@ -45,7 +44,7 @@ async function initialize(dir: string, opts: { name?: string; existing: boolean 
     }
     const templates = new URL('../../templates/vault/', import.meta.url)
     for (const [source, target] of [['_guide.md', '_guide.md'], ['gitignore', '.gitignore']]) {
-      await copyFile(new URL(source, templates), safeResolve(root, target), constants.COPYFILE_EXCL).catch(error => {
+      await atomicWrite(root, target, await readFile(new URL(source, templates)), true).catch(error => {
         if (error.code !== 'EEXIST') throw error
       })
     }

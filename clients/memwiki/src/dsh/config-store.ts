@@ -52,11 +52,10 @@ export function vaultKey(dir: string): string {
   return process.platform === 'win32' ? key.toLowerCase() : key
 }
 
-export function savedAutoPush(config: DshConfig, dir: string, home?: string): boolean | undefined {
+export function savedAutoPush(config: DshConfig, dir: string, preferenceDir: string): boolean | undefined {
   const key = vaultKey(dir)
   if (config.autoPushByDir && Object.hasOwn(config.autoPushByDir, key)) return config.autoPushByDir[key]
-  if (config.dir && vaultKey(expandDir(config.dir, home)) !== key) return undefined
-  return config.autoPush
+  return vaultKey(preferenceDir) === key ? config.autoPush : undefined
 }
 
 export async function readDshConfig(file = dshConfigFile()): Promise<DshConfig> {
@@ -118,18 +117,16 @@ export async function assertVaultLocation(dir: string, opts: VaultLocationOption
     throw new MemwikiError('INVALID_META', '请选择应用和凭据存储以外的目录')
   }
 }
-export async function resolveVaultLocation(opts: VaultLocationOptions = {}): Promise<{ dir: string; initialize: boolean; saved: DshConfig }> {
+export async function resolveVaultLocation(opts: VaultLocationOptions = {}): Promise<{ dir: string; initialize: boolean; saved: DshConfig; preferenceDir: string }> {
   const home = opts.home ?? os.homedir()
   const env = opts.env ?? process.env
   const saved = await readVaultSettings(opts)
-  const explicit = opts.dir || env.MEMWIKI_DIR?.trim() || saved.dir
-  if (explicit) return { dir: expandDir(explicit, home), initialize: false, saved }
-  const dir = defaultVaultDir(opts)
+  const explicit = opts.dir || env.MEMWIKI_DIR?.trim()
+  const defaultDir = defaultVaultDir(opts)
   const legacy = path.join(home, 'memwiki')
-  if (!saved.useDefault && !await exists(path.join(dir, 'memwiki.json')) && await exists(path.join(legacy, 'memwiki.json'))) {
-    return { dir: legacy, initialize: false, saved }
-  }
-  return { dir, initialize: true, saved }
+  const useLegacy = !saved.dir && !saved.useDefault && !await exists(path.join(defaultDir, 'memwiki.json')) && await exists(path.join(legacy, 'memwiki.json'))
+  const preferenceDir = saved.dir ? expandDir(saved.dir, home) : useLegacy ? legacy : defaultDir
+  return { dir: explicit ? expandDir(explicit, home) : preferenceDir, initialize: !explicit && !saved.dir && !useLegacy, saved, preferenceDir }
 }
 
 export async function resolveVaultDir(opts: VaultLocationOptions = {}): Promise<string> {
