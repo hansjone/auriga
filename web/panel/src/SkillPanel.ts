@@ -1546,17 +1546,6 @@ export class SkillPanel {
     this.root.setAttribute('aria-busy', String(this.pending));
     this.headerActions();
     const displayed = marketList ? this.displayedMarketPackages() : [];
-    if (marketList)
-      this.root.append(
-        element(
-          'p',
-          this.text(
-            '已发布资源可按权限安装；仅本人可查看自己的未发布上传。待评审、草稿与驳回版本不可安装。',
-            'Published resources are installable subject to permissions. Only you can see your unpublished uploads; drafts, pending reviews and rejected versions cannot be installed.',
-          ),
-          'muted market-scope-notice',
-        ),
-      );
     this.syncReadNotice();
     if (this.desktop?.snapshot?.installations.cloudUnavailable)
       this.root.append(
@@ -1800,16 +1789,6 @@ export class SkillPanel {
             (item) => item.kind === this.kind,
           ) ?? [];
         if (local.length) {
-          cards.append(
-            element(
-              'h3',
-              this.text(
-                '本机资源（含手动安装）',
-                'Local resources (including manual installs)',
-              ),
-              'section-title',
-            ),
-          );
           for (const item of local) {
             const card = element(
               'article',
@@ -1831,10 +1810,12 @@ export class SkillPanel {
               element('p', item.description ?? '', 'resource-description'),
               element(
                 'p',
-                this.text(
-                  '由 DSH 管理；本机存在不代表已安装市场中的精确版本。',
-                  'Managed by DSH; local presence does not imply this exact market version is installed.',
-                ),
+                item.provider
+                  ? this.text(
+                      '来源：' + item.provider,
+                      'Source: ' + item.provider,
+                    )
+                  : this.text('本机已安装', 'Installed locally'),
                 'muted',
               ),
             );
@@ -2068,10 +2049,8 @@ export class SkillPanel {
             'p',
             this.mine
               ? this.text(
-                  '暂无共享' + kindLabel + '，请前往资源市场选择。',
-                  'No shared ' +
-                    kindLabel.toLowerCase() +
-                    's. Choose a resource from the market.',
+                  '暂无本机' + kindLabel + '。',
+                  'No local ' + kindLabel.toLowerCase() + 's.',
                 )
               : this.text(
                   '市场暂无共享' +

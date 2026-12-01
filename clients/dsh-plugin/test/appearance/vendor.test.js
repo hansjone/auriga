@@ -28,7 +28,7 @@ test('vendored client is not an independent dream-skin plugin', () => {
   assert.doesNotMatch(client, /inject\("settings\.section\.icon"/);
   assert.match(client, /exports\.install = apply/);
   assert.match(client, /aurigaAppearanceNoop/);
-  assert.match(client, /"settings\.nav": "外观设置"/);
+  assert.match(client, /"settings\.nav": "外观"/);
   assert.match(client, /auriga\/appearance\/api/);
   // Full upstream capability surface retained.
   assert.match(client, /const SKINS = \[/);

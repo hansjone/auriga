@@ -116,6 +116,25 @@ test('incomplete native discovery never proves absence but preserves observed sk
     'unknown',
   );
 });
+test('cwd skills.list fallback is a complete empty observation, not unknown', async () => {
+  const snapshot = await localInventory({
+    host: catalogHost({
+      skills: {
+        list: async () => [],
+      },
+    }),
+  });
+  assert.deepEqual(snapshot.localInventory, {
+    plugins: 'unknown',
+    skills: 'available',
+  });
+  assert.equal(snapshot.localResources.length, 0);
+  assert.equal(
+    localObservation({ kind: 'skill', manifest: { name: 'missing' } }, snapshot)
+      .state,
+    'not_installed',
+  );
+});
 const response = () => ({
   status: 0,
   writeHead(status) {

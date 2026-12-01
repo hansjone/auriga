@@ -1065,7 +1065,7 @@ window.__ModuleLoader__.load({
 			"zone.theme": "主题与配色",
 			"zone.wallpaper": "背景与壁纸",
 			"zone.packs": "导入与导出",
-			"settings.nav": "外观设置",
+			"settings.nav": "外观",
 			"skin.title": "主题皮肤",
 			"skin.default": "默认",
 			"skin.abyss": "沉静蓝",

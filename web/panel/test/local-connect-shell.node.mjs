@@ -571,7 +571,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
           '我的资源',
           'Team 工具',
           '收件箱',
-          '外观设置',
+          '外观',
           '设置',
         ],
       );

@@ -12,12 +12,14 @@ export function catalogHost(ctx) {
     async list() {
       if (typeof ctx?.skills?.list !== 'function')
         refuse('resource.apply_failed');
+      // skills.list for the current cwd is a complete observation; only an
+      // explicit snapshot may report incomplete discovery as unknown.
       const snapshot =
         typeof ctx.skills.snapshot === 'function'
           ? await ctx.skills.snapshot({ cwd: process.cwd() })
           : {
               skills: await ctx.skills.list({ cwd: process.cwd() }),
-              complete: false,
+              complete: true,
             };
       if (!Array.isArray(snapshot.skills)) refuse('resource.apply_failed');
       return {

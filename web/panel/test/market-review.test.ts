@@ -105,6 +105,7 @@ it('lists manually installed local resources even without platform installation 
                   state: 'installed',
                   version: '4.0.0',
                   enabled: false,
+                  provider: 'manual',
                 },
               ],
               localInventory: { plugins: 'available', skills: 'available' },
@@ -124,7 +125,9 @@ it('lists manually installed local resources even without platform installation 
   expect(wrapper.text()).toContain('Manual disabled plugin');
   expect(wrapper.text()).toContain('Installed · Disabled');
   expect(wrapper.text()).toContain('4.0.0');
+  expect(wrapper.text()).toContain('Source: manual');
   expect(wrapper.text()).not.toContain('No shared');
+  expect(wrapper.text()).not.toContain('No local');
 });
 
 it.each([
