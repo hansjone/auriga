@@ -2,10 +2,23 @@ import { expect, it, vi } from 'vitest';
 import { DesktopCatalog } from '../src/desktop-catalog';
 import { AurigaTeamPanel } from '../src/TeamPanel';
 
+type CatalogSchedulerHarness = {
+  snapshot?: { installations: { items: unknown[] } };
+  run(
+    work: (signal: AbortSignal) => Promise<void> | void,
+    resume?: boolean,
+  ): Promise<void>;
+  mutate<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+};
+
+function schedulerOf(catalog: DesktopCatalog): CatalogSchedulerHarness {
+  return catalog as unknown as CatalogSchedulerHarness;
+}
+
 it('suspend discards queued reads and manual refresh cannot restore write authority', async () => {
   const catalog = new DesktopCatalog(vi.fn(), { ownerId: 'owner' });
   // Exercise the work scheduler directly to isolate the cancellation race.
-  const scheduler = catalog as any;
+  const scheduler = schedulerOf(catalog);
   let release!: () => void;
   const pending = scheduler.run(async (signal: AbortSignal) => {
     await new Promise<void>((resolve) => {
@@ -28,7 +41,7 @@ it('suspend discards queued reads and manual refresh cannot restore write author
 
 it('suspend aborts writes and leaves uncertain writes fenced', async () => {
   const catalog = new DesktopCatalog(vi.fn(), { ownerId: 'owner' });
-  const scheduler = catalog as any;
+  const scheduler = schedulerOf(catalog);
   scheduler.snapshot = { installations: { items: [] } };
   let signal!: AbortSignal;
   let release!: () => void;
@@ -49,7 +62,7 @@ it('suspend aborts writes and leaves uncertain writes fenced', async () => {
 
 it('resume during aborted in-flight work queues a fresh read', async () => {
   const catalog = new DesktopCatalog(vi.fn(), { ownerId: 'owner' });
-  const scheduler = catalog as any;
+  const scheduler = schedulerOf(catalog);
   let release!: () => void;
   const pending = scheduler.run(async () => {
     await new Promise<void>((resolve) => {
