@@ -1,5 +1,8 @@
 import { watch as fsWatch, type FSWatcher } from 'node:fs'
+import { lstat, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { safeResolve } from './core/ids.ts'
+import { computeRev } from './core/page.ts'
 
 const IGNORED = new Set(['.git', '.memwiki', '.trash', '.obsidian', 'node_modules'])
 
@@ -11,13 +14,13 @@ export interface WatchHandlers {
 }
 
 /**
- * Watches the vault for external edits. Own writes are skipped when their
- * vault-relative path (and optional rev) was recently marked via `noteWrite`.
+ * Watches the vault for external edits. An own-write marker can carry the
+ * expected revision, or null if the file was removed.
  * Falls back to a 30s scan when recursive `fs.watch` is unavailable.
  */
-export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (rel: string, rev?: string) => void; close: () => void } {
+export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (rel: string, rev?: string | null) => void; close: () => void } {
   const root = path.resolve(dir)
-  const own = new Map<string, { until: number; rev?: string }>()
+  const own = new Map<string, { until: number; rev?: string | null }>()
   const pending = new Set<string>()
   const commitPending = new Set<string>()
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -26,7 +29,7 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
   let watcher: FSWatcher | undefined
   let closed = false
 
-  const noteWrite = (rel: string, rev?: string) => {
+  const noteWrite = (rel: string, rev?: string | null) => {
     const key = rel.replaceAll('\\', '/')
     own.set(key, { until: Date.now() + 2000, rev })
   }
@@ -36,22 +39,32 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
     return parts.some(p => IGNORED.has(p.toLowerCase()))
   }
 
-  const shouldSkip = (rel: string) => {
-    const key = rel.replaceAll('\\', '/')
-    const marked = own.get(key)
+  const shouldSkip = async (rel: string) => {
+    const marked = own.get(rel)
     if (!marked) return false
     if (Date.now() > marked.until) {
-      own.delete(key)
+      own.delete(rel)
       return false
     }
-    return true
+    if (marked.rev === undefined) return true
+    try {
+      const file = safeResolve(root, rel)
+      const info = await lstat(file)
+      // The path may have been saved again by an editor inside the own-write
+      // window. Suppress only the exact revision written by this process.
+      return marked.rev !== null && info.isFile()
+        && computeRev(await readFile(safeResolve(root, rel))) === marked.rev
+    } catch (error) {
+      return marked.rev === null && (error as NodeJS.ErrnoException).code === 'ENOENT'
+    }
   }
 
-  const schedule = (rel: string) => {
-    if (closed || isIgnored(rel) || shouldSkip(rel)) return
+  const schedule = async (rel: string) => {
+    if (closed || isIgnored(rel)) return
     if (!/\.md$/i.test(rel) && rel !== 'memwiki.json') return
-    pending.add(rel.replaceAll('\\', '/'))
-    commitPending.add(rel.replaceAll('\\', '/'))
+    if (await shouldSkip(rel) || closed) return
+    pending.add(rel)
+    commitPending.add(rel)
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
       const batch = [...pending]
@@ -69,7 +82,7 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
   const onEvent = (eventType: string, filename: string | Buffer | null | undefined) => {
     if (!filename) return
     const name = typeof filename === 'string' ? filename : filename.toString()
-    schedule(name.replaceAll('\\', '/'))
+    void schedule(name.replaceAll('\\', '/'))
   }
 
   try {
@@ -110,9 +123,9 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
       await walk('')
       if (last.size) {
         for (const [rel, mtime] of next) {
-          if (last.get(rel) !== mtime) schedule(rel)
+          if (last.get(rel) !== mtime) void schedule(rel)
         }
-        for (const rel of last.keys()) if (!next.has(rel)) schedule(rel)
+        for (const rel of last.keys()) if (!next.has(rel)) void schedule(rel)
       }
       last = next
     }

@@ -134,6 +134,30 @@ test('Auriga retains an initialized default when a separate legacy Vault appears
   assert.equal((await resolveConfig(options)).dir, initial.dir)
 })
 
+test('fresh managed Vault resumes an interrupted initial commit once', async t => {
+  const home = await temporary(t)
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: path.join(home, 'data') } }
+  const first = await resolveConfig({ ...options, git: false })
+  assert.equal((await versionControl(first.dir)).state, 'disabled')
+  await git(first.dir, 'init', '--initial-branch=main')
+  const indexLock = path.join(first.dir, '.git/index.lock')
+  await writeFile(indexLock, 'fixture', { flag: 'wx' })
+  await resolveConfig(options)
+  assert.equal((await versionControl(first.dir)).activity?.action, 'init')
+  assert.notEqual((await versionControl(first.dir)).activity?.outcome, 'ok')
+  await unlink(indexLock)
+  await Promise.all(Array.from({ length: 3 }, () => resolveConfig(options)))
+  assert.equal((await git(first.dir, 'branch', '--show-current')).stdout.trim(), 'main')
+  assert.equal((await git(first.dir, 'rev-list', '--count', 'HEAD')).stdout.trim(), '1')
+  assert.equal((await git(first.dir, 'remote')).stdout, '')
+  assert.equal((await git(first.dir, 'status', '--porcelain')).stdout, '')
+  const service = new MemwikiSettingsService(options)
+  const history = await service.version({ action: 'history' })
+  assert.match(history.history![0].summary, /初始化记忆库/)
+  await service.saveConfig({ autoCommit: false })
+  assert.equal((await resolveConfig(options)).git.autoCommit, false)
+})
+
 test('legacy settings stay bound to the legacy Vault when it is temporarily unavailable', async t => {
   const home = await temporary(t)
   const data = path.join(home, 'data')
@@ -249,7 +273,7 @@ test('version management guards parent repositories, supports local history and 
   await assert.rejects(readFile(path.join(child, '.git', 'HEAD')), { code: 'ENOENT' })
 
   const { effectiveDir: dir } = await service.saveConfig({ useDefault: true })
-  assert.equal((await service.status()).version.state, 'disabled')
+  assert.equal((await service.status()).version.state, 'local')
   assert.equal((await service.version({ action: 'init' })).version.state, 'local')
   const initial = (await git(dir, 'rev-parse', 'HEAD')).stdout.trim()
   await service.version({ action: 'init' })
@@ -263,7 +287,7 @@ test('version management guards parent repositories, supports local history and 
 
   const remote = path.join(home, 'bare')
   await mkdir(remote)
-  await git(remote, 'init', '--bare')
+  await git(remote, 'init', '--bare', '--initial-branch=main')
   await service.version({ action: 'remote', url: remote })
   assert.equal((await service.status()).version.state, 'remote')
   assert.equal((await service.version({ action: 'sync' })).sync?.pushed, true)
@@ -300,9 +324,10 @@ test('merge keeps source bytes when commit fails and blocks private files from G
   const source = (await wiki.write({ kind: 'create', id: 'topics/source', meta: { title: 'Source', summary: 'Archive me' }, body: 'Recover these bytes' }, ctx)).result.page
   const raw = await readFile(path.join(dir, 'topics', 'source.md'))
   const owner = (await wiki.write({ kind: 'create', id: 'topics/owner', meta: { title: 'Owner', summary: 'Canonical owner' }, body: 'Consolidated' }, ctx)).result.page
-  const hooks = path.join(dir, '.git', 'hooks')
-  await writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const indexLock = path.join(dir, '.git/index.lock')
+  await writeFile(indexLock, 'fixture', { flag: 'wx' })
   const merged = await wiki.merge({ from: [source.id], into: owner.id, rev: owner.rev, ctx })
+  await unlink(indexLock)
   assert.equal(merged.commitSha, undefined)
   assert.deepEqual(await readFile(path.join(dir, merged.result.trashPaths[0])), raw)
   assert.equal((await versionControl(dir)).activity?.outcome, 'failed')
@@ -310,7 +335,7 @@ test('merge keeps source bytes when commit fails and blocks private files from G
   assert.match((await wiki.read(source.id)).page.body, /Recover these bytes/)
 
   const remote = await temporary(t)
-  await git(remote, 'init', '--bare')
+  await git(remote, 'init', '--bare', '--initial-branch=main')
   await git(dir, 'remote', 'add', 'origin', remote)
   await writeFile(path.join(dir, '.memwiki', 'audit.jsonl'), 'fixture-only')
   await git(dir, 'add', '-f', '.memwiki/audit.jsonl')
@@ -342,7 +367,7 @@ test('manual sync surfaces a conflict reapplying local edits and does not report
   const peer = await temporary(t)
   const commit = (cwd: string, message: string) => git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', message)
   await initVault(dir, { git: true })
-  await git(remote, 'init', '--bare')
+  await git(remote, 'init', '--bare', '--initial-branch=main')
   await writeFile(path.join(dir, 'topics', 'note.md'), 'Original note.\n')
   await git(dir, 'add', 'topics/note.md')
   await commit(dir, 'Add common note')

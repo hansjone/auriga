@@ -83,15 +83,15 @@ export class Memwiki {
   }
 
   /** Opens a vault: loads pages into the search index and starts the file watcher. */
-  static async open(config: MemwikiConfig, options: { watch?: boolean; autoPushAllowed?: () => Promise<boolean> } = {}): Promise<Memwiki> {
+  static async open(config: MemwikiConfig, options: { watch?: boolean; autoCommitAllowed?: () => Promise<boolean>; autoPushAllowed?: () => Promise<boolean> } = {}): Promise<Memwiki> {
     const wiki = new Memwiki(config)
     wiki.autoPushAllowed = options.autoPushAllowed
+    wiki.autoCommitAllowed = options.autoCommitAllowed
     await wiki.rebuildIndex()
     if (options.watch === false) return wiki
     wiki.watcher = watchVault(wiki.config.dir, {
       onExternalChange: async () => { await wiki.refreshFromDisk() },
       onExternalCommit: async (changed) => {
-        if (!wiki.config.git.autoCommit) return
         const pages = changed.filter(p => /\.md$/i.test(p) && !p.startsWith('.trash/') && !p.startsWith('.memwiki/'))
         if (!pages.length) return
         const sha = await wiki.tryCommit(pages, { agent: 'external', message: `[external] 外部编辑 ${pages.length} 个页面` })
@@ -186,9 +186,9 @@ export class Memwiki {
     this.relinkAll()
   }
 
-  private noteOwnWrite(paths: string[], pages: Page[] = []): void {
-    for (const rel of paths) this.watcher?.noteWrite(rel)
+  private noteOwnWrite(pages: Page[] = [], removedIds: string[] = []): void {
     for (const page of pages) this.watcher?.noteWrite(idToRelPath(page.id), page.rev)
+    for (const id of removedIds) this.watcher?.noteWrite(idToRelPath(id), null)
   }
 
   private async rewriteIndexMd(records = this.recordList()): Promise<boolean> {
@@ -241,7 +241,7 @@ export class Memwiki {
     // The watcher or another client can already have regenerated the directory.
     // Git selects only paths that differ, so include the directory in either case.
     const paths = [...new Set([...opts.changedPaths, 'index.md', logRel])]
-    this.noteOwnWrite(paths, opts.pages)
+    this.noteOwnWrite(opts.pages, opts.removedIds)
     const sha = await this.tryCommit(paths, {
       agent: opts.agent,
       message: `[${opts.agent}] ${opts.action}${opts.page ? ' ' + opts.page : ''}：${opts.reason}`,
@@ -251,8 +251,10 @@ export class Memwiki {
   }
 
   private async tryCommit(paths: string[], opts: { agent: string; message: string }): Promise<string | undefined> {
-    if (!this.config.git.autoCommit) return undefined
-    try { return await commit(this.config.dir, paths, opts) }
+    try {
+      if (!(this.autoCommitAllowed ? await this.autoCommitAllowed() : this.config.git.autoCommit)) return undefined
+      return await commit(this.config.dir, paths, opts)
+    }
     catch (e) {
       await recordGitActivity(this.config.dir, 'commit', gitFailure(e))
       console.warn('[memwiki] Git 提交失败，请查看版本管理状态')
@@ -266,13 +268,13 @@ export class Memwiki {
     this.pushTimer = setTimeout(() => { void this.doPush() }, 30_000)
   }
 
+  private autoCommitAllowed?: () => Promise<boolean>
   private autoPushAllowed?: () => Promise<boolean>
 
   private async doPush(): Promise<void> {
     try {
-      if (this.autoPushAllowed && !await this.autoPushAllowed()) return
       if (!(await hasRemote(this.config.dir))) return
-      await push(this.config.dir)
+      await push(this.config.dir, this.autoPushAllowed)
     } catch {
       console.warn('[memwiki] Git 推送失败，请查看版本管理状态')
     }
@@ -451,11 +453,10 @@ export class Memwiki {
     }
     const fromId = result.changedPaths.find(p => p.endsWith('.md') && !p.startsWith('.trash/'))
     const oldId = fromId ? fromId.replace(/\.md$/i, '') : ref
-    if (oldId.toLowerCase() !== result.page.id.toLowerCase()) this.removeRecord(oldId)
     const commitSha = await this.afterMutation({
       changedPaths: result.changedPaths,
       pages,
-      removedIds: oldId.toLowerCase() !== result.page.id.toLowerCase() ? [oldId] : [],
+      removedIds: oldId !== result.page.id ? [oldId] : [],
       action: '移动',
       page: result.page.id,
       reason: ctx.reason,
@@ -554,7 +555,7 @@ export class Memwiki {
         const dirty = await listUncommitted(this.config.dir)
         for (const p of dirty) changedPaths.add(p)
       } catch { /* ignore */ }
-      this.noteOwnWrite([...changedPaths], pages)
+      this.noteOwnWrite(pages)
       commitSha = await this.tryCommit([...changedPaths], { agent, message: `[${agent}] lint` })
       if (commitSha) this.schedulePush()
     }

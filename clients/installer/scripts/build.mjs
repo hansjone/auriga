@@ -55,6 +55,12 @@ import {
   hostClientTarget,
 } from '../../../scripts/client-release/platform.mjs';
 import { assemblePython, pythonLockForTarget } from './python-runtime.mjs';
+import {
+  gitRuntimeScanException,
+  readGitLock,
+  prepareGitArchive,
+  stageGitRuntime,
+} from './git-runtime.mjs';
 import { packageMemwiki } from '../../memwiki/package.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -211,16 +217,18 @@ const NOTICE = [
 
 /**
  * Secret scan over everything we ship, including the expanded plugin tarball.
- * Skipped: registry-pinned third-party trees and the official Node binary
- * (pinned by checksum). Our own files are never skipped, whatever their size.
+ * Existing exclusions cover pinned dependencies. MinGit false positives are
+ * excluded only when the exact path and hash match the upstream distribution.
  */
 export function scanForSecrets(stage, tgz, work) {
+  const upstreamGitFile = gitRuntimeScanException(stage);
   const thirdParty = (p) =>
     (p.startsWith('/payload/upstream/app/node_modules/') &&
       (!p.startsWith('/payload/' + DESKTOP_CORE_DIR + '/') ||
         p.startsWith('/payload/' + DESKTOP_CORE_DIR + '/node_modules/'))) ||
     p.startsWith('/payload/tools/pnpm/node_modules/') ||
     p.startsWith('/payload/upstream/node/') ||
+    upstreamGitFile(p) ||
     (p.startsWith('/payload/runtime/python/') &&
       p !== '/payload/runtime/python/runtime.json') ||
     (p.startsWith('/payload/auriga/plugin/node_modules/') &&
@@ -418,6 +426,17 @@ export async function build(args) {
       offline,
       lockFile: pythonLockForTarget(target.target),
     });
+  }
+  const gitLock = readGitLock(resolve(installerDir, '../..'), target.target);
+  if (gitLock) {
+    const gitArchive = await prepareGitArchive(
+      gitLock,
+      inputs ? join(inputs.directory, 'runtime') : cache,
+      offline ? undefined : download,
+    );
+    stageGitRuntime(gitLock, gitArchive, payload, (archive, directory) =>
+      run(TAR, ['-xf', archive, '-C', directory]),
+    );
   }
 
   const app = join(payload, 'upstream', 'app');

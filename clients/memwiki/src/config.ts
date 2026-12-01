@@ -1,8 +1,8 @@
 import { MemwikiError } from './types.ts'
 import type { MemwikiConfig } from './types.ts'
-import { ensureVault, readManifest } from './core/vault.ts'
-import { isGitRepo } from './core/git.ts'
-import { assertVaultLocation, resolveVaultLocation, savedAutoPush, updateVaultSettings } from './dsh/config-store.ts'
+import { ensureVault, readManifest, resumeInitialGit } from './core/vault.ts'
+import { initialGitPending, isGitRepo } from './core/git.ts'
+import { assertVaultLocation, resolveVaultLocation, savedAutoCommit, savedAutoPush, updateVaultSettings } from './dsh/config-store.ts'
 
 export interface ResolveConfigOpts {
   dir?: string
@@ -22,7 +22,10 @@ export async function resolveConfig(opts: ResolveConfigOpts = {}): Promise<Memwi
   const env = opts.env ?? process.env
   const { dir, initialize, saved, preferenceDir } = await resolveVaultLocation(opts)
   if (env.AURIGA_MEMWIKI_HOME) await assertVaultLocation(dir, opts)
-  const manifest = initialize ? await ensureVault(dir) : await readManifest(dir)
+  const managedDefault = initialize && !!env.AURIGA_MEMWIKI_HOME
+  const bootstrapGit = managedDefault && env.MEMWIKI_GIT !== '0'
+  const manifest = initialize ? await ensureVault(dir, { autoGit: managedDefault }) : await readManifest(dir)
+  if (bootstrapGit && opts.git !== false) await resumeInitialGit(dir)
   if (initialize && !saved.useDefault && env.AURIGA_MEMWIKI_HOME) {
     await updateVaultSettings(opts, async current => {
       const latest = await resolveVaultLocation(opts)
@@ -43,12 +46,15 @@ export async function resolveConfig(opts: ResolveConfigOpts = {}): Promise<Memwi
     (settings.autoPush !== undefined && typeof settings.autoPush !== 'boolean')) {
     throw new MemwikiError('INVALID_META', '记忆库配置无效')
   }
-  const autoCommit = opts.git ?? (env.MEMWIKI_GIT !== undefined ? env.MEMWIKI_GIT !== '0' : await isGitRepo(dir))
+  const initializing = await initialGitPending(dir)
+  const autoCommit = !initializing && (opts.git ??
+    (env.MEMWIKI_GIT !== undefined ? env.MEMWIKI_GIT !== '0'
+      : await savedAutoCommit(saved, dir) ?? await isGitRepo(dir)))
   const autoPush = opts.push ?? (env.MEMWIKI_GIT_PUSH !== undefined ? env.MEMWIKI_GIT_PUSH === '1' : await savedAutoPush(saved, dir, preferenceDir) ?? settings.autoPush ?? false)
   return {
     dir,
     agent: opts.agent ?? env.MEMWIKI_AGENT ?? 'agent',
-    git: { autoCommit, autoPush },
+    git: { autoCommit, autoPush: !initializing && autoPush },
     contextBudget,
     staleDays,
     secretScan: settings.secretScan ?? true,

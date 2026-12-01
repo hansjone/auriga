@@ -137,7 +137,7 @@ test('lint reports and fix applies meta patches', async t => {
 
 test('two vaults sync via bare remote', async t => {
   const bare = await temporary(t)
-  await exec('git', ['init', '--bare'], { cwd: bare })
+  await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: bare })
   const aDir = await temporary(t)
   const bDir = await temporary(t)
   await initVault(aDir, { git: true })

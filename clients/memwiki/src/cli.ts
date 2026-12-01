@@ -5,8 +5,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { desktopGit } from '../../installer/runtime/git-runtime.mjs'
 import { resolveConfig } from './config.ts'
 import { initVault } from './core/vault.ts'
 import { Memwiki } from './memwiki.ts'
@@ -18,7 +17,6 @@ import { readSecretInput } from './secrets/input.ts'
 import { assertVaultLocation, expandDir, resolveVaultDir, resolveVaultLocation } from './dsh/config-store.ts'
 import { localVault } from './mcp/local-vault.ts'
 
-const exec = promisify(execFile)
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pkgRoot = path.resolve(here, '..')
 const cliJs = path.join(here, 'cli.js')
@@ -58,7 +56,7 @@ function fail(err: unknown): never {
 
 async function gitProjectName(cwd = process.cwd()): Promise<string | undefined> {
   try {
-    const { stdout } = await exec('git', ['rev-parse', '--show-toplevel'], { cwd })
+    const stdout = await desktopGit.run(['rev-parse', '--show-toplevel'], { cwd })
     return path.basename(stdout.trim())
   } catch { return undefined }
 }
@@ -77,7 +75,7 @@ async function openWiki(flags: { dir?: string; agent?: string; git?: boolean; pu
 function mcpCommandBlock(agent: string, vaultDir?: string) {
   const env: Record<string, string> = { MEMWIKI_AGENT: agent }
   if (vaultDir) env.MEMWIKI_DIR = vaultDir
-  for (const key of ['AURIGA_MEMWIKI_HOME', 'AURIGA_DESKTOP_ROOT', 'DSH_HOME', 'MEMWIKI_SECRETS_FILE']) {
+  for (const key of ['AURIGA_MEMWIKI_HOME', 'AURIGA_DESKTOP_ROOT', 'AURIGA_GIT_RUNTIME', 'AURIGA_GIT_PATH', 'DSH_HOME', 'MEMWIKI_SECRETS_FILE']) {
     if (process.env[key]) env[key] = expandDir(process.env[key])
   }
   for (const key of ['MEMWIKI_GIT', 'MEMWIKI_GIT_PUSH']) {

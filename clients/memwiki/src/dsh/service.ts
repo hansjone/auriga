@@ -5,14 +5,14 @@ import type { MemwikiConfig, PageRecord } from '../types.ts'
 import { MemwikiError } from '../types.ts'
 import { resolveConfig } from '../config.ts'
 import { Store } from '../core/store.ts'
-import { configureRemote, initVersionControl, isGitRepo, listUncommitted, syncRepository, versionControl } from '../core/git.ts'
-import { ensureVault, readManifest } from '../core/vault.ts'
+import { configureRemote, gitHistory, initialGitPending, initVersionControl, isGitRepo, listUncommitted, syncRepository, versionControl } from '../core/git.ts'
+import { ensureVault, readManifest, resumeInitialGit } from '../core/vault.ts'
 import { readLog } from '../core/log.ts'
 import { createResolver, extractLinks } from '../core/links.ts'
 import { scanSecrets } from '../core/secrets.ts'
 import { lintRecords } from '../search/lint.ts'
 import { openSecretStore, type SecretStore } from '../secrets/store.ts'
-import { assertVaultLocation, defaultVaultDir, expandDir, resolveVaultLocation, savedAutoPush, updateVaultSettings, validateDshConfig, vaultKey } from './config-store.ts'
+import { assertVaultLocation, defaultVaultDir, expandDir, resolveVaultLocation, savedAutoCommit, savedAutoPush, updateVaultSettings, validateDshConfig, vaultKey } from './config-store.ts'
 import { canOpen, openDirectory } from './directory.ts'
 import type { ConfigView, HealthResult, RevealedSecret, VaultStatus } from './protocol.ts'
 
@@ -30,14 +30,18 @@ export class MemwikiSettingsService {
   private env() { return this.opts.env ?? process.env }
   private location() { return resolveVaultLocation(this.opts) }
   async prepare(): Promise<string> {
-    return (await resolveConfig({ ...this.opts, git: false })).dir
+    return (await resolveConfig(this.opts)).dir
   }
   async config(): Promise<ConfigView> {
     const { dir: effectiveDir, saved, preferenceDir } = await this.location()
     const dir = saved.dir ? expandDir(saved.dir, this.opts.home) : effectiveDir
     const autoPush = this.env().MEMWIKI_GIT_PUSH !== undefined ? this.env().MEMWIKI_GIT_PUSH === '1'
       : await savedAutoPush(saved, effectiveDir, preferenceDir) ?? (await readManifest(effectiveDir).catch(() => undefined))?.settings?.autoPush ?? false
-    return { dir, effectiveDir, defaultDir: defaultVaultDir(this.opts), autoPush, overridden: !!this.env().MEMWIKI_DIR?.trim(),
+    const commitOverridden = this.env().MEMWIKI_GIT !== undefined
+    const autoCommit = !await initialGitPending(effectiveDir)
+      && (commitOverridden ? this.env().MEMWIKI_GIT !== '0' : await savedAutoCommit(saved, effectiveDir) ?? true)
+      && await isGitRepo(effectiveDir)
+    return { dir, effectiveDir, defaultDir: defaultVaultDir(this.opts), autoPush, autoCommit, commitOverridden, overridden: !!this.env().MEMWIKI_DIR?.trim(),
       pushOverridden: this.env().MEMWIKI_GIT_PUSH !== undefined, canPick: !!this.opts.directoryPicker?.(), canOpen }
   }
   private async selectedDirectory(input: string): Promise<string> {
@@ -51,6 +55,7 @@ export class MemwikiSettingsService {
   }
   async saveConfig(body: unknown): Promise<ConfigView> {
     const next = validateDshConfig(body)
+    let freshDefault: string | undefined
     await updateVaultSettings(this.opts, async config => {
       const { dir, preferenceDir } = await this.location()
       let effectiveDir = dir
@@ -63,7 +68,9 @@ export class MemwikiSettingsService {
         if (this.env().MEMWIKI_DIR?.trim()) throw new MemwikiError('INVALID_META', '请先移除 MEMWIKI_DIR 环境变量再切换目录')
         effectiveDir = next.dir ? await this.selectedDirectory(next.dir) : defaultVaultDir(this.opts)
         await assertVaultLocation(effectiveDir, this.opts)
-        await ensureVault(effectiveDir)
+        const autoGit = !!next.useDefault && !!this.env().AURIGA_MEMWIKI_HOME
+        await ensureVault(effectiveDir, { autoGit })
+        if (autoGit && this.env().MEMWIKI_GIT !== '0') freshDefault = effectiveDir
         if (next.dir) {
           config.dir = effectiveDir
           delete config.useDefault
@@ -77,8 +84,14 @@ export class MemwikiSettingsService {
         if (next.autoPush && (await versionControl(effectiveDir)).state !== 'remote') throw new MemwikiError('INVALID_META', '配置 Git 远程后才能启用自动推送')
         config.autoPushByDir = { ...config.autoPushByDir, [await vaultKey(effectiveDir)]: next.autoPush }
       }
+      if (next.autoCommit !== undefined) {
+        if (this.env().MEMWIKI_GIT !== undefined) throw new MemwikiError('INVALID_META', '自动提交由 MEMWIKI_GIT 环境变量控制')
+        if (!await isGitRepo(effectiveDir)) throw new MemwikiError('INVALID_META', '请先启用本地版本管理')
+        config.autoCommitByDir = { ...config.autoCommitByDir, [await vaultKey(effectiveDir)]: next.autoCommit }
+      }
       return config
     })
+    if (freshDefault) await resumeInitialGit(freshDefault)
     return this.config()
   }
   async directory(action: unknown, signal: AbortSignal) {
@@ -98,7 +111,30 @@ export class MemwikiSettingsService {
   async version(body: Record<string, unknown>) {
     const dir = await this.prepare()
     if (body.action === 'init') await initVersionControl(dir)
-    else if (body.action === 'remote' && typeof body.url === 'string') await configureRemote(dir, body.url)
+    else if ((body.action === 'remote' && typeof body.url === 'string') || body.action === 'removeRemote') {
+      const url = body.action === 'removeRemote' ? null : body.url as string
+      await configureRemote(dir, url, async change => {
+        const key = await vaultKey(dir)
+        let old: boolean | undefined
+        await updateVaultSettings(this.opts, async config => {
+          old = config.autoPushByDir?.[key]
+          config.autoPushByDir = { ...config.autoPushByDir, [key]: false }
+          return config
+        })
+        try { await change() }
+        catch (error) {
+          await updateVaultSettings(this.opts, async config => {
+            if (config.autoPushByDir?.[key] === false) {
+              if (old === undefined) delete config.autoPushByDir[key]
+              else config.autoPushByDir[key] = old
+            }
+            return config
+          })
+          throw error
+        }
+      })
+    }
+    else if (body.action === 'history') return { history: await gitHistory(dir) }
     else if (body.action === 'sync') {
       if ((await versionControl(dir)).state !== 'remote') throw new MemwikiError('INVALID_META', '当前记忆库没有可用的 Git 远程')
       return { sync: await syncRepository(dir), version: await versionControl(dir) }
@@ -106,7 +142,7 @@ export class MemwikiSettingsService {
     return { version: await versionControl(dir) }
   }
   private async snapshot(): Promise<{ config: MemwikiConfig; records: PageRecord[]; inboxEntries: { page: string; date: string }[] }> {
-    const config = await resolveConfig({ ...this.opts, git: false })
+    const config = await resolveConfig(this.opts)
     const pages = await new Store(config).list()
     const resolver = createResolver(pages.map(p => ({ id: p.id, title: p.meta.title, aliases: p.meta.aliases })))
     const records: PageRecord[] = pages.map(page => {

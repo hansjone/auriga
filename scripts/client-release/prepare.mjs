@@ -33,6 +33,10 @@ import {
   pythonLockForTarget,
   readPythonLock,
 } from '../../clients/installer/scripts/python-runtime.mjs';
+import {
+  readGitLock,
+  prepareGitArchive,
+} from '../../clients/installer/scripts/git-runtime.mjs';
 
 export function run(command, args, cwd, env = process.env) {
   const result = spawnSync(command, args, {
@@ -261,6 +265,8 @@ export async function prepareInputs(parent, options = {}) {
     download,
   );
   mkdirSync(join(kit, 'runtime'));
+  const git = readGitLock(root, target);
+  if (git) await prepareGitArchive(git, join(kit, 'runtime'), download);
   mkdirSync(join(kit, 'build-node'));
   const runtimeNodeSha = runtime[platform.nodeShaField];
   if (

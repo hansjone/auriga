@@ -19,7 +19,10 @@ export function localVault(options: ResolveConfigOpts, file?: string) {
       const config = await resolveConfig(options)
       if (!current || current.wiki.config.dir !== config.dir) {
         const previous = current
-        const wiki = await Memwiki.open(config, { autoPushAllowed: async () => {
+        const wiki = await Memwiki.open(config, { autoCommitAllowed: async () => {
+          if (await resolveVaultDir(options) !== config.dir) return false
+          return (await resolveConfig({ ...options, dir: config.dir })).git.autoCommit
+        }, autoPushAllowed: async () => {
           if (await resolveVaultDir(options) !== config.dir) return false
           return (await resolveConfig({ ...options, dir: config.dir, git: false })).git.autoPush
         } })
