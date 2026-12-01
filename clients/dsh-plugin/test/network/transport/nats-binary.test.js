@@ -149,7 +149,9 @@ test('transient GitHub/CDN HTTP 618 is retried before failing closed', async () 
   await assert.rejects(recovered(), /archive SHA-256/);
   assert.equal(recoveredFetches, 3);
 
-  const exhaustedRoot = await mkdtemp(join(tmpdir(), 'auriga-nats-http-618-x-'));
+  const exhaustedRoot = await mkdtemp(
+    join(tmpdir(), 'auriga-nats-http-618-x-'),
+  );
   let exhaustedFetches = 0;
   const exhausted = createNatsBinaryPreparer({
     find: () => null,

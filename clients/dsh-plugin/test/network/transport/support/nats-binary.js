@@ -53,7 +53,13 @@ const FETCH_RETRY_MS = [250, 750, 1500];
 const run = promisify(execFile);
 
 function isTransientDownloadStatus(status) {
-  return status === 408 || status === 425 || status === 429 || status === 618 || status >= 500;
+  return (
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    status === 618 ||
+    status >= 500
+  );
 }
 
 async function sleep(ms) {
