@@ -713,7 +713,9 @@ it('keeps resource cards read-only across sign-out until explicit session resume
   const scope = { ownerId: desktopOwner.ownerId };
   const w = await render('plugin', f.fetch, { catalogSession: scope });
   const cards = w.get('.cards').element;
-  const initiallyDisabled = (w.get('.resource-card-action').element as HTMLButtonElement).disabled;
+  const initiallyDisabled = (
+    w.get('.resource-card-action').element as HTMLButtonElement
+  ).disabled;
   AurigaTeamPanel.suspendCatalog(scope);
   await flushPromises();
   expect(w.text()).toContain(f.pack.name);
@@ -724,11 +726,15 @@ it('keeps resource cards read-only across sign-out until explicit session resume
   await click(w, 'Refresh');
   expect(w.text()).toContain(f.pack.name);
   expect(w.get('.cards').element).toBe(cards);
-  expect((w.get('.resource-card-action').element as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
   AurigaTeamPanel.resumeCatalog(scope);
   await flushPromises();
   expect(w.text()).toContain(f.pack.name);
-  expect((w.get('.resource-card-action').element as HTMLButtonElement).disabled).toBe(initiallyDisabled);
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(initiallyDisabled);
 });
 
 it.each(['denied', 'wrong-owner'] as const)(
