@@ -1110,7 +1110,9 @@ export class SkillPanel {
       this.text('共 ' + this.total + ' 个资源', this.total + ' resources'),
       'market-count',
     );
-    chrome.append(this.searchControl(), toolbar, count);
+    const summary = element('div', undefined, 'market-summary');
+    summary.append(count);
+    chrome.append(this.searchControl(), toolbar, summary);
     this.chromeEl = chrome;
     this.marketCountEl = count;
     this.root.append(chrome);
@@ -1427,6 +1429,17 @@ export class SkillPanel {
   }
 
   private readNoticeKey?: string;
+  private get compactMarketStatus() {
+    return (
+      !!this.desktop && !this.mine && !this.selected && this.packages.length > 0
+    );
+  }
+  private get sharedPlatformOffline() {
+    return (
+      this.sharedAvailable === false && this.sharedReason === 'platform_offline'
+    );
+  }
+
   private syncReadNotice() {
     const busyError =
       this.desktopError instanceof ResourceDiagnosticError &&
@@ -1434,6 +1447,34 @@ export class SkillPanel {
     const showingStale =
       this.actionsBlocked &&
       (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
+    const cloudOffline =
+      this.desktop?.snapshot?.installations.cloudUnavailable ||
+      this.sharedPlatformOffline;
+    const reason =
+      this.desktopError instanceof ResourceDiagnosticError
+        ? this.desktopError.reason
+        : undefined;
+    const autoSync = this.desktop?.syncReason === 'host_busy';
+    let compactLabel: string | undefined;
+    if (this.compactMarketStatus && !this.notice) {
+      if (catalogStatus(this.desktopError) === 401)
+        compactLabel = this.text(
+          '请重新登录 · 只读',
+          'Sign in again · Read-only',
+        );
+      else if (autoSync || busyError)
+        compactLabel =
+          this.desktop?.syncState === 'paused'
+            ? this.text('同步已暂停', 'Sync paused')
+            : this.text('正在同步', 'Syncing');
+      else if (
+        reason === 'platform_unreachable' ||
+        (!this.desktopError && cloudOffline)
+      )
+        compactLabel = this.actionsBlocked
+          ? this.text('平台暂不可用 · 只读', 'Platform unavailable · Read-only')
+          : this.text('共享状态待确认', 'Shared status unavailable');
+    }
     // Include query + stale-presentation: the same transport error may switch
     // between "no cached page for this query" and "showing last good page".
     const key = JSON.stringify([
@@ -1441,6 +1482,7 @@ export class SkillPanel {
         ? 'host_busy'
         : this.desktopError && this.errorMessage(this.desktopError),
       this.notice,
+      compactLabel,
       this.failed,
       this.desktop?.stale,
       showingStale,
@@ -1466,7 +1508,6 @@ export class SkillPanel {
       this.desktopError instanceof ResourceDiagnosticError &&
       this.desktopError.reason === 'host_busy' &&
       this.desktop?.stale === true;
-    const autoSync = this.desktop?.syncReason === 'host_busy';
     const message = autoSync
       ? this.desktop?.syncState === 'paused'
         ? this.text(
@@ -1484,9 +1525,20 @@ export class SkillPanel {
           )
         : this.desktopError
           ? this.errorMessage(this.desktopError)
-          : this.notice;
+          : compactLabel && cloudOffline
+            ? this.text(
+                '平台暂不可用，联网后请刷新。',
+                'Platform unavailable. Refresh when the connection returns.',
+              )
+            : this.notice;
     if (message) {
-      const notice = element('div', undefined, 'notice resource-read-notice');
+      const notice = element(
+        'div',
+        undefined,
+        compactLabel
+          ? 'market-status resource-read-notice'
+          : 'notice resource-read-notice',
+      );
       const status = element(
         'p',
         showingStale
@@ -1502,9 +1554,17 @@ export class SkillPanel {
         'role',
         failed && !backgroundBusy && !autoSync ? 'alert' : 'status',
       );
+      if (compactLabel) {
+        notice.title = status.textContent ?? '';
+        const label = element('span', compactLabel);
+        label.setAttribute('aria-hidden', 'true');
+        status.className = 'sr-only';
+        notice.append(label);
+      }
       notice.append(status);
       if (
         this.desktopError !== undefined ||
+        (compactLabel && cloudOffline) ||
         (autoSync && this.desktop?.syncState === 'paused')
       )
         notice.append(
@@ -1513,10 +1573,12 @@ export class SkillPanel {
             () => void this.load({ force: true }),
           ),
         );
-      this.root.insertBefore(
-        notice,
-        this.chromeEl?.nextSibling ?? this.root.firstChild,
-      );
+      if (compactLabel) this.marketCountEl?.parentElement?.append(notice);
+      else
+        this.root.insertBefore(
+          notice,
+          this.chromeEl?.nextSibling ?? this.root.firstChild,
+        );
     }
   }
 
@@ -1934,6 +1996,13 @@ export class SkillPanel {
     const marketKey = marketList
       ? marketQueryKey(this.marketQuery())
       : undefined;
+    if (
+      marketKey &&
+      marketKey === this.renderedMarketKey &&
+      active instanceof HTMLElement &&
+      active.matches('.resource-card')
+    )
+      focusPackageId ??= active.dataset.packageId;
     const scrollTop =
       marketKey === this.renderedMarketKey
         ? (this.root.querySelector('.cards')?.scrollTop ?? 0)
@@ -1970,7 +2039,10 @@ export class SkillPanel {
     this.headerActions();
     const displayed = marketList ? this.displayedMarketPackages() : [];
     this.syncReadNotice();
-    if (this.desktop?.snapshot?.installations.cloudUnavailable)
+    if (
+      this.desktop?.snapshot?.installations.cloudUnavailable &&
+      !this.compactMarketStatus
+    )
       this.root.append(
         element(
           'p',
@@ -1985,6 +2057,7 @@ export class SkillPanel {
     if (
       this.activeKinds().includes('skill') &&
       this.sharedAvailable === false &&
+      !(this.compactMarketStatus && this.sharedPlatformOffline) &&
       !this.pending
     )
       this.root.append(
@@ -2199,6 +2272,7 @@ export class SkillPanel {
             row = this.installation(pack.id);
           const card = element('article', undefined, 'card resource-card');
           card.tabIndex = this.actionsBlocked ? -1 : 0;
+          card.dataset.packageId = pack.id;
           if (this.actionsBlocked) card.setAttribute('aria-disabled', 'true');
           const locale = this.zh ? 'zh-CN' : 'en';
           const title = marketTitle(pack, locale);
@@ -2274,6 +2348,7 @@ export class SkillPanel {
           if (
             this.resourceKind(pack) === 'skill' &&
             this.sharedAvailable === false &&
+            !(this.compactMarketStatus && this.sharedPlatformOffline) &&
             !row
           )
             card.append(
@@ -2287,8 +2362,7 @@ export class SkillPanel {
             card.append(this.progressSlot(pack.id));
           card.append(this.marketCardFooter(pack, row, version));
           cards.append(card);
-          if (pack.id === focusPackageId && !this.actionsBlocked)
-            card.focus({ preventScroll: true });
+          if (pack.id === focusPackageId) card.focus({ preventScroll: true });
         }
       }
       if (

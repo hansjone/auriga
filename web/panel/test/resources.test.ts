@@ -380,6 +380,68 @@ it('uses stale data only for the requested market query', async () => {
   );
 });
 
+it('shows the full sign-in instruction and retry on a first-load 401', async () => {
+  const w = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    fetch: async () => json({}, 401),
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  wrappers.push(w);
+  await flushPromises();
+  expect(w.get('[role="alert"]').text()).toContain('Sign in again');
+  expect(w.get('.resource-read-notice button').text()).toBe('Retry refresh');
+  expect(w.find('.market-status').exists()).toBe(false);
+});
+
+it('keeps one inline market status during connection failures and distinguishes an expired sign-in', async () => {
+  const f = desktopFixture();
+  let status = 200;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (status === 503 && path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          items: [],
+          cloudUnavailable: true,
+          sharedAvailable: false,
+          sharedUnavailableReason: 'platform_offline',
+        });
+      if (status !== 200) return json({}, status);
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  for (const failure of [503, 401]) {
+    const card = w.get('.resource-card').element as HTMLElement;
+    card.focus();
+    w.get('.cards').element.scrollTop = 84;
+    status = failure;
+    await click(w, 'Refresh');
+    expect(w.get('.market-summary .market-status > span').text()).toBe(
+      failure === 401
+        ? 'Sign in again · Read-only'
+        : 'Platform unavailable · Read-only',
+    );
+    expect(w.find('section > .notice').exists()).toBe(false);
+    expect(w.element.shadowRoot?.activeElement).toBe(
+      w.get('.resource-card').element,
+    );
+    expect(w.get('.cards').element.scrollTop).toBe(84);
+    expect(
+      (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+    ).toBe(true);
+    status = 200;
+    await click(w, 'Retry refresh');
+    expect(w.find('.market-status').exists()).toBe(false);
+    expect(w.element.shadowRoot?.activeElement).toBe(
+      w.get('.resource-card').element,
+    );
+  }
+});
+
 it('keeps authenticated local resources when non-paginated summary enrichment returns 503', async () => {
   const f = desktopFixture();
   const native = {
