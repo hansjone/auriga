@@ -2,6 +2,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DesktopCatalog } from '../src/desktop-catalog';
 import type { SkillPackage } from '../src/resources';
 
+function samplePack(extra: Partial<SkillPackage> = {}): SkillPackage {
+  return {
+    id: 'tool',
+    tenantId: 'tenant',
+    ownerId: 'member',
+    name: 'Tool',
+    kind: 'plugin',
+    enabled: true,
+    defaultVersionId: 'v1',
+    revision: 1,
+    visibility: 'tenant',
+    groupIds: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    ...extra,
+  };
+}
+
 const action = { packageId: 'tool', versionId: 'v1', revision: 0 };
 function fixture() {
   let busy = false,
@@ -161,16 +178,7 @@ describe('desktop bounded synchronization', () => {
         state: 'installed',
         enabled: false,
       };
-      const pack = {
-        id: 'tool',
-        tenantId: 'tenant',
-        ownerId: 'member',
-        name: 'Tool',
-        kind: 'plugin' as const,
-        enabled: true,
-        defaultVersionId: 'v1',
-        revision: 1,
-      } as SkillPackage;
+      const pack = samplePack();
       const version = {
         id: 'v1',
         packageId: pack.id,
@@ -278,16 +286,7 @@ describe('desktop bounded synchronization', () => {
       name: 'cnms',
       state: 'installed',
     };
-    const pack = {
-      id: 'tool',
-      tenantId: 'tenant',
-      ownerId: 'member',
-      name: 'Tool',
-      kind: 'plugin' as const,
-      enabled: true,
-      defaultVersionId: 'v1',
-      revision: 1,
-    } as SkillPackage;
+    const pack = samplePack();
     const catalog = new DesktopCatalog(
       async (path) => {
         if (path === 'catalog/installations')
