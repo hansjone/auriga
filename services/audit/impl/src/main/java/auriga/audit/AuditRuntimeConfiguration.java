@@ -44,7 +44,7 @@ public class AuditRuntimeConfiguration {
     ds.setUsername(env.getRequiredProperty("auriga.audit.username"));
     ds.setPassword(env.getRequiredProperty("auriga.audit.password"));
     ds.setMaximumPoolSize(
-        Math.max(2, env.getProperty("auriga.audit.pool-max-size", Integer.class, 6)));
+        Math.max(2, env.getProperty("auriga.audit.pool-max-size", Integer.class, 4)));
     ds.setConnectionTimeout(5_000L);
     ds.setPoolName("auriga-audit");
     try {

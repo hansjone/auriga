@@ -51,8 +51,8 @@ public class PlatformCombinedConfiguration {
     return Clock.systemUTC();
   }
 
-  private static final int DEFAULT_IAM_POOL_MAX_SIZE = 20;
-  private static final int DEFAULT_ORG_POOL_MAX_SIZE = 15;
+  private static final int DEFAULT_IAM_POOL_MAX_SIZE = 16;
+  private static final int DEFAULT_ORG_POOL_MAX_SIZE = 12;
   private static final long DEFAULT_CONNECTION_TIMEOUT_MS = 5_000L;
   private static final String RUNTIME_CONNECTION_INIT_SQL =
       "SET lock_timeout = '5s'; SET statement_timeout = '15s'";
@@ -62,7 +62,8 @@ public class PlatformCombinedConfiguration {
     String url = env.getRequiredProperty("auriga.platform.iam.jdbc-url");
     String user = env.getRequiredProperty("auriga.platform.iam.username");
     String password = env.getProperty("auriga.platform.iam.password", "");
-    try (var migration = dataSource(url, user, password, 2, 30_000L, null, "auriga-iam-migration")) {
+    try (var migration =
+        dataSource(url, user, password, 2, 30_000L, null, "auriga-iam-migration")) {
       migrateSchema("iam", migration, "classpath:db/iam");
     }
     return dataSource(
@@ -81,7 +82,8 @@ public class PlatformCombinedConfiguration {
     String url = env.getRequiredProperty("auriga.platform.org.jdbc-url");
     String user = env.getRequiredProperty("auriga.platform.org.username");
     String password = env.getProperty("auriga.platform.org.password", "");
-    try (var migration = dataSource(url, user, password, 2, 30_000L, null, "auriga-org-migration")) {
+    try (var migration =
+        dataSource(url, user, password, 2, 30_000L, null, "auriga-org-migration")) {
       migrateSchema("org", migration, "classpath:db/org");
     }
     return dataSource(

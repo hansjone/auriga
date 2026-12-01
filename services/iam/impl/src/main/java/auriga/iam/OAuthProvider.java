@@ -605,24 +605,24 @@ public final class OAuthProvider {
   }
 
   public ObjectNode deviceAuthorization(Map<String, String> input) {
+    OAuthClient c = client(input.get("client_id"));
+    IamError.require(
+        authenticated(c, input.get("client_secret"))
+            && c.grants().contains(DEVICE)
+            && !c.nativeConnect(),
+        "invalid_client",
+        401);
+    String scope = input.getOrDefault("scope", "auriga.connect");
+    IamError.require(
+        c.scopes().containsAll(scopes(scope))
+            && (StandardDevices.client(c)
+                ? scopes(scope).contains("auriga.connect")
+                : scopes(scope).equals(Set.of("auriga.connect"))),
+        "invalid_scope",
+        400);
+    store.limit("device-client:" + c.id(), clock.instant(), 10);
     return store.tx(
         () -> {
-          OAuthClient c = client(input.get("client_id"));
-          IamError.require(
-              authenticated(c, input.get("client_secret"))
-                  && c.grants().contains(DEVICE)
-                  && !c.nativeConnect(),
-              "invalid_client",
-              401);
-          String scope = input.getOrDefault("scope", "auriga.connect");
-          IamError.require(
-              c.scopes().containsAll(scopes(scope))
-                  && (StandardDevices.client(c)
-                      ? scopes(scope).contains("auriga.connect")
-                      : scopes(scope).equals(Set.of("auriga.connect"))),
-              "invalid_scope",
-              400);
-          store.limit("device-client:" + c.id(), clock.instant(), 10);
           String code = Secrets.random(), alphabet = "BCDFGHJKLMNPQRSTVWXZ";
           SecureRandom random = new SecureRandom();
           StringBuilder u = new StringBuilder();
@@ -672,9 +672,9 @@ public final class OAuthProvider {
   }
 
   public void decideDevice(String userCode, String sessionId, boolean approved) {
+    store.limit("device-user-code", clock.instant(), 30);
     store.tx(
         () -> {
-          store.limit("device-user-code", clock.instant(), 30);
           store.lock("device:" + userCode);
           ObjectNode grant =
               store.all("oauth_grant").stream()

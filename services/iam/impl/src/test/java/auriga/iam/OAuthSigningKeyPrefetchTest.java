@@ -152,8 +152,7 @@ class OAuthSigningKeyPrefetchTest {
                     .filter(
                         e ->
                             e.getKey()
-                                .startsWith(
-                                    TenantContext.require() + ":" + i.getArgument(0) + ":"))
+                                .startsWith(TenantContext.require() + ":" + i.getArgument(0) + ":"))
                     .map(e -> e.getValue().deepCopy())
                     .toList());
     doAnswer(
@@ -228,7 +227,8 @@ class OAuthSigningKeyPrefetchTest {
           store.insert(
               "account",
               accountId.toString(),
-              Json.object("accountId", accountId.toString(), "status", "active", "memberType", "member"),
+              Json.object(
+                  "accountId", accountId.toString(), "status", "active", "memberType", "member"),
               null);
           return null;
         });
@@ -375,20 +375,163 @@ class OAuthSigningKeyPrefetchTest {
     assertEquals(first.getKeyID(), second.getKeyID());
     assertEquals(1, isolatedCalls.get(), "Second current() within TTL should hit in-memory cache");
 
-    var jwks1 = keys.jwks();
-    var jwks2 = keys.jwks();
-    assertEquals(jwks1, jwks2);
-    assertEquals(2, isolatedCalls.get(), "Second jwks() within TTL should hit in-memory cache");
+    var jwks1 = keys.jwksCached();
+    jwks1.put("mutated", true);
+    var jwks2 = keys.jwksCached();
+    assertFalse(jwks2.has("mutated"), "jwksCached() must return a defensive deep copy");
+    assertEquals(2, isolatedCalls.get(), "Second jwksCached() within TTL should hit cache");
 
-    // Advance past 10s cache TTL: next read refreshes from store.
-    clock.advance(11);
-    keys.current();
+    // Public jwks() stays uncached so HTTP max-age is not extended beyond propagation window.
+    keys.jwks();
     assertEquals(3, isolatedCalls.get());
 
-    // Publish and activate a new key: cache must invalidate immediately.
+    // Advance past 5s cache TTL: next read refreshes from store.
+    clock.advance(6);
+    keys.current();
+    assertEquals(4, isolatedCalls.get());
+
+    // Publish, wait propagation, warm cache with old current key, then activate without advancing
+    // clock: cache must invalidate immediately rather than waiting for TTL expiry.
     String nextKid = keys.publishNext();
     clock.advance(31);
+    assertEquals(first.getKeyID(), keys.current().getKeyID());
     keys.activate(nextKid);
     assertEquals(nextKid, keys.current().getKeyID());
+  }
+
+  @Test
+  void missingSigningKeyDoesNotBreakNonIssuingOAuthOrNonRefreshingIntrospect() {
+    SessionManager.Issued issued =
+        TenantContext.call(
+            tenant,
+            () ->
+                sessions.withSigningKey(
+                    () ->
+                        sessions.create(
+                            accountId,
+                            providerId,
+                            "portal",
+                            false,
+                            Duration.ofHours(8),
+                            Duration.ofHours(4))));
+
+    // Remove all signing keys and expire cache.
+    rows.entrySet().removeIf(e -> e.getKey().contains(":signing_key:"));
+    clock.advance(10);
+    nestedIsolatedCalls.set(0);
+
+    // Invalid client should still get invalid_client, not 503.
+    MockHttpServletRequest req = new MockHttpServletRequest("POST", "/oauth2/token");
+    req.setParameter("grant_type", "refresh_token");
+    req.setParameter("client_id", "unknown-client");
+    req.setParameter("refresh_token", "bogus");
+    var invalidResp =
+        controller.token(
+            Map.of(
+                "grant_type", "refresh_token",
+                "client_id", "unknown-client",
+                "refresh_token", "bogus"),
+            req);
+    assertEquals(401, invalidResp.getStatusCode().value());
+    assertEquals("invalid_client", invalidResp.getBody().path("error").asString());
+
+    // Non-expiring session introspect does not need to sign and must stay active.
+    var introspect =
+        TenantContext.call(
+            tenant,
+            () ->
+                sessions.introspect(
+                    IntrospectSessionRequest.newBuilder()
+                        .setSessionToken(issued.cookie())
+                        .setAudience(SessionAudience.SESSION_AUDIENCE_PORTAL)
+                        .build()));
+    assertTrue(introspect.getActive());
+    assertEquals(0, nestedIsolatedCalls.get());
+  }
+
+  @Test
+  void nestedTokenServicesDoNotShareSigningKeyAcrossInstances() {
+    IamStore otherStore = mock(IamStore.class);
+    Map<String, ObjectNode> otherRows = new LinkedHashMap<>();
+    when(otherStore.isolated(any(), any()))
+        .thenAnswer(
+            i ->
+                TenantContext.call(i.getArgument(0), () -> ((Supplier<?>) i.getArgument(1)).get()));
+    when(otherStore.insert(anyString(), anyString(), any(), nullable(Instant.class)))
+        .thenAnswer(
+            i -> {
+              ObjectNode n = ((ObjectNode) i.getArgument(2)).deepCopy();
+              n.put("id", UuidV7.next().toString());
+              otherRows.put(
+                  TenantContext.require() + ":" + i.getArgument(0) + ":" + i.getArgument(1), n);
+              return n.deepCopy();
+            });
+    when(otherStore.get(anyString(), anyString(), anyBoolean()))
+        .thenAnswer(
+            i -> {
+              ObjectNode n =
+                  otherRows.get(
+                      TenantContext.require() + ":" + i.getArgument(0) + ":" + i.getArgument(1));
+              return n == null ? null : n.deepCopy();
+            });
+    when(otherStore.all(anyString()))
+        .thenAnswer(
+            i ->
+                otherRows.entrySet().stream()
+                    .filter(
+                        e ->
+                            e.getKey()
+                                .startsWith(TenantContext.require() + ":" + i.getArgument(0) + ":"))
+                    .map(e -> e.getValue().deepCopy())
+                    .toList());
+    doAnswer(
+            i -> {
+              ObjectNode n = i.getArgument(1);
+              otherRows.entrySet().stream()
+                  .filter(e -> e.getValue().path("id").equals(n.path("id")))
+                  .forEach(e -> e.setValue(n.deepCopy()));
+              return null;
+            })
+        .when(otherStore)
+        .save(anyString(), any());
+
+    SigningKeys otherKeys = new SigningKeys(otherStore, secrets, clock, Duration.ofSeconds(30));
+    String otherKid = otherKeys.publishNext();
+    clock.advance(31);
+    otherKeys.activate(otherKid);
+    TokenService otherTokens =
+        new TokenService(
+            otherKeys,
+            schemas,
+            (t, s, c) -> Set.of("workspace.read"),
+            clock,
+            "https://other.example.com",
+            Map.of(),
+            List.of());
+
+    String innerJwt =
+        TokenService.withSigningKey(
+            tokens,
+            () ->
+                TokenService.withSigningKey(
+                    otherTokens,
+                    () ->
+                        otherTokens.access(
+                            tenant,
+                            accountId.toString(),
+                            "auriga",
+                            "service_account",
+                            "service",
+                            null,
+                            null,
+                            null,
+                            null,
+                            "workspace.read")));
+    assertDoesNotThrow(
+        () -> {
+          var parsed = com.nimbusds.jwt.SignedJWT.parse(innerJwt);
+          assertEquals(otherKid, parsed.getHeader().getKeyID());
+          assertNotEquals(keys.current().getKeyID(), parsed.getHeader().getKeyID());
+        });
   }
 }

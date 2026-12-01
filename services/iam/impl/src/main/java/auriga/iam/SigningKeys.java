@@ -11,7 +11,7 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class SigningKeys {
   public static final UUID PLATFORM = new UUID(0, 0);
-  private static final Duration CACHE_TTL = Duration.ofSeconds(10);
+  private static final Duration CACHE_TTL = Duration.ofSeconds(5);
 
   private record CachedKey(ECKey key, Instant loadedAt, Instant expiresAt) {
     boolean validAt(Instant now) {
@@ -31,6 +31,8 @@ public final class SigningKeys {
   private final Duration propagation;
   private final Object currentLock = new Object();
   private final Object jwksLock = new Object();
+  private final java.util.concurrent.atomic.AtomicLong cacheEpoch =
+      new java.util.concurrent.atomic.AtomicLong();
   private volatile CachedKey cachedCurrent;
   private volatile CachedJwks cachedJwks;
 
@@ -106,6 +108,7 @@ public final class SigningKeys {
   }
 
   private void invalidateCache() {
+    cacheEpoch.incrementAndGet();
     cachedCurrent = null;
     cachedJwks = null;
   }
@@ -118,6 +121,7 @@ public final class SigningKeys {
       now = clock.instant();
       cached = cachedCurrent;
       if (cached != null && cached.validAt(now)) return cached.key();
+      long epoch = cacheEpoch.get();
       ECKey loaded =
           store.isolated(
               PLATFORM,
@@ -128,7 +132,9 @@ public final class SigningKeys {
                       .map(this::privateKey)
                       .orElseThrow(() -> IamError.error("signing_key_unavailable", 503)));
       Instant loadedAt = clock.instant();
-      cachedCurrent = new CachedKey(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
+      if (cacheEpoch.get() == epoch) {
+        cachedCurrent = new CachedKey(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
+      }
       return loaded;
     }
   }
@@ -142,7 +148,13 @@ public final class SigningKeys {
     }
   }
 
+  /** Authoritative uncached JWKS for HTTP publication so propagation stays within HTTP max-age. */
   public ObjectNode jwks() {
+    return loadJwks();
+  }
+
+  /** Short-lived in-process JWKS cache for high-QPS internal verification with miss fallback. */
+  ObjectNode jwksCached() {
     Instant now = clock.instant();
     CachedJwks cached = cachedJwks;
     if (cached != null && cached.validAt(now)) return cached.jwks().deepCopy();
@@ -150,24 +162,30 @@ public final class SigningKeys {
       now = clock.instant();
       cached = cachedJwks;
       if (cached != null && cached.validAt(now)) return cached.jwks().deepCopy();
-      ObjectNode loaded =
-          store.isolated(
-              PLATFORM,
-              () ->
-                  Json.object(
-                      "keys",
-                      store.all("signing_key").stream()
-                          .filter(
-                              k ->
-                                  !k.path("state").asString().equals("retiring")
-                                      || clock
-                                          .instant()
-                                          .isBefore(Instant.parse(k.path("retainUntil").asString())))
-                          .map(k -> k.get("public"))
-                          .toList()));
+      long epoch = cacheEpoch.get();
+      ObjectNode loaded = loadJwks();
       Instant loadedAt = clock.instant();
-      cachedJwks = new CachedJwks(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
+      if (cacheEpoch.get() == epoch) {
+        cachedJwks = new CachedJwks(loaded, loadedAt, loadedAt.plus(CACHE_TTL));
+      }
       return loaded.deepCopy();
     }
+  }
+
+  private ObjectNode loadJwks() {
+    return store.isolated(
+        PLATFORM,
+        () ->
+            Json.object(
+                "keys",
+                store.all("signing_key").stream()
+                    .filter(
+                        k ->
+                            !k.path("state").asString().equals("retiring")
+                                || clock
+                                    .instant()
+                                    .isBefore(Instant.parse(k.path("retainUntil").asString())))
+                    .map(k -> k.get("public"))
+                    .toList()));
   }
 }

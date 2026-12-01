@@ -512,7 +512,8 @@ public final class SessionManager implements Sessions {
                           .setCreatedAt(timestamp(row.path("authTime").asString()))
                           .setExpiresAt(timestamp(row.path("expiresAt").asString()))
                           .setIdleExpiresAt(timestamp(row.path("idleExpiresAt").asString()));
-                  if (row.has("stepUpAt")) s.setStepUpAt(timestamp(row.path("stepUpAt").asString()));
+                  if (row.has("stepUpAt"))
+                    s.setStepUpAt(timestamp(row.path("stepUpAt").asString()));
                   return IntrospectSessionResponse.newBuilder()
                       .setActive(true)
                       .setSession(s)

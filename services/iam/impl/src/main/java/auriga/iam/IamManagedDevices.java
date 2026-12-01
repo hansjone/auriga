@@ -392,57 +392,62 @@ public final class IamManagedDevices implements ManagedDeviceCredentials {
           () ->
               store.tx(
                   () -> {
-            var row = store.get("managed_device", instance, false);
-            if (!(row != null && owner.equals(row.path("owner").asString())))
-              throw new InvalidCredential();
-            var device = store.get("device", row.path("device").asString(), false);
-            if (!(device != null
-                && owner.equals(device.path("accountId").asString())
-                && row.path("device").asString().equals(device.path("deviceId").asString())
-                && "managed".equals(device.path("deviceType").asString())
-                && instance.equals(device.path("managedInstance").asString())
-                && row.path("version").asLong() == device.path("managedVersion").asLong()
-                && Secrets.same(
-                    device.path("credentialHash").asString(),
-                    Secrets.hash(input.getOrDefault("credential", "")))))
-              throw new InvalidCredential();
-            // Only a holder of the tenant/member/instance-bound secret may learn revocation.
-            if (row.path("revoked").asBoolean()
-                || device.path("revoked").asBoolean()
-                || !clock.instant().isBefore(Instant.parse(row.path("expiresAt").asString())))
-              throw new AurigaException(REVOKED);
-            var identity =
-                new DeviceAccessAuthority(store, sessions, tokens)
-                    .credential(
-                        TenantContext.require().toString(), owner, row.path("device").asString());
-            if (identity == null) throw new AurigaException(REVOKED);
-            var effective = effective(owner);
-            if (!(effective != null
-                && effective.getStatus() == MemberStatus.MEMBER_STATUS_ACTIVE
-                && effective.getPermissionsList().contains("auriga.connect.collab.use")
-                && (effective.getMemberType() == MemberType.MEMBER_TYPE_MEMBER
-                    || effective.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL)))
-              throw new AurigaException(REVOKED);
-            var token =
-                tokens.managedDevice(
-                    TenantContext.require(),
-                    owner,
-                    UUID.fromString(identity.device()),
-                    identity.expiresAt(),
-                    effective.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL
-                        ? "external"
-                        : "member",
-                    Set.copyOf(effective.getPermissionsList()));
-            return Json.object(
-                "access_token",
-                token.accessToken(),
-                "token_type",
-                "Bearer",
-                "scope",
-                "auriga.connect",
-                "expires_in",
-                token.expiresAt().getEpochSecond() - clock.instant().getEpochSecond());
-          }));
+                    var row = store.get("managed_device", instance, false);
+                    if (!(row != null && owner.equals(row.path("owner").asString())))
+                      throw new InvalidCredential();
+                    var device = store.get("device", row.path("device").asString(), false);
+                    if (!(device != null
+                        && owner.equals(device.path("accountId").asString())
+                        && row.path("device").asString().equals(device.path("deviceId").asString())
+                        && "managed".equals(device.path("deviceType").asString())
+                        && instance.equals(device.path("managedInstance").asString())
+                        && row.path("version").asLong() == device.path("managedVersion").asLong()
+                        && Secrets.same(
+                            device.path("credentialHash").asString(),
+                            Secrets.hash(input.getOrDefault("credential", "")))))
+                      throw new InvalidCredential();
+                    // Only a holder of the tenant/member/instance-bound secret may learn
+                    // revocation.
+                    if (row.path("revoked").asBoolean()
+                        || device.path("revoked").asBoolean()
+                        || !clock
+                            .instant()
+                            .isBefore(Instant.parse(row.path("expiresAt").asString())))
+                      throw new AurigaException(REVOKED);
+                    var identity =
+                        new DeviceAccessAuthority(store, sessions, tokens)
+                            .credential(
+                                TenantContext.require().toString(),
+                                owner,
+                                row.path("device").asString());
+                    if (identity == null) throw new AurigaException(REVOKED);
+                    var effective = effective(owner);
+                    if (!(effective != null
+                        && effective.getStatus() == MemberStatus.MEMBER_STATUS_ACTIVE
+                        && effective.getPermissionsList().contains("auriga.connect.collab.use")
+                        && (effective.getMemberType() == MemberType.MEMBER_TYPE_MEMBER
+                            || effective.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL)))
+                      throw new AurigaException(REVOKED);
+                    var token =
+                        tokens.managedDevice(
+                            TenantContext.require(),
+                            owner,
+                            UUID.fromString(identity.device()),
+                            identity.expiresAt(),
+                            effective.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL
+                                ? "external"
+                                : "member",
+                            Set.copyOf(effective.getPermissionsList()));
+                    return Json.object(
+                        "access_token",
+                        token.accessToken(),
+                        "token_type",
+                        "Bearer",
+                        "scope",
+                        "auriga.connect",
+                        "expires_in",
+                        token.expiresAt().getEpochSecond() - clock.instant().getEpochSecond());
+                  }));
     } catch (InvalidCredential rejected) {
       // Only failed credential checks consume these independent, persisted failure buckets.
       // Authenticated callers do not consult or increment them, even when a bucket is full.

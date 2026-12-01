@@ -260,6 +260,7 @@ class OAuthPoolDeadlockPostgresTest {
                                     Duration.ofHours(8),
                                     Duration.ofHours(4)))));
 
+    String originalAccessToken = issued.session().path("accessToken").asString();
     Instant accessExp = Instant.parse(issued.session().path("accessTokenExpiresAt").asString());
     clock.now = accessExp.minusSeconds(30);
 
@@ -267,7 +268,7 @@ class OAuthPoolDeadlockPostgresTest {
     CountDownLatch start = new CountDownLatch(1);
     ExecutorService exec = Executors.newFixedThreadPool(concurrency);
     try {
-      List<Future<Boolean>> futures = new ArrayList<>();
+      List<Future<String>> futures = new ArrayList<>();
       for (int i = 0; i < concurrency; i++) {
         futures.add(
             exec.submit(
@@ -282,12 +283,16 @@ class OAuthPoolDeadlockPostgresTest {
                                       .setSessionToken(issued.cookie())
                                       .setAudience(SessionAudience.SESSION_AUDIENCE_PORTAL)
                                       .build()));
-                  return resp.getActive() && !resp.getAccessToken().isBlank();
+                  assertTrue(resp.getActive());
+                  return resp.getAccessToken();
                 }));
       }
       start.countDown();
-      for (Future<Boolean> f : futures) {
-        assertTrue(f.get(10, TimeUnit.SECONDS));
+      for (Future<String> f : futures) {
+        String refreshed = f.get(10, TimeUnit.SECONDS);
+        assertFalse(refreshed.isBlank());
+        assertNotEquals(
+            originalAccessToken, refreshed, "Near-expiry introspect must issue a refreshed token");
       }
     } finally {
       exec.shutdownNow();

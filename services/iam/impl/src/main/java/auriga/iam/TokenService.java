@@ -26,9 +26,12 @@ public final class TokenService
    */
   static final long ACCESS_EXP_SKEW_SECONDS = 120;
 
-  private static final org.slf4j.Logger LOG =
-      org.slf4j.LoggerFactory.getLogger(TokenService.class);
-  private static final ScopedValue<ECKey> REQUEST_SIGNING_KEY = ScopedValue.newInstance();
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TokenService.class);
+
+  private record SigningKeySnapshot(TokenService owner, ECKey key, RuntimeException failure) {}
+
+  private static final ScopedValue<SigningKeySnapshot> REQUEST_SIGNING_KEY =
+      ScopedValue.newInstance();
 
   private final java.util.concurrent.ConcurrentMap<
           String, auriga.iam.api.CredentialMetadataSource.Entry>
@@ -44,7 +47,7 @@ public final class TokenService
 
   /**
    * Snapshot the current authoritative key before a transaction, for this request only. Reentrant
-   * when a caller already bound a request signing key.
+   * when a caller already bound a request signing key for the same {@link TokenService} instance.
    */
   <T> T withSigningKey(java.util.function.Supplier<T> work) {
     return withSigningKey(this, work);
@@ -53,12 +56,23 @@ public final class TokenService
   /**
    * Static entry point so callers still execute {@code work} when {@code tokens} is an unstubbed
    * test mock, while real {@link TokenService} instances always prefetch outside transactions.
+   * Prefetch failures are deferred until {@link #sign} is actually invoked so requests that do not
+   * issue tokens preserve their original validation and non-refreshing responses.
    */
   static <T> T withSigningKey(TokenService tokens, java.util.function.Supplier<T> work) {
-    if (REQUEST_SIGNING_KEY.isBound() || tokens == null) return work.get();
-    ECKey key = tokens.prefetchSigningKey();
-    if (key == null) return work.get();
-    return ScopedValue.where(REQUEST_SIGNING_KEY, key).call(work::get);
+    if (tokens == null) return work.get();
+    if (REQUEST_SIGNING_KEY.isBound() && REQUEST_SIGNING_KEY.get().owner() == tokens) {
+      return work.get();
+    }
+    SigningKeySnapshot snapshot;
+    try {
+      ECKey key = tokens.prefetchSigningKey();
+      if (key == null) return work.get();
+      snapshot = new SigningKeySnapshot(tokens, key, null);
+    } catch (RuntimeException failure) {
+      snapshot = new SigningKeySnapshot(tokens, null, failure);
+    }
+    return ScopedValue.where(REQUEST_SIGNING_KEY, snapshot).call(work::get);
   }
 
   ECKey prefetchSigningKey() {
@@ -448,8 +462,10 @@ public final class TokenService
   private String sign(ObjectNode claims, String typ) {
     try {
       ECKey key;
-      if (REQUEST_SIGNING_KEY.isBound()) {
-        key = REQUEST_SIGNING_KEY.get();
+      if (REQUEST_SIGNING_KEY.isBound() && REQUEST_SIGNING_KEY.get().owner() == this) {
+        SigningKeySnapshot snapshot = REQUEST_SIGNING_KEY.get();
+        if (snapshot.failure() != null) throw snapshot.failure();
+        key = snapshot.key();
       } else {
         if (org.springframework.transaction.support.TransactionSynchronizationManager
             .isActualTransactionActive()) {
@@ -492,6 +508,14 @@ public final class TokenService
     return sign(c, "JWT");
   }
 
+  private static ECKey findKey(ObjectNode jwks, String kid) throws java.text.ParseException {
+    if (jwks == null || kid == null) return null;
+    for (JsonNode k : jwks.path("keys")) {
+      if (k.path("kid").asString().equals(kid)) return ECKey.parse(k.toString());
+    }
+    return null;
+  }
+
   public ObjectNode verify(String token) {
     try {
       SignedJWT jwt = SignedJWT.parse(token);
@@ -500,10 +524,10 @@ public final class TokenService
               && new JOSEObjectType("at+jwt").equals(jwt.getHeader().getType()),
           "invalid_token",
           401);
-      ECKey key = null;
-      for (JsonNode k : keys.jwks().path("keys"))
-        if (k.path("kid").asString().equals(jwt.getHeader().getKeyID()))
-          key = ECKey.parse(k.toString());
+      ECKey key = findKey(keys.jwksCached(), jwt.getHeader().getKeyID());
+      if (key == null) {
+        key = findKey(keys.jwks(), jwt.getHeader().getKeyID());
+      }
       IamError.require(key != null && jwt.verify(new ECDSAVerifier(key)), "invalid_token", 401);
       ObjectNode c = Json.read(jwt.getJWTClaimsSet().toString());
       schemas.validate("auth/access-token.schema.json", c);
