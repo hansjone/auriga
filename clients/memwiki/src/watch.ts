@@ -14,13 +14,13 @@ export interface WatchHandlers {
 }
 
 /**
- * Watches the vault for external edits. Own writes are skipped when their
- * vault-relative path (and optional rev) was recently marked via `noteWrite`.
+ * Watches the vault for external edits. An own-write marker can carry the
+ * expected revision, or null if the file was removed.
  * Falls back to a 30s scan when recursive `fs.watch` is unavailable.
  */
-export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (rel: string, rev?: string) => void; close: () => void } {
+export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (rel: string, rev?: string | null) => void; close: () => void } {
   const root = path.resolve(dir)
-  const own = new Map<string, { until: number; rev?: string }>()
+  const own = new Map<string, { until: number; rev?: string | null }>()
   const pending = new Set<string>()
   const commitPending = new Set<string>()
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -29,7 +29,7 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
   let watcher: FSWatcher | undefined
   let closed = false
 
-  const noteWrite = (rel: string, rev?: string) => {
+  const noteWrite = (rel: string, rev?: string | null) => {
     const key = rel.replaceAll('\\', '/')
     own.set(key, { until: Date.now() + 2000, rev })
   }
@@ -46,15 +46,16 @@ export function watchVault(dir: string, handlers: WatchHandlers): { noteWrite: (
       own.delete(rel)
       return false
     }
-    if (!marked.rev) return true
+    if (marked.rev === undefined) return true
     try {
       const file = safeResolve(root, rel)
+      const info = await lstat(file)
       // The path may have been saved again by an editor inside the own-write
       // window. Suppress only the exact revision written by this process.
-      return (await lstat(file)).isFile()
+      return marked.rev !== null && info.isFile()
         && computeRev(await readFile(safeResolve(root, rel))) === marked.rev
-    } catch {
-      return false
+    } catch (error) {
+      return marked.rev === null && (error as NodeJS.ErrnoException).code === 'ENOENT'
     }
   }
 

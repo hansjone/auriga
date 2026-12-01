@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -33,4 +33,14 @@ test('an external save inside the own-write window still refreshes and commits o
   for (let attempt = 0; attempt < 30 && !commits.length; attempt++) await delay(100)
   assert.deepEqual(refreshes, [[rel]])
   assert.deepEqual(commits, [[rel]])
+
+  watcher.noteWrite(rel, null)
+  await unlink(file)
+  await delay(750)
+  assert.deepEqual(refreshes, [[rel]])
+  assert.deepEqual(commits, [[rel]])
+  await writeFile(file, '# Recreated by an external editor\n')
+  for (let attempt = 0; attempt < 30 && commits.length < 2; attempt++) await delay(100)
+  assert.deepEqual(refreshes, [[rel], [rel]])
+  assert.deepEqual(commits, [[rel], [rel]])
 })

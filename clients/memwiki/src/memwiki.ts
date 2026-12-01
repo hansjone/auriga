@@ -186,9 +186,10 @@ export class Memwiki {
     this.relinkAll()
   }
 
-  private noteOwnWrite(paths: string[], pages: Page[] = []): void {
+  private noteOwnWrite(paths: string[], pages: Page[] = [], removedIds: string[] = []): void {
     for (const rel of paths) this.watcher?.noteWrite(rel)
     for (const page of pages) this.watcher?.noteWrite(idToRelPath(page.id), page.rev)
+    for (const id of removedIds) this.watcher?.noteWrite(idToRelPath(id), null)
   }
 
   private async rewriteIndexMd(records = this.recordList()): Promise<boolean> {
@@ -241,7 +242,7 @@ export class Memwiki {
     // The watcher or another client can already have regenerated the directory.
     // Git selects only paths that differ, so include the directory in either case.
     const paths = [...new Set([...opts.changedPaths, 'index.md', logRel])]
-    this.noteOwnWrite(paths, opts.pages)
+    this.noteOwnWrite(paths, opts.pages, opts.removedIds)
     const sha = await this.tryCommit(paths, {
       agent: opts.agent,
       message: `[${opts.agent}] ${opts.action}${opts.page ? ' ' + opts.page : ''}：${opts.reason}`,
