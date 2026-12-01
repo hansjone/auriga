@@ -380,7 +380,7 @@ it('uses stale data only for the requested market query', async () => {
   );
 });
 
-it('shows the full sign-in instruction and retry on a first-load 401', async () => {
+it('describes a first-load desktop 401 without inferring local sign-in expiry', async () => {
   const w = mountPanel({
     mode: 'connect',
     protocol: 1,
@@ -390,12 +390,15 @@ it('shows the full sign-in instruction and retry on a first-load 401', async () 
   });
   wrappers.push(w);
   await flushPromises();
-  expect(w.get('[role="alert"]').text()).toContain('Sign in again');
-  expect(w.get('.resource-read-notice button').text()).toBe('Retry refresh');
+  expect(w.get('[role="alert"]').text()).toContain(
+    'cloud session is unavailable',
+  );
+  expect(w.text()).not.toMatch(/expired|sign in again|retry refresh/i);
+  expect(w.find('.resource-read-notice button').exists()).toBe(false);
   expect(w.find('.market-status').exists()).toBe(false);
 });
 
-it('keeps one inline market status during connection failures and distinguishes an expired sign-in', async () => {
+it('keeps one inline market status during transport and cloud session failures', async () => {
   const f = desktopFixture();
   let status = 200;
   const w = await render(
@@ -422,7 +425,7 @@ it('keeps one inline market status during connection failures and distinguishes 
     await click(w, 'Refresh');
     expect(w.get('.market-summary .market-status > span').text()).toBe(
       failure === 401
-        ? 'Sign in again · Read-only'
+        ? 'Cloud session unavailable · Read-only'
         : 'Platform unavailable · Read-only',
     );
     expect(w.find('section > .notice').exists()).toBe(false);
@@ -433,8 +436,14 @@ it('keeps one inline market status during connection failures and distinguishes 
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
+    if (failure === 401) {
+      expect(w.get('.market-status').element.getAttribute('title')).not.toMatch(
+        /expired|sign in again|retry/i,
+      );
+      expect(w.find('.market-status button').exists()).toBe(false);
+    }
     status = 200;
-    await click(w, 'Retry refresh');
+    await click(w, failure === 401 ? 'Refresh' : 'Retry refresh');
     expect(w.find('.market-status').exists()).toBe(false);
     expect(w.element.shadowRoot?.activeElement).toBe(
       w.get('.resource-card').element,

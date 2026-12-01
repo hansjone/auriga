@@ -831,7 +831,20 @@ export class SkillPanel {
       ],
     ]);
   }
+  private cloudSessionUnavailable(error: unknown) {
+    return (
+      !!this.desktop &&
+      (catalogStatus(error) === 401 ||
+        (error instanceof ResourceDiagnosticError &&
+          error.reason === 'runtime_unavailable'))
+    );
+  }
   private errorMessage(error: unknown) {
+    if (this.cloudSessionUnavailable(error))
+      return this.text(
+        '云端会话暂不可用，可在概览查看连接状态。',
+        'The cloud session is unavailable. Connection status is available in Overview.',
+      );
     return resourceErrorMessage(error, !this.zh);
   }
 
@@ -1455,12 +1468,20 @@ export class SkillPanel {
         ? this.desktopError.reason
         : undefined;
     const autoSync = this.desktop?.syncReason === 'host_busy';
+    const cloudSessionUnavailable = this.cloudSessionUnavailable(
+      this.desktopError,
+    );
     let compactLabel: string | undefined;
-    if (this.compactMarketStatus && !this.notice) {
-      if (catalogStatus(this.desktopError) === 401)
+    if (
+      this.compactMarketStatus &&
+      (!this.notice ||
+        (cloudSessionUnavailable &&
+          this.notice === this.errorMessage(this.desktopError)))
+    ) {
+      if (cloudSessionUnavailable)
         compactLabel = this.text(
-          '请重新登录 · 只读',
-          'Sign in again · Read-only',
+          '云端暂不可用 · 只读',
+          'Cloud session unavailable · Read-only',
         );
       else if (autoSync || busyError)
         compactLabel =
@@ -1543,8 +1564,8 @@ export class SkillPanel {
         'p',
         showingStale
           ? this.text(
-              '正在显示上次成功加载的结果。刷新成功前无法操作。',
-              'Showing the last successfully loaded results. Actions are unavailable until refresh succeeds.',
+              '正在显示上次成功加载的结果，当前仅可查看。',
+              'Showing the last successfully loaded results in read-only mode.',
             ) +
               ' ' +
               message
@@ -1563,9 +1584,10 @@ export class SkillPanel {
       }
       notice.append(status);
       if (
-        this.desktopError !== undefined ||
-        (compactLabel && cloudOffline) ||
-        (autoSync && this.desktop?.syncState === 'paused')
+        !cloudSessionUnavailable &&
+        (this.desktopError !== undefined ||
+          (compactLabel && cloudOffline) ||
+          (autoSync && this.desktop?.syncState === 'paused'))
       )
         notice.append(
           this.button(
