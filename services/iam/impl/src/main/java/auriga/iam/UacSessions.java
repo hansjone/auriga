@@ -277,8 +277,15 @@ final class UacSessions implements VerifiedAuthorDepartment {
     ObjectNode credential = credentialFor(session);
     return credential != null
         && (session.has("uacRecoveryIdleExpiresAt")
-            || credential.path("recoverableTransport").asBoolean()
+            || (credential.path("recoverableTransport").asBoolean()
+                    || activeLease(credential, clock.instant()))
                 && pastRetryDeadline(credential, session));
+  }
+
+  static boolean activeLease(ObjectNode credential, Instant now) {
+    return credential.has("leaseToken")
+        && credential.has("leaseUntil")
+        && now.isBefore(Instant.parse(credential.path("leaseUntil").asString()));
   }
 
   private boolean pastRetryDeadline(ObjectNode credential, ObjectNode session) {

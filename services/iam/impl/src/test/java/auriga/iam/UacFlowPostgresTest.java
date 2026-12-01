@@ -772,38 +772,59 @@ class UacFlowPostgresTest {
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void currentHttpFailureAtDeadlineDeterminesRecovery(boolean latestTransport) throws Exception {
+  @ValueSource(strings = {"transport", "oversized", "rejected", "expiredLeaseSuccess"})
+  void currentHttpFailureAtDeadlineDeterminesRecovery(String outcome) throws Exception {
     try (var f = new Fixture("token-verify", 1)) {
       var api = new NativeApi(f);
       api.connect();
       var healthy = f.verifyBody.get();
       var oversized = Json.object("padding", "x".repeat(UacTokenVerification.MAX_BODY));
-      f.verifyStatus.set(latestTransport ? 200 : 503);
-      f.verifyBody.set(latestTransport ? oversized : healthy);
+      boolean transport = outcome.equals("transport");
+      boolean lostLease = outcome.equals("expiredLeaseSuccess");
+      boolean recoverable = transport || lostLease;
+      f.verifyStatus.set(transport ? 200 : 503);
+      f.verifyBody.set(transport ? oversized : healthy);
       f.time.advance(7231);
       f.run();
-      f.verifyStatus.set(latestTransport ? 503 : 200);
-      f.verifyBody.set(latestTransport ? healthy : oversized);
+      f.verifyStatus.set(transport ? 503 : 200);
+      f.verifyBody.set(
+          switch (outcome) {
+            case "oversized" -> oversized;
+            case "rejected" ->
+                Json.object(
+                    "code", Json.object("code", "rejected"), "bo", Json.object("code", "0000"));
+            default -> healthy;
+          });
       f.verifyEntered.set(new CountDownLatch(1));
       f.verifyRelease.set(new CountDownLatch(1));
       f.time.advance(5);
       var worker = CompletableFuture.supplyAsync(f::run);
+      var other = new UacWorker(f.uac, f.audit);
       try {
         assertTrue(f.verifyEntered.get().await(10, TimeUnit.SECONDS));
         f.time.advance(4);
+        f.call(other::runOnce);
+        assertEquals(Instant.EPOCH.toString(), f.session(api.sid).path("idleExpiresAt").asString());
+        assertFalse(f.session(api.sid).path("revoked").asBoolean());
+        api.refresh(api.refresh, 503);
+        if (lostLease) {
+          f.time.advance(35);
+          f.call(other::runOnce);
+          assertTrue(f.session(api.sid).has("uacRecoveryProbeAt"));
+        }
       } finally {
         f.verifyRelease.get().countDown();
+        other.destroy();
       }
       worker.get(15, TimeUnit.SECONDS);
-      assertEquals(latestTransport, f.session(api.sid).has("uacRecoveryIdleExpiresAt"));
-      assertEquals(!latestTransport, f.session(api.sid).path("revoked").asBoolean());
-      api.refresh(api.refresh, latestTransport ? 503 : 400);
+      assertEquals(recoverable, f.session(api.sid).has("uacRecoveryIdleExpiresAt"));
+      assertEquals(!recoverable, f.session(api.sid).path("revoked").asBoolean());
+      api.refresh(api.refresh, recoverable ? 503 : 400);
       f.verifyStatus.set(200);
       f.verifyBody.set(healthy);
       f.time.advance(30);
       f.run();
-      api.refresh(api.refresh, latestTransport ? 200 : 400);
+      api.refresh(api.refresh, recoverable ? 200 : 400);
     }
   }
 
