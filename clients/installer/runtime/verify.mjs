@@ -20,6 +20,7 @@ import { satisfiesMin } from './semver-lite.mjs';
 
 export const PRODUCT = 'Auriga Desktop';
 export const DESKTOP_CORE_DIR = 'upstream/app/node_modules/auriga-dsh';
+export const DESKTOP_MEMWIKI_DIR = 'upstream/app/node_modules/dsh-memwiki';
 const LEGACY_CORE_DIR = 'auriga/plugin/node_modules/auriga-dsh';
 
 /** Trees pinned by registry integrity (upstream lock / pnpm) instead of per-file hashes. */
@@ -30,6 +31,7 @@ export const PINNED_TREES = [
 
 export const isPinnedPath = (path) =>
   !path.startsWith(DESKTOP_CORE_DIR + '/') &&
+  !path.startsWith(DESKTOP_MEMWIKI_DIR + '/') &&
   PINNED_TREES.some((prefix) => path.startsWith(prefix));
 
 // Reuse a single 1 MiB scratch buffer for synchronous hashing so verifying

@@ -14,6 +14,7 @@ on:
       - '.github/workflows/auth-release-artifacts.yml'
       - 'clients/installer/**'
       - 'clients/dsh-plugin/**'
+      - 'clients/memwiki/**'
       - 'web/panel/**'
       - 'web/pnpm-lock.yaml'
       - '.github/workflows/installer.yml'
@@ -89,6 +90,7 @@ jobs:
           pnpm exec prettier --check scripts/client-release/*.mjs scripts/client-release/*.cjs
           node --test scripts/client-release/cleanup.test.mjs scripts/client-release/project-references.test.mjs
           pnpm --filter @auriga/installer lint && pnpm --filter @auriga/installer test
+          pnpm --filter @auriga/memwiki-source test
       - uses: actions/download-artifact@v4
         with:
           name: auth-broker

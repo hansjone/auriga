@@ -1,0 +1,10 @@
+# dsh-memwiki local cache and locks
+.memwiki/
+memwiki-private/
+secrets.json
+secrets-access.log
+audit*.jsonl
+# Obsidian per-device workspace state
+.obsidian/workspace*.json
+.obsidian/cache
+.obsidian/graph.json

@@ -1,0 +1,9 @@
+# Auriga 桌面记忆库
+
+记忆库、MCP 工具和模板来自 MIT 许可的 `hansjone/dsh-memwiki` `58ca6a4430f24bf955bd1151648de657396d568d`。引擎随 Auriga 源码离线构建。桌面发行包从已锁定的依赖生成宿主、浏览器和 MCP 入口。
+
+在 Auriga 桌面的「设置 → 记忆库」查看当前目录、选择已有 Markdown 或 Obsidian 目录，或恢复 Auriga 默认目录。现有 `MEMWIKI_DIR` 和旧设置继续生效。默认 Vault 位于安装记录指定的数据目录下的 `memwiki`。凭据和访问日志位于同一数据根下单独的 `memwiki-private`，Windows 继续使用绑定当前用户的 DPAPI。首次使用凭据库时导入现有凭据文件和访问记录，保留旧文件供旧客户端使用。
+
+Git 不影响 Markdown、全文搜索、MCP、月度日志和回收站。可以在「版本管理」启用本地提交，再按需添加远程仓库。自动推送默认关闭。合并操作将源页备份到回收站。
+
+在安装目录运行 `bin\auriga-desktop.cmd memwiki setup codex` 可生成外部 Agent 的 MCP 接入配置。也可选 `claude` 或 `cursor`。配置使用当前实际目录。切换 Vault 或更换桌面发行版后，重新生成外部客户端的配置并重新连接。

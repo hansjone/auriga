@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertLocalPath } from './host-lock.mjs';
-import { DESKTOP_CORE_DIR } from './verify.mjs';
+import { DESKTOP_CORE_DIR, DESKTOP_MEMWIKI_DIR } from './verify.mjs';
 import { ensureNativeProvider } from './native-provider-config.mjs';
 
 const coreName = 'auriga-dsh';
+const memwikiName = 'dsh-memwiki';
 const dir = fileURLToPath(new URL('../../', import.meta.url));
 const anchor = join(dir, 'upstream/app/package.json');
 const core = join(dir, DESKTOP_CORE_DIR);
@@ -19,6 +20,12 @@ if (entry !== join(core, 'src', 'plugin.js'))
   throw new Error('desktop core entry is outside the release');
 assertLocalPath(entry);
 const coreUrl = pathToFileURL(entry).href;
+const memwiki = join(dir, DESKTOP_MEMWIKI_DIR);
+const memwikiHost = require.resolve(memwikiName);
+if (memwikiHost !== join(memwiki, 'lib', 'host.js'))
+  throw new Error('desktop memory entry is outside the release');
+assertLocalPath(memwikiHost);
+const memwikiHostUrl = pathToFileURL(memwikiHost).href;
 
 const fromInstallation = (name) =>
   import(pathToFileURL(require.resolve(name)).href);
@@ -61,6 +68,7 @@ if (mode === 'plugin') {
       '@deepseek-ai/dsh-base',
       '@deepseek-ai/dsh-web-app',
       coreName,
+      memwikiName,
     ]);
   const profile = boot.loadProfileDirectory('dsh', profileDir, anchor);
   const packaged = boot.loadOverlayPatches(
@@ -106,7 +114,7 @@ if (mode === 'plugin') {
   // Reuse DSH's normal bundle, profile and home precedence to read the
   // effective core configuration before pinning the executable and enablement.
   const coreLayer = { packageName: coreName, patches: corePatches };
-  let layers = profile.layers.some((layer) => layer.packageName === coreName)
+  const layers = profile.layers.some((layer) => layer.packageName === coreName)
     ? profile.layers.map((layer) =>
         layer.packageName === coreName ? coreLayer : layer,
       )
@@ -115,7 +123,10 @@ if (mode === 'plugin') {
   // disk on every edit and would drop that layer; migration could also mistake
   // the transient default for a durable declaration. Add the missing provider
   // through the native settings writer after startup instead.
-  const runtimeProfile = { ...profile, layers };
+  const runtimeProfile = {
+    ...profile,
+    layers: layers.filter((layer) => layer.packageName !== memwikiName),
+  };
   const effectiveEntries = boot.composeEntries([
     boot.readProfilePatches(
       'dsh',
@@ -128,7 +139,41 @@ if (mode === 'plugin') {
   )?.config;
   // Keep product default selection below user/home settings, not final overlay.
   // Packaged patches no longer carry agent-default-model; do not promote it here.
-  const overlayPatches = structuredClone(packaged);
+  const overlayPatches = globalThis.structuredClone(packaged);
+  const memwikiEnv = Object.fromEntries(
+    [
+      'DSH_HOME',
+      'AURIGA_MEMWIKI_HOME',
+      'AURIGA_DESKTOP_ROOT',
+      'MEMWIKI_DIR',
+      'MEMWIKI_GIT',
+      'MEMWIKI_GIT_PUSH',
+      'MEMWIKI_SECRETS_FILE',
+    ].flatMap((key) =>
+      process.env[key] === undefined ? [] : [[key, process.env[key]]],
+    ),
+  );
+  const memwikiEntries = [
+    { id: 'memwiki-host', name: memwikiHostUrl, disabled: false },
+    {
+      id: 'memwiki',
+      name: '@deepseek-ai/dsh-mcp-client',
+      disabled: false,
+      config: {
+        serverName: 'memwiki',
+        transport: 'stdio',
+        command: process.execPath,
+        args: [join(memwiki, 'lib', 'cli.js'), 'serve'],
+        env: { ...memwikiEnv, MEMWIKI_AGENT: 'dsh' },
+      },
+    },
+  ];
+  for (const row of memwikiEntries)
+    overlayPatches.push(
+      effectiveEntries.some((entry) => entry.id === row.id)
+        ? row
+        : { insert: [row] },
+    );
   const coreEntries = overlayPatches
     .flatMap((patch) => patch.insert ?? [])
     .filter((row) => row.id === coreName && row.name === coreName);

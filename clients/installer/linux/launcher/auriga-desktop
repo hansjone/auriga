@@ -13,7 +13,7 @@ if [[ $# -eq 0 && -x "$Tray" ]]; then
   exec "$Tray" --root "$Root"
 fi
 
-if [[ "${1:-}" == "diagnostics" ]]; then
+if [[ "${1:-}" == "diagnostics" || "${1:-}" == "memwiki" ]]; then
   exec "$Node" "$Cli" "$@" --root "$Root"
 fi
 
