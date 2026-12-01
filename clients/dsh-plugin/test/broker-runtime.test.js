@@ -1,9 +1,12 @@
 import test from 'node:test';
 import { randomUUID, createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { Streams } from '../../shell-auth/streams.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setImmediate } from 'node:timers';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createConnectRuntime } from '../src/local/runtime.js';
 import { resourceRequest } from '../src/resources/broker-transport.js';
@@ -589,4 +592,110 @@ test('side-effecting business operation is not replayed on retryable revision co
     { code: 'common.conflict' },
   );
   assert.equal(attempts, 1);
+});
+
+test('resource download drains several credit windows with delayed IPC event delivery', async (t) => {
+  const { runtime, connection } = await fixture(t);
+  const shell = Object.assign(new EventEmitter(), { assert() {} });
+  const streams = new Streams(shell);
+  t.after(() => streams.close());
+  const snapshot = connection.snapshot();
+  const owner = randomUUID();
+  const stream = streams.create(
+    { epoch: snapshot.shellEpoch, revision: snapshot.revision },
+    owner,
+  );
+  const chunks = Array.from({ length: 48 }, (_, i) => Buffer.alloc(65536, i));
+  const grants = [];
+  connection.ipc.subscribeStream = async (command, listener) => {
+    streams.subscribe(command, owner, (event) =>
+      setImmediate(() => listener(event)),
+    );
+  };
+  connection.ipc.streamCommand = async (command) => {
+    if (command.action === 'credit') grants.push(command.creditBytes);
+    return streams.command(command, owner);
+  };
+  const read = runtime.readStream(stream.id).catch((error) => error);
+  await nextTurn();
+  for (const chunk of chunks) {
+    streams.push(stream, chunk);
+    if (stream.ending) break;
+    await streams.waitDrain(stream);
+  }
+  streams.end(stream, 'end');
+  const result = await read;
+  if (result instanceof Error) throw result;
+  assert.ok(result.equals(Buffer.concat(chunks)));
+  assert.ok(grants.length < 12);
+});
+
+test('resource download times out on inactivity and accepts continued progress past 30 seconds', async (t) => {
+  const { runtime, connection } = await fixture(t);
+  let deliver;
+  const cancelled = [];
+  connection.ipc.subscribeStream = async (
+    { streamId, shellEpoch, expectedRevision },
+    listener,
+  ) => {
+    let sequence = 0;
+    deliver = (type) =>
+      listener({
+        streamId,
+        shellEpoch,
+        revision: expectedRevision,
+        sequence: sequence++,
+        type,
+        ...(type === 'data' ? { data: 'YQ==' } : {}),
+      });
+  };
+  connection.ipc.streamCommand = async ({ streamId, action }) => {
+    if (action === 'cancel') cancelled.push(streamId);
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const streamId = randomUUID();
+  const outcome = runtime.readStream(streamId).catch((error) => error);
+  await nextTurn();
+  t.mock.timers.tick(20000);
+  deliver('data');
+  t.mock.timers.tick(20000);
+  deliver('data');
+  deliver('end');
+  assert.deepEqual(await outcome, Buffer.from('aa'));
+  const stalled = randomUUID();
+  const failed = assert.rejects(runtime.readStream(stalled), /unavailable/);
+  await nextTurn();
+  t.mock.timers.tick(30001);
+  await failed;
+  deliver('data');
+  assert.deepEqual(cancelled, [stalled]);
+});
+
+test('resource upload cancels staging when the subscription cannot start or closes before the first chunk', async (t) => {
+  const { runtime } = await fixture(t);
+  const streamId = randomUUID();
+  const uploadId = randomUUID();
+  const actions = [];
+  runtime.broker.call = async (operation) => {
+    assert.equal(operation, 'upload_open');
+    return { body: { streamId, uploadId, maxChunkBytes: 65536 } };
+  };
+  runtime.broker.streamCommand = async ({ action }) => {
+    actions.push(action);
+  };
+  runtime.broker.subscribeStream = async () => {
+    throw new Error('subscribe failed');
+  };
+  await assert.rejects(
+    runtime.upload(Buffer.from('resource'), 'application/octet-stream'),
+    /subscribe failed/,
+  );
+  assert.deepEqual(actions, ['cancel']);
+  runtime.broker.subscribeStream = async (_id, listener) =>
+    listener({ type: 'closed' });
+  await assert.rejects(
+    runtime.upload(Buffer.from('resource'), 'application/octet-stream'),
+    /unavailable/,
+  );
+  assert.deepEqual(actions, ['cancel', 'cancel']);
 });

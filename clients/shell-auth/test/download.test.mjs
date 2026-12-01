@@ -1,5 +1,7 @@
 import { OWNER } from './fixtures.mjs';
 import { test } from 'node:test';
+import { performance } from 'node:perf_hooks';
+import { Streams } from '../streams.mjs';
 import assert from 'node:assert/strict';
 import { fixture, login } from './fixtures.mjs';
 import { randomUUID, randomBytes } from 'node:crypto';
@@ -74,4 +76,39 @@ test('artifact download streams original bytes with bounded credit and never ret
   );
   proxy.close();
   await f.broker.close();
+});
+
+test('binary download idle timeout follows delivered bytes within a granted window', async (t) => {
+  const f = fixture();
+  await login(f);
+  let time = performance.now();
+  t.mock.method(performance, 'now', () => time);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const streams = new Streams(f.broker);
+  t.after(async () => {
+    streams.close();
+    await f.broker.close();
+  });
+  const stream = streams.create(f.broker.guard(), OWNER);
+  const subscription = {
+    streamId: stream.id,
+    shellEpoch: f.broker.epoch,
+    expectedRevision: f.broker.revision,
+  };
+  const received = [];
+  streams.subscribe(subscription, OWNER, (event) => received.push(event.type));
+  const credit = streams.command(
+    { ...subscription, action: 'credit', creditBytes: 1048576 },
+    OWNER,
+  );
+  for (let index = 0; index < 3; index++) {
+    time += 20000;
+    t.mock.timers.tick(20000);
+    streams.push(stream, Buffer.from('a'));
+  }
+  await credit;
+  assert.deepEqual(received, ['data', 'data', 'data']);
+  time += 30001;
+  t.mock.timers.tick(30001);
+  assert.deepEqual(received, ['data', 'data', 'data', 'error']);
 });
