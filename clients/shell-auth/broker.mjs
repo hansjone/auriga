@@ -570,10 +570,6 @@ export class Broker extends EventEmitter {
       if (
         this.record.tokens ||
         (!explicit &&
-          this.record.proofEmployee &&
-          employeeKey(this.record.proofEmployee) !==
-            employeeKey(source.credential.empNo)) ||
-        (!explicit &&
           this.record.manualLoginRequired &&
           (!blockedGeneration ||
             blockedGeneration === source.credential.generation))
@@ -1428,18 +1424,9 @@ export class Broker extends EventEmitter {
         if (credentialRejected(error)) {
           this.generation++;
           delete this.record.tokens;
-          // An explicit upstream outage retires the old platform grant. The
-          // resident verified owner may start a new, independently verified
-          // transaction. Ambiguous invalid_grant and revocation remain terminal.
-          const reassociate =
-            this.record.proofEmployee &&
-            error.code === 'iam.uac_revalidation_unreachable';
-          this.record.manualLoginRequired = !reassociate;
+          this.record.manualLoginRequired = true;
           delete this.record.rejectedProofGeneration;
-          this.transition(
-            reassociate ? 'unreachable' : 'revoked',
-            reasonFor(error),
-          );
+          this.transition('revoked', reasonFor(error));
           await this.save();
           toRevoke = next ?? old;
         } else {
