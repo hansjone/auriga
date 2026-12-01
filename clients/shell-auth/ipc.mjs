@@ -1,3 +1,4 @@
+import { listenForStream, trackStream } from './ipc-stream.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { requireValid } from './schema.mjs';
@@ -133,15 +134,22 @@ export async function startIpc({ helper, broker, business, directory }) {
         return;
       }
       if (payload.path === '/business/events') {
-        const stop = business.streams.subscribe(payload.body, owner, (event) =>
-          send({
-            id,
-            payload: { requestId: payload.requestId, body: event },
-            keep: true,
-          }),
+        const stop = trackStream(
+          business.streams,
+          payload.body,
+          owner,
+          (event, keep) =>
+            send({
+              id,
+              payload: { requestId: payload.requestId, body: event },
+              keep,
+            }),
+          () => subscriptions.delete(id),
         );
-        if (closed) stop();
-        else subscriptions.set(id, stop);
+        if (stop) {
+          if (closed) stop();
+          else subscriptions.set(id, stop);
+        }
         return;
       }
       if (payload.path === '/business/streams') {
@@ -285,7 +293,7 @@ function openIpc(descriptor) {
     5000,
   );
   handshakeTimer.unref?.();
-  const disconnect = (_error) => {
+  const disconnect = () => {
     if (closed) return;
     const error = new Error('shell IPC disconnected');
     closed = true;
@@ -368,9 +376,10 @@ function openIpc(descriptor) {
       return result.body;
     },
     async subscribeStream(command, listener) {
+      const requestId = randomUUID();
       await this.subscribe(
-        { requestId: randomUUID(), path: '/business/events', body: command },
-        (result) => listener(result?.body ?? null),
+        { requestId, path: '/business/events', body: command },
+        listenForStream(pending, requestId, listener),
       );
     },
     async subscribe(command, listener) {
