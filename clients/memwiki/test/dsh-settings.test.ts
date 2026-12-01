@@ -26,7 +26,8 @@ test('settings config read/write is atomic, validated and respects environment o
   await initVault(dir)
   const saved = await handleSettingsRequest(service, 'PUT', API.config, { dir, autoPush: false })
   assert.equal(saved.status, 200)
-  assert.deepEqual(await readDshConfig(file), { dir, autoPushByDir: { [vaultKey(dir)]: false } })
+  const preferences = { dir, autoPushByDir: { [await vaultKey(dir)]: false } }
+  assert.deepEqual(await readDshConfig(file), preferences)
   assert.equal((await service.config()).autoPush, false)
   const overridden = new MemwikiSettingsService({ home, env: { MEMWIKI_DIR: path.join(home, 'override') } })
   const view = await overridden.config()
@@ -35,7 +36,7 @@ test('settings config read/write is atomic, validated and respects environment o
   assert.equal(view.overridden, true)
   const bad = await handleSettingsRequest(service, 'PUT', API.config, { dir: 42, autoPush: 'true' })
   assert.equal(bad.status, 400)
-  assert.deepEqual(await readDshConfig(file), { dir, autoPushByDir: { [vaultKey(dir)]: false } })
+  assert.deepEqual(await readDshConfig(file), preferences)
   assert.ok(!(await readdir(path.dirname(file))).some(name => name.endsWith('.tmp')))
   await writeFile(file, '{broken')
   await assert.rejects(readDshConfig(file), code('INVALID_META'))

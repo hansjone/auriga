@@ -36,7 +36,7 @@ export class MemwikiSettingsService {
     const { dir: effectiveDir, saved, preferenceDir } = await this.location()
     const dir = saved.dir ? expandDir(saved.dir, this.opts.home) : effectiveDir
     const autoPush = this.env().MEMWIKI_GIT_PUSH !== undefined ? this.env().MEMWIKI_GIT_PUSH === '1'
-      : savedAutoPush(saved, effectiveDir, preferenceDir) ?? (await readManifest(effectiveDir).catch(() => undefined))?.settings?.autoPush ?? false
+      : await savedAutoPush(saved, effectiveDir, preferenceDir) ?? (await readManifest(effectiveDir).catch(() => undefined))?.settings?.autoPush ?? false
     return { dir, effectiveDir, defaultDir: defaultVaultDir(this.opts), autoPush, overridden: !!this.env().MEMWIKI_DIR?.trim(),
       pushOverridden: this.env().MEMWIKI_GIT_PUSH !== undefined, canPick: !!this.opts.directoryPicker?.(), canOpen }
   }
@@ -55,7 +55,7 @@ export class MemwikiSettingsService {
       const { dir, preferenceDir } = await this.location()
       let effectiveDir = dir
       if (config.autoPush !== undefined) {
-        const key = vaultKey(preferenceDir)
+        const key = await vaultKey(preferenceDir)
         config.autoPushByDir = { [key]: config.autoPush, ...config.autoPushByDir }
         delete config.autoPush
       }
@@ -75,7 +75,7 @@ export class MemwikiSettingsService {
       if (next.autoPush !== undefined) {
         if (this.env().MEMWIKI_GIT_PUSH !== undefined) throw new MemwikiError('INVALID_META', '自动推送由 MEMWIKI_GIT_PUSH 环境变量控制')
         if (next.autoPush && (await versionControl(effectiveDir)).state !== 'remote') throw new MemwikiError('INVALID_META', '配置 Git 远程后才能启用自动推送')
-        config.autoPushByDir = { ...config.autoPushByDir, [vaultKey(effectiveDir)]: next.autoPush }
+        config.autoPushByDir = { ...config.autoPushByDir, [await vaultKey(effectiveDir)]: next.autoPush }
       }
       return config
     })

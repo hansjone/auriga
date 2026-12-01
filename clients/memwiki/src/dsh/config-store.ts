@@ -47,15 +47,22 @@ export function validateDshConfig(raw: unknown): DshConfig {
     ...(c.autoPush !== undefined ? { autoPush: c.autoPush } : {}), ...(c.autoPushByDir ? { autoPushByDir: c.autoPushByDir } : {}) }
 }
 
-export function vaultKey(dir: string): string {
+function pathKey(dir: string): string {
   const key = path.resolve(dir)
   return process.platform === 'win32' ? key.toLowerCase() : key
 }
 
-export function savedAutoPush(config: DshConfig, dir: string, preferenceDir: string): boolean | undefined {
-  const key = vaultKey(dir)
-  if (config.autoPushByDir && Object.hasOwn(config.autoPushByDir, key)) return config.autoPushByDir[key]
-  return vaultKey(preferenceDir) === key ? config.autoPush : undefined
+export async function vaultKey(dir: string): Promise<string> {
+  return pathKey(await physical(dir).catch(() => dir))
+}
+
+export async function savedAutoPush(config: DshConfig, dir: string, preferenceDir: string): Promise<boolean | undefined> {
+  const entries = config.autoPushByDir ?? {}
+  const key = await vaultKey(dir)
+  if (Object.hasOwn(entries, key)) return entries[key]
+  const requestedKey = pathKey(dir)
+  if (Object.hasOwn(entries, requestedKey)) return entries[requestedKey]
+  return config.autoPush !== undefined && await vaultKey(preferenceDir) === key ? config.autoPush : undefined
 }
 
 export async function readDshConfig(file = dshConfigFile()): Promise<DshConfig> {
@@ -69,10 +76,10 @@ export async function readDshConfig(file = dshConfigFile()): Promise<DshConfig> 
 export async function readVaultSettings(opts: VaultLocationOptions = {}): Promise<DshConfig> {
   const file = settingsFile(opts)
   const legacy = dshConfigFile(opts.home)
-  const source = opts.configFile || vaultKey(file) === vaultKey(legacy) || await exists(file) ? file : legacy
+  const source = opts.configFile || pathKey(file) === pathKey(legacy) || await exists(file) ? file : legacy
   const saved = await readDshConfig(source)
   // The old settings file used ~/memwiki when it did not specify a directory.
-  if (vaultKey(source) === vaultKey(legacy) && !saved.dir && !saved.useDefault && saved.autoPush !== undefined) {
+  if (pathKey(source) === pathKey(legacy) && !saved.dir && !saved.useDefault && saved.autoPush !== undefined) {
     return { ...saved, dir: path.join(opts.home ?? os.homedir(), 'memwiki') }
   }
   return saved

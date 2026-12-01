@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -63,6 +63,26 @@ test('Auriga reuses the selected data home and retains legacy Vault and settings
   await assert.rejects(service.saveConfig({ dir: path.join(data, 'missing') }), code('INVALID_META'))
   await writeDshConfig({ dir: path.join(home, 'missing') }, path.join(data, 'dsh-memwiki.json'))
   await assert.rejects(resolveConfig(options), code('NOT_A_VAULT'))
+})
+
+test('legacy auto-push survives selecting the same Vault through a directory alias', async t => {
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const vault = path.join(home, 'existing Vault')
+  const alias = path.join(home, 'vault alias')
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: data } }
+  await initVault(vault)
+  await symlink(vault, alias, 'junction')
+  await writeDshConfig({ dir: alias, autoPush: true }, dshConfigFile(home))
+  assert.equal((await resolveConfig({ ...options, dir: vault })).git.autoPush, true)
+
+  const service = new MemwikiSettingsService(options)
+  assert.equal((await service.saveConfig({ useDefault: true })).autoPush, false)
+  const selected = await service.saveConfig({ dir: alias })
+  assert.equal(selected.effectiveDir, vault)
+  assert.equal(selected.autoPush, true)
+  const env = { ...options.env, MEMWIKI_DIR: alias }
+  assert.equal((await resolveConfig({ home, env })).git.autoPush, true)
 })
 
 test('Auriga retains an initialized default when a separate legacy Vault appears later', async t => {
