@@ -249,12 +249,33 @@ func (p UnifiedProtocol) signed(document map[string]any, purpose string, now tim
 	return false
 }
 
+// Market aliases/summaries: plain string (historical) or required bilingual object.
+func ubilingual(v any, max int) {
+	o := uobject(v, "en zh-CN", "")
+	for _, key := range []string{"en", "zh-CN"} {
+		s := us(o[key])
+		urequire(len(s) > 0 && len(s) <= max, "manifest_schema")
+	}
+}
+
+func umarketText(v any, max int) {
+	if _, ok := v.(string); ok {
+		s := us(v)
+		urequire(len(s) > 0 && len(s) <= max, "manifest_schema")
+		return
+	}
+	ubilingual(v, max)
+}
+
 func umanifest(v any) map[string]any {
-	o := uobject(v, "schemaVersion kind name version description author license permissions runtimes artifacts signature", "plugin skill tool")
+	o := uobject(v, "schemaVersion kind name version description author license permissions runtimes artifacts signature", "plugin skill tool displayName")
 	urequire(un(o["schemaVersion"]) == 1 && uName.MatchString(us(o["name"])) && len(us(o["name"])) <= 64 && uVersion.MatchString(us(o["version"])), "manifest_schema")
 	author := uobject(o["author"], "displayName", "")
 	urequire(len(us(author["displayName"])) > 0, "manifest_schema")
-	us(o["description"])
+	umarketText(o["description"], 1024)
+	if _, ok := o["displayName"]; ok {
+		ubilingual(o["displayName"], 128)
+	}
 	us(o["license"])
 	permission := uobject(o["permissions"], "tools outboundHosts dataAccess", "")
 	for _, key := range []string{"tools", "outboundHosts", "dataAccess"} {

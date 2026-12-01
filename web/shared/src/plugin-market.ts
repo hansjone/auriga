@@ -1,8 +1,40 @@
 import type { components } from './generated/resource';
+import { pickResourceText } from './locale';
 
 export type PluginMarket = NonNullable<
   components['schemas']['UnifiedPackage']['market']
 >;
+
+export function marketTitle(
+  pack: {
+    name: string;
+    market?: PluginMarket | null;
+    latestVersion?: { displayName?: unknown };
+  },
+  locale?: string,
+) {
+  return (
+    pickResourceText(pack.market?.displayName, locale) ||
+    pickResourceText(pack.latestVersion?.displayName, locale) ||
+    pack.name
+  );
+}
+
+export function marketSummary(
+  pack: {
+    market?: PluginMarket | null;
+    latestVersion?: { description?: unknown };
+  },
+  locale?: string,
+  legacy?: string,
+) {
+  return (
+    pickResourceText(pack.market?.description, locale) ||
+    pickResourceText(pack.latestVersion?.description, locale) ||
+    legacy ||
+    ''
+  );
+}
 
 export type StarResult = Pick<PluginMarket, 'starred' | 'starCount'>;
 export type MarketSort =
@@ -103,11 +135,16 @@ export function filterPlugins<T extends MarketPackage>(
   const query = filters.search.trim().toLowerCase();
   const result = packages.filter((pack) => {
     const market = pack.market;
+    const description = market?.description;
+    const displayName = market?.displayName;
     return (
       (!query ||
         [
           pack.name,
-          market?.description ?? legacyDescription(pack),
+          pickResourceText(displayName, 'en'),
+          pickResourceText(displayName, 'zh-CN'),
+          pickResourceText(description, 'en', legacyDescription(pack)),
+          pickResourceText(description, 'zh-CN'),
           ...(market?.tags ?? []),
           market ? marketAuthor(market) : undefined,
           market ? marketDepartment(market) : undefined,

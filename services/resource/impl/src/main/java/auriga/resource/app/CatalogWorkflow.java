@@ -288,6 +288,29 @@ public final class CatalogWorkflow {
     return null;
   }
 
+  /** Prefer signed bilingual fields; fall back to a single string for older drafts. */
+  private static void putBilingual(
+      ObjectNode target, String field, JsonNode value, String fallback) {
+    var out = target.putObject(field);
+    if (value != null && value.isObject()) {
+      String en = value.path("en").asString("").trim();
+      String zh = value.path("zh-CN").asString("").trim();
+      if (!en.isBlank() || !zh.isBlank()) {
+        String seed = !en.isBlank() ? en : !zh.isBlank() ? zh : (fallback == null ? "" : fallback);
+        out.put("en", !en.isBlank() ? en : seed);
+        out.put("zh-CN", !zh.isBlank() ? zh : seed);
+        return;
+      }
+    }
+    String text =
+        value != null && value.isTextual() && !value.asString().isBlank()
+            ? value.asString()
+            : fallback;
+    if (text == null || text.isBlank()) text = fallback == null ? "" : fallback;
+    out.put("en", text);
+    out.put("zh-CN", text);
+  }
+
   private ObjectNode marketPackage(
       ResourceAccess.Reader reader,
       Map<String, Object> pack,
@@ -303,8 +326,11 @@ public final class CatalogWorkflow {
               .put("versionId", latest.get("id").toString())
               .put("version", latest.get("version").toString())
               .put("state", latest.get("state").toString())
-              .put("description", manifest.path("description").asString())
               .put("createdAt", instant(latest.get("created_at")).toString());
+      putBilingual(
+          summary, "displayName", manifest.path("displayName"), manifest.path("name").asString());
+      putBilingual(
+          summary, "description", manifest.path("description"), manifest.path("name").asString());
       String authorName =
           resolveDisplayName(reader, latest.get("market_author_name"), latest.get("author_id"));
       if (authorName != null) summary.put("authorName", authorName);
@@ -314,16 +340,23 @@ public final class CatalogWorkflow {
     }
     if (release == null) return result;
     var manifest = json(release, "manifest");
+    String range =
+        manifest.path("kind").asString().equals("plugin")
+            ? manifest.path("plugin").path("dshVersionRange").asString()
+            : manifest.path("skill").path("dshVersionRange").asString();
     var market =
         result
             .putObject("market")
             .put("authorId", release.get("author_id").toString())
             .put("version", release.get("version").toString())
-            .put("dshVersionRange", manifest.path("plugin").path("dshVersionRange").asString())
-            .put("description", manifest.path("description").asString())
+            .put("dshVersionRange", range)
             .put("installationCount", number(release, "installs"))
             .put("starCount", number(release, "stars"))
             .put("starred", Boolean.TRUE.equals(release.get("starred")));
+    putBilingual(
+        market, "displayName", manifest.path("displayName"), manifest.path("name").asString());
+    putBilingual(
+        market, "description", manifest.path("description"), manifest.path("name").asString());
     var tags = market.putArray("tags");
     manifest.path("plugin").path("tags").forEach(tags::add);
     if (release.get("market_author_name") instanceof String name && !name.isBlank())
@@ -695,6 +728,10 @@ public final class CatalogWorkflow {
           """
            AND (
              lower(p.name) LIKE :q ESCAPE '\\'
+             OR lower(coalesce(dv.manifest#>>'{description,en}','')) LIKE :q ESCAPE '\\'
+             OR lower(coalesce(dv.manifest#>>'{description,zh-CN}','')) LIKE :q ESCAPE '\\'
+             OR lower(coalesce(dv.manifest#>>'{displayName,en}','')) LIKE :q ESCAPE '\\'
+             OR lower(coalesce(dv.manifest#>>'{displayName,zh-CN}','')) LIKE :q ESCAPE '\\'
              OR lower(coalesce(dv.manifest->>'description','')) LIKE :q ESCAPE '\\'
              OR lower(coalesce(dv.market_author_name,'')) LIKE :q ESCAPE '\\'
              OR lower(coalesce(dv.market_author_department,'')) LIKE :q ESCAPE '\\'

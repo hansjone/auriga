@@ -77,7 +77,8 @@ const pack: CatalogPackage = {
     versionId: 'v1',
     version: '1.0.0',
     state: 'draft',
-    description: 'Example skill',
+    displayName: { en: 'Example skill', 'zh-CN': '示例技能' },
+    description: { en: 'Example skill', 'zh-CN': '示例技能' },
     createdAt: version.createdAt,
   },
 };

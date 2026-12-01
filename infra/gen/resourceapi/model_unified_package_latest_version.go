@@ -22,14 +22,15 @@ var _ MappedNullable = &UnifiedPackageLatestVersion{}
 
 // UnifiedPackageLatestVersion struct for UnifiedPackageLatestVersion
 type UnifiedPackageLatestVersion struct {
-	VersionId        string    `json:"versionId"`
-	Version          string    `json:"version"`
-	State            string    `json:"state"`
-	Description      string    `json:"description"`
-	AuthorName       *string   `json:"authorName,omitempty"`
-	AuthorDepartment *string   `json:"authorDepartment,omitempty"`
-	PublishedVersion *string   `json:"publishedVersion,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
+	VersionId        string               `json:"versionId"`
+	Version          string               `json:"version"`
+	State            string               `json:"state"`
+	DisplayName      BilingualName        `json:"displayName"`
+	Description      BilingualDescription `json:"description"`
+	AuthorName       *string              `json:"authorName,omitempty"`
+	AuthorDepartment *string              `json:"authorDepartment,omitempty"`
+	PublishedVersion *string              `json:"publishedVersion,omitempty"`
+	CreatedAt        time.Time            `json:"createdAt"`
 }
 
 type _UnifiedPackageLatestVersion UnifiedPackageLatestVersion
@@ -38,11 +39,12 @@ type _UnifiedPackageLatestVersion UnifiedPackageLatestVersion
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewUnifiedPackageLatestVersion(versionId string, version string, state string, description string, createdAt time.Time) *UnifiedPackageLatestVersion {
+func NewUnifiedPackageLatestVersion(versionId string, version string, state string, displayName BilingualName, description BilingualDescription, createdAt time.Time) *UnifiedPackageLatestVersion {
 	this := UnifiedPackageLatestVersion{}
 	this.VersionId = versionId
 	this.Version = version
 	this.State = state
+	this.DisplayName = displayName
 	this.Description = description
 	this.CreatedAt = createdAt
 	return &this
@@ -128,10 +130,34 @@ func (o *UnifiedPackageLatestVersion) SetState(v string) {
 	o.State = v
 }
 
-// GetDescription returns the Description field value
-func (o *UnifiedPackageLatestVersion) GetDescription() string {
+// GetDisplayName returns the DisplayName field value
+func (o *UnifiedPackageLatestVersion) GetDisplayName() BilingualName {
 	if o == nil {
-		var ret string
+		var ret BilingualName
+		return ret
+	}
+
+	return o.DisplayName
+}
+
+// GetDisplayNameOk returns a tuple with the DisplayName field value
+// and a boolean to check if the value has been set.
+func (o *UnifiedPackageLatestVersion) GetDisplayNameOk() (*BilingualName, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.DisplayName, true
+}
+
+// SetDisplayName sets field value
+func (o *UnifiedPackageLatestVersion) SetDisplayName(v BilingualName) {
+	o.DisplayName = v
+}
+
+// GetDescription returns the Description field value
+func (o *UnifiedPackageLatestVersion) GetDescription() BilingualDescription {
+	if o == nil {
+		var ret BilingualDescription
 		return ret
 	}
 
@@ -140,7 +166,7 @@ func (o *UnifiedPackageLatestVersion) GetDescription() string {
 
 // GetDescriptionOk returns a tuple with the Description field value
 // and a boolean to check if the value has been set.
-func (o *UnifiedPackageLatestVersion) GetDescriptionOk() (*string, bool) {
+func (o *UnifiedPackageLatestVersion) GetDescriptionOk() (*BilingualDescription, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -148,7 +174,7 @@ func (o *UnifiedPackageLatestVersion) GetDescriptionOk() (*string, bool) {
 }
 
 // SetDescription sets field value
-func (o *UnifiedPackageLatestVersion) SetDescription(v string) {
+func (o *UnifiedPackageLatestVersion) SetDescription(v BilingualDescription) {
 	o.Description = v
 }
 
@@ -285,6 +311,7 @@ func (o UnifiedPackageLatestVersion) ToMap() (map[string]interface{}, error) {
 	toSerialize["versionId"] = o.VersionId
 	toSerialize["version"] = o.Version
 	toSerialize["state"] = o.State
+	toSerialize["displayName"] = o.DisplayName
 	toSerialize["description"] = o.Description
 	if !IsNil(o.AuthorName) {
 		toSerialize["authorName"] = o.AuthorName
@@ -307,6 +334,7 @@ func (o *UnifiedPackageLatestVersion) UnmarshalJSON(data []byte) (err error) {
 		"versionId",
 		"version",
 		"state",
+		"displayName",
 		"description",
 		"createdAt",
 	}

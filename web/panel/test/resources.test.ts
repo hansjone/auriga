@@ -1304,6 +1304,7 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
     );
     await w.get('.resource-card').trigger('click');
     await flushPromises();
+    await click(w, 'Versions');
     expect(
       w
         .findAll('button')

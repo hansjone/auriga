@@ -204,6 +204,36 @@ export default {
         maxLength: 64,
         pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$',
       },
+      BilingualName: {
+        description:
+          'Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required.',
+        type: 'object',
+        properties: {
+          en: { type: 'string', minLength: 1, maxLength: 128 },
+          'zh-CN': { type: 'string', minLength: 1, maxLength: 128 },
+        },
+        required: ['en', 'zh-CN'],
+        additionalProperties: false,
+      },
+      BilingualDescription: {
+        description:
+          'Market summaries. Skill SKILL.md frontmatter description must equal description.en. Plugin package.json description should equal description.en.',
+        type: 'object',
+        properties: {
+          en: { type: 'string', minLength: 1, maxLength: 1024 },
+          'zh-CN': { type: 'string', minLength: 1, maxLength: 1024 },
+        },
+        required: ['en', 'zh-CN'],
+        additionalProperties: false,
+      },
+      ManifestDescription: {
+        description:
+          'New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install.',
+        oneOf: [
+          { type: 'string', minLength: 1, maxLength: 1024 },
+          { $ref: '#/$defs/BilingualDescription' },
+        ],
+      },
       Version: {
         type: 'string',
         minLength: 1,
@@ -454,7 +484,12 @@ export default {
           schemaVersion: { type: 'integer', const: 1 },
           name: { $ref: '#/$defs/Name' },
           version: { $ref: '#/$defs/Version' },
-          description: { type: 'string', minLength: 1, maxLength: 1024 },
+          displayName: {
+            description:
+              'Optional for historical signed manifests; new market submissions must provide bilingual aliases.',
+            $ref: '#/$defs/BilingualName',
+          },
+          description: { $ref: '#/$defs/ManifestDescription' },
           author: {
             type: 'object',
             properties: {
@@ -511,7 +546,12 @@ export default {
           schemaVersion: { type: 'integer', const: 1 },
           name: { $ref: '#/$defs/Name' },
           version: { $ref: '#/$defs/Version' },
-          description: { type: 'string', minLength: 1, maxLength: 1024 },
+          displayName: {
+            description:
+              'Optional for historical signed manifests; new market submissions must provide bilingual aliases.',
+            $ref: '#/$defs/BilingualName',
+          },
+          description: { $ref: '#/$defs/ManifestDescription' },
           author: {
             type: 'object',
             properties: {

@@ -10,12 +10,17 @@ import { installSubmissionTools } from '../../src/resources/submission-tools.js'
 const packageId = '00000000-0000-0000-0000-000000000001';
 const versionId = '00000000-0000-0000-0000-000000000002';
 const sampleDigest = 'sha256:' + 'a'.repeat(64);
+const bilingual = {
+  displayName: { en: 'Example', 'zh-CN': '示例' },
+  description: { en: 'Public fixture', 'zh-CN': '公开夹具' },
+};
 const input = {
   kind: 'skill',
   directory: 'skills/example',
   metadata: {
     license: 'MIT',
     version: '1.0.0',
+    ...bilingual,
     permissions: { tools: [], outboundHosts: [], dataAccess: [] },
   },
 };
@@ -88,6 +93,8 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
                 kind: args.kind,
                 name: 'example',
                 version: '1.0.0',
+                displayName: bilingual.displayName,
+                description: bilingual.description,
                 artifacts: [
                   {
                     id: 'payload',
@@ -169,7 +176,8 @@ test('uses the exact native session cwd, advertises three tools, rejects author 
     kind: 'skill',
     name: 'example',
     version: '1.0.0',
-    description: '',
+    displayName: bilingual.displayName,
+    description: bilingual.description,
     license: '',
     permissions: { tools: [], outboundHosts: [], dataAccess: [] },
     digest: sampleDigest,
@@ -258,12 +266,20 @@ test('lists owned packages, detects upgrade mode, warns on duplicate version and
   assert.equal(listed.items.length, 1);
   assert.equal(listed.items[0].packageId, existingId);
 
+  const pluginMeta = {
+    ...bilingual,
+    description: {
+      en: 'Decoration plugin v2',
+      'zh-CN': '装饰插件 v2',
+    },
+    permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+  };
   const dup = await f.call('prepare', {
     kind: 'plugin',
     directory: 'plugins/my-decoration',
     metadata: {
+      ...pluginMeta,
       version: '1.0.0',
-      permissions: { tools: [], outboundHosts: [], dataAccess: [] },
     },
   });
   assert.equal(dup.mode, 'upgrade');
@@ -274,9 +290,9 @@ test('lists owned packages, detects upgrade mode, warns on duplicate version and
     kind: 'plugin',
     directory: 'plugins/my-decoration',
     metadata: {
+      ...pluginMeta,
       version: '1.1.0',
       changeNotes: '新增导出能力',
-      permissions: { tools: [], outboundHosts: [], dataAccess: [] },
     },
   });
   assert.equal(preflight.mode, 'upgrade');

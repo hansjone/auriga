@@ -13293,8 +13293,11 @@
               "dshVersionRange": {
                 "type": "string"
               },
+              "displayName": {
+                "$ref": "../resource/package.schema.json#/$defs/BilingualName"
+              },
               "description": {
-                "type": "string"
+                "$ref": "../resource/package.schema.json#/$defs/BilingualDescription"
               },
               "tags": {
                 "type": "array",
@@ -13326,6 +13329,7 @@
               "authorId",
               "version",
               "dshVersionRange",
+              "displayName",
               "description",
               "tags",
               "installationCount",
@@ -13419,8 +13423,11 @@
                   "withdrawn"
                 ]
               },
+              "displayName": {
+                "$ref": "../resource/package.schema.json#/$defs/BilingualName"
+              },
               "description": {
-                "type": "string"
+                "$ref": "../resource/package.schema.json#/$defs/BilingualDescription"
               },
               "authorName": {
                 "type": "string"
@@ -13440,6 +13447,7 @@
               "versionId",
               "version",
               "state",
+              "displayName",
               "description",
               "createdAt"
             ],

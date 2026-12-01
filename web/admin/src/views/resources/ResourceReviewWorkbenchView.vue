@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { ElButton } from 'element-plus';
-import { isApiError } from '@auriga/shared';
+import { isApiError, pickResourceText } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import {
   resourceCatalogApi as api,
@@ -42,7 +42,10 @@ const props = defineProps<{
 }>();
 
 const route = useRoute();
-const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+const { t, locale } = useI18n({
+  useScope: 'local',
+  messages: catalogMessages,
+});
 
 const member = shallowRef<Awaited<ReturnType<typeof adminApi.membership>>>();
 const review = shallowRef<CatalogReview>();
@@ -571,7 +574,10 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p class="resource-detail-head__desc">
-            {{ selected.manifest.description || t('noDescription') }}
+            {{
+              pickResourceText(selected.manifest.description, locale) ||
+              t('noDescription')
+            }}
           </p>
         </header>
 

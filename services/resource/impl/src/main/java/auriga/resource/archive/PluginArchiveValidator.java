@@ -33,6 +33,11 @@ public final class PluginArchiveValidator {
     if (!validPackageName(name)
         || !text(manifest.path("plugin"), "packageName", 214).equals(name)
         || !text(manifest, "version", 128).equals(text(pkg, "version", 128))) throw invalid();
+    // package.json description is optional npm metadata; when present it must equal
+    // description.en (or the plain-string legacy manifest description).
+    if (pkg.path("description").isTextual()
+        && !englishDescription(manifest.path("description")).equals(text(pkg, "description", 1024)))
+      throw invalid();
     if (pkg.has("engines")) {
       if (!pkg.path("engines").isObject()) throw invalid();
       if (pkg.path("engines").has("dsh")
@@ -64,6 +69,14 @@ public final class PluginArchiveValidator {
 
   private static AurigaException invalidRule(String rule) {
     return AurigaException.of(CommonErrors.VALIDATION_FAILED, "rule", rule);
+  }
+
+  /** Bilingual manifests use description.en; historical signed manifests keep a plain string. */
+  private static String englishDescription(JsonNode description) {
+    if (description != null && description.isObject() && description.path("en").isTextual())
+      return description.path("en").asString();
+    if (description != null && description.isTextual()) return description.asString();
+    return "";
   }
 
   private static boolean validPackageName(String name) {

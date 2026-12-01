@@ -9,7 +9,7 @@ import {
   watch,
 } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isApiError } from '@auriga/shared';
+import { isApiError, pickResourceText } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import {
   resourceCatalogApi as api,
@@ -1051,7 +1051,8 @@ onBeforeUnmount(() => {
                 :kind="kind"
                 :name="row.version.manifest.name"
                 :description="
-                  row.version.manifest.description || t('noDescription')
+                  pickResourceText(row.version.manifest.description, locale) ||
+                  t('noDescription')
                 "
                 :disabled="locked"
                 @open="goReviewWorkbench(row as CatalogReview)"
@@ -1162,7 +1163,10 @@ onBeforeUnmount(() => {
               <ResourceNameCell
                 :kind="kind"
                 :name="row.manifest.name"
-                :description="row.manifest.description || t('noDescription')"
+                :description="
+                  pickResourceText(row.manifest.description, locale) ||
+                  t('noDescription')
+                "
                 :disabled="locked"
                 @open="inspect(row as CatalogVersion)"
               />
@@ -1273,7 +1277,10 @@ onBeforeUnmount(() => {
                   class="resource-detail-head__desc"
                   data-testid="catalog-description"
                 >
-                  {{ selected.manifest.description || t('noDescription') }}
+                  {{
+                    pickResourceText(selected.manifest.description, locale) ||
+                    t('noDescription')
+                  }}
                 </p>
               </div>
             </div>

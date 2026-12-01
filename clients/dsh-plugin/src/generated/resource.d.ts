@@ -1503,7 +1503,8 @@ export interface components {
         publishedAt?: string;
         version: string;
         dshVersionRange: string;
-        description: string;
+        displayName: components['schemas']['BilingualName'];
+        description: components['schemas']['BilingualDescription'];
         tags: string[];
         /** Format: int64 */
         installationCount: number;
@@ -1543,7 +1544,8 @@ export interface components {
           | 'published'
           | 'deprecated'
           | 'withdrawn';
-        description: string;
+        displayName: components['schemas']['BilingualName'];
+        description: components['schemas']['BilingualDescription'];
         authorName?: string;
         authorDepartment?: string;
         publishedVersion?: string;
@@ -2253,6 +2255,16 @@ export interface components {
       versionId: components['schemas']['Uuid'];
       digest: components['schemas']['Digest'];
     };
+    /** @description Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required. */
+    BilingualName: {
+      en: string;
+      'zh-CN': string;
+    };
+    /** @description Market summaries. Skill SKILL.md frontmatter description must equal description.en. Plugin package.json description should equal description.en. */
+    BilingualDescription: {
+      en: string;
+      'zh-CN': string;
+    };
     Name: string;
     '$defs-Version': string;
     '$defs-Statement': {
@@ -2277,6 +2289,8 @@ export interface components {
       statement: components['schemas']['$defs-Statement'];
       signature: components['schemas']['Signature'];
     };
+    /** @description New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install. */
+    ManifestDescription: string | components['schemas']['BilingualDescription'];
     Permissions: {
       tools: string[];
       outboundHosts: string[];
@@ -2312,7 +2326,9 @@ export interface components {
       schemaVersion: 1;
       name: components['schemas']['Name'];
       version: components['schemas']['$defs-Version'];
-      description: string;
+      /** @description Optional for historical signed manifests; new market submissions must provide bilingual aliases. */
+      displayName?: components['schemas']['BilingualName'];
+      description: components['schemas']['ManifestDescription'];
       author: {
         displayName: string;
       };
@@ -2355,7 +2371,9 @@ export interface components {
       schemaVersion: 1;
       name: components['schemas']['Name'];
       version: components['schemas']['$defs-Version'];
-      description: string;
+      /** @description Optional for historical signed manifests; new market submissions must provide bilingual aliases. */
+      displayName?: components['schemas']['BilingualName'];
+      description: components['schemas']['ManifestDescription'];
       author: {
         displayName: string;
       };

@@ -9,22 +9,32 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 
 > **身份说明**：提交人姓名与部门由 Auriga 平台根据当前登录认证信息自动记录，Agent **不需要也不允许**填写作者（`author`）字段。
 
+## 名称、别名与简介（必读）
+
+- **`name`（技术名）**：小写字母、数字和短横线的目录 ID（`^[a-z0-9]+(-[a-z0-9]+)*$`）。不要填 npm `@scope/`。首次发布可留空 `metadata.name`，由 `package.json` / `SKILL.md` 自动派生；**升级时 `name` 必须与已有包完全一致，不能改。**
+- **“改名”只改别名**：用户说改名、换中文名、换英文展示名时，只改下面的中英别名；**不要改 `name`**。若必须换技术名，只能新建另一个包再发布，旧包另行下架，不算原地改名。
+- **别名（`displayName`）必填中英两套**：`metadata.displayName.en` 与 `metadata.displayName.zh-CN` 都必须是非空可读名称（给人看的，可含空格与汉字）。市场按系统语言优先显示对应别名。
+- **简介（`description`）必填中英两套**：`metadata.description.en` 与 `metadata.description.zh-CN` 都必须非空（各 1–1024 字符），写清用途与适用场景，不要模板占位。市场按系统语言显示对应简介。
+- **正文语言不要求双语**：`SKILL.md` 正文或插件源码用中文或英文均可，对模型执行无额外语言要求。技能 frontmatter 里仍须有单行 `description`，且与 `metadata.description.en` 一致（宿主校验用）；插件 `package.json` 的 `description` 建议与 `metadata.description.en` 一致。
+
 ## 一、标准流程（首次发布 / 版本升级）
 
 1. **先查已有资源（尤其是升级场景）**：
    - 调用 `auriga_resource_list`（可按 `kind` 过滤），查看当前用户已拥有的资源、最新版本号与状态，获取目标 `packageId`。
    - 如果是**升级已有资源**：
      - 确认新版本号严格不同于且高于现有版本（插件修改 `package.json` 的 `version`，技能更新 `metadata.version`）；
-     - 整理本次升级的**变更说明（`changeNotes`）**，说明新增功能、修复内容及权限变化，方便审核员审查。
-2. **核对必填信息与简介质量**：
-   - 确保 `package.json`（插件）或 `SKILL.md`（技能）中的 `description` 准确描述了资源的用途和使用场景，不要保留空值或模板占位文案。
+     - **保持原 `name` 与插件 `packageName` 不变**；若只改展示文案，更新中英别名/简介并在 `changeNotes` 说明；
+     - 整理本次升级的**变更说明（`changeNotes`）**，说明新增功能、修复内容、别名/简介或权限变化，方便审核员审查。
+2. **核对必填信息与中英展示字段**：
+   - 填写完整的 `metadata.displayName.en` / `metadata.displayName.zh-CN` 与 `metadata.description.en` / `metadata.description.zh-CN`（见上一节），缺任一语言不得送审。
+   - 技能同步 `SKILL.md` frontmatter 的 `description` 为英文简介；插件同步 `package.json` 的 `description` 为英文简介。
    - 如实声明实际所需权限 `permissions`（`tools`、`outboundHosts`、`dataAccess`），插件如 `package.json` 已有 `license` 可省略 `metadata.license`。
    - **不要把 npm 带 `@scope/` 的包名填进 `metadata.name`**；留空 `metadata.name` 即可自动派生合法的目录名（小写字母、数字和短横线）。
 3. **预检（`auriga_resource_prepare`）**：
    - 调用 `auriga_resource_prepare`，工具会在本地打包 `.tar.gz` 归档并计算 `digest`（`sha256:...`），同时自动检测是 `create`（首次发布）还是 `upgrade`（命中当前用户同名资源，返回 `existingPackage`）。
    - 若返回的 `warnings` 提示版本号冲突，请先递增版本号再重新预检。
    - 若目录中存在不支持的文件类型或目录，预检会直接报错并指明路径，不会静默丢弃文件。
-   - 若用户只要求预检，或资料尚待确认，向用户展示预检摘要（名称、版本、模式、简介、权限、变更说明、文件数、归档大小、`digest`、预估风险等级）后再决定是否送审。目录文件有改动时须重新预检。
+   - 若用户只要求预检，或资料尚待确认，向用户展示预检摘要（技术名、中英别名、版本、模式、中英简介、权限、变更说明、文件数、归档大小、`digest`、预估风险等级）后再决定是否送审。目录文件有改动时须重新预检。
 4. **提交送审（`auriga_resource_submit`）**：
    - 用户明确要求提交/升级且资料齐全时，用同一会话的句柄调用 `auriga_resource_submit`，填写清晰的 `reason`（送审理由）与 `changeNotes`（变更说明，升级强烈建议提供）。
    - 升级已有资源时，可显式传入 `packageId`（预检命中同名已有资源时也会自动关联该 `packageId`）。
@@ -41,7 +51,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
   skills/example/assets/template.json  # 可选：文本模板与数据文件
 ```
 
-`SKILL.md` 需要 YAML front matter，包含 `name` 和 `description`。风险下限以实际打入归档的文件为准：只要归档内包含 `scripts/` 下的文件或根目录依赖清单，服务端将自动定级至少 `R2`（需安全审核）。
+`SKILL.md` 需要 YAML front matter，包含 `name` 和单行 `description`（与 `metadata.description.en` 一致）。风险下限以实际打入归档的文件为准：只要归档内包含 `scripts/` 下的文件或根目录依赖清单，服务端将自动定级至少 `R2`（需安全审核）。
 
 ```json
 {
@@ -50,6 +60,14 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
   "metadata": {
     "version": "1.0.0",
     "license": "MIT",
+    "displayName": {
+      "en": "Example checklist",
+      "zh-CN": "示例排查清单"
+    },
+    "description": {
+      "en": "Standard troubleshooting steps and checklist for field ops.",
+      "zh-CN": "现场排障标准步骤与检查清单。"
+    },
     "changeNotes": "首次发布：提供标准排查步骤与检查清单",
     "permissions": { "tools": [], "outboundHosts": [], "dataAccess": [] }
   }
@@ -71,13 +89,21 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
   "directory": "plugins/example",
   "metadata": {
     "tags": ["operations"],
+    "displayName": {
+      "en": "Example ops helper",
+      "zh-CN": "示例运维助手"
+    },
+    "description": {
+      "en": "Adds export helpers for operations workflows.",
+      "zh-CN": "为运维流程提供导出辅助能力。"
+    },
     "changeNotes": "v1.1.0：新增导出能力，无新增外连域名或文件权限",
     "permissions": { "tools": [], "outboundHosts": [], "dataAccess": [] }
   }
 }
 ```
 
-`package.json` 声明 npm 名、版本、简介、许可证和 `dsh.bundle.patch`。将所声明的 patch 和运行时依赖一并放在目录内，交由工具核对归档。插件目录须符合统一资源的归档要求，包括移除包脚本与原生构建声明。插件版本取自 `package.json`，提供 `metadata.version` 时两者必须一致。技能的名称和简介须与 `SKILL.md` 一致。插件已有 `engines.dsh` 时，它须与显式 DSH 版本范围一致。
+`package.json` 声明 npm 名、版本、英文简介、许可证和 `dsh.bundle.patch`。将所声明的 patch 和运行时依赖一并放在目录内，交由工具核对归档。插件目录须符合统一资源的归档要求，包括移除包脚本与原生构建声明。插件版本取自 `package.json`，提供 `metadata.version` 时两者必须一致。技能的技术名和 frontmatter 简介须与清单一致；市场中英别名/简介走 `metadata.displayName` / `metadata.description`。插件已有 `engines.dsh` 时，它须与显式 DSH 版本范围一致。
 
 实际声明中完整填写工具名、外连主机，以及适用的 `workspace_read`、`workspace_write` 或 `user_selected_files`。保留运行所需依赖，并如实说明权限。
 
@@ -87,7 +113,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 
 `auriga_resource_submit` 接受 `handle`、1 至 1024 字符的非空 `reason`，以及可选的 `packageId` 与 `changeNotes`。句柄在同一登录、设备和会话中有效 15 分钟。
 
-- `common.validation_failed` 时，按错误中指明的具体字段检查相对目录、种类、清单字段、版本、权限和归档内容，修正后重新预检。
+- `common.validation_failed` 时，按错误中指明的具体字段检查相对目录、种类、清单字段、版本、中英别名/简介、权限和归档内容，修正后重新预检。
 - `common.unauthenticated` 时，请用户确认 Auriga 已登录，再重新预检。遇到 `common.forbidden` 时，检查当前是否为有效桌面主会话、当前身份是否仍是租户内部成员以及目标资源是否属于当前用户。
 - `common.not_found` 时，在当前会话重新预检。遇到 `common.conflict`（例如版本已存在或送审参数变化）时，递增版本号或重新预检后再提交。
 - `common.unavailable` 时，待连接恢复后使用同一组提交参数重试。遇到 `common.rate_limited` 时，等待当前预检完成或旧句柄到期。

@@ -2741,6 +2741,16 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_MemberInstallation'];
     };
+    /** @description Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required. */
+    ShellAuthresource_package_schema_json__defs_BilingualName: {
+      en: string;
+      'zh-CN': string;
+    };
+    /** @description Market summaries. Skill SKILL.md frontmatter description must equal description.en. Plugin package.json description should equal description.en. */
+    ShellAuthresource_package_schema_json__defs_BilingualDescription: {
+      en: string;
+      'zh-CN': string;
+    };
     /** @description Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage: {
       market?: {
@@ -2752,7 +2762,8 @@ export interface components {
         publishedAt?: string;
         version: string;
         dshVersionRange: string;
-        description: string;
+        displayName: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
+        description: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualDescription'];
         tags: string[];
         /** Format: int64 */
         installationCount: number;
@@ -2792,7 +2803,8 @@ export interface components {
           | 'published'
           | 'deprecated'
           | 'withdrawn';
-        description: string;
+        displayName: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
+        description: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualDescription'];
         authorName?: string;
         authorDepartment?: string;
         publishedVersion?: string;
@@ -2862,6 +2874,10 @@ export interface components {
       statement: components['schemas']['ShellAuthresource_package_schema_json__defs_Statement'];
       signature: components['schemas']['ShellAuthresource_signatures_schema_json__defs_Signature'];
     };
+    /** @description New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install. */
+    ShellAuthresource_package_schema_json__defs_ManifestDescription:
+      | string
+      | components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualDescription'];
     ShellAuthresource_package_schema_json__defs_Permissions: {
       tools: string[];
       outboundHosts: string[];
@@ -2897,7 +2913,8 @@ export interface components {
       schemaVersion: 1;
       name: components['schemas']['ShellAuthresource_package_schema_json__defs_Name'];
       version: components['schemas']['ShellAuthresource_package_schema_json__defs_Version'];
-      description: string;
+      displayName?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
+      description: components['schemas']['ShellAuthresource_package_schema_json__defs_ManifestDescription'];
       author: {
         displayName: string;
       };
@@ -2940,7 +2957,8 @@ export interface components {
       schemaVersion: 1;
       name: components['schemas']['ShellAuthresource_package_schema_json__defs_Name'];
       version: components['schemas']['ShellAuthresource_package_schema_json__defs_Version'];
-      description: string;
+      displayName?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
+      description: components['schemas']['ShellAuthresource_package_schema_json__defs_ManifestDescription'];
       author: {
         displayName: string;
       };

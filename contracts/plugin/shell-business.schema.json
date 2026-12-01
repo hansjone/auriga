@@ -2436,8 +2436,11 @@
             "dshVersionRange": {
               "type": "string"
             },
+            "displayName": {
+              "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualName"
+            },
             "description": {
-              "type": "string"
+              "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualDescription"
             },
             "tags": {
               "type": "array",
@@ -2469,6 +2472,7 @@
             "authorId",
             "version",
             "dshVersionRange",
+            "displayName",
             "description",
             "tags",
             "installationCount",
@@ -2562,8 +2566,11 @@
                 "withdrawn"
               ]
             },
+            "displayName": {
+              "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualName"
+            },
             "description": {
-              "type": "string"
+              "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualDescription"
             },
             "authorName": {
               "type": "string"
@@ -2583,6 +2590,7 @@
             "versionId",
             "version",
             "state",
+            "displayName",
             "description",
             "createdAt"
           ],
@@ -2604,6 +2612,48 @@
       ],
       "additionalProperties": false,
       "description": "Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level."
+    },
+    "ShellAuthresource_package_schema_json__defs_BilingualName": {
+      "description": "Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required.",
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "zh-CN": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "en",
+        "zh-CN"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthresource_package_schema_json__defs_BilingualDescription": {
+      "description": "Market summaries. Skill SKILL.md frontmatter description must equal description.en. Plugin package.json description should equal description.en.",
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "zh-CN": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "en",
+        "zh-CN"
+      ],
+      "additionalProperties": false
     },
     "ShellAuthOutput_UnifiedListResourcePackages": {
       "type": "object",
@@ -3112,10 +3162,11 @@
         "version": {
           "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_Version"
         },
+        "displayName": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualName"
+        },
         "description": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_ManifestDescription"
         },
         "author": {
           "type": "object",
@@ -3196,6 +3247,19 @@
         "plugin"
       ],
       "additionalProperties": false
+    },
+    "ShellAuthresource_package_schema_json__defs_ManifestDescription": {
+      "description": "New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualDescription"
+        }
+      ]
     },
     "ShellAuthresource_package_schema_json__defs_Permissions": {
       "type": "object",
@@ -3359,10 +3423,11 @@
         "version": {
           "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_Version"
         },
+        "displayName": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualName"
+        },
         "description": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_ManifestDescription"
         },
         "author": {
           "type": "object",

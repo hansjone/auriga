@@ -60,11 +60,17 @@ const t0 = '2026-11-12T00:00:00Z',
   expiry = '2026-11-13T00:00:00Z';
 const archive = Buffer.from('synthetic legacy archive bytes');
 const permissions = { tools: [], outboundHosts: [], dataAccess: [] };
+const bilingual = {
+  displayName: { en: 'Example resource', 'zh-CN': '示例资源' },
+  description: {
+    en: 'Synthetic public contract fixture',
+    'zh-CN': '公开契约测试夹具',
+  },
+};
 const base = {
   schemaVersion: 1,
   name: 'example-resource',
   version: '1.2.3',
-  description: 'Synthetic public contract fixture',
   author: { displayName: 'Example' },
   license: 'MIT',
   permissions,
@@ -83,6 +89,9 @@ function make(kind, bytes, versionId = id(3), sequence = 7) {
   };
   const manifest = {
     ...base,
+    ...(kind === 'plugin' || kind === 'skill'
+      ? bilingual
+      : { description: 'Synthetic public contract fixture' }),
     kind,
     artifacts: kind === 'tool' ? [] : [artifact],
     ...(kind === 'plugin'

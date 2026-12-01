@@ -583,11 +583,37 @@ onBeforeUnmount(() => {
               t('pluginVersionHint')
             }}</small></label
           >
+          <label
+            >{{ t('displayNameEn')
+            }}<input
+              v-model="manifest.displayName.en"
+              data-testid="upload-display-name-en"
+              maxlength="128"
+              required
+          /></label>
+          <label
+            >{{ t('displayNameZh')
+            }}<input
+              v-model="manifest.displayName['zh-CN']"
+              data-testid="upload-display-name-zh"
+              maxlength="128"
+              required
+          /></label>
           <label class="full-width"
-            >{{ t('description')
+            >{{ t('descriptionEn')
             }}<textarea
-              v-model="manifest.description"
-              data-testid="upload-description"
+              v-model="manifest.description.en"
+              data-testid="upload-description-en"
+              rows="2"
+              maxlength="1024"
+              required
+            />
+          </label>
+          <label class="full-width"
+            >{{ t('descriptionZh')
+            }}<textarea
+              v-model="manifest.description['zh-CN']"
+              data-testid="upload-description-zh"
               rows="2"
               maxlength="1024"
               required

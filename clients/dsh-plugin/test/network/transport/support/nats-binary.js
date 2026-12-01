@@ -47,7 +47,24 @@ const PINS = {
 };
 const MAX_ARCHIVE = 32 * 1024 * 1024;
 const MAX_BINARY = 64 * 1024 * 1024;
+/** GitHub/CDN occasionally returns 429/5xx or nonstandard 618; keep retries short for CI. */
+const FETCH_ATTEMPTS = 4;
+const FETCH_RETRY_MS = [250, 750, 1500];
 const run = promisify(execFile);
+
+function isTransientDownloadStatus(status) {
+  return (
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    status === 618 ||
+    status >= 500
+  );
+}
+
+async function sleep(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function releaseFor(platform = process.platform, arch = process.arch) {
   const os = platform === 'win32' ? 'windows' : platform;
@@ -113,73 +130,93 @@ export function createNatsBinaryPreparer({
   stageRoot = join(tmpdir(), 'auriga-nats-downloads'),
   fetchImpl = globalThis.fetch,
   extract = extractMember,
+  delay = sleep,
 } = {}) {
   let preparing;
   return async function ensure() {
-    const ready = await (preparing ??= (async () => {
-      const release = releaseFor();
-      const installed = find();
-      if (installed) {
-        await checkFile(installed, release.binaryHash, MAX_BINARY, 'binary');
-        return installed;
-      }
-      await mkdir(stageRoot, { recursive: true });
-      const stage = await mkdtemp(join(stageRoot, `nats-${process.pid}-`));
-      try {
-        const archive = join(stage, release.name);
-        const response = await fetchImpl(release.url, {
-          signal: AbortSignal.timeout(45000),
-          redirect: 'follow',
-        });
-        if (
-          !response.ok ||
-          Number(response.headers.get('content-length')) > MAX_ARCHIVE
-        ) {
-          await response.body?.cancel();
-          throw new Error(
-            !response.ok
-              ? `NATS download HTTP ${response.status}`
-              : 'NATS archive too large',
-          );
+    try {
+      const ready = await (preparing ??= (async () => {
+        const release = releaseFor();
+        const installed = find();
+        if (installed) {
+          await checkFile(installed, release.binaryHash, MAX_BINARY, 'binary');
+          return installed;
         }
-        if (!response.body)
-          throw new Error('NATS archive response body missing');
-        const reader = response.body.getReader(),
-          file = await open(archive, 'wx');
-        let size = 0;
+        await mkdir(stageRoot, { recursive: true });
+        const stage = await mkdtemp(join(stageRoot, `nats-${process.pid}-`));
         try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > MAX_ARCHIVE) {
-              await reader.cancel();
-              throw new Error('NATS archive too large');
+          const archive = join(stage, release.name);
+          let response;
+          for (let attempt = 0; ; attempt++) {
+            try {
+              response = await fetchImpl(release.url, {
+                signal: AbortSignal.timeout(45000),
+                redirect: 'follow',
+              });
+            } catch (error) {
+              if (attempt + 1 >= FETCH_ATTEMPTS) throw error;
+              await delay(FETCH_RETRY_MS[attempt] ?? 1500);
+              continue;
             }
-            await file.writeFile(value);
+            if (
+              response.ok &&
+              !(Number(response.headers.get('content-length')) > MAX_ARCHIVE)
+            )
+              break;
+            await response.body?.cancel();
+            if (Number(response.headers.get('content-length')) > MAX_ARCHIVE)
+              throw new Error('NATS archive too large');
+            if (
+              !isTransientDownloadStatus(response.status) ||
+              attempt + 1 >= FETCH_ATTEMPTS
+            ) {
+              throw new Error(`NATS download HTTP ${response.status}`);
+            }
+            await delay(FETCH_RETRY_MS[attempt] ?? 1500);
           }
-        } finally {
-          await file.close();
-          reader.releaseLock();
+          if (!response.body)
+            throw new Error('NATS archive response body missing');
+          const reader = response.body.getReader(),
+            file = await open(archive, 'wx');
+          let size = 0;
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              size += value.byteLength;
+              if (size > MAX_ARCHIVE) {
+                await reader.cancel();
+                throw new Error('NATS archive too large');
+              }
+              await file.writeFile(value);
+            }
+          } finally {
+            await file.close();
+            reader.releaseLock();
+          }
+          await checkFile(archive, release.archiveHash, MAX_ARCHIVE, 'archive');
+          const pending = join(stage, 'binary.part');
+          await extract(archive, release.member, pending);
+          await checkFile(pending, release.binaryHash, MAX_BINARY, 'binary');
+          if (process.platform !== 'win32') await chmod(pending, 0o700);
+          const ready = join(stage, release.executable);
+          await rename(pending, ready);
+          return ready;
+        } catch (error) {
+          await writeFile(
+            join(stage, 'failure.txt'),
+            String(error.message),
+          ).catch(() => {});
+          throw error;
         }
-        await checkFile(archive, release.archiveHash, MAX_ARCHIVE, 'archive');
-        const pending = join(stage, 'binary.part');
-        await extract(archive, release.member, pending);
-        await checkFile(pending, release.binaryHash, MAX_BINARY, 'binary');
-        if (process.platform !== 'win32') await chmod(pending, 0o700);
-        const ready = join(stage, release.executable);
-        await rename(pending, ready);
-        return ready;
-      } catch (error) {
-        await writeFile(
-          join(stage, 'failure.txt'),
-          String(error.message),
-        ).catch(() => {});
-        throw error;
-      }
-    })());
-    await checkFile(ready, releaseFor().binaryHash, MAX_BINARY, 'binary');
-    return ready;
+      })());
+      await checkFile(ready, releaseFor().binaryHash, MAX_BINARY, 'binary');
+      return ready;
+    } catch (error) {
+      // One failed download must not poison later tests in the same process.
+      preparing = undefined;
+      throw error;
+    }
   };
 }
 
