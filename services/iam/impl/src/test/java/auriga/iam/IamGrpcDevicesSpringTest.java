@@ -262,6 +262,56 @@ class IamGrpcDevicesSpringTest {
             });
   }
 
+  @Test
+  void workspaceDeviceCheckRequiresItsOwnServiceAndDelegatedTenant() {
+    var authority = new DeviceAccessAuthority(mock(IamStore.class), null, null);
+    var service = new IamGrpcDevices(authority);
+    var request = VerifyWorkspaceDeviceRequest.newBuilder().setTenantId(tenant.toString()).build();
+    var result = new Capture<VerifyWorkspaceDeviceResponse>();
+    Runnable check = () -> service.verifyWorkspaceDevice(request, result);
+    for (String wrongCaller : List.of("svc:edge", "svc:collab", "svc:ai-gateway")) {
+      error(
+          "common.forbidden",
+          () ->
+              as(
+                  wrongCaller,
+                  tenant,
+                  () -> {
+                    check.run();
+                    return null;
+                  }));
+    }
+    error(
+        "common.forbidden",
+        () ->
+            as(
+                "svc:workspace",
+                null,
+                () -> {
+                  check.run();
+                  return null;
+                }));
+    error(
+        "common.forbidden",
+        () ->
+            as(
+                "svc:workspace",
+                UUID.randomUUID(),
+                () -> {
+                  check.run();
+                  return null;
+                }));
+    as(
+        "svc:workspace",
+        tenant,
+        () -> {
+          check.run();
+          return null;
+        });
+    assertTrue(result.completed);
+    assertEquals(List.of(VerifyWorkspaceDeviceResponse.getDefaultInstance()), result.values);
+  }
+
   <T> T as(String subject, UUID delegated, Supplier<T> work) {
     var principal =
         new AurigaPrincipal(

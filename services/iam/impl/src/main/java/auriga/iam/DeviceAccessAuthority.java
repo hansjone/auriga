@@ -78,6 +78,20 @@ public final class DeviceAccessAuthority {
   }
 
   public Identity credential(String tenant, String account, String device) {
+    return credential(tenant, account, device, false);
+  }
+
+  Identity businessCredential(String tenant, String account, String device) {
+    try {
+      return credential(tenant, account, device, true);
+    } catch (AurigaException known) {
+      throw known;
+    } catch (RuntimeException unavailable) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE, null, null, unavailable);
+    }
+  }
+
+  private Identity credential(String tenant, String account, String device, boolean business) {
     if (!TenantContext.require().toString().equals(tenant))
       throw new AurigaException(CommonErrors.FORBIDDEN);
     if (!uuid(account) || !uuid(device)) return null;
@@ -92,7 +106,9 @@ public final class DeviceAccessAuthority {
               || !initial.path("accountId").asString().equals(account)
               || !initial.has("sessionId")) return null;
           // Same order as refresh: backing session first, device second. Re-read after locks.
-          ObjectNode session = sessions.activeById(initial.path("sessionId").asString());
+          String sid = initial.path("sessionId").asString();
+          ObjectNode session =
+              business ? store.byId("session", sid, true) : sessions.activeById(sid);
           if (session == null
               || !session.path("audience").asString().equals("portal")
               || !session.path("accountId").asString().equals(account)) return null;
@@ -103,6 +119,18 @@ public final class DeviceAccessAuthority {
               || !current.path("accountId").asString().equals(account)
               || !current.path("sessionId").asString().equals(session.path("sessionId").asString())
               || !current.path("scope").asString().equals("auriga.connect")) return null;
+          if (business) {
+            if ("native_tx".equals(current.path("authorizationMode").asString())) {
+              if (!current.path("providerId").equals(session.path("providerId"))) return null;
+              var provider =
+                  store.get("idp_provider", session.path("providerId").asString(), false);
+              if (provider == null || !provider.path("enabled").asBoolean()) return null;
+              if (UacSessions.nativeDeviceBound(current, session)
+                  && sessions.uacUnavailable(session))
+                throw new AurigaException(CommonErrors.UNAVAILABLE);
+            }
+            if (!sessions.valid(session)) return null;
+          }
           Instant absolute = Instant.parse(session.path("expiresAt").asString()),
               idle = Instant.parse(session.path("idleExpiresAt").asString());
           return new Identity(tenant, account, device, absolute.isBefore(idle) ? absolute : idle);

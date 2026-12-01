@@ -1,20 +1,26 @@
 package auriga.workspace.config;
 
+import auriga.common.error.*;
 import auriga.common.events.EventPublisher;
 import auriga.common.persistence.TenantTransactionManager;
 import auriga.common.security.*;
+import auriga.contracts.iam.v1.*;
 import auriga.contracts.node.v1.*;
+import auriga.iam.api.DeviceBusinessAccess;
+import auriga.iam.api.DeviceBusinessRequests;
 import auriga.workspace.api.WorkspaceInputs;
 import auriga.workspace.app.*;
 import auriga.workspace.domain.*;
 import auriga.workspace.grpc.*;
 import auriga.workspace.persistence.WorkspaceStore;
 import auriga.workspace.web.model.ConnectManifest;
+import io.grpc.StatusRuntimeException;
 import java.nio.file.*;
 import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.*;
 import javax.sql.DataSource;
+import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.*;
@@ -33,6 +39,40 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 @ConditionalOnExpression(
     "${auriga.services.workspace.enabled:true} && ('${auriga.service.schema:}' == 'workspace' || ${auriga.platform.combined:false})")
 public class WorkspaceRuntimeConfiguration {
+  @Bean
+  DeviceBusinessAccess workspaceBusinessDeviceAccess(
+      @Qualifier("iamBusinessDeviceAccess") ObjectProvider<DeviceBusinessAccess> local,
+      @Qualifier("workspaceIamChannel") ObjectProvider<io.grpc.ManagedChannel> channels) {
+    return (tenant, account, device) -> {
+      var authority = local.getIfAvailable();
+      if (authority != null) {
+        authority.require(tenant, account, device);
+        return;
+      }
+      var request =
+          VerifyWorkspaceDeviceRequest.newBuilder()
+              .setTenantId(tenant.toString())
+              .setAccountId(account)
+              .setDeviceId(device)
+              .build();
+      VerifyWorkspaceDeviceResponse reply;
+      try {
+        var channel = channels.getIfAvailable();
+        if (channel == null) throw new AurigaException(CommonErrors.UNAVAILABLE);
+        reply = DeviceAccessServiceGrpc.newBlockingStub(channel).verifyWorkspaceDevice(request);
+      } catch (StatusRuntimeException | BeansException e) {
+        throw new AurigaException(CommonErrors.UNAVAILABLE, null, null, e);
+      }
+      if (!reply.getActive()) throw new AurigaException(CommonErrors.FORBIDDEN);
+    };
+  }
+
+  @Bean
+  DeviceBusinessRequests workspaceBusinessDeviceRequests(
+      @Qualifier("workspaceBusinessDeviceAccess") DeviceBusinessAccess access) {
+    return new DeviceBusinessRequests(access, new String[] {"/api/workspace/v1/**"});
+  }
+
   @Bean
   auriga.common.error.ErrorMessages workspaceErrorMessages(
       auriga.common.autoconfigure.AurigaProperties properties) {
@@ -196,15 +236,25 @@ public class WorkspaceRuntimeConfiguration {
 
   @Bean(destroyMethod = "shutdownNow")
   @ConditionalOnExpression("!${auriga.platform.combined:false}")
-  @ConditionalOnProperty(name = "auriga.workspace.managed-network-installation-file")
+  @Lazy
+  @ConditionalOnProperty(name = "auriga.remote.iam.target")
   io.grpc.ManagedChannel workspaceIamChannel(
       Environment env, auriga.common.grpc.AurigaClientInterceptor interceptor) {
     return auriga.common.grpc.GrpcChannels.openTls(
         auriga.common.grpc.GrpcChannels.target(env, "iam"),
-        Path.of(env.getRequiredProperty("auriga.workspace.iam-client-certificate-file")).toFile(),
-        Path.of(env.getRequiredProperty("auriga.workspace.iam-client-key-file")).toFile(),
-        Path.of(env.getRequiredProperty("auriga.workspace.iam-ca-file")).toFile(),
+        workspaceIamTls(env, "client-certificate-file"),
+        workspaceIamTls(env, "client-key-file"),
+        workspaceIamTls(env, "ca-file"),
         interceptor);
+  }
+
+  private static java.io.File workspaceIamTls(Environment env, String suffix) {
+    String configured = env.getProperty("auriga.workspace.iam-" + suffix);
+    return Path.of(
+            configured != null
+                ? configured
+                : env.getRequiredProperty("auriga.workspace.org-" + suffix))
+        .toFile();
   }
 
   @Bean

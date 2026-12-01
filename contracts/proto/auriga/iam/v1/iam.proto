@@ -37,6 +37,9 @@ service DeviceAccessService {
   // and authoritative source binding/generation. Never touch idle or use refresh.
   // Invalid => inactive/empty identity; dependency failure => UNAVAILABLE.
   rpc VerifyStandardDeviceAiAccess(VerifyStandardDeviceAiAccessRequest) returns (VerifyStandardDeviceAiAccessResponse);
+  // Only svc:workspace for an authenticated business request in its delegated tenant.
+  // A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
+  rpc VerifyWorkspaceDevice(VerifyWorkspaceDeviceRequest) returns (VerifyWorkspaceDeviceResponse);
 }
 
 message VerifyStandardDeviceAiAccessRequest {
@@ -326,4 +329,13 @@ message IssueInstanceAiTokenRequest {
 message IssueInstanceAiTokenResponse {
   string access_token = 1;
   google.protobuf.Timestamp expires_at = 2;
+}
+
+message VerifyWorkspaceDeviceRequest {
+  string tenant_id = 1;
+  string account_id = 2;
+  string device_id = 3;
+}
+message VerifyWorkspaceDeviceResponse {
+  bool active = 1;
 }
