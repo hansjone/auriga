@@ -1,10 +1,11 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { promisify } from 'node:util';
 import { requireValid } from './schema.mjs';
 import {
   openSync,
-  writeSync,
-  fsyncSync,
+  write,
+  fsync,
   closeSync,
   readFileSync,
   unlinkSync,
@@ -13,6 +14,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { safePath } from './vault.mjs';
+const writeChunk = promisify(write);
+const syncFile = promisify(fsync);
 const fault = (code) => Object.assign(new Error(code), { code });
 export class Streams {
   constructor(broker, directory) {
@@ -20,6 +23,7 @@ export class Streams {
     this.broker = broker;
     this.streams = new Map();
     this.uploads = new Map();
+    this.pendingWrites = 0;
     this.changed = () => {
       for (const stream of [...this.streams.values()])
         this.end(stream, 'closed');
@@ -83,16 +87,20 @@ export class Streams {
     });
     return event;
   }
+  sendEvent(stream, event, bytes) {
+    stream.credit -= bytes;
+    if (bytes) stream.touched = performance.now();
+    stream.reply?.(event);
+    stream.reply = undefined;
+    stream.listener(event);
+  }
   deliver(stream, event, bytes = 0) {
     if (
       stream.listener &&
       !stream.queued.length &&
       (bytes === 0 || stream.credit >= bytes)
     ) {
-      if (bytes) stream.credit -= bytes;
-      stream.reply?.(event);
-      stream.reply = undefined;
-      stream.listener(event);
+      this.sendEvent(stream, event, bytes);
       return;
     }
     if (stream.queuedBytes + bytes > 1048576 || stream.queued.length >= 256) {
@@ -121,10 +129,7 @@ export class Streams {
       if (head.bytes > stream.credit) break;
       stream.queued.shift();
       stream.queuedBytes -= head.bytes;
-      stream.credit -= head.bytes;
-      stream.reply?.(head.event);
-      stream.reply = undefined;
-      stream.listener(head.event);
+      this.sendEvent(stream, head.event, head.bytes);
     }
     if (!stream.queued.length) {
       stream.drain?.();
@@ -221,6 +226,8 @@ export class Streams {
     const bytes = Buffer.from(command.data, 'base64');
     if (
       !upload ||
+      upload.writing ||
+      upload.finished ||
       bytes.length > 65536 ||
       bytes.toString('base64') !== command.data ||
       command.sequence !== upload.next ||
@@ -229,21 +236,55 @@ export class Streams {
       this.end(stream, 'error', 'common.validation_failed');
       throw fault('common.validation_failed');
     }
-    const fd = openSync(safePath(upload.file), 'a');
-    try {
-      writeSync(fd, bytes);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+    if (this.pendingWrites >= 16) {
+      this.end(stream, 'error', 'common.rate_limited');
+      throw fault('common.rate_limited');
     }
-    upload.received += bytes.length;
-    upload.next++;
-    const event = this.event(stream, 'upload_ack', {
-      ackSequence: command.sequence,
-      creditBytes: bytes.length,
-    });
-    this.deliver(stream, event);
-    return event;
+    return this.writeUpload(upload, bytes);
+  }
+  async writeUpload(upload, bytes) {
+    const { stream } = upload;
+    upload.writing = true;
+    this.pendingWrites++;
+    try {
+      // Pin the checked path before yielding. A cancelled write must never
+      // recreate its staging file or publish an acknowledgement after logout.
+      const fd = openSync(safePath(upload.file), 'r+');
+      try {
+        let offset = 0;
+        while (offset < bytes.length) {
+          const { bytesWritten } = await writeChunk(
+            fd,
+            bytes,
+            offset,
+            bytes.length - offset,
+            upload.received + offset,
+          );
+          if (!bytesWritten) throw fault('common.unavailable');
+          offset += bytesWritten;
+        }
+        await syncFile(fd);
+      } finally {
+        closeSync(fd);
+      }
+      if (stream.ending || upload.until <= performance.now())
+        throw fault('common.unavailable');
+      this.broker.assert(stream.context);
+      const event = this.event(stream, 'upload_ack', {
+        ackSequence: upload.next,
+        creditBytes: bytes.length,
+      });
+      upload.received += bytes.length;
+      upload.next++;
+      this.deliver(stream, event);
+      return event;
+    } catch (error) {
+      this.end(stream, 'error', 'common.unavailable');
+      throw error;
+    } finally {
+      upload.writing = false;
+      this.pendingWrites--;
+    }
   }
   openUpload(input, context, owner) {
     if (!this.directory) throw fault('common.unavailable');
@@ -291,6 +332,7 @@ export class Streams {
       upload.context.revision !== context.revision
     )
       throw fault('common.forbidden');
+    if (upload.writing) throw fault('common.conflict');
     const bytes = readFileSync(safePath(upload.file));
     if (
       bytes.length !== upload.sizeBytes ||
