@@ -74,7 +74,8 @@ func fixtureWindowsReleaseInput(t *testing.T, source, kitParent, key string) (st
 	t.Helper()
 	writeReleaseFixture(t, filepath.Join(source, "scripts/client-release/build-node.json"), []byte(`{"version":"22.19.0"}`))
 	for _, name := range []string{"package.json", "pnpm-workspace.yaml", ".npmrc", "web/pnpm-lock.yaml",
-		"clients/dsh-plugin/package.json", "clients/dsh-plugin/package-lock.json", "clients/installer/locks/python-win-x64.json"} {
+		"clients/dsh-plugin/package.json", "clients/dsh-plugin/package-lock.json",
+		"clients/installer/locks/python-win-x64.json", "clients/installer/locks/git-win-x64.json"} {
 		writeReleaseFixture(t, filepath.Join(source, name), []byte("{}\n"))
 	}
 	locks, err := windowsReleaseLocks(t.Context(), source, "0.2.1")

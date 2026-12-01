@@ -52,6 +52,7 @@ func windowsReleaseLocks(ctx context.Context, root, dshVersion string) (map[stri
 		"package.json", "pnpm-workspace.yaml", ".npmrc", "web/pnpm-lock.yaml",
 		"clients/dsh-plugin/package.json", "clients/dsh-plugin/package-lock.json",
 		"clients/installer/upstream.json", "clients/installer/locks/python-win-x64.json",
+		"clients/installer/locks/git-win-x64.json",
 		"clients/installer/locks/dsh-" + dshVersion + ".package-lock.json",
 	}
 	for _, base := range []string{"web", "clients"} {
