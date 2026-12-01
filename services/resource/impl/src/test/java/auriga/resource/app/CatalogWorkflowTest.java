@@ -3476,4 +3476,229 @@ class CatalogWorkflowTest {
     d.reconcile();
     verifyNoInteractions(workspace);
   }
+
+  @Test
+  void lifecycleDeleteDraftCancelSubmissionAndDeleteUnpublishedPackage() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "skill");
+          String originalName =
+              catalog.detail(actor(AUTHOR), u.pkg, null, false).path("name").asString();
+          String originalVersion = u.value.path("version").asString();
+
+          // Submit then verify pending_review version cannot be deleted directly.
+          var review = submit(u);
+          var pending = catalog.detail(actor(AUTHOR), u.pkg, u.version, false);
+          assertEquals("pending_review", pending.path("state").asString());
+          assertError(
+              CommonErrors.CONFLICT,
+              () -> catalog.deleteVersion(actor(AUTHOR), u.pkg, u.version, key(), etag(pending)));
+
+          // Author cancels submission -> back to draft, review marked cancelled.
+          var cancelled =
+              catalog.cancelSubmission(
+                  actor(AUTHOR),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("reason", "fix typo"),
+                  key(),
+                  etag(pending));
+          assertEquals("draft", cancelled.path("state").asString());
+          assertEquals(
+              "cancelled",
+              catalog
+                  .reviewDetail(actor(GENERAL), UUID.fromString(review.path("reviewId").asString()))
+                  .path("status")
+                  .asString());
+
+          // Delete draft version -> releases version string for re-upload.
+          catalog.deleteVersion(actor(AUTHOR), u.pkg, u.version, key(), etag(cancelled));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(actor(AUTHOR), u.pkg, u.version, false));
+
+          // Delete unpublished package -> releases package name for reuse.
+          var packDetail = catalog.detail(actor(AUTHOR), u.pkg, null, false);
+          catalog.deletePackage(actor(AUTHOR), u.pkg, key(), etag(packDetail));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(actor(AUTHOR), u.pkg, null, false));
+
+          var recreated =
+              catalog.create(
+                  actor(AUTHOR),
+                  JSON.createObjectNode()
+                      .put("kind", "skill")
+                      .put("name", originalName)
+                      .put("visibility", "tenant"),
+                  key(),
+                  "\"0\"");
+          assertEquals(originalName, recreated.path("name").asString());
+          assertEquals("1.0.0", originalVersion);
+          return null;
+        });
+  }
+
+  @Test
+  void lifecyclePatchMetadataDeprecateAndWithdrawWithFallback() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var v1 = upload(false, "skill");
+          approvePublish(v1);
+
+          // Upload and publish v1.1.0 on the same package.
+          var m2 = (ObjectNode) v1.value.path("manifest").deepCopy();
+          m2.put("version", "1.1.0");
+          byte[] raw2 = m2.toString().getBytes(StandardCharsets.UTF_8);
+          var packBeforeV2 = catalog.detail(actor(AUTHOR), v1.pkg, null, false);
+          var v2Node =
+              catalog.upload(
+                  actor(AUTHOR),
+                  v1.pkg,
+                  JSON.createObjectNode()
+                      .put("version", "1.1.0")
+                      .put("expectedDigest", CatalogManifest.digest(raw2)),
+                  raw2,
+                  List.of(new ByteArrayInputStream(v1.payload)),
+                  key(),
+                  etag(packBeforeV2));
+          var v2 =
+              new Upload(
+                  v1.pkg, UUID.fromString(v2Node.path("id").asString()), v2Node, raw2, v1.payload);
+          approvePublish(v2);
+
+          // PATCH visibility & enabled & defaultVersionId.
+          var pNow = catalog.detail(actor(PUBLISHER), v1.pkg, null, false);
+          assertEquals(v2.version.toString(), pNow.path("defaultVersionId").asString());
+          var patched =
+              catalog.updatePackage(
+                  actor(PUBLISHER),
+                  v1.pkg,
+                  JSON.createObjectNode()
+                      .put("visibility", "members")
+                      .put("defaultVersionId", v1.version.toString())
+                      .put("enabled", false),
+                  key(),
+                  etag(pNow));
+          assertEquals("members", patched.path("visibility").asString());
+          assertEquals(v1.version.toString(), patched.path("defaultVersionId").asString());
+          assertFalse(patched.path("enabled").asBoolean());
+
+          // Re-enable and switch back to v2 as default.
+          patched =
+              catalog.updatePackage(
+                  actor(PUBLISHER),
+                  v1.pkg,
+                  JSON.createObjectNode()
+                      .put("defaultVersionId", v2.version.toString())
+                      .put("enabled", true),
+                  key(),
+                  etag(patched));
+          assertTrue(patched.path("enabled").asBoolean());
+
+          // Withdraw v2 with fallbackVersionId = v1 -> package stays enabled on v1.
+          var v2Fresh = catalog.detail(actor(PUBLISHER), v1.pkg, v2.version, false);
+          var withdrawn =
+              catalog.withdraw(
+                  actor(PUBLISHER),
+                  v1.pkg,
+                  v2.version,
+                  JSON.createObjectNode()
+                      .put("mode", "withdrawn")
+                      .put("reason", "rollback to v1")
+                      .put("fallbackVersionId", v1.version.toString()),
+                  key(),
+                  etag(v2Fresh));
+          assertEquals("withdrawn", withdrawn.path("state").asString());
+          var afterWithdraw = catalog.detail(actor(PUBLISHER), v1.pkg, null, false);
+          assertTrue(afterWithdraw.path("enabled").asBoolean());
+          assertEquals(v1.version.toString(), afterWithdraw.path("defaultVersionId").asString());
+
+          // Deprecate v1.
+          var v1Fresh = catalog.detail(actor(PUBLISHER), v1.pkg, v1.version, false);
+          var deprecated =
+              catalog.deprecate(
+                  actor(PUBLISHER),
+                  v1.pkg,
+                  v1.version,
+                  JSON.createObjectNode().put("reason", "superseded"),
+                  key(),
+                  etag(v1Fresh));
+          assertEquals("deprecated", deprecated.path("state").asString());
+          return null;
+        });
+  }
+
+  @Test
+  void lifecycleImpactAndArchivePackageWithCascade() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var workspace = mock(UnifiedResourceWorkspace.class);
+          var d = delivery(workspace, TENANT);
+          var u = upload(false, "skill");
+          approvePublish(u);
+          assign(d, u, "tenant", TENANT, "required");
+
+          var impact = catalog.impact(actor(PUBLISHER), u.pkg, null);
+          assertEquals(1, impact.path("publishedVersionCount").asLong());
+          assertEquals(1, impact.path("assignmentCount").asLong());
+          assertEquals(1, impact.path("requiredAssignmentCount").asLong());
+
+          // Published package cannot be physically deleted.
+          var pack = catalog.detail(actor(PUBLISHER), u.pkg, null, false);
+          assertError(
+              CommonErrors.CONFLICT,
+              () -> catalog.deletePackage(actor(PUBLISHER), u.pkg, key(), etag(pack)));
+
+          // Archive without cascade fails when published versions/assignments remain.
+          assertError(
+              CommonErrors.CONFLICT,
+              () ->
+                  catalog.archivePackage(
+                      actor(PUBLISHER),
+                      u.pkg,
+                      JSON.createObjectNode().put("reason", "retire").put("cascade", false),
+                      key(),
+                      etag(pack)));
+
+          // Archive with cascade withdraws versions, disables assignments, hides from default list.
+          var archived =
+              catalog.archivePackage(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  JSON.createObjectNode().put("reason", "retire").put("cascade", true),
+                  key(),
+                  etag(pack));
+          assertTrue(archived.path("archived").asBoolean());
+          assertFalse(archived.path("archivedAt").isNull());
+          assertFalse(archived.path("enabled").asBoolean());
+          assertTrue(archived.path("defaultVersionId").isNull());
+
+          var defaultList =
+              catalog.list(
+                  actor(PUBLISHER), null, "skill", 50, null, null, null, null, null, false);
+          assertTrue(
+              java.util.stream.StreamSupport.stream(defaultList.path("items").spliterator(), false)
+                  .noneMatch(n -> u.pkg.toString().equals(n.path("id").asString())));
+
+          var allList =
+              catalog.list(actor(PUBLISHER), null, "skill", 50, null, null, null, null, null, true);
+          assertTrue(
+              java.util.stream.StreamSupport.stream(allList.path("items").spliterator(), false)
+                  .anyMatch(n -> u.pkg.toString().equals(n.path("id").asString())));
+
+          // Archived package cannot be patched.
+          assertError(
+              CommonErrors.CONFLICT,
+              () ->
+                  catalog.updatePackage(
+                      actor(PUBLISHER),
+                      u.pkg,
+                      JSON.createObjectNode().put("visibility", "members"),
+                      key(),
+                      etag(archived)));
+          return null;
+        });
+  }
 }

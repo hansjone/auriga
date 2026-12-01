@@ -192,8 +192,11 @@ public final class CatalogWorkflow {
         .put("ownerId", p.get("owner_id").toString())
         .put("visibility", p.get("visibility").toString())
         .put("enabled", (Boolean) p.get("enabled"))
+        .put("archived", Boolean.TRUE.equals(p.get("archived")))
         .put("revision", number(p, "revision"))
         .put("createdAt", instant(p.get("created_at")).toString());
+    if (p.get("archived_at") == null) n.putNull("archivedAt");
+    else n.put("archivedAt", instant(p.get("archived_at")).toString());
     if (p.get("default_version_id") == null) n.putNull("defaultVersionId");
     else n.put("defaultVersionId", p.get("default_version_id").toString());
     var groups = n.putArray("groupIds");
@@ -212,7 +215,9 @@ public final class CatalogWorkflow {
         visiblePackages.stream()
             .filter(
                 pack ->
-                    "plugin".equals(pack.get("kind")) && Boolean.TRUE.equals(pack.get("enabled")))
+                    "plugin".equals(pack.get("kind"))
+                        && Boolean.TRUE.equals(pack.get("enabled"))
+                        && !Boolean.TRUE.equals(pack.get("archived")))
             .map(pack -> pack.get("default_version_id"))
             .filter(Objects::nonNull)
             .toList();
@@ -577,7 +582,7 @@ public final class CatalogWorkflow {
 
   public JsonNode list(
       AurigaPrincipal actor, UUID p, String kind, int limit, String cursor, String phase) {
-    return list(actor, p, kind, limit, cursor, phase, null, null, null);
+    return list(actor, p, kind, limit, cursor, phase, null, null, null, false);
   }
 
   public JsonNode list(
@@ -590,6 +595,20 @@ public final class CatalogWorkflow {
       Integer page,
       String search,
       String sort) {
+    return list(actor, p, kind, limit, cursor, phase, page, search, sort, false);
+  }
+
+  public JsonNode list(
+      AurigaPrincipal actor,
+      UUID p,
+      String kind,
+      int limit,
+      String cursor,
+      String phase,
+      Integer page,
+      String search,
+      String sort,
+      boolean includeArchived) {
     if (limit < 1
         || limit > 200
         || kind != null && !Set.of("plugin", "skill", "tool").contains(kind)) throw invalid();
@@ -609,11 +628,13 @@ public final class CatalogWorkflow {
             : access.administrator(
                 actor,
                 phase.equals("review") ? "resource.versions.review" : "resource.versions.publish");
-    if (page != null) return tx.write(() -> listPage(r, actor, kind, limit, page, search, sort));
+    if (page != null)
+      return tx.write(() -> listPage(r, actor, kind, limit, page, search, sort, includeArchived));
     return tx.write(
         () -> {
           if (p != null) pkg(r, p, false);
-          String scope = "catalog/" + p + "/" + kind + "/" + phase;
+          String scope =
+              "catalog/" + p + "/" + kind + "/" + phase + (includeArchived ? "/archived" : "");
           String from =
               p == null && phase == null
                   ? "resource.catalog_package p"
@@ -624,7 +645,10 @@ public final class CatalogWorkflow {
                   + visible(r)
                   + (kind == null ? "" : " AND p.kind=:kind")
                   + (p == null ? "" : " AND p.id=:p");
-          if (p == null && phase == null) where += discoverable();
+          if (p == null && phase == null) {
+            where += discoverable();
+            if (!includeArchived) where += " AND NOT p.archived";
+          }
           if (phase != null)
             where +=
                 phase.equals("review")
@@ -710,7 +734,8 @@ public final class CatalogWorkflow {
       int limit,
       int page,
       String search,
-      String sort) {
+      String sort,
+      boolean includeArchived) {
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
     String from =
         """
@@ -722,6 +747,7 @@ public final class CatalogWorkflow {
         " WHERE p.tenant_id=:tenant"
             + visible(r)
             + discoverable()
+            + (includeArchived ? "" : " AND NOT p.archived")
             + (kind == null ? "" : " AND p.kind=:kind");
     if (!query.isEmpty())
       where +=
@@ -848,6 +874,7 @@ public final class CatalogWorkflow {
     Function<ResourceAccess.Reader, Map<String, Object>> ownerPackage =
         reader -> desktop ? ownedSubmissionPackage(reader, p) : pkg(reader, p, true);
     var pack = tx.write(() -> ownerPackage.apply(r));
+    if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
     String version = text(metadata, "version", 128),
         expected = text(metadata, "expectedDigest", 71),
         changeNotes =
@@ -990,6 +1017,8 @@ public final class CatalogWorkflow {
           if (!r.account().equals(row.get("author_id"))) throw forbidden();
         },
         r -> {
+          var pack = pkg(r, p, false);
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
           var row = ver(r, p, v, false);
           match(etag, number(row, "revision"));
           if (!List.of("draft", "rejected").contains(row.get("state"))) throw conflict();
@@ -1293,6 +1322,7 @@ public final class CatalogWorkflow {
         r -> ver(r, p, id, true),
         r -> {
           var pack = pkg(r, p, false);
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
           var v = ver(r, p, id, true);
           match(etag, number(v, "revision"));
           if (r.account().equals(v.get("author_id"))) throw forbidden();
@@ -1360,6 +1390,17 @@ public final class CatalogWorkflow {
       AurigaPrincipal actor, UUID p, UUID id, ObjectNode body, String key, String etag) {
     String mode = text(body, "mode", 16), reason = text(body, "reason", 1024);
     if (!Set.of("withdrawn", "malicious").contains(mode)) throw invalid();
+    UUID fallback = null;
+    if (body.has("fallbackVersionId") && !body.get("fallbackVersionId").isNull()) {
+      if (!mode.equals("withdrawn") || !body.get("fallbackVersionId").isString()) throw invalid();
+      try {
+        fallback = UUID.fromString(body.get("fallbackVersionId").asString());
+      } catch (IllegalArgumentException e) {
+        throw invalid();
+      }
+      if (fallback.equals(id)) throw invalid();
+    }
+    final UUID fallbackId = fallback;
     return mutate(
         actor,
         "resource.versions.publish",
@@ -1377,6 +1418,10 @@ public final class CatalogWorkflow {
           match(etag, number(v, "revision"));
           if (!Set.of("published", "deprecated", "withdrawn").contains(v.get("state")))
             throw conflict();
+          if (fallbackId != null) {
+            var fb = ver(r, p, fallbackId, true);
+            if (!"published".equals(fb.get("state")) || revoked(fb)) throw conflict();
+          }
           var affected = new ArrayList<Map<String, Object>>();
           affected.add(v);
           if (mode.equals("malicious")) {
@@ -1414,9 +1459,15 @@ public final class CatalogWorkflow {
             db.update(
                 "UPDATE resource.catalog_version SET state='withdrawn',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
                 db.args("id", a.get("id")));
-            db.update(
-                "UPDATE resource.catalog_package SET default_version_id=NULL,enabled=false,revision=revision+1 WHERE tenant_id=:tenant AND id=:p AND default_version_id=:v",
-                db.args("p", a.get("package_id"), "v", a.get("id")));
+            if (fallbackId != null && a.get("id").equals(id)) {
+              db.update(
+                  "UPDATE resource.catalog_package SET default_version_id=:fb,enabled=true,revision=revision+1 WHERE tenant_id=:tenant AND id=:p AND default_version_id=:v",
+                  db.args("p", a.get("package_id"), "v", a.get("id"), "fb", fallbackId));
+            } else {
+              db.update(
+                  "UPDATE resource.catalog_package SET default_version_id=NULL,enabled=false,revision=revision+1 WHERE tenant_id=:tenant AND id=:p AND default_version_id=:v",
+                  db.args("p", a.get("package_id"), "v", a.get("id")));
+            }
             a.put("revision", number(a, "revision") + 1);
             var e = event(a);
             e.put("mode", mode)
@@ -1425,6 +1476,429 @@ public final class CatalogWorkflow {
           }
           operations.recorded(r, "resource.version.withdraw", id);
           return versionJson(r, ver(r, p, id, true));
+        });
+  }
+
+  public JsonNode updatePackage(
+      AurigaPrincipal actor, UUID p, ObjectNode body, String key, String etag) {
+    if (body.isEmpty()) throw invalid();
+    boolean adminField = body.has("enabled") || body.has("defaultVersionId");
+    String visibility = null;
+    if (body.has("visibility")) {
+      visibility = text(body, "visibility", 16);
+      if (!Set.of("tenant", "members", "groups").contains(visibility)) throw invalid();
+    }
+    Set<UUID> groups = null;
+    if (body.has("groupIds")) {
+      if (!body.path("groupIds").isArray() || body.path("groupIds").size() > 200) throw invalid();
+      groups = new TreeSet<>();
+      for (var g : body.path("groupIds")) {
+        if (!g.isString()) throw invalid();
+        try {
+          if (!groups.add(UUID.fromString(g.asString()))) throw invalid();
+        } catch (IllegalArgumentException e) {
+          throw invalid();
+        }
+      }
+    }
+    Boolean enabled = null;
+    if (body.has("enabled")) {
+      if (!body.get("enabled").isBoolean()) throw invalid();
+      enabled = body.get("enabled").asBoolean();
+    }
+    boolean hasDefaultVersion = body.has("defaultVersionId");
+    UUID defaultVersion = null;
+    if (hasDefaultVersion && !body.get("defaultVersionId").isNull()) {
+      if (!body.get("defaultVersionId").isString()) throw invalid();
+      try {
+        defaultVersion = UUID.fromString(body.get("defaultVersionId").asString());
+      } catch (IllegalArgumentException e) {
+        throw invalid();
+      }
+    }
+    boolean isPublisher =
+        actor.isAdminContext() && actor.hasPermission("resource.versions.publish");
+    if (adminField && !isPublisher) throw forbidden();
+    final String nextVis = visibility;
+    final Set<UUID> nextGroups = groups;
+    final Boolean nextEnabled = enabled;
+    final UUID nextDefault = defaultVersion;
+    String perm = adminField ? "resource.versions.publish" : ResourceAccess.UPLOAD;
+    return mutate(
+        actor,
+        perm,
+        adminField,
+        "patch-package/" + p,
+        key,
+        etag,
+        body,
+        r -> {
+          var pack = pkg(r, p, false);
+          if (!isPublisher && !r.account().equals(pack.get("owner_id"))) throw forbidden();
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+        },
+        r -> {
+          var pack = pkg(r, p, false);
+          if (!isPublisher && !r.account().equals(pack.get("owner_id"))) throw forbidden();
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          match(etag, number(pack, "revision"));
+          String effVis = nextVis != null ? nextVis : pack.get("visibility").toString();
+          Set<UUID> effGroups;
+          if (nextGroups != null) {
+            effGroups = nextGroups;
+          } else if (nextVis != null && !nextVis.equals("groups")) {
+            effGroups = Set.of();
+          } else {
+            effGroups = new TreeSet<>();
+            try {
+              for (Object g : (Object[]) ((java.sql.Array) pack.get("group_ids")).getArray())
+                effGroups.add((UUID) g);
+            } catch (java.sql.SQLException e) {
+              throw new IllegalStateException(e);
+            }
+          }
+          if (effVis.equals("members") && r.external()) throw forbidden();
+          if (effVis.equals("groups") != !effGroups.isEmpty()) throw invalid();
+          if (!isPublisher && !r.groups().containsAll(effGroups)) throw forbidden();
+          for (UUID g : effGroups) if (!access.groupExists(r.tenant(), g)) throw invalid();
+
+          UUID effDefault = hasDefaultVersion ? nextDefault : (UUID) pack.get("default_version_id");
+          boolean effEnabled =
+              nextEnabled != null ? nextEnabled : Boolean.TRUE.equals(pack.get("enabled"));
+          if (effDefault != null) {
+            var v = ver(r, p, effDefault, true);
+            if (!"published".equals(v.get("state")) || revoked(v)) throw conflict();
+          }
+          if (effEnabled && effDefault == null) throw conflict();
+
+          db.update(
+              "UPDATE resource.catalog_package SET visibility=:vis,group_ids=CAST(:groups AS uuid[]),enabled=:enabled,default_version_id=:def,revision=revision+1 WHERE tenant_id=:tenant AND id=:p",
+              db.args(
+                  "p",
+                  p,
+                  "vis",
+                  effVis,
+                  "groups",
+                  "{" + String.join(",", effGroups.stream().map(UUID::toString).toList()) + "}",
+                  "enabled",
+                  effEnabled,
+                  "def",
+                  effDefault));
+          operations.recorded(r, "resource.package.update", p);
+          return packageJson(pkg(r, p, false));
+        });
+  }
+
+  public void deletePackage(AurigaPrincipal actor, UUID p, String key, String etag) {
+    boolean isPublisher =
+        actor.isAdminContext() && actor.hasPermission("resource.versions.publish");
+    String perm = isPublisher ? "resource.versions.publish" : ResourceAccess.UPLOAD;
+    mutate(
+        actor,
+        perm,
+        isPublisher,
+        "delete-package/" + p,
+        key,
+        etag,
+        JSON.createObjectNode().put("packageId", p.toString()),
+        r -> {
+          var pack = pkg(r, p, false);
+          if (!isPublisher && !r.account().equals(pack.get("owner_id"))) throw forbidden();
+        },
+        r -> {
+          var pack = pkg(r, p, false);
+          if (!isPublisher && !r.account().equals(pack.get("owner_id"))) throw forbidden();
+          match(etag, number(pack, "revision"));
+          if (Boolean.TRUE.equals(pack.get("archived"))
+              || number(pack, "release_high_water") > 0
+              || pack.get("default_version_id") != null) throw conflict();
+          var blockingVersions =
+              db.rows(
+                  "SELECT id FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND (state NOT IN ('draft','rejected') OR release_sequence IS NOT NULL) LIMIT 1",
+                  db.args("p", p));
+          if (!blockingVersions.isEmpty()) throw conflict();
+          var refs =
+              db.rows(
+                  """
+                  SELECT 1 FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_installation WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_ticket WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_node_grant WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_assignment_failure WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_plugin_star WHERE tenant_id=:tenant AND package_id=:p
+                  UNION ALL SELECT 1 FROM resource.catalog_placement_selection WHERE tenant_id=:tenant AND package_id=:p
+                  LIMIT 1
+                  """,
+                  db.args("p", p));
+          if (!refs.isEmpty()) throw conflict();
+          db.update(
+              "DELETE FROM resource.catalog_decision WHERE tenant_id=:tenant AND review_id IN (SELECT id FROM resource.catalog_review WHERE tenant_id=:tenant AND package_id=:p)",
+              db.args("p", p));
+          db.update(
+              "DELETE FROM resource.catalog_review WHERE tenant_id=:tenant AND package_id=:p",
+              db.args("p", p));
+          db.update(
+              "DELETE FROM resource.catalog_artifact WHERE tenant_id=:tenant AND package_id=:p",
+              db.args("p", p));
+          db.update(
+              "DELETE FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p",
+              db.args("p", p));
+          db.update(
+              "DELETE FROM resource.catalog_package WHERE tenant_id=:tenant AND id=:p",
+              db.args("p", p));
+          operations.recorded(r, "resource.package.delete", p);
+          return JSON.createObjectNode().put("deleted", true);
+        });
+  }
+
+  public void deleteVersion(AurigaPrincipal actor, UUID p, UUID v, String key, String etag) {
+    boolean isPublisher =
+        actor.isAdminContext() && actor.hasPermission("resource.versions.publish");
+    String perm = isPublisher ? "resource.versions.publish" : ResourceAccess.UPLOAD;
+    mutate(
+        actor,
+        perm,
+        isPublisher,
+        "delete-version/" + p + "/" + v,
+        key,
+        etag,
+        JSON.createObjectNode().put("packageId", p.toString()).put("versionId", v.toString()),
+        r -> {
+          var row = ver(r, p, v, isPublisher);
+          if (!isPublisher && !r.account().equals(row.get("author_id"))) throw forbidden();
+        },
+        r -> {
+          var pack = pkg(r, p, false);
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          var row = ver(r, p, v, isPublisher);
+          if (!isPublisher && !r.account().equals(row.get("author_id"))) throw forbidden();
+          match(etag, number(row, "revision"));
+          if (!Set.of("draft", "rejected").contains(row.get("state"))
+              || row.get("release_sequence") != null
+              || v.equals(pack.get("default_version_id"))) throw conflict();
+          var refs =
+              db.rows(
+                  """
+                  SELECT 1 FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
+                  UNION ALL SELECT 1 FROM resource.catalog_installation WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
+                  UNION ALL SELECT 1 FROM resource.catalog_ticket WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
+                  UNION ALL SELECT 1 FROM resource.catalog_node_grant WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
+                  LIMIT 1
+                  """,
+                  db.args("p", p, "v", v));
+          if (!refs.isEmpty()) throw conflict();
+          db.update(
+              "DELETE FROM resource.catalog_decision WHERE tenant_id=:tenant AND review_id IN (SELECT id FROM resource.catalog_review WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v)",
+              db.args("p", p, "v", v));
+          db.update(
+              "DELETE FROM resource.catalog_review WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v",
+              db.args("p", p, "v", v));
+          db.update(
+              "DELETE FROM resource.catalog_artifact WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v",
+              db.args("p", p, "v", v));
+          db.update(
+              "DELETE FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND id=:v",
+              db.args("p", p, "v", v));
+          db.update(
+              "UPDATE resource.catalog_package SET revision=revision+1 WHERE tenant_id=:tenant AND id=:p",
+              db.args("p", p));
+          operations.recorded(r, "resource.version.delete", v);
+          return JSON.createObjectNode().put("deleted", true);
+        });
+  }
+
+  public JsonNode cancelSubmission(
+      AurigaPrincipal actor, UUID p, UUID v, ObjectNode body, String key, String etag) {
+    text(body, "reason", 1024);
+    return mutateSubmission(
+        actor,
+        "resource.versions.submit",
+        true,
+        "cancel-submission/" + p + "/" + v,
+        key,
+        etag,
+        body,
+        r -> {
+          var row = ver(r, p, v, false);
+          if (!r.account().equals(row.get("author_id"))) throw forbidden();
+        },
+        r -> {
+          var pack = pkg(r, p, false);
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          var row = ver(r, p, v, false);
+          if (!r.account().equals(row.get("author_id"))) throw forbidden();
+          match(etag, number(row, "revision"));
+          if (!"pending_review".equals(row.get("state")) || row.get("review_id") == null)
+            throw conflict();
+          UUID reviewId = (UUID) row.get("review_id");
+          var rev = review(r, reviewId);
+          if (!"pending".equals(rev.get("status"))) throw conflict();
+          db.update(
+              "UPDATE resource.catalog_review SET status='cancelled',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              db.args("id", reviewId));
+          db.update(
+              "UPDATE resource.catalog_version SET state='draft',review_id=NULL,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              db.args("id", v));
+          operations.recorded(r, "resource.version.cancel_submission", v);
+          return versionJson(r, ver(r, p, v, false));
+        });
+  }
+
+  public JsonNode deprecate(
+      AurigaPrincipal actor, UUID p, UUID v, ObjectNode body, String key, String etag) {
+    text(body, "reason", 1024);
+    return mutate(
+        actor,
+        "resource.versions.publish",
+        true,
+        "deprecate/" + p + "/" + v,
+        key,
+        etag,
+        body,
+        r -> ver(r, p, v, true),
+        r -> {
+          var pack = pkg(r, p, false);
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          var row = ver(r, p, v, true);
+          match(etag, number(row, "revision"));
+          if (!"published".equals(row.get("state"))) throw conflict();
+          db.update(
+              "UPDATE resource.catalog_version SET state='deprecated',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              db.args("id", v));
+          operations.recorded(r, "resource.version.deprecate", v);
+          return versionJson(r, ver(r, p, v, true));
+        });
+  }
+
+  public JsonNode archivePackage(
+      AurigaPrincipal actor, UUID p, ObjectNode body, String key, String etag) {
+    String reason = text(body, "reason", 1024);
+    boolean cascade =
+        body.has("cascade") && body.get("cascade").isBoolean() && body.get("cascade").asBoolean();
+    if (body.has("cascade") && !body.get("cascade").isBoolean()) throw invalid();
+    return mutate(
+        actor,
+        "resource.versions.publish",
+        true,
+        "archive-package/" + p,
+        key,
+        etag,
+        body,
+        r -> {
+          db.lock("catalog-withdraw");
+          db.lock("catalog-assignments");
+          pkg(r, p, false);
+        },
+        r -> {
+          var pack = pkg(r, p, false);
+          match(etag, number(pack, "revision"));
+          if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          var liveVersions =
+              db.rows(
+                  "SELECT * FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND state IN ('published','deprecated') ORDER BY id FOR UPDATE",
+                  db.args("p", p));
+          var activeAssignments =
+              db.rows(
+                  "SELECT * FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p AND active ORDER BY id FOR UPDATE",
+                  db.args("p", p));
+          if (!cascade && (!liveVersions.isEmpty() || !activeAssignments.isEmpty()))
+            throw conflict();
+          for (var a : activeAssignments) {
+            db.update(
+                "UPDATE resource.catalog_assignment SET active=false,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+                db.args("id", a.get("id")));
+            var vRow = ver(r, p, (UUID) a.get("version_id"), true);
+            var payload =
+                JSON.createObjectNode()
+                    .put("id", a.get("id").toString())
+                    .put("scope", a.get("scope").toString())
+                    .put("targetId", a.get("target_id").toString())
+                    .put("installationMode", a.get("installation_mode").toString())
+                    .put("revision", number(a, "revision") + 1)
+                    .put("active", false);
+            payload.set(
+                "identity",
+                JSON.createObjectNode()
+                    .put("tenantId", r.tenant().toString())
+                    .put("packageId", p.toString())
+                    .put("versionId", vRow.get("id").toString())
+                    .put("kind", json(vRow, "manifest").path("kind").asString())
+                    .put("version", vRow.get("version").toString())
+                    .put("manifestDigest", vRow.get("digest").toString()));
+            events.publish("resource.catalog_assignment_changed", a.get("id").toString(), payload);
+          }
+          String maskedReason = auriga.common.observability.SensitiveDataMasker.mask(reason);
+          for (var lv : liveVersions) {
+            db.update(
+                "UPDATE resource.catalog_version SET state='withdrawn',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+                db.args("id", lv.get("id")));
+            lv.put("revision", number(lv, "revision") + 1);
+            var e = event(lv);
+            e.put("mode", "withdrawn").put("reason", maskedReason);
+            events.publish("resource.catalog_version_withdrawn", p.toString(), e);
+          }
+          db.update(
+              "UPDATE resource.catalog_package SET archived=true,archived_at=:now,enabled=false,default_version_id=NULL,revision=revision+1 WHERE tenant_id=:tenant AND id=:p",
+              db.args("p", p, "now", Timestamp.from(clock.instant())));
+          operations.recorded(r, "resource.package.archive", p);
+          return packageJson(pkg(r, p, false));
+        });
+  }
+
+  public JsonNode impact(AurigaPrincipal actor, UUID p, UUID v) {
+    var r = access.administrator(actor, ResourceAccess.READ);
+    return tx.write(
+        () -> {
+          pkg(r, p, false, false);
+          if (v != null) ver(r, p, v, true, false);
+          long publishedCount =
+              number(
+                  db.row(
+                      "SELECT COUNT(*)::bigint AS total FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND state='published'",
+                      db.args("p", p)),
+                  "total");
+          String assignSql =
+              "SELECT installation_mode, COUNT(*)::bigint AS total FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p AND active"
+                  + (v != null ? " AND version_id=:v" : "")
+                  + " GROUP BY installation_mode";
+          long req = 0, def = 0, opt = 0;
+          for (var row :
+              db.rows(assignSql, v != null ? db.args("p", p, "v", v) : db.args("p", p))) {
+            long c = number(row, "total");
+            switch (row.get("installation_mode").toString()) {
+              case "required" -> req = c;
+              case "default" -> def = c;
+              case "optional" -> opt = c;
+              default -> {}
+            }
+          }
+          long desktopInstalls =
+              number(
+                  db.row(
+                      "SELECT COUNT(DISTINCT client_id)::bigint AS total FROM resource.catalog_installation WHERE tenant_id=:tenant AND package_id=:p"
+                          + (v != null ? " AND version_id=:v" : "")
+                          + " AND COALESCE(market_installed, document->'report'->>'state' IN ('applied','disabled'))",
+                      v != null ? db.args("p", p, "v", v) : db.args("p", p)),
+                  "total");
+          long cloudInstalls =
+              number(
+                  db.row(
+                      "SELECT COUNT(*)::bigint AS total FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND package_id=:p AND market_installed",
+                      db.args("p", p)),
+                  "total");
+          var out =
+              JSON.createObjectNode()
+                  .put("packageId", p.toString())
+                  .put("publishedVersionCount", publishedCount)
+                  .put("assignmentCount", req + def + opt)
+                  .put("requiredAssignmentCount", req)
+                  .put("defaultAssignmentCount", def)
+                  .put("optionalAssignmentCount", opt)
+                  .put("installationCount", desktopInstalls + cloudInstalls);
+          if (v == null) out.putNull("versionId");
+          else out.put("versionId", v.toString());
+          return out;
         });
   }
 

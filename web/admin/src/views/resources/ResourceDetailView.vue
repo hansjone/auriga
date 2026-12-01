@@ -24,7 +24,9 @@ import {
   catalogKey,
   catalogRevisionEtag,
   resourceCatalogApi as api,
+  type CatalogLifecycleImpact,
   type CatalogPackage,
+  type CatalogPackagePatch,
   type CatalogReview,
   type CatalogVersion,
 } from '../../admin/resourceCatalogApi';
@@ -102,6 +104,29 @@ const submitOpen = ref(false);
 const submitReason = ref('');
 const submitBusy = ref(false);
 const notice = ref('');
+const lifecycleBusy = ref(false);
+const pendingLifecycle = ref<(() => Promise<void>) | undefined>(undefined);
+const impactData = shallowRef<CatalogLifecycleImpact>();
+const impactLoading = ref(false);
+const impactFailed = ref(false);
+
+const editPkgOpen = ref(false);
+const editVisibility = ref<'tenant' | 'members' | 'groups'>('tenant');
+const editEnabled = ref(false);
+const editDefaultVersionId = ref<string>('');
+
+const deletePkgOpen = ref(false);
+const archivePkgOpen = ref(false);
+const archiveReason = ref('');
+const archiveCascade = ref(true);
+
+const versionAction = ref<
+  'delete' | 'cancel' | 'deprecate' | 'withdraw' | null
+>(null);
+const actionVersion = shallowRef<CatalogVersion>();
+const actionReason = ref('');
+const withdrawMode = ref<'withdrawn' | 'malicious'>('withdrawn');
+const withdrawFallbackId = ref<string>('');
 let alive = true;
 let loadEpoch = 0;
 let versionEpoch = 0;
@@ -357,8 +382,270 @@ function refreshDetail() {
 }
 
 const canSubmitSelected = computed(
-  () => selected.value?.state === 'draft' && can('resource.versions.submit'),
+  () =>
+    !pack.value?.archived &&
+    selected.value?.state === 'draft' &&
+    can('resource.versions.submit'),
 );
+
+const isPublisher = computed(() => can('resource.versions.publish'));
+const isOwner = computed(
+  () =>
+    !!pack.value &&
+    !!member.value &&
+    pack.value.ownerId === member.value.member.id,
+);
+const canEditPackage = computed(
+  () =>
+    !!pack.value &&
+    !pack.value.archived &&
+    (isPublisher.value || (isOwner.value && can('resource.packages.upload'))),
+);
+const canDeletePackage = computed(
+  () =>
+    !!pack.value &&
+    !pack.value.archived &&
+    !pack.value.defaultVersionId &&
+    !versions.value.some((v) =>
+      [
+        'pending_review',
+        'approved',
+        'published',
+        'deprecated',
+        'withdrawn',
+      ].includes(v.state),
+    ) &&
+    (isPublisher.value || (isOwner.value && can('resource.packages.upload'))),
+);
+const canArchivePackage = computed(
+  () => !!pack.value && !pack.value.archived && isPublisher.value,
+);
+const publishedVersions = computed(() =>
+  versions.value.filter((v) => v.state === 'published'),
+);
+const fallbackCandidates = computed(() =>
+  publishedVersions.value.filter((v) => v.id !== actionVersion.value?.id),
+);
+
+function canDeleteVersion(v: CatalogVersion) {
+  if (!pack.value || pack.value.archived) return false;
+  if (v.state !== 'draft' && v.state !== 'rejected') return false;
+  return (
+    isPublisher.value ||
+    (v.authorId === member.value?.member.id && can('resource.packages.upload'))
+  );
+}
+
+function canCancelSubmission(v: CatalogVersion) {
+  if (!pack.value || pack.value.archived) return false;
+  return (
+    v.state === 'pending_review' &&
+    v.authorId === member.value?.member.id &&
+    can('resource.versions.submit')
+  );
+}
+
+async function loadImpact(versionId?: string) {
+  if (!pack.value) return;
+  impactData.value = undefined;
+  impactLoading.value = true;
+  impactFailed.value = false;
+  try {
+    impactData.value = await api.impact(pack.value.id, versionId);
+  } catch {
+    impactFailed.value = true;
+  } finally {
+    if (alive) impactLoading.value = false;
+  }
+}
+
+async function runLifecycle(fn: () => Promise<void>) {
+  lifecycleBusy.value = true;
+  notice.value = '';
+  error.value = '';
+  try {
+    await fn();
+    if (!alive) return;
+    pendingLifecycle.value = undefined;
+    verifyNeeded.value = false;
+  } catch (e) {
+    if (!alive) return;
+    error.value = failure(e);
+    if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+      pendingLifecycle.value = fn;
+    } else {
+      pendingLifecycle.value = undefined;
+    }
+  } finally {
+    if (alive) lifecycleBusy.value = false;
+  }
+}
+
+function openEditPackage() {
+  if (!pack.value || !canEditPackage.value) return;
+  editVisibility.value = pack.value.visibility;
+  editEnabled.value = pack.value.enabled;
+  editDefaultVersionId.value = pack.value.defaultVersionId ?? '';
+  error.value = '';
+  editPkgOpen.value = true;
+}
+
+async function confirmEditPackage() {
+  const p = pack.value;
+  const etag = p ? catalogRevisionEtag(p.revision) : null;
+  if (!p || !etag || lifecycleBusy.value) return;
+  const patch: CatalogPackagePatch = {};
+  if (
+    editVisibility.value !== p.visibility &&
+    editVisibility.value !== 'groups'
+  ) {
+    patch.visibility = editVisibility.value;
+  }
+  if (isPublisher.value) {
+    if (editEnabled.value !== p.enabled) patch.enabled = editEnabled.value;
+    const nextDef = editDefaultVersionId.value || null;
+    if (nextDef !== p.defaultVersionId) patch.defaultVersionId = nextDef;
+  }
+  if (!Object.keys(patch).length) {
+    editPkgOpen.value = false;
+    return;
+  }
+  const key = catalogKey();
+  await runLifecycle(async () => {
+    const updated = await api.updatePackage(p.id, patch, etag, key);
+    if (!alive) return;
+    pack.value = updated;
+    editPkgOpen.value = false;
+    notice.value = t('packageUpdated');
+  });
+}
+
+async function setAsDefaultVersion(v: CatalogVersion) {
+  const p = pack.value;
+  const etag = p ? catalogRevisionEtag(p.revision) : null;
+  if (!p || !etag || !isPublisher.value || lifecycleBusy.value) return;
+  const key = catalogKey();
+  await runLifecycle(async () => {
+    const updated = await api.updatePackage(
+      p.id,
+      { defaultVersionId: v.id, enabled: true },
+      etag,
+      key,
+    );
+    if (!alive) return;
+    pack.value = updated;
+    notice.value = t('defaultVersionUpdated');
+  });
+}
+
+async function confirmDeletePackage() {
+  const p = pack.value;
+  const etag = p ? catalogRevisionEtag(p.revision) : null;
+  if (!p || !etag || lifecycleBusy.value) return;
+  const key = catalogKey();
+  await runLifecycle(async () => {
+    await api.deletePackage(p.id, etag, key);
+    if (!alive) return;
+    deletePkgOpen.value = false;
+    await router.push(catalogPath.value);
+  });
+}
+
+function openArchivePackage() {
+  if (!pack.value || !canArchivePackage.value) return;
+  archiveReason.value = '';
+  archiveCascade.value = true;
+  error.value = '';
+  archivePkgOpen.value = true;
+  void loadImpact();
+}
+
+async function confirmArchivePackage() {
+  const p = pack.value;
+  const etag = p ? catalogRevisionEtag(p.revision) : null;
+  const reason = archiveReason.value.trim();
+  if (!p || !etag || !reason || lifecycleBusy.value) return;
+  const key = catalogKey();
+  await runLifecycle(async () => {
+    const updated = await api.archivePackage(
+      p.id,
+      { reason, cascade: archiveCascade.value },
+      etag,
+      key,
+    );
+    if (!alive) return;
+    pack.value = updated;
+    archivePkgOpen.value = false;
+    notice.value = t('packageArchived');
+    await loadVersions(cursor.value);
+  });
+}
+
+function openVersionAction(
+  kindAction: 'delete' | 'cancel' | 'deprecate' | 'withdraw',
+  v: CatalogVersion,
+) {
+  actionVersion.value = v;
+  versionAction.value = kindAction;
+  actionReason.value = '';
+  withdrawMode.value = 'withdrawn';
+  withdrawFallbackId.value = '';
+  error.value = '';
+  if (kindAction === 'withdraw') void loadImpact(v.id);
+}
+
+function closeVersionAction() {
+  if (lifecycleBusy.value) return;
+  versionAction.value = null;
+  actionVersion.value = undefined;
+}
+
+async function confirmVersionAction() {
+  const v = actionVersion.value;
+  const p = pack.value;
+  const act = versionAction.value;
+  const etag = v ? catalogRevisionEtag(v.revision) : null;
+  if (!v || !p || !act || !etag || lifecycleBusy.value) return;
+  const reason = actionReason.value.trim();
+  if (act !== 'delete' && !reason) return;
+  const key = catalogKey();
+  await runLifecycle(async () => {
+    if (act === 'delete') {
+      await api.deleteVersion(p.id, v.id, etag, key);
+      if (!alive) return;
+      versionAction.value = null;
+      notice.value = t('versionDeleted');
+      if (selected.value?.id === v.id) selected.value = undefined;
+      await loadPackage();
+      await loadVersions(cursor.value);
+    } else if (act === 'cancel') {
+      await api.cancelSubmission(p.id, v.id, reason, etag, key);
+      if (!alive) return;
+      versionAction.value = null;
+      notice.value = t('submissionCancelled');
+      await loadVersions(cursor.value);
+    } else if (act === 'deprecate') {
+      await api.deprecate(p.id, v.id, reason, etag, key);
+      if (!alive) return;
+      versionAction.value = null;
+      notice.value = t('versionDeprecated');
+      await loadVersions(cursor.value);
+    } else if (act === 'withdraw') {
+      const fb =
+        withdrawMode.value === 'withdrawn' &&
+        p.defaultVersionId === v.id &&
+        withdrawFallbackId.value
+          ? withdrawFallbackId.value
+          : undefined;
+      await api.withdraw(p.id, v.id, withdrawMode.value, reason, etag, key, fb);
+      if (!alive) return;
+      versionAction.value = null;
+      notice.value = t('saved');
+      await loadPackage();
+      await loadVersions(cursor.value);
+    }
+  });
+}
 
 function clearSubmitIntent() {
   pendingSubmit.value = undefined;
@@ -441,7 +728,12 @@ async function verify() {
     await requestStepUp();
     verifyNeeded.value = false;
     const intent = pendingSubmit.value;
-    if (intent) await runSubmit(intent);
+    if (intent) {
+      await runSubmit(intent);
+      return;
+    }
+    const nextAction = pendingLifecycle.value;
+    if (nextAction) await runLifecycle(nextAction);
   } catch (e) {
     if (alive) error.value = failure(e);
   }
@@ -608,6 +900,47 @@ onBeforeUnmount(() => {
       {{ error }}
     </p>
 
+    <template v-if="pack && !selected && !versionsLoading">
+      <header class="resource-detail-head">
+        <div class="resource-detail-head__row">
+          <div class="resource-detail-head__main">
+            <div>
+              <h1 class="resource-detail-head__title">{{ pack.name }}</h1>
+              <div class="resource-detail-head__badges">
+                <span class="resource-attr">{{ t(pack.kind) }}</span>
+                <AdminStatus
+                  v-if="pack.archived"
+                  :label="t('archived')"
+                  tone="neutral"
+                />
+              </div>
+            </div>
+          </div>
+          <div class="resource-detail-head__side">
+            <ElButton
+              v-if="canEditPackage"
+              data-testid="detail-edit-package"
+              :disabled="lifecycleBusy"
+              @click="openEditPackage"
+            >
+              {{ t('editPackage') }}
+            </ElButton>
+            <ElButton
+              v-if="canDeletePackage"
+              type="danger"
+              plain
+              data-testid="detail-delete-package"
+              :disabled="lifecycleBusy"
+              @click="deletePkgOpen = true"
+            >
+              {{ t('deletePackage') }}
+            </ElButton>
+          </div>
+        </div>
+        <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
+      </header>
+    </template>
+
     <template v-if="pack && selected">
       <header class="resource-detail-head">
         <div class="resource-detail-head__row">
@@ -644,6 +977,11 @@ onBeforeUnmount(() => {
               <h1 class="resource-detail-head__title">{{ pack.name }}</h1>
               <div class="resource-detail-head__badges">
                 <span class="resource-attr">{{ t(pack.kind) }}</span>
+                <AdminStatus
+                  v-if="pack.archived"
+                  :label="t('archived')"
+                  tone="neutral"
+                />
                 <AdminStatus
                   :label="t(selected.state)"
                   :tone="stateTone(selected.state)"
@@ -682,6 +1020,34 @@ onBeforeUnmount(() => {
               @click="openSubmit"
             >
               {{ t('submit') }}
+            </ElButton>
+            <ElButton
+              v-if="canEditPackage"
+              data-testid="detail-edit-package"
+              :disabled="lifecycleBusy || submitBusy"
+              @click="openEditPackage"
+            >
+              {{ t('editPackage') }}
+            </ElButton>
+            <ElButton
+              v-if="canDeletePackage"
+              type="danger"
+              plain
+              data-testid="detail-delete-package"
+              :disabled="lifecycleBusy || submitBusy"
+              @click="deletePkgOpen = true"
+            >
+              {{ t('deletePackage') }}
+            </ElButton>
+            <ElButton
+              v-if="canArchivePackage"
+              type="warning"
+              plain
+              data-testid="detail-archive-package"
+              :disabled="lifecycleBusy || submitBusy"
+              @click="openArchivePackage"
+            >
+              {{ t('archivePackage') }}
             </ElButton>
             <ElButton
               :disabled="loading || versionsLoading || submitBusy"
@@ -899,7 +1265,7 @@ onBeforeUnmount(() => {
                 formatTime(row.createdAt)
               }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('actionsCol')" width="160" align="right">
+            <ElTableColumn :label="t('actionsCol')" width="320" align="right">
               <template #default="{ row }">
                 <ElButton
                   size="small"
@@ -911,12 +1277,14 @@ onBeforeUnmount(() => {
                 </ElButton>
                 <ElButton
                   v-if="
-                    row.state === 'draft' && can('resource.versions.submit')
+                    !pack.archived &&
+                    row.state === 'draft' &&
+                    can('resource.versions.submit')
                   "
                   size="small"
                   text
                   type="primary"
-                  :disabled="submitBusy"
+                  :disabled="submitBusy || lifecycleBusy"
                   @click="
                     selectVersion(row as CatalogVersion).then(() =>
                       openSubmit(),
@@ -924,6 +1292,72 @@ onBeforeUnmount(() => {
                   "
                 >
                   {{ t('submit') }}
+                </ElButton>
+                <ElButton
+                  v-if="canCancelSubmission(row as CatalogVersion)"
+                  size="small"
+                  text
+                  type="warning"
+                  data-testid="detail-cancel-submission"
+                  :disabled="lifecycleBusy"
+                  @click="openVersionAction('cancel', row as CatalogVersion)"
+                >
+                  {{ t('cancelSubmission') }}
+                </ElButton>
+                <ElButton
+                  v-if="canDeleteVersion(row as CatalogVersion)"
+                  size="small"
+                  text
+                  type="danger"
+                  data-testid="detail-delete-version"
+                  :disabled="lifecycleBusy"
+                  @click="openVersionAction('delete', row as CatalogVersion)"
+                >
+                  {{ t('deleteVersion') }}
+                </ElButton>
+                <ElButton
+                  v-if="
+                    !pack.archived &&
+                    row.state === 'published' &&
+                    isPublisher &&
+                    pack.defaultVersionId !== row.id
+                  "
+                  size="small"
+                  text
+                  type="primary"
+                  data-testid="detail-set-default"
+                  :disabled="lifecycleBusy"
+                  @click="setAsDefaultVersion(row as CatalogVersion)"
+                >
+                  {{ t('setAsDefault') }}
+                </ElButton>
+                <ElButton
+                  v-if="
+                    !pack.archived && row.state === 'published' && isPublisher
+                  "
+                  size="small"
+                  text
+                  type="warning"
+                  data-testid="detail-deprecate-version"
+                  :disabled="lifecycleBusy"
+                  @click="openVersionAction('deprecate', row as CatalogVersion)"
+                >
+                  {{ t('deprecateVersion') }}
+                </ElButton>
+                <ElButton
+                  v-if="
+                    !pack.archived &&
+                    (row.state === 'published' || row.state === 'deprecated') &&
+                    isPublisher
+                  "
+                  size="small"
+                  text
+                  type="danger"
+                  data-testid="detail-withdraw-version"
+                  :disabled="lifecycleBusy"
+                  @click="openVersionAction('withdraw', row as CatalogVersion)"
+                >
+                  {{ t('withdraw') }}
                 </ElButton>
               </template>
             </ElTableColumn>
@@ -1125,6 +1559,286 @@ onBeforeUnmount(() => {
           </ElButton>
         </div>
       </form>
+    </AdminDialog>
+
+    <AdminDialog
+      :open="editPkgOpen"
+      :title="t('editPackageTitle')"
+      :locked="lifecycleBusy"
+      width="min(520px, 94vw)"
+      @close="editPkgOpen = false"
+    >
+      <div class="resource-decision-form">
+        <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+        <p v-if="verifyNeeded" class="resource-blocker">
+          <ElButton size="small" @click="verify">{{ t('stepup') }}</ElButton>
+        </p>
+        <label>
+          {{ t('visibility') }}
+          <ElSelect v-model="editVisibility" data-testid="edit-pkg-visibility">
+            <ElOption :label="t('tenant')" value="tenant" />
+            <ElOption :label="t('members')" value="members" />
+          </ElSelect>
+        </label>
+        <template v-if="isPublisher">
+          <label
+            class="resource-attr"
+            style="flex-direction: row; align-items: center"
+          >
+            <input
+              v-model="editEnabled"
+              type="checkbox"
+              data-testid="edit-pkg-enabled"
+            />
+            {{ t('packageEnabled') }}
+          </label>
+          <label>
+            {{ t('defaultVersion') }}
+            <ElSelect
+              v-model="editDefaultVersionId"
+              data-testid="edit-pkg-default-version"
+            >
+              <ElOption :label="t('noDefaultVersion')" value="" />
+              <ElOption
+                v-for="v in publishedVersions"
+                :key="'def-' + v.id"
+                :label="`v${v.version}`"
+                :value="v.id"
+              />
+            </ElSelect>
+          </label>
+        </template>
+        <div class="resource-workbench__actions">
+          <ElButton :disabled="lifecycleBusy" @click="editPkgOpen = false">
+            {{ t('cancel') }}
+          </ElButton>
+          <ElButton
+            type="primary"
+            data-testid="edit-pkg-confirm"
+            :loading="lifecycleBusy"
+            @click="confirmEditPackage"
+          >
+            {{ t('confirm') }}
+          </ElButton>
+        </div>
+      </div>
+    </AdminDialog>
+
+    <AdminDialog
+      :open="deletePkgOpen"
+      :title="t('deletePackage')"
+      :locked="lifecycleBusy"
+      width="min(480px, 94vw)"
+      @close="deletePkgOpen = false"
+    >
+      <div class="resource-decision-form">
+        <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+        <p v-if="verifyNeeded" class="resource-blocker">
+          <ElButton size="small" @click="verify">{{ t('stepup') }}</ElButton>
+        </p>
+        <p>{{ t('deletePackageConfirm') }}</p>
+        <div class="resource-workbench__actions">
+          <ElButton :disabled="lifecycleBusy" @click="deletePkgOpen = false">
+            {{ t('cancel') }}
+          </ElButton>
+          <ElButton
+            type="danger"
+            data-testid="delete-pkg-confirm"
+            :loading="lifecycleBusy"
+            @click="confirmDeletePackage"
+          >
+            {{ t('deletePackage') }}
+          </ElButton>
+        </div>
+      </div>
+    </AdminDialog>
+
+    <AdminDialog
+      :open="archivePkgOpen"
+      :title="t('archivePackageTitle')"
+      :locked="lifecycleBusy"
+      width="min(540px, 94vw)"
+      @close="archivePkgOpen = false"
+    >
+      <div class="resource-decision-form">
+        <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+        <p v-if="verifyNeeded" class="resource-blocker">
+          <ElButton size="small" @click="verify">{{ t('stepup') }}</ElButton>
+        </p>
+        <p class="resource-attr">{{ t('archiveConfirmNote') }}</p>
+        <p v-if="impactLoading" class="resource-attr">
+          {{ t('impactLoading') }}
+        </p>
+        <p
+          v-else-if="impactData"
+          class="resource-blocker"
+          data-testid="archive-impact"
+        >
+          {{
+            t('impactSummary', {
+              published: String(impactData.publishedVersionCount),
+              assignments: String(impactData.assignmentCount),
+              required: String(impactData.requiredAssignmentCount),
+              defaultMode: String(impactData.defaultAssignmentCount),
+              optional: String(impactData.optionalAssignmentCount),
+              installations: String(impactData.installationCount),
+            })
+          }}
+        </p>
+        <p v-else-if="impactFailed" class="resource-attr">
+          {{ t('impactUnavailable') }}
+        </p>
+        <label>
+          {{ t('reason') }}
+          <textarea
+            v-model="archiveReason"
+            rows="3"
+            maxlength="1024"
+            data-testid="archive-reason"
+            :placeholder="t('archiveReasonPlaceholder')"
+          />
+        </label>
+        <label
+          class="resource-attr"
+          style="flex-direction: row; align-items: center"
+        >
+          <input
+            v-model="archiveCascade"
+            type="checkbox"
+            data-testid="archive-cascade"
+          />
+          {{ t('archiveCascadeLabel') }}
+        </label>
+        <div class="resource-workbench__actions">
+          <ElButton :disabled="lifecycleBusy" @click="archivePkgOpen = false">
+            {{ t('cancel') }}
+          </ElButton>
+          <ElButton
+            type="warning"
+            data-testid="archive-pkg-confirm"
+            :loading="lifecycleBusy"
+            :disabled="!archiveReason.trim()"
+            @click="confirmArchivePackage"
+          >
+            {{ t('archivePackage') }}
+          </ElButton>
+        </div>
+      </div>
+    </AdminDialog>
+
+    <AdminDialog
+      :open="!!versionAction && !!actionVersion"
+      :title="
+        versionAction === 'delete'
+          ? t('deleteVersion')
+          : versionAction === 'cancel'
+            ? t('cancelSubmission')
+            : versionAction === 'deprecate'
+              ? t('deprecateVersion')
+              : t('withdraw')
+      "
+      :locked="lifecycleBusy"
+      width="min(540px, 94vw)"
+      @close="closeVersionAction"
+    >
+      <div v-if="actionVersion" class="resource-decision-form">
+        <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+        <p v-if="verifyNeeded" class="resource-blocker">
+          <ElButton size="small" @click="verify">{{ t('stepup') }}</ElButton>
+        </p>
+        <p v-if="versionAction === 'delete'">
+          {{ t('deleteVersionConfirm', { version: actionVersion.version }) }}
+        </p>
+        <template v-else>
+          <template v-if="versionAction === 'withdraw'">
+            <p class="resource-attr">{{ t('withdrawNote') }}</p>
+            <p v-if="impactLoading" class="resource-attr">
+              {{ t('impactLoading') }}
+            </p>
+            <p
+              v-else-if="impactData"
+              class="resource-blocker"
+              data-testid="withdraw-impact"
+            >
+              {{
+                t('impactSummary', {
+                  published: String(impactData.publishedVersionCount),
+                  assignments: String(impactData.assignmentCount),
+                  required: String(impactData.requiredAssignmentCount),
+                  defaultMode: String(impactData.defaultAssignmentCount),
+                  optional: String(impactData.optionalAssignmentCount),
+                  installations: String(impactData.installationCount),
+                })
+              }}
+            </p>
+            <p v-else-if="impactFailed" class="resource-attr">
+              {{ t('impactUnavailable') }}
+            </p>
+            <label>
+              {{ t('mode') }}
+              <ElSelect v-model="withdrawMode" data-testid="withdraw-mode">
+                <ElOption :label="t('withdrawn')" value="withdrawn" />
+                <ElOption :label="t('malicious')" value="malicious" />
+              </ElSelect>
+            </label>
+            <label
+              v-if="
+                withdrawMode === 'withdrawn' &&
+                pack?.defaultVersionId === actionVersion.id &&
+                fallbackCandidates.length > 0
+              "
+            >
+              {{ t('fallbackVersionLabel') }}
+              <ElSelect
+                v-model="withdrawFallbackId"
+                data-testid="withdraw-fallback"
+              >
+                <ElOption :label="t('fallbackVersionNone')" value="" />
+                <ElOption
+                  v-for="cand in fallbackCandidates"
+                  :key="'fb-' + cand.id"
+                  :label="`v${cand.version}`"
+                  :value="cand.id"
+                />
+              </ElSelect>
+            </label>
+          </template>
+          <label>
+            {{ t('reason') }}
+            <textarea
+              v-model="actionReason"
+              rows="3"
+              maxlength="1024"
+              data-testid="version-action-reason"
+              :placeholder="
+                versionAction === 'cancel'
+                  ? t('cancelSubmissionPlaceholder')
+                  : versionAction === 'deprecate'
+                    ? t('deprecateReasonPlaceholder')
+                    : t('reason')
+              "
+            />
+          </label>
+        </template>
+        <div class="resource-workbench__actions">
+          <ElButton :disabled="lifecycleBusy" @click="closeVersionAction">
+            {{ t('cancel') }}
+          </ElButton>
+          <ElButton
+            :type="
+              versionAction === 'delete' || versionAction === 'withdraw'
+                ? 'danger'
+                : 'warning'
+            "
+            data-testid="version-action-confirm"
+            :loading="lifecycleBusy"
+            :disabled="versionAction !== 'delete' && !actionReason.trim()"
+            @click="confirmVersionAction"
+          >
+            {{ t('confirm') }}
+          </ElButton>
+        </div>
+      </div>
     </AdminDialog>
 
     <AdminDialog

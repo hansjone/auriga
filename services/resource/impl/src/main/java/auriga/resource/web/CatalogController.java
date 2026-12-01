@@ -39,9 +39,12 @@ public class CatalogController {
       @RequestParam(required = false) String cursor,
       @RequestParam(required = false) Integer page,
       @RequestParam(required = false) String search,
-      @RequestParam(required = false) String sort) {
+      @RequestParam(required = false) String sort,
+      @RequestParam(defaultValue = "false") boolean includeArchived) {
     return response(
-        workflow.list(actor(), null, kind, limit, cursor, null, page, search, sort), 200);
+        workflow.list(
+            actor(), null, kind, limit, cursor, null, page, search, sort, includeArchived),
+        200);
   }
 
   @PostMapping("/catalog/packages")
@@ -67,6 +70,49 @@ public class CatalogController {
     return response(workflow.packageDetail(actor(), p), 200);
   }
 
+  @PatchMapping("/catalog/packages/{p}")
+  @RequiresRecentStepUp
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> updatePackage(@PathVariable UUID p, HttpServletRequest r) {
+    return response(
+        workflow.updatePackage(
+            actor(),
+            p,
+            read(r, Set.of("visibility", "groupIds", "enabled", "defaultVersionId"), Set.of()),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @DeleteMapping("/catalog/packages/{p}")
+  @RequiresRecentStepUp
+  @AuthenticatedOnly
+  public ResponseEntity<Void> deletePackage(@PathVariable UUID p, HttpServletRequest r) {
+    workflow.deletePackage(actor(), p, header(r, "Idempotency-Key"), header(r, "If-Match"));
+    return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+  }
+
+  @PostMapping("/admin/catalog/packages/{p}/archive")
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> archivePackage(@PathVariable UUID p, HttpServletRequest r) {
+    return response(
+        workflow.archivePackage(
+            actor(),
+            p,
+            read(r, Set.of("reason", "cascade"), Set.of("reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @GetMapping("/admin/catalog/packages/{p}/impact")
+  @RequiresPermission(ResourceAccess.READ)
+  public ResponseEntity<JsonNode> impact(
+      @PathVariable UUID p, @RequestParam(required = false) UUID versionId) {
+    return response(workflow.impact(actor(), p, versionId), 200);
+  }
+
   @PostMapping("/catalog/packages/{p}/star")
   @RequiresPermission(ResourceAccess.READ)
   public ResponseEntity<JsonNode> star(@PathVariable UUID p, HttpServletRequest r) {
@@ -87,6 +133,48 @@ public class CatalogController {
   @RequiresPermission(ResourceAccess.READ)
   public ResponseEntity<JsonNode> version(@PathVariable UUID p, @PathVariable UUID v) {
     return response(workflow.detail(actor(), p, v, false), 200);
+  }
+
+  @DeleteMapping("/catalog/packages/{p}/versions/{v}")
+  @RequiresRecentStepUp
+  @AuthenticatedOnly
+  public ResponseEntity<Void> deleteVersion(
+      @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    workflow.deleteVersion(actor(), p, v, header(r, "Idempotency-Key"), header(r, "If-Match"));
+    return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+  }
+
+  @PostMapping("/catalog/packages/{p}/versions/{v}/submissions/cancel")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> cancelSubmission(
+      @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    var current = actor();
+    workflow.requireSubmissionAccess(current, "resource.versions.submit", true);
+    return response(
+        workflow.cancelSubmission(
+            current,
+            p,
+            v,
+            read(r, Set.of("reason"), Set.of("reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @PostMapping("/admin/catalog/packages/{p}/versions/{v}/deprecations")
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> deprecate(
+      @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    return response(
+        workflow.deprecate(
+            actor(),
+            p,
+            v,
+            read(r, Set.of("reason"), Set.of("reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
   }
 
   @PostMapping(value = "/catalog/packages/{p}/versions", consumes = "multipart/form-data")
@@ -225,7 +313,7 @@ public class CatalogController {
             actor(),
             p,
             v,
-            read(r, Set.of("mode", "reason"), Set.of("mode", "reason")),
+            read(r, Set.of("mode", "reason", "fallbackVersionId"), Set.of("mode", "reason")),
             header(r, "Idempotency-Key"),
             header(r, "If-Match")),
         200);

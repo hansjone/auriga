@@ -9,6 +9,9 @@ export type CatalogReview = components['schemas']['UnifiedReview'];
 export type CatalogDistribution = components['schemas']['UnifiedDistribution'];
 export type CatalogPackage = components['schemas']['UnifiedPackage'];
 export type CatalogAssignment = components['schemas']['UnifiedAssignment'];
+export type CatalogPackagePatch = components['schemas']['UnifiedPackagePatch'];
+export type CatalogLifecycleImpact =
+  components['schemas']['UnifiedLifecycleImpact'];
 // CatalogController/ResourceWorkflowController encode the persisted revision as
 // a quoted decimal ETag. Admin review embeds the version snapshot but only sends
 // the review ETag; use its exact version revision for the version CAS.
@@ -27,22 +30,60 @@ const headers = (etag: string, key: string) => ({
   'If-Match': etag,
   'Idempotency-Key': key,
 });
-const query = (cursor?: string, kind?: CatalogKind, limit = 50) =>
+const query = (
+  cursor?: string,
+  kind?: CatalogKind,
+  limit = 50,
+  includeArchived = false,
+) =>
   new URLSearchParams({
     ...(kind ? { kind } : {}),
     limit: String(limit),
     ...(cursor ? { cursor } : {}),
+    ...(includeArchived ? { includeArchived: 'true' } : {}),
   });
 export const resourceCatalogApi = {
-  packages: (cursor?: string, kind?: CatalogKind, limit = 50) =>
+  packages: (
+    cursor?: string,
+    kind?: CatalogKind,
+    limit = 50,
+    includeArchived = false,
+  ) =>
     apiClient.get<S['UnifiedPackagePage']>(
-      `${base}?${query(cursor, kind, limit)}`,
+      `${base}?${query(cursor, kind, limit, includeArchived)}`,
       {
         cache: 'no-store',
       },
     ),
   get: (p: string): ReadResult<CatalogPackage> =>
     readResource<CatalogPackage>(`${base}/${id(p)}`),
+  updatePackage: (
+    p: string,
+    body: CatalogPackagePatch,
+    etag: string,
+    key: string,
+  ) =>
+    apiClient.patch<CatalogPackage>(`${base}/${id(p)}`, body, {
+      headers: headers(etag, key),
+    }),
+  deletePackage: (p: string, etag: string, key: string) =>
+    apiClient.delete<void>(`${base}/${id(p)}`, {
+      headers: headers(etag, key),
+    }),
+  archivePackage: (
+    p: string,
+    body: S['UnifiedArchiveInput'],
+    etag: string,
+    key: string,
+  ) =>
+    apiClient.post<CatalogPackage>(`${admin}/packages/${id(p)}/archive`, body, {
+      headers: headers(etag, key),
+    }),
+  impact: (p: string, versionId?: string) =>
+    apiClient.get<CatalogLifecycleImpact>(
+      `${admin}/packages/${id(p)}/impact${versionId ? `?versionId=${id(versionId)}` : ''}`,
+      { cache: 'no-store' },
+    ),
   create: (body: S['UnifiedPackageInput'], key: string) =>
     apiClient.post<CatalogPackage>(base, body, {
       headers: headers('"0"', key),
@@ -90,12 +131,43 @@ export const resourceCatalogApi = {
     reason: string,
     etag: string,
     key: string,
+    fallbackVersionId?: string | null,
   ) =>
     apiClient.post<CatalogVersion>(
       `${admin}/packages/${id(p)}/versions/${id(v)}/withdrawals`,
-      { mode, reason },
+      fallbackVersionId !== undefined
+        ? { mode, reason, fallbackVersionId }
+        : { mode, reason },
       { headers: headers(etag, key) },
     ),
+  deprecate: (
+    p: string,
+    v: string,
+    reason: string,
+    etag: string,
+    key: string,
+  ) =>
+    apiClient.post<CatalogVersion>(
+      `${admin}/packages/${id(p)}/versions/${id(v)}/deprecations`,
+      { reason },
+      { headers: headers(etag, key) },
+    ),
+  cancelSubmission: (
+    p: string,
+    v: string,
+    reason: string,
+    etag: string,
+    key: string,
+  ) =>
+    apiClient.post<CatalogVersion>(
+      `${path(p, v)}/submissions/cancel`,
+      { reason },
+      { headers: headers(etag, key) },
+    ),
+  deleteVersion: (p: string, v: string, etag: string, key: string) =>
+    apiClient.delete<void>(path(p, v), {
+      headers: headers(etag, key),
+    }),
   submit: (p: string, v: string, reason: string, etag: string, key: string) =>
     apiClient.post<CatalogReview>(
       `${path(p, v)}/submissions`,

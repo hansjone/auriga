@@ -142,3 +142,123 @@ it('loads independent resource detail with structured permissions and version se
   );
   expect(view.text()).toContain('不等于平台已授予权限');
 });
+
+it('archives a published package after loading lifecycle impact', async () => {
+  const publishedVersion: CatalogVersion = { ...version, state: 'published' };
+  const publishedPack: CatalogPackage = { ...pack, archived: false };
+  vi.spyOn(adminApi, 'membership').mockResolvedValue({
+    member: { id: 'publisher' },
+    tenant: { id: 'tenant' },
+    permissions: [
+      'resource.packages.read',
+      'resource.versions.review',
+      'resource.versions.publish',
+    ],
+  } as Awaited<ReturnType<typeof adminApi.membership>>);
+  vi.spyOn(api, 'get').mockResolvedValue({ data: publishedPack, etag: '"1"' });
+  vi.spyOn(api, 'versions').mockResolvedValue({ items: [publishedVersion] });
+  const impactSpy = vi.spyOn(api, 'impact').mockResolvedValue({
+    packageId: 'p1',
+    versionId: null,
+    publishedVersionCount: 1,
+    assignmentCount: 2,
+    requiredAssignmentCount: 1,
+    defaultAssignmentCount: 1,
+    optionalAssignmentCount: 0,
+    installationCount: 3,
+  });
+  const archiveSpy = vi.spyOn(api, 'archivePackage').mockResolvedValue({
+    ...publishedPack,
+    archived: true,
+    enabled: false,
+    defaultVersionId: null,
+    revision: 2,
+  });
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/resources/skills/packages/:packageId',
+        component: ResourceDetailView,
+        props: true,
+      },
+      { path: '/resources/skills', component: { template: '<div />' } },
+    ],
+  });
+  await router.push('/resources/skills/packages/p1?version=v1');
+  const view = mount(ResourceDetailView, {
+    props: { kind: 'skill', packageId: 'p1' },
+    global: {
+      plugins: [router, createAurigaI18n('zh-CN')],
+      stubs: { RouterLink: true },
+    },
+  });
+  views.push(view);
+  await flushPromises();
+
+  await view.get('[data-testid="detail-archive-package"]').trigger('click');
+  await flushPromises();
+  expect(impactSpy).toHaveBeenCalledWith('p1', undefined);
+  expect(view.get('[data-testid="archive-impact"]').text()).toContain('2');
+
+  await view.get('[data-testid="archive-reason"]').setValue('retire old skill');
+  await view.get('[data-testid="archive-pkg-confirm"]').trigger('click');
+  await flushPromises();
+  expect(archiveSpy).toHaveBeenCalledWith(
+    'p1',
+    { reason: 'retire old skill', cascade: true },
+    '"1"',
+    expect.any(String),
+  );
+  expect(view.text()).toContain('已归档');
+});
+
+it('allows author to delete unpublished draft package', async () => {
+  const draftPack: CatalogPackage = {
+    ...pack,
+    ownerId: 'author',
+    enabled: false,
+    defaultVersionId: null,
+    archived: false,
+  };
+  vi.spyOn(adminApi, 'membership').mockResolvedValue({
+    member: { id: 'author' },
+    tenant: { id: 'tenant' },
+    permissions: ['resource.packages.read', 'resource.packages.upload'],
+  } as Awaited<ReturnType<typeof adminApi.membership>>);
+  vi.spyOn(api, 'get').mockResolvedValue({ data: draftPack, etag: '"1"' });
+  vi.spyOn(api, 'versions').mockResolvedValue({ items: [version] });
+  const deletePkgSpy = vi
+    .spyOn(api, 'deletePackage')
+    .mockResolvedValue(undefined);
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/resources/skills/packages/:packageId',
+        component: ResourceDetailView,
+        props: true,
+      },
+      { path: '/resources/skills', component: { template: '<div />' } },
+    ],
+  });
+  await router.push('/resources/skills/packages/p1?version=v1');
+  const view = mount(ResourceDetailView, {
+    props: { kind: 'skill', packageId: 'p1' },
+    global: {
+      plugins: [router, createAurigaI18n('zh-CN')],
+      stubs: { RouterLink: true },
+    },
+  });
+  views.push(view);
+  await flushPromises();
+
+  await view.get('[data-testid="detail-delete-package"]').trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="delete-pkg-confirm"]').trigger('click');
+  await flushPromises();
+  expect(deletePkgSpy).toHaveBeenCalledWith('p1', '"1"', expect.any(String));
+  expect(router.currentRoute.value.path).toBe('/resources/skills');
+});
