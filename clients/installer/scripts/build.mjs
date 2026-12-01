@@ -56,6 +56,7 @@ import {
 } from '../../../scripts/client-release/platform.mjs';
 import { assemblePython, pythonLockForTarget } from './python-runtime.mjs';
 import {
+  gitRuntimeScanException,
   readGitLock,
   prepareGitArchive,
   stageGitRuntime,
@@ -216,19 +217,18 @@ const NOTICE = [
 
 /**
  * Secret scan over everything we ship, including the expanded plugin tarball.
- * Skipped: registry-pinned third-party trees and the official Node binary
- * (pinned by checksum). Our own files are never skipped, whatever their size.
+ * Existing exclusions cover pinned dependencies. MinGit false positives are
+ * excluded only when the exact path and hash match the upstream distribution.
  */
 export function scanForSecrets(stage, tgz, work) {
+  const upstreamGitFile = gitRuntimeScanException(stage);
   const thirdParty = (p) =>
     (p.startsWith('/payload/upstream/app/node_modules/') &&
       (!p.startsWith('/payload/' + DESKTOP_CORE_DIR + '/') ||
         p.startsWith('/payload/' + DESKTOP_CORE_DIR + '/node_modules/'))) ||
     p.startsWith('/payload/tools/pnpm/node_modules/') ||
     p.startsWith('/payload/upstream/node/') ||
-    (p.startsWith('/payload/runtime/git/') &&
-      !p.endsWith('/auriga-git.json') &&
-      !p.endsWith('/SOURCE.txt')) ||
+    upstreamGitFile(p) ||
     (p.startsWith('/payload/runtime/python/') &&
       p !== '/payload/runtime/python/runtime.json') ||
     (p.startsWith('/payload/auriga/plugin/node_modules/') &&

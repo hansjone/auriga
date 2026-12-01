@@ -82,20 +82,78 @@ export function gitFailure(error: unknown): GitOutcome {
   return 'failed'
 }
 
-async function currentRemote(dir: string): Promise<string | undefined> {
-  const remotes = (await git(dir, ['remote'])).trim().split(/\r?\n/).filter(Boolean)
+async function preferredRemote(dir: string): Promise<string | undefined> {
+  const remotes = (await git(dir, ['remote']))
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
   if (!remotes.length) return undefined
   const branch = (await git(dir, ['branch', '--show-current'])).trim()
-  const configured = branch ? (await git(dir, ['config', '--get', `branch.${branch}.remote`]).catch(() => '')).trim() : ''
-  const remote = remotes.includes(configured) ? configured : remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined
-  if (!remote || remote.startsWith('-')) return undefined
-  const fetch = (await git(dir, ['remote', 'get-url', remote])).trim()
-  const push = (await git(dir, ['remote', 'get-url', '--push', remote])).trim()
-  return supportedRemote(fetch) && supportedRemote(push) ? remote : undefined
+  const configured = branch
+    ? (
+        await git(dir, ['config', '--get', `branch.${branch}.remote`]).catch(
+          () => '',
+        )
+      ).trim()
+    : ''
+  const remote = remotes.includes(configured)
+    ? configured
+    : remotes.includes('origin')
+      ? 'origin'
+      : remotes.length === 1
+        ? remotes[0]
+        : undefined
+  return remote && !remote.startsWith('-') ? remote : undefined
+}
+
+interface RemoteEndpoints {
+  name: string
+  fetchUrl: string
+  pushUrl: string
+}
+
+async function currentRemote(
+  dir: string,
+): Promise<RemoteEndpoints | undefined> {
+  const name = await preferredRemote(dir)
+  if (!name) return undefined
+  const readUrls = async (push: boolean) =>
+    (
+      await git(dir, [
+        'remote',
+        'get-url',
+        '--all',
+        ...(push ? ['--push'] : []),
+        name,
+      ])
+    )
+      .trim()
+      .split(/\r?\n/)
+  const [fetch, push] = await Promise.all([readUrls(false), readUrls(true)])
+  if (
+    fetch.length !== 1 ||
+    push.length !== 1 ||
+    !supportedRemote(fetch[0]) ||
+    !supportedRemote(push[0])
+  )
+    return undefined
+  // A plain relative address could be interpreted as another remote's name.
+  const literal = (url: string) =>
+    path.isAbsolute(url) || /^[^/\\:]+:/.test(url)
+      ? url
+      : path.resolve(dir, url)
+  return { name, fetchUrl: literal(fetch[0]), pushUrl: literal(push[0]) }
 }
 
 function supportedRemote(url: string): boolean {
-  if (!url || url.startsWith('-') || /[\u0000-\u001f\u007f]/.test(url) || url.includes('::')) return false
+  if (
+    !url ||
+    url.startsWith('-') ||
+    /[\u0000-\u001f\u007f]/.test(url) ||
+    url.includes('::')
+  )
+    return false
+  if (/^https?:\/\/[^/]*@/i.test(url)) return false
   return !url.includes('://') || /^(https?|ssh|git|file):\/\//i.test(url)
 }
 
@@ -134,30 +192,57 @@ export async function initVersionControl(dir: string, options: { resume?: boolea
   })
 }
 
-export async function configureRemote(dir: string, input: string | null,
-  persist: (change: () => Promise<void>) => Promise<void> = change => change()): Promise<void> {
+export async function configureRemote(
+  dir: string,
+  input: string | null,
+  persist: (change: () => Promise<void>) => Promise<void> = (change) =>
+    change(),
+): Promise<void> {
   const url = input?.trim() ?? ''
-  if (input !== null && (!supportedRemote(url) || /^https?:\/\/[^/]*@/i.test(url)))
-    throw new MemwikiError('INVALID_META', '请输入 Git 远程地址，认证凭据由 Git 管理')
+  if (
+    input !== null &&
+    (!supportedRemote(url) || /^https?:\/\/[^/]*@/i.test(url))
+  )
+    throw new MemwikiError(
+      'INVALID_META',
+      '请输入 Git 远程地址，认证凭据由 Git 管理',
+    )
   await withLock(dir, gitLock, async () => {
-    if (!await isGitRepo(dir)) throw new MemwikiError('INVALID_META', '请先启用本地版本管理')
-    const current = await currentRemote(dir)
-    const apply = (args: string[]) => persist(async () => { await git(dir, args) })
+    if (!(await isGitRepo(dir)))
+      throw new MemwikiError('INVALID_META', '请先启用本地版本管理')
+    const current = await preferredRemote(dir)
+    const apply = (args: string[]) =>
+      persist(async () => {
+        await git(dir, args)
+      })
     if (input === null) {
       if (current) await apply(['remote', 'remove', current])
       return
     }
     if (current) {
-      const ownPush = (await git(dir, ['config', '--get-all', `remote.${current}.pushurl`]).catch(() => '')).trim()
-      const fetchUrls = (await git(dir, ['remote', 'get-url', '--all', current])).trim().split(/\r?\n/)
+      const ownPush = (
+        await git(dir, [
+          'config',
+          '--get-all',
+          `remote.${current}.pushurl`,
+        ]).catch(() => '')
+      ).trim()
+      const fetchUrls = (
+        await git(dir, ['config', '--get-all', `remote.${current}.url`]).catch(
+          () => '',
+        )
+      )
+        .trim()
+        .split(/\r?\n/)
       if (ownPush || fetchUrls.length > 1)
-        throw new MemwikiError('INVALID_META', '此远程有独立推送地址或多个地址，请通过 Git 管理')
+        throw new MemwikiError(
+          'INVALID_META',
+          '此远程有独立推送地址或多个地址，请通过 Git 管理',
+        )
       await apply(['remote', 'set-url', current, url])
       return
     }
-    const remotes = (await git(dir, ['remote'])).trim().split(/\r?\n/)
-    await apply(remotes.includes('origin') ? ['remote', 'set-url', 'origin', url] : ['remote', 'add', 'origin', url])
-    if (!await currentRemote(dir)) throw new MemwikiError('INVALID_META', 'Git 远程未生效，请检查现有远程设置')
+    await apply(['remote', 'add', 'origin', url])
   })
 }
 
@@ -273,22 +358,51 @@ export async function hasRemote(dir: string): Promise<boolean> {
   catch { return false }
 }
 
-async function remoteBranch(dir: string): Promise<{ remote: string; ref: string }> {
-  const remote = await isGitRepo(dir) ? await currentRemote(dir) : undefined
-  if (!remote) throw new MemwikiError('INVALID_META', '当前记忆库没有可用的 Git 远程')
+type RemoteTarget = RemoteEndpoints & { ref: string }
+
+async function remoteBranch(
+  dir: string,
+  remote: RemoteEndpoints | undefined,
+): Promise<RemoteTarget> {
+  if (!remote)
+    throw new MemwikiError('INVALID_META', '当前记忆库没有可用的 Git 远程')
   const branch = (await git(dir, ['branch', '--show-current'])).trim()
-  if (!branch) throw new MemwikiError('INVALID_META', '请先切换到 Git 分支再同步')
-  const trackingRemote = (await git(dir, ['config', '--get', `branch.${branch}.remote`]).catch(() => '')).trim()
-  const merge = trackingRemote === remote ? (await git(dir, ['config', '--get', `branch.${branch}.merge`]).catch(() => '')).trim() : ''
-  if (merge.startsWith('refs/heads/')) return { remote, ref: merge }
+  if (!branch)
+    throw new MemwikiError('INVALID_META', '请先切换到 Git 分支再同步')
+  const trackingRemote = (
+    await git(dir, ['config', '--get', `branch.${branch}.remote`]).catch(
+      () => '',
+    )
+  ).trim()
+  const merge =
+    trackingRemote === remote.name
+      ? (
+          await git(dir, ['config', '--get', `branch.${branch}.merge`]).catch(
+            () => '',
+          )
+        ).trim()
+      : ''
+  if (merge.startsWith('refs/heads/')) return { ...remote, ref: merge }
   const localRef = `refs/heads/${branch}`
-  const refs = await git(dir, ['ls-remote', '--symref', remote, 'HEAD', 'refs/heads/*'], true)
-  const heads = refs.split(/\r?\n/).map(line => line.split('\t')[1]).filter(ref => ref?.startsWith('refs/heads/'))
-  if (!heads.length || heads.includes(localRef)) return { remote, ref: localRef }
+  const refs = await git(
+    dir,
+    ['ls-remote', '--symref', '--', remote.fetchUrl, 'HEAD', 'refs/heads/*'],
+    true,
+  )
+  const heads = refs
+    .split(/\r?\n/)
+    .map((line) => line.split('\t')[1])
+    .filter((ref) => ref?.startsWith('refs/heads/'))
+  if (!heads.length || heads.includes(localRef))
+    return { ...remote, ref: localRef }
   const defaultRef = /^ref: (refs\/heads\/[^\t]+)\tHEAD$/m.exec(refs)?.[1]
-  if (defaultRef && heads.includes(defaultRef)) return { remote, ref: defaultRef }
-  if (heads.length === 1) return { remote, ref: heads[0] }
-  throw new MemwikiError('INVALID_META', '远程仓库没有明确的默认分支，请配置当前分支的 upstream')
+  if (defaultRef && heads.includes(defaultRef))
+    return { ...remote, ref: defaultRef }
+  if (heads.length === 1) return { ...remote, ref: heads[0] }
+  throw new MemwikiError(
+    'INVALID_META',
+    '远程仓库没有明确的默认分支，请配置当前分支的 upstream',
+  )
 }
 
 async function assertSyncSafe(dir: string, ref = 'HEAD'): Promise<void> {
@@ -306,19 +420,20 @@ async function unmergedPaths(dir: string): Promise<string[]> {
   return (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean)
 }
 
-async function pushCheckedHead(dir: string, remote: string, ref: string): Promise<void> {
+async function pushCheckedHead(dir: string, target: RemoteTarget): Promise<void> {
   const head = (await git(dir, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim()
   await assertSyncSafe(dir, head)
-  await git(dir, ['push', '--no-follow-tags', remote, `${head}:${ref}`], true)
+  await git(dir, ['push', '--no-follow-tags', '--', target.pushUrl, `${head}:${target.ref}`], true)
 }
 
 export async function push(dir: string, allowed?: () => Promise<boolean>): Promise<void> {
   await withLock(dir, gitLock, async () => {
     try {
+      const remote = await isGitRepo(dir) ? await currentRemote(dir) : undefined
       if (allowed && !await allowed()) return
-      const { remote, ref } = await remoteBranch(dir)
+      const target = await remoteBranch(dir, remote)
       if ((await unmergedPaths(dir)).length) throw new MemwikiError('CONFLICT', '请先解决 Git 工作区冲突')
-      await pushCheckedHead(dir, remote, ref)
+      await pushCheckedHead(dir, target)
       await recordGitActivity(dir, 'push', 'ok')
     } catch (error) {
       await recordGitActivity(dir, 'push', gitFailure(error))
@@ -334,10 +449,10 @@ export interface PullRebaseResult {
 }
 
 /** Pulls with rebase + autostash; on conflict aborts rebase and returns conflict paths. */
-export async function pullRebase(dir: string, target?: { remote: string; ref: string }): Promise<PullRebaseResult> {
+export async function pullRebase(dir: string, target?: RemoteTarget): Promise<PullRebaseResult> {
   let incoming: string | undefined
   if (target) {
-    await git(dir, ['fetch', '--no-tags', target.remote, target.ref], true)
+    await git(dir, ['fetch', '--no-tags', '--', target.fetchUrl, target.ref], true)
     incoming = (await git(dir, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}'])).trim()
     await assertSyncSafe(dir, incoming)
   }
@@ -379,9 +494,9 @@ export async function syncRepository(dir: string): Promise<{ pulled: boolean; pu
         await recordGitActivity(dir, 'sync', 'conflict')
         return { pulled, pushed: false, conflicts }
       }
-      const target = await remoteBranch(dir)
+      const target = await remoteBranch(dir, await currentRemote(dir))
       await assertSyncSafe(dir)
-      const remoteHead = await git(dir, ['ls-remote', '--refs', target.remote, target.ref], true)
+      const remoteHead = await git(dir, ['ls-remote', '--refs', '--', target.fetchUrl, target.ref], true)
       if (remoteHead.trim()) {
         const result = await pullRebase(dir, target)
         if (!result.ok) {
@@ -390,7 +505,7 @@ export async function syncRepository(dir: string): Promise<{ pulled: boolean; pu
         }
         pulled = true
       }
-      await pushCheckedHead(dir, target.remote, target.ref)
+      await pushCheckedHead(dir, target)
       await recordGitActivity(dir, 'sync', 'ok')
       return { pulled, pushed: true }
     } catch (error) {

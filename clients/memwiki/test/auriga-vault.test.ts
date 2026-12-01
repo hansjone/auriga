@@ -390,6 +390,29 @@ test('manual sync surfaces a conflict reapplying local edits and does not report
   assert.match(conflicted, /Unsaved local edit\./)
 })
 
+test('a failed remote edit preserves its fetch URL and automatic push preference', async (t) => {
+  const home = await temporary(t)
+  const options = {
+    home,
+    env: { AURIGA_MEMWIKI_HOME: path.join(home, 'data') },
+  }
+  const service = new MemwikiSettingsService(options)
+  const dir = (await resolveConfig(options)).dir
+  const original = path.join(home, 'primary.git')
+  await service.version({ action: 'remote', url: original })
+  await service.saveConfig({ autoPush: true })
+  await git(dir, 'config', 'remote.origin.pushurl', 'ext::unapproved')
+  await assert.rejects(
+    service.version({ action: 'remote', url: path.join(home, 'other.git') }),
+    /独立推送地址/,
+  )
+  assert.equal(
+    (await git(dir, 'config', '--get', 'remote.origin.url')).stdout.trim(),
+    original,
+  )
+  assert.equal((await service.config()).autoPush, true)
+})
+
 test('Auriga imports credential ciphertext and audit once and retains access after Vault changes', async t => {
   const home = await temporary(t)
   const data = path.join(home, 'data')

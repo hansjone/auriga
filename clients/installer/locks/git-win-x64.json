@@ -3,5 +3,15 @@
   "filename": "MinGit-2.56.1.2-64-bit.zip",
   "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
   "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
-  "bytes": 52686313
+  "bytes": 52686313,
+  "scanExceptions": {
+    "ucrt64/bin/libssh2-1.dll": "8830effd69f3e758ab992e7139495454e44a70720144578acc7f0e16020bec5b",
+    "ucrt64/etc/ssl/cert.pem": "03569af373a93058d019096a921020a41c720baa68b61eff21e453915c167b09",
+    "usr/bin/ssh-add.exe": "2611c4ab53b81dcd9cab653258da44c1eea25bb0354b7be63cc19e187fd31244",
+    "usr/bin/ssh-agent.exe": "835d50c9b1ed0d6345081394a13ba02a47b024ad348f476662bc98c9b5e16e46",
+    "usr/bin/ssh.exe": "820074025806692b298a46ed34dab02f92d925a12726ee7dc5ce0b31907bfe5f",
+    "usr/lib/ssh/ssh-keysign.exe": "a8c7d75ec31932fb235f70b04ddc366154d8797407a96e657c8125a1d501c013",
+    "usr/lib/ssh/ssh-pkcs11-helper.exe": "83b66ac2f2124dbc24861148f979082015652a689aba913f14849e1222f71d74",
+    "usr/lib/ssh/ssh-sk-helper.exe": "66b87fcb333cb8ecf7fcbcb56a46d74b8b7be4da1f066d2a0292d7f5ff82d85d"
+  }
 }

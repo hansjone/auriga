@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { commit, gitInit, isGitRepo, listUncommitted } from '../src/core/git.ts'
+import { commit, gitInit, isGitRepo, listUncommitted, push } from '../src/core/git.ts'
 import { code, temporary } from './helpers.ts'
 import { desktopGit } from '../../installer/runtime/git-runtime.mjs'
 
@@ -93,4 +93,37 @@ test('an external save during Git commit cannot replace the scanned file snapsho
   } finally {
     hook.mock.restore()
   }
+})
+
+test('changing a remote name after the push target was checked does not redirect the upload', async (t) => {
+  const dir = await temporary(t)
+  const approved = await temporary(t)
+  const other = await temporary(t)
+  await gitInit(dir)
+  for (const target of [approved, other]) {
+    await exec('git', ['init', '--bare', '--initial-branch=main'], {
+      cwd: target,
+    })
+  }
+  await writeFile(path.join(dir, 'page.md'), '# Test page\n')
+  const commitId = await commit(dir, ['page.md'], {
+    agent: 'test',
+    message: 'initial',
+  })
+  assert.ok(commitId)
+  await exec('git', ['remote', 'add', 'origin', approved], { cwd: dir })
+  await push(dir, async () => {
+    await exec('git', ['remote', 'set-url', 'origin', other], { cwd: dir })
+    return true
+  })
+  assert.equal(
+    (
+      await exec('git', ['rev-parse', 'refs/heads/main'], { cwd: approved })
+    ).stdout.trim(),
+    commitId,
+  )
+  assert.equal(
+    (await exec('git', ['for-each-ref'], { cwd: other })).stdout,
+    '',
+  )
 })

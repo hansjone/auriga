@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { satisfiesMin } from '../runtime/semver-lite.mjs';
 import { computeId, isPinnedPath, verifyPackage } from '../runtime/verify.mjs';
 import { scanForSecrets } from '../scripts/build.mjs';
+import { gitRuntimeScanException } from '../scripts/git-runtime.mjs';
 import { spawnSync } from 'node:child_process';
 import { findSecrets, listFiles, sha256File } from '../scripts/lib/files.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
@@ -249,8 +250,32 @@ test(
 );
 
 test('built package: no secrets in our files', { skip: !stage }, () => {
-  const hits = findSecrets(stage, (p) => p.includes('/node_modules/'));
+  const upstreamGitFile = gitRuntimeScanException(stage);
+  const hits = findSecrets(
+    stage,
+    (p) => p.includes('/node_modules/') || upstreamGitFile(p),
+  );
   assert.deepEqual(hits, []);
+});
+
+test('MinGit scan exceptions require the official file at the locked path', (t) => {
+  const officialCert =
+    stage && join(stage, 'payload/runtime/git/ucrt64/etc/ssl/cert.pem');
+  const base = tempBase(t);
+  const certificates = join(base, 'payload/runtime/git/ucrt64/etc/ssl');
+  mkdirSync(certificates, { recursive: true });
+  const upstreamGitFile = gitRuntimeScanException(base);
+  const lockedName = join(certificates, 'cert.pem');
+  if (officialCert && existsSync(officialCert)) {
+    writeFileSync(lockedName, readFileSync(officialCert));
+    assert.deepEqual(findSecrets(base, upstreamGitFile), []);
+  }
+  writeFileSync(lockedName, 'changed certificate file');
+  writeFileSync(join(certificates, 'new.key'), 'unexpected private file');
+  assert.deepEqual(findSecrets(base, upstreamGitFile).sort(), [
+    'payload/runtime/git/ucrt64/etc/ssl/cert.pem: forbidden file name',
+    'payload/runtime/git/ucrt64/etc/ssl/new.key: forbidden file name',
+  ]);
 });
 
 // ---------------------------------------------------------- scan policy
