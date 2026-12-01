@@ -622,7 +622,7 @@ export class SkillPanel {
   }
   private async open(pack: Package) {
     if (this.actionsBlocked) return;
-    this.pendingListScroll = this.root.querySelector('.cards')?.scrollTop ?? 0;
+    const marketKey = marketQueryKey(this.marketQuery());
     await this.run(async () => {
       const value = this.desktop
         ? await this.desktop.versionsFor(pack, this.controller!.signal)
@@ -636,6 +636,9 @@ export class SkillPanel {
         )
       )
         throw new Error('invalid');
+      if (marketKey !== marketQueryKey(this.marketQuery())) return;
+      this.pendingListScroll =
+        this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
       this.detailTab = 'overview';
       this.expandedVersionIds = new Set();
@@ -645,12 +648,13 @@ export class SkillPanel {
   }
 
   private backToMarket() {
+    const packageId = this.selected?.id;
     this.selected = undefined;
     this.versions = [];
     this.versionCursor = undefined;
     this.detailTab = 'overview';
     this.expandedVersionIds = new Set();
-    this.render();
+    this.render(packageId);
   }
   private action(
     packageId: string,
@@ -1917,7 +1921,7 @@ export class SkillPanel {
     return body;
   }
 
-  render() {
+  render(focusPackageId?: string) {
     const marketList = !this.mine && !this.selected;
     const rootNode = this.root.getRootNode();
     const active =
@@ -2283,7 +2287,8 @@ export class SkillPanel {
             card.append(this.progressSlot(pack.id));
           card.append(this.marketCardFooter(pack, row, version));
           cards.append(card);
-          this.syncPluginProgress();
+          if (pack.id === focusPackageId && !this.actionsBlocked)
+            card.focus({ preventScroll: true });
         }
       }
       if (
@@ -2322,6 +2327,7 @@ export class SkillPanel {
         );
       }
       if (marketList) {
+        this.syncPluginProgress();
         this.marketPager();
         cards.scrollTop = scrollTop;
       }
