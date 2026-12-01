@@ -296,8 +296,7 @@ public final class CatalogWorkflow {
       String en = value.path("en").asString("").trim();
       String zh = value.path("zh-CN").asString("").trim();
       if (!en.isBlank() || !zh.isBlank()) {
-        String seed =
-            !en.isBlank() ? en : !zh.isBlank() ? zh : (fallback == null ? "" : fallback);
+        String seed = !en.isBlank() ? en : !zh.isBlank() ? zh : (fallback == null ? "" : fallback);
         out.put("en", !en.isBlank() ? en : seed);
         out.put("zh-CN", !zh.isBlank() ? zh : seed);
         return;

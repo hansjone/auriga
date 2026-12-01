@@ -36,8 +36,8 @@ public final class PluginArchiveValidator {
     // package.json description is optional npm metadata; when present it must equal
     // description.en (or the plain-string legacy manifest description).
     if (pkg.path("description").isTextual()
-        && !englishDescription(manifest.path("description"))
-            .equals(text(pkg, "description", 1024))) throw invalid();
+        && !englishDescription(manifest.path("description")).equals(text(pkg, "description", 1024)))
+      throw invalid();
     if (pkg.has("engines")) {
       if (!pkg.path("engines").isObject()) throw invalid();
       if (pkg.path("engines").has("dsh")
