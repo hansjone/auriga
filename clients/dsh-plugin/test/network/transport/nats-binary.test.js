@@ -112,6 +112,7 @@ test('download failure and oversized response fail explicitly without extraction
       find: () => null,
       stageRoot,
       fetchImpl,
+      delay: async () => {},
       extract: async () => {
         extracts++;
       },
@@ -119,6 +120,53 @@ test('download failure and oversized response fail explicitly without extraction
     await assert.rejects(ensure(), /unavailable|HTTP 503|too large/);
     assert.equal(extracts, 0);
   }
+});
+
+test('transient GitHub/CDN HTTP 618 is retried before failing closed', async () => {
+  const { createNatsBinaryPreparer } = await import('./support/nats-binary.js');
+  // Real fetch can surface nonstandard CDN statuses; Response() rejects >599.
+  const status618 = () => ({
+    ok: false,
+    status: 618,
+    headers: { get: () => null },
+    body: { cancel: async () => {} },
+  });
+  const recoveredRoot = await mkdtemp(join(tmpdir(), 'auriga-nats-http-618-'));
+  let recoveredFetches = 0;
+  const recovered = createNatsBinaryPreparer({
+    find: () => null,
+    stageRoot: recoveredRoot,
+    delay: async () => {},
+    fetchImpl: async () => {
+      recoveredFetches++;
+      if (recoveredFetches < 3) return status618();
+      return new Response(Buffer.from('fixture-nats-archive'));
+    },
+    extract: async () => {
+      throw new Error('must not extract before archive pin check');
+    },
+  });
+  await assert.rejects(recovered(), /archive SHA-256/);
+  assert.equal(recoveredFetches, 3);
+
+  const exhaustedRoot = await mkdtemp(join(tmpdir(), 'auriga-nats-http-618-x-'));
+  let exhaustedFetches = 0;
+  const exhausted = createNatsBinaryPreparer({
+    find: () => null,
+    stageRoot: exhaustedRoot,
+    delay: async () => {},
+    fetchImpl: async () => {
+      exhaustedFetches++;
+      return status618();
+    },
+    extract: async () => {
+      throw new Error('must not extract');
+    },
+  });
+  await assert.rejects(exhausted(), /HTTP 618/);
+  assert.equal(exhaustedFetches, 4);
+  await assert.rejects(exhausted(), /HTTP 618/);
+  assert.equal(exhaustedFetches, 8);
 });
 
 test('empty cache really downloads and verifies the fixed release with concurrent callers sharing one complete binary', async () => {
