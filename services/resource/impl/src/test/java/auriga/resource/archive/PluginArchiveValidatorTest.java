@@ -140,7 +140,7 @@ class PluginArchiveValidatorTest {
     pkg.putArray("bundleDependencies").add("@example/dep");
     pkg.putObject("peerDependencies").put("@deepseek-ai/dsh", "*").put("@deepseek-ai/dsh-sdk", "*");
     assertEquals(
-        "r2",
+        "r1",
         validate(
             Map.of(
                 "package/package.json",

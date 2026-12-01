@@ -605,8 +605,8 @@ it('renders truncated tail diff notice in review comparison when visible prefix 
   expect(view.text()).toContain('截断预览外内容已变更');
 });
 
-it('enforces plugin R2 and distinct security quorum even on a malformed lower server assessment', () => {
-  const pluginReview = {
+it('treats plugin and skill R1 the same and keeps R2 quorum when level is raised', () => {
+  const pluginR1 = {
     ...r,
     version: {
       ...v,
@@ -622,11 +622,25 @@ it('enforces plugin R2 and distinct security quorum even on a malformed lower se
     status: 'approved' as const,
     decisions: [record('a')],
   };
-  expect(riskOptions(pluginReview)).toEqual(['r2', 'r3']);
-  expect(publicationReady(pluginReview, 'publisher')).toBe(false);
+  expect(riskOptions(pluginR1)).toEqual(['r1', 'r2', 'r3']);
+  expect(publicationReady(pluginR1, 'publisher')).toBe(true);
+  const pluginR2 = {
+    ...pluginR1,
+    version: {
+      ...pluginR1.version,
+      risk: {
+        level: 'r2' as const,
+        minimumLevel: 'r1' as const,
+        requiredReviewers: 2,
+        requiredSecurityReviewers: 1,
+      },
+    },
+  };
+  expect(riskOptions(pluginR2)).toEqual(['r2', 'r3']);
+  expect(publicationReady(pluginR2, 'publisher')).toBe(false);
   expect(
     publicationReady(
-      { ...pluginReview, decisions: [record('a'), record('b', 'security')] },
+      { ...pluginR2, decisions: [record('a'), record('b', 'security')] },
       'publisher',
     ),
   ).toBe(true);

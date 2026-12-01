@@ -828,7 +828,9 @@ public final class CatalogWorkflow {
     var store = objects.get();
     try {
       boolean plugin = m.path("kind").asString().equals("plugin");
-      String floor = plugin ? "r2" : "r1";
+      // Product policy 2026-12-01: shared plugin/skill always start at r1.
+      // Validators may later restore auto floors; R2/R3 quorum stays for raised levels.
+      String floor = "r1";
       for (int i = 0; i < inputs.size(); i++) {
         var stage = store.putStaged(r.tenant(), inputs.get(i), plugin ? 67108864 : 5242880);
         staged.add(stage);

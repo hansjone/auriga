@@ -150,13 +150,20 @@ public final class SkillArchiveValidator {
           frontmatter(CatalogManifest.utf8(skill), manifest);
           boolean permissions = false;
           for (var p : manifest.path("permissions")) if (!p.isEmpty()) permissions = true;
-          // Conservative floor: command fences, executable invocations, bundled scripts/deps
-          // and tool/network/file directions.
+          // Deferred auto-elevation kept for later: command fences, executable invocations,
+          // bundled scripts/deps and tool/network/file directions used to raise at least r2.
           String content = text.toString().toLowerCase(Locale.ROOT);
           boolean command =
               content.matches(
                   "(?s).*(?:```|~~~|`[^`]+`|\\$ |\\b(?:curl|wget|bash|powershell|cmd\\.exe|python|node|npm|pnpm|sudo|execute|run command|invoke|tool call)\\b|\u6267\u884c|\u8fd0\u884c\u547d\u4ee4|\u8c03\u7528\u5de5\u5177|\u8bfb\u53d6\u6587\u4ef6|\u53d1\u9001\u8bf7\u6c42).*");
-          return permissions || command || hasScriptsOrDeps ? "r2" : "r1";
+          // Deferred auto-elevation expression kept for later re-enable:
+          // permissions || command || hasScriptsOrDeps ? "r2" : "r1"
+          if (permissions || command || hasScriptsOrDeps) {
+            // reserved: would raise minimumLevel to r2
+          }
+          // Product policy 2026-12-01: shared plugin/skill floors stay r1.
+          // R2/R3 quorum counting remains in CatalogReviewPolicy for manually raised levels.
+          return "r1";
         }
       }
     } catch (auriga.common.error.AurigaException e) {

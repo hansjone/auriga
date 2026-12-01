@@ -1679,7 +1679,7 @@ class CatalogWorkflowTest {
         () -> {
           try {
             assertEquals(
-                "r2",
+                "r1",
                 upload(false, "npm-plugin").value.path("risk").path("minimumLevel").asString());
           } catch (Exception e) {
             throw new RuntimeException(e);
@@ -1694,8 +1694,8 @@ class CatalogWorkflowTest {
         () -> {
           try {
             var u = upload(false, "plugin");
-            assertEquals("r2", u.value.path("risk").path("minimumLevel").asString());
-            assertEquals(2, u.value.path("risk").path("requiredReviewers").asInt());
+            assertEquals("r1", u.value.path("risk").path("minimumLevel").asString());
+            assertEquals(1, u.value.path("risk").path("requiredReviewers").asInt());
             String npmName = u.value.path("manifest").path("plugin").path("packageName").asString();
             for (byte[] payload :
                 List.of(
@@ -2022,11 +2022,28 @@ class CatalogWorkflowTest {
         () -> {
           try {
             var u = upload(true, kind);
-            assertEquals("r2", u.value.path("risk").path("minimumLevel").asString());
+            assertEquals("r1", u.value.path("risk").path("minimumLevel").asString());
             var review = submit(u);
             JsonNode initial = review;
             assertError(CommonErrors.FORBIDDEN, () -> decide(initial, AUTHOR, "general"));
             assertError(CommonErrors.FORBIDDEN, () -> decide(initial, GENERAL, "security"));
+            // Manually raise to r2 to exercise reserved R2/R3 quorum (auto floors deferred).
+            var version = review.path("version");
+            review =
+                catalog.decide(
+                    actor(SECURITY),
+                    UUID.fromString(review.path("reviewId").asString()),
+                    JSON.createObjectNode()
+                        .put("decision", "approve")
+                        .put("role", "security")
+                        .put("reason", "raise for quorum coverage")
+                        .put("digest", version.path("digest").asString())
+                        .put("versionRevision", version.path("revision").asLong())
+                        .put("riskLevel", "r2"),
+                    key(),
+                    etag(review));
+            assertEquals("r2", review.path("version").path("risk").path("level").asString());
+            assertEquals("pending", review.path("status").asString());
             review = decide(review, SECURITY, "security");
             assertEquals("pending", review.path("status").asString());
             review = decide(review, SECURITY, "security");

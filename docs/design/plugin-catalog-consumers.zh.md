@@ -37,7 +37,7 @@
 | GET | `/internal/resource/v1/catalog/downloads/{downloadId}/manifest` | `UnifiedDownloadNodeManifest` |
 | GET | `/internal/resource/v1/catalog/downloads/{downloadId}/artifacts/{artifactId}` | `UnifiedDownloadNodeArtifact` |
 
-管理台：创建包、multipart 上传、送审、审核队列/详情、general/security 决定、发布、已发布列表、下架/恶意撤销、分发及结果追踪共用一个来源。插件最低 R2，两名不同非作者且含安全审核，发布者不得是作者；治理 level 与风险 risk 分别展示。
+管理台：创建包、multipart 上传、送审、审核队列/详情、general/security 决定、发布、已发布列表、下架/恶意撤销、分发及结果追踪共用一个来源。当前共享 plugin/skill 固定起步 R1；若审核上调到 R2/R3，仍须两名不同非作者且含安全审核，发布者不得是作者；治理 level 与风险 risk 分别展示。
 
 客户端：先选择精确 identity，再按安装修订取得票据、下载原始清单和 payload，核对 v2 签名、原始字节摘要、撤销及租约。清单 plugin.packageName 是 npm 原名，目录 name 只是资源名，不能互换。下载票据不进 URL/事件，locator 不授予权限。调用 DSH 公开 PluginManager / dsh plugin add <tgz>；不要把插件按 SKILL.md 解包或扫描。保持安装 CAS、selectionRevision、generation、报告来源，202/applying 只表示意图，真实宿主观察后才能报 applied。
 

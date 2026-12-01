@@ -92,9 +92,9 @@ delivery=git，repository为去凭据HTTPS地址，commit为完整40或64位十�
 
 ## 6. 审核、离线和审计
 
-治理由分发方式 required/default/optional 表达，风险另记 R1/R2/R3。服务端在上传和送审时根据kind、delivery、permissions和正文扫描确定最低风险，写入risk.minimumLevel；审核人只能上调risk.level，不能降低下限。Skill的tools、outboundHosts、dataAccess任一非空，或正文含可执行命令/工具调用指示，即至少R2，命令型Skill不得自称纯资料R1。tool至少R2，git为R3，特权/高敏操作升R3。风险修改须提升修订并清空旧审核。
+治理由分发方式 required/default/optional 表达，风险另记 R1/R2/R3。当前产品策略（2026-12-01）：共享 plugin/skill 上传后最低与有效风险均固定为 R1，自动抬升暂缓；审核人仍可上调 risk.level，不能降低下限。契约仍保留命令型 Skill / 权限扫描升 R2、tool 至少 R2、git 为 R3 的预留规则，供后续重新启用。风险修改须提升修订并清空旧审核。
 
-R1须至少一名非作者完整审核；R2/R3均须至少两名不同非作者且至少一名具备安全审核资格。UnifiedRiskAssessment表达等级、下限、所需人数/安全人数；UnifiedReview及其列表给出reviewId、作者、版本和决定历史，UnifiedReviewDecision.role为general/security。安全职责由服务端核对审核者资格，不能由客户端自报获得；同一人多角色只计一人，作者不得审核或发布，人数与职责在审核和发布事务中再次核对。统一共享接收 plugin/skill，插件最低 R2。旧插件接口本期继续原规则，tool 后续开放。
+R1须至少一名非作者完整审核；R2/R3均须至少两名不同非作者且至少一名具备安全审核资格（人数门禁保留不变）。UnifiedRiskAssessment表达等级、下限、所需人数/安全人数；UnifiedReview及其列表给出reviewId、作者、版本和决定历史，UnifiedReviewDecision.role为general/security。安全职责由服务端核对审核者资格，不能由客户端自报获得；同一人多角色只计一人，作者不得审核或发布，人数与职责在审核和发布事务中再次核对。统一共享接收 plugin/skill。旧插件接口本期继续原规则，tool 后续开放。
 
 共享租约截止为发行声明notAfter与撤销清单expiresAt较早值，各自最长24小时。缺失、过期、回滚清单或可信时间不可用时阻止新的受管启动/加载。普通下架阻止新下载/安装/启用，已应用版本在当前租约内保留，续签按下架策略重新授权。
 

@@ -1,8 +1,7 @@
 /*
 Auriga Resource
 
-R1首批仅plugin。权限/错误/事件引用catalog/m3.json；等级、审签、分发、下载与离线撤销规范见resource/README.md。内部下载只接受节点mTLS，公网不路由。
-
+R1首批仅plugin。权�?错误/事件引用catalog/m3.json；等级、审签、分发、下载与离线撤销规范见resource/README.md。内部下载只接受节点mTLS，公网不路由�?
 API version: 1.0.0
 */
 
@@ -21,7 +20,7 @@ var _ MappedNullable = &UnifiedRiskAssessment{}
 
 // UnifiedRiskAssessment Read-only server assessment, recalculated on content/permission changes. Publication transaction checks the current assessment and review identities.
 type UnifiedRiskAssessment struct {
-	// Server-derived floor: plugin is at least r2; command skill or any nonempty tools/outboundHosts/dataAccess is at least r2; tool at least r2, git r3. Server scans text too; declarations cannot downgrade command content.
+	// Server-derived floor: shared plugin/skill currently start at r1 (auto elevation deferred). Reserved policy still records command skill / nonempty tools/outboundHosts/dataAccess as future r2, tool at least r2, git r3. Authorized reviewers may raise level; R2/R3 quorum rules stay unchanged.
 	MinimumLevel string `json:"minimumLevel"`
 	// Effective server risk. Authorized reviewers may raise it only; changes increment revision and invalidate earlier reviews.
 	Level string `json:"level"`

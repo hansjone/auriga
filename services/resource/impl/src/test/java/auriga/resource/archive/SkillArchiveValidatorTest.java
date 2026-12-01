@@ -69,24 +69,25 @@ class SkillArchiveValidatorTest {
   }
 
   @Test
-  void acceptsScriptsOnlyAndElevatesRiskToR2() throws Exception {
+  void acceptsScriptsOnlyAndKeepsRiskAtR1WhileAutoElevationDeferred() throws Exception {
     var files = new LinkedHashMap<String, String>();
     files.put("SKILL.md", SKILL_MD);
     files.put("scripts/helper.txt", "plain helper text without commands\n");
     byte[] bytes = tarGz(files, 0644, true);
     assertEquals(
-        "r2",
+        "r1",
         SkillArchiveValidator.validate(new ByteArrayInputStream(bytes), bytes.length, manifest()));
   }
 
   @Test
-  void acceptsRootDependencyManifestOnlyAndElevatesRiskToR2() throws Exception {
+  void acceptsRootDependencyManifestOnlyAndKeepsRiskAtR1WhileAutoElevationDeferred()
+      throws Exception {
     var files = new LinkedHashMap<String, String>();
     files.put("SKILL.md", SKILL_MD);
     files.put("requirements.txt", "pydantic>=2.0\n");
     byte[] bytes = tarGz(files);
     assertEquals(
-        "r2",
+        "r1",
         SkillArchiveValidator.validate(new ByteArrayInputStream(bytes), bytes.length, manifest()));
   }
 
