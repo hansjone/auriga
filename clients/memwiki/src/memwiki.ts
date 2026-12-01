@@ -186,8 +186,7 @@ export class Memwiki {
     this.relinkAll()
   }
 
-  private noteOwnWrite(paths: string[], pages: Page[] = [], removedIds: string[] = []): void {
-    for (const rel of paths) this.watcher?.noteWrite(rel)
+  private noteOwnWrite(pages: Page[] = [], removedIds: string[] = []): void {
     for (const page of pages) this.watcher?.noteWrite(idToRelPath(page.id), page.rev)
     for (const id of removedIds) this.watcher?.noteWrite(idToRelPath(id), null)
   }
@@ -242,7 +241,7 @@ export class Memwiki {
     // The watcher or another client can already have regenerated the directory.
     // Git selects only paths that differ, so include the directory in either case.
     const paths = [...new Set([...opts.changedPaths, 'index.md', logRel])]
-    this.noteOwnWrite(paths, opts.pages, opts.removedIds)
+    this.noteOwnWrite(opts.pages, opts.removedIds)
     const sha = await this.tryCommit(paths, {
       agent: opts.agent,
       message: `[${opts.agent}] ${opts.action}${opts.page ? ' ' + opts.page : ''}：${opts.reason}`,
@@ -454,11 +453,10 @@ export class Memwiki {
     }
     const fromId = result.changedPaths.find(p => p.endsWith('.md') && !p.startsWith('.trash/'))
     const oldId = fromId ? fromId.replace(/\.md$/i, '') : ref
-    if (oldId.toLowerCase() !== result.page.id.toLowerCase()) this.removeRecord(oldId)
     const commitSha = await this.afterMutation({
       changedPaths: result.changedPaths,
       pages,
-      removedIds: oldId.toLowerCase() !== result.page.id.toLowerCase() ? [oldId] : [],
+      removedIds: oldId !== result.page.id ? [oldId] : [],
       action: '移动',
       page: result.page.id,
       reason: ctx.reason,
@@ -557,7 +555,7 @@ export class Memwiki {
         const dirty = await listUncommitted(this.config.dir)
         for (const p of dirty) changedPaths.add(p)
       } catch { /* ignore */ }
-      this.noteOwnWrite([...changedPaths], pages)
+      this.noteOwnWrite(pages)
       commitSha = await this.tryCommit([...changedPaths], { agent, message: `[${agent}] lint` })
       if (commitSha) this.schedulePush()
     }

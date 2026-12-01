@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict'
-import { unlink, writeFile } from 'node:fs/promises'
+import { stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { desktopGit } from '../../installer/runtime/git-runtime.mjs'
 import { computeRev } from '../src/core/page.ts'
+import { initVault } from '../src/core/vault.ts'
+import { Memwiki } from '../src/memwiki.ts'
 import { watchVault } from '../src/watch.ts'
-import { temporary } from './helpers.ts'
+import { config, temporary } from './helpers.ts'
+
+function expediteExternalCommit(t: TestContext) {
+  const setTimer = globalThis.setTimeout
+  t.mock.timers.enable({ apis: ['Date'] })
+  t.mock.method(globalThis, 'setTimeout', (callback: () => void, ms?: number) =>
+    setTimer(callback, ms === 60_000 ? 600 : ms),
+  )
+}
 
 test('an external save inside the own-write window still refreshes and commits once', async t => {
   const dir = await temporary(t)
@@ -14,11 +25,7 @@ test('an external save inside the own-write window still refreshes and commits o
   const own = '# Saved by the agent\n'
   const refreshes: string[][] = []
   const commits: string[][] = []
-  const setTimer = globalThis.setTimeout
-  t.mock.timers.enable({ apis: ['Date'] })
-  t.mock.method(globalThis, 'setTimeout', (callback: () => void, ms?: number) =>
-    setTimer(callback, ms === 60_000 ? 600 : ms),
-  )
+  expediteExternalCommit(t)
   const watcher = watchVault(dir, {
     onExternalChange(paths) { refreshes.push(paths) },
     onExternalCommit(paths) { commits.push(paths) },
@@ -43,4 +50,33 @@ test('an external save inside the own-write window still refreshes and commits o
   for (let attempt = 0; attempt < 30 && commits.length < 2; attempt++) await delay(100)
   assert.deepEqual(refreshes, [[rel], [rel]])
   assert.deepEqual(commits, [[rel], [rel]])
+})
+
+test('an external save using the old spelling after a case-only move reaches Git', { skip: process.platform !== 'linux' }, async t => {
+  const dir = await temporary(t)
+  await initVault(dir, { git: true })
+  expediteExternalCommit(t)
+  const wiki = await Memwiki.open({ ...config(dir), git: { autoCommit: true, autoPush: false } })
+  t.after(() => wiki.close())
+  const ctx = { agent: 'test', reason: 'case-only move fixture' }
+  const oldId = 'topics/Capital'
+  const newId = 'topics/capital'
+  const previous = path.join(dir, oldId + '.md')
+  const external = '# External contents saved under the previous spelling\n'
+  await wiki.write({
+    kind: 'create', id: oldId, body: '# Original contents\n',
+    meta: { title: 'Capital', summary: 'Original page' },
+  }, ctx)
+  await wiki.move(oldId, newId, ctx)
+  await assert.rejects(stat(previous), { code: 'ENOENT' })
+  await delay(750)
+  await writeFile(previous, external)
+  const tracked = async () => desktopGit.run(['show', 'HEAD:' + oldId + '.md'], { cwd: dir, repository: true }).catch(() => '')
+  let saved = ''
+  for (let attempt = 0; attempt < 30 && saved !== external; attempt++) {
+    await delay(100)
+    saved = await tracked()
+  }
+  assert.equal(saved, external)
+  assert.match(await desktopGit.run(['log', '-1', '--format=%s'], { cwd: dir, repository: true }), /\[external\]/)
 })
