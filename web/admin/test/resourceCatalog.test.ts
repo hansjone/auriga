@@ -44,7 +44,8 @@ const v: CatalogVersion = {
     kind: 'skill',
     name: 'sample-skill',
     version: '1.0.0',
-    description: 'Example',
+    displayName: { en: 'Sample skill', 'zh-CN': '示例技能' },
+    description: { en: 'Example', 'zh-CN': '示例' },
     author: { displayName: 'Author' },
     license: 'MIT',
     permissions: { tools: ['terminal'], outboundHosts: [], dataAccess: [] },
@@ -688,13 +689,14 @@ it.each(['plugin', 'skill'] as const)(
           }
         : v.manifest;
     draft.manifest = manifest;
+    const editable = manifest as uploadHelpers.Manifest;
     vi.spyOn(uploadHelpers, 'parseResourceSource').mockResolvedValue({
-      manifest,
+      manifest: editable,
       payload,
       embedded: false,
     });
     vi.spyOn(uploadHelpers, 'finalizeResourceUpload').mockResolvedValue({
-      manifest,
+      manifest: editable,
       file,
       artifacts: [payload],
       metadata: { version: '1.0.0', expectedDigest: v.digest },
@@ -798,13 +800,14 @@ it('continues a definitely rejected submission from the saved version details wi
   vi.spyOn(api, 'submit').mockRejectedValueOnce(
     new ApiError({ status: 403, code: 'common.forbidden', title: 'Denied' }),
   );
+  const editable = v.manifest as uploadHelpers.Manifest;
   vi.spyOn(uploadHelpers, 'parseResourceSource').mockResolvedValue({
-    manifest: v.manifest,
+    manifest: editable,
     payload: file,
     embedded: false,
   });
   vi.spyOn(uploadHelpers, 'finalizeResourceUpload').mockResolvedValue({
-    manifest: v.manifest,
+    manifest: editable,
     file,
     artifacts: [file],
     metadata: { version: v.version, expectedDigest: v.digest },

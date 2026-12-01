@@ -12,7 +12,20 @@ import {
 } from './resourceCatalogUpload';
 import { sha256 } from './resourceHash';
 
-type Manifest = components['schemas']['UnifiedManifest'];
+type CatalogManifest =
+  | components['schemas']['PluginManifest']
+  | components['schemas']['SkillManifest'];
+/** Upload UI always seeds required bilingual market fields before edit/submit. */
+type WithBilingualMarket<T extends CatalogManifest> = Omit<
+  T,
+  'displayName' | 'description'
+> & {
+  displayName: BilingualText;
+  description: BilingualText;
+};
+export type Manifest =
+  | WithBilingualMarket<components['schemas']['PluginManifest']>
+  | WithBilingualMarket<components['schemas']['SkillManifest']>;
 type Entry = { path: string; sizeBytes: number; bytes?: Uint8Array };
 export type ResourceSource = {
   manifest: Manifest;
