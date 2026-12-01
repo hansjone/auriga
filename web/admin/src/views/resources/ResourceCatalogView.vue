@@ -76,6 +76,7 @@ const decisionDialog = ref<
 >(null);
 const member = shallowRef<Awaited<ReturnType<typeof adminApi.membership>>>();
 const packages = shallowRef<CatalogPackage[]>([]),
+  showArchived = ref(false),
   reviews = shallowRef<CatalogReview[]>([]),
   versions = shallowRef<CatalogVersion[]>([]);
 const selected = shallowRef<CatalogVersion>(),
@@ -469,7 +470,12 @@ async function load(target?: string, direction?: 'next' | 'previous') {
     }
     const page =
       props.phase === 'directory'
-        ? await api.packages(target, kind.value, pageSize.value)
+        ? await api.packages(
+            target,
+            kind.value,
+            pageSize.value,
+            showArchived.value,
+          )
         : props.phase === 'review'
           ? await api.reviews(target, kind.value, pageSize.value)
           : await api.published(target, kind.value, pageSize.value);
@@ -839,6 +845,23 @@ onBeforeUnmount(() => {
           v-if="phase !== 'distribution'"
           class="resource-phase-toolbar__actions"
         >
+          <label
+            v-if="phase === 'directory'"
+            class="resource-attr"
+            style="display: inline-flex; align-items: center; gap: 6px"
+          >
+            <input
+              v-model="showArchived"
+              type="checkbox"
+              data-testid="catalog-show-archived"
+              :disabled="loading || locked"
+              @change="
+                history = [];
+                load();
+              "
+            />
+            {{ t('showArchived') }}
+          </label>
           <ElButton
             :disabled="loading || locked"
             :loading="loading && listCount > 0"

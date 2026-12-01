@@ -2379,6 +2379,10 @@
             "starCount",
             "name"
           ]
+        },
+        "includeArchived": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": []
@@ -2595,6 +2599,18 @@
             "createdAt"
           ],
           "additionalProperties": false
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the package has been archived and hidden from default market listings."
+        },
+        "archivedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "Timestamp when the package was archived, or null if active."
         }
       },
       "required": [
@@ -2835,6 +2851,124 @@
       ]
     },
     "ShellAuthOutput_UnifiedGetResourcePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch": {
+      "type": "object",
+      "properties": {
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "tenant",
+            "members",
+            "groups"
+          ]
+        },
+        "groupIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 200,
+          "uniqueItems": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "defaultVersionId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false,
+      "description": "Partial update for unified catalog package metadata and availability."
+    },
+    "ShellAuthInput_UnifiedUpdateResourcePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch"
+        }
+      },
+      "required": [
+        "packageId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedUpdateResourcePackage": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -4541,7 +4675,8 @@
           "enum": [
             "pending",
             "approved",
-            "rejected"
+            "rejected",
+            "cancelled"
           ]
         },
         "decisions": {
@@ -6229,6 +6364,108 @@
             "starCount"
           ],
           "additionalProperties": false
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthInput_UnifiedCancelResourceSubmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput"
+        }
+      },
+      "required": [
+        "packageId",
+        "versionId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedCancelResourceSubmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
         }
       },
       "required": [
@@ -9292,6 +9529,23 @@
               "additionalProperties": false,
               "properties": {
                 "operation": {
+                  "const": "UnifiedUpdateResourcePackage",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedUpdateResourcePackage"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
                   "const": "UnifiedListResourceVersions",
                   "type": "string"
                 },
@@ -9501,6 +9755,23 @@
                 },
                 "input": {
                   "$ref": "#/$defs/ShellAuthInput_UnifiedSetPluginStar"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedCancelResourceSubmission",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedCancelResourceSubmission"
                 }
               },
               "required": [
@@ -10448,6 +10719,28 @@
             },
             "operation": {
               "type": "string",
+              "const": "UnifiedUpdateResourcePackage"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedUpdateResourcePackage"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
               "const": "UnifiedListResourceVersions"
             },
             "output": {
@@ -10716,6 +11009,28 @@
             },
             "output": {
               "$ref": "#/$defs/ShellAuthOutput_UnifiedSetPluginStar"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedCancelResourceSubmission"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedCancelResourceSubmission"
             }
           },
           "required": [
@@ -11371,6 +11686,7 @@
                 "UnifiedListResourcePackages",
                 "UnifiedCreateResourcePackage",
                 "UnifiedGetResourcePackage",
+                "UnifiedUpdateResourcePackage",
                 "UnifiedListResourceVersions",
                 "UnifiedUploadResourceVersion",
                 "UnifiedGetResourceVersion",
@@ -11384,6 +11700,7 @@
                 "UnifiedRenewInstallation",
                 "UnifiedDownloadVersionArtifact",
                 "UnifiedSetPluginStar",
+                "UnifiedCancelResourceSubmission",
                 "listOwnAiUsage",
                 "listAiModels",
                 "createAiChatCompletion",

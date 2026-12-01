@@ -127,15 +127,25 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
   }
 
   private Map<String, Object> admit(ResourceAccess.Reader r, JsonNode identity, boolean active) {
+    return admit(r, identity, active, false);
+  }
+
+  private Map<String, Object> admit(
+      ResourceAccess.Reader r, JsonNode identity, boolean active, boolean allowDeprecated) {
     if (!identity.path("tenantId").asString().equals(r.tenant().toString())) throw missing();
     UUID p = uuid(identity, "packageId"), v = uuid(identity, "versionId");
     var pack = catalog.pkg(r, p, false);
     var row = catalog.ver(r, p, v, false);
     if (!identity(r, row).equals(identity)) throw missing();
     if (active && catalog.revoked(row)) throw missing();
-    if (active
-        && (!row.get("state").equals("published") || !Boolean.TRUE.equals(pack.get("enabled"))))
-      throw missing();
+    if (active) {
+      String state = row.get("state").toString();
+      boolean publishedAndEnabled =
+          state.equals("published") && Boolean.TRUE.equals(pack.get("enabled"));
+      boolean existingDeprecated =
+          allowDeprecated && state.equals("deprecated") && row.get("release_sequence") != null;
+      if (!publishedAndEnabled && !existingDeprecated) throw missing();
+    }
     return row;
   }
 
@@ -153,7 +163,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
 
   private ObjectNode ref(ResourceAccess.Reader r, Map<String, Object> v) {
     if (v.get("release_sequence") == null
-        || !v.get("state").equals("published")
+        || !Set.of("published", "deprecated").contains(v.get("state"))
         || catalog.revoked(v)) throw missing();
     long sequence = number(v, "release_sequence");
     var env = catalog.envelope(r, v, sequence);
@@ -538,7 +548,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
           if (counter(body, "selectionRevision") != doc.path("selectionRevision").asLong()
               || counter(body, "releaseSequence")
                   != doc.path("resource").path("releaseSequence").asLong()) throw conflict();
-          var v = admit(r, body.path("identity"), true);
+          var v = admit(r, body.path("identity"), true, true);
           var updated = ref(r, v);
           if (doc.path("resource").has("downgradeAuthorization"))
             updated.set(
@@ -1080,7 +1090,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
   private boolean available(ResourceAccess.Reader reader, JsonNode identity) {
     var rows =
         db.rows(
-            "SELECT v.* FROM resource.catalog_version v JOIN resource.catalog_package p ON p.tenant_id=v.tenant_id AND p.id=v.package_id WHERE v.tenant_id=:tenant AND v.id=:v AND p.id=:p AND v.state='published' AND p.enabled"
+            "SELECT v.* FROM resource.catalog_version v JOIN resource.catalog_package p ON p.tenant_id=v.tenant_id AND p.id=v.package_id WHERE v.tenant_id=:tenant AND v.id=:v AND p.id=:p AND ((v.state='published' AND p.enabled) OR (v.state='deprecated' AND v.release_sequence IS NOT NULL))"
                 + catalog.visible(reader),
             catalog.args(
                 reader, "p", uuid(identity, "packageId"), "v", uuid(identity, "versionId")));

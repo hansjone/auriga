@@ -139,20 +139,37 @@ public final class CatalogSharedResources implements SharedResourceResolution {
           String selectionDigest = CatalogPlacementSelections.fingerprint(binding, selected);
           // Match catalog delivery's package/version-before-revocations lock order, including
           // a view that can otherwise reuse its persisted signed material.
+          var effectiveSelections =
+              new java.util.LinkedHashMap<UUID, CatalogAssignments.Effective>();
           for (var selection :
               selections.entrySet().stream()
                   .sorted(Map.Entry.comparingByKey(Comparator.comparing(UUID::toString)))
                   .toList()) {
             var identity = selection.getValue().identity();
-            var version =
-                catalog.ver(
-                    reader,
-                    UUID.fromString(identity.path("packageId").asString()),
-                    UUID.fromString(identity.path("versionId").asString()),
-                    false);
-            if (!version.get("state").equals("published") || catalog.revoked(version))
+            Map<String, Object> version;
+            try {
+              version =
+                  catalog.ver(
+                      reader,
+                      UUID.fromString(identity.path("packageId").asString()),
+                      UUID.fromString(identity.path("versionId").asString()),
+                      false);
+            } catch (AurigaException e) {
+              if (selection.getValue().mode().equals("optional")
+                  && e.errorCode().equals(CommonErrors.NOT_FOUND)) continue;
+              throw e;
+            }
+            String state = version.get("state").toString();
+            boolean usable =
+                (state.equals("published") || state.equals("deprecated"))
+                    && !catalog.revoked(version);
+            if (!usable) {
+              if (selection.getValue().mode().equals("optional")) continue;
               throw new AurigaException(CommonErrors.NOT_FOUND);
+            }
+            effectiveSelections.put(selection.getKey(), selection.getValue());
           }
+          selections = Map.copyOf(effectiveSelections);
           var revocations = releases.revocations();
           long now = clock.instant().getEpochSecond();
           if (Instant.parse(revocations.path("issuedAt").asString()).getEpochSecond() > now

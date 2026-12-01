@@ -107,6 +107,9 @@ const dedicated = computed(
 );
 const named = (row: Installation) =>
   names.value[row.identity.packageId] ?? t(row.identity.kind);
+const delisted = ref<Record<string, boolean>>({});
+const isDelisted = (row: Installation) =>
+  !!delisted.value[row.identity.packageId];
 const current = computed(() =>
   state.value?.items.find(
     (row) => row.identity.packageId === selected.value?.id,
@@ -178,11 +181,14 @@ async function load(signal: globalThis.AbortSignal) {
     );
     if (signal.aborted) return;
     results.forEach((result, i) => {
-      if (
-        result.status === 'fulfilled' &&
-        typeof result.value.name === 'string'
-      )
-        names.value[batch[i]] = result.value.name;
+      if (result.status === 'fulfilled') {
+        if (typeof result.value.name === 'string')
+          names.value[batch[i]] = result.value.name;
+        delisted.value[batch[i]] =
+          result.value.archived === true ||
+          result.value.enabled === false ||
+          result.value.defaultVersionId === null;
+      }
     });
   }
   if (value.mode === 'dedicated') await catalog(signal);
@@ -293,6 +299,9 @@ onBeforeUnmount(() => {
         <li v-for="row in state!.items" :key="row.identity.packageId">
           <div>
             <strong>{{ named(row) }}</strong> {{ row.identity.version }}
+            <span v-if="isDelisted(row)" class="delisted-tag">{{
+              t('delisted')
+            }}</span>
           </div>
           <p role="status">
             {{ t('states.' + row.state) }} · {{ t(row.installationMode) }}

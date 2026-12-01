@@ -92,10 +92,12 @@ export function watchCatalogIdentity({
  * @param {{current:()=>any,ctx?:any,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
 export function catalogRoutes(options) {
   const services = new WeakMap();
+  const host = catalogHost(options.ctx);
+  const pluginHost = resourceHost(options.ctx);
   const inventory = () =>
     localInventory({
-      pluginHost: resourceHost(options.ctx),
-      host: catalogHost(options.ctx),
+      pluginHost,
+      host,
       privateSkills: createPrivateSkills({
         home: process.env.DSH_HOME || join(homedir(), '.dsh'),
       }),
@@ -113,8 +115,8 @@ export function catalogRoutes(options) {
           current: options.current,
           home,
           privateSkills: createPrivateSkills({ home }),
-          host: catalogHost(options.ctx),
-          pluginHost: resourceHost(options.ctx),
+          host,
+          pluginHost,
           trustFile: process.env.AURIGA_RESOURCE_TRUST_FILE,
           fetchImpl: options.fetchImpl,
         });

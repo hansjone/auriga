@@ -57,6 +57,7 @@ export const resourceMarketMessages = {
     expired: '登录已失效，请重新登录。',
     signIn: '重新登录',
     same: '当前已选择此版本',
+    delisted: '已下架',
     states: {
       available: '可选',
       applying: '正在应用',
@@ -127,6 +128,7 @@ export const resourceMarketMessages = {
     expired: 'Session expired. Sign in again.',
     signIn: 'Sign in again',
     same: 'This version is already selected',
+    delisted: 'Delisted',
     states: {
       available: 'Available',
       applying: 'Applying',

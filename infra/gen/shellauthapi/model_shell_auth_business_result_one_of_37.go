@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf37{}
 
 // ShellAuthBusinessResultOneOf37 struct for ShellAuthBusinessResultOneOf37
 type ShellAuthBusinessResultOneOf37 struct {
-	RequestId string                                      `json:"requestId"`
-	Operation string                                      `json:"operation"`
-	Output    ShellAuthOutputCreateAiChatCompletionStream `json:"output"`
+	RequestId string                                `json:"requestId"`
+	Operation string                                `json:"operation"`
+	Output    ShellAuthOutputCreateAiChatCompletion `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf37 ShellAuthBusinessResultOneOf37
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf37 ShellAuthBusinessResultOneOf37
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf37(requestId string, operation string, output ShellAuthOutputCreateAiChatCompletionStream) *ShellAuthBusinessResultOneOf37 {
+func NewShellAuthBusinessResultOneOf37(requestId string, operation string, output ShellAuthOutputCreateAiChatCompletion) *ShellAuthBusinessResultOneOf37 {
 	this := ShellAuthBusinessResultOneOf37{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf37) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf37) GetOutput() ShellAuthOutputCreateAiChatCompletionStream {
+func (o *ShellAuthBusinessResultOneOf37) GetOutput() ShellAuthOutputCreateAiChatCompletion {
 	if o == nil {
-		var ret ShellAuthOutputCreateAiChatCompletionStream
+		var ret ShellAuthOutputCreateAiChatCompletion
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf37) GetOutput() ShellAuthOutputCreateAiChat
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf37) GetOutputOk() (*ShellAuthOutputCreateAiChatCompletionStream, bool) {
+func (o *ShellAuthBusinessResultOneOf37) GetOutputOk() (*ShellAuthOutputCreateAiChatCompletion, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf37) GetOutputOk() (*ShellAuthOutputCreateAi
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf37) SetOutput(v ShellAuthOutputCreateAiChatCompletionStream) {
+func (o *ShellAuthBusinessResultOneOf37) SetOutput(v ShellAuthOutputCreateAiChatCompletion) {
 	o.Output = v
 }
 

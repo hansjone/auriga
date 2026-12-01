@@ -104,6 +104,7 @@ final class CatalogAssignments {
     if (!identity(r, v).equals(identity)
         || !v.get("state").equals("published")
         || !Boolean.TRUE.equals(p.get("enabled"))
+        || Boolean.TRUE.equals(p.get("archived"))
         || catalog.revoked(v)) throw new AurigaException(CommonErrors.NOT_FOUND);
     return v;
   }

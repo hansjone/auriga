@@ -7,6 +7,7 @@ import {
   readdir,
   readFile,
   rename,
+  rm,
   unlink,
   rmdir,
 } from 'node:fs/promises';
@@ -489,6 +490,7 @@ export function createPrivateSkills({ home }) {
         }
         // Preserve the complete user bundle, including attachments, outside discovery.
         await rename(dir, target);
+        if (action === 'remove') await pruneRemoved(parent);
         return {
           name,
           enabled: action === 'enable',
@@ -496,5 +498,46 @@ export function createPrivateSkills({ home }) {
         };
       });
     },
+    async pruneRemoved(maxAgeMs = 7 * 86400_000, maxEntries = 50) {
+      return locked(() =>
+        pruneRemoved(join(hidden, 'removed'), maxAgeMs, maxEntries),
+      );
+    },
   };
+  /** Best-effort retention pruning for hidden removed skill bundles.
+   * @param {string} removedRoot
+   * @param {number} [maxAgeMs]
+   * @param {number} [maxEntries] */
+  async function pruneRemoved(
+    removedRoot,
+    maxAgeMs = 7 * 86400_000,
+    maxEntries = 50,
+  ) {
+    try {
+      const entries = await readdir(removedRoot, { withFileTypes: true });
+      const items = [];
+      const cutoff = Date.now() - maxAgeMs;
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const full = join(removedRoot, entry.name);
+        try {
+          const st = await lstat(full);
+          if (st.isSymbolicLink()) continue;
+          items.push({ full, mtimeMs: st.mtimeMs });
+        } catch {
+          /* entry may have been cleaned concurrently */
+        }
+      }
+      items.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (let i = 0; i < items.length; i++) {
+        if (i >= maxEntries || items[i].mtimeMs < cutoff) {
+          await rm(items[i].full, { recursive: true, force: true }).catch(
+            () => {},
+          );
+        }
+      }
+    } catch {
+      /* ignore missing removed root or transient fs errors */
+    }
+  }
 }
