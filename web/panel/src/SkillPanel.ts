@@ -1414,6 +1414,11 @@ export class SkillPanel {
     const busyError =
       this.desktopError instanceof ResourceDiagnosticError &&
       this.desktopError.reason === 'host_busy';
+    const showingStale =
+      this.actionsBlocked &&
+      (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
+    // Include query + stale-presentation: the same transport error may switch
+    // between "no cached page for this query" and "showing last good page".
     const key = JSON.stringify([
       busyError
         ? 'host_busy'
@@ -1421,6 +1426,8 @@ export class SkillPanel {
       this.notice,
       this.failed,
       this.desktop?.stale,
+      showingStale,
+      this.mine ? 'mine' : marketQueryKey(this.marketQuery()),
       this.desktop?.syncState === 'paused'
         ? 'paused'
         : this.desktop?.syncReason
@@ -1462,9 +1469,6 @@ export class SkillPanel {
           ? this.errorMessage(this.desktopError)
           : this.notice;
     if (message) {
-      const showingStale =
-        this.actionsBlocked &&
-        (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
       const notice = element('div', undefined, 'notice resource-read-notice');
       const status = element(
         'p',
