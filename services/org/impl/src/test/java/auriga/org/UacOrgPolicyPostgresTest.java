@@ -7,6 +7,7 @@ import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
 import auriga.common.events.EventPublisher;
 import auriga.common.persistence.*;
+import auriga.iam.api.M3PermissionCatalog;
 import auriga.testsupport.PostgresExtension;
 import java.nio.file.*;
 import java.sql.Timestamp;
@@ -41,6 +42,19 @@ class UacOrgPolicyPostgresTest {
                   tenant,
                   tenant,
                   tenant.toString());
+          // This fixture uses a non-default tenant; seed the builtin member role in-tenant
+          // (RLS blocks copying rows from another tenant).
+          OrgArrays.update(
+              store.jdbc(),
+              "INSERT INTO role(id,tenant_id,key,name_en,name_zh,builtin,permissions)"
+                  + " VALUES (?,?,?,?,?,?,?)",
+              UuidV7.next(),
+              tenant,
+              "member",
+              "Member",
+              "成员",
+              true,
+              M3PermissionCatalog.forRole("member").toArray(String[]::new));
           return null;
         });
   }
@@ -64,6 +78,7 @@ class UacOrgPolicyPostgresTest {
             new TenantTransactionManager(roles.runtime().dataSource()));
     org = new OrgService(store, mock(EventPublisher.class), CLOCK);
     policy = new UacOrgPolicy(store, org, CLOCK);
+    org.initializeBuiltinPermissions();
   }
 
   ObjectNode record() {
@@ -140,7 +155,16 @@ class UacOrgPolicyPostgresTest {
           assertTrue(policy.provisionVerifiedMember(provider, "009Xy", candidate, "Test member"));
           assertEquals(candidate, policy.resolve(provider, "009Xy").orElseThrow());
           assertEquals("member", store.member(candidate).orElseThrow().memberType());
-          assertTrue(org.memberJson(candidate).path("roleKeys").isEmpty());
+          assertTrue(
+              org.memberJson(candidate).path("roleKeys").toString().contains("\"member\""));
+          assertTrue(
+              org.getEffectivePermissions(candidate)
+                  .permissions()
+                  .contains("resource.packages.read"));
+          assertTrue(
+              org.getEffectivePermissions(candidate)
+                  .permissions()
+                  .contains("auriga.connect.resources.use"));
           assertTrue(policy.canResumeVerifiedMember(provider, "009Xy", candidate));
           assertFalse(policy.canResumeVerifiedMember(provider, "009XY", candidate));
           assertFalse(policy.canResumeVerifiedMember(provider, "009Xy", UuidV7.next()));

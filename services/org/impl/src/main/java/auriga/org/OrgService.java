@@ -125,8 +125,76 @@ public final class OrgService {
             store.tx(
                 () -> {
                   m3Permissions.register();
+                  // Ordinary members without the builtin member role stay connected but cannot
+                  // use the resource market; backfill the baseline after catalog registration.
+                  ensureDefaultMemberRoleBindings();
                   return null;
                 }));
+  }
+
+  /**
+   * Active {@code member_type=member} accounts always keep the builtin {@code member} role as their
+   * baseline. Custom/admin/owner bindings remain; {@code external} is unchanged.
+   */
+  void ensureDefaultMemberRoleBindings() {
+    UUID roleId = builtinMemberRoleId();
+    if (roleId == null) return;
+    List<UUID> accounts =
+        store
+            .jdbc()
+            .query(
+                "SELECT m.id FROM member m WHERE m.tenant_id=? AND m.status='active'"
+                    + " AND m.member_type='member' AND NOT EXISTS ("
+                    + " SELECT 1 FROM role_binding b WHERE b.tenant_id=m.tenant_id"
+                    + " AND b.role_id=? AND b.subject_type='member' AND b.subject_id=m.id)",
+                (rs, i) -> (UUID) rs.getObject(1),
+                store.tenantId(),
+                roleId);
+    for (UUID accountId : accounts) {
+      if (ensureBuiltinMemberRole(accountId))
+        userEvents.permissionsChanged(accountId, roleKeysOf(accountId), null);
+    }
+  }
+
+  /** Current-tenant builtin {@code member} role id, or null when the tenant has no such role. */
+  private UUID builtinMemberRoleId() {
+    List<UUID> ids =
+        store
+            .jdbc()
+            .query(
+                "SELECT id FROM role WHERE tenant_id=? AND key='member' AND builtin=true LIMIT 1",
+                (rs, i) -> (UUID) rs.getObject(1),
+                store.tenantId());
+    return ids.isEmpty() ? null : ids.getFirst();
+  }
+
+  /**
+   * Bind builtin {@code member} when the account is an active ordinary member without that direct
+   * role. Must run inside the current tenant transaction.
+   */
+  boolean ensureBuiltinMemberRole(UUID accountId) {
+    var member = store.member(accountId).orElse(null);
+    if (member == null
+        || !"active".equals(member.status())
+        || !"member".equals(member.memberType())) return false;
+    UUID roleId = builtinMemberRoleId();
+    if (roleId == null) return false;
+    UUID bindingId = UuidV7.next();
+    int inserted =
+        store
+            .jdbc()
+            .update(
+                "INSERT INTO role_binding (id, tenant_id, role_id, subject_type, subject_id, granted_by, created_at)"
+                    + " VALUES (?,?,?,'member',?,?,?) ON CONFLICT DO NOTHING",
+                bindingId,
+                store.tenantId(),
+                roleId,
+                accountId,
+                null,
+                java.sql.Timestamp.from(clock.instant()));
+    if (inserted <= 0) return false;
+    audit.record("org.role_binding.create", "role_binding", bindingId, null);
+    return true;
   }
 
   public Effective getEffectivePermissions(UUID accountId) {
@@ -1750,6 +1818,9 @@ public final class OrgService {
                     if (inserted > 0)
                       audit.record("org.role_binding.create", "role_binding", bindingId, accountId);
                   }
+                  // Ordinary members keep builtin member as the floor even when the invite lists
+                  // extra roles or left role_ids empty.
+                  if ("member".equals(inv.get("member_type"))) ensureBuiltinMemberRole(accountId);
                   for (UUID groupId : groupIds) {
                     store
                         .jdbc()
@@ -1808,6 +1879,7 @@ public final class OrgService {
             null,
             null);
     store.insertMember(member);
+    ensureBuiltinMemberRole(accountId);
     userEvents.created(toMemberJson(member), "auto_provision", null, null);
     return true;
   }
