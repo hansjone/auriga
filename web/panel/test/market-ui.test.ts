@@ -19,9 +19,7 @@ describe('market-ui helpers', () => {
   });
 
   it('formats finite timestamps and ignores invalid values', () => {
-    expect(
-      formatResourceTime('2026-09-01T08:00:00Z', 'en'),
-    ).toMatch(/2026/);
+    expect(formatResourceTime('2026-09-01T08:00:00Z', 'en')).toMatch(/2026/);
     expect(formatResourceTime('not-a-date', 'zh-CN')).toBeUndefined();
   });
 

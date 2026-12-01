@@ -283,15 +283,16 @@ public final class CatalogWorkflow {
   private static void putBilingual(
       ObjectNode target, String field, JsonNode value, String fallback) {
     var out = target.putObject(field);
-    if (value != null
-        && value.isObject()
-        && value.path("en").isTextual()
-        && value.path("zh-CN").isTextual()
-        && !value.path("en").asString().isBlank()
-        && !value.path("zh-CN").asString().isBlank()) {
-      out.put("en", value.path("en").asString());
-      out.put("zh-CN", value.path("zh-CN").asString());
-      return;
+    if (value != null && value.isObject()) {
+      String en = value.path("en").asString("").trim();
+      String zh = value.path("zh-CN").asString("").trim();
+      if (!en.isBlank() || !zh.isBlank()) {
+        String seed =
+            !en.isBlank() ? en : !zh.isBlank() ? zh : (fallback == null ? "" : fallback);
+        out.put("en", !en.isBlank() ? en : seed);
+        out.put("zh-CN", !zh.isBlank() ? zh : seed);
+        return;
+      }
     }
     String text =
         value != null && value.isTextual() && !value.asString().isBlank()

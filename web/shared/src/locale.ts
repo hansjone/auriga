@@ -47,9 +47,7 @@ export function bilingualDraft(value: unknown): BilingualText {
     typeof (value as { en?: unknown }).en === 'string'
   ) {
     const en = String((value as { en: string }).en).trim();
-    const zh = String(
-      (value as { 'zh-CN'?: string })['zh-CN'] ?? '',
-    ).trim();
+    const zh = String((value as { 'zh-CN'?: string })['zh-CN'] ?? '').trim();
     return { en, 'zh-CN': zh };
   }
   if (typeof value === 'string' && value.trim())

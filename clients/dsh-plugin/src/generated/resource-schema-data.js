@@ -226,6 +226,14 @@ export default {
         required: ['en', 'zh-CN'],
         additionalProperties: false,
       },
+      ManifestDescription: {
+        description:
+          'New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install.',
+        oneOf: [
+          { type: 'string', minLength: 1, maxLength: 1024 },
+          { $ref: '#/$defs/BilingualDescription' },
+        ],
+      },
       Version: {
         type: 'string',
         minLength: 1,
@@ -476,8 +484,12 @@ export default {
           schemaVersion: { type: 'integer', const: 1 },
           name: { $ref: '#/$defs/Name' },
           version: { $ref: '#/$defs/Version' },
-          displayName: { $ref: '#/$defs/BilingualName' },
-          description: { $ref: '#/$defs/BilingualDescription' },
+          displayName: {
+            description:
+              'Optional for historical signed manifests; new market submissions must provide bilingual aliases.',
+            $ref: '#/$defs/BilingualName',
+          },
+          description: { $ref: '#/$defs/ManifestDescription' },
           author: {
             type: 'object',
             properties: {
@@ -516,7 +528,6 @@ export default {
           'schemaVersion',
           'name',
           'version',
-          'displayName',
           'description',
           'author',
           'license',
@@ -535,8 +546,12 @@ export default {
           schemaVersion: { type: 'integer', const: 1 },
           name: { $ref: '#/$defs/Name' },
           version: { $ref: '#/$defs/Version' },
-          displayName: { $ref: '#/$defs/BilingualName' },
-          description: { $ref: '#/$defs/BilingualDescription' },
+          displayName: {
+            description:
+              'Optional for historical signed manifests; new market submissions must provide bilingual aliases.',
+            $ref: '#/$defs/BilingualName',
+          },
+          description: { $ref: '#/$defs/ManifestDescription' },
           author: {
             type: 'object',
             properties: {
@@ -575,7 +590,6 @@ export default {
           'schemaVersion',
           'name',
           'version',
-          'displayName',
           'description',
           'author',
           'license',

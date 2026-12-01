@@ -47,6 +47,19 @@
       "required": ["en", "zh-CN"],
       "additionalProperties": false
     },
+    "ManifestDescription": {
+      "description": "New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        {
+          "$ref": "#/$defs/BilingualDescription"
+        }
+      ]
+    },
     "Version": {
       "type": "string",
       "minLength": 1,
@@ -390,10 +403,11 @@
           "$ref": "#/$defs/Version"
         },
         "displayName": {
+          "description": "Optional for historical signed manifests; new market submissions must provide bilingual aliases.",
           "$ref": "#/$defs/BilingualName"
         },
         "description": {
-          "$ref": "#/$defs/BilingualDescription"
+          "$ref": "#/$defs/ManifestDescription"
         },
         "author": {
           "type": "object",
@@ -458,7 +472,6 @@
         "schemaVersion",
         "name",
         "version",
-        "displayName",
         "description",
         "author",
         "license",
@@ -485,10 +498,11 @@
           "$ref": "#/$defs/Version"
         },
         "displayName": {
+          "description": "Optional for historical signed manifests; new market submissions must provide bilingual aliases.",
           "$ref": "#/$defs/BilingualName"
         },
         "description": {
-          "$ref": "#/$defs/BilingualDescription"
+          "$ref": "#/$defs/ManifestDescription"
         },
         "author": {
           "type": "object",
@@ -553,7 +567,6 @@
         "schemaVersion",
         "name",
         "version",
-        "displayName",
         "description",
         "author",
         "license",

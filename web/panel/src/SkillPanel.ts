@@ -628,8 +628,7 @@ export class SkillPanel {
   }
   private async open(pack: Package) {
     if (this.actionsBlocked) return;
-    this.pendingListScroll =
-      this.root.querySelector('.cards')?.scrollTop ?? 0;
+    this.pendingListScroll = this.root.querySelector('.cards')?.scrollTop ?? 0;
     await this.run(async () => {
       const value = this.desktop
         ? await this.desktop.versionsFor(pack, this.controller!.signal)
@@ -1577,12 +1576,8 @@ export class SkillPanel {
   ) {
     const layout = element('div', undefined, 'resource-detail-layout');
     const main = element('section', undefined, 'resource-detail-main');
-    main.setAttribute(
-      'aria-label',
-      this.text('资源介绍', 'Resource overview'),
-    );
-    if (summary)
-      main.append(element('p', summary, 'resource-detail-summary'));
+    main.setAttribute('aria-label', this.text('资源介绍', 'Resource overview'));
+    if (summary) main.append(element('p', summary, 'resource-detail-summary'));
     if (pack.market?.tags?.length) {
       const tags = element('div', undefined, 'resource-detail-tags');
       for (const tag of pack.market.tags)
@@ -1618,10 +1613,7 @@ export class SkillPanel {
         this.text('来源与资源标识', 'Source and resource identity'),
       ),
       fieldList([
-        [
-          this.text('资源所有者 ID', 'Resource owner ID'),
-          pack.ownerId ?? '—',
-        ],
+        [this.text('资源所有者 ID', 'Resource owner ID'), pack.ownerId ?? '—'],
         [this.text('资源 ID', 'Resource ID'), pack.id],
         ...(pack.market
           ? [
@@ -1681,10 +1673,7 @@ export class SkillPanel {
           ? defaultVersion.manifest.skill?.dshVersionRange
           : undefined);
     add(this.text('DSH 兼容范围', 'DSH compatibility'), range);
-    add(
-      this.text('许可证', 'License'),
-      defaultVersion?.manifest.license,
-    );
+    add(this.text('许可证', 'License'), defaultVersion?.manifest.license);
     if (defaultVersion?.manifest.kind === 'plugin')
       add(
         this.text('npm 包名', 'npm package'),
@@ -1696,10 +1685,7 @@ export class SkillPanel {
   private detailVersions(pack: Package, installed: Installation | undefined) {
     const kind = this.resourceKind(pack);
     const list = element('div', undefined, 'resource-version-list');
-    list.setAttribute(
-      'aria-label',
-      this.text('版本记录', 'Version history'),
-    );
+    list.setAttribute('aria-label', this.text('版本记录', 'Version history'));
     const latest = pack.market?.version;
     for (const version of this.versions) {
       const expanded = this.expandedVersionIds.has(version.id);
@@ -1712,16 +1698,13 @@ export class SkillPanel {
       const identity = element('div', undefined, 'resource-version-row-id');
       identity.append(element('strong', version.version));
       if (latest && version.version === latest)
-        identity.append(
-          this.badge(this.text('最新', 'Latest')),
-        );
+        identity.append(this.badge(this.text('最新', 'Latest')));
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
       if (installed?.resource.identity.versionId === version.id)
         identity.append(this.badge(this.status(installed.state)));
       const time = this.formatTime(version.createdAt);
-      if (time)
-        identity.append(element('span', time, 'resource-version-time'));
+      if (time) identity.append(element('span', time, 'resource-version-time'));
       const actions = element('div', undefined, 'resource-version-row-actions');
       const install = this.button(
         this.retryPluginInstall(installed, version.id, kind)
@@ -1746,9 +1729,7 @@ export class SkillPanel {
       );
       install.className = 'secondary resource-version-install';
       const toggle = this.button(
-        expanded
-          ? this.text('收起', 'Hide')
-          : this.text('详情', 'Details'),
+        expanded ? this.text('收起', 'Hide') : this.text('详情', 'Details'),
         () => {
           if (expanded) this.expandedVersionIds.delete(version.id);
           else this.expandedVersionIds.add(version.id);

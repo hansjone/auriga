@@ -197,7 +197,7 @@ public final class SkillArchiveValidator {
                 "user-invocable")
             .containsAll(map.keySet())
         || !manifest.path("name").asString().equals(map.get("name"))
-        || !manifest.path("description").path("en").asString().equals(map.get("description")))
+        || !englishDescription(manifest.path("description")).equals(map.get("description")))
       throw invalid();
     for (String key : List.of("disable-model-invocation", "user-invocable"))
       if (map.containsKey(key) && !(map.get(key) instanceof Boolean)) throw invalid();
@@ -205,5 +205,13 @@ public final class SkillArchiveValidator {
         && (!(map.get("whenToUse") instanceof String s) || s.length() > 2048)) throw invalid();
     if (map.containsKey("metadata") && JSON.writeValueAsBytes(map.get("metadata")).length > 8192)
       throw invalid();
+  }
+
+  /** Bilingual manifests use description.en; historical signed manifests keep a plain string. */
+  private static String englishDescription(JsonNode description) {
+    if (description != null && description.isObject() && description.path("en").isTextual())
+      return description.path("en").asString();
+    if (description != null && description.isTextual()) return description.asString();
+    return "";
   }
 }

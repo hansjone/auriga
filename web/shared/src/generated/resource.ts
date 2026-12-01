@@ -2289,6 +2289,8 @@ export interface components {
       statement: components['schemas']['$defs-Statement'];
       signature: components['schemas']['Signature'];
     };
+    /** @description New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install. */
+    ManifestDescription: string | components['schemas']['BilingualDescription'];
     Permissions: {
       tools: string[];
       outboundHosts: string[];
@@ -2324,8 +2326,9 @@ export interface components {
       schemaVersion: 1;
       name: components['schemas']['Name'];
       version: components['schemas']['$defs-Version'];
-      displayName: components['schemas']['BilingualName'];
-      description: components['schemas']['BilingualDescription'];
+      /** @description Optional for historical signed manifests; new market submissions must provide bilingual aliases. */
+      displayName?: components['schemas']['BilingualName'];
+      description: components['schemas']['ManifestDescription'];
       author: {
         displayName: string;
       };
@@ -2368,8 +2371,9 @@ export interface components {
       schemaVersion: 1;
       name: components['schemas']['Name'];
       version: components['schemas']['$defs-Version'];
-      displayName: components['schemas']['BilingualName'];
-      description: components['schemas']['BilingualDescription'];
+      /** @description Optional for historical signed manifests; new market submissions must provide bilingual aliases. */
+      displayName?: components['schemas']['BilingualName'];
+      description: components['schemas']['ManifestDescription'];
       author: {
         displayName: string;
       };

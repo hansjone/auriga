@@ -98,7 +98,10 @@ export function refreshCwIcon(size = 16) {
   return lucideIcon('refresh-cw', size);
 }
 
-export function resourceIcon(kind: 'plugin' | 'skill', className = 'resource-icon') {
+export function resourceIcon(
+  kind: 'plugin' | 'skill',
+  className = 'resource-icon',
+) {
   const icon = element('span', undefined, className);
   icon.setAttribute('aria-hidden', 'true');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

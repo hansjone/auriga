@@ -1,9 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  flushPromises,
-  mountPanel,
-  type NativeWrapper,
-} from './native-host';
+import { flushPromises, mountPanel, type NativeWrapper } from './native-host';
 import type { PanelContext } from '../src/resources';
 import { AurigaTeamPanel } from '../src';
 
@@ -137,9 +133,9 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
     'Overview',
   );
   expect(w.text()).toContain('平台组');
-  expect(w.find('.resource-department-label').element?.getAttribute('title')).toBe(
-    '集团 / 研发中心 / 平台组',
-  );
+  expect(
+    w.find('.resource-department-label').element?.getAttribute('title'),
+  ).toBe('集团 / 研发中心 / 平台组');
   expect(w.text()).toContain('ops');
   expect(w.text()).toContain('Install');
 
