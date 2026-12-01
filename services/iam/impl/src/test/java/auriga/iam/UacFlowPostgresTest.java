@@ -359,27 +359,29 @@ class UacFlowPostgresTest {
     }
   }
 
-  @ParameterizedTest
-  @CsvSource({
-    "never,false", "new_device,false", "always,false",
-    "never,true", "new_device,true", "always,true"
-  })
-  void nativeUacUsesItsOwnPkceGrantWithoutPlatformAuthenticator(String policy, boolean proof)
-      throws Exception {
-    try (var f = new Fixture("token-verify", 3)) {
-      String verifier = Secrets.random();
+  static final class NativeApi {
+    final Fixture f;
+    final OAuthProvider oauth;
+    final TokenService tokens;
+    final SigningKeys keys;
+    final org.springframework.test.web.servlet.MockMvc mvc;
+    final String origin;
+    String sid, access, refresh, device;
+
+    NativeApi(Fixture f) throws Exception {
+      this.f = f;
       var key =
           new com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256)
               .keyID(UUID.randomUUID().toString())
               .generate();
-      var keys = mock(SigningKeys.class);
+      keys = mock(SigningKeys.class);
       when(keys.current()).thenReturn(key);
       when(keys.jwks())
           .thenReturn(Json.object("keys", List.of(Json.read(key.toPublicJWK().toJSONString()))));
       var permissions = mock(PermissionResolver.class);
       when(permissions.resolve(f.tenant, f.account.toString(), "device"))
           .thenReturn(Set.of("auriga.connect.collab.use"));
-      var tokens =
+      tokens =
           new TokenService(
               keys,
               new ContractSchemas(),
@@ -387,7 +389,7 @@ class UacFlowPostgresTest {
               f.time,
               "https://portal.example.com",
               Map.of());
-      var oauth =
+      oauth =
           new OAuthProvider(
               store,
               f.sessions,
@@ -404,6 +406,247 @@ class UacFlowPostgresTest {
                       true,
                       true)));
       f.login.nativeDevices(oauth);
+      var tree =
+          Json.read(
+              java.nio.file.Files.readString(
+                  java.nio.file.Path.of(
+                      "../../../contracts/deployment/fixtures/domain-proxy.json")));
+      tree.put("tenantId", f.tenant.toString());
+      var config =
+          auriga.contracts.deploymentconfig.DeploymentAccess.load(
+              tree.toString().getBytes(StandardCharsets.UTF_8));
+      var identity =
+          new RequestIdentity(config, new RequestIdentity.Hop(Set.of("127.0.0.1"), null, true));
+      origin = config.portalUrl();
+      mvc =
+          org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                  new OAuthController(oauth, keys, identity, store, f.sessions),
+                  new StandardDeviceController(oauth, identity))
+              .setControllerAdvice(
+                  new auriga.common.error.ProblemExceptionHandler(
+                      new auriga.common.error.Problems(
+                          new auriga.common.error.ErrorMessages(List.of(), Locale.ENGLISH))))
+              .build();
+    }
+
+    void connect() {
+      String verifier = Secrets.random();
+      var body =
+          Json.object(
+              "providerId",
+              f.provider,
+              "nativeConnect",
+              Json.object(
+                  "clientId",
+                  "inline-test",
+                  "codeChallenge",
+                  OAuthProvider.challenge(verifier),
+                  "codeChallengeMethod",
+                  "S256"));
+      var challenge = f.call(() -> f.flow.create(body, "portal", origin, "127.0.0.1", null, null));
+      f.run();
+      sid = f.complete(challenge).session().session().path("id").asString();
+      var issued =
+          f.call(
+              () ->
+                  oauth.token(
+                      Map.of(
+                          "client_id",
+                          "inline-test",
+                          "grant_type",
+                          OAuthProvider.DEVICE,
+                          "device_code",
+                          challenge.challenge().path("nativeDevice").path("deviceCode").asString(),
+                          "code_verifier",
+                          verifier)));
+      access = issued.path("access_token").asString();
+      refresh = issued.path("refresh_token").asString();
+      device = tokens.verify(access).path("did").asString();
+      f.run();
+    }
+
+    ObjectNode request(
+        org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+        int status)
+        throws Exception {
+      var result =
+          mvc.perform(
+                  request
+                      .header("Host", URI.create(origin).getRawAuthority())
+                      .header("X-Auriga-Entry-Origin", origin)
+                      .header("X-Auriga-Entry-Role", "portal")
+                      .header("X-Auriga-Client-IP", "192.0.2.11"))
+              .andReturn()
+              .getResponse();
+      assertEquals(status, result.getStatus());
+      return Json.read(result.getContentAsString());
+    }
+
+    ObjectNode refresh(String token, int status) throws Exception {
+      return request(
+          org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/oauth2/token")
+              .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
+              .param("client_id", "inline-test")
+              .param("grant_type", "refresh_token")
+              .param("refresh_token", token),
+          status);
+    }
+
+    void identity(String endpoint, String bearer, int status) throws Exception {
+      request(
+          org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                  "/api/iam/v1/me/" + endpoint)
+              .header("Authorization", "Bearer " + bearer),
+          status);
+    }
+
+    void outage(String strategy, int http) {
+      f.departmentStatus.set(http);
+      f.verifyStatus.set(http);
+      f.time.advance(7231);
+      f.run();
+      if ("token-verify".equals(strategy)) {
+        f.time.advance(5);
+        f.run();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"token-verify,503", "department,503", "department,429"})
+  void approvedDesktopStopsThenRecoversOnOriginalGrantOverHttp(String strategy, int upstream)
+      throws Exception {
+    try (var f = new Fixture(strategy, 1)) {
+      // Keep the backing session live across the independent three-day access token limit.
+      f.call(
+          () ->
+              store.tx(
+                  () -> {
+                    var provider = store.get("idp_provider", f.provider, true);
+                    provider.withObject("/admission").put("idleTimeoutSeconds", 345600);
+                    store.save("idp_provider", provider);
+                    return null;
+                  }));
+      var api = new NativeApi(f);
+      api.connect();
+      api.identity("device-profile", api.access, 200);
+      api.outage(strategy, upstream);
+      assertTrue(f.session(api.sid).path("uacRecoveryPending").asBoolean());
+      for (String endpoint : List.of("device-session", "device-profile"))
+        api.identity(endpoint, api.access, 503);
+      api.refresh(api.refresh, 503);
+      assertEquals("invalid_grant", api.refresh(Secrets.random(), 400).path("error").asString());
+      assertNull(
+          f.call(
+              () -> new DeviceAccessAuthority(store, f.sessions, api.tokens).access(api.access)));
+      assertThrows(AurigaException.class, () -> f.read(api.sid));
+      // Only the access token expires. Its last unused refresh must survive an extended outage.
+      f.time.advance(TokenService.ACCESS_TTL_SECONDS);
+      api.identity("device-session", api.access, 401);
+      api.refresh(api.refresh, 503);
+      f.verifyStatus.set(200);
+      f.departmentStatus.set(200);
+      f.run();
+      assertFalse(f.session(api.sid).has("uacRecoveryPending"));
+      var renewed = api.refresh(api.refresh, 200);
+      String access = renewed.path("access_token").asString();
+      assertEquals(api.device, api.tokens.verify(access).path("did").asString());
+      api.identity("device-profile", access, 200);
+      assertEquals(1, f.call(() -> store.tx(() -> store.all("device").size())));
+      f.call(
+          () -> {
+            f.sessions.revokeOne(f.session(api.sid), "security");
+            return null;
+          });
+      api.identity("device-profile", access, 401);
+      api.refresh(renewed.path("refresh_token").asString(), 400);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "before",
+        "during",
+        "inflight",
+        "logout",
+        "disabled",
+        "idle",
+        "absolute",
+        "rejected",
+        "mismatch"
+      })
+  void suspendedDesktopCannotUndoAuthorityLoss(String reason) throws Exception {
+    try (var f = new Fixture("token-verify", 1)) {
+      var api = new NativeApi(f);
+      api.connect();
+      Runnable revoke =
+          () ->
+              f.call(
+                  () -> {
+                    f.sessions.revokeOne(f.session(api.sid), "security");
+                    return null;
+                  });
+      if ("before".equals(reason)) revoke.run();
+      api.outage("token-verify", 503);
+      if (!"before".equals(reason))
+        assertTrue(f.session(api.sid).path("uacRecoveryPending").asBoolean());
+      f.verifyStatus.set(200);
+      f.time.advance(30);
+      switch (reason) {
+        case "during" -> revoke.run();
+        case "inflight" -> {
+          f.verifyEntered.set(new CountDownLatch(1));
+          f.verifyRelease.set(new CountDownLatch(1));
+          var pending = CompletableFuture.supplyAsync(f::run);
+          try {
+            assertTrue(f.verifyEntered.get().await(10, TimeUnit.SECONDS));
+            revoke.run();
+          } finally {
+            f.verifyRelease.get().countDown();
+          }
+          pending.get(15, TimeUnit.SECONDS);
+        }
+        case "logout" ->
+            f.call(
+                () -> api.oauth.revoke(Map.of("client_id", "inline-test", "token", api.refresh)));
+        case "disabled" ->
+            f.call(
+                () ->
+                    store.tx(
+                        () -> {
+                          var account = store.get("account", f.account.toString(), true);
+                          account.put("status", "inactive");
+                          store.save("account", account);
+                          return null;
+                        }));
+        case "idle" -> f.time.advance(86400);
+        case "absolute" -> f.time.advance(604800);
+        case "rejected" ->
+            f.verifyBody.set(
+                Json.object(
+                    "code", Json.object("code", "rejected"), "bo", Json.object("code", "0000")));
+        case "mismatch" ->
+            ((ObjectNode) f.verifyBody.get()).withObject("/bo").put("user", "different");
+      }
+      f.run();
+      assertEquals("invalid_grant", api.refresh(api.refresh, 400).path("error").asString());
+      api.identity("device-session", api.access, 401);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "never,false", "new_device,false", "always,false",
+    "never,true", "new_device,true", "always,true"
+  })
+  void nativeUacUsesItsOwnPkceGrantWithoutPlatformAuthenticator(String policy, boolean proof)
+      throws Exception {
+    try (var f = new Fixture("token-verify", 3)) {
+      String verifier = Secrets.random();
+      var api = new NativeApi(f);
+      var oauth = api.oauth;
+      var tokens = api.tokens;
       f.call(
           () ->
               store.tx(

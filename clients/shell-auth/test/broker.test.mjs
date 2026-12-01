@@ -207,6 +207,33 @@ test('transient platform failure absorbs brief blips before becoming unreachable
   assert.equal(f.broker.snapshot().identity, undefined);
   await f.broker.close();
 });
+test('background checks keep the last unused grant throughout an IAM suspension and restore the same device', async (t) => {
+  const f = fixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const identity = f.broker.snapshot().identity;
+  const profile = f.platform.profile;
+  const refresh = f.platform.refresh;
+  const unavailable = () => {
+    throw new PlatformError(503, 'common.unavailable');
+  };
+  f.platform.profile = unavailable;
+  for (let i = 0; i < 3; i++) await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  f.platform.refresh = (grant) => {
+    assert.equal(grant, f.tokens.refresh_token);
+    return unavailable();
+  };
+  for (let i = 0; i < 4; i++) await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  assert.equal(f.saved.at(-1).tokens.refresh_token, f.tokens.refresh_token);
+  f.platform.profile = profile;
+  f.platform.refresh = refresh;
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  assert.deepEqual(f.broker.snapshot().identity, identity);
+  assert.equal(f.opened.length, 1);
+});
 test('keepalive transient failure counter resets on recovery and never delays explicit revocation', async () => {
   const f = fixture();
   await login(f);

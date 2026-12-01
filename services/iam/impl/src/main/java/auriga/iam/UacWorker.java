@@ -171,7 +171,7 @@ final class UacWorker
       ObjectNode credential = store.byId("uac_credential", candidate.path("id").asString(), true);
       if (credential == null || credential.path("invalid").asBoolean()) continue;
       var sources = store.matching("session", "uacCredentialId", credential.path("id").asString());
-      if (sources.stream().anyMatch(uac.sessions::valid)) {
+      if (sources.stream().anyMatch(this::canRevalidate)) {
         store.deferUacRetirement(credential.path("id").asString(), now.plusSeconds(86400));
         continue;
       }
@@ -243,6 +243,16 @@ final class UacWorker
     start();
   }
 
+  private boolean hasNativeDevice(ObjectNode source) {
+    return store.matching("device", "sessionId", source.path("sessionId").asString()).stream()
+        .anyMatch(device -> UacSessions.nativeDeviceBound(device, source));
+  }
+
+  private boolean canRevalidate(ObjectNode source) {
+    return uac.sessions.valid(source)
+        || uac.sessions.uacUnavailable(source) && hasNativeDevice(source);
+  }
+
   private boolean prepareRevalidation(ObjectNode job, String token, Instant now) {
     ObjectNode session = store.byId("session", job.path("sessionId").asString(), true);
     if (session == null
@@ -253,9 +263,7 @@ final class UacWorker
       return false;
     }
     ObjectNode credential = store.byId("uac_credential", job.path("credentialId").asString(), true);
-    if (credential == null
-        || credential.path("invalid").asBoolean()
-        || !uac.sessions.valid(session)) {
+    if (credential == null || credential.path("invalid").asBoolean() || !canRevalidate(session)) {
       uac.sessions.revokeOne(
           session,
           credential != null && credential.has("retryDeadline")
@@ -284,7 +292,7 @@ final class UacWorker
         ObjectNode source = store.byId("session", member.path("id").asString(), false);
         if (source != null
             && UacSessions.roundContains(credential, source)
-            && uac.sessions.valid(source)) live = true;
+            && canRevalidate(source)) live = true;
       }
       if (live) {
         release(job, now.plusSeconds(1));
@@ -311,7 +319,6 @@ final class UacWorker
     if (attempt > 0
         && (attempt >= 1 + policy.path("maxRetries").asInt() || !now.isBefore(deadline))) {
       invalidate(credential, "revalidation_unreachable");
-      done(job);
       return false;
     }
     credential.put("attempt", attempt + 1);
@@ -637,13 +644,22 @@ final class UacWorker
       done(job);
       return "skipped";
     }
+    if (credential.has("retryDeadline")
+        && !Set.of("business_rejected", "identity_mismatch")
+            .contains(result.path("failureClass").asString(""))
+        && !uac.clock
+            .instant()
+            .isBefore(Instant.parse(credential.path("retryDeadline").asString()))) {
+      invalidate(credential, "revalidation_unreachable");
+      return "failure";
+    }
     boolean live = false;
     for (JsonNode due : job.path("dueSessions")) {
       ObjectNode source = store.byId("session", due.path("id").asString(), true);
       if (source != null
           && source.path("authGeneration").equals(due.path("generation"))
           && source.path("nextRevalidateAt").equals(due.path("due"))
-          && uac.sessions.valid(source)) live = true;
+          && canRevalidate(source)) live = true;
     }
     if (!live) {
       clearRound(credential);
@@ -655,12 +671,6 @@ final class UacWorker
     boolean department = "department".equals(job.path("roundPolicy").path("strategy").asString());
     boolean success =
         department ? result.path("available").asBoolean() : result.path("success").asBoolean();
-    if (credential.has("retryDeadline")
-        && !now.isBefore(Instant.parse(credential.path("retryDeadline").asString()))) {
-      invalidate(credential, "revalidation_unreachable");
-      done(job);
-      return "failure";
-    }
     if (success) {
       if (!department) {
         IamError.validate(
@@ -674,6 +684,7 @@ final class UacWorker
       }
       for (String field :
           List.of(
+              "recoverableTransport",
               "leaseToken",
               "leaseUntil",
               "retryAt",
@@ -689,7 +700,8 @@ final class UacWorker
         if (session == null
             || !session.path("authGeneration").equals(due.path("generation"))
             || !session.path("nextRevalidateAt").equals(due.path("due"))
-            || !uac.sessions.valid(session)) continue;
+            || !canRevalidate(session)) continue;
+        session.remove("uacRecoveryPending");
         Instant next = now.plusSeconds(policy.path("intervalSeconds").asLong());
         session.put("lastRevalidatedAt", now.toString());
         session.put("nextRevalidateAt", next.toString());
@@ -706,6 +718,14 @@ final class UacWorker
         }
       }
       return "success";
+    }
+    boolean transport =
+        result.path("temporaryTransport").asBoolean()
+            || "transport_error".equals(result.path("faultReason").asString());
+    credential.put("recoverableTransport", transport);
+    if (department && transport) {
+      invalidate(credential, "revalidation_unreachable");
+      return "failure";
     }
     if (department
         || Set.of("business_rejected", "identity_mismatch")
@@ -724,7 +744,6 @@ final class UacWorker
               .toString());
     if (credential.path("attempt").asInt() >= 1 + policy.path("maxRetries").asInt()) {
       invalidate(credential, "revalidation_unreachable");
-      done(job);
       return "failure";
     }
     Instant retry = now.plusSeconds(policy.path("retryIntervalSeconds").asLong());
@@ -737,11 +756,33 @@ final class UacWorker
   }
 
   private void invalidate(ObjectNode credential, String reason) {
-    for (ObjectNode session :
-        store.matching("session", "uacCredentialId", credential.path("id").asString()))
-      if (session.path("uacCredentialId").equals(credential.path("id"))
-          && UacSessions.roundContains(credential, session)
-          && !session.path("revoked").asBoolean()) uac.sessions.revokeOne(session, reason);
+    for (ObjectNode candidate :
+        store.matching("session", "uacCredentialId", credential.path("id").asString())) {
+      ObjectNode session = store.byId("session", candidate.path("id").asString(), true);
+      if (session == null
+          || !session.path("uacCredentialId").equals(credential.path("id"))
+          || !UacSessions.roundContains(credential, session)
+          || session.path("revoked").asBoolean()) continue;
+      if ("revalidation_unreachable".equals(reason)
+          && credential.path("recoverableTransport").asBoolean()
+          && hasNativeDevice(session)
+          && (uac.sessions.valid(session) || uac.sessions.uacUnavailable(session))) {
+        // The old authorization window ends here. Only the original device generation can recover.
+        uac.sessions.suspendUac(session);
+        ObjectNode job = store.get("uac_job", "revalidate:" + session.path("id").asString(), true);
+        if (job != null && !job.path("done").asBoolean())
+          release(
+              job,
+              uac.clock
+                  .instant()
+                  .plusSeconds(
+                      Math.max(
+                          30,
+                          credential.path("roundPolicy").path("retryIntervalSeconds").asLong())));
+      } else {
+        uac.sessions.revokeOne(session, reason);
+      }
+    }
     boolean remains =
         store.matching("session", "uacCredentialId", credential.path("id").asString()).stream()
             .anyMatch(
@@ -757,6 +798,7 @@ final class UacWorker
   private void clearRound(ObjectNode credential) {
     for (String field :
         List.of(
+            "recoverableTransport",
             "leaseToken",
             "leaseUntil",
             "retryAt",

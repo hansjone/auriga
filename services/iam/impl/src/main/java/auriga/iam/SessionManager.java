@@ -33,7 +33,16 @@ public final class SessionManager implements Sessions {
     uacRevocation = callback;
   }
 
+  private java.util.function.Predicate<ObjectNode> uacUnavailable = row -> false;
+
   void uacValidator(java.util.function.Predicate<ObjectNode> validator) {
+    uacValidator(validator, row -> false);
+  }
+
+  void uacValidator(
+      java.util.function.Predicate<ObjectNode> validator,
+      java.util.function.Predicate<ObjectNode> unavailable) {
+    this.uacUnavailable = Objects.requireNonNull(unavailable);
     this.uacValidator = Objects.requireNonNull(validator);
   }
 
@@ -230,6 +239,20 @@ public final class SessionManager implements Sessions {
   }
 
   public boolean valid(ObjectNode row) {
+    return baseValid(row) && uacValidator.test(row);
+  }
+
+  boolean uacUnavailable(ObjectNode row) {
+    return baseValid(row) && uacUnavailable.test(row);
+  }
+
+  void suspendUac(ObjectNode row) {
+    row.put("uacRecoveryPending", true);
+    store.save("session", row);
+    clearInvalid(row);
+  }
+
+  private boolean baseValid(ObjectNode row) {
     if (row == null
         || !TenantContext.require().toString().equals(row.path("tenantId").asString())
         || row.path("revoked").asBoolean()
@@ -237,7 +260,6 @@ public final class SessionManager implements Sessions {
         || !clock.instant().isBefore(Instant.parse(row.path("idleExpiresAt").asString())))
       return false;
     if (row.has("managedInstance") && !managedValidator.test(row)) return false;
-    if (!uacValidator.test(row)) return false;
     ObjectNode account = store.get("account", row.path("accountId").asString(), false);
     return account != null && account.path("status").asString().equals("active");
   }

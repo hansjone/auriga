@@ -1,6 +1,8 @@
 package auriga.iam;
 
 import auriga.common.context.TenantContext;
+import auriga.common.error.AurigaException;
+import auriga.common.error.CommonErrors;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.*;
@@ -443,8 +445,17 @@ public final class OAuthProvider {
       if (!grant.path("clientId").asString().equals(c.id()) || !c.nativeConnect())
         return error("invalid_grant");
       ObjectNode backing = sessions.activeById(grant.path("sessionId").asString());
-      ObjectNode device =
-          backing == null ? null : store.get("device", grant.path("deviceId").asString(), true);
+      if (backing == null) {
+        if (valid(grant, c, "refresh") && "auriga.connect".equals(grant.path("scope").asString()))
+          checkSuspendedDevice(
+              grant.path("deviceId").asString(),
+              grant,
+              null,
+              c.id(),
+              grant.path("sessionId").asString());
+        return error("invalid_grant");
+      }
+      ObjectNode device = store.get("device", grant.path("deviceId").asString(), true);
       if (device == null
           || device.path("revoked").asBoolean()
           || !device.path("clientId").asString().equals(c.id())
@@ -812,6 +823,22 @@ public final class OAuthProvider {
         });
   }
 
+  /** A temporary response requires the same possession and binding as the original authority. */
+  private void checkSuspendedDevice(
+      String id, ObjectNode holder, String account, String client, String source) {
+    ObjectNode snapshot = store.get("device", id, false);
+    if (snapshot == null || !snapshot.has("sessionId")) return;
+    ObjectNode session = store.byId("session", snapshot.path("sessionId").asString(), true);
+    if (!sessions.uacUnavailable(session)) return;
+    ObjectNode device = store.get("device", id, true);
+    if (UacSessions.nativeDeviceBound(device, session)
+        && UacSessions.boundTo(holder, session)
+        && (account == null || account.equals(session.path("accountId").asString()))
+        && (source == null || source.equals(session.path("sessionId").asString()))
+        && (client == null || client.equals(device.path("clientId").asString())))
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+  }
+
   ObjectNode nativeIdentity(String raw, boolean profile) {
     ObjectNode claims = tokens.verify(raw);
     IamError.require(
@@ -829,6 +856,9 @@ public final class OAuthProvider {
                       claims.path("tid").asString(),
                       claims.path("sub").asString(),
                       claims.path("did").asString());
+          if (valid == null)
+            checkSuspendedDevice(
+                claims.path("did").asString(), claims, claims.path("sub").asString(), null, null);
           IamError.require(valid != null, "invalid_token", 401);
           ObjectNode device = store.get("device", valid.device(), false);
           IamError.require(
