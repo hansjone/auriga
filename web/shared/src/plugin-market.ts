@@ -6,7 +6,11 @@ export type PluginMarket = NonNullable<
 >;
 
 export function marketTitle(
-  pack: { name: string; market?: PluginMarket | null; latestVersion?: { displayName?: unknown } },
+  pack: {
+    name: string;
+    market?: PluginMarket | null;
+    latestVersion?: { displayName?: unknown };
+  },
   locale?: string,
 ) {
   return (
@@ -17,7 +21,10 @@ export function marketTitle(
 }
 
 export function marketSummary(
-  pack: { market?: PluginMarket | null; latestVersion?: { description?: unknown } },
+  pack: {
+    market?: PluginMarket | null;
+    latestVersion?: { description?: unknown };
+  },
   locale?: string,
   legacy?: string,
 ) {
