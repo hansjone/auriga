@@ -124,7 +124,9 @@ export async function startDesktopAuth({
         broker.lastHealthSuccessMono !== undefined &&
         broker.mono() - broker.lastHealthSuccessMono < 30000 &&
         Number.isFinite(broker.tokenUntil) &&
-        broker.tokenUntil - nowWall > 120000;
+        Number.isFinite(broker.tokenMonoUntil) &&
+        broker.tokenUntil - nowWall > 120000 &&
+        broker.tokenMonoUntil - broker.mono() > 120000;
       if (steadyKeepalive) return;
       broker.check(wakeJump).catch(() => {});
     }, 15000);

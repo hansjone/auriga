@@ -337,6 +337,7 @@ export function marketQueryKey(query: MarketListQuery) {
 
 const marketCacheMaxAge = 300_000;
 const marketCacheLimit = 24;
+const versionCacheLimit = 64;
 
 function sameCatalogValue(a: unknown, b: unknown) {
   const encode = (value: unknown) =>
@@ -357,6 +358,24 @@ type Snapshot = {
 export class DesktopCatalog {
   readonly listeners = new Set<() => void>();
   readonly versions = new Map<string, VersionPage>();
+  private versionCachedAt = new Map<string, number>();
+  private rememberVersion(id: string, page: VersionPage) {
+    this.versions.delete(id);
+    this.versions.set(id, page);
+    this.versionCachedAt.delete(id);
+    this.versionCachedAt.set(id, Date.now());
+    if (this.versions.size > versionCacheLimit) {
+      const oldest = this.versions.keys().next().value;
+      if (oldest !== undefined) {
+        this.versions.delete(oldest);
+        this.versionCachedAt.delete(oldest);
+      }
+    }
+  }
+  private clearVersions() {
+    this.versions.clear();
+    this.versionCachedAt.clear();
+  }
   snapshot?: Snapshot;
   error?: unknown;
   // Keep a successful same-session snapshot visible, but do not use it to
@@ -462,7 +481,7 @@ export class DesktopCatalog {
           query,
           requestedPage: query.page,
         };
-        this.rememberPage(derived);
+        this.rememberPage(derived, allEntry.at);
         return derived;
       }
     }
@@ -481,10 +500,10 @@ export class DesktopCatalog {
     return this.cachedPage(query);
   }
 
-  private rememberPage(page: MarketPage) {
+  private rememberPage(page: MarketPage, at = Date.now()) {
     const key = marketQueryKey(page.query);
     this.marketPages.delete(key);
-    this.marketPages.set(key, { page, at: Date.now() });
+    this.marketPages.set(key, { page, at });
     if (this.marketPages.size > marketCacheLimit) {
       const oldest = this.marketPages.keys().next().value;
       if (oldest !== undefined) this.marketPages.delete(oldest);
@@ -594,7 +613,7 @@ export class DesktopCatalog {
     this.snapshot = undefined;
     this.stale = false;
     this.marketPages.clear();
-    this.versions.clear();
+    this.clearVersions();
   }
 
   private clear() {
@@ -1094,8 +1113,8 @@ export class DesktopCatalog {
             ),
           ),
         });
-        const shouldClearVersions = force || this.stale;
-        if (shouldClearVersions) this.marketPages.clear();
+        const shouldClearVersions = force || this.stale || !cached;
+        if (force || this.stale) this.marketPages.clear();
         if (!cached) this.rememberPage(marketPage);
         this.stale = false;
         const next = {
@@ -1104,8 +1123,8 @@ export class DesktopCatalog {
           installations,
         };
         if (!sameCatalogValue(this.snapshot, next)) {
-          if (shouldClearVersions) this.versions.clear();
-          if (current && details) this.versions.set(current.id, details);
+          if (shouldClearVersions) this.clearVersions();
+          if (current && details) this.rememberVersion(current.id, details);
           this.snapshot = next;
         }
         this.readPluginSelection(installations);
@@ -1279,7 +1298,10 @@ export class DesktopCatalog {
     if (this.lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
-    if (existing) return existing;
+    const cachedAt = this.versionCachedAt.get(pack.id);
+    const fresh =
+      cachedAt === undefined || Date.now() - cachedAt < marketCacheMaxAge;
+    if (existing && (fresh || this.stale || this.suspended)) return existing;
     if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
     const active = AbortSignal.any([
@@ -1289,7 +1311,7 @@ export class DesktopCatalog {
     ]);
     const result = await this.readVersions(pack, active);
     if (!active.aborted && current === this.snapshot?.market)
-      this.versions.set(pack.id, result);
+      this.rememberVersion(pack.id, result);
     return result;
   }
 

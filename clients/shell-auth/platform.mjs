@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { isIP } from 'node:net';
+import { performance } from 'node:perf_hooks';
 import { requireValid } from './schema.mjs';
 
 export class PlatformError extends Error {
@@ -112,26 +113,39 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         (!k.use || k.use === 'sig') &&
         (!k.alg || k.alg === 'ES256'),
     );
-  async function loadJwks(kid) {
-    const now = Date.now();
-    const fresh = jwksCache && now - jwksCache.fetchedAt < JWKS_TTL_MS;
-    if (fresh && matchingKeys(jwksCache.value, kid)?.length === 1)
-      return jwksCache.value;
+  async function fetchJwks() {
     if (!jwksPending) {
       jwksPending = request(issuerPath + '/oauth2/jwks')
         .then((value) => {
-          jwksCache = { value, fetchedAt: Date.now() };
+          jwksCache = { value, fetchedAt: performance.now() };
           return value;
         })
         .finally(() => {
           jwksPending = undefined;
         });
     }
+    return jwksPending;
+  }
+  async function loadJwks(kid) {
+    const now = performance.now();
+    const fresh =
+      jwksCache &&
+      now >= jwksCache.fetchedAt &&
+      now - jwksCache.fetchedAt < JWKS_TTL_MS;
+    if (fresh && matchingKeys(jwksCache.value, kid)?.length === 1)
+      return jwksCache.value;
+    const joinedInFlight = Boolean(jwksPending);
     try {
-      return await jwksPending;
+      let value = await fetchJwks();
+      // If we joined an earlier in-flight fetch during key rotation and the
+      // new kid is still missing, allow one fresh fetch before rejecting.
+      if (joinedInFlight && matchingKeys(value, kid)?.length !== 1)
+        value = await fetchJwks();
+      return value;
     } catch (cause) {
       if (
         jwksCache &&
+        now >= jwksCache.fetchedAt &&
         now - jwksCache.fetchedAt < JWKS_STALE_MAX_MS &&
         matchingKeys(jwksCache.value, kid)?.length === 1
       )

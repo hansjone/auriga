@@ -1368,13 +1368,21 @@ export function createSettingsView(
       0,
     );
     const uacSeqRef = useRef(0);
+    const stateSeqRef = useRef(0);
+    const writeInFlightRef = useRef(0);
+    const accountFailureCountRef = useRef(0);
+    const accountLoggedInRef = useRef(false);
     React.useEffect(
       () =>
         subscribeIdentity?.((signedOutRoute) => {
           ++stateSeqRef.current;
           ++uacSeqRef.current;
           if (signedOutRoute === 'auriga/uac/status') setLocalUac(null);
-          if (signedOutRoute === 'auriga/shell/status') setAccount(null);
+          if (signedOutRoute === 'auriga/shell/status') {
+            accountFailureCountRef.current = 0;
+            accountLoggedInRef.current = false;
+            setAccount(null);
+          }
           reload();
         }),
       [],
@@ -1390,9 +1398,6 @@ export function createSettingsView(
               t.unavailable);
     const isAdmissionDenial = (/** @type {any} */ error) =>
       ['auth', 'forbidden'].includes(error?.message);
-    const stateSeqRef = useRef(0);
-    const writeInFlightRef = useRef(0);
-    const accountFailureCountRef = useRef(0);
     const managed = state?.mode === 'managed' || boot?.mode === 'managed';
     const readState = async (setInitialAddress = true, isLive = () => true) => {
       const seq = ++stateSeqRef.current;
@@ -1423,6 +1428,7 @@ export function createSettingsView(
             throw new Error('invalidState');
           if (!current()) return;
           accountFailureCountRef.current = 0;
+          accountLoggedInRef.current = identity.loggedIn === true;
           setAccount(identity);
           setStatusError('');
         } catch (error) {
@@ -1430,22 +1436,17 @@ export function createSettingsView(
           const denial = isAdmissionDenial(error);
           if (denial) {
             accountFailureCountRef.current = 0;
+            accountLoggedInRef.current = false;
             setAccount(null);
             setStatusError(explain(error));
             return;
           }
-          accountFailureCountRef.current += 1;
-          let absorbed = false;
-          setAccount((/** @type {any} */ previous) => {
-            if (
-              !managed &&
-              previous?.loggedIn &&
-              accountFailureCountRef.current < 2
-            ) {
-              absorbed = true;
-              return previous;
-            }
-            return !managed && previous?.loggedIn
+          const failures = ++accountFailureCountRef.current;
+          if (!managed && accountLoggedInRef.current && failures < 2) {
+            return;
+          }
+          setAccount((/** @type {any} */ previous) =>
+            !managed && previous?.loggedIn
               ? {
                   ...previous,
                   connected: false,
@@ -1454,9 +1455,9 @@ export function createSettingsView(
                   network: undefined,
                   models: undefined,
                 }
-              : null;
-          });
-          if (!absorbed) setStatusError(explain(error));
+              : null,
+          );
+          setStatusError(explain(error));
         }
       })();
       const [configResult] = await Promise.allSettled([
