@@ -252,11 +252,15 @@ public final class SessionManager implements Sessions {
   }
 
   void suspendUac(ObjectNode row, Instant retry) {
+    row.put("uacRecoveryProbeAt", retry.toString());
+    stopUacAccess(row);
+  }
+
+  void stopUacAccess(ObjectNode row) {
     // Older IAM replicas must also deny the session throughout a rollout or rollback.
     if (!row.has("uacRecoveryIdleExpiresAt"))
       row.set("uacRecoveryIdleExpiresAt", row.path("idleExpiresAt"));
     row.put("idleExpiresAt", Instant.EPOCH.toString());
-    row.put("uacRecoveryProbeAt", retry.toString());
     // A permission-change event can arrive while this session is unavailable.
     row.put("accessTokenExpiresAt", Instant.EPOCH.toString());
     store.save("session", row);
@@ -354,6 +358,8 @@ public final class SessionManager implements Sessions {
     boolean complete = false;
     try {
       row.put("revoked", true);
+      row.remove("uacRecoveryIdleExpiresAt");
+      row.remove("uacRecoveryProbeAt");
       row.remove("adminCsrfTokens");
       store.save("session", row);
       kv.delete(row.path("cookieHash").asString());

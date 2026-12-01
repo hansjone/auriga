@@ -114,9 +114,10 @@ public final class IamStore {
   List<ObjectNode> uacExpiredRetries(Instant now) {
     return jdbc.query(
         "SELECT data::text FROM iam.uac_credential WHERE tenant_id=? AND data->>'invalid'='false'"
-            + " AND retry_deadline<=? ORDER BY retry_deadline,id LIMIT 50",
+            + " AND retry_deadline<=? AND (data->>'uacCutoffUntil' IS NULL OR (data->>'uacCutoffUntil')::timestamptz<=?) ORDER BY retry_deadline,id LIMIT 50",
         (rs, i) -> Json.read(rs.getString(1)),
         TenantContext.require(),
+        java.sql.Timestamp.from(now),
         java.sql.Timestamp.from(now));
   }
 
