@@ -348,7 +348,13 @@ final class UacConfiguredAdapter implements UacEnterpriseAdapter {
               3);
       UacTelemetry.capture(response.status(), response.body());
       if (response.status() < 200 || response.status() >= 300)
-        return Json.object("available", false, "faultReason", "http_error");
+        return Json.object(
+            "available",
+            false,
+            "faultReason",
+            "http_error",
+            "temporaryTransport",
+            temporaryStatus(response.status()));
       JsonNode root = JSON.readTree(response.body());
       if (!root.at(mapping.path("successPointer").asString()).equals(mapping.path("successValue")))
         return Json.object("available", false, "failureClass", "business_rejected");
@@ -398,6 +404,14 @@ final class UacConfiguredAdapter implements UacEnterpriseAdapter {
           Json.object("available", false, "faultReason", "missing_department", "matchingCount", 1);
       addProfile(missing, name, avatar);
       return missing;
+    } catch (UacHttp.ResponseLimitExceeded e) {
+      return Json.object(
+          "available",
+          false,
+          "faultReason",
+          "invalid_json",
+          "temporaryTransport",
+          temporaryStatus(e.status));
     } catch (java.io.IOException e) {
       return Json.object("available", false, "faultReason", "transport_error");
     } catch (RuntimeException e) {
@@ -447,6 +461,8 @@ final class UacConfiguredAdapter implements UacEnterpriseAdapter {
           decision.failureClass(),
           "faultReason",
           decision.faultReason(),
+          "temporaryTransport",
+          temporaryStatus(response.status()),
           "identityComparisonVersion",
           "strip-ascii-fold-v1",
           "identityMatched",
@@ -461,10 +477,24 @@ final class UacConfiguredAdapter implements UacEnterpriseAdapter {
           proof
               ? settings.path("clientIP").asString("")
               : credential.path("clientIP").asString(""));
+    } catch (UacHttp.ResponseLimitExceeded e) {
+      return Json.object(
+          "success",
+          false,
+          "failureClass",
+          "upstream_fault",
+          "faultReason",
+          "invalid_json",
+          "temporaryTransport",
+          temporaryStatus(e.status));
     } catch (java.io.IOException e) {
       return Json.object(
           "success", false, "failureClass", "upstream_fault", "faultReason", "transport_error");
     }
+  }
+
+  private static boolean temporaryStatus(int status) {
+    return status == 408 || status == 429 || status >= 500 && status < 600;
   }
 
   private Map<String, String> headers(JsonNode mapping, JsonNode values) {

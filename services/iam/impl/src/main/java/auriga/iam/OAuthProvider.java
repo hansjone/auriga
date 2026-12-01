@@ -1,6 +1,8 @@
 package auriga.iam;
 
 import auriga.common.context.TenantContext;
+import auriga.common.error.AurigaException;
+import auriga.common.error.CommonErrors;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.*;
@@ -430,11 +432,13 @@ public final class OAuthProvider {
     boolean ai = input.containsKey("resource");
     ObjectNode grant =
         store.get("oauth_grant", Secrets.hash(input.getOrDefault("refresh_token", "")), true);
-    if (grant != null && StandardDevices.MODE.equals(grant.path("authorizationMode").asString()))
+    if (grant == null
+        || !"refresh".equals(grant.path("kind").asString())
+        || StandardDevices.MODE.equals(grant.path("authorizationMode").asString()))
       return error("invalid_grant");
-    if (ai && (grant == null || !grant.path("authorizationMode").asString().equals("native_tx")))
-      return error("invalid_grant");
-    if (grant != null && grant.path("authorizationMode").asString().equals("native_tx")) {
+    boolean nativeGrant = "native_tx".equals(grant.path("authorizationMode").asString());
+    if (ai && !nativeGrant) return error("invalid_grant");
+    if (nativeGrant) {
       if (!Set.of("grant_type", "client_id", "client_secret", "refresh_token", "scope", "resource")
           .containsAll(input.keySet())) return error("invalid_request");
       // Even a previously rotated native token must first respect device revocation.
@@ -443,8 +447,25 @@ public final class OAuthProvider {
       if (!grant.path("clientId").asString().equals(c.id()) || !c.nativeConnect())
         return error("invalid_grant");
       ObjectNode backing = sessions.activeById(grant.path("sessionId").asString());
-      ObjectNode device =
-          backing == null ? null : store.get("device", grant.path("deviceId").asString(), true);
+      if (backing == null) {
+        if (grant.has("deviceId")) {
+          ObjectNode suspended =
+              suspendedDeviceSession(
+                  grant.path("deviceId").asString(),
+                  grant,
+                  null,
+                  c.id(),
+                  grant.path("sessionId").asString());
+          if (suspended != null) {
+            if (grant.path("used").asBoolean()) sessions.revokeOne(suspended, "security");
+            else if (valid(grant, c, "refresh")
+                && "auriga.connect".equals(grant.path("scope").asString()))
+              throw new AurigaException(CommonErrors.UNAVAILABLE);
+          }
+        }
+        return error("invalid_grant");
+      }
+      ObjectNode device = store.get("device", grant.path("deviceId").asString(), true);
       if (device == null
           || device.path("revoked").asBoolean()
           || !device.path("clientId").asString().equals(c.id())
@@ -452,9 +473,7 @@ public final class OAuthProvider {
           || !device.path("accountId").asString().equals(backing.path("accountId").asString()))
         return error("invalid_grant");
     }
-    if (grant != null
-        && grant.path("used").asBoolean()
-        && grant.path("clientId").asString().equals(c.id())) {
+    if (grant.path("used").asBoolean() && grant.path("clientId").asString().equals(c.id())) {
       ObjectNode session = sessions.activeById(grant.path("sessionId").asString());
       if (session != null) sessions.revokeOne(session, "security");
       return error("invalid_grant");
@@ -812,6 +831,22 @@ public final class OAuthProvider {
         });
   }
 
+  /** A temporary response requires the same possession and binding as the original authority. */
+  private ObjectNode suspendedDeviceSession(
+      String id, ObjectNode holder, String account, String client, String source) {
+    ObjectNode snapshot = store.get("device", id, false);
+    if (snapshot == null || !snapshot.has("sessionId")) return null;
+    ObjectNode session = store.byId("session", snapshot.path("sessionId").asString(), true);
+    if (!sessions.uacUnavailable(session)) return null;
+    ObjectNode device = store.get("device", id, true);
+    if (UacSessions.nativeDeviceBound(device, session)
+        && UacSessions.boundTo(holder, session)
+        && (account == null || account.equals(session.path("accountId").asString()))
+        && (source == null || source.equals(session.path("sessionId").asString()))
+        && (client == null || client.equals(device.path("clientId").asString()))) return session;
+    return null;
+  }
+
   ObjectNode nativeIdentity(String raw, boolean profile) {
     ObjectNode claims = tokens.verify(raw);
     IamError.require(
@@ -829,6 +864,14 @@ public final class OAuthProvider {
                       claims.path("tid").asString(),
                       claims.path("sub").asString(),
                       claims.path("did").asString());
+          if (valid == null
+              && suspendedDeviceSession(
+                      claims.path("did").asString(),
+                      claims,
+                      claims.path("sub").asString(),
+                      null,
+                      null)
+                  != null) throw new AurigaException(CommonErrors.UNAVAILABLE);
           IamError.require(valid != null, "invalid_token", 401);
           ObjectNode device = store.get("device", valid.device(), false);
           IamError.require(

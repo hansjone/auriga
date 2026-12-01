@@ -33,7 +33,16 @@ public final class SessionManager implements Sessions {
     uacRevocation = callback;
   }
 
+  private java.util.function.Predicate<ObjectNode> uacUnavailable = row -> false;
+
   void uacValidator(java.util.function.Predicate<ObjectNode> validator) {
+    uacValidator(validator, row -> false);
+  }
+
+  void uacValidator(
+      java.util.function.Predicate<ObjectNode> validator,
+      java.util.function.Predicate<ObjectNode> unavailable) {
+    this.uacUnavailable = Objects.requireNonNull(unavailable);
     this.uacValidator = Objects.requireNonNull(validator);
   }
 
@@ -230,14 +239,41 @@ public final class SessionManager implements Sessions {
   }
 
   public boolean valid(ObjectNode row) {
+    return baseValid(row, "idleExpiresAt") && uacValidator.test(row);
+  }
+
+  boolean uacUnavailable(ObjectNode row) {
+    if (row == null) return false;
+    boolean suspended = row.has("uacRecoveryIdleExpiresAt");
+    if (suspended && !Instant.EPOCH.toString().equals(row.path("idleExpiresAt").asString()))
+      return false;
+    return baseValid(row, suspended ? "uacRecoveryIdleExpiresAt" : "idleExpiresAt")
+        && uacUnavailable.test(row);
+  }
+
+  void suspendUac(ObjectNode row, Instant retry) {
+    row.put("uacRecoveryProbeAt", retry.toString());
+    stopUacAccess(row);
+  }
+
+  void stopUacAccess(ObjectNode row) {
+    // Older IAM replicas must also deny the session throughout a rollout or rollback.
+    if (!row.has("uacRecoveryIdleExpiresAt"))
+      row.set("uacRecoveryIdleExpiresAt", row.path("idleExpiresAt"));
+    row.put("idleExpiresAt", Instant.EPOCH.toString());
+    // A permission-change event can arrive while this session is unavailable.
+    row.put("accessTokenExpiresAt", Instant.EPOCH.toString());
+    store.save("session", row);
+    clearInvalid(row);
+  }
+
+  private boolean baseValid(ObjectNode row, String idleField) {
     if (row == null
         || !TenantContext.require().toString().equals(row.path("tenantId").asString())
         || row.path("revoked").asBoolean()
         || !clock.instant().isBefore(Instant.parse(row.path("expiresAt").asString()))
-        || !clock.instant().isBefore(Instant.parse(row.path("idleExpiresAt").asString())))
-      return false;
+        || !clock.instant().isBefore(Instant.parse(row.path(idleField).asString()))) return false;
     if (row.has("managedInstance") && !managedValidator.test(row)) return false;
-    if (!uacValidator.test(row)) return false;
     ObjectNode account = store.get("account", row.path("accountId").asString(), false);
     return account != null && account.path("status").asString().equals("active");
   }
@@ -274,8 +310,12 @@ public final class SessionManager implements Sessions {
     Instant absolute = Instant.parse(row.path("expiresAt").asString());
     Instant idle = clock.instant().plusSeconds(row.path("idleSeconds").asLong());
     row.put("idleExpiresAt", (idle.isBefore(absolute) ? idle : absolute).toString());
-    store.save("session", row);
-    cache(row);
+    if (!clock.instant().isBefore(Instant.parse(row.path("accessTokenExpiresAt").asString()))) {
+      refresh(row);
+    } else {
+      store.save("session", row);
+      cache(row);
+    }
     return row;
   }
 
@@ -318,6 +358,8 @@ public final class SessionManager implements Sessions {
     boolean complete = false;
     try {
       row.put("revoked", true);
+      row.remove("uacRecoveryIdleExpiresAt");
+      row.remove("uacRecoveryProbeAt");
       row.remove("adminCsrfTokens");
       store.save("session", row);
       kv.delete(row.path("cookieHash").asString());

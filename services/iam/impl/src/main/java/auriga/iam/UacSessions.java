@@ -120,7 +120,7 @@ final class UacSessions implements VerifiedAuthorDepartment {
     this.sessions = sessions;
     this.clock = clock;
     this.policy = policy;
-    sessions.uacValidator(this::valid);
+    sessions.uacValidator(this::valid, this::unavailable);
   }
 
   JsonNode seal(JsonNode credential, String provider) {
@@ -266,21 +266,60 @@ final class UacSessions implements VerifiedAuthorDepartment {
 
   boolean valid(ObjectNode session) {
     if (!session.has("uacCredentialId")) return !session.has("uacSessionBinding");
+    ObjectNode credential = credentialFor(session);
+    return credential != null
+        && !session.has("uacRecoveryIdleExpiresAt")
+        && !pastRetryDeadline(credential, session);
+  }
+
+  private boolean unavailable(ObjectNode session) {
+    if (!session.has("uacCredentialId")) return false;
+    ObjectNode credential = credentialFor(session);
+    return credential != null
+        && (session.has("uacRecoveryIdleExpiresAt")
+            || (credential.path("recoverableTransport").asBoolean()
+                    || activeLease(credential, clock.instant()))
+                && pastRetryDeadline(credential, session));
+  }
+
+  static boolean activeLease(ObjectNode credential, Instant now) {
+    return credential.has("leaseToken")
+        && credential.has("leaseUntil")
+        && now.isBefore(Instant.parse(credential.path("leaseUntil").asString()));
+  }
+
+  private boolean pastRetryDeadline(ObjectNode credential, ObjectNode session) {
+    return roundContains(credential, session)
+        && credential.has("retryDeadline")
+        && !clock.instant().isBefore(Instant.parse(credential.path("retryDeadline").asString()));
+  }
+
+  private ObjectNode credentialFor(ObjectNode session) {
     ObjectNode provider = store.get("idp_provider", session.path("providerId").asString(), false);
     ObjectNode credential =
         store.byId("uac_credential", session.path("uacCredentialId").asString(), false);
     return provider != null
-        && provider.path("enabled").asBoolean()
-        && credential != null
-        && !credential.path("invalid").asBoolean()
-        && credential.path("providerId").equals(session.path("providerId"))
-        && credential.path("accountId").equals(session.path("accountId"))
-        && session.path("authGeneration").asLong() > 0
-        && (!roundContains(credential, session)
-            || !credential.has("retryDeadline")
-            || clock
-                .instant()
-                .isBefore(Instant.parse(credential.path("retryDeadline").asString())));
+            && provider.path("enabled").asBoolean()
+            && credential != null
+            && !credential.path("invalid").asBoolean()
+            && credential.path("providerId").equals(session.path("providerId"))
+            && credential.path("accountId").equals(session.path("accountId"))
+            && session.path("authGeneration").asLong() > 0
+        ? credential
+        : null;
+  }
+
+  static boolean nativeDeviceBound(ObjectNode device, ObjectNode session) {
+    return device != null
+        && session != null
+        && session.has("uacCredentialId")
+        && "native_tx".equals(device.path("authorizationMode").asString())
+        && !device.path("revoked").asBoolean()
+        && "auriga.connect".equals(device.path("scope").asString())
+        && device.path("sessionId").equals(session.path("sessionId"))
+        && device.path("providerId").equals(session.path("providerId"))
+        && device.path("accountId").equals(session.path("accountId"))
+        && boundTo(device, session);
   }
 
   @Override

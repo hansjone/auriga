@@ -14,14 +14,19 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/workspace/v1")
 public class WorkspaceSseController implements AutoCloseable {
   private final WorkspaceQueries queries;
+  private final auriga.iam.api.DeviceBusinessAccess devices;
   private final SseLimits limits = new SseLimits();
   private final Set<SseEmitter> active = ConcurrentHashMap.newKeySet();
   private final ScheduledExecutorService executor =
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofVirtual().name("workspace-sse").factory());
 
-  public WorkspaceSseController(WorkspaceQueries queries) {
+  public WorkspaceSseController(
+      WorkspaceQueries queries,
+      @org.springframework.beans.factory.annotation.Qualifier("workspaceBusinessDeviceAccess")
+          auriga.iam.api.DeviceBusinessAccess devices) {
     this.queries = queries;
+    this.devices = devices;
   }
 
   @GetMapping(value = "/instances/{id}/events", produces = "text/event-stream")
@@ -63,6 +68,7 @@ public class WorkspaceSseController implements AutoCloseable {
                 tenant,
                 () -> {
                   try {
+                    devices.check(actor);
                     var value = queries.owned(id, actor);
                     String json =
                         auriga.workspace.app.WorkspaceService.JSON.writeValueAsString(value);

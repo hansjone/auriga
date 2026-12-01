@@ -79,6 +79,8 @@ workspace 数据源默认池大小为 20。节点会话使用数据库 node_sess
 迁移路径为 `classpath:db/workspace`，运行 common 迁移后再运行 workspace Flyway。独立部署时也必须设置该迁移路径、schema 和迁移角色。所有 workspace 表启用 FORCE RLS；运行时操作通过 `TenantTransactionManager` 绑定当前租户。`workspace_registry` 的平台租户记录仅用于从不透明令牌或节点证书定位租户，不包含令牌密钥。
 
 combined 通过 `WorkspaceInputs` 调用 org；独立部署通过生成的 org gRPC 存根和 common 服务令牌拦截器调用，另需配置 `auriga.remote.org.target`、`auriga.workspace.org-client-certificate-file`、`org-client-key-file`、`org-ca-file`，以及 common 的 `ServiceTokenProvider`。org 必须在代租户白名单中允许 `svc:workspace`。
+设备令牌访问 Workspace 业务接口时还需在线核验设备。合并部署在进程内调用 IAM，独立部署由 `svc:workspace` 使用委托租户和 mTLS 调用 IAM 的 `VerifyWorkspaceDevice`。配置 `auriga.remote.iam.target` 及 `auriga.workspace.iam-client-certificate-file`、`iam-client-key-file`、`iam-ca-file`。使用同一内部服务证书和信任根时可复用对应的 `org-*` 文件配置。IAM 需允许该服务代租户调用。核验暂不可达返回 503，已失效的设备返回 403。
+
 
 ## 模板与信任材料
 

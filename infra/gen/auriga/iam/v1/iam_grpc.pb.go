@@ -23,6 +23,8 @@ const (
 	DeviceAccessService_VerifyDeviceAiAccess_FullMethodName         = "/auriga.iam.v1.DeviceAccessService/VerifyDeviceAiAccess"
 	DeviceAccessService_VerifyDeviceCredential_FullMethodName       = "/auriga.iam.v1.DeviceAccessService/VerifyDeviceCredential"
 	DeviceAccessService_VerifyStandardDeviceAiAccess_FullMethodName = "/auriga.iam.v1.DeviceAccessService/VerifyStandardDeviceAiAccess"
+	DeviceAccessService_VerifyWorkspaceDevice_FullMethodName        = "/auriga.iam.v1.DeviceAccessService/VerifyWorkspaceDevice"
+	DeviceAccessService_VerifyOrgDevice_FullMethodName              = "/auriga.iam.v1.DeviceAccessService/VerifyOrgDevice"
 )
 
 // DeviceAccessServiceClient is the client API for DeviceAccessService service.
@@ -56,6 +58,12 @@ type DeviceAccessServiceClient interface {
 	// and authoritative source binding/generation. Never touch idle or use refresh.
 	// Invalid => inactive/empty identity; dependency failure => UNAVAILABLE.
 	VerifyStandardDeviceAiAccess(ctx context.Context, in *VerifyStandardDeviceAiAccessRequest, opts ...grpc.CallOption) (*VerifyStandardDeviceAiAccessResponse, error)
+	// Only svc:workspace for an authenticated business request in its delegated tenant.
+	// A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
+	VerifyWorkspaceDevice(ctx context.Context, in *VerifyWorkspaceDeviceRequest, opts ...grpc.CallOption) (*VerifyWorkspaceDeviceResponse, error)
+	// Only svc:org for an authenticated business request in its delegated tenant.
+	// A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
+	VerifyOrgDevice(ctx context.Context, in *VerifyOrgDeviceRequest, opts ...grpc.CallOption) (*VerifyOrgDeviceResponse, error)
 }
 
 type deviceAccessServiceClient struct {
@@ -106,6 +114,26 @@ func (c *deviceAccessServiceClient) VerifyStandardDeviceAiAccess(ctx context.Con
 	return out, nil
 }
 
+func (c *deviceAccessServiceClient) VerifyWorkspaceDevice(ctx context.Context, in *VerifyWorkspaceDeviceRequest, opts ...grpc.CallOption) (*VerifyWorkspaceDeviceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyWorkspaceDeviceResponse)
+	err := c.cc.Invoke(ctx, DeviceAccessService_VerifyWorkspaceDevice_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *deviceAccessServiceClient) VerifyOrgDevice(ctx context.Context, in *VerifyOrgDeviceRequest, opts ...grpc.CallOption) (*VerifyOrgDeviceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyOrgDeviceResponse)
+	err := c.cc.Invoke(ctx, DeviceAccessService_VerifyOrgDevice_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeviceAccessServiceServer is the server API for DeviceAccessService service.
 // All implementations must embed UnimplementedDeviceAccessServiceServer
 // for forward compatibility.
@@ -137,6 +165,12 @@ type DeviceAccessServiceServer interface {
 	// and authoritative source binding/generation. Never touch idle or use refresh.
 	// Invalid => inactive/empty identity; dependency failure => UNAVAILABLE.
 	VerifyStandardDeviceAiAccess(context.Context, *VerifyStandardDeviceAiAccessRequest) (*VerifyStandardDeviceAiAccessResponse, error)
+	// Only svc:workspace for an authenticated business request in its delegated tenant.
+	// A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
+	VerifyWorkspaceDevice(context.Context, *VerifyWorkspaceDeviceRequest) (*VerifyWorkspaceDeviceResponse, error)
+	// Only svc:org for an authenticated business request in its delegated tenant.
+	// A recoverable source session returns UNAVAILABLE; a terminally invalid device is inactive.
+	VerifyOrgDevice(context.Context, *VerifyOrgDeviceRequest) (*VerifyOrgDeviceResponse, error)
 	mustEmbedUnimplementedDeviceAccessServiceServer()
 }
 
@@ -158,6 +192,12 @@ func (UnimplementedDeviceAccessServiceServer) VerifyDeviceCredential(context.Con
 }
 func (UnimplementedDeviceAccessServiceServer) VerifyStandardDeviceAiAccess(context.Context, *VerifyStandardDeviceAiAccessRequest) (*VerifyStandardDeviceAiAccessResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method VerifyStandardDeviceAiAccess not implemented")
+}
+func (UnimplementedDeviceAccessServiceServer) VerifyWorkspaceDevice(context.Context, *VerifyWorkspaceDeviceRequest) (*VerifyWorkspaceDeviceResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VerifyWorkspaceDevice not implemented")
+}
+func (UnimplementedDeviceAccessServiceServer) VerifyOrgDevice(context.Context, *VerifyOrgDeviceRequest) (*VerifyOrgDeviceResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VerifyOrgDevice not implemented")
 }
 func (UnimplementedDeviceAccessServiceServer) mustEmbedUnimplementedDeviceAccessServiceServer() {}
 func (UnimplementedDeviceAccessServiceServer) testEmbeddedByValue()                             {}
@@ -252,6 +292,42 @@ func _DeviceAccessService_VerifyStandardDeviceAiAccess_Handler(srv interface{}, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceAccessService_VerifyWorkspaceDevice_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyWorkspaceDeviceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceAccessServiceServer).VerifyWorkspaceDevice(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceAccessService_VerifyWorkspaceDevice_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceAccessServiceServer).VerifyWorkspaceDevice(ctx, req.(*VerifyWorkspaceDeviceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DeviceAccessService_VerifyOrgDevice_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyOrgDeviceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceAccessServiceServer).VerifyOrgDevice(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceAccessService_VerifyOrgDevice_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceAccessServiceServer).VerifyOrgDevice(ctx, req.(*VerifyOrgDeviceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DeviceAccessService_ServiceDesc is the grpc.ServiceDesc for DeviceAccessService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -274,6 +350,14 @@ var DeviceAccessService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "VerifyStandardDeviceAiAccess",
 			Handler:    _DeviceAccessService_VerifyStandardDeviceAiAccess_Handler,
+		},
+		{
+			MethodName: "VerifyWorkspaceDevice",
+			Handler:    _DeviceAccessService_VerifyWorkspaceDevice_Handler,
+		},
+		{
+			MethodName: "VerifyOrgDevice",
+			Handler:    _DeviceAccessService_VerifyOrgDevice_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

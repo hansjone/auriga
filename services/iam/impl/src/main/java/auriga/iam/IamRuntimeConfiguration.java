@@ -27,6 +27,29 @@ import tools.jackson.databind.node.ObjectNode;
     "${auriga.services.iam.enabled:true}")
 public class IamRuntimeConfiguration {
   @Bean
+  DeviceBusinessAccess iamBusinessDeviceAccess(
+      IamStore store, SessionManager sessions, TokenService tokens, StandardDevices standard) {
+    var devices = new DeviceAccessAuthority(store, sessions, tokens).standardDevices(standard);
+    return (tenant, account, device) -> {
+      if (devices.businessCredential(tenant.toString(), account, device) == null)
+        throw new auriga.common.error.AurigaException(auriga.common.error.CommonErrors.FORBIDDEN);
+    };
+  }
+
+  @Bean
+  DeviceBusinessRequests iamBusinessDeviceRequests(
+      @org.springframework.beans.factory.annotation.Qualifier("iamBusinessDeviceAccess")
+          DeviceBusinessAccess access) {
+    return new DeviceBusinessRequests(
+        access,
+        new String[] {"/api/iam/v1/me", "/api/iam/v1/me/**"},
+        "/api/iam/v1/me/device-session",
+        "/api/iam/v1/me/device-profile",
+        "/api/iam/v1/me/desktop-report",
+        "/api/iam/v1/me/uac/credentials");
+  }
+
+  @Bean
   PlacementAuthorization iamPlacementAuthorization(
       IamStore store, SessionManager sessions, PermissionResolver permissions, Clock clock) {
     return new IamPlacementAuthorization(store, sessions, permissions, clock);
