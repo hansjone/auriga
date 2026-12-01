@@ -171,7 +171,7 @@ test('expired shell freshness cannot keep authorizing a managed instance', async
   assert.equal(f.network.sessionAvailable, false);
   assert.equal(f.network.resourceSession, undefined);
 });
-test('broker revocation clears native model credentials and managed admission immediately', async (t) => {
+test('broker revocation preserves native model credentials and closes managed admission immediately', async (t) => {
   const f = await fixture(t);
   await f.network.start();
   let key = 'live';
@@ -184,15 +184,20 @@ test('broker revocation clears native model credentials and managed admission im
     },
   });
   assert.equal(typeof detach, 'function');
+  await nextTurn();
+  const issued = key;
   f.connection.transition('revoked');
   await nextTurn();
-  // Lifecycle fences by writing the non-secret blocked marker via set().
-  assert.equal(key, '\u0001auriga-signed-out');
+  assert.equal(
+    key,
+    issued,
+    'revocation must preserve the previously saved key',
+  );
   assert.equal(f.network.sessionAvailable, false);
   assert.equal(f.network.sessionRevoked, true);
   detach();
 });
-test('foreign identity push clears model credentials and later matching shell login restores only authorized ports', async (t) => {
+test('foreign identity push preserves model credentials and later matching shell login restores only authorized ports', async (t) => {
   const f = await fixture(t);
   await f.network.start();
   let key = 'live';
@@ -204,9 +209,11 @@ test('foreign identity push clears model credentials and later matching shell lo
       key = 'cleared';
     },
   });
+  await nextTurn();
+  const issued = key;
   f.connection.transition('authenticated', { memberId: randomUUID() });
   await nextTurn();
-  assert.equal(key, '\u0001auriga-signed-out');
+  assert.equal(key, issued, 'identity mismatch must preserve the saved key');
   assert.equal(f.network.resourceSession, undefined);
   f.connection.transition('authenticated', { memberId: f.ownerId });
   await nextTurn();

@@ -53,7 +53,7 @@ it('host presentation changes preserve resource filters and selected tab', async
   expect(wrapper.get('input').element.value).toBe('keep');
   await wrapper.findAll('[role="tab"]')[1].trigger('click');
   await wrapper.setProps({ context: { ...before, locale: 'en' } });
-  await vi.waitFor(() => expect(wrapper.text()).toContain('No shared'));
+  await vi.waitFor(() => expect(wrapper.text()).toContain('No local'));
 });
 it('unchanged host snapshots and repeated active-tab clicks preserve DOM and requests', async () => {
   const fetch = vi.fn(
@@ -140,7 +140,8 @@ it('showTab switches the resource view for a host-owned tab bar', async () => {
   );
   panel.showTab('mine');
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(wrapper.text()).toContain('No shared');
+  expect(wrapper.text()).toContain('No local');
+  expect(wrapper.text()).not.toContain('No shared');
   expect(wrapper.find('[role="tab"][aria-selected="true"]').text()).toBe(
     'My resources',
   );

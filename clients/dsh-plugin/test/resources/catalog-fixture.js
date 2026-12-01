@@ -122,7 +122,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
       tenantId: who.tenantId,
       packageId,
       versionId,
-      releaseSequence: 7,
+      releaseSequence: config.releaseSequence ?? 7,
       notAfter,
       statement: {
         purpose: 'resource',
@@ -141,7 +141,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     {
       schemaVersion: 1,
       tenantId: who.tenantId,
-      revision: 1,
+      revision: config.revocationRevision ?? 1,
       issuedAt,
       expiresAt,
       revokedKids: [],
@@ -168,9 +168,9 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
       envelopeNotAfter: notAfter,
       revocationsExpiresAt: expiresAt,
       expiresAt,
-      revocationRevision: 1,
+      revocationRevision: config.revocationRevision ?? 1,
     },
-    releaseSequence: 7,
+    releaseSequence: config.releaseSequence ?? 7,
     enabled: true,
     desiredState: 'ENABLED',
     installationRevision: 1,
@@ -330,10 +330,13 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     );
     writeState();
   };
-  const desktop = desktopSkills({
-    home,
-    time,
-  });
+  const desktop =
+    config.desktop === false
+      ? undefined
+      : desktopSkills({
+          home,
+          time,
+        });
   resourceBroker(runtime, fetchImpl);
   return {
     home,

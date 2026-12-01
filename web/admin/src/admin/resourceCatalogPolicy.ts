@@ -11,9 +11,8 @@ export function effectiveReviewQuorum(
   version: Pick<CatalogVersion, 'kind' | 'risk'>,
 ) {
   const r = version.risk;
-  // Plugins always elevate; non-r1 risk also elevates. Matches riskOptions floor.
-  const elevated =
-    version.kind === 'plugin' || r.level !== 'r1' || r.minimumLevel !== 'r1';
+  // Follow server assessment; R2/R3 still require two distinct + one security.
+  const elevated = r.level !== 'r1' || r.minimumLevel !== 'r1';
   return {
     required: Math.max(r.requiredReviewers, elevated ? 2 : 1),
     security: Math.max(r.requiredSecurityReviewers, elevated ? 1 : 0),
@@ -26,13 +25,7 @@ export function effectiveReviewQuorum(
 export function riskOptions(review: CatalogReview) {
   const r = review.version.risk;
   return (['r1', 'r2', 'r3'] as const).filter(
-    (x) =>
-      rank[x] >=
-      Math.max(
-        rank[r.level],
-        rank[r.minimumLevel],
-        review.version.kind === 'plugin' ? 2 : 1,
-      ),
+    (x) => rank[x] >= Math.max(rank[r.level], rank[r.minimumLevel]),
   );
 }
 export function publicationReady(review: CatalogReview, memberId: string) {

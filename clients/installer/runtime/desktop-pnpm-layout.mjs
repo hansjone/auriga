@@ -17,7 +17,8 @@ export function desktopPnpmLayout(profile, store) {
     assertLocalPath(path);
   return [
     '--ignore-workspace',
-    '--ignore-pnpmfile',
+    // pnpm 11 remove rejects the bare option; config syntax works for all verbs.
+    '--config.ignore-pnpmfile=true',
     '--store-dir',
     store,
     '--config.node-linker=isolated',

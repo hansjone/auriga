@@ -421,7 +421,11 @@ test('kind/delivery matrix enables plugin/skill and fails closed for tool and un
     );
   assert(allowed('skill', 'text-only', 'resource.packages.upload'));
   assert(allowed('plugin', 'npm-tgz', 'resource.packages.upload'));
-  assert.equal(matrix.rules.find((r) => r.kind === 'plugin').minimumRisk, 'r2');
+  assert.equal(matrix.rules.find((r) => r.kind === 'plugin').minimumRisk, 'r1');
+  assert.equal(
+    matrix.rules.find((r) => r.kind === 'skill').commandMinimumRisk,
+    'r2',
+  );
   for (const rule of matrix.rules.filter((r) => r.kind === 'tool'))
     assert(!allowed(rule.kind, rule.delivery, 'resource.packages.upload'));
   assert(!allowed('unknown', 'text-only', 'resource.packages.upload'));

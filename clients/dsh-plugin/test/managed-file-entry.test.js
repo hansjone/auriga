@@ -366,7 +366,8 @@ test(
       jobs = [],
       sessions = new Map(),
       tools = new Map();
-    /** @type {string|undefined} */ let modelKey;
+    const modelWrites = [];
+    /** @type {string|undefined} */ let modelKey = 'fixture-prior-model-key';
     const server = createServer(async (req, res) => {
       for (const route of [...routes].sort(
         (a, b) => b.path.length - a.path.length,
@@ -412,8 +413,17 @@ test(
         prompt() {},
       },
       credentials: {
+        async resolve(ref) {
+          return {
+            value: ref === 'AURIGA_MODEL_API_KEY' ? modelKey : undefined,
+          };
+        },
         async set(ref, value) {
-          if (ref === 'AURIGA_MODEL_API_KEY') modelKey = value;
+          if (ref === 'AURIGA_MODEL_API_KEY') {
+            modelWrites.push(value);
+            assert.notEqual(value, '\u0001auriga-signed-out');
+            modelKey = value;
+          }
         },
         async unset() {
           modelKey = undefined;
@@ -522,6 +532,8 @@ test(
       'initial observation does not wait for device login',
     );
     assert.equal((await request('/auriga/bootstrap')).status, 401);
+    assert.equal(modelKey, 'fixture-prior-model-key');
+    assert.deepEqual(modelWrites, [], 'startup preserves the prior model key');
     firstExchange.release.resolve();
     const status = await until(async () => {
       const response = await request('/auriga/shell/status');
@@ -552,12 +564,10 @@ test(
       (await request('/auriga/resources/api/resource/v1/packages')).status,
       200,
     );
-    await until(
-      () =>
-        typeof modelKey === 'string' &&
-        modelKey.length > 0 &&
-        modelKey !== '\u0001auriga-signed-out' &&
-        modelKey,
+    await until(() => modelKey === modelCredential);
+    assert.ok(
+      modelWrites.length > 0,
+      'an actual new key replaces the prior value',
     );
     assert.ok(calls.some((call) => call.path === '/ai/mcp'));
     await until(() =>
@@ -611,6 +621,11 @@ test(
     beforeOutageReply.release.resolve();
     assert.equal(await duringOutage, 200);
     assert.equal(await observe(), 200);
+    assert.equal(
+      modelKey,
+      modelCredential,
+      'temporary failure preserves the model key',
+    );
 
     exchange = renewed;
     advance += 30_000;
@@ -650,6 +665,12 @@ test(
         'late HTTP ' + status,
       );
 
+      assert.equal(
+        modelKey,
+        modelCredential,
+        'revocation preserves the model key',
+      );
+
       if (status === 401) {
         current = {
           ...current,
@@ -663,6 +684,12 @@ test(
     }
 
     await unmount();
+    assert.equal(modelKey, modelCredential, 'shutdown preserves the model key');
+    assert.deepEqual(
+      modelWrites,
+      [modelCredential],
+      'refresh and invalidation never rewrite an unchanged key',
+    );
     const reload = pause();
     cleanup.unshift(() => reload.release.resolve());
     exchange = { ...current, status: 403, pause: reload };

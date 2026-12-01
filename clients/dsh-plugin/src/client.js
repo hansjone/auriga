@@ -134,6 +134,8 @@ window.__ModuleLoader__.load({
       tab_team_short: '团队',
       tab_inbox: '收件箱',
       tab_settings: '设置',
+      tab_appearance: '外观',
+      appearanceUnavailable: '外观暂不可用。',
       nav_expand: '展开导航',
       nav_collapse: '收起导航',
       nav_label: 'Auriga 导航',
@@ -182,9 +184,11 @@ window.__ModuleLoader__.load({
       loginModalTitle: '登录 Auriga DSH',
       switchToTeamLogin: '使用团队账号登录',
       switchToUacLogin: '使用公司扫码登录',
-      skipLocalDsh: '跳过，使用本地 DSH',
+      otherLoginMethods: '其他登录方式',
+      skipLocalDsh: '暂不登录',
+      uacRefresh: '点击刷新',
       launcherSettings: '设置',
-      launcherSignIn: '登录 Auriga',
+      launcherSignIn: '未登录',
       launcherUnknown: '身份状态未知',
       launcherLocal: '本地身份已登录',
       launcherLocalSignedOut: '本地身份未登录',
@@ -264,7 +268,7 @@ window.__ModuleLoader__.load({
       overviewConsentAction: '去处理',
       overviewConsentDetail: ' 项',
       cap_market_desc: '发现插件与技能，拓展 AI 能力。',
-      cap_mine_desc: '管理已安装的插件与技能。',
+      cap_mine_desc: '查看插件状态与管理技能；插件安装后请前往 DSH 管理。',
       cap_team_desc: '连接团队能力，协同完成工作。',
       cap_inbox_desc: '查看成员消息与请求。',
       loginDetails: '错误详情',
@@ -402,6 +406,8 @@ window.__ModuleLoader__.load({
       tab_team_short: 'Team',
       tab_inbox: 'Inbox',
       tab_settings: 'Settings',
+      tab_appearance: 'Appearance',
+      appearanceUnavailable: 'Appearance settings are unavailable.',
       nav_expand: 'Expand navigation',
       nav_collapse: 'Collapse navigation',
       nav_label: 'Auriga navigation',
@@ -458,9 +464,11 @@ window.__ModuleLoader__.load({
       loginModalTitle: 'Sign in to Auriga DSH',
       switchToTeamLogin: 'Sign in with team account',
       switchToUacLogin: 'Use company QR sign-in',
-      skipLocalDsh: 'Skip, use local DSH',
+      otherLoginMethods: 'Other sign-in methods',
+      skipLocalDsh: 'Not now',
+      uacRefresh: 'Tap to refresh',
       launcherSettings: 'Settings',
-      launcherSignIn: 'Sign in to Auriga',
+      launcherSignIn: 'Signed out',
       launcherUnknown: 'Identity status unknown',
       launcherLocal: 'Local identity signed in',
       launcherLocalSignedOut: 'Local identity signed out',
@@ -547,7 +555,8 @@ window.__ModuleLoader__.load({
       overviewConsentAction: 'Review',
       overviewConsentDetail: ' items',
       cap_market_desc: 'Discover plugins and skills to extend AI capabilities.',
-      cap_mine_desc: 'Manage installed plugins and skills.',
+      cap_mine_desc:
+        'Monitor plugins and manage skills; manage installed plugins in DSH.',
       cap_team_desc: 'Connect team capabilities and collaborate.',
       cap_inbox_desc: 'Review member messages and requests.',
       loginDetails: 'Error details',
@@ -578,13 +587,13 @@ window.__ModuleLoader__.load({
     };
     const css = `
 :where(.auriga-shell,.auriga-login-modal,.auriga-launcher-root){--auriga-line:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 36%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 50%,var(--dsw-alias-bg-layer-1,Canvas))}
-.auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(392px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:24px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 0 0 100vmax #0006}
+.auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(320px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 0 0 100vmax #0006}
 
 .auriga-shell{box-sizing:border-box;color:var(--dsw-alias-label-primary,inherit);font:inherit;min-width:0}
-.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close){font:inherit;padding:5px 10px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);cursor:pointer}
-.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close):hover,.auriga-tabs-fallback button:hover{background:var(--dsw-alias-interactive-bg-hover,transparent)}
-.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close):focus-visible,.auriga-nav-item:focus-visible,.auriga-nav-toggle:focus-visible,.auriga-settings-nav-item:focus-visible,.auriga-setting-icon-btn:focus-visible,.auriga-tabs-fallback button:focus-visible,.auriga-login-switch:focus-visible,.auriga-login-skip:focus-visible,.auriga-login-close:focus-visible,.auriga-shell summary:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,currentColor));outline-offset:2px}
-.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-close):disabled{opacity:.5;cursor:default}
+.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-link,.auriga-login-close,.auriga-login-uac-refresh){font:inherit;padding:5px 10px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);cursor:pointer}
+.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-link,.auriga-login-close,.auriga-login-uac-refresh):hover,.auriga-tabs-fallback button:hover{background:var(--dsw-alias-interactive-bg-hover,transparent)}
+.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-link,.auriga-login-close,.auriga-login-uac-refresh):focus-visible,.auriga-nav-item:focus-visible,.auriga-nav-toggle:focus-visible,.auriga-settings-nav-item:focus-visible,.auriga-setting-icon-btn:focus-visible,.auriga-tabs-fallback button:focus-visible,.auriga-login-switch:focus-visible,.auriga-login-skip:focus-visible,.auriga-login-link:focus-visible,.auriga-login-close:focus-visible,.auriga-login-uac-refresh:focus-visible,.auriga-shell summary:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,currentColor));outline-offset:2px}
+.auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-link,.auriga-login-close,.auriga-login-uac-refresh):disabled{opacity:.5;cursor:default}
 .auriga-shell-status{padding:14px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .auriga-settings{box-sizing:border-box;height:100%;min-height:0;padding:0;font-size:14px;line-height:1.5;display:flex;flex-direction:column;overflow:hidden}
 .auriga-settings>h2{font-size:22px;font-weight:600;margin:0 0 8px;padding:16px 24px 0;flex:none}
@@ -918,41 +927,47 @@ window.__ModuleLoader__.load({
 .auriga-tabpanel>.auriga-settings{flex:1;min-height:0}
 .auriga-tabpanel:has(>.auriga-overview):not([hidden]){overflow:hidden;display:flex;flex-direction:column;padding:0}
 .auriga-tabpanel>.auriga-overview{flex:1;min-height:0}
+.auriga-appearance-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
+.auriga-appearance-page>:first-child{min-width:0}
 
-.auriga-platform-login-dialog{width:min(392px,calc(100vw - 32px));max-width:calc(100vw - 32px);border-radius:12px}
-.auriga-login-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
-.auriga-login-title{margin:0;font-size:16px;font-weight:600;line-height:1.4;color:var(--dsw-alias-label-primary,inherit);text-align:left}
+.auriga-platform-login-dialog{width:min(320px,calc(100vw - 32px));max-width:calc(100vw - 32px);border-radius:12px}
+.auriga-login-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:2px}
+.auriga-login-title{margin:0;font-size:15px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary,inherit);text-align:left}
 .auriga-login-close{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:18px;line-height:1;cursor:pointer}
 .auriga-login-close:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,inherit)}
-.auriga-login-content{display:flex;flex-direction:column;gap:16px;min-width:0}
-.auriga-login-stage{min-height:248px;display:flex;flex-direction:column;justify-content:center;min-width:0}
-.auriga-login-content .auriga-login-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none;gap:12px}
-.auriga-login-uac-idle,.auriga-login-uac-qr{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;width:100%}
-.auriga-login-uac-icon{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:14px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1));color:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary,inherit))}
-.auriga-shell button.auriga-login-primary-btn,.auriga-login-uac-idle .auriga-login-primary-btn{min-width:168px;min-height:38px;padding:8px 20px;font-weight:500}
-.auriga-login-uac-meta{display:flex;flex-direction:column;align-items:center;gap:4px}
-.auriga-login-uac-hint{margin:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}
-.auriga-login-uac-ttl{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-login-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary,var(--dsw-alias-state-warn-label,inherit));text-align:center}
-.auriga-login-card .auriga-scan{display:flex;flex-direction:column;align-items:center;gap:16px;width:100%}
+.auriga-login-content{display:flex;flex-direction:column;gap:14px;min-width:0}
+.auriga-login-stage{min-height:220px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.auriga-login-content .auriga-login-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none;gap:10px}
+.auriga-login-uac-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;width:100%;min-height:220px}
+.auriga-login-uac-frame{box-sizing:border-box;position:relative;width:160px;height:160px;flex:none;display:flex;align-items:center;justify-content:center;background:#fff;overflow:hidden}
+.auriga-login-uac-frame svg{display:block}
+.auriga-login-uac-placeholder{width:100%;height:100%;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12)) 80%,#fff)}
+.auriga-login-uac-refresh{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:100%;height:100%;margin:0;padding:0;border:0;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1)) 70%,#fff);color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1.35;cursor:pointer}
+.auriga-login-uac-refresh:hover{color:var(--dsw-alias-label-primary,inherit)}
+.auriga-login-uac-refresh:disabled{opacity:.6;cursor:default}
+.auriga-login-uac-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;font-size:12px;font-weight:500;line-height:1.4;background:rgba(255,255,255,.92);color:#111}
+.auriga-login-ttl{width:160px;height:2px;border-radius:1px;background:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 12%,transparent);overflow:hidden}
+.auriga-login-ttl>span{display:block;height:100%;border-radius:inherit;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary,#4a7c9b)) 55%,transparent);transform-origin:left center;transition:transform .2s linear}
+.auriga-login-uac-caption,.auriga-login-uac-ttl{margin:0;font-size:12px;font-weight:400;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit)}
+.auriga-login-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit);text-align:center;max-width:240px}
+.auriga-login-card .auriga-scan{display:flex;flex-direction:column;align-items:center;gap:12px;width:100%}
 .auriga-login-card .auriga-qr{align-self:center;width:auto;height:auto;margin:0;border:0;border-radius:0;overflow:visible;background:transparent;display:flex;flex-direction:column;align-items:center}
-.auriga-login-card .auriga-qr-frame{position:relative;display:inline-flex;padding:8px;border-radius:10px;background:#fff;border:1px solid rgba(0,0,0,.3);overflow:hidden}
-.auriga-login-card .auriga-qr svg{display:block;border-radius:4px}
-.auriga-login-card .auriga-qr figcaption{position:static;margin-top:10px;padding:0;text-align:center;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:13px}
-.auriga-login-card .auriga-qr .auriga-qr-overlay{position:absolute;inset:0;margin:0;border-radius:10px;background:rgba(255,255,255,.92);color:#111}
-.auriga-login-card .auriga-scan form{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:12px}
-.auriga-login-card .auriga-scan form h4{margin:0;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
-.auriga-login-card .auriga-scan form label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-login-card .auriga-scan form input:not([type=checkbox]),.auriga-login-card .auriga-scan form select{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px}
-.auriga-login-card .auriga-scan form button[type=submit]{width:100%;min-height:38px;margin-top:4px;border-radius:8px;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,transparent));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,inherit);font-weight:500}
-.auriga-login-card>.auriga-actions{justify-content:center;margin-top:4px}
-.auriga-login-switch-wrap{display:flex;justify-content:center}
-.auriga-login-switch{margin:0;padding:4px 6px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:color .15s ease}
-.auriga-login-switch:hover{color:var(--dsw-alias-label-primary,inherit)}
-.auriga-login-switch:disabled{opacity:.5;cursor:default}
-.auriga-login-footer{display:flex;justify-content:center;padding-top:14px;border-top:1px solid var(--auriga-line)}
-.auriga-login-skip{margin:0;padding:4px 8px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:13px;line-height:1.4;cursor:pointer;transition:color .15s ease}
-.auriga-login-skip:hover{color:var(--dsw-alias-label-primary,inherit)}
+.auriga-login-card .auriga-qr-frame{position:relative;display:inline-flex;padding:0;border-radius:0;background:#fff;border:0;overflow:hidden}
+.auriga-login-card .auriga-qr svg{display:block}
+.auriga-login-card .auriga-qr figcaption{position:static;margin-top:8px;padding:0;text-align:center;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:12px}
+.auriga-login-card .auriga-qr .auriga-qr-overlay{position:absolute;inset:0;margin:0;border-radius:0;background:rgba(255,255,255,.92);color:#111}
+.auriga-login-card .auriga-scan form{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:10px}
+.auriga-login-card .auriga-scan form h4{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
+.auriga-login-card .auriga-scan form label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
+.auriga-login-card .auriga-scan form input:not([type=checkbox]),.auriga-login-card .auriga-scan form select{box-sizing:border-box;width:100%;padding:7px 10px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px}
+.auriga-login-card .auriga-scan form button[type=submit]{width:100%;min-height:34px;margin-top:2px;border-radius:6px;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,transparent));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,inherit);font-weight:500}
+.auriga-login-card>.auriga-actions{justify-content:center;margin-top:2px}
+.auriga-login-switch-wrap{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+.auriga-login-footer{display:flex;align-items:center;justify-content:center;gap:8px;padding-top:2px}
+.auriga-login-footer-sep{width:1px;height:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 18%,transparent);flex:none}
+.auriga-login-link,.auriga-login-switch,.auriga-login-skip{margin:0;padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:color .15s ease}
+.auriga-login-link:hover,.auriga-login-switch:hover,.auriga-login-skip:hover{color:var(--dsw-alias-label-secondary,inherit)}
+.auriga-login-link:disabled,.auriga-login-switch:disabled,.auriga-login-skip:disabled{opacity:.5;cursor:default}
 `;
     function failure(reason = 'unavailable') {
       if (
@@ -2711,6 +2726,7 @@ window.__ModuleLoader__.load({
           for (const listener of identityListeners) listener(signedOutRoute);
         };
         let desktopCatalog;
+        let catalogSuspended = false;
         let shellReadSequence = 0;
         let latestShellRead = 0;
         // Local logout fence: ignore authenticated status/catalog while the
@@ -2733,16 +2749,19 @@ window.__ModuleLoader__.load({
             return;
           if (shellSignOutFence && status.loggedIn) return;
           latestShellRead = sequence;
-          // Transient disconnects keep the existing account scope; definitive
-          // revocation, expiry or sign-out must invalidate the visible cache.
+          // Sign-out and temporary access failures revoke authority, not the
+          // last successful resource presentation. Keep the account-scoped
+          // cache until a real identity change or an explicit resource refresh.
           if (
             !status.loggedIn ||
             ['signed_out', 'revoked', 'reauth_required'].includes(
               status.platform,
             )
           ) {
-            if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
-            desktopCatalog = undefined;
+            if (desktopCatalog) {
+              catalogSuspended = true;
+              verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+            }
             emit();
             return;
           }
@@ -2756,11 +2775,23 @@ window.__ModuleLoader__.load({
           if (
             desktopCatalog?.ownerId === ownerId &&
             desktopCatalog?.generation === generation
-          )
+          ) {
+            if (
+              catalogSuspended &&
+              !status.statusStale &&
+              !status.recovering &&
+              (status.platform === undefined ||
+                status.platform === 'authenticated')
+            ) {
+              catalogSuspended = false;
+              verifiedPanel()?.resumeCatalog?.(desktopCatalog);
+            }
             return;
+          }
           // Real generation change (identity/device fence) replaces the scope.
           if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
           desktopCatalog = Object.freeze({ ownerId, generation });
+          catalogSuspended = false;
           emit();
           if (
             !desktopCatalog ||
@@ -2793,7 +2824,13 @@ window.__ModuleLoader__.load({
               }
               panel = verifiedPanel();
             }
-            if (disposed || desktopCatalog !== scope) return;
+            if (
+              disposed ||
+              desktopCatalog !== scope ||
+              catalogSuspended ||
+              shellSignOutFence
+            )
+              return;
             panel?.prefetchCatalog?.({
               mode: 'connect',
               protocol: 1,
@@ -3044,6 +3081,16 @@ window.__ModuleLoader__.load({
             placement: 'bottom',
           },
           {
+            id: 'appearance',
+            labelKey: 'tab_appearance',
+            shortLabelKey: 'tab_appearance',
+            icon: 'Palette',
+            route: 'appearance',
+            group: 'system',
+            order: 15,
+            placement: 'bottom',
+          },
+          {
             id: 'settings',
             labelKey: 'tab_settings',
             shortLabelKey: 'tab_settings',
@@ -3280,6 +3327,36 @@ window.__ModuleLoader__.load({
                 }),
                 h('path', { key: 'b', d: 'M9 3v18' }),
                 h('path', { key: 'c', d: 'm16 15-3-3 3-3' }),
+              ],
+              props,
+            ),
+          RefreshCw: (props) =>
+            lucideIcon(
+              [
+                h('path', {
+                  key: 'a',
+                  d: 'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8',
+                }),
+                h('path', { key: 'b', d: 'M21 3v5h-5' }),
+                h('path', {
+                  key: 'c',
+                  d: 'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16',
+                }),
+                h('path', { key: 'd', d: 'M8 16H3v5' }),
+              ],
+              { width: 20, height: 20, ...props },
+            ),
+          Palette: (props) =>
+            lucideIcon(
+              [
+                h('circle', { key: 'a', cx: '13.5', cy: '6.5', r: '.5' }),
+                h('circle', { key: 'b', cx: '17.5', cy: '10.5', r: '.5' }),
+                h('circle', { key: 'c', cx: '8.5', cy: '7.5', r: '.5' }),
+                h('circle', { key: 'd', cx: '6.5', cy: '12.5', r: '.5' }),
+                h('path', {
+                  key: 'e',
+                  d: 'M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z',
+                }),
               ],
               props,
             ),
@@ -3615,12 +3692,26 @@ window.__ModuleLoader__.load({
               });
           };
           const signedIn = uac.state === 'authenticated';
+          const challengeStarted = React.useRef(null);
+          const [, setTtlTick] = React.useState(0);
           React.useEffect(() => {
-            if (modal || !active || opened.current || uac.reason) return;
+            if (!active || opened.current || uac.reason) return;
             opened.current = true;
-            if (!signedIn && !challenge && !uac.lastOutcome)
+            if (!signedIn && !challenge && (modal || !uac.lastOutcome))
               run('auriga/uac/start');
-          }, [modal, active, signedIn, challenge, uac.reason]);
+          }, [active, signedIn, challenge, uac.reason, modal, uac.lastOutcome]);
+          React.useEffect(() => {
+            if (!modal || !pending || !challenge?.expiresAt) return undefined;
+            if (challengeStarted.current?.id !== challenge.id) {
+              challengeStarted.current = {
+                id: challenge.id,
+                at: Date.now(),
+                expiresAt: Date.parse(challenge.expiresAt),
+              };
+            }
+            const timer = setInterval(() => setTtlTick((n) => n + 1), 200);
+            return () => clearInterval(timer);
+          }, [modal, pending, challenge?.id, challenge?.expiresAt]);
           if (uac.reason)
             return h(Blocked, {
               tone: 'warning',
@@ -3645,47 +3736,84 @@ window.__ModuleLoader__.load({
               )
             : 0;
           if (modal && !signedIn) {
-            const modalError =
-              error ||
-              (challenge &&
+            const needsRefresh =
               !pending &&
-              challenge.state !== 'cancelled' &&
-              challenge.state !== 'authenticated'
-                ? t('uac_' + challenge.state) +
-                  (challenge.failureCode === 'owner_mismatch'
-                    ? ' · ' + t('ownerMismatch')
-                    : '')
+              !!challenge &&
+              ['expired', 'denied', 'rejected', 'failed', 'cancelled'].includes(
+                challenge.state,
+              );
+            const blockingError =
+              error ||
+              (needsRefresh && challenge.failureCode === 'owner_mismatch'
+                ? t('ownerMismatch')
                 : '') ||
               (uac.lastOutcome && uac.lastOutcome.startsWith('revalidation')
                 ? t('uacExpiredRescan')
-                : '') ||
-              (diagnosticKey ? t(diagnosticKey) : '');
+                : '');
+            const started = challengeStarted.current;
+            const expiresAt = challenge?.expiresAt
+              ? Date.parse(challenge.expiresAt)
+              : NaN;
+            const totalMs =
+              started?.id === challenge?.id &&
+              Number.isFinite(expiresAt) &&
+              expiresAt > started.at
+                ? expiresAt - started.at
+                : Number.isFinite(expiresAt)
+                  ? Math.max(expiresAt - Date.now(), 1)
+                  : 1;
+            const remainingMs = Number.isFinite(expiresAt)
+              ? Math.max(0, expiresAt - Date.now())
+              : 0;
+            const ttlRatio = pending
+              ? Math.max(0, Math.min(1, remainingMs / totalMs))
+              : 0;
+            const overlayText =
+              challenge?.state === 'scanned'
+                ? t('uac_scanned')
+                : challenge?.state === 'verifying'
+                  ? t('uac_verifying')
+                  : '';
+            const showRefresh =
+              needsRefresh ||
+              (!pending && !busy && !challenge && !!blockingError);
             return h(
               'section',
               {
                 className: 'auriga-card auriga-login-card',
                 'aria-label': t('uacTab'),
               },
-              pending
-                ? h(
-                    'div',
-                    { className: 'auriga-login-uac-qr' },
-                    challenge.qr &&
-                      h(
-                        'figure',
+              h(
+                'div',
+                { className: 'auriga-login-uac-panel' },
+                h(
+                  'div',
+                  {
+                    className: 'auriga-login-uac-frame',
+                    'data-state':
+                      challenge?.state || (busy ? 'loading' : 'idle'),
+                  },
+                  showRefresh
+                    ? h(
+                        'button',
                         {
-                          className: 'auriga-qr',
-                          'data-state': challenge.state,
+                          type: 'button',
+                          className: 'auriga-login-uac-refresh',
+                          disabled: busy,
+                          onClick: () => run('auriga/uac/start'),
                         },
-                        h(
-                          'div',
-                          { className: 'auriga-qr-frame' },
+                        h(AurigaIcons.RefreshCw, { 'aria-hidden': true }),
+                        t('uacRefresh'),
+                      )
+                    : challenge?.qr && pending
+                      ? [
                           h(
                             'svg',
                             {
+                              key: 'qr',
                               viewBox: `0 0 ${challenge.qr.size} ${challenge.qr.size}`,
-                              width: 180,
-                              height: 180,
+                              width: 160,
+                              height: 160,
                               role: 'img',
                               'aria-label': t('uacQr'),
                             },
@@ -3694,78 +3822,66 @@ window.__ModuleLoader__.load({
                               height: challenge.qr.size,
                               fill: '#fff',
                             }),
-                            h('path', { d: challenge.qr.path, fill: '#000' }),
+                            h('path', {
+                              d: challenge.qr.path,
+                              fill: '#000',
+                            }),
                           ),
-                          challenge.state === 'scanned' &&
+                          overlayText &&
                             h(
-                              'figcaption',
-                              { className: 'auriga-qr-overlay' },
-                              t('uac_scanned'),
+                              'div',
+                              {
+                                key: 'overlay',
+                                className: 'auriga-login-uac-overlay',
+                                role: 'status',
+                              },
+                              overlayText,
                             ),
-                        ),
-                      ),
-                    h(
-                      'div',
-                      { className: 'auriga-login-uac-meta' },
-                      h(
-                        'p',
-                        {
-                          role: 'status',
-                          'aria-live': 'polite',
-                          className: 'auriga-login-uac-hint',
-                        },
-                        t('uac_' + challenge.state),
-                      ),
-                      h(
-                        'p',
-                        { className: 'auriga-login-uac-ttl' },
-                        t('uacValidity') + ' ' + seconds + 's',
-                      ),
-                    ),
-                    error &&
-                      h(
-                        'p',
-                        { role: 'alert', className: 'auriga-login-error' },
-                        error,
-                      ),
-                    h(
-                      Action,
-                      {
-                        disabled: busy,
-                        onClick: () =>
-                          run('auriga/uac/cancel', { id: challenge.id }),
-                      },
-                      t('cancel'),
-                    ),
-                  )
-                : h(
-                    'div',
-                    { className: 'auriga-login-uac-idle' },
-                    h(
-                      'div',
-                      {
-                        className: 'auriga-login-uac-icon',
-                        'aria-hidden': true,
-                      },
-                      h(AurigaIcons.ScanQrCode),
-                    ),
-                    modalError &&
-                      h(
-                        'p',
-                        { role: 'alert', className: 'auriga-login-error' },
-                        modalError,
-                      ),
-                    h(
-                      Action,
-                      {
-                        primary: true,
-                        className: 'auriga-login-primary-btn',
-                        disabled: busy,
-                        onClick: () => run('auriga/uac/start'),
-                      },
-                      t('uacTab'),
-                    ),
+                        ]
+                      : pending && overlayText
+                        ? h(
+                            'div',
+                            {
+                              className: 'auriga-login-uac-overlay',
+                              role: 'status',
+                            },
+                            overlayText,
+                          )
+                        : h('div', {
+                            className: 'auriga-login-uac-placeholder',
+                            'aria-hidden': true,
+                          }),
+                ),
+                h(
+                  'div',
+                  {
+                    className: 'auriga-login-ttl',
+                    role: 'progressbar',
+                    'aria-valuemin': 0,
+                    'aria-valuemax': 100,
+                    'aria-valuenow': Math.round(ttlRatio * 100),
+                    'aria-hidden': !pending,
+                  },
+                  h('span', {
+                    style: { transform: `scaleX(${ttlRatio})` },
+                  }),
+                ),
+                h(
+                  'p',
+                  {
+                    className: 'auriga-login-uac-caption',
+                    role: 'status',
+                    'aria-live': 'polite',
+                  },
+                  t('uacTab'),
+                ),
+                blockingError &&
+                  h(
+                    'p',
+                    { role: 'alert', className: 'auriga-login-error' },
+                    blockingError,
                   ),
+              ),
             );
           }
           return h(
@@ -4288,33 +4404,34 @@ window.__ModuleLoader__.load({
                       ),
                     ),
             ),
-            showSwitch &&
-              h(
-                'div',
-                { className: 'auriga-login-switch-wrap' },
+            h(
+              'div',
+              { className: 'auriga-login-footer' },
+              showSwitch &&
                 h(
                   'button',
                   {
                     type: 'button',
-                    className: 'auriga-login-switch',
+                    className: 'auriga-login-link',
                     onClick: () =>
                       switchMode(activeTab === 'uac' ? 'platform' : 'uac'),
                   },
                   t(
                     activeTab === 'uac'
-                      ? 'switchToTeamLogin'
+                      ? 'otherLoginMethods'
                       : 'switchToUacLogin',
                   ),
                 ),
-              ),
-            h(
-              'div',
-              { className: 'auriga-login-footer' },
+              showSwitch &&
+                h('span', {
+                  className: 'auriga-login-footer-sep',
+                  'aria-hidden': true,
+                }),
               h(
                 'button',
                 {
                   type: 'button',
-                  className: 'auriga-login-skip',
+                  className: 'auriga-login-link auriga-login-skip',
                   onClick: skip,
                 },
                 t('skipLocalDsh'),
@@ -4512,8 +4629,8 @@ window.__ModuleLoader__.load({
                       'svg',
                       {
                         viewBox: `0 0 ${inline.qr.size} ${inline.qr.size}`,
-                        width: modal ? 180 : 168,
-                        height: modal ? 180 : 168,
+                        width: modal ? 160 : 168,
+                        height: modal ? 160 : 168,
                         role: 'img',
                         'aria-label': t('uacQr'),
                       },
@@ -5282,7 +5399,7 @@ window.__ModuleLoader__.load({
             phase?.status && phase.status !== 'ready' && notice(phase, retry),
           );
         }
-        function Main() {
+        function Main({ renderSlot } = {}) {
           const [desktop, desktopAction] = useDesktopUpdate();
           const host = useHostState();
           const [phase, retry] = useBootstrap(true);
@@ -5319,16 +5436,18 @@ window.__ModuleLoader__.load({
             : boot?.mode === 'managed' && boot.connection?.connected === true;
           const catalogSession =
             boot?.mode === 'connect' &&
-            desktopCatalog?.ownerId === shell?.account?.subject &&
-            desktopCatalog?.generation === catalogGenerationOf(shell?.account)
+            desktopCatalog &&
+            (!shell?.account?.subject ||
+              (desktopCatalog.ownerId === shell.account.subject &&
+                desktopCatalog.generation ===
+                  catalogGenerationOf(shell.account)))
               ? desktopCatalog
               : undefined;
           const resourcesReady =
             !!boot &&
             (boot.mode === 'managed' ||
               (boot.mode === 'connect' &&
-                shell?.loggedIn === true &&
-                (!shell.account?.subject || !!catalogSession)));
+                (!!catalogSession || shell?.loggedIn === true)));
           React.useEffect(() => {
             const el = ref.current;
             if (!el || !boot) return;
@@ -5360,7 +5479,12 @@ window.__ModuleLoader__.load({
             const onNotify = (ev) => notify(ev.detail);
             const onAuth = () => {
               setAuthRequired(true);
-              if (local) reloadShell();
+              if (local) {
+                catalogSuspended = !!desktopCatalog;
+                if (desktopCatalog)
+                  verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+                reloadShell();
+              }
             };
             el.addEventListener('auriga-navigate', onNav);
             el.addEventListener('auriga-notify', onNotify);
@@ -5378,6 +5502,18 @@ window.__ModuleLoader__.load({
               if (index >= 0) cleanups.splice(index, 1);
             };
           }, [boot]);
+          React.useEffect(() => {
+            // A previous resource 401 is not a permanent UI state. The host's
+            // recovered session clears the notice without a browser refresh.
+            if (
+              shell?.loggedIn === true &&
+              !shell.statusStale &&
+              !shell.recovering &&
+              (shell.platform === undefined ||
+                shell.platform === 'authenticated')
+            )
+              setAuthRequired(false);
+          }, [shell]);
           React.useEffect(() => {
             const el = ref.current;
             if (tab === 'market' || tab === 'mine') el?.showTab?.(tab);
@@ -5625,6 +5761,24 @@ window.__ModuleLoader__.load({
             ),
             panel('inbox', h(ConsentSection)),
             panel(
+              'appearance',
+              tab === 'appearance' &&
+                h(
+                  'div',
+                  {
+                    className: 'auriga-appearance-page',
+                    'data-testid': 'auriga-appearance',
+                  },
+                  typeof renderSlot === 'function'
+                    ? renderSlot('auriga.appearance.body', {})
+                    : h(
+                        'p',
+                        { className: 'auriga-muted', role: 'status' },
+                        t('appearanceUnavailable'),
+                      ),
+                ),
+            ),
+            panel(
               'settings',
               tab === 'settings' &&
                 h(Settings, {
@@ -5670,7 +5824,7 @@ window.__ModuleLoader__.load({
         );
         // Public sidebar brand slots (single, root scope). A dynamically
         // registered occupant shadows the shipped brand; disposal restores it.
-        const BrandMark = ({ size = 24 }) =>
+        const BrandMark = ({ size = 24, className } = {}) =>
           h(
             'svg',
             {
@@ -5679,7 +5833,9 @@ window.__ModuleLoader__.load({
               viewBox: '0 0 64 64',
               fill: 'none',
               'aria-hidden': true,
-              className: 'auriga-brand-mark',
+              className: ['auriga-brand-mark', className]
+                .filter(Boolean)
+                .join(' '),
             },
             h('rect', { width: 64, height: 64, rx: 16, fill: '#10283b' }),
             // Regular pentagon centred on (32,33), circumradius 21.
@@ -5703,7 +5859,13 @@ window.__ModuleLoader__.load({
               [19.66, 49.99],
               [12.03, 26.51],
             ].map(([cx, cy]) =>
-              h('circle', { key: cx, cx, cy, r: 3, fill: '#8fb9d6' }),
+              h('circle', {
+                key: `${cx},${cy}`,
+                cx,
+                cy,
+                r: 3,
+                fill: '#8fb9d6',
+              }),
             ),
           );
         const BrandName = () =>
@@ -5718,6 +5880,18 @@ window.__ModuleLoader__.load({
             ),
           'auriga-shell: brand mark',
         );
+        effect(() => {
+          try {
+            return ctx.slots.inject('conversation.hero.brand.mark', () =>
+              ctx.slots.register(
+                { name: 'conversation.hero.brand.mark', priority: -1 },
+                BrandMark,
+              ),
+            );
+          } catch {
+            /* Older hosts without the hero brand seat keep the shipped mark. */
+          }
+        }, 'auriga-shell: hero brand mark');
         effect(
           () =>
             ctx.slots.inject('sidebar.brand.name', () =>
@@ -5777,31 +5951,10 @@ window.__ModuleLoader__.load({
           const primaryLabel = signedIn
             ? displayName || empNo || t('launcherSignedIn')
             : t(unknown ? 'launcherUnknown' : 'launcherSignIn');
-          const localLabel = t(
-            uacSignedIn
-              ? 'launcherLocal'
-              : !uac || uac.reason
-                ? 'launcherLocalUnknown'
-                : hasLocalUac
-                  ? 'launcherLocalSignedOut'
-                  : 'launcherLocalUnconfigured',
-          );
-          const secondaryLabel = signedIn
-            ? displayName && empNo && !displayName.includes(empNo)
+          const secondaryLabel =
+            signedIn && displayName && empNo && !displayName.includes(empNo)
               ? empNo
-              : ''
-            : [
-                localLabel,
-                t(
-                  !shell
-                    ? 'launcherPlatformUnknown'
-                    : platformSignedIn
-                      ? shell.connected
-                        ? 'launcherPlatform'
-                        : 'launcherPlatformSignedIn'
-                      : 'launcherPlatformOffline',
-                ),
-              ].join('，');
+              : '';
           const avatarGlyph = signedIn
             ? displayName
               ? Array.from(displayName)[0].toUpperCase()
@@ -5865,6 +6018,7 @@ window.__ModuleLoader__.load({
                   ? h(IconEllipsisOutlineMedium, { size: 14 })
                   : '?',
           );
+          const signedOutClick = !signedIn;
           const triggerButton = h(
             'button',
             {
@@ -5873,13 +6027,19 @@ window.__ModuleLoader__.load({
               className: 'auriga-launcher-trigger',
               'data-collapsed': !wide ? 'true' : undefined,
               'data-signed-out': !signedIn && !unknown ? 'true' : undefined,
-              'aria-label': t('launcherMenu'),
-              'aria-haspopup': 'menu',
-              'aria-expanded': open,
+              'aria-label': signedOutClick ? primaryLabel : t('launcherMenu'),
+              ...(signedOutClick
+                ? {}
+                : {
+                    'aria-haspopup': 'menu',
+                    'aria-expanded': open,
+                  }),
               title: secondaryLabel
                 ? primaryLabel + ' (' + secondaryLabel + ')'
                 : primaryLabel,
-              onClick: () => setOpen((value) => !value),
+              onClick: signedOutClick
+                ? beginSignIn
+                : () => setOpen((value) => !value),
             },
             avatarNode,
             wide &&
@@ -5895,6 +6055,12 @@ window.__ModuleLoader__.load({
                   ),
               ),
           );
+          if (signedOutClick)
+            return h(
+              'div',
+              { className: 'auriga-launcher-root' },
+              triggerButton,
+            );
           const items = [
             {
               id: 'settings',
@@ -5906,17 +6072,6 @@ window.__ModuleLoader__.load({
                 ? { shortcut: settingsShortcut }
                 : {}),
             },
-            ...(!signedIn
-              ? [
-                  {
-                    id: 'signin',
-                    label: t('launcherSignIn'),
-                    ...(IconUserOutlineMedium
-                      ? { icon: h(IconUserOutlineMedium, { size: 16 }) }
-                      : {}),
-                  },
-                ]
-              : []),
             ...(uacSignedIn || platformSignedIn
               ? [
                   {
@@ -5932,8 +6087,6 @@ window.__ModuleLoader__.load({
               setOpen(false);
               trigger.current?.focus();
               openSettings?.();
-            } else if (id === 'signin') {
-              beginSignIn();
             } else if (id === 'signout') {
               signOut();
             }
@@ -6038,11 +6191,39 @@ window.__ModuleLoader__.load({
           }
         }, 'auriga-shell: platform login');
         let launchSelected = false;
+        try {
+          const appearance = require('auriga-dsh/appearance');
+          let standaloneDreamSkin = false;
+          try {
+            require('dsh-dream-skin');
+            standaloneDreamSkin = true;
+          } catch {
+            /* Standalone dream-skin client is absent — Auriga owns appearance. */
+          }
+          if (
+            !standaloneDreamSkin &&
+            typeof appearance?.install === 'function'
+          ) {
+            appearance.install(ctx);
+          }
+        } catch {
+          /* client.js loaded alone (tests) — appearance bundle optional. */
+        }
         effect(
           () =>
             ctx.slots.inject('main', () => {
               const unregister = ctx.slots.register(
-                { name: 'main', key: PANEL_ID, locale: NS },
+                {
+                  name: 'main',
+                  key: PANEL_ID,
+                  locale: NS,
+                  children: {
+                    'auriga.appearance.body': {
+                      kind: 'single',
+                      scope: 'root',
+                    },
+                  },
+                },
                 Main,
               );
               // The browser retains this fragment through native admission.

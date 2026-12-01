@@ -15,7 +15,7 @@ test('registry lists top and bottom placements in order', () => {
   );
   assert.deepEqual(
     registry.list('bottom').map((item) => item.id),
-    ['inbox', 'settings'],
+    ['inbox', 'appearance', 'settings'],
   );
 });
 
@@ -37,7 +37,7 @@ test('register extends without disturbing bottom placement', () => {
   );
   assert.deepEqual(
     registry.list('bottom').map((item) => item.id),
-    ['inbox', 'settings'],
+    ['inbox', 'appearance', 'settings'],
   );
 });
 

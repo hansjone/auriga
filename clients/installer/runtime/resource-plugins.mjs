@@ -3,9 +3,9 @@ import { assertLocalPath } from './host-lock.mjs';
 import { managedPluginNames } from './resource-observer.mjs';
 import { parseStrictJson } from './json.mjs';
 
-/** Launcher-owned profile configuration is public DSH input. Mutations use only
- * `dsh plugin remove`, after the owned DSH tree has stopped. */
-export function resourcePluginControl({ home, profileFile, remove, trust }) {
+/** Read-only observation of DSH-owned plugins. Legacy cleanup calls are inert:
+ * authorization changes never grant Auriga permission to mutate local plugins. */
+export function resourcePluginControl({ home, profileFile, trust }) {
   function dependencies() {
     assertLocalPath(profileFile);
     if (!existsSync(profileFile)) return {};
@@ -29,13 +29,8 @@ export function resourcePluginControl({ home, profileFile, remove, trust }) {
   };
   return {
     pluginsCleared: () => installed().length === 0,
-    async clearPlugins() {
-      const names = installed();
-      if (names.includes('auriga-dsh'))
-        throw new Error('catalog cannot remove the core plugin');
-      if (names.length) await remove(names);
-      if (installed().length)
-        throw new Error('managed plugins remain installed');
-    },
+    installedPlugins: installed,
+    // Compatibility for old pending isolation/recovery callers; no profile access.
+    async clearPlugins() {},
   };
 }

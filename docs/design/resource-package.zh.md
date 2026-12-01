@@ -92,9 +92,9 @@ delivery=git，repository为去凭据HTTPS地址，commit为完整40或64位十�
 
 ## 6. 审核、离线和审计
 
-治理由分发方式 required/default/optional 表达，风险另记 R1/R2/R3。服务端在上传和送审时根据kind、delivery、permissions和正文扫描确定最低风险，写入risk.minimumLevel；审核人只能上调risk.level，不能降低下限。Skill的tools、outboundHosts、dataAccess任一非空，或正文含可执行命令/工具调用指示，即至少R2，命令型Skill不得自称纯资料R1。tool至少R2，git为R3，特权/高敏操作升R3。风险修改须提升修订并清空旧审核。
+治理由分发方式 required/default/optional 表达，风险另记 R1/R2/R3。当前产品策略（2026-12-01）：共享 plugin/skill 上传后最低与有效风险均固定为 R1，自动抬升暂缓；审核人仍可上调 risk.level，不能降低下限。契约仍保留命令型 Skill / 权限扫描升 R2、tool 至少 R2、git 为 R3 的预留规则，供后续重新启用。风险修改须提升修订并清空旧审核。
 
-R1须至少一名非作者完整审核；R2/R3均须至少两名不同非作者且至少一名具备安全审核资格。UnifiedRiskAssessment表达等级、下限、所需人数/安全人数；UnifiedReview及其列表给出reviewId、作者、版本和决定历史，UnifiedReviewDecision.role为general/security。安全职责由服务端核对审核者资格，不能由客户端自报获得；同一人多角色只计一人，作者不得审核或发布，人数与职责在审核和发布事务中再次核对。统一共享接收 plugin/skill，插件最低 R2。旧插件接口本期继续原规则，tool 后续开放。
+R1须至少一名非作者完整审核；R2/R3均须至少两名不同非作者且至少一名具备安全审核资格（人数门禁保留不变）。UnifiedRiskAssessment表达等级、下限、所需人数/安全人数；UnifiedReview及其列表给出reviewId、作者、版本和决定历史，UnifiedReviewDecision.role为general/security。安全职责由服务端核对审核者资格，不能由客户端自报获得；同一人多角色只计一人，作者不得审核或发布，人数与职责在审核和发布事务中再次核对。统一共享接收 plugin/skill。旧插件接口本期继续原规则，tool 后续开放。
 
 共享租约截止为发行声明notAfter与撤销清单expiresAt较早值，各自最长24小时。缺失、过期、回滚清单或可信时间不可用时阻止新的受管启动/加载。普通下架阻止新下载/安装/启用，已应用版本在当前租约内保留，续签按下架策略重新授权。
 
@@ -104,7 +104,9 @@ R1须至少一名非作者完整审核；R2/R3均须至少两名不同非作者�
 
 审计记录资源/版本/制品摘要、固定commit、审核决策、发行/撤销修订、分发与回报，正文、令牌、私有文件和本机路径按脱敏规则处理。签名、扫描和运行隔离各自记录验证范围。
 
-## 7. 插件统一（2026-11-17 决定）
+## 7. 插件统一（2026-11-17 历史决定；本地生命周期已修订）
+
+> **2026-11-30 修订：** 本地 DSH 插件生命周期以[插件集成边界](../dev/plugin-management.md)为准。Auriga 只在用户点击安装时调用原生安装 API，其余仅只读状态监控与云端同步。下文 required/default 自动安装、原生卸载拦截、个人插件策略清理、撤销停用和安全 remove 意图属于旧治理设计，**不再授权 Auriga 对本地插件执行这些操作**；第6节及后续任务分工中的插件清理要求同样被此决定替代。云端目录审核、下载授权和制品校验保留，技能等非插件资源另按自身契约处理。用户原生卸载必须被尊重，查询失败为未知，不据旧记录重装。
 
 插件、技能及以后工具共用上传、送审、审核、发布、下架/更新、安装/分发、续签和撤销。统一接口为 `/api/resource/v1/catalog/**`、`/api/resource/v1/admin/catalog/**` 和 `/api/resource/v1/catalog/member/**`，kind 增加 plugin。tool 仍待后续开放。旧插件 ID 与新目录 ID 独立，不双写或伪造迁移关联。
 

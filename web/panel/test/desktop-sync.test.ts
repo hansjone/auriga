@@ -1,5 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DesktopCatalog } from '../src/desktop-catalog';
+import type { SkillPackage } from '../src/resources';
+
+function samplePack(extra: Partial<SkillPackage> = {}): SkillPackage {
+  return {
+    id: 'tool',
+    tenantId: 'tenant',
+    ownerId: 'member',
+    name: 'Tool',
+    kind: 'plugin',
+    enabled: true,
+    defaultVersionId: 'v1',
+    revision: 1,
+    visibility: 'tenant',
+    groupIds: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    ...extra,
+  };
+}
 
 const action = { packageId: 'tool', versionId: 'v1', revision: 0 };
 function fixture() {
@@ -32,6 +50,348 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe('desktop bounded synchronization', () => {
+  it('keeps authenticated local inventory when market returns 503', async () => {
+    const native = {
+      id: 'plugin:cnms',
+      kind: 'plugin',
+      name: 'cnms',
+      state: 'installed',
+      enabled: false,
+    };
+    const query = {
+      page: 1,
+      pageSize: 12,
+      search: '',
+      sort: '' as const,
+    };
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path.startsWith('catalog/packages'))
+          return Response.json({}, { status: 503 });
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            localResources: [native],
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh(undefined, query);
+      expect(catalog.snapshot?.installations.localResources).toEqual([native]);
+      expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+      expect(catalog.stale).toBe(true);
+      expect(catalog.error).toBeTruthy();
+      await expect(catalog.act(action, 'plugin')).rejects.toThrow(
+        'unavailable',
+      );
+    } finally {
+      catalog.dispose();
+    }
+  });
+  it('updates local inventory on refresh even when market stays 503', async () => {
+    const query = {
+      page: 1,
+      pageSize: 12,
+      search: '',
+      sort: '' as const,
+    };
+    let resources: Array<{
+      id: string;
+      kind: string;
+      name: string;
+      state: string;
+    }> = [];
+    let marketDown = false;
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path.startsWith('catalog/packages')) {
+          if (marketDown) return Response.json({}, { status: 503 });
+          return Response.json({ items: [], total: 0 });
+        }
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            localResources: resources,
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh(undefined, query);
+      expect(catalog.snapshot?.installations.localResources).toEqual([]);
+      resources = [
+        {
+          id: 'plugin:cnms',
+          kind: 'plugin',
+          name: 'cnms',
+          state: 'installed',
+        },
+      ];
+      marketDown = true;
+      await catalog.refresh(undefined, query);
+      expect(catalog.snapshot?.installations.localResources).toEqual(resources);
+      expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+      expect(catalog.snapshot?.marketPage?.packages).toEqual([]);
+    } finally {
+      catalog.dispose();
+    }
+  });
+  it.each([
+    {
+      label: 'paginated first load',
+      mode: 'page' as const,
+      cached: false,
+      fail: 'versions' as const,
+    },
+    {
+      label: 'paginated refresh with cache',
+      mode: 'page' as const,
+      cached: true,
+      fail: 'versions' as const,
+    },
+    {
+      label: 'non-paginated first load',
+      mode: 'all' as const,
+      cached: false,
+      fail: 'summary' as const,
+    },
+    {
+      label: 'non-paginated refresh with cache',
+      mode: 'all' as const,
+      cached: true,
+      fail: 'summary' as const,
+    },
+  ])(
+    'keeps identity-checked local inventory when $fail returns 503 ($label)',
+    async ({ mode, cached, fail }) => {
+      const native = {
+        id: 'plugin:cnms',
+        kind: 'plugin',
+        name: 'cnms',
+        state: 'installed',
+        enabled: false,
+      };
+      const pack = samplePack();
+      const version = {
+        id: 'v1',
+        packageId: pack.id,
+        kind: 'plugin',
+        version: '1.0.0',
+        state: 'published',
+        manifest: {
+          kind: 'plugin',
+          name: pack.name,
+          version: '1.0.0',
+          description: 'Tool',
+          author: { displayName: 'Author' },
+          license: 'MIT',
+          permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+          plugin: { packageName: '@example/tool' },
+        },
+        digest: 'sha256:' + 'a'.repeat(64),
+      };
+      const query = {
+        page: 1,
+        pageSize: 12,
+        search: '',
+        sort: '' as const,
+      };
+      let resources = cached ? [] : [native];
+      let failEnrichment = !cached;
+      const catalog = new DesktopCatalog(
+        async (path) => {
+          if (path === 'catalog/installations')
+            return Response.json({
+              identity: { ownerId: 'member', tenantId: 'tenant' },
+              items: [],
+              localResources: resources,
+              localInventory: { plugins: 'available', skills: 'available' },
+            });
+          if (path.startsWith('catalog/packages')) {
+            if (path.includes('/versions?')) {
+              // Selected version list: soft-fail target for the paginated path.
+              if (failEnrichment && fail === 'versions')
+                return Response.json({}, { status: 503 });
+              return Response.json({ items: [version] });
+            }
+            if (path.includes('/versions/')) {
+              // Default-version summary: soft-fail target for the non-page path.
+              if (failEnrichment && fail === 'summary')
+                return Response.json({}, { status: 503 });
+              return Response.json(version);
+            }
+            if (path.includes('kind=skill'))
+              return Response.json(
+                path.includes('page=')
+                  ? { items: [], total: 0 }
+                  : { items: [] },
+              );
+            return Response.json(
+              path.includes('page=')
+                ? { items: [pack], total: 1 }
+                : { items: [pack] },
+            );
+          }
+          throw new Error(path);
+        },
+        { ownerId: 'member' },
+      );
+      try {
+        if (mode === 'page') {
+          await catalog.refresh(cached ? undefined : pack, query);
+          if (cached) {
+            expect(catalog.snapshot?.installations.localResources).toEqual([]);
+            resources = [native];
+            failEnrichment = true;
+            await catalog.refresh(pack, query);
+          }
+        } else {
+          await catalog.refresh(cached ? undefined : pack);
+          if (cached) {
+            expect(catalog.snapshot?.installations.localResources).toEqual([]);
+            resources = [native];
+            failEnrichment = true;
+            await catalog.refresh(pack);
+          }
+        }
+        expect(catalog.snapshot?.installations.localResources).toEqual([
+          native,
+        ]);
+        expect(catalog.error).toBeTruthy();
+        expect(
+          catalog.stale || catalog.snapshot?.installations.cloudUnavailable,
+        ).toBeTruthy();
+        if (mode === 'page') {
+          expect(catalog.snapshot?.marketPage?.packages).toEqual([pack]);
+        }
+        await expect(catalog.act(action, 'plugin')).rejects.toThrow(
+          'unavailable',
+        );
+      } finally {
+        catalog.dispose();
+      }
+    },
+  );
+  it('still fails overall when version enrichment returns 403 after inventory succeeds', async () => {
+    const native = {
+      id: 'plugin:cnms',
+      kind: 'plugin',
+      name: 'cnms',
+      state: 'installed',
+    };
+    const pack = samplePack();
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            localResources: [native],
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        if (path.startsWith('catalog/packages')) {
+          if (path.includes('/versions'))
+            return Response.json({}, { status: 403 });
+          return Response.json({ items: [pack] });
+        }
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh(pack);
+      expect(catalog.snapshot?.installations.localResources).toBeUndefined();
+      expect(catalog.error).toBeTruthy();
+    } finally {
+      catalog.dispose();
+    }
+  });
+  it('retains native and cloud observations when providers become unavailable', async () => {
+    let unavailable = false;
+    const native = {
+      id: 'plugin:cnms',
+      kind: 'plugin',
+      name: 'cnms',
+      state: 'installed',
+    };
+    const cloud = {
+      resource: {
+        identity: { kind: 'plugin', packageId: 'tool', versionId: 'v1' },
+      },
+      state: 'applied',
+    };
+    const catalog = new DesktopCatalog(
+      async (path) =>
+        Response.json(
+          path.startsWith('catalog/packages')
+            ? { items: [] }
+            : {
+                identity: { ownerId: 'member', tenantId: 'tenant' },
+                items: unavailable ? [] : [cloud],
+                cloudUnavailable: unavailable,
+                localResources: unavailable ? [] : [native],
+                localInventory: {
+                  plugins: unavailable ? 'unknown' : 'available',
+                  skills: 'available',
+                },
+              },
+        ),
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh();
+      unavailable = true;
+      await catalog.refresh();
+      expect(catalog.snapshot?.installations.items).toEqual([cloud]);
+      expect(catalog.snapshot?.installations.localResources).toEqual([native]);
+      expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+      expect(catalog.snapshot?.installations.localInventory?.plugins).toBe(
+        'unknown',
+      );
+    } finally {
+      catalog.dispose();
+    }
+  });
+  it('does not start plugin progress polling from stale cloud applying intent', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.host.mockImplementation(async (path) =>
+      path.startsWith('catalog/packages')
+        ? Response.json({ items: [] })
+        : Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [
+              {
+                resource: {
+                  identity: {
+                    kind: 'plugin',
+                    packageId: 'tool',
+                    versionId: 'v1',
+                  },
+                },
+                installationRevision: 2,
+                state: 'applying',
+                pluginObservation: { state: 'unknown' },
+              },
+            ],
+          }),
+    );
+    await f.catalog.refresh();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(f.catalog.isTrackingPlugin('tool')).toBe(false);
+    expect(f.catalog.pendingPluginResult).toBeUndefined();
+    expect(
+      f.host.mock.calls.filter(([path]) => path === 'catalog/plugin-progress'),
+    ).toHaveLength(0);
+    f.catalog.dispose();
+  });
   it('retains the complete snapshot silently and recovers without a pending plugin', async () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -160,7 +520,8 @@ describe('desktop bounded synchronization', () => {
       const count = f.host.mock.calls.length;
       await vi.advanceTimersByTimeAsync(120000);
       expect(f.host.mock.calls).toHaveLength(count);
-      if (status === 403) expect(f.catalog.snapshot).toBeUndefined();
+      expect(f.catalog.snapshot).toBeDefined();
+      expect(f.catalog.stale).toBe(true);
       f.catalog.dispose();
     },
   );

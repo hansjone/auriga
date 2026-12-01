@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   createNativeModelLifecycle,
   MODEL_KEY_REF,
-  MODEL_KEY_BLOCKED,
 } from '../../src/ai/native-credentials.js';
 import { setImmediate as tick } from 'node:timers/promises';
 
@@ -81,7 +80,7 @@ const activeTimer = (f, delay) =>
 test('native credentials: login supplies one key, repeat login does not need model metadata', async () => {
   const f = fixture();
   await f.lifecycle.attach(f.credentials);
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), undefined);
   f.lifecycle.login();
   await tick();
   assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
@@ -89,7 +88,7 @@ test('native credentials: login supplies one key, repeat login does not need mod
   assert.equal(f.calls, 1);
   assert.ok(f.timers.some((x) => x.delay === 259140000));
   await f.lifecycle.logout();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   assert.equal(f.lifecycle.status.available, false);
 });
 
@@ -105,11 +104,11 @@ test('native credentials: logout fences delayed key and does not install it late
     expiresAt: new Date(2000000).toISOString(),
   });
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), undefined);
   await f.lifecycle.close();
 });
 
-test('native credentials: rotation updates native key and expiry removes failed-renewal key', async () => {
+test('native credentials: rotation updates native key and expiry retains failed-renewal key', async () => {
   const f = fixture();
   await f.lifecycle.attach(f.credentials);
   f.lifecycle.login();
@@ -131,7 +130,7 @@ test('native credentials: rotation updates native key and expiry removes failed-
   f.advance(259200000);
   activeExpiry.work();
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-rotated-key');
   await f.lifecycle.close();
 });
 
@@ -174,7 +173,7 @@ test('native credentials: old detach cannot remove a newer binding of the same s
   assert.ok(f.values.has(MODEL_KEY_REF));
   assert.equal(f.lifecycle.status.available, true);
   await newDetach();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   await f.lifecycle.close();
 });
 
@@ -190,7 +189,7 @@ test('native credentials: a former runtime cannot delete the replacement runtime
   await f.lifecycle.close();
   assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   await replacement.lifecycle.close();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
 });
 
 test('native credentials: wall rollback cannot extend monotonic expiry', async () => {
@@ -202,11 +201,11 @@ test('native credentials: wall rollback cannot extend monotonic expiry', async (
   assert.equal(f.lifecycle.status.available, false);
   activeTimer(f, 259200000).work();
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   await f.lifecycle.close();
 });
 
-test('native credentials: failed refresh retains valid same-account key until actual expiry', async () => {
+test('native credentials: failed refresh retains valid same-account key even after actual expiry', async () => {
   const f = fixture();
   await f.lifecycle.attach(f.credentials);
   await f.lifecycle.syncAuthority('account-a');
@@ -223,7 +222,7 @@ test('native credentials: failed refresh retains valid same-account key until ac
   activeTimer(f, 259200000).work();
   await tick();
   assert.equal(f.lifecycle.status.available, false);
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   await f.lifecycle.close();
 });
 
@@ -247,7 +246,7 @@ test('native credentials: authority switch fences old response even when new acq
     expiresAt: new Date(300000000).toISOString(),
   });
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   assert.equal(f.lifecycle.status.available, false);
   await f.lifecycle.close();
 });
@@ -277,7 +276,7 @@ test('native credentials: suspended refresh keeps expiry timer and rejects late 
   f.advanceMono(60000);
   activeTimer(f, 259200000).work();
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   await f.lifecycle.close();
 });
 
@@ -304,16 +303,16 @@ test('native credentials: same scope resumes suspended refresh and remains singl
   await tick();
   assert.equal(f.calls, 2);
   assert.equal(f.lifecycle.status.state, 'closed');
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'resumed');
 });
 
-test('native credentials: logout immediately revokes status and fences an ongoing store write', async () => {
+test('native credentials: logout immediately revokes status and preserves an already-started valid store write', async () => {
   const f = fixture();
   await f.lifecycle.attach(f.credentials);
   const writing = Promise.withResolvers();
   const original = f.credentials.set;
   f.credentials.set = async (ref, value) => {
-    if (value !== MODEL_KEY_BLOCKED) await writing.promise;
+    await writing.promise;
     await original(ref, value);
   };
   const login = f.lifecycle.syncAuthority('account-a');
@@ -322,7 +321,7 @@ test('native credentials: logout immediately revokes status and fences an ongoin
   assert.equal(f.lifecycle.status.available, false);
   writing.resolve();
   await Promise.all([login, logout]);
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   assert.equal(f.timers.filter((x) => !x.cancelled).length, 0);
   await f.lifecycle.close();
 });
@@ -351,7 +350,7 @@ test('native credentials: queued old expiry cannot tombstone a replacement write
   const writing = Promise.withResolvers();
   const original = f.credentials.set;
   f.credentials.set = async (ref, value) => {
-    if (value !== MODEL_KEY_BLOCKED) await writing.promise;
+    await writing.promise;
     await original(ref, value);
   };
   f.advance(259140000);
@@ -384,11 +383,11 @@ test('native credentials: rollback during acquisition cannot lengthen received k
   f.advanceMono(9000);
   activeTimer(f, 9000).work();
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'delayed');
   await f.lifecycle.close();
 });
 
-test('native credentials: suspension during store write restores the retained key', async () => {
+test('native credentials: suspension during store write never writes a rollback marker', async () => {
   const f = fixture();
   await f.lifecycle.attach(f.credentials);
   await f.lifecycle.syncAuthority('account-a');
@@ -408,103 +407,107 @@ test('native credentials: suspension during store write restores the retained ke
   f.lifecycle.suspend();
   writing.resolve();
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
+  assert.equal(f.values.get(MODEL_KEY_REF), 'replacement');
   assert.equal(f.lifecycle.status.available, true);
   f.advance(60000);
   activeTimer(f, 259200000).work();
   await tick();
-  assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+  assert.equal(f.values.get(MODEL_KEY_REF), 'replacement');
   await f.lifecycle.close();
 });
 
-test('deferred route refuses usable keys until armed', async () => {
+test('deferred route preserves saved reads and writes until ready', async () => {
   const {
     deferNativeModelRoute,
     armNativeModelRoute,
     confirmNativeModelRouteSeal,
-    isNativeModelRouteArmed,
     sealNativeModelCredentialReads,
   } = await import('../../src/ai/native-credentials.js');
-  const previouslyArmed = isNativeModelRouteArmed();
   deferNativeModelRoute();
+  const f = fixture();
   try {
-    const f = fixture();
-    f.values.set(MODEL_KEY_REF, 'stale-usable-key');
+    f.values.set(MODEL_KEY_REF, 'previous-key');
     sealNativeModelCredentialReads(f.credentials);
-    assert.equal(
-      (await f.credentials.resolve(MODEL_KEY_REF)).value,
-      MODEL_KEY_BLOCKED,
-    );
-    const release = await f.lifecycle.attach(f.credentials);
+    const detach = await f.lifecycle.attach(f.credentials);
     f.lifecycle.login();
     await tick();
-    assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
-    assert.equal(f.lifecycle.status.available, false);
-    assert.equal(f.calls, 0);
     armNativeModelRoute();
     await tick();
-    // Arm without a confirmed seal must keep the refusal marker.
-    assert.equal(f.values.get(MODEL_KEY_REF), MODEL_KEY_BLOCKED);
+    assert.equal(
+      (await f.credentials.resolve(MODEL_KEY_REF)).value,
+      'previous-key',
+    );
+    assert.equal(f.writes.length, 0);
     assert.equal(f.calls, 0);
     confirmNativeModelRouteSeal();
     armNativeModelRoute();
     await tick();
     assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
     assert.equal(f.lifecycle.status.available, true);
-    assert.ok(f.calls >= 1);
-    assert.equal(
-      (await f.credentials.resolve(MODEL_KEY_REF)).value,
-      'test-only-key',
-    );
-    await release();
-    await f.lifecycle.close();
+    await detach();
+    assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
   } finally {
-    if (previouslyArmed) {
-      confirmNativeModelRouteSeal();
-      armNativeModelRoute();
-    } else deferNativeModelRoute();
+    await f.lifecycle.close();
+    confirmNativeModelRouteSeal();
+    armNativeModelRoute();
   }
 });
 
-test('arming during a deferred seal write still publishes a usable key', async () => {
-  const {
-    deferNativeModelRoute,
-    armNativeModelRoute,
-    confirmNativeModelRouteSeal,
-    isNativeModelRouteArmed,
-  } = await import('../../src/ai/native-credentials.js');
-  const previouslyArmed = isNativeModelRouteArmed();
-  deferNativeModelRoute();
-  try {
-    const f = fixture();
-    let releaseFirstBlock;
-    let blockedSets = 0;
-    const originalSet = f.credentials.set.bind(f.credentials);
-    f.credentials.set = async (ref, value) => {
-      if (value === MODEL_KEY_BLOCKED && blockedSets++ === 0) {
-        await new Promise((resolve) => {
-          releaseFirstBlock = resolve;
-        });
-      }
-      return originalSet(ref, value);
-    };
-    const attached = f.lifecycle.attach(f.credentials);
-    await tick();
-    f.lifecycle.login();
-    await tick();
-    assert.equal(typeof releaseFirstBlock, 'function');
-    confirmNativeModelRouteSeal();
-    armNativeModelRoute();
-    releaseFirstBlock();
-    await attached;
-    for (let i = 0; i < 5; i++) await tick();
-    assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
-    assert.ok(f.calls >= 1);
-    await f.lifecycle.close();
-  } finally {
-    if (previouslyArmed) {
-      confirmNativeModelRouteSeal();
-      armNativeModelRoute();
-    } else deferNativeModelRoute();
-  }
+test('unchanged issued key renews metadata without rewriting credentials', async () => {
+  const f = fixture();
+  f.values.set(MODEL_KEY_REF, 'test-only-key');
+  await f.lifecycle.attach(f.credentials);
+  await f.lifecycle.syncAuthority('account-a');
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.lifecycle.status.available, true);
+  f.advance(259140000);
+  activeTimer(f, 259140000).work();
+  await tick();
+  assert.equal(f.writes.length, 0);
+  await f.lifecycle.logout();
+  await f.lifecycle.close();
+  assert.equal(f.values.get(MODEL_KEY_REF), 'test-only-key');
+  assert.equal(f.writes.length, 0);
+});
+
+for (const apiKey of [
+  '',
+  '\u0001auriga-signed-out',
+  'bad\r\nheader',
+  '含非header字符',
+  ' key ',
+]) {
+  test(
+    'invalid or refusal key never replaces a saved key: ' +
+      JSON.stringify(apiKey),
+    async () => {
+      const f = fixture();
+      f.values.set(MODEL_KEY_REF, 'previous-key');
+      f.setResult(async () => ({
+        apiKey,
+        expiresAt: new Date(2000000).toISOString(),
+      }));
+      await f.lifecycle.attach(f.credentials);
+      await f.lifecycle.syncAuthority('account-a');
+      assert.equal(f.values.get(MODEL_KEY_REF), 'previous-key');
+      assert.equal(f.writes.length, 0);
+      assert.equal(f.lifecycle.status.available, false);
+      await f.lifecycle.close();
+    },
+  );
+}
+
+test('revoked session acquisition preserves pre-existing credential through attach and close', async () => {
+  const f = fixture();
+  f.values.set(MODEL_KEY_REF, 'previous-key');
+  f.setResult(async () => {
+    throw new Error('session revoked');
+  });
+  const detach = await f.lifecycle.attach(f.credentials);
+  await f.lifecycle.syncAuthority('account-a');
+  await f.lifecycle.syncAuthority(null);
+  await detach();
+  await f.lifecycle.close();
+  assert.equal(f.values.get(MODEL_KEY_REF), 'previous-key');
+  assert.equal(f.writes.length, 0);
 });

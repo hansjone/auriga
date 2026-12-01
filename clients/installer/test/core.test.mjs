@@ -8,7 +8,6 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -226,74 +225,44 @@ test('upgrading a damaged mixed profile retains user state and never rolls back 
   });
   assert.equal(readState(f.root).current, newVersion.id);
   assert.equal(text(settings), 'saved');
-  assert.deepEqual(readdirSync(modules), []);
-  assert.deepEqual(JSON.parse(profileManifest(f.dataHome)).dependencies, {});
+  assert.ok(existsSync(join(modules, '.ignored', 'auriga-dsh')));
+  assert.ok(JSON.parse(profileManifest(f.dataHome)).dependencies['auriga-dsh']);
   assert.throws(() => rollback({ root: f.root, smoke: noSmoke }), {
     code: 'desktop.plugin_layout_rollback',
   });
   assert.equal(readState(f.root).current, newVersion.id);
 });
 
-test('missing offline dependencies undo the migration and keep the previous version and profile', (t) => {
+test('upgrading never rebuilds profile dependencies, even without an offline cache', (t) => {
   const f = fixture(t);
   installA(f);
-  const before = snapshot(f);
-  assert.throws(
-    () => put(f, { name: 'new', pluginVersion: '1.1.0', isolated: true }),
-    {
-      code: 'desktop.plugin_migration_failed',
-    },
-  );
-  assert.deepEqual(snapshot(f), before);
+  const before = profileManifest(f.dataHome);
+  const version = pluginVersion(f.dataHome);
+  const next = put(f, { name: 'next', pluginVersion: '1.1.0', isolated: true });
+  assert.equal(readState(f.root).current, next.id);
+  assert.equal(profileManifest(f.dataHome), before);
+  assert.equal(pluginVersion(f.dataHome), version);
 });
 
-test('offline migration rejects a pnpm store link before changing the existing profile', (t) => {
-  const f = fixture(t);
-  installA(f);
-  const before = snapshot(f);
-  const outside = join(f.base, 'outside');
-  mkdirSync(outside);
-  symlinkSync(
-    outside,
-    join(f.dataHome, 'pnpm-store'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
-  assert.throws(
-    () => put(f, { name: 'next', pluginVersion: '1.1.0', isolated: true }),
-    /guardian path contains a link/,
-  );
-  assert.deepEqual(readdirSync(outside), []);
-  assert.deepEqual(snapshot(f), before);
-});
-
-test('explicit offline profile recovery preserves the unusable original and user state', (t) => {
+test('legacy profile recovery preserves even malformed user plugin inputs', (t) => {
   const f = fixture(t);
   put(f, { name: 'old' });
   const profile = profileDir(f.dataHome);
   writeFileSync(join(profile, 'package.json'), '{broken');
   rmSync(join(profile, 'cordis.patch.yml'));
   writeFileSync(join(profile, 'user-state.txt'), 'preserved');
+  const before = pluginVersion(f.dataHome);
   const next = put(
     f,
     { name: 'next', pluginVersion: '1.1.0', isolated: true },
     { recoverPlugins: true },
   );
   assert.equal(readState(f.root).current, next.id);
-  assert.deepEqual(JSON.parse(profileManifest(f.dataHome)).dependencies, {});
+  assert.equal(profileManifest(f.dataHome), '{broken');
   assert.equal(text(join(profile, 'user-state.txt')), 'preserved');
-  const backup = next.profileBackup;
-  assert.equal(text(join(backup, 'package.json')), '{broken');
-  assert.ok(existsSync(join(backup, 'node_modules/auriga-dsh/package.json')));
-
-  rmSync(join(profile, 'cordis.patch.yml'));
-  const second = put(
-    f,
-    { name: 'next', pluginVersion: '1.1.0', isolated: true },
-    { recoverPlugins: true },
-  );
-  assert.equal(second.id, next.id);
-  assert.notEqual(second.profileBackup, backup);
-  assert.equal(text(join(backup, 'package.json')), '{broken');
+  assert.equal(existsSync(join(profile, 'cordis.patch.yml')), false);
+  assert.equal(pluginVersion(f.dataHome), before);
+  assert.equal(next.profileBackup, undefined);
 });
 
 test('fresh install seeds profile, plugin, ownership marker and platform address', (t) => {
@@ -345,7 +314,7 @@ test('upgrade keeps user data and settings and keeps the previous version', (t) 
   assert.equal(b.previous, a.id);
   assert.equal(text(join(f.dataHome, 'sessions', 's1.json')), 'user-session');
   assert.match(text(patchFile), /# user edit/);
-  assert.equal(pluginVersion(f.dataHome), '1.1.0');
+  assert.equal(pluginVersion(f.dataHome), '1.0.0');
   assert.equal(
     JSON.parse(profileManifest(f.dataHome)).dependencies['user-plugin'],
     '^1.0.0',
@@ -626,7 +595,7 @@ test('rollback restores previous version, plugin files and launchers', (t) => {
   assert.deepEqual(rollback({ root: f.root, smoke: noSmoke }), {
     current: b.id,
   });
-  assert.equal(pluginVersion(f.dataHome), '1.1.0');
+  assert.equal(pluginVersion(f.dataHome), '1.0.0');
   checkMaintenance();
 });
 
@@ -657,7 +626,7 @@ test('rollback failing at the smoke check restores plugin files and pointers', (
     /smoke broke/,
   );
   assert.deepEqual(snapshot(f), before);
-  assert.equal(pluginVersion(f.dataHome), '1.1.0');
+  assert.equal(pluginVersion(f.dataHome), '1.0.0');
 });
 
 for (const point of POINTS) {

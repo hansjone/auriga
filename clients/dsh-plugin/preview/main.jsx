@@ -987,7 +987,7 @@ function ResourcesBrowser({ mode, items, onChange }) {
       ? h(
           'p',
           { className: 'notice', role: 'status' },
-          mine ? '暂无共享资源，请前往资源市场选择。' : '没有符合条件的资源。',
+          mine ? '暂无本机资源。' : '没有符合条件的资源。',
         )
       : h(
           'div',

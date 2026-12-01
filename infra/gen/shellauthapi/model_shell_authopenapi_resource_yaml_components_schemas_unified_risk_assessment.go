@@ -21,7 +21,7 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedRisk
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedRiskAssessment Read-only server assessment, recalculated on content/permission changes. Publication transaction checks the current assessment and review identities.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedRiskAssessment struct {
-	// Server-derived floor: plugin is at least r2; command skill or any nonempty tools/outboundHosts/dataAccess is at least r2; tool at least r2, git r3. Server scans text too; declarations cannot downgrade command content.
+	// Server-derived floor: shared plugin/skill currently start at r1 (auto elevation deferred). Reserved policy still records command skill / nonempty tools/outboundHosts/dataAccess as future r2, tool at least r2, git r3. Authorized reviewers may raise level; R2/R3 quorum rules stay unchanged.
 	MinimumLevel string `json:"minimumLevel"`
 	// Effective server risk. Authorized reviewers may raise it only; changes increment revision and invalidate earlier reviews.
 	Level string `json:"level"`

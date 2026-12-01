@@ -17,12 +17,13 @@
     "./shared-ports": "./src/shared/ports-plugin.js",
     "./shared-browser": "./src/shared-browser/plugin.js",
     "./dedicated": "./src/dedicated/plugin.js",
-    "./client": "./src/client.js",
+    "./client": "./browser-entry.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
+    "browser-entry.js",
     "LICENSE",
     "README.md",
     "ui",
@@ -34,12 +35,13 @@
     "lint": "eslint . && prettier --check .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node scripts/test.mjs",
-    "build": "tsc --noEmit -p tsconfig.json",
+    "build": "node scripts/build-browser.mjs && tsc --noEmit -p tsconfig.json",
+    "build:browser": "node scripts/build-browser.mjs",
     "gen:network-keyset": "node scripts/gen-network-keyset.mjs",
     "gen:network-tools": "node scripts/gen-network-tools.mjs",
     "gen:network-tools:check": "node scripts/gen-network-tools.mjs --check",
     "gen:steps": "json2ts -i ../../contracts/identity/steps.schema.json -o src/generated/steps.d.ts --unreachableDefinitions && json2ts -i ../../contracts/plugin/managed-config.schema.json -o src/generated/managed-config.d.ts && json2ts -i ../../contracts/plugin/managed-model.schema.json -o src/generated/managed-model.d.ts && node scripts/gen-connect-config.mjs && prettier --write src/generated/steps.d.ts src/generated/managed-config.d.ts src/generated/connect-config.d.ts src/generated/managed-model.d.ts",
-    "prepack": "node scripts/package-ui.mjs",
+    "prepack": "node scripts/build-browser.mjs && node scripts/package-ui.mjs",
     "preview:settings": "pnpm --dir preview dev"
   },
   "dsh": {

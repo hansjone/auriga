@@ -207,6 +207,7 @@ test('package contains standalone runtime, version and matching digest; rebuild 
     for (const file of [
       'src/plugin.js',
       'src/client.js',
+      'browser-entry.js',
       'LICENSE',
       'README.md',
       'cordis.patch.yml',
@@ -301,6 +302,7 @@ test('package contains standalone runtime, version and matching digest; rebuild 
     for (const file of [
       'src/plugin.js',
       'src/client.js',
+      'browser-entry.js',
       'cordis.patch.yml',
       'ui/auriga-team-panel.js',
       'ui/metadata.json',

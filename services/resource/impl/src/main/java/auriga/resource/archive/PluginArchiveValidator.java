@@ -50,7 +50,9 @@ public final class PluginArchiveValidator {
     if (!files.contains("package/" + patch)) throw invalidRule("bundle_patch_missing");
     for (var entry : result.packageManifests().entrySet())
       validateMetadata(entry.getKey(), metadata(entry.getValue(), Set.of()), files);
-    return "r2";
+    // Product policy 2026-12-01: shared plugin/skill floors stay r1.
+    // Re-enable "r2" when auto floors return; R2/R3 quorum stays in CatalogReviewPolicy.
+    return "r1";
   }
 
   private static ObjectNode metadata(byte[] bytes, Set<String> required) {

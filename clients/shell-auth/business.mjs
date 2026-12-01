@@ -386,7 +386,11 @@ export class BusinessProxy {
             continue;
           }
           for (const reference of Array.isArray(value) ? value : [value]) {
-            const upload = this.streams.consume(reference, activeContext, owner);
+            const upload = this.streams.consume(
+              reference,
+              activeContext,
+              owner,
+            );
             form.append(
               key,
               new Blob([upload.bytes], { type: upload.mediaType }),
@@ -399,6 +403,8 @@ export class BusinessProxy {
       }
       const sendFetch = (bearer) => {
         remainingMs();
+        controller.signal.throwIfAborted();
+        this.broker.assert(activeContext, { allowRevisionAdvance: true });
         return this.fetcher(url.href, {
           method,
           redirect: 'error',
@@ -412,12 +418,38 @@ export class BusinessProxy {
           ...(requestBody !== undefined ? { body: requestBody } : {}),
         });
       };
-      let response = await sendFetch(token);
       const canReplayOn401 =
         !isMultipartUpload &&
         (method === 'GET' ||
           method === 'HEAD' ||
           Boolean(headers['idempotency-key'] || headers['Idempotency-Key']));
+      // One shared transient retry budget, bounded by the original deadline.
+      // Never retry uncertain writes, multipart uploads or consumed streams.
+      let transientRetries = 0;
+      const sendWithRetry = async () => {
+        for (;;) {
+          try {
+            const result = await sendFetch(token);
+            if (
+              !canReplayOn401 ||
+              transientRetries >= 1 ||
+              ![502, 503, 504].includes(result.status)
+            )
+              return result;
+            await result.body?.cancel?.().catch(() => {});
+          } catch (failure) {
+            if (
+              !canReplayOn401 ||
+              transientRetries >= 1 ||
+              controller.signal.aborted ||
+              !(failure instanceof TypeError)
+            )
+              throw failure;
+          }
+          transientRetries++;
+        }
+      };
+      let response = await sendWithRetry();
       if (
         response.status === 401 &&
         canReplayOn401 &&
@@ -431,6 +463,8 @@ export class BusinessProxy {
         try {
           activeContext = await this.broker.ensureAuthenticated({
             forceRefresh: true,
+            rejectedAccessToken:
+              definition.audience === 'auriga' ? token : undefined,
             timeoutMs: Math.min(leftBeforeReplay, 8000),
             expectedGeneration: context.generation,
             expectedIdentityKey,
@@ -473,7 +507,7 @@ export class BusinessProxy {
           );
         }
         remainingMs();
-        response = await sendFetch(token);
+        response = await sendWithRetry();
       }
       const resolveStreamContext = () => {
         if (typeof this.broker.canSelfHeal !== 'function') {

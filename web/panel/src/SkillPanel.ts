@@ -57,7 +57,6 @@ export class SkillPanel {
   private summaries = new Map<string, Version>();
   private pendingRestart = false;
   private hostBusy = false;
-  private policyCacheUnavailable = false;
   private search = '';
   private kindFilter: 'all' | 'plugin' | 'skill' = 'all';
   private page = 1;
@@ -71,9 +70,6 @@ export class SkillPanel {
     tag: '',
     sort: '' as MarketSort,
   };
-  private blockedPersonalPlugins: string[] = [];
-  private personalPluginPolicyPendingRestart = false;
-  private allowPersonalPlugins = true;
   private sharedReason?: string;
   private confirmation?: {
     packageId: string;
@@ -285,7 +281,6 @@ export class SkillPanel {
   }
   private installationSnapshot(value: InstallationSnapshot) {
     validateInstallations(value);
-    const blocked = value.blockedPersonalPlugins ?? [];
     const kinds = this.activeKinds();
     this.rows = value.items.filter((r: Installation) =>
       kinds.includes(r.resource.identity.kind as 'plugin' | 'skill'),
@@ -294,11 +289,6 @@ export class SkillPanel {
     this.sharedReason = value.sharedUnavailableReason;
     this.pendingRestart = !!value.pendingRestart;
     this.hostBusy = value.hostBusy === true;
-    this.policyCacheUnavailable = value.policyCacheUnavailable === true;
-    this.blockedPersonalPlugins = blocked;
-    this.personalPluginPolicyPendingRestart =
-      value.personalPluginPolicyPendingRestart === true;
-    this.allowPersonalPlugins = value.allowPersonalPlugins !== false;
   }
   private get zh() {
     return !this.context.locale?.startsWith('en');
@@ -326,7 +316,11 @@ export class SkillPanel {
       deprecated: '已下架',
       withdrawn: '已撤回',
     };
-    return this.zh ? (zh[value] ?? '未知状态') : value.replaceAll('_', ' ');
+    return this.zh
+      ? (zh[value] ?? '未知状态')
+      : value === 'published'
+        ? 'Published'
+        : value.replaceAll('_', ' ');
   }
   private pluginFailure(card: HTMLElement, row?: Installation) {
     if (
@@ -358,7 +352,9 @@ export class SkillPanel {
       const tracked = packageId
         ? operation?.packageId === packageId ||
           this.desktop?.isTrackingPlugin(packageId) ||
-          (!!row && ['applying', 'pending_restart'].includes(row.state))
+          (!!row &&
+            !row.pluginObservation &&
+            ['applying', 'pending_restart'].includes(row.state))
         : !!operation || this.desktop?.pendingPluginResult;
       slot.hidden = !tracked;
       if (!tracked) continue;
@@ -409,12 +405,6 @@ export class SkillPanel {
     );
     slot.append(bar, element('span'));
     return slot;
-  }
-
-  private pluginProgress() {
-    if (!this.desktop) return;
-    this.root.append(this.progressSlot());
-    this.syncPluginProgress();
   }
 
   private pluginInProgress(
@@ -624,7 +614,11 @@ export class SkillPanel {
     return b;
   }
   private get actionsBlocked() {
-    return this.desktop?.stale === true || this.hostBusy;
+    return (
+      this.desktop?.stale === true ||
+      this.hostBusy ||
+      this.desktop?.snapshot?.installations.cloudUnavailable === true
+    );
   }
   private async open(pack: Package) {
     if (this.actionsBlocked) return;
@@ -667,7 +661,11 @@ export class SkillPanel {
     kind: 'plugin' | 'skill' = this.kind,
   ) {
     if (
-      this.actionsBlocked ||
+      this.desktop?.stale === true ||
+      (kind === 'skill' && this.hostBusy) ||
+      (kind === 'plugin' &&
+        (action !== 'install' ||
+          !this.canInstallPlugin(this.installation(packageId)))) ||
       (kind === 'plugin' && this.desktop?.isTrackingPlugin(packageId))
     )
       return;
@@ -787,6 +785,23 @@ export class SkillPanel {
   }
   private badge(text: string) {
     return element('span', text, 'resource-badge');
+  }
+  private canInstallPlugin(row?: Installation) {
+    if (!row) return true;
+    return row.pluginObservation?.state === 'not_installed';
+  }
+  private pluginStatus(row?: Installation) {
+    const observation = row?.pluginObservation;
+    if (observation?.state === 'unknown') return this.text('未知', 'Unknown');
+    if (observation?.state === 'not_installed')
+      return this.text('未安装', 'Not installed');
+    if (observation?.state === 'installed')
+      return row?.state === 'pending_restart'
+        ? this.text('已安装，待重启 DSH', 'Installed · restart DSH required')
+        : observation.enabled === false
+          ? this.text('已停用', 'Disabled')
+          : this.text('已安装', 'Installed');
+    return this.text('未知', 'Unknown');
   }
   private installation(packageId: string) {
     return this.rows.find(
@@ -1247,9 +1262,58 @@ export class SkillPanel {
     options?: { emphasize?: boolean },
   ) {
     const kind = this.resourceKind(pack);
+    const lifecycle = version?.state ?? pack.latestVersion?.state;
+    if (
+      !pack.defaultVersionId ||
+      (lifecycle && lifecycle !== 'published' && !pack.market)
+    ) {
+      const button = this.button(
+        this.status(lifecycle ?? 'draft') +
+          this.text(' · 不可安装', ' · Not installable'),
+        () => undefined,
+        true,
+      );
+      button.className = 'secondary resource-card-action';
+      return button;
+    }
+    const observed = version?.localObservation ?? pack.localObservation;
+    if (observed?.state === 'installed') {
+      const label = !observed.version
+        ? this.text('已安装 · 版本待确认', 'Installed · Version unconfirmed')
+        : observed.version !== (version?.version ?? pack.market?.version)
+          ? this.text('已安装 · 本地版本 ', 'Installed · Local version ') +
+            observed.version
+          : observed.enabled === false
+            ? this.text('已安装 · 已停用', 'Installed · Disabled')
+            : this.text('已安装', 'Installed');
+      const button = this.button(label, () => undefined, true);
+      button.className = 'secondary resource-card-action';
+      return button;
+    }
     const defaultId = version?.id ?? pack.defaultVersionId;
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
+    if (kind === 'plugin') {
+      const installable = this.canInstallPlugin(row);
+      const button = this.button(
+        installable ? this.text('安装', 'Install') : this.pluginStatus(row),
+        () =>
+          this.action(
+            pack.id,
+            defaultId,
+            'install',
+            undefined,
+            undefined,
+            kind,
+          ),
+        !installable ||
+          this.desktop?.stale === true ||
+          !!this.pluginInProgress(pack.id, row, defaultId, kind) ||
+          (version && version.state !== 'published'),
+      );
+      button.className = 'secondary resource-card-action';
+      return button;
+    }
     const retry = this.retryPluginInstall(row, defaultId, kind);
     // A selection/transaction row is not proof of a successful installation.
     const installed =
@@ -1317,10 +1381,14 @@ export class SkillPanel {
   private marketAttribution(pack: Package, version: Version | undefined) {
     const author =
       (pack.market && marketAuthor(pack.market)) ||
+      pack.latestVersion?.authorName ||
+      version?.authorName ||
       version?.manifest.author?.displayName ||
-      this.text('未知', 'Unknown');
+      this.text('未提供', 'Not provided');
     const department =
-      (pack.market && marketDepartment(pack.market)) || undefined;
+      (pack.market && marketDepartment(pack.market)) ||
+      pack.latestVersion?.authorDepartment ||
+      version?.authorDepartment;
     const line = element('p', undefined, 'resource-attribution');
     line.append(element('span', author, 'resource-author'));
     if (department) {
@@ -1359,6 +1427,11 @@ export class SkillPanel {
     const busyError =
       this.desktopError instanceof ResourceDiagnosticError &&
       this.desktopError.reason === 'host_busy';
+    const showingStale =
+      this.actionsBlocked &&
+      (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
+    // Include query + stale-presentation: the same transport error may switch
+    // between "no cached page for this query" and "showing last good page".
     const key = JSON.stringify([
       busyError
         ? 'host_busy'
@@ -1366,6 +1439,8 @@ export class SkillPanel {
       this.notice,
       this.failed,
       this.desktop?.stale,
+      showingStale,
+      this.mine ? 'mine' : marketQueryKey(this.marketQuery()),
       this.desktop?.syncState === 'paused'
         ? 'paused'
         : this.desktop?.syncReason
@@ -1407,9 +1482,6 @@ export class SkillPanel {
           ? this.errorMessage(this.desktopError)
           : this.notice;
     if (message) {
-      const showingStale =
-        this.actionsBlocked &&
-        (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
       const notice = element('div', undefined, 'notice resource-read-notice');
       const status = element(
         'p',
@@ -1884,67 +1956,35 @@ export class SkillPanel {
     this.root.setAttribute('aria-busy', String(this.pending));
     this.headerActions();
     const displayed = marketList ? this.displayedMarketPackages() : [];
-    if (this.policyCacheUnavailable)
+    this.syncReadNotice();
+    if (this.desktop?.snapshot?.installations.cloudUnavailable)
       this.root.append(
         element(
           'p',
           this.text(
-            '本机无法保存个人插件策略。请检查客户端数据目录权限后刷新。',
-            'Could not save the personal plugin policy. Check permissions on the client data directory, then refresh.',
+            '平台暂不可用：本机盘点仍可查看，平台记录为最后已知结果，联网确认前不可执行云端操作。',
+            'Platform unavailable: local inventory remains visible; platform records are last known results and cloud actions are disabled until verified online.',
           ),
           'notice',
         ),
       );
-    if (
-      !this.allowPersonalPlugins ||
-      this.blockedPersonalPlugins.length ||
-      this.personalPluginPolicyPendingRestart
-    ) {
-      const text = this.personalPluginPolicyPendingRestart
-        ? this.text(
-            '个人插件已设置为停用，请重启 DSH 以完成组织策略限制。',
-            'Personal plugins are set to disabled. Restart DSH to finish applying organization policy.',
-          )
-        : this.blockedPersonalPlugins.length
-          ? this.text(
-              '以下个人插件已按组织策略停用：',
-              'Personal plugins disabled by organization policy: ',
-            )
-          : this.policyCacheUnavailable
-            ? this.text(
-                '当前保留个人插件安装限制。',
-                'Personal plugin installation remains restricted.',
-              )
-            : this.text(
-                '组织策略不允许自行安装个人插件。',
-                'Organization policy does not allow personal plugin installation.',
-              );
-      const notice = element(
-        'p',
-        text +
-          (this.blockedPersonalPlugins.length
-            ? ' ' + this.blockedPersonalPlugins.join('、')
-            : ''),
-        'notice',
-      );
-      notice.setAttribute('role', 'status');
-      this.root.append(notice);
-    }
-    this.syncReadNotice();
     const message = this.desktopError || this.notice;
-    this.pluginProgress();
-    if (this.sharedAvailable === false && !this.pending)
+    if (
+      this.activeKinds().includes('skill') &&
+      this.sharedAvailable === false &&
+      !this.pending
+    )
       this.root.append(
         element(
           'p',
           this.text(
             this.sharedReason === 'platform_offline'
-              ? '平台离线，已应用最近一次已认证的个人插件策略。共享资源状态待联网确认。'
+              ? '平台离线，共享资源状态待联网确认。本机插件请前往 DSH 管理。'
               : this.sharedReason === 'local_storage_path'
                 ? '共享路径不可用：请使用本机文件系统的真实绝对路径；不支持短文件名、目录联接或符号链接。'
                 : '当前宿主尚无可信 guardian，共享安装暂不可用。请通过 Auriga 桌面启动器打开 DSH 后刷新。',
             this.sharedReason === 'platform_offline'
-              ? 'The platform is offline. The last authenticated personal plugin policy is applied; shared resource status awaits an online refresh.'
+              ? 'The platform is offline; shared resource status awaits an online refresh. Manage local plugins in DSH.'
               : this.sharedReason === 'local_storage_path'
                 ? 'Shared storage requires a real absolute local filesystem path; short names, junctions and symbolic links are not supported.'
                 : 'Shared installation is unavailable until a trusted guardian is present. Open DSH through the Auriga desktop launcher, then refresh.',
@@ -1989,6 +2029,67 @@ export class SkillPanel {
       const cards = element('div', undefined, 'cards');
       this.root.append(cards);
       if (this.mine) {
+        const local =
+          this.desktop?.snapshot?.installations.localResources?.filter(
+            (item) => item.kind === this.kind,
+          ) ?? [];
+        if (local.length) {
+          for (const item of local) {
+            const card = element(
+              'article',
+              undefined,
+              'card resource-card local-resource-card',
+            );
+            card.append(
+              resourceHeading(item.name, this.kind, this.label),
+              element(
+                'p',
+                item.version ?? this.text('未提供版本', 'Version not provided'),
+                'resource-version-label',
+              ),
+              this.badge(
+                item.enabled === false
+                  ? this.text('已安装 · 已停用', 'Installed · Disabled')
+                  : this.text('已安装', 'Installed'),
+              ),
+              element('p', item.description ?? '', 'resource-description'),
+              element(
+                'p',
+                item.provider
+                  ? this.text(
+                      '来源：' + item.provider,
+                      'Source: ' + item.provider,
+                    )
+                  : this.text('本机已安装', 'Installed locally'),
+                'muted',
+              ),
+            );
+            cards.append(card);
+          }
+        }
+        if (
+          this.desktop?.snapshot?.installations.localInventory?.[
+            this.kind === 'plugin' ? 'plugins' : 'skills'
+          ] === 'unknown'
+        )
+          cards.append(
+            element(
+              'p',
+              this.text(
+                '本机盘点暂不可用，不能据此判断未安装。',
+                'Local inventory is unavailable; absence is not proof of not being installed.',
+              ),
+              'notice',
+            ),
+          );
+        if (this.rows.length)
+          cards.append(
+            element(
+              'h3',
+              this.text('平台安装记录', 'Platform installation records'),
+              'section-title',
+            ),
+          );
         for (const row of this.rows) {
           const id = row.resource.identity;
           const card = element('article', undefined, 'card resource-card');
@@ -1998,16 +2099,28 @@ export class SkillPanel {
               this.kind,
               this.label,
             ),
-            element('p', id.version, 'resource-version-label'),
-            this.badge(this.status(row.state)),
+            element(
+              'p',
+              this.kind === 'plugin'
+                ? (row.pluginObservation?.version ?? '—')
+                : id.version,
+              'resource-version-label',
+            ),
+            this.badge(
+              this.kind === 'plugin'
+                ? this.pluginStatus(row)
+                : this.status(row.state),
+            ),
           );
           const actions = element('div', undefined, 'resource-actions');
           this.pluginFailure(card, row);
-          for (const [action, zh, en] of [
-            ['enable', '启用', 'Enable'],
-            ['disable', '关闭', 'Disable'],
-            ['remove', '卸载', 'Remove'],
-          ])
+          for (const [action, zh, en] of this.kind === 'plugin'
+            ? []
+            : [
+                ['enable', '启用', 'Enable'],
+                ['disable', '关闭', 'Disable'],
+                ['remove', '卸载', 'Remove'],
+              ])
             actions.append(
               this.button(
                 this.text(zh, en),
@@ -2102,7 +2215,14 @@ export class SkillPanel {
               this.packLabel(pack),
             ),
           );
-          const shownVersion = version?.version ?? pack.market?.version;
+          const lifecycle = pack.defaultVersionId
+            ? 'published'
+            : (version?.state ?? pack.latestVersion?.state ?? 'draft');
+          top.append(this.badge(this.status(lifecycle)));
+          const shownVersion =
+            version?.version ??
+            pack.market?.version ??
+            pack.latestVersion?.version;
           if (shownVersion)
             top.append(
               element('span', shownVersion, 'resource-version-corner'),
@@ -2115,6 +2235,7 @@ export class SkillPanel {
                 { market: pack.market, latestVersion: version?.manifest },
                 locale,
               ) ||
+
                 this.text(
                   '查看版本、权限与来源，选择适合的技能。',
                   'Review versions, permissions and source to choose a skill.',
@@ -2138,7 +2259,11 @@ export class SkillPanel {
               ),
             );
           this.pluginFailure(card, row);
-          if (this.sharedAvailable === false && !row)
+          if (
+            this.resourceKind(pack) === 'skill' &&
+            this.sharedAvailable === false &&
+            !row
+          )
             card.append(
               element(
                 'p',
@@ -2155,6 +2280,12 @@ export class SkillPanel {
       }
       if (
         !(this.mine ? this.rows : this.packages).length &&
+        !(
+          this.mine &&
+          this.desktop?.snapshot?.installations.localResources?.some(
+            (item) => item.kind === this.kind,
+          )
+        ) &&
         !this.pending &&
         !message
       ) {
@@ -2167,10 +2298,8 @@ export class SkillPanel {
             'p',
             this.mine
               ? this.text(
-                  '暂无共享' + kindLabel + '，请前往资源市场选择。',
-                  'No shared ' +
-                    kindLabel.toLowerCase() +
-                    's. Choose a resource from the market.',
+                  '暂无本机' + kindLabel + '。',
+                  'No local ' + kindLabel.toLowerCase() + 's.',
                 )
               : this.text(
                   '市场暂无共享' +

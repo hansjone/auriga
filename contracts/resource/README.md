@@ -117,8 +117,9 @@ installScripts仍为必填且仅允许布尔false。Schema以boolean加not true�
 共享草案不带 level；分发方式由管理员按租户/成员/组/实例设置，强制集合在创建/更新工作区时补齐。allowPersonalPlugins 控制 DSH 原生个人安装，客户端执行在第二期。
 跨制品引用、归档路径、平台/入口关系、runtime兼容性与时间窗口需服务端语义校验。
 
-UnifiedRiskAssessment为服务端只读风险下限/有效等级及审核人数，命令型或有工具/外连/数据权限的
-Skill至少R2，Git工具R3，审核只能上调。R1一名非作者，R2/R3两名不同非作者且含有资格的安全审核。
+UnifiedRiskAssessment为服务端只读风险下限/有效等级及审核人数。当前共享 plugin/skill
+固定起步 R1（自动抬升暂缓）；契约仍保留命令型 Skill / 工具权限升 R2、Git 工具 R3 的预留规则。
+审核只能上调。R1一名非作者，R2/R3两名不同非作者且含有资格的安全审核（人数门禁不变）。
 UnifiedReviewPage/UnifiedReview提供reviewId、作者、版本风险和决定历史；UnifiedReviewDecision
 必填general/security职责，身份与资格在服务端核对。审核和发布事务均复核人数，不采信客户端自报。
 

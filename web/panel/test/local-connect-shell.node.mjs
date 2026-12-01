@@ -108,6 +108,8 @@ test('desktop login starts verified market prefetch before the Auriga main panel
   const ownerId = '01900000-0000-7000-8000-000000000001';
   const prefetched = [];
   const cleared = [];
+  const suspended = [];
+  const resumed = [];
   const host = surfaceHost(
     async (url) => {
       const path = new URL(url).pathname;
@@ -148,6 +150,12 @@ test('desktop login starts verified market prefetch before the Auriga main panel
         static clearCatalog(scope) {
           cleared.push(scope);
         }
+        static suspendCatalog(scope) {
+          suspended.push(scope);
+        }
+        static resumeCatalog(scope) {
+          resumed.push(scope);
+        }
       },
     );
     await flush();
@@ -171,9 +179,57 @@ test('desktop login starts verified market prefetch before the Auriga main panel
     loggedIn = false;
     host.expire(4000);
     await flush();
-    assert.equal(cleared[1], prefetched[1]);
-    assert.equal(panel.context, undefined);
+    assert.equal(cleared.length, 1, 'sign-out retains resource presentation');
+    assert.equal(suspended.at(-1), prefetched[1]);
+    assert.equal(panel.context.catalogSession, prefetched[1]);
+    loggedIn = true;
+    host.expire(4000);
+    await flush();
+    assert.equal(resumed.at(-1), prefetched[1]);
+    assert.equal(panel.context.catalogSession, prefetched[1]);
     main.close();
+    launcher.close();
+    host.dispose();
+  } finally {
+    host.close();
+  }
+});
+
+test('sign-out while the verified panel loads does not start a late catalog prefetch', async () => {
+  let loggedIn = true;
+  const prefetched = [];
+  const host = surfaceHost(
+    async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/auriga/shell/status'))
+        return response(200, {
+          loggedIn,
+          account: loggedIn ? { subject: 'alice' } : null,
+        });
+      if (path.endsWith('/auriga/uac/status'))
+        return response(200, { available: false });
+      return response(200, localBoot(true));
+    },
+    { defined: false, accountLauncher: true, url: 'http://127.0.0.1:12345/' },
+  );
+  try {
+    const launcher = host.mount('settings.launcher');
+    await flush();
+    const script = host.document.querySelector('script[data-auriga-panel]');
+    assert.ok(script);
+    loggedIn = false;
+    host.expire(15000);
+    await flush();
+    host.completeScript(
+      script,
+      class extends host.window.HTMLElement {
+        static prefetchCatalog(context) {
+          prefetched.push(context);
+        }
+      },
+    );
+    await flush();
+    assert.equal(prefetched.length, 0);
     launcher.close();
     host.dispose();
   } finally {
@@ -439,10 +495,14 @@ async function exerciseRealSettings(delayed) {
     assert.equal(shellCommands[0].credentials, 'same-origin');
     assert.equal(shellCommands[0].redirect, 'error');
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
-    assert.equal(panel.context, undefined, 'logout clears the catalog context');
+    assert.equal(
+      panel.context.catalogSession.ownerId,
+      'alice',
+      'logout retains the catalog presentation scope',
+    );
     settings.close();
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
-    assert.equal(panel.context, undefined);
+    assert.equal(panel.context.catalogSession.ownerId, 'alice');
     main.close();
     host.dispose();
     assert.equal(host.counts.timers.size, 0);
@@ -505,7 +565,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),
-        ['概览', '资源市场', '我的资源', 'Team 工具', '收件箱', '设置'],
+        ['概览', '资源市场', '我的资源', 'Team 工具', '收件箱', '外观', '设置'],
       );
       tabs[3].click();
       await flush();
@@ -847,23 +907,18 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       login.click();
       await flush();
       await flush();
-      assert.match(text(), /本机身份|UAC 扫码|公司扫码登录|请扫码登录/);
-      const qrStart = [
-        ...(overlay?.root?.querySelectorAll('button') ?? []),
-        ...main.root.querySelectorAll('button'),
-      ].find((button) =>
-        /公司扫码登录|Company QR sign-in/.test(button.textContent),
-      );
-      if (qrStart) {
-        qrStart.click();
-        await flush();
-        await flush();
-      }
+      // Modal UAC caption is「公司扫码登录」; waiting state is the QR + progressbar.
+      assert.match(text(), /公司扫码登录|Company QR sign-in|本机身份|UAC 扫码/);
       assert.ok(
         overlay.root.querySelector('svg[role="img"] path') ||
           main.root.querySelector('svg[role="img"] path'),
+        text(),
       );
-      assert.match(text(), /请扫码登录/);
+      assert.ok(
+        overlay.root.querySelector('[role="progressbar"]') ||
+          main.root.querySelector('[role="progressbar"]'),
+        text(),
+      );
       assert.equal(writes[0].init.headers['X-Auriga-CSRF'], 'uac-csrf');
       host.expire(2000);
       await flush();

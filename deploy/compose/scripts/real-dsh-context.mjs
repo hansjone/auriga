@@ -31,6 +31,7 @@ export const commonInputs = [
   '.npmrc',
   'clients/dsh-plugin/package.json',
   'clients/dsh-plugin/package-lock.json',
+  'clients/dsh-plugin/browser-entry.js',
   'clients/dsh-plugin/LICENSE',
   'clients/dsh-plugin/cordis.patch.yml',
   pluginSource,

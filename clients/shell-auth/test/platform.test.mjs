@@ -4,6 +4,63 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, randomUUID } from 'node:crypto';
 import { createPlatform, trustedConfig } from '../platform.mjs';
 
+test('safe reads retry once but writes, auth rejection and cancellation never replay', async () => {
+  for (const method of ['GET', 'POST']) {
+    let calls = 0;
+    const platform = createPlatform(
+      trustedConfig({ platformOrigin: 'https://example.com' }),
+      async () => {
+        calls++;
+        return calls === 1
+          ? Response.json({}, { status: 503 })
+          : Response.json({ ok: true });
+      },
+    );
+    if (method === 'GET')
+      assert.equal((await platform.request('/read', { method })).ok, true);
+    else
+      await assert.rejects(platform.request('/write', { method }), {
+        status: 503,
+      });
+    assert.equal(calls, method === 'GET' ? 2 : 1);
+  }
+  let calls = 0;
+  const platform = createPlatform(
+    trustedConfig({ platformOrigin: 'https://example.com' }),
+    async () => {
+      calls++;
+      return Response.json({}, { status: 401 });
+    },
+  );
+  await assert.rejects(platform.request('/read'), { status: 401 });
+  await assert.rejects(
+    platform.request('/read', { signal: AbortSignal.abort() }),
+  );
+  assert.equal(calls, 1);
+  let failures = 0;
+  const offline = createPlatform(
+    trustedConfig({ platformOrigin: 'https://example.com' }),
+    async () => {
+      failures++;
+      throw new TypeError('fetch failed');
+    },
+  );
+  await assert.rejects(offline.request('/read'));
+  assert.equal(failures, 2);
+  let redirects = 0;
+  const redirected = createPlatform(
+    trustedConfig({ platformOrigin: 'https://example.com' }),
+    async () => {
+      redirects++;
+      throw Object.assign(new TypeError('fetch failed'), {
+        cause: new Error('unexpected redirect'),
+      });
+    },
+  );
+  await assert.rejects(redirected.request('/read'));
+  assert.equal(redirects, 1);
+});
+
 test('standard and native clients coexist and each token operation retains its client', async () => {
   const forms = [];
   const config = trustedConfig({ platformOrigin: 'https://example.com' });

@@ -58,7 +58,7 @@ async function launchFixture(t, bundled = true) {
   );
   writeFileSync(
     join(runtime, 'supervisor.mjs'),
-    `export class Supervisor { guardian = {read:()=>null}; async prepare(){} async reconcile(){} } export function packagedTrust(){return {};}`,
+    `export class Supervisor { guardian = {read:()=>null}; async prepareForUpdate(){} async prepare(){} async reconcile(){} } export function packagedTrust(){return {};}`,
   );
   writeFileSync(
     join(runtime, 'desktop-supervision.mjs'),

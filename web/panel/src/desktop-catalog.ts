@@ -9,6 +9,7 @@ import {
 } from './resource-diagnostics';
 import type {
   PanelContext,
+  LocalResource,
   SkillInstallation,
   SkillPackage,
   SkillVersion,
@@ -34,6 +35,12 @@ type PluginOperation = {
 export interface InstallationSnapshot {
   identity?: { ownerId: string; tenantId: string };
   items: SkillInstallation[];
+  cloudUnavailable?: boolean;
+  localResources?: LocalResource[];
+  localInventory?: {
+    plugins: 'available' | 'unknown';
+    skills: 'available' | 'unknown';
+  };
   sharedAvailable?: boolean;
   sharedUnavailableReason?: string;
   pendingRestart?: boolean;
@@ -48,6 +55,7 @@ export function validateInstallations(value: InstallationSnapshot) {
   if (
     !value ||
     [
+      'cloudUnavailable',
       'sharedAvailable',
       'pendingRestart',
       'hostBusy',
@@ -64,8 +72,52 @@ export function validateInstallations(value: InstallationSnapshot) {
     value.items.some(
       (row) =>
         !row?.resource?.identity ||
-        !['plugin', 'skill'].includes(row.resource.identity.kind),
+        !['plugin', 'skill'].includes(row.resource.identity.kind) ||
+        (row.pluginObservation !== undefined &&
+          (!row.pluginObservation ||
+            !['installed', 'not_installed', 'unknown'].includes(
+              row.pluginObservation.state,
+            ) ||
+            ['installed', 'enabled', 'active'].some(
+              (key) =>
+                key in row.pluginObservation! &&
+                typeof row.pluginObservation![
+                  key as 'installed' | 'enabled' | 'active'
+                ] !== 'boolean',
+            ) ||
+            (row.pluginObservation.version !== undefined &&
+              typeof row.pluginObservation.version !== 'string'))),
     )
+  )
+    throw new Error('invalid');
+  if (
+    value.localResources !== undefined &&
+    (!Array.isArray(value.localResources) ||
+      value.localResources.length > 10000 ||
+      value.localResources.some(
+        (row) =>
+          !row ||
+          typeof row.id !== 'string' ||
+          typeof row.name !== 'string' ||
+          !['plugin', 'skill'].includes(row.kind) ||
+          row.state !== 'installed' ||
+          ['version', 'description', 'provider'].some(
+            (key) =>
+              key in row && typeof row[key as keyof LocalResource] !== 'string',
+          ) ||
+          ['enabled', 'active'].some(
+            (key) =>
+              key in row &&
+              typeof row[key as keyof LocalResource] !== 'boolean',
+          ),
+      ))
+  )
+    throw new Error('invalid');
+  if (
+    value.localInventory !== undefined &&
+    (!value.localInventory ||
+      !['available', 'unknown'].includes(value.localInventory.plugins) ||
+      !['available', 'unknown'].includes(value.localInventory.skills))
   )
     throw new Error('invalid');
   const blocked = value.blockedPersonalPlugins ?? [];
@@ -185,23 +237,70 @@ class CatalogIdentityMismatch extends ResourceDiagnosticError {
 }
 
 // A denial or contradictory identity must win over concurrent transport errors.
+function preferredCatalogFailure(failures: unknown[]) {
+  return (
+    failures.find((error) => error instanceof CatalogIdentityMismatch) ??
+    failures.find((error) => catalogStatus(error) === 403) ??
+    failures.find((error) => !isTransientCatalogError(error)) ??
+    failures.find((error) => catalogStatus(error) === 401) ??
+    failures[0]
+  );
+}
+
+function isHardCatalogFailure(error: unknown) {
+  return (
+    error instanceof CatalogIdentityMismatch ||
+    catalogStatus(error) === 403 ||
+    catalogStatus(error) === 401 ||
+    !isTransientCatalogError(error)
+  );
+}
+
 async function readTogether<T extends readonly unknown[]>(tasks: T) {
   const results = await Promise.allSettled(tasks);
   const failures = results.flatMap((result) =>
     result.status === 'rejected' ? [result.reason as unknown] : [],
   );
-  if (failures.length)
-    throw (
-      failures.find((error) => error instanceof CatalogIdentityMismatch) ??
-      failures.find((error) => catalogStatus(error) === 403) ??
-      failures.find((error) => !isTransientCatalogError(error)) ??
-      failures.find((error) => catalogStatus(error) === 401) ??
-      failures[0]
-    );
+  if (failures.length) throw preferredCatalogFailure(failures);
   return results.map(
     (result) => (result as PromiseFulfilledResult<unknown>).value,
   ) as {
     -readonly [K in keyof T]: Awaited<T[K]>;
+  };
+}
+
+/** Local inventory may commit even when the market side is only transiently down. */
+async function readInstallationsWithMarket<I, M>(
+  installationsTask: Promise<I> | I,
+  marketTask: Promise<M> | M,
+): Promise<
+  | { installations: I; marketPage: M }
+  | { installations: I; marketError: unknown }
+> {
+  const results = await Promise.allSettled([
+    Promise.resolve(installationsTask),
+    Promise.resolve(marketTask),
+  ]);
+  const installationsResult = results[0];
+  const marketResult = results[1];
+  if (installationsResult.status === 'rejected') {
+    throw preferredCatalogFailure(
+      marketResult.status === 'rejected'
+        ? [installationsResult.reason, marketResult.reason]
+        : [installationsResult.reason],
+    );
+  }
+  if (marketResult.status === 'fulfilled') {
+    return {
+      installations: installationsResult.value,
+      marketPage: marketResult.value,
+    };
+  }
+  if (isHardCatalogFailure(marketResult.reason))
+    throw preferredCatalogFailure([marketResult.reason]);
+  return {
+    installations: installationsResult.value,
+    marketError: marketResult.reason,
   };
 }
 
@@ -284,6 +383,7 @@ export class DesktopCatalog {
   private scheduleSync() {
     if (
       !this.syncWork ||
+      this.suspended ||
       this.syncTimer ||
       this.lifetime.signal.aborted ||
       this.readOperation ||
@@ -360,6 +460,8 @@ export class DesktopCatalog {
     }
   }
   private lifetime = new AbortController();
+  private suspended = false;
+  private session = new AbortController();
   private progressTimer?: ReturnType<typeof setTimeout>;
   private installationPoll = false;
   private pollUntil = 0;
@@ -393,6 +495,29 @@ export class DesktopCatalog {
     this.listeners.clear();
   }
 
+  suspend() {
+    this.suspended = true;
+    this.session.abort();
+    this.queuedWork = undefined;
+    this.refreshes.clear();
+    this.stopSync();
+    this.readOperation?.abort();
+    const pending = this.pendingPlugin;
+    this.stopPluginPoll();
+    this.pendingPlugin = pending;
+    this.stale = !!this.snapshot;
+    this.emit();
+  }
+
+  resume() {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
+    if (this.suspended) {
+      this.suspended = false;
+      this.session = new AbortController();
+    }
+    return this.refresh();
+  }
+
   rejectAccess(error: unknown) {
     this.stopSync();
     this.readOperation?.abort();
@@ -417,29 +542,19 @@ export class DesktopCatalog {
     }
     this.stopSync();
     this.error = error;
-    const status = catalogStatus(error);
-    if (
-      error instanceof CatalogIdentityMismatch ||
-      !isTransientCatalogError(error)
-    ) {
-      const pending = this.pendingPlugin;
+    // Failed reads (including sign-out/denial) are not resource deletions.
+    // Retain the last successful presentation, with all mutations fenced until
+    // a successful refresh. A contradictory owner is the isolation boundary.
+    if (error instanceof CatalogIdentityMismatch) {
       this.dropSnapshot();
-      // Losing read access does not prove an earlier write failed. Only actual
-      // session disposal or an authoritative installation revision resolves it.
-      if (!(error instanceof CatalogIdentityMismatch))
-        this.pendingPlugin = pending;
-    } else {
-      this.stale = !!this.snapshot;
-      if (status === 401) {
-        // A 401 can be temporary while the host checks the session. Keep only
-        // the currently displayed snapshot; do not surface other cached pages.
-        this.marketPages.clear();
-        const pending = this.pendingPlugin;
-        this.stopPluginPoll();
-        // A temporary auth check must not turn a lost response into permission
-        // to submit again. Actual session disposal still clears this selection.
-        this.pendingPlugin = pending;
-      }
+      return;
+    }
+    this.stale = !!this.snapshot;
+    if (isCatalogAccessError(error)) {
+      const pending = this.pendingPlugin;
+      this.stopPluginPoll();
+      // A lost write response remains unresolved, even across an auth failure.
+      this.pendingPlugin = pending;
     }
   }
 
@@ -466,7 +581,10 @@ export class DesktopCatalog {
   private get waitingForPlugin() {
     return this.snapshot?.installations.items.some(
       (row) =>
-        row.resource.identity.kind === 'plugin' && row.state === 'applying',
+        row.resource.identity.kind === 'plugin' &&
+        row.resource.identity.packageId === this.pendingPlugin?.packageId &&
+        row.resource.identity.versionId === this.pendingPlugin?.versionId &&
+        row.state === 'applying',
     );
   }
 
@@ -489,7 +607,8 @@ export class DesktopCatalog {
         (row) =>
           row.resource.identity.packageId === selection.packageId &&
           row.resource.identity.versionId === selection.versionId &&
-          row.installationRevision > selection.revision,
+          row.installationRevision > selection.revision &&
+          (row.pluginObservation !== undefined || row.state !== 'applying'),
       );
     // Clear only the request that the authoritative row settles. A success for
     // a later plugin must not drop an earlier uncertain install's idempotency key.
@@ -499,7 +618,7 @@ export class DesktopCatalog {
   }
 
   private schedulePluginPoll() {
-    const signal = this.lifetime.signal;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     if (
       this.progressTimer ||
       signal.aborted ||
@@ -668,6 +787,25 @@ export class DesktopCatalog {
     // A reconciliation-in-progress response is not a complete new snapshot.
     // Preserve the last complete result for display only; run() fences writes.
     if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
+    const previous = this.snapshot?.installations;
+    if (installations.cloudUnavailable && previous)
+      installations.items = previous.items;
+    // A failed native provider is not an uninstall. Keep that provider's last
+    // observation while exposing the unknown inventory state to the UI.
+    if (previous?.localResources && installations.localInventory) {
+      const rows = new Map(
+        (installations.localResources ?? []).map((row) => [row.id, row]),
+      );
+      for (const row of previous.localResources) {
+        const provider = row.kind === 'plugin' ? 'plugins' : 'skills';
+        if (
+          installations.localInventory[provider] === 'unknown' &&
+          !rows.has(row.id)
+        )
+          rows.set(row.id, row);
+      }
+      installations.localResources = [...rows.values()];
+    }
     return installations;
   }
 
@@ -679,7 +817,7 @@ export class DesktopCatalog {
     work: (signal: AbortSignal) => Promise<void>,
     background = false,
   ) {
-    if (this.lifetime.signal.aborted) return;
+    if (this.lifetime.signal.aborted || this.suspended) return;
     if (this.readOperation || this.loading || this.mutating) {
       this.queuedWork = work;
       return;
@@ -691,7 +829,11 @@ export class DesktopCatalog {
     const lifetime = this.lifetime.signal;
     const operation = new AbortController();
     this.readOperation = operation;
-    const signal = AbortSignal.any([lifetime, operation.signal]);
+    const signal = AbortSignal.any([
+      lifetime,
+      this.session.signal,
+      operation.signal,
+    ]);
     this.emit();
     try {
       await work(signal);
@@ -789,21 +931,25 @@ export class DesktopCatalog {
 
   private async summaries(packages: SkillPackage[], signal: AbortSignal) {
     const pending = packages.filter(
-      (pack) => pack.defaultVersionId && !pack.market,
+      (pack) =>
+        (pack.defaultVersionId || pack.latestVersion?.versionId) &&
+        !pack.market,
     );
     const result = new Map<string, SkillVersion>();
     for (let index = 0; index < pending.length; index += 6) {
       await readTogether(
         pending.slice(index, index + 6).map(async (pack) => {
           try {
+            const versionId =
+              pack.defaultVersionId ?? pack.latestVersion?.versionId;
             const version = await this.get(
-              'packages/' + pack.id + '/versions/' + pack.defaultVersionId,
+              'packages/' + pack.id + '/versions/' + versionId,
               signal,
             );
             if (
               version?.kind !== pack.kind ||
               version.packageId !== pack.id ||
-              version.id !== pack.defaultVersionId
+              version.id !== versionId
             )
               throw new Error('invalid');
             result.set(pack.id, version);
@@ -870,16 +1016,37 @@ export class DesktopCatalog {
           !recheckInstallations && !selected && this.cachedPage(marketQuery);
         // Validate current identity when recovering, even if the list request
         // would independently fail. Do not mask an account mismatch with a 503.
-        const [installations, marketPage] = await readTogether([
+        const pair = await readInstallationsWithMarket(
           recheckInstallations
             ? this.readInstallations(signal)
             : this.snapshot!.installations,
           cached || this.packagesPage(marketQuery, signal),
-        ] as const);
+        );
+        if (signal.aborted) return;
+        if ('marketError' in pair) {
+          this.commitInstallationsDespiteMarket(
+            pair.installations,
+            marketQuery,
+            pair.marketError,
+          );
+          return;
+        }
+        const { installations, marketPage } = pair;
         const current =
           selected &&
           marketPage.packages.find((pack) => pack.id === selected.id);
-        const details = current && (await this.readVersions(current, signal));
+        // Inventory + market already succeeded; a selected-version 503 must not
+        // discard them. Soft-fail versions only; 401/403/identity still throw.
+        let details: VersionPage | undefined;
+        let versionError: unknown;
+        if (current) {
+          try {
+            details = await this.readVersions(current, signal);
+          } catch (error) {
+            if (isHardCatalogFailure(error)) throw error;
+            versionError = error;
+          }
+        }
         if (signal.aborted) return;
         if (
           current &&
@@ -912,22 +1079,69 @@ export class DesktopCatalog {
         }
         this.readPluginSelection(installations);
         if (this.waitingForPlugin) this.observePlugin();
+        if (versionError !== undefined) this.recordFailure(versionError);
         return;
       }
-      const [plugin, skill, installations] = await readTogether([
+      const marketReads = await Promise.allSettled([
         allPluginPackages((cursor) => this.packages('plugin', signal, cursor)),
         this.packages('skill', signal),
         this.readInstallations(signal),
-      ] as const);
+      ]);
+      const [pluginResult, skillResult, installationsResult] = marketReads;
+      if (installationsResult.status === 'rejected') {
+        throw preferredCatalogFailure(
+          marketReads.flatMap((result) =>
+            result.status === 'rejected' ? [result.reason] : [],
+          ),
+        );
+      }
+      const marketFailures = [pluginResult, skillResult].flatMap((result) =>
+        result.status === 'rejected' ? [result.reason as unknown] : [],
+      );
+      if (marketFailures.length) {
+        if (marketFailures.some(isHardCatalogFailure))
+          throw preferredCatalogFailure(marketFailures);
+        if (signal.aborted) return;
+        this.commitInstallationsDespiteMarket(
+          installationsResult.value,
+          undefined,
+          preferredCatalogFailure(marketFailures),
+        );
+        return;
+      }
+      const plugin = (
+        pluginResult as PromiseFulfilledResult<{
+          packages: SkillPackage[];
+          cursor?: string;
+        }>
+      ).value;
+      const skill = (
+        skillResult as PromiseFulfilledResult<{
+          packages: SkillPackage[];
+          cursor?: string;
+        }>
+      ).value;
+      const installations = installationsResult.value;
       const packages = [...plugin.packages, ...skill.packages];
       if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
         throw new Error('invalid');
       const current =
         selected && packages.find((pack) => pack.id === selected.id);
-      const [summaries, details] = await readTogether([
-        this.summaries(packages, signal),
-        current && this.readVersions(current, signal),
-      ] as const);
+      let summaries: Map<string, SkillVersion>;
+      let details: VersionPage | undefined;
+      try {
+        [summaries, details] = await readTogether([
+          this.summaries(packages, signal),
+          current && this.readVersions(current, signal),
+        ] as const);
+      } catch (error) {
+        // Packages + identity-checked installations already succeeded. Transient
+        // summary/version failures must not discard inventory; hard auth still fails.
+        if (isHardCatalogFailure(error)) throw error;
+        if (signal.aborted) return;
+        this.commitInstallationsDespiteMarket(installations, undefined, error);
+        return;
+      }
       if (signal.aborted) return;
       this.stale = false;
       const next = {
@@ -951,6 +1165,42 @@ export class DesktopCatalog {
       this.readPluginSelection(installations);
       if (this.waitingForPlugin) this.observePlugin();
     });
+  }
+
+  /** Keep identity-checked local inventory when only the market side is down. */
+  private commitInstallationsDespiteMarket(
+    installations: InstallationSnapshot,
+    marketQuery?: MarketListQuery,
+    marketError?: unknown,
+  ) {
+    const nextInstallations: InstallationSnapshot = {
+      ...installations,
+      cloudUnavailable: true,
+    };
+    const before = this.snapshot;
+    if (before) {
+      // Keep the previous market page identity so query-scoped stale display and
+      // alerts still work; pageFor() will not reuse it for a different query.
+      this.readPluginSelection(nextInstallations);
+      this.snapshot = { ...before, installations: nextInstallations };
+    } else {
+      const empty = (): Listing => ({ packages: [], summaries: new Map() });
+      this.snapshot = {
+        market: { plugin: empty(), skill: empty() },
+        marketPage: marketQuery && {
+          packages: [],
+          summaries: new Map(),
+          total: 0,
+          query: marketQuery,
+          requestedPage: marketQuery.page,
+        },
+        installations: nextInstallations,
+      };
+      this.readPluginSelection(nextInstallations);
+    }
+    if (this.waitingForPlugin) this.observePlugin();
+    // Soft-fail the market read: retain presentation, fence writes, show alert.
+    if (marketError !== undefined) this.recordFailure(marketError);
   }
 
   async more(kind: Kind) {
@@ -995,12 +1245,17 @@ export class DesktopCatalog {
   }
 
   async versionsFor(pack: SkillPackage, signal: AbortSignal) {
-    if (this.stale || this.lifetime.signal.aborted || !this.snapshot)
+    if (this.lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
     if (existing) return existing;
+    if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
-    const active = AbortSignal.any([signal, this.lifetime.signal]);
+    const active = AbortSignal.any([
+      signal,
+      this.lifetime.signal,
+      this.session.signal,
+    ]);
     const result = await this.readVersions(pack, active);
     if (!active.aborted && current === this.snapshot?.market)
       this.versions.set(pack.id, result);
@@ -1134,14 +1389,16 @@ export class DesktopCatalog {
   }
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
-    const signal = this.lifetime.signal;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     if (
       !this.snapshot ||
+      this.suspended ||
       this.loading ||
       !!this.readOperation ||
       this.mutating ||
       this.stale ||
       this.snapshot.installations.hostBusy ||
+      this.snapshot.installations.cloudUnavailable ||
       signal.aborted
     )
       throw new Error('unavailable');
@@ -1166,7 +1423,7 @@ export class DesktopCatalog {
       const next = this.queuedWork;
       this.queuedWork = undefined;
       this.emit();
-      if (next && !signal.aborted) void this.run(next);
+      if (next && !this.lifetime.signal.aborted) void this.run(next);
     }
   }
 

@@ -340,6 +340,12 @@ test('Desktop check mode never invokes the migration and no final provider overl
   assert.match(source, /armNativeModelRoute/);
   assert.match(source, /confirmNativeModelRouteSeal/);
   assert.match(source, /auriga-model-route-seal/);
+  assert.doesNotMatch(source, /MODEL_KEY_BLOCKED|credentials\.set/);
+  assert.match(
+    source,
+    /confirmNativeModelRouteSeal\(\);\s*armNativeModelRoute\(\);/,
+    'route readiness unlocks new-key publication without a credential write',
+  );
   assert.match(source, /const platformOrigin = bindingOrigin \|\| ''/);
   assert.doesNotMatch(
     source,

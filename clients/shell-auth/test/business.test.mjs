@@ -597,6 +597,52 @@ test('BusinessProxy self-heals expired access token and transient unreachable st
   assert.equal(f.broker.snapshot().state, 'authenticated');
 });
 
+test('BusinessProxy bounds transient read retries and never replays uncertain writes', async (t) => {
+  const f = fixture();
+  await login(f);
+  f.platform.audience = async () => f.tokens;
+  let attempts = 0;
+  let failure = 'network';
+  const proxy = new BusinessProxy(f.broker, async () => {
+    attempts++;
+    if (failure === 'network' && attempts === 1)
+      throw new TypeError('fetch failed');
+    if (failure === 'unavailable') return Response.json({}, { status: 503 });
+    return Response.json({ items: [] });
+  });
+  t.after(async () => {
+    proxy.close();
+    await f.broker.close();
+  });
+  const read = () =>
+    proxy.call(
+      call(f.broker, 'UnifiedListResourcePackages', {
+        limit: 10,
+        kind: 'skill',
+      }),
+      OWNER,
+    );
+  assert.ok((await read()).output);
+  assert.equal(attempts, 2);
+  failure = 'unavailable';
+  attempts = 0;
+  assert.equal((await read()).error?.code, 'common.unavailable');
+  assert.equal(attempts, 2);
+  attempts = 0;
+  const result = await proxy.call(
+    call(f.broker, 'createAiChatCompletion', {
+      body: {
+        model: 'test',
+        max_tokens: 16,
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+    }),
+    OWNER,
+  );
+  assert.equal(result.error?.code, 'common.unavailable');
+  assert.equal(attempts, 1);
+});
+
 test('BusinessProxy transparently refreshes and replays safe upstream 401 calls but never replays non-idempotent POST', async (t) => {
   const f = fixture();
   await login(f);
@@ -614,7 +660,9 @@ test('BusinessProxy transparently refreshes and replays safe upstream 401 calls 
   let getAttempts = 0;
   let postNoIdemAttempts = 0;
   const proxy = new BusinessProxy(f.broker, async (url, options) => {
-    seenAuth.push(options.headers.Authorization ?? options.headers.authorization);
+    seenAuth.push(
+      options.headers.Authorization ?? options.headers.authorization,
+    );
     if (options.method === 'GET') {
       getAttempts++;
       if (getAttempts === 1) {
@@ -895,7 +943,9 @@ test('BusinessProxy enforces absolute expiresAt after AI token exchange, maps AI
       new Response(
         new ReadableStream({
           start(controller) {
-            controller.enqueue(Buffer.from('data: {"ok":true}\n\ndata: [DONE]\n\n'));
+            controller.enqueue(
+              Buffer.from('data: {"ok":true}\n\ndata: [DONE]\n\n'),
+            );
             controller.close();
           },
         }),
@@ -1197,7 +1247,10 @@ test('BusinessProxy preserves active revision past 60s, waits for rotated bearer
     await f5.broker.close();
   });
   const bRes = await proxy5.call(
-    call(f5.broker, 'UnifiedListResourcePackages', { limit: 10, kind: 'skill' }),
+    call(f5.broker, 'UnifiedListResourcePackages', {
+      limit: 10,
+      kind: 'skill',
+    }),
     OWNER,
   );
   await refreshA;

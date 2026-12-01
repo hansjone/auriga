@@ -2,6 +2,8 @@
 
 本文件配合资源包规范第7节。第一期统一目录仅开放 L3 共享 plugin/skill，旧插件 ID 不映射到新目录；tool 的写入继续拒绝。管理台和客户端切换必须消费同一接口，不能给 UnifiedPackage 填入旧 L0–L4 对象。L0 部署来源、L1/L2 强制集合和 L4 私有发行尚须主控决定并补齐契约，补齐前保留旧治理入口。
 
+> **2026-11-30 边界修订：** 下述分期方案保留作历史背景。当前本地插件消费遵循[插件集成边界](../dev/plugin-management.md)：只允许用户触发的原生安装 API 与只读状态观察；不再通过 CLI 安装兜底，不自动执行目录意图，不执行撤销停用、Guardian 插件清理或重新安装。旧报告不能替代当前 DSH 状态。云端资源接口仍用于上传、下载授权与状态记录，不是本地执行命令。
+
 ## 第二期接口清单
 
 所有下列通用接口接受或返回 kind=plugin；按 kind 筛选与单对象归属校验使用服务端真实类型。非上传写请求仍须遵循各操作的 If-Match、Idempotency-Key、权限和近期验证要求。
@@ -35,7 +37,7 @@
 | GET | `/internal/resource/v1/catalog/downloads/{downloadId}/manifest` | `UnifiedDownloadNodeManifest` |
 | GET | `/internal/resource/v1/catalog/downloads/{downloadId}/artifacts/{artifactId}` | `UnifiedDownloadNodeArtifact` |
 
-管理台：创建包、multipart 上传、送审、审核队列/详情、general/security 决定、发布、已发布列表、下架/恶意撤销、分发及结果追踪共用一个来源。插件最低 R2，两名不同非作者且含安全审核，发布者不得是作者；治理 level 与风险 risk 分别展示。
+管理台：创建包、multipart 上传、送审、审核队列/详情、general/security 决定、发布、已发布列表、下架/恶意撤销、分发及结果追踪共用一个来源。当前共享 plugin/skill 固定起步 R1；若审核上调到 R2/R3，仍须两名不同非作者且含安全审核，发布者不得是作者；治理 level 与风险 risk 分别展示。
 
 客户端：先选择精确 identity，再按安装修订取得票据、下载原始清单和 payload，核对 v2 签名、原始字节摘要、撤销及租约。清单 plugin.packageName 是 npm 原名，目录 name 只是资源名，不能互换。下载票据不进 URL/事件，locator 不授予权限。调用 DSH 公开 PluginManager / dsh plugin add <tgz>；不要把插件按 SKILL.md 解包或扫描。保持安装 CAS、selectionRevision、generation、报告来源，202/applying 只表示意图，真实宿主观察后才能报 applied。
 

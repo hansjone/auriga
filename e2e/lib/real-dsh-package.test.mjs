@@ -172,7 +172,7 @@ test('real DSH image contains every declared Auriga package entry and overlay', 
     const files = runtime.pluginPackageFiles(image);
     assert.ok(files.includes('cordis.patch.yml'));
     assert.ok(files.includes('src/plugin.js'));
-    assert.ok(files.includes('src/client.js'));
+    assert.ok(files.includes('browser-entry.js'));
     const { createManagedFileConnection } = await import(
       pathToFileURL(join(image, 'src/managed/file-connection.js')).href
     );
@@ -310,6 +310,7 @@ function sourceFixture(t, { actualPlugin = false } = {}) {
   for (const name of [
     'package.json',
     'package-lock.json',
+    'browser-entry.js',
     'LICENSE',
     'cordis.patch.yml',
   ])

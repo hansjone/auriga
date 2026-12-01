@@ -101,6 +101,8 @@ export async function packagePlugin({
   // Never reuse or publish a tarball if required browser assets are absent.
   for (const file of ['ui/auriga-team-panel.js', 'ui/metadata.json'])
     await access(join(source, file));
+  if (pkg.files.includes('browser-entry.js'))
+    await access(join(source, 'browser-entry.js'));
   await mkdir(outDir, { recursive: true });
   const temporary = await mkdtemp(join(outDir, '.package-'));
   try {
@@ -116,6 +118,7 @@ export async function packagePlugin({
           'LICENSE',
           'README.md',
           'cordis.patch.yml',
+          'browser-entry.js',
         ].includes(entry)
       )
         throw new Error(

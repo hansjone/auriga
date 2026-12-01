@@ -8,6 +8,31 @@ import { createHash } from 'node:crypto';
  * @param {any} ctx */
 export function catalogHost(ctx) {
   return {
+    /** Read all globally visible native skills without loading content or creating sessions. */
+    async list() {
+      if (typeof ctx?.skills?.list !== 'function')
+        refuse('resource.apply_failed');
+      // skills.list for the current cwd is a complete observation; only an
+      // explicit snapshot may report incomplete discovery as unknown.
+      const snapshot =
+        typeof ctx.skills.snapshot === 'function'
+          ? await ctx.skills.snapshot({ cwd: process.cwd() })
+          : {
+              skills: await ctx.skills.list({ cwd: process.cwd() }),
+              complete: true,
+            };
+      if (!Array.isArray(snapshot.skills)) refuse('resource.apply_failed');
+      return {
+        ...snapshot,
+        skills: snapshot.skills.filter(
+          (/** @type {any} */ row) =>
+            !(
+              row.source === 'bundled' &&
+              /(?:^|[\\/])@deepseek-ai[\\/]/.test(row.path ?? '')
+            ),
+        ),
+      };
+    },
     /** Public, read-only known-root check; never creates a session. @param {string} name */
     async inspect(name) {
       if (typeof ctx?.skills?.list !== 'function')

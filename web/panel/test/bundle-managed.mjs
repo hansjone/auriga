@@ -42,6 +42,7 @@ const installed = {
   selectionRevision: 7,
   generation: 9,
   state: 'applied',
+  pluginObservation: { state: 'installed', enabled: true, version: '1.2.3' },
   reportSource: 'member',
   resource: {
     identity: {
@@ -173,13 +174,13 @@ try {
     item.name,
   );
   assert.ok(
-    card.textContent.includes('Setup required'),
-    'unavailable shared installation explains setup is required',
+    !card.textContent.includes('Setup required'),
+    'native plugin installation does not require skill guardian setup',
   );
   assert.equal(
     card.querySelector('.resource-card-footer .secondary').disabled,
-    true,
-    'unavailable shared installation must keep install disabled',
+    false,
+    'missing skill guardian must not disable explicit native plugin install',
   );
   assert.deepEqual(
     calls.map((call) => call.url.pathname + call.url.search),
@@ -194,10 +195,9 @@ try {
     root.querySelector('.resource-heading h3').textContent,
     item.name,
   );
-  assert.ok(
-    ['Install', 'Update'].includes(
-      card.querySelector('.resource-card-footer .secondary').textContent,
-    ),
+  assert.equal(
+    card.querySelector('.resource-card-footer .secondary').textContent,
+    'Install',
   );
   // Even an explicit caller override cannot switch the managed adapter to cookies.
   await panel.context.fetch('catalog/packages?limit=50&kind=plugin', {
@@ -217,8 +217,18 @@ try {
   assert.equal(calls.at(-1).url.pathname, `${base}/installations`);
   assert.equal(root.querySelectorAll('.card').length, 1);
   assert.ok(root.textContent.includes(item.name));
-  assert.ok(root.textContent.includes('applied'));
-  assert.equal(button('Remove').disabled, false);
+  assert.ok(root.textContent.includes('Installed'));
+  assert.equal(
+    root.querySelector('.resource-version-label').textContent,
+    '1.2.3',
+  );
+  assert.ok(
+    ![...root.querySelectorAll('button')].some((element) =>
+      ['Enable', 'Disable', 'Remove', 'Update', 'Switch version'].includes(
+        element.textContent,
+      ),
+    ),
+  );
   for (const failure of [
     {
       status: 503,

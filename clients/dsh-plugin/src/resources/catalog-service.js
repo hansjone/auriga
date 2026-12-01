@@ -1,10 +1,13 @@
 import { desiredState } from './selection-state.js';
 import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 /* global FormData, Blob */
 import { join, resolve } from 'node:path';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
 import { nativePluginPolicy } from './native-policy.js';
 import { pluginState } from './plugin-state.js';
+import { openPluginReleaseGate } from './plugin-release-gate.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSkills, sha } from './desktop-skills.js';
@@ -192,9 +195,12 @@ export function catalogService(options) {
   async function syncReports(items) {
     let reportPending = false;
     if (!cloud) {
-      const local = desktop?.read(who);
+      const local = items.some((row) => row.resource.identity.kind !== 'plugin')
+        ? desktop?.read(who)
+        : undefined;
       for (const row of items) {
-        if (row.pluginFailure) continue;
+        if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
+          continue;
         const recorded = local?.installations.find(
           (/** @type {any} */ i) =>
             i.resource.identity.packageId === row.resource.identity.packageId &&
@@ -204,11 +210,6 @@ export function catalogService(options) {
             canonicalize(i.resource.identity) ===
               canonicalize(row.resource.identity),
         );
-        if (
-          row.resource.identity.kind === 'plugin' &&
-          recorded?.state !== 'failed'
-        )
-          continue;
         if (
           !recorded ||
           ![
@@ -333,13 +334,14 @@ export function catalogService(options) {
   const preparationCandidates = (rows) =>
     rows.filter((row) => !row.pluginFailure);
   /** Revalidate and stage the exact current server selection; never resolve latest on retry.
-   * @param {any[]} rows */
-  async function prepareRows(rows) {
-    if (!desktop) refuse('resource.storage_unavailable');
-    desktop.available();
+   * @param {any[]} rows
+   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate] */
+  async function prepareRows(rows, explicitPlugin = false, gate) {
+    if (!explicitPlugin && !desktop) refuse('resource.storage_unavailable');
+    if (!explicitPlugin) desktop?.available();
     const downloads = [];
     const pluginNames = new Set();
-    await restorePreparationFailures(rows);
+    if (!explicitPlugin) await restorePreparationFailures(rows);
     const enabled = rows.filter(
       (r) => !r.pluginFailure && desiredState(r.resource) === 'ENABLED',
     );
@@ -424,6 +426,10 @@ export function catalogService(options) {
             )
         )
           refuse('resource.signature_invalid');
+        if (explicitPlugin && plugin) {
+          if (!gate) refuse('resource.storage_unavailable');
+          await gate.check(release, list, roots);
+        }
         downloads.push(download);
       } catch (error) {
         if (!plugin || occupied(error) || selectionChanged(error)) throw error;
@@ -435,6 +441,8 @@ export function catalogService(options) {
       }
     }
 
+    if (explicitPlugin)
+      return { downloads, candidates: preparationCandidates(rows) };
     const candidates = preparationCandidates(rows);
     if (!candidates.length) return { candidates };
     const failedIds = new Set(
@@ -442,285 +450,137 @@ export function catalogService(options) {
         .filter((row) => row.pluginFailure)
         .map((row) => row.resource.identity.packageId),
     );
-    if (failedIds.size) {
-      const host = options.pluginHost;
-      const previous = desktop.read(who)?.installations ?? [];
-      for (const old of previous.filter((/** @type {any} */ row) =>
-        failedIds.has(row.resource.identity.packageId),
-      )) {
-        if (!host) refuse('resource.apply_failed');
-        const name = desktop.pluginName(who, old);
-        if (pluginNames.has(name)) refuse('resource.state_conflict');
-        const failure = rows.find(
-          (row) =>
-            row.resource.identity.packageId === old.resource.identity.packageId,
-        );
-        if (plugins?.waiting(plugins.read(failure, name), failure))
-          return { candidates: [], restartRequired: true };
-        api.check();
-        if (await host.selected(name)) {
-          const selected = (await api.list()).find(
-            (row) =>
-              row.resource.identity.packageId ===
-              old.resource.identity.packageId,
-          );
-          if (
-            !selected ||
-            selected.installationRevision !== failure.installationRevision ||
-            selected.selectionRevision !== failure.selectionRevision ||
-            selected.generation !== failure.generation ||
-            canonicalize(selected.resource.identity) !==
-              canonicalize(failure.resource.identity)
-          )
-            refuse('common.conflict');
-          api.check();
-          const stopped = await host.enable(name, false);
-          api.check();
-          if (stopped.restartRequired) {
-            await plugins?.write(failure, name, false, 'disable');
-            return { candidates: [], restartRequired: true };
-          }
-          if (await host.selected(name))
-            throw resourceFailure(
-              'resource.apply_failed',
-              'plugin_not_active',
-              'plugin',
-            );
-        }
-      }
-    }
     api.check();
     desktop?.acceptRevocations(
       who,
       downloads.map((d) => d.revocations),
     );
     api.check();
-    desktop.prepare(who, candidates, downloads, failedIds);
+    desktop?.prepare(who, candidates, downloads, failedIds);
     return { candidates };
   }
-  /** Public host observations, never the selection's 202, determine application.
-   * @param {any[]} rows */
+  /** Native observations are facts; cloud selection and old ledgers never repair them. */
+  const pluginNames = new Map();
+  /** @param {any[]} rows */
   async function syncPlugins(rows) {
-    if (cloud || !desktop) return;
-    const host = options.pluginHost;
+    if (cloud) return;
     for (const row of rows.filter(
-      (r) => r.resource.identity.kind === 'plugin' && !r.pluginFailure,
+      (r) => r.resource.identity.kind === 'plugin',
     )) {
-      if (!host) refuse('resource.apply_failed');
-      if (!plugins) refuse('resource.storage_unavailable');
-      const local = desktop
-        .read(who)
-        ?.installations.find(
-          (/** @type {any} */ r) =>
-            r.resource.identity.packageId === row.resource.identity.packageId,
-        );
+      /** @type {any} */ let actual = { state: 'unknown' };
+      try {
+        const { packageId, versionId } = row.resource.identity;
+        let name = pluginNames.get(packageId);
+        if (!name) {
+          try {
+            name = desktop?.pluginName(who, row);
+          } catch {
+            /* Old metadata is only a name hint. */
+          }
+        }
+        if (!name) {
+          const { value } = await api.request(
+            '/api/resource/v1/catalog/packages/' +
+              packageId +
+              '/versions/' +
+              versionId,
+          );
+          name = value?.manifest?.plugin?.packageName;
+        }
+        if (typeof name === 'string' && options.pluginHost) {
+          pluginNames.set(packageId, name);
+          actual = (await options.pluginHost.observe(name)) ?? {
+            state: 'unknown',
+          };
+          actual = {
+            ...actual,
+            state:
+              actual.state ??
+              (actual.installed === true
+                ? 'installed'
+                : actual.installed === false
+                  ? 'not_installed'
+                  : 'unknown'),
+          };
+        }
+      } catch {
+        /* Unknown is not proof of absence, including lost cloud access. */
+      }
+      row.pluginObservation = actual;
+      if (row.pluginFailure || row.nativeRestartRequired) continue;
+      if (!(
+        (actual.state === 'installed' && actual.installed === true) ||
+        (actual.state === 'not_installed' && actual.installed === false)
+      ))
+        continue;
       if (
-        !local ||
-        local.installationRevision !== row.installationRevision ||
-        local.selectionRevision !== row.selectionRevision ||
-        local.generation !== row.generation ||
-        canonicalize(local.resource.identity) !==
-          canonicalize(row.resource.identity)
+        actual.state === 'unknown' ||
+        (actual.installed === true &&
+          (typeof actual.enabled !== 'boolean' ||
+            actual.version !== row.resource.identity.version))
       )
         continue;
-      const enabled =
-        desiredState(row.resource) === 'ENABLED' &&
-        !['expired', 'revoked', 'disabled', 'removed', 'failed'].includes(
-          local.state,
-        );
-      let state = local.state;
-      /** @type {{reason:string,trace_id:string}|undefined} */ let diagnostic;
-      let recordedFailure = false;
-      /** @type {string|undefined} */ let name;
-      async function checkSelection() {
-        const selected = (await api.list()).find(
-          (r) =>
-            r.resource.identity.packageId === row.resource.identity.packageId,
-        );
-        if (
-          !selected ||
-          selected.installationRevision !== row.installationRevision ||
-          selected.selectionRevision !== row.selectionRevision ||
-          selected.generation !== row.generation ||
-          canonicalize(selected.resource.identity) !==
-            canonicalize(row.resource.identity) ||
-          desiredState(selected.resource) !== desiredState(row.resource)
-        ) {
-          if (name) await host.enable(name, false);
-          refuse('common.conflict');
-        }
-      }
-      /** @param {string} action @param {boolean} installed @param {()=>Promise<any>} work */
-      async function operation(action, installed, work) {
-        let outcome;
-        try {
-          outcome = await work();
-        } catch (error) {
-          if (!(/** @type {any} */ (error).nativePluginOperation)) throw error;
-          diagnostic = diagnoseResource(error, 'plugin').body;
-          return false;
-        }
-        api.check();
-        await plugins?.write(
-          row,
-          /** @type {string} */ (name),
-          installed,
-          outcome.restartRequired ? action : null,
-        );
-        return !outcome.restartRequired;
-      }
-      api.check();
-      if (enabled) {
-        const bundle = desktop.pluginBundle(who, row);
-        if (!bundle) continue;
-        name = /** @type {string} */ (bundle.manifest.plugin.packageName);
-        await validateArchive(bundle.bytes, {
-          name,
-          version: bundle.manifest.version,
-        });
-        let actual = await host.observe(name);
-        const proof = plugins?.read(row, name);
-        const previousFailure = plugins.readFailure(row);
-        diagnostic = plugins.failure(previousFailure, row);
-        if (!diagnostic && row.state === 'failed') continue;
-        recordedFailure = !!diagnostic;
-        let ready = !diagnostic && !plugins.waiting(proof, row);
-        if (
-          ready &&
-          (!proof?.installed ||
-            !actual?.installed ||
-            actual.version !== row.resource.identity.version)
-        ) {
-          api.check();
-          if (actual?.enabled)
-            ready = await operation('disable', proof?.installed === true, () =>
-              host.enable(name, false),
-            );
-          api.check();
-          if (ready)
-            ready = await operation('install', true, () =>
-              pluginProgress(row, 'installing_dependencies', (progress) =>
-                host.install(bundle.file, name, progress),
-              ),
-            );
-        }
-        api.check();
-        // Installation may take time; the independent permit and bytes must still hold.
-        await checkSelection();
-        if (!desktop.pluginBundle(who, row))
-          refuse('resource.signature_invalid');
-        actual = await host.observe(name);
-        const retryInactive = !!(
-          previousFailure &&
-          actual?.enabled &&
-          !actual.active
-        );
-        if (ready && retryInactive) {
-          ready = await operation('disable', true, () =>
-            host.enable(name, false),
-          );
-          await checkSelection();
-        }
-        if (ready && (!actual?.enabled || retryInactive))
-          ready = await operation('enable', true, () =>
-            pluginProgress(row, 'enabling', () => host.enable(name, true)),
-          );
-        actual = await host.observe(name);
-        api.check();
-        state =
-          ready &&
-          actual?.installed &&
-          actual.enabled &&
-          actual.active === true &&
-          actual.version === row.resource.identity.version
+      const state = actual.installed
+        ? actual.enabled
+          ? actual.active
             ? 'applied'
-            : diagnostic
-              ? 'failed'
-              : ready
-                ? 'failed'
-                : 'pending_restart';
-        if (state === 'failed' && !diagnostic)
-          diagnostic = diagnoseResource(
-            resourceFailure(
-              'resource.apply_failed',
-              'plugin_not_active',
-              'plugin',
-            ),
-            'plugin',
-          ).body;
-      } else {
-        name = /** @type {string} */ (desktop.pluginName(who, row));
-        const proof = plugins?.read(row, name);
-        if (
-          desiredState(row.resource) !== 'ENABLED' &&
-          !['expired', 'revoked'].includes(local.state)
-        )
-          diagnostic = plugins.failure(plugins.readFailure(row), row);
-        recordedFailure = !!diagnostic;
-        let ready = !diagnostic && !plugins.waiting(proof, row);
-        const actual = await host.observe(name);
-        if (ready && actual?.enabled)
-          ready = await operation('disable', proof?.installed === true, () =>
-            host.enable(name, false),
-          );
-        api.check();
-        if (
-          ready &&
-          desiredState(row.resource) === 'REMOVED' &&
-          actual?.installed
-        )
-          ready = await operation('remove', false, () => host.remove(name));
-        const observed = await host.observe(name);
-        if (
-          diagnostic ||
-          !ready ||
-          observed?.enabled ||
-          (desiredState(row.resource) === 'REMOVED' && observed?.installed)
-        )
-          state = diagnostic || ready ? 'failed' : 'pending_restart';
+            : 'pending_restart'
+          : 'disabled'
+        : 'removed';
+      if (row.state !== state) {
+        try {
+          await api.report(pluginReport(row, state));
+        } catch {
+          row.reportPending = true;
+        }
       }
-      const report = pluginReport(row, state);
-      api.check();
-      await checkSelection();
-      if (diagnostic) {
-        await recordPluginFailure(row, 'host', diagnostic, recordedFailure);
-        continue;
-      }
-      if (row.state !== state) await api.report(report);
-      if (state === 'applied' && local.state !== 'applied')
-        desktop.acknowledge(who, report);
       row.state = state;
     }
   }
   async function enforcePersonalPolicy() {
-    if (cloud || api.personalPluginsAllowed())
-      return { blocked: [], restartRequired: false };
-    api.check();
-    let names = [];
+    // Cloud policy controls downloads/uploads, never the user's DSH profile.
+    return { blocked: [], restartRequired: false };
+  }
+  /** @param {any} row */
+  async function installPlugin(row) {
+    const gate = await openPluginReleaseGate({
+      home: options.home,
+      who,
+      packageId: row.resource.identity.packageId,
+    });
     try {
-      // A missing guardian disables shared writes, not read-only ownership lookup.
-      const reader =
-        desktop ??
-        (options.home ? desktopSkills({ home: options.home }) : undefined);
-      if (!reader) refuse('resource.storage_unavailable');
-      names = reader.policyNames(who);
-    } catch {
-      // An unreadable exemption list must not disable catalog plugins and then
-      // reinstall/claim them applied later in this same reconciliation.
-      throw resourceFailure(
-        'resource.storage_unavailable',
-        'storage_unavailable',
-        'storage',
+      const { downloads } = await prepareRows([row], true, gate);
+      if (row.pluginFailure || !downloads?.length) return;
+      const download = downloads[0];
+      const manifest = parseStrictJson(download.manifest);
+      pluginNames.set(
+        row.resource.identity.packageId,
+        manifest.plugin.packageName,
       );
+      const directory = await mkdtemp(join(tmpdir(), 'auriga-plugin-'));
+      try {
+        const file = join(directory, 'payload.tgz');
+        await writeFile(file, download.artifacts[0], { mode: 0o600 });
+        api.check();
+        const outcome = await pluginProgress(
+          row,
+          'installing_dependencies',
+          (progress) =>
+            options.pluginHost.install(
+              file,
+              manifest.plugin.packageName,
+              progress,
+            ),
+        );
+        await gate.admit();
+        row.nativeRestartRequired = outcome.restartRequired === true;
+        row.state = outcome.restartRequired ? 'pending_restart' : row.state;
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    } finally {
+      await gate.close();
     }
-    const result = await options.pluginHost?.enforcePersonalPolicy(
-      false,
-      names,
-    );
-    api.check();
-    if (!result || !Array.isArray(result.blocked))
-      refuse('resource.apply_failed');
-    return result;
   }
   /** @type {Map<string,{fingerprint:string,etag?:string,retryPackageId?:string,expires:number}>} */
   const submissions = new Map();
@@ -980,7 +840,7 @@ export function catalogService(options) {
           }
           throw error;
         }
-        await enforcePersonalPolicy();
+        await syncPlugins(items);
         let hostBusy = false;
         let waiting = false,
           waitExpired = false,
@@ -988,8 +848,9 @@ export function catalogService(options) {
           personal,
           synchronized;
         try {
-          if (!cloud && desktop) await restorePreparationFailures(items);
-          let candidates = preparationCandidates(items);
+          let candidates = preparationCandidates(
+            items.filter((r) => r.resource.identity.kind !== 'plugin'),
+          );
           try {
             waiting = !!(!cloud && desktop?.awaitingGuardian(who, candidates));
           } catch (error) {
@@ -999,7 +860,7 @@ export function catalogService(options) {
           }
           if (!waiting && !waitExpired) {
             try {
-              await finish();
+              if (candidates.length || !items.length) await finish();
             } catch (error) {
               if (!occupied(error)) throw error;
               pendingRestart = true;
@@ -1007,14 +868,14 @@ export function catalogService(options) {
             if (
               !cloud &&
               !pendingRestart &&
+              candidates.length &&
               desktop?.needsPreparation(who, candidates)
             ) {
-              const prepared = await prepareRows(items);
+              const prepared = await prepareRows(candidates);
               candidates = prepared.candidates;
-              pendingRestart = prepared.restartRequired === true;
-              if (candidates.length) await finish();
+              pendingRestart = false;
+              if (candidates.length || !items.length) await finish();
             }
-            await syncPlugins(items);
             waiting = !!(!cloud && desktop?.awaitingGuardian(who, candidates));
           }
           personal = await enforcePersonalPolicy();
@@ -1042,7 +903,9 @@ export function catalogService(options) {
         personal ??= await enforcePersonalPolicy();
         synchronized ??= {
           items: items.map((r) =>
-            desiredState(r.resource) === 'ENABLED' && !r.pluginFailure
+            r.resource.identity.kind !== 'plugin' &&
+            desiredState(r.resource) === 'ENABLED' &&
+            !r.pluginFailure
               ? { ...r, state: 'applying' }
               : r,
           ),
@@ -1105,8 +968,8 @@ export function catalogService(options) {
         throw error;
       }
     },
-    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string}} input @param {boolean} [deferPlugin] */
-    apply(input, deferPlugin = false) {
+    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string}} input @param {boolean} [_deferPlugin] */
+    apply(input, _deferPlugin = false) {
       return serial(async () => {
         fastFollow = true;
         nextRefresh = now() + 1000;
@@ -1120,19 +983,6 @@ export function catalogService(options) {
           !/^[A-Za-z0-9_-]{1,64}$/.test(input.key)
         )
           refuse('common.validation_failed');
-        if (!cloud && !desktop)
-          throw resourceFailure(
-            'resource.storage_unavailable',
-            'guardian_missing',
-            'storage',
-          );
-        if (!cloud)
-          await resourceStage('storage', () =>
-            waitForHostAvailability(
-              () => desktop?.available(),
-              () => api.check(),
-            ),
-          );
         let identity;
         if (['disable', 'remove'].includes(input.action)) {
           const existing = (await api.list()).find(
@@ -1224,6 +1074,23 @@ export function catalogService(options) {
             manifestDigest: version.digest,
           };
         }
+        if (identity.kind === 'plugin' && input.action !== 'install')
+          refuse('common.forbidden');
+        if (identity.kind !== 'plugin') {
+          if (!cloud && !desktop)
+            throw resourceFailure(
+              'resource.storage_unavailable',
+              'guardian_missing',
+              'storage',
+            );
+          if (!cloud)
+            await resourceStage('storage', () =>
+              waitForHostAvailability(
+                () => desktop?.available(),
+                () => api.check(),
+              ),
+            );
+        }
         requireSchema('UnifiedResourceIdentity', identity);
         const row = await api.select(
           { identity, action: input.action },
@@ -1235,13 +1102,13 @@ export function catalogService(options) {
         failures = 0;
         retryAfter = 0;
         if (cloud) return { installation: row, accepted: true, cloud: true }; // D alone downloads and materializes cloud files.
-        desktop?.switchIdentity(who);
-        if (
-          deferPlugin &&
-          identity.kind === 'plugin' &&
-          ['install', 'enable'].includes(input.action)
-        )
+        if (identity.kind === 'plugin') {
+          await installPlugin(row);
+          const rows = [row];
+          await syncPlugins(rows);
           return { installation: row, accepted: true, cloud: false };
+        }
+        desktop?.switchIdentity(who);
         const rows = await api.list();
         if (
           input.action === 'remove' &&
@@ -1257,7 +1124,9 @@ export function catalogService(options) {
         )
           refuse('common.conflict');
         try {
-          const { candidates } = await prepareRows(rows);
+          const { candidates } = await prepareRows(
+            rows.filter((r) => r.resource.identity.kind !== 'plugin'),
+          );
           const selected = rows.find(
             (item) => item.resource.identity.packageId === input.packageId,
           );

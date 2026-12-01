@@ -506,7 +506,7 @@ test('opening, refreshing and closing host settings preserves main resource elem
     assert.equal(panel.dataset.resourceTab, 'mine');
     assert.equal(panel.dataset.search, 'retained');
     // Activity-bar nav owns routes; resource chrome stays on the trusted element.
-    assert.equal(main.root.querySelectorAll('.auriga-nav-item').length, 6);
+    assert.equal(main.root.querySelectorAll('.auriga-nav-item').length, 7);
     assert.equal(panel.getAttribute('tabs'), 'host');
     for (const tab of main.root.querySelectorAll('.auriga-nav-item')) {
       tab.click();

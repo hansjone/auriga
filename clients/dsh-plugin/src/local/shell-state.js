@@ -448,6 +448,10 @@ export function createShellState(options) {
       };
     },
     connect,
+    // Activity may expedite an automatic reconnect, never undo an explicit
+    // disconnect/logout or start a new login.
+    recoverConnection: () =>
+      stopped || closed ? Promise.resolve() : connect(),
     async command(
       /** @type {string} */ action,
       /** @type {any} */ input = undefined,

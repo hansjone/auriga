@@ -1680,7 +1680,7 @@ class CatalogWorkflowTest {
         () -> {
           try {
             assertEquals(
-                "r2",
+                "r1",
                 upload(false, "npm-plugin").value.path("risk").path("minimumLevel").asString());
           } catch (Exception e) {
             throw new RuntimeException(e);
@@ -1695,8 +1695,8 @@ class CatalogWorkflowTest {
         () -> {
           try {
             var u = upload(false, "plugin");
-            assertEquals("r2", u.value.path("risk").path("minimumLevel").asString());
-            assertEquals(2, u.value.path("risk").path("requiredReviewers").asInt());
+            assertEquals("r1", u.value.path("risk").path("minimumLevel").asString());
+            assertEquals(1, u.value.path("risk").path("requiredReviewers").asInt());
             String npmName = u.value.path("manifest").path("plugin").path("packageName").asString();
             for (byte[] payload :
                 List.of(
@@ -1900,6 +1900,53 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void unpublishedUploadsAreOwnerOnlyInBothCatalogListsAndDirectDetail() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          try {
+            var u = upload(false);
+            submit(u);
+            for (Integer page : Arrays.asList(null, 1)) {
+              var own =
+                  catalog.list(actor(AUTHOR), null, "skill", 200, null, null, page, null, null);
+              assertTrue(
+                  own.path("items")
+                      .valueStream()
+                      .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
+              var other =
+                  catalog.list(actor(GENERAL), null, "skill", 200, null, null, page, null, null);
+              assertFalse(
+                  other
+                      .path("items")
+                      .valueStream()
+                      .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
+            }
+            assertThrows(AurigaException.class, () -> catalog.packageDetail(actor(GENERAL), u.pkg));
+            assertThrows(
+                AurigaException.class,
+                () -> catalog.detail(actor(GENERAL), u.pkg, u.version, false));
+            var own = catalog.packageDetail(actor(AUTHOR), u.pkg);
+            assertEquals("pending_review", own.path("latestVersion").path("state").asString());
+            assertFalse(own.path("latestVersion").path("description").asString().isBlank());
+            assertEquals(
+                u.version.toString(), own.path("latestVersion").path("versionId").asString());
+            var review =
+                catalog.reviewDetail(
+                    actor(GENERAL),
+                    uuid(catalog.detail(actor(AUTHOR), u.pkg, u.version, false), "reviewId"));
+            publish(u, decide(review, GENERAL, "general"));
+            assertEquals(
+                u.pkg.toString(),
+                catalog.packageDetail(actor(GENERAL), u.pkg).path("id").asString());
+            return null;
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
+  }
+
+  @Test
   void rawBytesR1PublicationOutboxAndWriteRollback() throws Exception {
     TenantContext.call(
         TENANT,
@@ -1976,11 +2023,28 @@ class CatalogWorkflowTest {
         () -> {
           try {
             var u = upload(true, kind);
-            assertEquals("r2", u.value.path("risk").path("minimumLevel").asString());
+            assertEquals("r1", u.value.path("risk").path("minimumLevel").asString());
             var review = submit(u);
             JsonNode initial = review;
             assertError(CommonErrors.FORBIDDEN, () -> decide(initial, AUTHOR, "general"));
             assertError(CommonErrors.FORBIDDEN, () -> decide(initial, GENERAL, "security"));
+            // Manually raise to r2 to exercise reserved R2/R3 quorum (auto floors deferred).
+            var version = review.path("version");
+            review =
+                catalog.decide(
+                    actor(SECURITY),
+                    UUID.fromString(review.path("reviewId").asString()),
+                    JSON.createObjectNode()
+                        .put("decision", "approve")
+                        .put("role", "security")
+                        .put("reason", "raise for quorum coverage")
+                        .put("digest", version.path("digest").asString())
+                        .put("versionRevision", version.path("revision").asLong())
+                        .put("riskLevel", "r2"),
+                    key(),
+                    etag(review));
+            assertEquals("r2", review.path("version").path("risk").path("level").asString());
+            assertEquals("pending", review.path("status").asString());
             review = decide(review, SECURITY, "security");
             assertEquals("pending", review.path("status").asString());
             review = decide(review, SECURITY, "security");
@@ -2534,6 +2598,114 @@ class CatalogWorkflowTest {
             .put("state", state);
     n.set("identity", installed.path("resource").path("identity"));
     return n;
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"install", "disable", "remove"})
+  void memberPluginObservationsIgnoreIntentButPreserveCasAndRecover(String action)
+      throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          try {
+            var u = upload(false, "plugin");
+            approvePublish(u);
+            var d = delivery(null);
+            UUID client = UUID.randomUUID();
+            var initial =
+                d.select(actor(GENERAL), memberSelection(u, client, "install"), key(), "\"0\"");
+            var installed =
+                action.equals("install")
+                    ? initial
+                    : d.select(actor(GENERAL), memberSelection(u, client, action), key(), "\"1\"");
+            String tag = "\"" + installed.path("installationRevision").asLong() + "\"";
+            long generation = installed.path("generation").asLong();
+            String desired = installed.path("resource").path("desiredState").asString();
+            for (String state : List.of("applied", "disabled", "removed", "applied")) {
+              var reported = d.report(actor(GENERAL), memberReport(installed, state), key(), tag);
+              assertEquals(state, reported.path("state").asString());
+              assertEquals(generation, reported.path("generation").asLong());
+              assertEquals(desired, reported.path("resource").path("desiredState").asString());
+              var row =
+                  tx.read(
+                      () ->
+                          db.row(
+                              "SELECT collected_generation,market_installed FROM resource.catalog_installation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
+                              db.args("owner", GENERAL, "client", client, "pkg", u.pkg)));
+              assertNull(row.get("collected_generation"));
+              assertEquals(!state.equals("removed"), row.get("market_installed"));
+            }
+            for (String field :
+                List.of(
+                    "generation",
+                    "observedGeneration",
+                    "selectionRevision",
+                    "installationRevision")) {
+              var stale = memberReport(installed, "removed");
+              stale.put(field, stale.path(field).asLong() + 1);
+              assertError(
+                  CatalogStatePolicy.conflict().errorCode(),
+                  () -> d.report(actor(GENERAL), stale, key(), tag));
+            }
+            assertError(
+                CommonErrors.PRECONDITION_FAILED,
+                () -> d.report(actor(GENERAL), memberReport(installed, "removed"), key(), "\"0\""));
+            assertThrows(
+                AurigaException.class,
+                () -> d.report(actor(AUTHOR), memberReport(installed, "removed"), key(), tag));
+            assertThrows(
+                AurigaException.class,
+                () ->
+                    TenantContext.call(
+                        UUID.randomUUID(),
+                        () ->
+                            d.report(
+                                actor(GENERAL), memberReport(installed, "removed"), key(), tag)));
+            for (String field : List.of("state", "reportSource", "clientId")) {
+              var invalid = memberReport(installed, "removed");
+              invalid.put(
+                  field,
+                  field.equals("clientId")
+                      ? UUID.randomUUID().toString()
+                      : field.equals("state") ? "unknown" : "node");
+              assertThrows(
+                  AurigaException.class, () -> d.report(actor(GENERAL), invalid, key(), tag));
+            }
+            var forged = memberReport(installed, "removed").deepCopy();
+            ((ObjectNode) forged.path("identity")).put("versionId", UUID.randomUUID().toString());
+            assertThrows(AurigaException.class, () -> d.report(actor(GENERAL), forged, key(), tag));
+            // Simulate a pre-boundary tombstone: keep its current generation/CAS, clear only
+            // the collection marker once a valid native fact arrives.
+            tx.write(
+                () ->
+                    db.update(
+                        "UPDATE resource.catalog_installation SET collected_generation=:generation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
+                        db.args(
+                            "generation",
+                            generation,
+                            "owner",
+                            GENERAL,
+                            "client",
+                            client,
+                            "pkg",
+                            u.pkg)));
+            assertEquals(
+                "applied",
+                d.report(actor(GENERAL), memberReport(installed, "applied"), key(), tag)
+                    .path("state")
+                    .asString());
+            assertNull(
+                tx.read(
+                        () ->
+                            db.row(
+                                "SELECT collected_generation FROM resource.catalog_installation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
+                                db.args("owner", GENERAL, "client", client, "pkg", u.pkg)))
+                    .get("collected_generation"));
+            return null;
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
   }
 
   @Test
