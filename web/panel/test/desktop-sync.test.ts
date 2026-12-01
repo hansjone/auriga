@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DesktopCatalog } from '../src/desktop-catalog';
+import type { SkillPackage } from '../src/resources';
 
 const action = { packageId: 'tool', versionId: 'v1', revision: 0 };
 function fixture() {
@@ -169,7 +170,7 @@ describe('desktop bounded synchronization', () => {
         enabled: true,
         defaultVersionId: 'v1',
         revision: 1,
-      };
+      } as SkillPackage;
       const version = {
         id: 'v1',
         packageId: pack.id,
@@ -286,7 +287,7 @@ describe('desktop bounded synchronization', () => {
       enabled: true,
       defaultVersionId: 'v1',
       revision: 1,
-    };
+    } as SkillPackage;
     const catalog = new DesktopCatalog(
       async (path) => {
         if (path === 'catalog/installations')
