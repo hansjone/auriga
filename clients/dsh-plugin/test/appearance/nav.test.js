@@ -122,7 +122,7 @@ async function fixture() {
 test('Auriga shell registers appearance as a first-level Activity Bar route', async () => {
   const f = await fixture();
   try {
-    assert.equal(f.dictionaries.zh.tab_appearance, '外观设置');
+    assert.equal(f.dictionaries.zh.tab_appearance, '外观');
     assert.equal(f.dictionaries.en.tab_appearance, 'Appearance');
     const main = f.slotOptions.get('main');
     assert.ok(main?.children?.['auriga.appearance.body']);

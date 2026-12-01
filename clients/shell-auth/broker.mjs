@@ -1126,6 +1126,7 @@ export class Broker extends EventEmitter {
     expectedRevision,
     expectedGeneration,
     expectedIdentityKey,
+    rejectedAccessToken,
   } = {}) {
     if (this.closed)
       throw Object.assign(new Error('common.unauthenticated'), {
@@ -1162,6 +1163,17 @@ export class Broker extends EventEmitter {
       }
     };
     const currentState = this.snapshot().state;
+    // A late 401 for a previous access token must not rotate (or revoke) the
+    // successor session. The identity/generation anchor above is still mandatory.
+    if (
+      forceRefresh &&
+      rejectedAccessToken &&
+      this.record.tokens?.access_token !== rejectedAccessToken &&
+      currentState === 'authenticated'
+    ) {
+      assertSameAnchor();
+      return this.guard();
+    }
     const nearExpiry =
       !Number.isFinite(this.tokenUntil) ||
       this.tokenUntil - this.now() < 5000 ||

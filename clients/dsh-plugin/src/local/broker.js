@@ -324,7 +324,30 @@ export async function createBroker({
         );
       }, timeoutMs);
       check();
+      if (!done) recoverOnActivity();
     });
+  }
+  /** @type {Promise<any>|undefined} */ let activityRecovery;
+  function recoverOnActivity() {
+    if (closed || stateFactory || activityRecovery) return;
+    const snap = state.current();
+    const anchorKey = lastAuthenticatedKey;
+    const anchorSnap = lastAuthenticatedSnapshot;
+    // Only restore a previously verified resident session; never start login.
+    const work = Promise.resolve()
+      .then(() => {
+        if (
+          closed ||
+          !sameRecoveringSession(state.current(), anchorKey, anchorSnap)
+        )
+          return;
+        return snap ? state.command('reconnect') : state.recoverConnection?.();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (activityRecovery === work) activityRecovery = undefined;
+      });
+    activityRecovery = work;
   }
   const envelope = (requireAccess = true) => {
     if (requireAccess) checkBusinessAccess?.();

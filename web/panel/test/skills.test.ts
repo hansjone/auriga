@@ -115,9 +115,7 @@ it('offers a next step for empty skill markets and installations', async () => {
   );
   click(panel, 'My resources');
   await vi.waitFor(() =>
-    expect(panel.shadowRoot!.textContent).toContain(
-      'Choose a resource from the market',
-    ),
+    expect(panel.shadowRoot!.textContent).toContain('No local skills.'),
   );
 });
 async function settle() {

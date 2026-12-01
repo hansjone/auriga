@@ -598,8 +598,11 @@ describe('plugin market', () => {
         }
         if (['failed', 'applied'].includes(outcome))
           expect(catalog.error).toBeUndefined();
-        if (outcome === '401') expect(catalog.stale).toBe(true);
-        if (['403', 'tenant', 'owner'].includes(outcome))
+        if (['401', '403'].includes(outcome)) {
+          expect(catalog.stale).toBe(true);
+          expect(catalog.snapshot).toBeDefined();
+        }
+        if (['tenant', 'owner'].includes(outcome))
           expect(catalog.snapshot).toBeUndefined();
       } finally {
         catalog.dispose();

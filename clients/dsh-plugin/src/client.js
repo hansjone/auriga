@@ -134,8 +134,8 @@ window.__ModuleLoader__.load({
       tab_team_short: '团队',
       tab_inbox: '收件箱',
       tab_settings: '设置',
-      tab_appearance: '外观设置',
-      appearanceUnavailable: '外观设置暂不可用。',
+      tab_appearance: '外观',
+      appearanceUnavailable: '外观暂不可用。',
       nav_expand: '展开导航',
       nav_collapse: '收起导航',
       nav_label: 'Auriga 导航',
@@ -2726,6 +2726,7 @@ window.__ModuleLoader__.load({
           for (const listener of identityListeners) listener(signedOutRoute);
         };
         let desktopCatalog;
+        let catalogSuspended = false;
         let shellReadSequence = 0;
         let latestShellRead = 0;
         // Local logout fence: ignore authenticated status/catalog while the
@@ -2748,16 +2749,19 @@ window.__ModuleLoader__.load({
             return;
           if (shellSignOutFence && status.loggedIn) return;
           latestShellRead = sequence;
-          // Transient disconnects keep the existing account scope; definitive
-          // revocation, expiry or sign-out must invalidate the visible cache.
+          // Sign-out and temporary access failures revoke authority, not the
+          // last successful resource presentation. Keep the account-scoped
+          // cache until a real identity change or an explicit resource refresh.
           if (
             !status.loggedIn ||
             ['signed_out', 'revoked', 'reauth_required'].includes(
               status.platform,
             )
           ) {
-            if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
-            desktopCatalog = undefined;
+            if (desktopCatalog) {
+              catalogSuspended = true;
+              verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+            }
             emit();
             return;
           }
@@ -2771,11 +2775,23 @@ window.__ModuleLoader__.load({
           if (
             desktopCatalog?.ownerId === ownerId &&
             desktopCatalog?.generation === generation
-          )
+          ) {
+            if (
+              catalogSuspended &&
+              !status.statusStale &&
+              !status.recovering &&
+              (status.platform === undefined ||
+                status.platform === 'authenticated')
+            ) {
+              catalogSuspended = false;
+              verifiedPanel()?.resumeCatalog?.(desktopCatalog);
+            }
             return;
+          }
           // Real generation change (identity/device fence) replaces the scope.
           if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
           desktopCatalog = Object.freeze({ ownerId, generation });
+          catalogSuspended = false;
           emit();
           if (
             !desktopCatalog ||
@@ -2808,7 +2824,13 @@ window.__ModuleLoader__.load({
               }
               panel = verifiedPanel();
             }
-            if (disposed || desktopCatalog !== scope) return;
+            if (
+              disposed ||
+              desktopCatalog !== scope ||
+              catalogSuspended ||
+              shellSignOutFence
+            )
+              return;
             panel?.prefetchCatalog?.({
               mode: 'connect',
               protocol: 1,
@@ -5414,16 +5436,18 @@ window.__ModuleLoader__.load({
             : boot?.mode === 'managed' && boot.connection?.connected === true;
           const catalogSession =
             boot?.mode === 'connect' &&
-            desktopCatalog?.ownerId === shell?.account?.subject &&
-            desktopCatalog?.generation === catalogGenerationOf(shell?.account)
+            desktopCatalog &&
+            (!shell?.account?.subject ||
+              (desktopCatalog.ownerId === shell.account.subject &&
+                desktopCatalog.generation ===
+                  catalogGenerationOf(shell.account)))
               ? desktopCatalog
               : undefined;
           const resourcesReady =
             !!boot &&
             (boot.mode === 'managed' ||
               (boot.mode === 'connect' &&
-                shell?.loggedIn === true &&
-                (!shell.account?.subject || !!catalogSession)));
+                (!!catalogSession || shell?.loggedIn === true)));
           React.useEffect(() => {
             const el = ref.current;
             if (!el || !boot) return;
@@ -5455,7 +5479,12 @@ window.__ModuleLoader__.load({
             const onNotify = (ev) => notify(ev.detail);
             const onAuth = () => {
               setAuthRequired(true);
-              if (local) reloadShell();
+              if (local) {
+                catalogSuspended = !!desktopCatalog;
+                if (desktopCatalog)
+                  verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+                reloadShell();
+              }
             };
             el.addEventListener('auriga-navigate', onNav);
             el.addEventListener('auriga-notify', onNotify);
@@ -5473,6 +5502,18 @@ window.__ModuleLoader__.load({
               if (index >= 0) cleanups.splice(index, 1);
             };
           }, [boot]);
+          React.useEffect(() => {
+            // A previous resource 401 is not a permanent UI state. The host's
+            // recovered session clears the notice without a browser refresh.
+            if (
+              shell?.loggedIn === true &&
+              !shell.statusStale &&
+              !shell.recovering &&
+              (shell.platform === undefined ||
+                shell.platform === 'authenticated')
+            )
+              setAuthRequired(false);
+          }, [shell]);
           React.useEffect(() => {
             const el = ref.current;
             if (tab === 'market' || tab === 'mine') el?.showTab?.(tab);

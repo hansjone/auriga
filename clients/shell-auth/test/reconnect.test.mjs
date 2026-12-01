@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 import { fixture, login, command, OWNER } from './fixtures.mjs';
 import { valid } from '../schema.mjs';
 
+test('late rejected access token does not rotate a successor session or survive logout', async (t) => {
+  const f = fixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const context = f.broker.guard();
+  let refreshes = 0;
+  f.platform.refresh = async () => {
+    refreshes++;
+    return f.tokens;
+  };
+  const options = {
+    forceRefresh: true,
+    rejectedAccessToken: 'superseded-test-access',
+    expectedGeneration: context.generation,
+    expectedIdentityKey: f.broker.identityKey({ identity: context.identity }),
+  };
+  await f.broker.ensureAuthenticated(options);
+  assert.equal(refreshes, 0);
+  await f.broker.logout();
+  await assert.rejects(f.broker.ensureAuthenticated(options), {
+    code: 'common.unauthenticated',
+  });
+  assert.equal(refreshes, 0);
+});
+
 test('reconnect is a fixed no-input command and coalesces concurrent forced refreshes', async (t) => {
   const f = fixture();
   t.after(() => f.broker.close());

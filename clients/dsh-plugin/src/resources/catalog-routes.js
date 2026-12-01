@@ -11,6 +11,7 @@ import { parseStrictJson, canonicalize } from './json.js';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { assertLocalPath } from './host-lock.js';
 import { createCatalogIdentityFence } from './identity-fence.js';
+import { localInventory, localObservation } from './local-inventory.js';
 
 /** Owner identity changes must clear the old complete active view even without an HTTP request.
  * This is a content observer only; it neither runs a guardian nor recovers another writer's lock.
@@ -91,6 +92,14 @@ export function watchCatalogIdentity({
  * @param {{current:()=>any,ctx?:any,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
 export function catalogRoutes(options) {
   const services = new WeakMap();
+  const inventory = () =>
+    localInventory({
+      pluginHost: resourceHost(options.ctx),
+      host: catalogHost(options.ctx),
+      privateSkills: createPrivateSkills({
+        home: process.env.DSH_HOME || join(homedir(), '.dsh'),
+      }),
+    });
   /** @param {any} runtime @param {ReturnType<typeof catalogIdentity>} who */
   function service(runtime, who) {
     const key = canonicalize([who, runtime.catalogGeneration?.() ?? null]);
@@ -217,6 +226,36 @@ export function catalogRoutes(options) {
           )
         )
           refuse('common.validation_failed');
+        if (!runtime.resourceIdentity) {
+          const snapshot = await inventory();
+          const rows = Array.isArray(value.items) ? value.items : [value];
+          // A bounded worker pool avoids serial N+1 latency for a catalog page.
+          let cursor = 0;
+          await Promise.all(
+            Array.from({ length: Math.min(4, rows.length) }, async () => {
+              while (cursor < rows.length) {
+                const row = rows[cursor++];
+                if (!row.manifest && !row.defaultVersionId) continue;
+                let version = row;
+                try {
+                  if (!row.manifest)
+                    version = (
+                      await api.request(
+                        '/api/resource/v1/catalog/packages/' +
+                          row.id +
+                          '/versions/' +
+                          row.defaultVersionId,
+                      )
+                    ).value;
+                  row.localObservation = localObservation(version, snapshot);
+                } catch {
+                  row.localObservation = { state: 'unknown' };
+                }
+              }
+            }),
+          );
+          api.check();
+        }
         return send(200, value);
       }
       const s = service(runtime, api.who);
@@ -225,9 +264,33 @@ export function catalogRoutes(options) {
         return send(200, { operation: s.pluginOperation?.() ?? null });
       }
       if (!write && path === 'installations') {
-        const result = await s.list();
+        const snapshot = runtime.resourceIdentity
+          ? undefined
+          : await inventory();
+        let result;
+        try {
+          result = await s.list();
+        } catch (error) {
+          if (
+            !snapshot ||
+            /** @type {any} */ (error).code !== 'common.unavailable'
+          )
+            throw error;
+          result = {
+            identity: api.who,
+            cloud: false,
+            items: [],
+            offline: true,
+            sharedAvailable: false,
+            sharedUnavailableReason: 'platform_offline',
+          };
+        }
         api.check();
-        return send(200, result);
+        return send(200, {
+          ...result,
+          ...(result.offline === true ? { cloudUnavailable: true } : {}),
+          ...snapshot,
+        });
       }
       if (!write) return send(404, {});
       const chunks = [];

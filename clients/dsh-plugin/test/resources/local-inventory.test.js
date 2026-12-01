@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  localInventory,
+  localObservation,
+} from '../../src/resources/local-inventory.js';
+import { resourceHost } from '../../src/resources/host.js';
+import { catalogHost } from '../../src/resources/catalog-host.js';
+import { catalogRoutes } from './broker-fixture.js';
+import { catalogFixture } from './catalog-fixture.js';
+
+const ctx = {
+  pluginManager: {
+    listPlugins: async () => [
+      {
+        entryId: 'manual',
+        moduleName: '@third-party/manual/plugin',
+        enabled: false,
+      },
+      { entryId: 'core', moduleName: '@deepseek-ai/core', enabled: true },
+      { entryId: 'path', moduleName: 'D:/private/secret.js', enabled: true },
+    ],
+    listBundles: async () => [
+      {
+        name: 'cnms',
+        installed: true,
+        availability: 'profile',
+        enabled: false,
+        version: '1.2.3',
+        source: 'https://secret@host',
+      },
+      { name: 'other-plugin', installed: true, enabled: true },
+      { name: '@deepseek-ai/core', installed: true },
+      { name: 'offered', installed: false, availability: 'missing' },
+    ],
+  },
+  skills: {
+    list: async () => [],
+    snapshot: async () => ({
+      complete: true,
+      skills: [
+        {
+          name: 'handmade',
+          source: 'user-dsh',
+          provider: 'filesystem',
+          path: '/private/path',
+          content: 'secret',
+        },
+        { name: 'plugin-skill', source: 'bundled', provider: 'third-party' },
+        {
+          name: 'dsh-doc',
+          source: 'bundled',
+          path: '/node_modules/@deepseek-ai/preset/SKILL.md',
+        },
+      ],
+    }),
+  },
+};
+const options = {
+  pluginHost: resourceHost(ctx),
+  host: catalogHost(ctx),
+  privateSkills: {
+    list: async () => [
+      { name: 'handmade', enabled: true },
+      { name: 'disabled-private', enabled: false },
+    ],
+  },
+};
+test('native inventory includes manual/market, disabled bundles and all third-party skill sources without secrets', async () => {
+  const snapshot = await localInventory(options);
+  assert.deepEqual(snapshot.localResources.map((r) => r.name).sort(), [
+    '@third-party/manual',
+    'cnms',
+    'disabled-private',
+    'handmade',
+    'other-plugin',
+    'plugin-skill',
+  ]);
+  assert.equal(
+    snapshot.localResources.find((r) => r.name === 'cnms').enabled,
+    false,
+  );
+  assert.deepEqual(snapshot.localInventory, {
+    plugins: 'available',
+    skills: 'available',
+  });
+  assert.ok(!JSON.stringify(snapshot).includes('secret'));
+  assert.ok(!JSON.stringify(snapshot).includes('/private/path'));
+  assert.deepEqual(
+    localObservation(
+      { kind: 'plugin', manifest: { plugin: { packageName: 'cnms' } } },
+      snapshot,
+    ),
+    { state: 'installed', installed: true, version: '1.2.3', enabled: false },
+  );
+  assert.equal(
+    localObservation({ kind: 'plugin', name: 'cnms' }, snapshot).state,
+    'unknown',
+  );
+});
+test('incomplete native discovery never proves absence but preserves observed skills', async () => {
+  const snapshot = await localInventory({
+    host: {
+      list: async () => ({ complete: false, skills: [{ name: 'known' }] }),
+    },
+  });
+  assert.equal(snapshot.localInventory.skills, 'unknown');
+  assert.equal(
+    localObservation({ kind: 'skill', manifest: { name: 'known' } }, snapshot)
+      .state,
+    'installed',
+  );
+  assert.equal(
+    localObservation({ kind: 'skill', manifest: { name: 'missing' } }, snapshot)
+      .state,
+    'unknown',
+  );
+});
+test('cwd skills.list fallback is a complete empty observation, not unknown', async () => {
+  const snapshot = await localInventory({
+    host: catalogHost({
+      skills: {
+        list: async () => [],
+      },
+    }),
+  });
+  assert.deepEqual(snapshot.localInventory, {
+    plugins: 'unknown',
+    skills: 'available',
+  });
+  assert.equal(snapshot.localResources.length, 0);
+  assert.equal(
+    localObservation({ kind: 'skill', manifest: { name: 'missing' } }, snapshot)
+      .state,
+    'not_installed',
+  );
+});
+const response = () => ({
+  status: 0,
+  writeHead(status) {
+    this.status = status;
+  },
+  end(body) {
+    this.value = JSON.parse(body);
+  },
+});
+test('installations adds native resources even when cloud ledger is empty/offline', async (t) => {
+  const f = catalogFixture(t);
+  for (const offline of [false, true]) {
+    const route = catalogRoutes({
+      ...f,
+      ctx,
+      service: () => ({
+        list: async () => {
+          if (offline)
+            throw Object.assign(new Error('offline'), {
+              code: 'common.unavailable',
+            });
+          return { items: [], cloud: false };
+        },
+      }),
+    });
+    const res = response();
+    await route(
+      {
+        method: 'GET',
+        url: '/auriga/resources/catalog/installations',
+        headers: {},
+      },
+      res,
+    );
+    assert.equal(res.status, 200);
+    assert.ok(res.value.localResources.some((r) => r.name === 'cnms'));
+    assert.deepEqual(res.value.items, []);
+    assert.equal(res.value.cloudUnavailable, offline ? true : undefined);
+  }
+});
+test('catalog annotates installed CNMS by manifest identity, leaves unpublished packages alone', async (t) => {
+  const f = catalogFixture(t);
+  const route = catalogRoutes({
+    ...f,
+    ctx,
+    fetchImpl: async (url) =>
+      Response.json(
+        url.pathname.includes('/versions/')
+          ? { kind: 'plugin', manifest: { plugin: { packageName: 'cnms' } } }
+          : {
+              items: [
+                {
+                  id: f.packageId,
+                  kind: 'plugin',
+                  name: 'CNMS display name',
+                  defaultVersionId: f.versionId,
+                },
+                { kind: 'plugin', name: 'pending' },
+              ],
+            },
+      ),
+  });
+  const res = response();
+  await route(
+    { method: 'GET', url: '/auriga/resources/catalog/packages', headers: {} },
+    res,
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.value.items[0].localObservation.state, 'installed');
+  assert.equal(res.value.items[0].localObservation.version, '1.2.3');
+  assert.equal(res.value.items[1].localObservation, undefined);
+});

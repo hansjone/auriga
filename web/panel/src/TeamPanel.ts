@@ -11,6 +11,9 @@ export class AurigaTeamPanel extends HTMLElement {
     NonNullable<PanelContext['catalogSession']>,
     DesktopCatalog
   >();
+  private static suspendedScopes = new WeakSet<
+    NonNullable<PanelContext['catalogSession']>
+  >();
   private static desktopCatalog(context: PanelContext) {
     const scope = context.catalogSession;
     if (context.mode !== 'connect' || !scope || !canReadResources(context))
@@ -18,12 +21,22 @@ export class AurigaTeamPanel extends HTMLElement {
     let value = this.desktopCatalogs.get(scope);
     if (!value) {
       value = new DesktopCatalog(context.fetch!, scope);
+      if (this.suspendedScopes.has(scope)) value.suspend();
       this.desktopCatalogs.set(scope, value);
     }
     return value;
   }
   static prefetchCatalog(context: PanelContext) {
     this.desktopCatalog(context)?.prefetch();
+  }
+  static resumeCatalog(scope: NonNullable<PanelContext['catalogSession']>) {
+    this.suspendedScopes.delete(scope);
+    const catalog = this.desktopCatalogs.get(scope);
+    if (catalog) void catalog.resume();
+  }
+  static suspendCatalog(scope: NonNullable<PanelContext['catalogSession']>) {
+    this.suspendedScopes.add(scope);
+    this.desktopCatalogs.get(scope)?.suspend();
   }
   static clearCatalog(scope: NonNullable<PanelContext['catalogSession']>) {
     this.desktopCatalogs.get(scope)?.dispose();
