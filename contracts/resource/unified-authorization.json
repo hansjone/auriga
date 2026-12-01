@@ -7,7 +7,7 @@
       "delivery": "npm-tgz",
       "entry": "unified",
       "basePermission": "resource.packages.upload",
-      "minimumRisk": "r2",
+      "minimumRisk": "r1",
       "level": "l3",
       "p1Enabled": true
     },

@@ -3090,7 +3090,7 @@ export interface components {
     /** @description Read-only server assessment, recalculated on content/permission changes. Publication transaction checks the current assessment and review identities. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedRiskAssessment: {
       /**
-       * @description Server-derived floor: plugin is at least r2; command skill or any nonempty tools/outboundHosts/dataAccess is at least r2; tool at least r2, git r3. Server scans text too; declarations cannot downgrade command content.
+       * @description Server-derived floor: shared plugin/skill currently start at r1 (auto elevation deferred). Reserved policy still records command skill / nonempty tools/outboundHosts/dataAccess as future r2, tool at least r2, git r3. Authorized reviewers may raise level; R2/R3 quorum rules stay unchanged.
        * @enum {string}
        */
       minimumLevel: 'r1' | 'r2' | 'r3';
