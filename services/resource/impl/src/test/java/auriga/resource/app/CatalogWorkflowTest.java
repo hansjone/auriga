@@ -1907,13 +1907,18 @@ class CatalogWorkflowTest {
             var u = upload(false);
             submit(u);
             for (Integer page : Arrays.asList(null, 1)) {
-              var own = catalog.list(actor(AUTHOR), null, "skill", 200, null, null, page, null, null);
+              var own =
+                  catalog.list(actor(AUTHOR), null, "skill", 200, null, null, page, null, null);
               assertTrue(
-                  own.path("items").valueStream()
+                  own.path("items")
+                      .valueStream()
                       .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
-              var other = catalog.list(actor(GENERAL), null, "skill", 200, null, null, page, null, null);
+              var other =
+                  catalog.list(actor(GENERAL), null, "skill", 200, null, null, page, null, null);
               assertFalse(
-                  other.path("items").valueStream()
+                  other
+                      .path("items")
+                      .valueStream()
                       .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
             }
             assertThrows(AurigaException.class, () -> catalog.packageDetail(actor(GENERAL), u.pkg));
@@ -1923,13 +1928,16 @@ class CatalogWorkflowTest {
             var own = catalog.packageDetail(actor(AUTHOR), u.pkg);
             assertEquals("pending_review", own.path("latestVersion").path("state").asString());
             assertFalse(own.path("latestVersion").path("description").asString().isBlank());
-            assertEquals(u.version.toString(), own.path("latestVersion").path("versionId").asString());
-            var review = catalog.reviewDetail(
-                actor(GENERAL),
-                uuid(catalog.detail(actor(AUTHOR), u.pkg, u.version, false), "reviewId"));
+            assertEquals(
+                u.version.toString(), own.path("latestVersion").path("versionId").asString());
+            var review =
+                catalog.reviewDetail(
+                    actor(GENERAL),
+                    uuid(catalog.detail(actor(AUTHOR), u.pkg, u.version, false), "reviewId"));
             publish(u, decide(review, GENERAL, "general"));
             assertEquals(
-                u.pkg.toString(), catalog.packageDetail(actor(GENERAL), u.pkg).path("id").asString());
+                u.pkg.toString(),
+                catalog.packageDetail(actor(GENERAL), u.pkg).path("id").asString());
             return null;
           } catch (Exception e) {
             throw new RuntimeException(e);

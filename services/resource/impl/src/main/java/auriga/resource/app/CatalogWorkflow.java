@@ -519,8 +519,7 @@ public final class CatalogWorkflow {
     var r = admin ? access.administrator(actor, "resource.versions.review") : access.member(actor);
     return tx.write(
         () -> {
-          if (v != null)
-            return versionJson(r, ver(r, p, v, admin), true);
+          if (v != null) return versionJson(r, ver(r, p, v, admin), true);
           return visibleMarketPackage(r, p, true);
         });
   }
@@ -687,7 +686,9 @@ public final class CatalogWorkflow {
           ON dv.tenant_id=p.tenant_id AND dv.id=p.default_version_id AND dv.state='published'
         """;
     String where =
-        " WHERE p.tenant_id=:tenant" + visible(r) + discoverable()
+        " WHERE p.tenant_id=:tenant"
+            + visible(r)
+            + discoverable()
             + (kind == null ? "" : " AND p.kind=:kind");
     if (!query.isEmpty())
       where +=
@@ -739,7 +740,17 @@ public final class CatalogWorkflow {
               """;
           default -> "p.id DESC";
         };
-    var a = args(r, "kind", kind, "account", r.account(), "limit", limit, "offset", (long) (page - 1) * limit);
+    var a =
+        args(
+            r,
+            "kind",
+            kind,
+            "account",
+            r.account(),
+            "limit",
+            limit,
+            "offset",
+            (long) (page - 1) * limit);
     if (!query.isEmpty())
       a.put("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
     int total =
