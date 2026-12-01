@@ -15,13 +15,13 @@ export function catalogHost(ctx) {
   if (usesCordisInject) {
     ctx.inject(['skills'], (/** @type {any} */ scoped) => {
       skillsCtx = scoped;
-      scoped.on?.('dispose', () => {
+      scoped.effect?.(() => () => {
         if (skillsCtx === scoped) skillsCtx = null;
       });
     });
     ctx.inject(['sessionController'], (/** @type {any} */ scoped) => {
       sessionCtx = scoped;
-      scoped.on?.('dispose', () => {
+      scoped.effect?.(() => () => {
         if (sessionCtx === scoped) sessionCtx = null;
       });
     });

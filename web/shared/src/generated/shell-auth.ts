@@ -523,6 +523,11 @@ export interface components {
           }
         | {
             /** @constant */
+            operation: 'UnifiedUpdateResourcePackage';
+            input: components['schemas']['ShellAuthInput_UnifiedUpdateResourcePackage'];
+          }
+        | {
+            /** @constant */
             operation: 'UnifiedListResourceVersions';
             input: components['schemas']['ShellAuthInput_UnifiedListResourceVersions'];
           }
@@ -585,6 +590,11 @@ export interface components {
             /** @constant */
             operation: 'UnifiedSetPluginStar';
             input: components['schemas']['ShellAuthInput_UnifiedSetPluginStar'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedCancelResourceSubmission';
+            input: components['schemas']['ShellAuthInput_UnifiedCancelResourceSubmission'];
           }
         | {
             /** @constant */
@@ -872,6 +882,13 @@ export interface components {
           /** Format: uuid */
           requestId: string;
           /** @constant */
+          operation: 'UnifiedUpdateResourcePackage';
+          output: components['schemas']['ShellAuthOutput_UnifiedUpdateResourcePackage'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
           operation: 'UnifiedListResourceVersions';
           output: components['schemas']['ShellAuthOutput_UnifiedListResourceVersions'];
         }
@@ -958,6 +975,13 @@ export interface components {
           /** @constant */
           operation: 'UnifiedSetPluginStar';
           output: components['schemas']['ShellAuthOutput_UnifiedSetPluginStar'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedCancelResourceSubmission';
+          output: components['schemas']['ShellAuthOutput_UnifiedCancelResourceSubmission'];
         }
       | {
           /** Format: uuid */
@@ -1180,6 +1204,7 @@ export interface components {
             | 'UnifiedListResourcePackages'
             | 'UnifiedCreateResourcePackage'
             | 'UnifiedGetResourcePackage'
+            | 'UnifiedUpdateResourcePackage'
             | 'UnifiedListResourceVersions'
             | 'UnifiedUploadResourceVersion'
             | 'UnifiedGetResourceVersion'
@@ -1193,6 +1218,7 @@ export interface components {
             | 'UnifiedRenewInstallation'
             | 'UnifiedDownloadVersionArtifact'
             | 'UnifiedSetPluginStar'
+            | 'UnifiedCancelResourceSubmission'
             | 'listOwnAiUsage'
             | 'listAiModels'
             | 'createAiChatCompletion'
@@ -1913,6 +1939,8 @@ export interface components {
       search?: string;
       /** @enum {string} */
       sort?: 'publishedAt' | 'installationCount' | 'starCount' | 'name';
+      /** @default false */
+      includeArchived: boolean;
     };
     /** @description Shared plugin/skill. Server derives tenant and owner. Installation mode belongs to scoped assignments. Tool delivery remains gated; legacy IDs are not catalog IDs. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackageInput: {
@@ -1933,6 +1961,24 @@ export interface components {
     ShellAuthInput_UnifiedGetResourcePackage: {
       /** Format: uuid */
       packageId: string;
+    };
+    /** @description Partial update for unified catalog package metadata and availability. */
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch: {
+      /** @enum {string} */
+      visibility?: 'tenant' | 'members' | 'groups';
+      groupIds?: string[];
+      enabled?: boolean;
+      /** Format: uuid */
+      defaultVersionId?: string | null;
+    };
+    ShellAuthInput_UnifiedUpdateResourcePackage: {
+      /** Format: uuid */
+      packageId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch'];
     };
     ShellAuthInput_UnifiedListResourceVersions: {
       /** Format: uuid */
@@ -2120,6 +2166,20 @@ export interface components {
       body: {
         starred: boolean;
       };
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput: {
+      reason: string;
+    };
+    ShellAuthInput_UnifiedCancelResourceSubmission: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput'];
     };
     ShellAuthInput_listOwnAiUsage: {
       /** @default 50 */
@@ -2811,6 +2871,13 @@ export interface components {
         /** Format: date-time */
         createdAt: string;
       };
+      /** @description Whether the package has been archived and hidden from default market listings. */
+      archived?: boolean;
+      /**
+       * Format: date-time
+       * @description Timestamp when the package was archived, or null if active.
+       */
+      archivedAt?: string | null;
     };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePage: {
       items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'][];
@@ -2841,6 +2908,17 @@ export interface components {
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'];
     };
     ShellAuthOutput_UnifiedGetResourcePackage: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'];
+    };
+    ShellAuthOutput_UnifiedUpdateResourcePackage: {
       statusCode: number;
       headers?: {
         etag?: string;
@@ -3234,7 +3312,7 @@ export interface components {
       /** Format: int64 */
       revision: number;
       /** @enum {string} */
-      status: 'pending' | 'approved' | 'rejected';
+      status: 'pending' | 'approved' | 'rejected' | 'cancelled';
       decisions: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewRecord'][];
     };
     ShellAuthOutput_UnifiedSubmitResourceVersion: {
@@ -3501,6 +3579,17 @@ export interface components {
         /** Format: int64 */
         starCount: number;
       };
+    };
+    ShellAuthOutput_UnifiedCancelResourceSubmission: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
     };
     ShellAuthopenapi_ai_yaml_components_schemas_Usage: {
       /** Format: uuid */

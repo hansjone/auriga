@@ -19,12 +19,13 @@ var _ MappedNullable = &ShellAuthInputUnifiedListResourcePackages{}
 
 // ShellAuthInputUnifiedListResourcePackages struct for ShellAuthInputUnifiedListResourcePackages
 type ShellAuthInputUnifiedListResourcePackages struct {
-	Limit  *int32  `json:"limit,omitempty"`
-	Cursor *string `json:"cursor,omitempty"`
-	Kind   *string `json:"kind,omitempty"`
-	Page   *int32  `json:"page,omitempty"`
-	Search *string `json:"search,omitempty"`
-	Sort   *string `json:"sort,omitempty"`
+	Limit           *int32  `json:"limit,omitempty"`
+	Cursor          *string `json:"cursor,omitempty"`
+	Kind            *string `json:"kind,omitempty"`
+	Page            *int32  `json:"page,omitempty"`
+	Search          *string `json:"search,omitempty"`
+	Sort            *string `json:"sort,omitempty"`
+	IncludeArchived *bool   `json:"includeArchived,omitempty"`
 }
 
 // NewShellAuthInputUnifiedListResourcePackages instantiates a new ShellAuthInputUnifiedListResourcePackages object
@@ -35,6 +36,8 @@ func NewShellAuthInputUnifiedListResourcePackages() *ShellAuthInputUnifiedListRe
 	this := ShellAuthInputUnifiedListResourcePackages{}
 	var limit int32 = 50
 	this.Limit = &limit
+	var includeArchived bool = false
+	this.IncludeArchived = &includeArchived
 	return &this
 }
 
@@ -45,6 +48,8 @@ func NewShellAuthInputUnifiedListResourcePackagesWithDefaults() *ShellAuthInputU
 	this := ShellAuthInputUnifiedListResourcePackages{}
 	var limit int32 = 50
 	this.Limit = &limit
+	var includeArchived bool = false
+	this.IncludeArchived = &includeArchived
 	return &this
 }
 
@@ -240,6 +245,38 @@ func (o *ShellAuthInputUnifiedListResourcePackages) SetSort(v string) {
 	o.Sort = &v
 }
 
+// GetIncludeArchived returns the IncludeArchived field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeArchived() bool {
+	if o == nil || IsNil(o.IncludeArchived) {
+		var ret bool
+		return ret
+	}
+	return *o.IncludeArchived
+}
+
+// GetIncludeArchivedOk returns a tuple with the IncludeArchived field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeArchivedOk() (*bool, bool) {
+	if o == nil || IsNil(o.IncludeArchived) {
+		return nil, false
+	}
+	return o.IncludeArchived, true
+}
+
+// HasIncludeArchived returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) HasIncludeArchived() bool {
+	if o != nil && !IsNil(o.IncludeArchived) {
+		return true
+	}
+
+	return false
+}
+
+// SetIncludeArchived gets a reference to the given bool and assigns it to the IncludeArchived field.
+func (o *ShellAuthInputUnifiedListResourcePackages) SetIncludeArchived(v bool) {
+	o.IncludeArchived = &v
+}
+
 func (o ShellAuthInputUnifiedListResourcePackages) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -267,6 +304,9 @@ func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface
 	}
 	if !IsNil(o.Sort) {
 		toSerialize["sort"] = o.Sort
+	}
+	if !IsNil(o.IncludeArchived) {
+		toSerialize["includeArchived"] = o.IncludeArchived
 	}
 	return toSerialize, nil
 }

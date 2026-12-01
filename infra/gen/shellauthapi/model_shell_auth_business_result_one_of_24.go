@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf24{}
 
 // ShellAuthBusinessResultOneOf24 struct for ShellAuthBusinessResultOneOf24
 type ShellAuthBusinessResultOneOf24 struct {
-	RequestId string                                         `json:"requestId"`
-	Operation string                                         `json:"operation"`
-	Output    ShellAuthOutputUnifiedDownloadResourceManifest `json:"output"`
+	RequestId string                                      `json:"requestId"`
+	Operation string                                      `json:"operation"`
+	Output    ShellAuthOutputUnifiedSubmitResourceVersion `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf24 ShellAuthBusinessResultOneOf24
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf24 ShellAuthBusinessResultOneOf24
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf24(requestId string, operation string, output ShellAuthOutputUnifiedDownloadResourceManifest) *ShellAuthBusinessResultOneOf24 {
+func NewShellAuthBusinessResultOneOf24(requestId string, operation string, output ShellAuthOutputUnifiedSubmitResourceVersion) *ShellAuthBusinessResultOneOf24 {
 	this := ShellAuthBusinessResultOneOf24{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf24) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf24) GetOutput() ShellAuthOutputUnifiedDownloadResourceManifest {
+func (o *ShellAuthBusinessResultOneOf24) GetOutput() ShellAuthOutputUnifiedSubmitResourceVersion {
 	if o == nil {
-		var ret ShellAuthOutputUnifiedDownloadResourceManifest
+		var ret ShellAuthOutputUnifiedSubmitResourceVersion
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf24) GetOutput() ShellAuthOutputUnifiedDownl
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf24) GetOutputOk() (*ShellAuthOutputUnifiedDownloadResourceManifest, bool) {
+func (o *ShellAuthBusinessResultOneOf24) GetOutputOk() (*ShellAuthOutputUnifiedSubmitResourceVersion, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf24) GetOutputOk() (*ShellAuthOutputUnifiedD
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf24) SetOutput(v ShellAuthOutputUnifiedDownloadResourceManifest) {
+func (o *ShellAuthBusinessResultOneOf24) SetOutput(v ShellAuthOutputUnifiedSubmitResourceVersion) {
 	o.Output = v
 }
 

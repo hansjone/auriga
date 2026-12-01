@@ -22,7 +22,7 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf29{}
 // ShellAuthBusinessCallCallOneOf29 struct for ShellAuthBusinessCallCallOneOf29
 type ShellAuthBusinessCallCallOneOf29 struct {
 	Operation string                                  `json:"operation"`
-	Input     ShellAuthInputUnifiedReportInstallation `json:"input"`
+	Input     ShellAuthInputUnifiedSelectInstallation `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf29 ShellAuthBusinessCallCallOneOf29
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf29 ShellAuthBusinessCallCallOneOf29
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf29(operation string, input ShellAuthInputUnifiedReportInstallation) *ShellAuthBusinessCallCallOneOf29 {
+func NewShellAuthBusinessCallCallOneOf29(operation string, input ShellAuthInputUnifiedSelectInstallation) *ShellAuthBusinessCallCallOneOf29 {
 	this := ShellAuthBusinessCallCallOneOf29{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf29) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf29) GetInput() ShellAuthInputUnifiedReportInstallation {
+func (o *ShellAuthBusinessCallCallOneOf29) GetInput() ShellAuthInputUnifiedSelectInstallation {
 	if o == nil {
-		var ret ShellAuthInputUnifiedReportInstallation
+		var ret ShellAuthInputUnifiedSelectInstallation
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf29) GetInput() ShellAuthInputUnifiedRepor
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf29) GetInputOk() (*ShellAuthInputUnifiedReportInstallation, bool) {
+func (o *ShellAuthBusinessCallCallOneOf29) GetInputOk() (*ShellAuthInputUnifiedSelectInstallation, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf29) GetInputOk() (*ShellAuthInputUnifiedR
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf29) SetInput(v ShellAuthInputUnifiedReportInstallation) {
+func (o *ShellAuthBusinessCallCallOneOf29) SetInput(v ShellAuthInputUnifiedSelectInstallation) {
 	o.Input = v
 }
 

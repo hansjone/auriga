@@ -21,19 +21,23 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage struct {
-	Market               *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket        `json:"market,omitempty"`
-	Id                   string                                                                    `json:"id"`
-	TenantId             string                                                                    `json:"tenantId"`
-	Name                 string                                                                    `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
-	Kind                 string                                                                    `json:"kind"`
-	OwnerId              string                                                                    `json:"ownerId"`
-	Visibility           string                                                                    `json:"visibility"`
-	GroupIds             []string                                                                  `json:"groupIds"`
-	Revision             int64                                                                     `json:"revision"`
-	CreatedAt            time.Time                                                                 `json:"createdAt"`
-	Enabled              bool                                                                      `json:"enabled"`
-	DefaultVersionId     NullableString                                                            `json:"defaultVersionId"`
-	LatestVersion        *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion `json:"latestVersion,omitempty"`
+	Market           *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket        `json:"market,omitempty"`
+	Id               string                                                                    `json:"id"`
+	TenantId         string                                                                    `json:"tenantId"`
+	Name             string                                                                    `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
+	Kind             string                                                                    `json:"kind"`
+	OwnerId          string                                                                    `json:"ownerId"`
+	Visibility       string                                                                    `json:"visibility"`
+	GroupIds         []string                                                                  `json:"groupIds"`
+	Revision         int64                                                                     `json:"revision"`
+	CreatedAt        time.Time                                                                 `json:"createdAt"`
+	Enabled          bool                                                                      `json:"enabled"`
+	DefaultVersionId NullableString                                                            `json:"defaultVersionId"`
+	LatestVersion    *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion `json:"latestVersion,omitempty"`
+	// Whether the package has been archived and hidden from default market listings.
+	Archived *bool `json:"archived,omitempty"`
+	// Timestamp when the package was archived, or null if active.
+	ArchivedAt           NullableTime `json:"archivedAt,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -397,6 +401,81 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetLatestV
 	o.LatestVersion = &v
 }
 
+// GetArchived returns the Archived field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetArchived() bool {
+	if o == nil || IsNil(o.Archived) {
+		var ret bool
+		return ret
+	}
+	return *o.Archived
+}
+
+// GetArchivedOk returns a tuple with the Archived field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetArchivedOk() (*bool, bool) {
+	if o == nil || IsNil(o.Archived) {
+		return nil, false
+	}
+	return o.Archived, true
+}
+
+// HasArchived returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasArchived() bool {
+	if o != nil && !IsNil(o.Archived) {
+		return true
+	}
+
+	return false
+}
+
+// SetArchived gets a reference to the given bool and assigns it to the Archived field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetArchived(v bool) {
+	o.Archived = &v
+}
+
+// GetArchivedAt returns the ArchivedAt field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetArchivedAt() time.Time {
+	if o == nil || IsNil(o.ArchivedAt.Get()) {
+		var ret time.Time
+		return ret
+	}
+	return *o.ArchivedAt.Get()
+}
+
+// GetArchivedAtOk returns a tuple with the ArchivedAt field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetArchivedAtOk() (*time.Time, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.ArchivedAt.Get(), o.ArchivedAt.IsSet()
+}
+
+// HasArchivedAt returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasArchivedAt() bool {
+	if o != nil && o.ArchivedAt.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetArchivedAt gets a reference to the given NullableTime and assigns it to the ArchivedAt field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetArchivedAt(v time.Time) {
+	o.ArchivedAt.Set(&v)
+}
+
+// SetArchivedAtNil sets the value for ArchivedAt to be an explicit nil
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetArchivedAtNil() {
+	o.ArchivedAt.Set(nil)
+}
+
+// UnsetArchivedAt ensures that no value is present for ArchivedAt, not even an explicit nil
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) UnsetArchivedAt() {
+	o.ArchivedAt.Unset()
+}
+
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -423,6 +502,12 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) ToMap() (ma
 	toSerialize["defaultVersionId"] = o.DefaultVersionId.Get()
 	if !IsNil(o.LatestVersion) {
 		toSerialize["latestVersion"] = o.LatestVersion
+	}
+	if !IsNil(o.Archived) {
+		toSerialize["archived"] = o.Archived
+	}
+	if o.ArchivedAt.IsSet() {
+		toSerialize["archivedAt"] = o.ArchivedAt.Get()
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -490,6 +575,8 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) UnmarshalJ
 		delete(additionalProperties, "enabled")
 		delete(additionalProperties, "defaultVersionId")
 		delete(additionalProperties, "latestVersion")
+		delete(additionalProperties, "archived")
+		delete(additionalProperties, "archivedAt")
 		o.AdditionalProperties = additionalProperties
 	}
 

@@ -7142,6 +7142,8 @@ export interface operations {
       /** @description Unpublished package deleted. */
       204: {
         headers: {
+          /** @description Current revision ETag for the next conditional request. */
+          ETag?: string;
           [name: string]: unknown;
         };
         content?: never;
@@ -7751,6 +7753,8 @@ export interface operations {
       /** @description Draft or rejected version deleted. */
       204: {
         headers: {
+          /** @description Current revision ETag for the next conditional request. */
+          ETag?: string;
           [name: string]: unknown;
         };
         content?: never;

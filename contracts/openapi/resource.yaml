@@ -6439,7 +6439,15 @@
         ],
         "responses": {
           "204": {
-            "description": "Unpublished package deleted."
+            "description": "Unpublished package deleted.",
+            "headers": {
+              "ETag": {
+                "description": "Current revision ETag for the next conditional request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "description": "common.validation_failed",
@@ -7172,7 +7180,15 @@
         ],
         "responses": {
           "204": {
-            "description": "Draft or rejected version deleted."
+            "description": "Draft or rejected version deleted.",
+            "headers": {
+              "ETag": {
+                "description": "Current revision ETag for the next conditional request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "description": "common.validation_failed",

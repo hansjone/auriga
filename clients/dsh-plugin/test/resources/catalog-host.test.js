@@ -16,8 +16,9 @@ function createStrictCordisContext() {
       const disposers = [];
       const scoped = {
         [name]: impl,
-        on(event, fn) {
-          if (event === 'dispose') disposers.push(fn);
+        effect(fn) {
+          const dispose = fn();
+          if (typeof dispose === 'function') disposers.push(dispose);
         },
       };
       for (const cb of listeners.get(name) ?? []) cb(scoped);

@@ -23,7 +23,7 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf29{}
 type ShellAuthBusinessResultOneOf29 struct {
 	RequestId string                                   `json:"requestId"`
 	Operation string                                   `json:"operation"`
-	Output    ShellAuthOutputUnifiedReportInstallation `json:"output"`
+	Output    ShellAuthOutputUnifiedSelectInstallation `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf29 ShellAuthBusinessResultOneOf29
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf29 ShellAuthBusinessResultOneOf29
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf29(requestId string, operation string, output ShellAuthOutputUnifiedReportInstallation) *ShellAuthBusinessResultOneOf29 {
+func NewShellAuthBusinessResultOneOf29(requestId string, operation string, output ShellAuthOutputUnifiedSelectInstallation) *ShellAuthBusinessResultOneOf29 {
 	this := ShellAuthBusinessResultOneOf29{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf29) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf29) GetOutput() ShellAuthOutputUnifiedReportInstallation {
+func (o *ShellAuthBusinessResultOneOf29) GetOutput() ShellAuthOutputUnifiedSelectInstallation {
 	if o == nil {
-		var ret ShellAuthOutputUnifiedReportInstallation
+		var ret ShellAuthOutputUnifiedSelectInstallation
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf29) GetOutput() ShellAuthOutputUnifiedRepor
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf29) GetOutputOk() (*ShellAuthOutputUnifiedReportInstallation, bool) {
+func (o *ShellAuthBusinessResultOneOf29) GetOutputOk() (*ShellAuthOutputUnifiedSelectInstallation, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf29) GetOutputOk() (*ShellAuthOutputUnifiedR
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf29) SetOutput(v ShellAuthOutputUnifiedReportInstallation) {
+func (o *ShellAuthBusinessResultOneOf29) SetOutput(v ShellAuthOutputUnifiedSelectInstallation) {
 	o.Output = v
 }
 
