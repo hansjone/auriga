@@ -555,6 +555,29 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
   expect(f.requests.every(({ path }) => path !== 'catalog/actions')).toBe(true);
 });
 
+it('stays in the market when a new search overtakes a pending detail request', async () => {
+  const f = desktopFixture();
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.includes('/versions?')) await waiting;
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await w.get('.resource-card').trigger('click');
+  const search = w.get('input[type="search"]');
+  await search.setValue('another resource');
+  release();
+  await flushPromises();
+  expect(w.find('.resource-detail').exists()).toBe(false);
+  expect(w.get('input[type="search"]').element).toBe(search.element);
+});
+
 it('coalesces identical in-flight refreshes and rejects tenant changes', async () => {
   const f = desktopFixture();
   f.row.state = 'applied';

@@ -120,6 +120,7 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
 
   const card = w.find('.resource-card');
   expect(card.exists()).toBe(true);
+  w.get('.cards').element.scrollTop = 180;
   await card.trigger('click');
   await flushPromises();
 
@@ -151,5 +152,8 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
 
   await click(w, 'Marketplace');
   expect(w.find('.resource-detail').exists()).toBe(false);
-  expect(w.find('.resource-card').exists()).toBe(true);
+  expect(w.get('.cards').element.scrollTop).toBe(180);
+  expect(w.element.shadowRoot?.activeElement).toBe(
+    w.get('.resource-card').element,
+  );
 });
