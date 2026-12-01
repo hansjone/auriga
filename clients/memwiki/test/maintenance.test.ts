@@ -105,6 +105,13 @@ test('merge rewrites links/suffixes, transfers names, backs up sources and makes
   await create('howto/links', '链接页', '[[TOPICS/A#章节|显示]] [[旧标题]] [[oldalias|A]] [[B]] `[[B]]`\n```\n[[topics/a]]\n```\n')
   const beforeCount = Number((await exec('git', ['rev-list', '--count', 'HEAD'], { cwd: dir })).stdout)
   const beforeLog = (await wiki.log(100)).length
+  const storeMerge = Store.prototype.merge
+  t.mock.method(Store.prototype, 'merge', async function (this: Store, ...args: Parameters<Store['merge']>) {
+    const result = await storeMerge.apply(this, args)
+    // Reproduce a watcher rebuild after the files change, before the operation commits them.
+    await wiki.reindex()
+    return result
+  })
   const { result, commitSha } = await wiki.merge({ from: ['OldAlias', 'topics/b'], into: 'topics/owner', rev: target.page.rev,
     meta: { summary: '集中维护' }, ctx })
   assert.ok(commitSha)

@@ -56,12 +56,29 @@ export async function vaultKey(dir: string): Promise<string> {
   return pathKey(await physical(dir).catch(() => dir))
 }
 
+async function legacyWindowsKey(dir: string): Promise<string | undefined> {
+  // A Windows short name denotes the same directory. A junction can be retargeted.
+  for (let part = dir; ; part = path.dirname(part)) {
+    const stat = await lstat(part).catch(() => undefined)
+    if (!stat?.isDirectory()) return undefined
+    if (path.dirname(part) === part) break
+  }
+  return pathKey(await realpath(dir).catch(() => dir))
+}
+
 export async function savedAutoPush(config: DshConfig, dir: string, preferenceDir: string): Promise<boolean | undefined> {
   const entries = config.autoPushByDir ?? {}
   const key = await vaultKey(dir)
   if (Object.hasOwn(entries, key)) return entries[key]
-  const requestedKey = pathKey(dir)
-  if (Object.hasOwn(entries, requestedKey)) return entries[requestedKey]
+  if (process.platform === 'win32') {
+    let enabled = false
+    for (const [stored, value] of Object.entries(entries)) {
+      if (await legacyWindowsKey(stored) !== key) continue
+      if (!value) return false
+      enabled = true
+    }
+    if (enabled) return true
+  }
   return config.autoPush !== undefined && await vaultKey(preferenceDir) === key ? config.autoPush : undefined
 }
 

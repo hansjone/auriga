@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,7 +11,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { resolveConfig } from '../src/config.ts'
 import { initVault } from '../src/core/vault.ts'
 import { versionControl } from '../src/core/git.ts'
-import { dshConfigFile, writeDshConfig } from '../src/dsh/config-store.ts'
+import { dshConfigFile, settingsFile, writeDshConfig } from '../src/dsh/config-store.ts'
 import { MemwikiSettingsService } from '../src/dsh/service.ts'
 import { Memwiki } from '../src/memwiki.ts'
 import { DpapiProtector, plainProtector } from '../src/secrets/protector.ts'
@@ -83,6 +83,45 @@ test('legacy auto-push survives selecting the same Vault through a directory ali
   assert.equal(selected.autoPush, true)
   const env = { ...options.env, MEMWIKI_DIR: alias }
   assert.equal((await resolveConfig({ home, env })).git.autoPush, true)
+})
+
+test('an obsolete per-Vault link key cannot enable auto-push after the link changes target', async t => {
+  const home = await temporary(t)
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: path.join(home, 'data') } }
+  const vault = path.join(home, 'vault')
+  const other = path.join(home, 'other')
+  const alias = path.join(home, 'alias')
+  const aliasKey = process.platform === 'win32' ? alias.toLowerCase() : alias
+  await initVault(vault)
+  await initVault(other)
+  await symlink(vault, alias, 'junction')
+  await writeDshConfig({ autoPushByDir: { [aliasKey]: true } }, settingsFile(options))
+  await unlink(alias)
+  await symlink(other, alias, 'junction')
+  assert.equal((await resolveConfig({ ...options, dir: alias })).git.autoPush, false)
+  assert.equal((await resolveConfig({ ...options, dir: other })).git.autoPush, false)
+})
+
+test('Windows retains preferences recorded with an NTFS short path', { skip: process.platform !== 'win32' }, async t => {
+  const home = await temporary(t)
+  const vault = path.join(home, 'Long Vault Directory')
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: path.join(home, 'data') } }
+  await initVault(vault)
+  const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:MEMWIKI_SHORT_PATH_FIXTURE).ShortPath'], {
+    env: { ...process.env, MEMWIKI_SHORT_PATH_FIXTURE: vault },
+  })
+  const short = stdout.trim()
+  if (path.basename(short).toLowerCase() === path.basename(vault).toLowerCase()) {
+    t.skip('NTFS short names are disabled for the temporary volume')
+    return
+  }
+  await writeDshConfig({ autoPushByDir: { [short.toLowerCase()]: true } }, settingsFile(options))
+  const service = new MemwikiSettingsService(options)
+  assert.equal((await service.saveConfig({ dir: vault })).autoPush, true)
+  assert.equal((await resolveConfig({ ...options, dir: short })).git.autoPush, true)
+  assert.equal((await service.saveConfig({ autoPush: false })).autoPush, false)
+  assert.equal((await resolveConfig({ ...options, dir: short })).git.autoPush, false)
 })
 
 test('Auriga retains an initialized default when a separate legacy Vault appears later', async t => {

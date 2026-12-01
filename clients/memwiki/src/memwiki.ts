@@ -227,7 +227,7 @@ export class Memwiki {
         this.engine.upsert(record)
       }
     }
-    const indexChanged = await this.rewriteIndexMd()
+    await this.rewriteIndexMd()
     const entry: LogEntry = {
       at: nowIso(),
       agent: opts.agent,
@@ -238,7 +238,9 @@ export class Memwiki {
     const logRel = logPath(entry.at)
     this.watcher?.noteWrite(logRel)
     await appendLog(this.config.dir, entry)
-    const paths = [...new Set([...opts.changedPaths, ...(indexChanged ? ['index.md'] : []), logRel])]
+    // The watcher or another client can already have regenerated the directory.
+    // Git selects only paths that differ, so include the directory in either case.
+    const paths = [...new Set([...opts.changedPaths, 'index.md', logRel])]
     this.noteOwnWrite(paths, opts.pages)
     const sha = await this.tryCommit(paths, {
       agent: opts.agent,
