@@ -185,9 +185,9 @@ function bilingual(value, field, max) {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    typeof /** @type {{en?:unknown,'zh-CN'?:unknown}} */ (value).en !==
+    typeof (/** @type {{en?:unknown,'zh-CN'?:unknown}} */ (value).en) !==
       'string' ||
-    typeof /** @type {{en?:unknown,'zh-CN'?:unknown}} */ (value)['zh-CN'] !==
+    typeof (/** @type {{en?:unknown,'zh-CN'?:unknown}} */ (value)['zh-CN']) !==
       'string'
   )
     invalid(
