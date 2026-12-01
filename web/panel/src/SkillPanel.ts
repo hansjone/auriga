@@ -2235,7 +2235,6 @@ export class SkillPanel {
                 { market: pack.market, latestVersion: version?.manifest },
                 locale,
               ) ||
-
                 this.text(
                   '查看版本、权限与来源，选择适合的技能。',
                   'Review versions, permissions and source to choose a skill.',
