@@ -42,6 +42,7 @@ import { satisfiesMin } from '../runtime/semver-lite.mjs';
 import {
   PINNED_TREES,
   DESKTOP_CORE_DIR,
+  DESKTOP_MEMWIKI_DIR,
   computeId,
   isPinnedPath,
   treeDigest,
@@ -54,6 +55,7 @@ import {
   hostClientTarget,
 } from '../../../scripts/client-release/platform.mjs';
 import { assemblePython, pythonLockForTarget } from './python-runtime.mjs';
+import { packageMemwiki } from '../../memwiki/package.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const installerDir = resolve(here, '..');
@@ -531,8 +533,13 @@ export async function build(args) {
   renameSync(join(plugin, 'node_modules', 'auriga-dsh'), core);
   renameSync(join(plugin, 'node_modules'), join(core, 'node_modules'));
   const anchor = join(app, 'package.json');
+  const memwiki = join(payload, DESKTOP_MEMWIKI_DIR);
+  await packageMemwiki(memwiki);
   const appPackage = JSON.parse(readFileSync(anchor, 'utf8'));
   appPackage.dependencies['auriga-dsh'] = pluginPkg.version;
+  appPackage.dependencies['dsh-memwiki'] = JSON.parse(
+    readFileSync(join(memwiki, 'package.json'), 'utf8'),
+  ).version;
   writeFileSync(anchor, JSON.stringify(appPackage, null, 2) + '\n');
   const coreManifest = join(core, 'package.json');
   const corePackage = JSON.parse(readFileSync(coreManifest, 'utf8'));

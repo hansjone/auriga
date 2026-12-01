@@ -2,6 +2,8 @@
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   CancelledError,
   diagnoseStartup,
@@ -10,7 +12,12 @@ import {
   rollback,
   uninstall,
   pythonCommand,
+  readState,
+  versionDir,
+  launchEnv,
 } from './core.mjs';
+import { DESKTOP_MEMWIKI_DIR, verifyPackage } from './verify.mjs';
+import { legacyMemwikiEnv } from './desktop-memwiki-profile.mjs';
 import { desktopInfo, updateCommand } from './desktop-control.mjs';
 import { createControl } from './tray-control.mjs';
 import { pythonUserFailureReason } from './python-user.mjs';
@@ -131,6 +138,44 @@ try {
       // DSH may also end on its own; an open control pipe must not keep us alive.
       if (tray) process.stdin.destroy();
     }
+  } else if (command === 'memwiki') {
+    const state = readState(values.root);
+    if (!state) throw new Error('desktop installation missing');
+    const dir = versionDir(values.root, state.current);
+    verifyPackage(dir, { trees: false });
+    const anchor = join(dir, 'upstream/app/package.json');
+    const bootEntry = createRequire(anchor).resolve(
+      '@deepseek-ai/dsh-app-boot',
+    );
+    const boot = await import(pathToFileURL(bootEntry).href);
+    const profile = boot.loadProfileDirectory(
+      'dsh',
+      join(state.dataHome, 'profiles', 'auriga'),
+      anchor,
+    );
+    const legacy = legacyMemwikiEnv(boot, state.dataHome, profile, process.env);
+    const rootFlag = rest.lastIndexOf('--root');
+    const args =
+      rootFlag < 0
+        ? rest
+        : [...rest.slice(0, rootFlag), ...rest.slice(rootFlag + 2)];
+    const child = spawn(
+      process.execPath,
+      [join(dir, DESKTOP_MEMWIKI_DIR, 'lib', 'cli.js'), ...args],
+      {
+        env: launchEnv(dir, state.dataHome, {
+          ...process.env,
+          ...legacy,
+          AURIGA_DESKTOP_ROOT: values.root,
+        }),
+        stdio: 'inherit',
+        windowsHide: true,
+      },
+    );
+    process.exitCode = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code) => resolve(code ?? 1));
+    });
   } else if (command === 'python') {
     console.log(
       JSON.stringify(

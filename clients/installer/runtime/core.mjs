@@ -564,6 +564,7 @@ export function launchEnv(
         }
       : {}),
     DSH_HOME: dataHome,
+    AURIGA_MEMWIKI_HOME: dataHome,
     // Keep the pnpm package store (plugin manager) with the user data, not the system.
     npm_config_store_dir: join(dataHome, 'pnpm-store'),
     [pathKey]: [...extra, base[pathKey]].filter(Boolean).join(delimiter),

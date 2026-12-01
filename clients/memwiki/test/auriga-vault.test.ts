@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { resolveConfig } from '../src/config.ts'
+import { initVault } from '../src/core/vault.ts'
+import { versionControl } from '../src/core/git.ts'
+import { dshConfigFile, writeDshConfig } from '../src/dsh/config-store.ts'
+import { MemwikiSettingsService } from '../src/dsh/service.ts'
+import { Memwiki } from '../src/memwiki.ts'
+import { DpapiProtector, plainProtector } from '../src/secrets/protector.ts'
+import { openSecretStore, SecretStore } from '../src/secrets/store.ts'
+import { code, temporary } from './helpers.ts'
+
+const exec = promisify(execFile)
+const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+const git = (cwd: string, ...args: string[]) => exec('git', args, { cwd })
+const ctx = { agent: 'test', reason: '测试独立记忆库' }
+
+test('Auriga reuses the selected data home and retains legacy Vault and settings precedence', async t => {
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const env = { AURIGA_MEMWIKI_HOME: data }
+  const options = { env, home }
+  const legacy = path.join(home, 'memwiki')
+  const external = path.join(home, 'Obsidian notes')
+  const defaultDir = path.join(data, 'memwiki')
+  await initVault(legacy)
+  await initVault(external)
+  assert.equal((await resolveConfig(options)).dir, legacy)
+  await writeDshConfig({ dir: external, autoPush: true }, dshConfigFile(home))
+  assert.equal((await resolveConfig(options)).dir, external)
+  assert.equal((await resolveConfig(options)).git.autoPush, true)
+  assert.equal((await resolveConfig({ ...options, env: { ...env, MEMWIKI_DIR: legacy } })).dir, legacy)
+
+  const service = new MemwikiSettingsService(options)
+  await mkdir(defaultDir, { recursive: true })
+  await writeFile(path.join(defaultDir, '_guide.md'), 'existing guide')
+  const [first] = await Promise.all([service.saveConfig({ useDefault: true }), service.config()])
+  assert.equal(first.effectiveDir, defaultDir)
+  await Promise.all(Array.from({ length: 6 }, () => resolveConfig(options)))
+  assert.equal(await readFile(path.join(defaultDir, '_guide.md'), 'utf8'), 'existing guide')
+  assert.equal((await versionControl(defaultDir)).state, 'disabled')
+  assert.equal((await resolveConfig(options)).git.autoPush, false)
+  await service.saveConfig({ dir: external })
+  assert.equal((await resolveConfig(options)).git.autoPush, true)
+  assert.equal(await readFile(dshConfigFile(home), 'utf8'), JSON.stringify({ dir: external, autoPush: true }, null, 2) + '\n')
+  assert.ok(await readFile(path.join(legacy, 'memwiki.json'), 'utf8'))
+  await assert.rejects(service.saveConfig({ dir: path.join(data, 'missing') }), code('INVALID_META'))
+  await writeDshConfig({ dir: path.join(home, 'missing') }, path.join(data, 'dsh-memwiki.json'))
+  await assert.rejects(resolveConfig(options), code('NOT_A_VAULT'))
+})
+
+test('a real stdio MCP child with no Git initializes, writes, searches, merges, restores and follows directory changes', async t => {
+  const client = new Client({ name: 'isolated-auriga', version: '1.0.0' })
+  t.after(() => client.close())
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const emptyPath = path.join(home, 'bin')
+  await mkdir(emptyPath)
+  const external = path.join(home, 'Obsidian')
+  await mkdir(external)
+  await writeFile(path.join(external, 'existing.md'), '# Existing Obsidian note\n')
+  await writeFile(path.join(external, '.hidden.md'), 'This auxiliary file must stay intact.\n')
+  const env = { HOME: home, USERPROFILE: home, AURIGA_MEMWIKI_HOME: data, PATH: emptyPath, MEMWIKI_AGENT: 'test', MEMWIKI_DIR: '' }
+  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, 'serve'], cwd: home, env, stderr: 'pipe' })
+  await client.connect(transport)
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const response = await client.callTool({ name, arguments: args })
+    const result = (response.content as Array<{ text: string }>).map(block => block.text).join('\n')
+    assert.equal(!!response.isError, false, result)
+    return result
+  }
+  const dir = path.join(data, 'memwiki')
+  assert.ok((await call('memwiki_context')).includes(dir))
+  const localGit = await exec(process.execPath, ['--input-type=module', '-e',
+    `import { versionControl } from ${JSON.stringify(new URL('../src/core/git.ts', import.meta.url).href)}; console.log((await versionControl(process.argv[1])).state)`, dir],
+  { env: { ...process.env, ...env } })
+  assert.equal(localGit.stdout.trim(), 'unavailable')
+  assert.notEqual((await call('memwiki_lint')).trim(), '')
+  await call('memwiki_write', { page: 'topics/source', mode: 'create', title: 'Source', summary: 'Traceable source', body: 'Original-omega contents', reason: 'Fixture' })
+  await call('memwiki_write', { page: 'topics/owner', mode: 'create', title: 'Owner', summary: 'Consolidated note', body: 'Primary-alpha contents', reason: 'Fixture' })
+  assert.match(await call('memwiki_search', { query: 'Original-omega' }), /topics\/source/)
+  const revision = /rev：([a-f0-9]+)/.exec(await call('memwiki_read', { page: 'topics/owner' }))![1]
+  const merge = await call('memwiki_merge', { from: ['topics/source'], into: 'topics/owner', rev: revision, reason: 'Fixture' })
+  const backup = /\.trash\/topics\/source\.\d+\.md/.exec(merge)![0]
+  await call('memwiki_restore', { trashPath: backup })
+  assert.match(await call('memwiki_read', { page: 'topics/source' }), /Original-omega contents/)
+  assert.match(await call('memwiki_log'), /merge/)
+  await assert.rejects(readFile(path.join(dir, '.git', 'HEAD')), { code: 'ENOENT' })
+
+  const service = new MemwikiSettingsService({ home, env })
+  await service.saveConfig({ dir: external })
+  assert.ok((await call('memwiki_context')).includes(external))
+  assert.match(await call('memwiki_search', { query: 'Existing Obsidian' }), /existing/)
+  assert.equal(await readFile(path.join(external, 'existing.md'), 'utf8'), '# Existing Obsidian note\n')
+  const exported = await exec(process.execPath, [cli, 'setup', 'cursor'], { env: { ...process.env, ...env } })
+  const snippet = JSON.parse(exported.stdout.slice(exported.stdout.indexOf('{')))
+  assert.equal(snippet.mcpServers.memwiki.env.MEMWIKI_DIR, external)
+  assert.equal(snippet.mcpServers.memwiki.env.AURIGA_MEMWIKI_HOME, data)
+  await call('memwiki_write', { page: 'topics/owner', mode: 'create', title: 'Owner', summary: 'Collected notes', body: 'Consolidated text', reason: 'Fixture' })
+  const externalRev = /rev：([a-f0-9]+)/.exec(await call('memwiki_read', { page: 'topics/owner' }))![1]
+  const externalMerge = await call('memwiki_merge', { from: ['existing'], into: 'topics/owner', rev: externalRev, reason: 'Fixture' })
+  await call('memwiki_restore', { trashPath: /\.trash\/existing\.\d+\.md/.exec(externalMerge)![0] })
+  assert.match(await call('memwiki_read', { page: 'existing' }), /# Existing Obsidian note/)
+  assert.equal(await readFile(path.join(external, '.hidden.md'), 'utf8'), 'This auxiliary file must stay intact.\n')
+  await service.saveConfig({ useDefault: true })
+  assert.ok((await call('memwiki_context')).includes(dir))
+  assert.match(await call('memwiki_read', { page: 'topics/source' }), /Original-omega contents/)
+})
+
+test('version management guards parent repositories, supports local history and detects sync failure', async t => {
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const options = { home, env: { AURIGA_MEMWIKI_HOME: data } }
+  const service = new MemwikiSettingsService(options)
+  const parent = path.join(home, 'parent')
+  await mkdir(parent)
+  await git(parent, 'init')
+  const child = path.join(parent, 'child')
+  await mkdir(child)
+  await service.saveConfig({ dir: child })
+  assert.equal((await service.status()).version.state, 'parent')
+  await assert.rejects(service.version({ action: 'init' }), /另一个 Git 仓库/)
+  await assert.rejects(readFile(path.join(child, '.git', 'HEAD')), { code: 'ENOENT' })
+
+  const { effectiveDir: dir } = await service.saveConfig({ useDefault: true })
+  assert.equal((await service.status()).version.state, 'disabled')
+  assert.equal((await service.version({ action: 'init' })).version.state, 'local')
+  const initial = (await git(dir, 'rev-parse', 'HEAD')).stdout.trim()
+  await service.version({ action: 'init' })
+  assert.equal((await git(dir, 'rev-parse', 'HEAD')).stdout.trim(), initial)
+  assert.equal((await service.config()).autoPush, false)
+  await assert.rejects(service.saveConfig({ autoPush: true }), /配置 Git 远程/)
+  const wiki = await Memwiki.open(await resolveConfig(options), { watch: false })
+  t.after(() => wiki.close())
+  const added = await wiki.write({ kind: 'create', id: 'topics/local', meta: { title: 'Local', summary: 'Local history' }, body: 'Notes.' }, ctx)
+  assert.ok(added.commitSha)
+
+  const remote = path.join(home, 'bare')
+  await mkdir(remote)
+  await git(remote, 'init', '--bare')
+  await service.version({ action: 'remote', url: remote })
+  assert.equal((await service.status()).version.state, 'remote')
+  assert.equal((await service.version({ action: 'sync' })).sync?.pushed, true)
+  assert.equal((await git(remote, 'rev-parse', 'HEAD')).stdout.trim(), added.commitSha)
+  await git(remote, 'branch', '-m', 'vault-default')
+  const changed = await wiki.write({ kind: 'create', id: 'topics/manual', meta: { title: 'Manual', summary: 'Tracks remote default' }, body: 'Manual sync.' }, ctx)
+  assert.equal((await service.version({ action: 'sync' })).sync?.pushed, true)
+  assert.equal((await git(remote, 'rev-parse', 'HEAD')).stdout.trim(), changed.commitSha)
+  assert.equal((await git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads')).stdout.trim(), 'refs/heads/vault-default')
+  await service.saveConfig({ autoPush: true })
+  assert.equal((await resolveConfig(options)).git.autoPush, true)
+  const autoWiki = await Memwiki.open(await resolveConfig(options), { watch: false })
+  t.after(() => autoWiki.close())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const automatic = await autoWiki.write({ kind: 'create', id: 'topics/auto', meta: { title: 'Auto', summary: 'Push preference' }, body: 'Scheduled push.' }, ctx)
+  t.mock.timers.tick(30_000)
+  t.mock.timers.reset()
+  for (let i = 0; i < 30 && (await versionControl(dir)).activity?.action !== 'push'; i++) await delay(100)
+  assert.equal((await git(remote, 'rev-parse', 'HEAD')).stdout.trim(), automatic.commitSha)
+  assert.equal((await versionControl(dir)).activity?.action, 'push')
+  await rename(remote, `${remote}-offline`)
+  const failed = await service.version({ action: 'sync' })
+  assert.equal(failed.sync?.pushed, false)
+  assert.equal(failed.version.activity?.outcome, 'failed')
+  assert.match((await wiki.read('topics/local')).page.body, /Notes/)
+  assert.equal((await service.status()).valid, true)
+})
+
+test('merge keeps source bytes when commit fails and blocks private files from Git sync', async t => {
+  const dir = await temporary(t)
+  await initVault(dir, { git: true })
+  const wiki = await Memwiki.open(await resolveConfig({ dir, env: {} }), { watch: false })
+  t.after(() => wiki.close())
+  const source = (await wiki.write({ kind: 'create', id: 'topics/source', meta: { title: 'Source', summary: 'Archive me' }, body: 'Recover these bytes' }, ctx)).result.page
+  const raw = await readFile(path.join(dir, 'topics', 'source.md'))
+  const owner = (await wiki.write({ kind: 'create', id: 'topics/owner', meta: { title: 'Owner', summary: 'Canonical owner' }, body: 'Consolidated' }, ctx)).result.page
+  const hooks = path.join(dir, '.git', 'hooks')
+  await writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const merged = await wiki.merge({ from: [source.id], into: owner.id, rev: owner.rev, ctx })
+  assert.equal(merged.commitSha, undefined)
+  assert.deepEqual(await readFile(path.join(dir, merged.result.trashPaths[0])), raw)
+  assert.equal((await versionControl(dir)).activity?.outcome, 'failed')
+  await wiki.restore(merged.result.trashPaths[0], ctx)
+  assert.match((await wiki.read(source.id)).page.body, /Recover these bytes/)
+
+  const remote = await temporary(t)
+  await git(remote, 'init', '--bare')
+  await git(dir, 'remote', 'add', 'origin', remote)
+  await writeFile(path.join(dir, '.memwiki', 'audit.jsonl'), 'fixture-only')
+  await git(dir, 'add', '-f', '.memwiki/audit.jsonl')
+  assert.equal((await wiki.sync()).pushed, false)
+  assert.equal((await versionControl(dir)).activity?.outcome, 'private-files')
+  assert.equal((await git(remote, 'for-each-ref')).stdout, '')
+
+  // The private file exists only in a merge's tree, never in the two parents or the current index.
+  const head = (await git(dir, 'rev-parse', 'HEAD')).stdout.trim()
+  const cleanTree = (await git(dir, 'rev-parse', 'HEAD^{tree}')).stdout.trim()
+  const privateTree = (await git(dir, 'write-tree')).stdout.trim()
+  const commitTree = async (tree: string, ...parents: string[]) => (await git(dir,
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit-tree', tree,
+    ...parents.flatMap(parent => ['-p', parent]), '-m', 'Synthetic tree for privacy regression',
+  )).stdout.trim()
+  const side = await commitTree(cleanTree, head)
+  const merge = await commitTree(privateTree, head, side)
+  const clean = await commitTree(cleanTree, merge)
+  await git(dir, 'reset', '--mixed', clean)
+  assert.doesNotMatch((await git(dir, 'ls-files')).stdout, /audit\.jsonl/)
+  assert.equal((await wiki.sync()).pushed, false)
+  assert.equal((await versionControl(dir)).activity?.outcome, 'private-files')
+  assert.equal((await git(remote, 'for-each-ref')).stdout, '')
+})
+
+test('Auriga imports credential ciphertext and audit once and retains access after Vault changes', async t => {
+  const home = await temporary(t)
+  const data = path.join(home, 'data')
+  const env = { AURIGA_MEMWIKI_HOME: data }
+  const oldFile = path.join(home, '.memwiki', 'secrets.json')
+  const protector = process.platform === 'win32' ? new DpapiProtector() : plainProtector
+  const legacy = new SecretStore({ file: oldFile, protector })
+  const name = 'example-test'
+  const value = 'fixture-only-value'
+  await legacy.set(name, value, '本机测试', { agent: 'test' })
+  const options = { home, env, protector }
+  const dir = (await resolveConfig(options)).dir
+  const store = await openSecretStore({ ...options, vaultDir: dir })
+  assert.equal(store.file, path.join(data, 'memwiki-private', 'secrets.json'))
+  assert.deepEqual(await readFile(store.file), await readFile(legacy.file))
+  assert.deepEqual(await store.accessLog(), await legacy.accessLog())
+  const external = path.join(home, 'external')
+  await initVault(external)
+  const reused = await openSecretStore({ ...options, vaultDir: external })
+  assert.equal(await reused.get(name, { ...ctx, purpose: '迁移后解密回归' }), value)
+  assert.equal((await legacy.accessLog()).length, 1)
+  assert.equal((await reused.accessLog()).length, 2)
+  await assert.rejects((await openSecretStore({ ...options, file: path.join(dir, 'secrets.json'), vaultDir: dir })).list(), code('OUT_OF_VAULT'))
+})
