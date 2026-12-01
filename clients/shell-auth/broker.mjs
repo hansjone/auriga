@@ -58,7 +58,7 @@ const retryableProofErrors = new Set([
   'iam.uac_proof_rejected',
   'iam.uac_proof_provider_required',
 ]);
-const MAX_PROOF_ATTEMPTS = 5;
+const maxProofRetryMs = 300000;
 function loginFailure(error, fallbackCorrelationId) {
   const code =
     typeof error.code === 'string' &&
@@ -174,6 +174,15 @@ export class Broker extends EventEmitter {
       // Never submit a different installation's saved grants to this issuer.
       this.record = { manualLoginRequired: true, revocations: [] };
       return this;
+    }
+    if (typeof this.record.proofFailureGeneration === 'string') {
+      // Older versions used this pre-exchange marker for both an upstream outage
+      // and a rejected proof. Recheck once through the current trusted source.
+      // Logout, revocation and uncertain exchanges never carry this marker.
+      delete this.record.proofFailureGeneration;
+      if (!this.record.rejectedProofGeneration)
+        this.record.manualLoginRequired = false;
+      await this.save();
     }
     for (const token of this.record.revocations)
       this.committedRevocations.add(token);
@@ -514,6 +523,8 @@ export class Broker extends EventEmitter {
       (previous &&
         (previous.until <= this.mono() ||
           previous.credential.generation !== credential.generation ||
+          (!this.attempt?.exchangeStarted &&
+            previous.credential.token !== credential.token) ||
           employeeKey(previous.credential.empNo) !==
             employeeKey(credential.empNo)));
     if (changed && this.attempt?.proof) {
@@ -555,7 +566,7 @@ export class Broker extends EventEmitter {
     if (!source || !this.liveLocalSource(source.owner)) return;
     let attempt = this.attempt;
     if (!attempt) {
-      const blockedGeneration = this.record.proofFailureGeneration;
+      const blockedGeneration = this.record.rejectedProofGeneration;
       if (
         this.record.tokens ||
         (!explicit &&
@@ -585,7 +596,7 @@ export class Broker extends EventEmitter {
     )
       return;
     attempt.busy = true;
-    this.transition('authenticating');
+    if (!attempt.failures) this.transition('authenticating');
     try {
       await this.runInline(attempt);
     } finally {
@@ -607,7 +618,7 @@ export class Broker extends EventEmitter {
         // The code is single-use. Persist the recovery gate BEFORE exchange so a lost
         // response or process crash cannot silently mint a second device on restart.
         this.record.manualLoginRequired = true;
-        delete this.record.proofFailureGeneration;
+        delete this.record.rejectedProofGeneration;
         await this.save();
         if (!this.current(attempt)) return;
         attempt.exchangeStarted = true;
@@ -635,7 +646,7 @@ export class Broker extends EventEmitter {
       this.record.tokens = tokens;
       this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
-      delete this.record.proofFailureGeneration;
+      delete this.record.rejectedProofGeneration;
       if (attempt.proof) this.record.proofEmployee = attempt.proof.empNo;
       else delete this.record.proofEmployee;
       await this.save();
@@ -651,38 +662,51 @@ export class Broker extends EventEmitter {
       if (this.record.tokens === tokens) delete this.record.tokens;
       if (tokens) await this.queueRevoke(tokens).catch(() => {});
       if (!this.current(attempt)) return;
-      const transient =
-        attempt.proof &&
-        !attempt.exchangeStarted &&
-        !input &&
-        (error.status === 429 || !error.status || error.status >= 500);
-      if (transient) attempt.failures = (attempt.failures ?? 0) + 1;
-      if (transient && attempt.failures < MAX_PROOF_ATTEMPTS) {
+      const beforeExchange =
+        attempt.proof && !attempt.exchangeStarted && !input;
+      const expiredTransaction = [
+        'iam.login_tx_expired',
+        'expired_token',
+      ].includes(error.code);
+      if (
+        beforeExchange &&
+        (expiredTransaction ||
+          error.status === 429 ||
+          !error.status ||
+          error.status >= 500)
+      ) {
+        if (expiredTransaction) {
+          // The server rejected the old login transaction before exchange. A new
+          // cookie jar, nonce and PKCE verifier can safely start another one.
+          await attempt.inline.cancel();
+          if (!this.current(attempt)) return;
+          attempt.inline = new InlineLogin(
+            this.platform,
+            attempt.controller.signal,
+          );
+        }
+        attempt.failures = (attempt.failures ?? 0) + 1;
         attempt.retryAt =
           this.mono() +
-          Math.min(30000, 5000 * 2 ** Math.min(attempt.failures - 1, 3));
+          Math.min(
+            maxProofRetryMs,
+            5000 * 2 ** Math.min(attempt.failures - 1, 6),
+          );
+        const reason = error.status === 429 ? 'rate_limited' : 'offline';
         this.loginError = loginFailure(error, attempt.correlationId).error;
-        this.transition(
-          'unreachable',
-          error.status === 429 ? 'rate_limited' : 'offline',
-        );
+        if (this.state !== 'unreachable' || this.reason !== reason)
+          this.transition('unreachable', reason);
         this.logLoginFailure(error, this.loginError);
         return;
       }
       if (attempt.proof) {
         const hardGate =
           this.record.manualLoginRequired &&
-          !this.record.proofFailureGeneration;
+          !this.record.rejectedProofGeneration;
         this.record.manualLoginRequired = true;
-        if (
-          !hardGate &&
-          (transient ||
-            (!input &&
-              !attempt.exchangeStarted &&
-              retryableProofErrors.has(error.code)))
-        )
-          this.record.proofFailureGeneration = attempt.proof.generation;
-        else delete this.record.proofFailureGeneration;
+        if (!hardGate && beforeExchange && retryableProofErrors.has(error.code))
+          this.record.rejectedProofGeneration = attempt.proof.generation;
+        else delete this.record.rejectedProofGeneration;
         await this.save();
       }
       if (!this.current(attempt)) return;
@@ -731,7 +755,7 @@ export class Broker extends EventEmitter {
     this.generation++;
     if (attempt?.proof) {
       this.record.manualLoginRequired = true;
-      delete this.record.proofFailureGeneration;
+      delete this.record.rejectedProofGeneration;
       this.track(this.save());
     }
     if (attempt?.inline) this.track(attempt.inline.cancel());
@@ -987,7 +1011,7 @@ export class Broker extends EventEmitter {
       this.record.tokens = tokens;
       this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
-      delete this.record.proofFailureGeneration;
+      delete this.record.rejectedProofGeneration;
       await this.save();
       if (!this.current(attempt)) {
         await this.queueRevoke(tokens);
@@ -1401,7 +1425,7 @@ export class Broker extends EventEmitter {
           this.generation++;
           delete this.record.tokens;
           this.record.manualLoginRequired = true;
-          delete this.record.proofFailureGeneration;
+          delete this.record.rejectedProofGeneration;
           this.transition('revoked', reasonFor(error));
           await this.save();
           toRevoke = next ?? old;
@@ -1473,7 +1497,7 @@ export class Broker extends EventEmitter {
     delete this.record.tokens;
     delete this.record.proofEmployee;
     this.record.manualLoginRequired = true;
-    delete this.record.proofFailureGeneration;
+    delete this.record.rejectedProofGeneration;
     this.loginError = undefined;
     this.transition('signed_out', 'user_logout'); // local stop before network
     await this.save();

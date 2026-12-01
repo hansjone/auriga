@@ -419,10 +419,16 @@ test('upload is durable, digest checked, owner-bound, one-use and removed after 
     expectedRevision: f.broker.revision,
     action: 'upload_chunk',
     sequence: 0,
-    data: bytes.toString('base64'),
+    data: bytes.subarray(0, 3).toString('base64'),
   };
   assert.throws(() => streams.command(command, OTHER), /forbidden/);
-  assert.equal(streams.command(command, OWNER).type, 'upload_ack');
+  assert.equal((await streams.command(command, OWNER)).ackSequence, 0);
+  const second = {
+    ...command,
+    sequence: 1,
+    data: bytes.subarray(3).toString('base64'),
+  };
+  assert.equal((await streams.command(second, OWNER)).ackSequence, 1);
   assert.equal(readdirSync(directory).length, 1);
   const reference = streams.finishUpload(upload.uploadId, context, OWNER).body;
   assert.deepEqual(streams.consume(reference, context, OWNER).bytes, bytes);
@@ -494,7 +500,7 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
     await f.broker.close();
   });
   const context = f.broker.guard();
-  const stage = (bytes, mediaType) => {
+  const stage = async (bytes, mediaType) => {
     const upload = proxy.streams.openUpload(
       {
         sizeBytes: bytes.length,
@@ -504,7 +510,7 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
       context,
       OWNER,
     ).body;
-    proxy.streams.command(
+    await proxy.streams.command(
       {
         streamId: upload.streamId,
         shellEpoch: f.broker.epoch,
@@ -517,16 +523,16 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
     );
     return proxy.streams.finishUpload(upload.uploadId, context, OWNER).body;
   };
-  const input = () => ({
+  const input = async () => ({
     packageId,
     headers: { 'if-match': '"1"', 'idempotency-key': 'upload' },
     body: {
       metadata: { version: '1.0.0', expectedDigest },
-      manifest: stage(manifest, 'application/json'),
-      artifacts: [stage(archive, 'application/gzip')],
+      manifest: await stage(manifest, 'application/json'),
+      artifacts: [await stage(archive, 'application/gzip')],
     },
   });
-  const post = call(f.broker, 'UnifiedUploadResourceVersion', input());
+  const post = call(f.broker, 'UnifiedUploadResourceVersion', await input());
   const failure = await proxy.call(post, OWNER);
   assert.deepEqual(failure.error, {
     code: 'common.validation_failed',
@@ -549,7 +555,7 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
   assert.equal(
     (
       await proxy.call(
-        call(f.broker, 'UnifiedUploadResourceVersion', input()),
+        call(f.broker, 'UnifiedUploadResourceVersion', await input()),
         OWNER,
       )
     ).error.rule,
@@ -1291,4 +1297,51 @@ test('BusinessProxy preserves active revision past 60s, waits for rotated bearer
   assert.equal(resA6.rotated, false);
   assert.equal(resB6.rotated, false);
   assert.equal(refreshCalls6, 1);
+});
+
+test('upload cannot finish during a disk write and cancellation prevents a late ack', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'auriga-upload-cancel-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const f = fixture();
+  await login(f);
+  const streams = new Streams(f.broker, directory);
+  t.after(async () => {
+    streams.close();
+    await f.broker.close();
+  });
+  const context = f.broker.guard();
+  const data = Buffer.alloc(65536, 7);
+  const upload = streams.openUpload(
+    {
+      sizeBytes: data.length,
+      sha256: createHash('sha256').update(data).digest('hex'),
+      mediaType: 'application/octet-stream',
+    },
+    context,
+    OWNER,
+  ).body;
+  const handle = {
+    streamId: upload.streamId,
+    shellEpoch: f.broker.epoch,
+    expectedRevision: f.broker.revision,
+  };
+  const events = [];
+  streams.subscribe(handle, OWNER, (event) => events.push(event.type));
+  const pending = streams.command(
+    {
+      ...handle,
+      action: 'upload_chunk',
+      sequence: 0,
+      data: data.toString('base64'),
+    },
+    OWNER,
+  );
+  assert.throws(
+    () => streams.finishUpload(upload.uploadId, context, OWNER),
+    /conflict/,
+  );
+  streams.command({ ...handle, action: 'cancel' }, OWNER);
+  await assert.rejects(pending);
+  assert.deepEqual(events, ['closed']);
+  assert.deepEqual(readdirSync(directory), []);
 });

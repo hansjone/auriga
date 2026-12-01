@@ -931,17 +931,18 @@ export async function createConnectRuntime({
       let ack = -1,
         error = false;
       /** @type {(()=>void)|undefined} */ let acknowledged;
-      await broker.subscribeStream(opened.streamId, (event) => {
-        if (!event || event.type === 'error') error = true;
-        else if (event.type === 'upload_ack') ack = event.ackSequence;
-        acknowledged?.();
-      });
       try {
+        await broker.subscribeStream(opened.streamId, (event) => {
+          if (event?.type === 'upload_ack') ack = event.ackSequence;
+          else error = true;
+          acknowledged?.();
+        });
         for (
           let offset = 0, sequence = 0;
           offset < bytes.length;
           offset += 65536, sequence++
         ) {
+          if (error) return refuse();
           await broker.streamCommand({
             streamId: opened.streamId,
             action: 'upload_chunk',
@@ -967,6 +968,7 @@ export async function createConnectRuntime({
             });
           if (error || ack !== sequence) return refuse();
         }
+        if (error) return refuse();
         return (
           await broker.call('upload_finish', { uploadId: opened.uploadId })
         ).body;
@@ -981,21 +983,70 @@ export async function createConnectRuntime({
       const check = broker.state.fence();
       return new Promise((resolve, reject) => {
         const parts = /** @type {Buffer[]} */ ([]);
+        const windowBytes = 1048576;
         let sequence = 0,
-          bytes = 0;
-        const timer = setTimeout(() => {
-          reject(new Error('common.unavailable'));
+          bytes = 0,
+          creditDue = windowBytes,
+          creditPending = false,
+          ended = false;
+        /** @type {unknown} */ let creditError;
+        const fail = (/** @type {unknown} */ error) => {
+          if (ended) return;
+          ended = true;
+          clearTimeout(timer);
+          reject(error);
           void broker
             .streamCommand({ streamId, action: 'cancel' })
             .catch(() => {});
-        }, 30000);
+        };
+        const idleTimeout = () =>
+          setTimeout(
+            () => fail(creditError ?? new Error('common.unavailable')),
+            30000,
+          );
+        let timer = idleTimeout();
+        // A credit command replies with the next event. Coalesce consumed
+        // bytes so multiple events from one window never race a pending reply.
+        const grantCredit = async () => {
+          if (
+            ended ||
+            creditError ||
+            creditPending ||
+            creditDue < windowBytes / 2
+          )
+            return;
+          creditPending = true;
+          const creditBytes = creditDue;
+          creditDue = 0;
+          try {
+            await broker.streamCommand({
+              streamId,
+              action: 'credit',
+              creditBytes,
+            });
+          } catch (error) {
+            // The shell retires a completed stream before its queued end event
+            // reaches this subscriber. Let that ordered event settle the read.
+            creditError = error ?? new Error('common.unavailable');
+            try {
+              check();
+            } catch (identityError) {
+              fail(identityError);
+            }
+          } finally {
+            creditPending = false;
+          }
+          if (creditDue >= windowBytes / 2) void grantCredit();
+        };
         void broker
           .subscribeStream(streamId, (event) => {
+            if (ended) return;
             try {
               check();
               if (!event || event.sequence !== sequence++)
                 throw new Error('common.conflict');
               if (event.type === 'end') {
+                ended = true;
                 clearTimeout(timer);
                 resolve(Buffer.concat(parts));
                 return;
@@ -1008,33 +1059,17 @@ export async function createConnectRuntime({
                 (bytes += data.length) > 67108864
               )
                 throw new Error('common.validation_failed');
+              if (!data.length) return;
               parts.push(data);
-              void broker
-                .streamCommand({
-                  streamId,
-                  action: 'credit',
-                  creditBytes: data.length,
-                })
-                .catch(reject);
-            } catch (error) {
               clearTimeout(timer);
-              reject(error);
-              void broker
-                .streamCommand({ streamId, action: 'cancel' })
-                .catch(() => {});
+              timer = idleTimeout();
+              creditDue += data.length;
+              void grantCredit();
+            } catch (error) {
+              fail(error);
             }
           })
-          .then(() =>
-            broker.streamCommand({
-              streamId,
-              action: 'credit',
-              creditBytes: 1048576,
-            }),
-          )
-          .catch((error) => {
-            clearTimeout(timer);
-            reject(error);
-          });
+          .then(grantCredit, fail);
       });
     },
     close() {

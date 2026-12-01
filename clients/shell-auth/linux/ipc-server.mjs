@@ -1,3 +1,4 @@
+import { listenForStream, trackStream } from '../ipc-stream.mjs';
 /** In-process Unix domain socket IPC for Desktop shell-auth (linux-x64). */
 import { createServer, createConnection } from 'node:net';
 import { spawnSync } from 'node:child_process';
@@ -209,20 +210,31 @@ export async function startUnixIpc({ broker, business, directory }) {
       return;
     }
     if (payload.path === '/business/events') {
-      const stop = business.streams.subscribe(payload.body, owner, (event) =>
-        sendPayload(socket, {
-          requestId: payload.requestId,
-          body: event,
-          keep: true,
-        }),
-      );
-      if (closed) stop();
-      else {
-        subscriptions.set(id, stop);
-        socket.once('close', () => {
-          subscriptions.get(id)?.();
+      const onClose = () => {
+        subscriptions.get(id)?.();
+        subscriptions.delete(id);
+      };
+      const stop = trackStream(
+        business.streams,
+        payload.body,
+        owner,
+        (event, keep) =>
+          sendPayload(socket, {
+            requestId: payload.requestId,
+            body: event,
+            keep,
+          }),
+        () => {
           subscriptions.delete(id);
-        });
+          socket.off('close', onClose);
+        },
+      );
+      if (stop) {
+        if (closed || socket.destroyed) stop();
+        else {
+          subscriptions.set(id, stop);
+          socket.once('close', onClose);
+        }
       }
       return;
     }
@@ -490,9 +502,10 @@ export function connectUnixIpc(descriptor) {
       return result.body;
     },
     async subscribeStream(command, listener) {
+      const requestId = randomUUID();
       await this.subscribe(
-        { requestId: randomUUID(), path: '/business/events', body: command },
-        (result) => listener(result?.body ?? null),
+        { requestId, path: '/business/events', body: command },
+        listenForStream(pending, requestId, listener),
       );
     },
     async subscribe(command, listener) {

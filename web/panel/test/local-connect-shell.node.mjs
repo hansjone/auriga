@@ -166,6 +166,21 @@ test('desktop login starts verified market prefetch before the Auriga main panel
     await flush();
     const panel = main.root.querySelector('auriga-team-panel');
     assert.equal(panel.context.catalogSession, prefetched[0]);
+    panel.dispatchEvent(new host.window.CustomEvent('auriga-auth-required'));
+    await flush();
+    assert.equal(suspended.at(-1), prefetched[0]);
+    assert.equal(
+      resumed.length,
+      0,
+      'a resource 401 must wait for the normal status poll',
+    );
+    assert.equal(
+      main.root.querySelector('.auriga-tabpanel > .auriga-banner'),
+      null,
+    );
+    host.expire(4000);
+    await flush();
+    assert.equal(resumed.at(-1), prefetched[0]);
     host.expire(15000);
     await flush();
     assert.equal(prefetched.length, 1);
@@ -961,7 +976,10 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
         assert.match(main.root.textContent, /本地登录未登录|未登录/);
         assert.ok(
           [...main.root.querySelectorAll('button')].some((button) =>
-            /登录平台|Sign in to platform/.test(button.textContent),
+            (lastOutcome === 'revalidation_rejected'
+              ? /公司扫码登录/
+              : /登录平台|Sign in to platform/
+            ).test(button.textContent),
           ),
           main.root.textContent,
         );
@@ -973,6 +991,140 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
     } finally {
       host.close();
     }
+  }
+});
+
+test('company sign-in stays visible while the platform reconnects without requesting another scan', async () => {
+  let local = { available: true, state: 'authenticated', empNo: 'A1001' };
+  let platform = 'authenticated';
+  const writes = [];
+  const host = surfaceHost(
+    async (url, init = {}) => {
+      const path = new URL(url).pathname;
+      if (init.method === 'POST') writes.push(path);
+      if (path.endsWith('/auriga/shell/command')) {
+        const command = JSON.parse(init.body);
+        assert.equal(command.action, 'inline_advance');
+        assert.equal(command.input.formId, 'mfa');
+        platform = 'authenticated';
+        return response(200, {});
+      }
+      if (path.endsWith('/auriga/uac/status')) return response(200, local);
+      if (path.endsWith('/auriga/uac/start')) {
+        local = {
+          ...local,
+          challenge: {
+            id: '00000000-0000-4000-8000-0000000000aa',
+            state: 'waiting',
+            expiresAt: new Date(Date.now() + 60000).toISOString(),
+            qr: { size: 29, path: 'M4 4h1v1h-1z' },
+          },
+        };
+        return response(200, local);
+      }
+      if (path.endsWith('/auriga/uac/poll')) {
+        local = { available: true, state: 'authenticated', empNo: 'A1001' };
+        return response(200, local);
+      }
+      if (path.endsWith('/auriga/shell/status')) {
+        const connected = platform === 'authenticated';
+        return response(200, {
+          configured: true,
+          brokerAvailable: true,
+          loggedIn: connected,
+          connected,
+          platform,
+          localUacProof: !connected,
+          csrf: 'shell-csrf',
+          inlineLogin: connected
+            ? undefined
+            : {
+                providerId: 'team',
+                providers: [],
+                step: {
+                  type: 'form',
+                  formId: 'mfa',
+                  fields: [{ name: 'code', kind: 'text' }],
+                },
+              },
+          account: connected ? { subject: 'alice' } : null,
+        });
+      }
+      return response(200, localBoot(true));
+    },
+    { url: 'http://127.0.0.1:12345/' },
+  );
+  const main = host.mount('main');
+  const overlay = ensureOverlay(host);
+  try {
+    await flush();
+    await flush();
+    const overview = main.root.querySelector('#auriga-panel-overview');
+    for (const state of ['reauth_required', 'unreachable', 'authenticated']) {
+      platform = state;
+      host.expire(4000);
+      host.expire(15000);
+      await flush();
+      await flush();
+      assert.match(overview.textContent, /欢迎回来，A1001/);
+      assert.doesNotMatch(
+        overview.textContent,
+        /重新扫码|重试连接|平台登录已过期|登录平台|部分云平台功能暂不可用/,
+      );
+      assert.equal(overlay.root.textContent.trim(), '');
+    }
+    platform = 'authenticating';
+    host.expire(4000);
+    host.expire(15000);
+    await flush();
+    assert.equal(overlay.root.textContent.trim(), '');
+    [...overview.querySelectorAll('button')]
+      .find((el) => el.textContent === '完成平台验证')
+      .click();
+    await flush();
+    await flush();
+    const form = overlay.root.querySelector('form');
+    assert.ok(form);
+    form.dispatchEvent(
+      new host.window.Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    assert.deepEqual(
+      writes.map((path) => path.split('/').at(-1)),
+      ['command'],
+    );
+    writes.length = 0;
+    local = {
+      available: true,
+      state: 'signed_out',
+      lastOutcome: 'revalidation_rejected',
+      csrf: 'local-csrf',
+    };
+    host.expire(15000);
+    await flush();
+    assert.match(overview.textContent, /登录已失效，请重新扫码/);
+    assert.match(overview.textContent, /公司扫码登录/);
+    assert.deepEqual(writes, []);
+    [...overview.querySelectorAll('button')]
+      .find((el) => el.textContent === '公司扫码登录')
+      .click();
+    await flush();
+    await flush();
+    assert.ok(overlay.root.querySelector('svg[role="img"] path'));
+    host.expire(2000);
+    await flush();
+    await flush();
+    assert.deepEqual(
+      writes.map((path) => path.split('/').at(-1)),
+      ['start', 'poll'],
+    );
+    assert.equal(overlay.root.textContent.trim(), '');
+  } finally {
+    main.close();
+    overlay.close();
+    host.dispose();
+    host.close();
   }
 });
 
