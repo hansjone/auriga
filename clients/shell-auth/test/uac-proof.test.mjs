@@ -239,7 +239,7 @@ test('a newly authenticated local generation recovers from an earlier proof reje
   );
   await f.publish();
   await f.broker.check();
-  assert.equal(f.saved.at(-1).proofFailureGeneration, f.credential.generation);
+  assert.equal(f.saved.at(-1).rejectedProofGeneration, f.credential.generation);
   assert.deepEqual(f.broker.snapshot().loginError, { code, correlationId });
   const entry = f.logs.map(redact).find((event) => event.code === code);
   assert.equal(entry.httpStatus, 403);
@@ -251,7 +251,7 @@ test('a newly authenticated local generation recovers from an earlier proof reje
   assert.equal(f.exchanges(), 1);
   assert.equal(f.broker.snapshot().state, 'authenticated');
   assert.equal(f.broker.snapshot().loginError, undefined);
-  assert.equal(f.saved.at(-1).proofFailureGeneration, undefined);
+  assert.equal(f.saved.at(-1).rejectedProofGeneration, undefined);
   await f.broker.close();
 });
 
@@ -285,7 +285,7 @@ test('explicit retry repairs an old vault only for the live local credential own
   await f.broker.close();
 });
 
-test('transient proof retries stop after five attempts for the same local generation', async () => {
+test('a long transient proof outage backs off and recovers the same scanned identity without manual login', async () => {
   const f = setup();
   let elapsed = 0;
   f.broker.mono = () => elapsed;
@@ -295,16 +295,139 @@ test('transient proof retries stop after five attempts for the same local genera
       code: 'iam.rate_limited',
     }),
   );
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 240; i++) {
     await f.publish();
     await f.broker.check();
-    elapsed += 5000;
+    elapsed += 10000;
   }
-  assert.equal(f.requests.length, 5);
-  assert.equal(f.broker.snapshot().state, 'reauth_required');
+  assert.ok(f.requests.length > 5 && f.requests.length < 20);
+  assert.equal(f.broker.snapshot().state, 'unreachable');
   assert.equal(f.broker.snapshot().reason, 'rate_limited');
-  assert.equal(f.exchanges(), 0);
+  assert.equal(f.broker.record.manualLoginRequired, false);
+  const revision = f.broker.revision;
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.broker.revision, revision);
+  f.fail(undefined);
+  for (let i = 0; i < 32 && !f.exchanges(); i++) {
+    elapsed += 10000;
+    await f.publish();
+    await f.broker.check();
+  }
+  assert.equal(f.exchanges(), 1);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
   await f.broker.close();
+});
+
+test('a rotated local token supersedes an in-flight proof from the same scanned generation', async () => {
+  const f = setup();
+  const session = f.platform.loginSession;
+  let started, release;
+  const challenged = new Promise((resolve) => {
+    started = resolve;
+  });
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  f.platform.loginSession = (...args) => {
+    const request = session(...args);
+    return async (path, options) => {
+      if (
+        path.endsWith('/challenges') &&
+        options.body.uacProof.token === f.credential.token
+      ) {
+        started();
+        await held;
+      }
+      return request(path, options);
+    };
+  };
+  await f.publish();
+  await challenged;
+  const renewed = { ...f.credential, token: 'synthetic-renewed' };
+  await f.publish(renewed);
+  release();
+  await f.broker.check();
+  await f.broker.check();
+  const proofs = f.requests
+    .filter((r) => r.path.endsWith('/challenges'))
+    .map((r) => r.body.uacProof.token);
+  assert.deepEqual(proofs, [f.credential.token, renewed.token]);
+  assert.equal(f.exchanges(), 1);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  await f.broker.close();
+});
+
+test('pre-exchange transaction expiry starts a new proof after backoff, without re-scanning', async () => {
+  const f = setup();
+  let elapsed = 0,
+    stale = true;
+  f.broker.mono = () => elapsed;
+  const session = f.platform.loginSession;
+  f.platform.loginSession = (...args) => {
+    const request = session(...args);
+    return async (path, options) => {
+      if (path.endsWith('/complete') && stale) {
+        stale = false;
+        throw Object.assign(new Error('expired'), {
+          status: 409,
+          code: 'iam.login_tx_expired',
+        });
+      }
+      return request(path, options);
+    };
+  };
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.exchanges(), 0);
+  elapsed += 10000;
+  await f.publish();
+  await f.broker.check();
+  const bodies = f.requests
+    .filter((r) => r.path.endsWith('/challenges'))
+    .map((r) => r.body);
+  assert.equal(bodies.length, 2);
+  assert.notEqual(bodies[0].uacProof.nonce, bodies[1].uacProof.nonce);
+  assert.notEqual(
+    bodies[0].nativeConnect.codeChallenge,
+    bodies[1].nativeConnect.codeChallenge,
+  );
+  assert.equal(f.exchanges(), 1);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  await f.broker.close();
+});
+
+test('an older generation-scoped retry gate is rechecked, while proven denials remain gated after restart', async () => {
+  const f = setup();
+  await f.vault.save({
+    manualLoginRequired: true,
+    proofFailureGeneration: f.credential.generation,
+    revocations: [],
+  });
+  await f.broker.initialize();
+  f.fail(
+    Object.assign(new Error('proof denied'), {
+      status: 401,
+      code: 'iam.uac_proof_rejected',
+    }),
+  );
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.broker.snapshot().state, 'reauth_required');
+  await f.broker.close();
+  const { Broker } = await import('../broker.mjs');
+  const next = await new Broker({
+    platform: f.platform,
+    vault: f.vault,
+    openBrowser: async () => {},
+  }).initialize();
+  f.fail(undefined);
+  await next.localUac(f.credential, OWNER);
+  await next.check();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.exchanges(), 0);
+  await next.close();
 });
 
 test('lost single-use exchange response persists a recovery gate across broker restarts', async () => {
@@ -356,6 +479,40 @@ test('explicit logout and remote revocation cannot silently recreate a device', 
     assert.equal(f.broker.record.tokens, undefined);
     await f.broker.close();
   }
+});
+
+test('an upstream revalidation outage retires the platform grant and reassociates only the same local employee', async () => {
+  const f = setup();
+  await f.publish();
+  await f.broker.check();
+  const originalProfile = f.platform.profile;
+  const grant = f.broker.guard();
+  f.platform.profile = async () => {
+    throw Object.assign(new Error('upstream outage'), {
+      status: 401,
+      code: 'iam.uac_revalidation_unreachable',
+    });
+  };
+  await f.broker.check();
+  const snapshot = f.broker.snapshot();
+  assert.equal(snapshot.state, 'unreachable');
+  assert.equal(snapshot.reason, 'revalidation_unreachable');
+  assert.equal(f.broker.record.tokens, undefined);
+  assert.throws(() => f.broker.assert(grant));
+  f.platform.profile = originalProfile;
+  await f.publish({
+    ...f.credential,
+    empNo: 'different',
+    generation: randomUUID(),
+  });
+  await f.broker.check();
+  assert.equal(f.exchanges(), 1);
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.exchanges(), 2);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  assert.throws(() => f.broker.assert(grant));
+  await f.broker.close();
 });
 
 test('local lease loss, logout and account switch fence a late token response', async () => {
