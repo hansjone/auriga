@@ -246,10 +246,49 @@ public final class IamStore {
         java.sql.Timestamp.from(now));
   }
 
+  private final ThreadLocal<List<Runnable>> postReleaseCallbacks = new ThreadLocal<>();
+
+  /**
+   * Registers a best-effort callback to run after the outer JDBC connection has been returned to
+   * HikariCP. When owned by {@link #tx}, runs synchronously right after {@link
+   * TransactionTemplate#execute} completes; when invoked from an external transaction's {@code
+   * afterCompletion} while the connection is still bound to this thread, dispatches off-thread so
+   * the caller can release its connection without deadlocking a saturated pool.
+   */
+  void afterConnectionReleased(Runnable action) {
+    List<Runnable> callbacks = postReleaseCallbacks.get();
+    if (callbacks != null) {
+      callbacks.add(action);
+      return;
+    }
+    var dataSource = jdbc.getDataSource();
+    if (dataSource != null
+        && org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(
+            dataSource)) {
+      Thread.ofVirtual().name("iam-post-tx").start(action);
+      return;
+    }
+    action.run();
+  }
+
   public <T> T tx(Supplier<T> work) {
     TenantContext.require();
     TenantTransactionManager.verifyTransactionTenant();
-    return transactions.execute(s -> work.get());
+    if (postReleaseCallbacks.get() != null
+        || org.springframework.transaction.support.TransactionSynchronizationManager
+            .isActualTransactionActive()) {
+      return transactions.execute(s -> work.get());
+    }
+    List<Runnable> callbacks = new ArrayList<>();
+    postReleaseCallbacks.set(callbacks);
+    try {
+      return transactions.execute(s -> work.get());
+    } finally {
+      postReleaseCallbacks.remove();
+      for (Runnable callback : callbacks) {
+        callback.run();
+      }
+    }
   }
 
   /** An explicit response owner, never a transaction synchronization callback. */

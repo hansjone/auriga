@@ -150,6 +150,7 @@ services:
   postgres:
     image: ${AURIGA_IMAGE_POSTGRES}
     pull_policy: never
+    command: ['postgres', '-c', 'max_connections=200']
     <<: *cap_drop_all
     # Official image needs these caps for initdb / role setup; entrypoint drops to postgres.
     cap_add: [CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE]
@@ -177,7 +178,7 @@ services:
       start_period: 20s
     mem_limit: 512m
     cpus: 0.50
-    pids_limit: 256
+    pids_limit: 384
 
   bifrost:
     image: ${AURIGA_IMAGE_BIFROST}
