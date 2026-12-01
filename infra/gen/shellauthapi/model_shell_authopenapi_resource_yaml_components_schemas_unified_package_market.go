@@ -22,17 +22,18 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket struct for ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket struct {
-	AuthorId          string     `json:"authorId"`
-	AuthorName        *string    `json:"authorName,omitempty"`
-	AuthorDepartment  *string    `json:"authorDepartment,omitempty"`
-	PublishedAt       *time.Time `json:"publishedAt,omitempty"`
-	Version           string     `json:"version"`
-	DshVersionRange   string     `json:"dshVersionRange"`
-	Description       string     `json:"description"`
-	Tags              []string   `json:"tags"`
-	InstallationCount int64      `json:"installationCount"`
-	StarCount         int64      `json:"starCount"`
-	Starred           bool       `json:"starred"`
+	AuthorId          string                                                     `json:"authorId"`
+	AuthorName        *string                                                    `json:"authorName,omitempty"`
+	AuthorDepartment  *string                                                    `json:"authorDepartment,omitempty"`
+	PublishedAt       *time.Time                                                 `json:"publishedAt,omitempty"`
+	Version           string                                                     `json:"version"`
+	DshVersionRange   string                                                     `json:"dshVersionRange"`
+	DisplayName       ShellAuthresourcePackageSchemaJsonDefsBilingualName        `json:"displayName"`
+	Description       ShellAuthresourcePackageSchemaJsonDefsBilingualDescription `json:"description"`
+	Tags              []string                                                   `json:"tags"`
+	InstallationCount int64                                                      `json:"installationCount"`
+	StarCount         int64                                                      `json:"starCount"`
+	Starred           bool                                                       `json:"starred"`
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket
@@ -41,11 +42,12 @@ type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket ShellAut
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket(authorId string, version string, dshVersionRange string, description string, tags []string, installationCount int64, starCount int64, starred bool) *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket {
+func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket(authorId string, version string, dshVersionRange string, displayName ShellAuthresourcePackageSchemaJsonDefsBilingualName, description ShellAuthresourcePackageSchemaJsonDefsBilingualDescription, tags []string, installationCount int64, starCount int64, starred bool) *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket{}
 	this.AuthorId = authorId
 	this.Version = version
 	this.DshVersionRange = dshVersionRange
+	this.DisplayName = displayName
 	this.Description = description
 	this.Tags = tags
 	this.InstallationCount = installationCount
@@ -230,10 +232,34 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetD
 	o.DshVersionRange = v
 }
 
-// GetDescription returns the Description field value
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDescription() string {
+// GetDisplayName returns the DisplayName field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDisplayName() ShellAuthresourcePackageSchemaJsonDefsBilingualName {
 	if o == nil {
-		var ret string
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualName
+		return ret
+	}
+
+	return o.DisplayName
+}
+
+// GetDisplayNameOk returns a tuple with the DisplayName field value
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDisplayNameOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualName, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.DisplayName, true
+}
+
+// SetDisplayName sets field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetDisplayName(v ShellAuthresourcePackageSchemaJsonDefsBilingualName) {
+	o.DisplayName = v
+}
+
+// GetDescription returns the Description field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDescription() ShellAuthresourcePackageSchemaJsonDefsBilingualDescription {
+	if o == nil {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualDescription
 		return ret
 	}
 
@@ -242,7 +268,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetD
 
 // GetDescriptionOk returns a tuple with the Description field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDescriptionOk() (*string, bool) {
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDescriptionOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualDescription, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -250,7 +276,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetD
 }
 
 // SetDescription sets field value
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetDescription(v string) {
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetDescription(v ShellAuthresourcePackageSchemaJsonDefsBilingualDescription) {
 	o.Description = v
 }
 
@@ -372,6 +398,7 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) ToMap
 	}
 	toSerialize["version"] = o.Version
 	toSerialize["dshVersionRange"] = o.DshVersionRange
+	toSerialize["displayName"] = o.DisplayName
 	toSerialize["description"] = o.Description
 	toSerialize["tags"] = o.Tags
 	toSerialize["installationCount"] = o.InstallationCount
@@ -388,6 +415,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) Unma
 		"authorId",
 		"version",
 		"dshVersionRange",
+		"displayName",
 		"description",
 		"tags",
 		"installationCount",

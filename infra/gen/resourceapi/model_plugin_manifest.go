@@ -20,10 +20,12 @@ var _ MappedNullable = &PluginManifest{}
 
 // PluginManifest struct for PluginManifest
 type PluginManifest struct {
-	SchemaVersion        int32                   `json:"schemaVersion"`
-	Name                 string                  `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
-	Version              string                  `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
-	Description          string                  `json:"description"`
+	SchemaVersion int32  `json:"schemaVersion"`
+	Name          string `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
+	Version       string `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
+	// Optional for historical signed manifests; new market submissions must provide bilingual aliases.
+	DisplayName          *BilingualName          `json:"displayName,omitempty"`
+	Description          ManifestDescription     `json:"description"`
 	Author               PluginManifestAuthor    `json:"author"`
 	License              string                  `json:"license"`
 	Permissions          Permissions             `json:"permissions"`
@@ -41,7 +43,7 @@ type _PluginManifest PluginManifest
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewPluginManifest(schemaVersion int32, name string, version string, description string, author PluginManifestAuthor, license string, permissions Permissions, runtimes []Runtime, artifacts []PluginArtifact, signature PluginManifestSignature, kind string, plugin Plugin) *PluginManifest {
+func NewPluginManifest(schemaVersion int32, name string, version string, description ManifestDescription, author PluginManifestAuthor, license string, permissions Permissions, runtimes []Runtime, artifacts []PluginArtifact, signature PluginManifestSignature, kind string, plugin Plugin) *PluginManifest {
 	this := PluginManifest{}
 	this.SchemaVersion = schemaVersion
 	this.Name = name
@@ -138,10 +140,42 @@ func (o *PluginManifest) SetVersion(v string) {
 	o.Version = v
 }
 
+// GetDisplayName returns the DisplayName field value if set, zero value otherwise.
+func (o *PluginManifest) GetDisplayName() BilingualName {
+	if o == nil || IsNil(o.DisplayName) {
+		var ret BilingualName
+		return ret
+	}
+	return *o.DisplayName
+}
+
+// GetDisplayNameOk returns a tuple with the DisplayName field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *PluginManifest) GetDisplayNameOk() (*BilingualName, bool) {
+	if o == nil || IsNil(o.DisplayName) {
+		return nil, false
+	}
+	return o.DisplayName, true
+}
+
+// HasDisplayName returns a boolean if a field has been set.
+func (o *PluginManifest) HasDisplayName() bool {
+	if o != nil && !IsNil(o.DisplayName) {
+		return true
+	}
+
+	return false
+}
+
+// SetDisplayName gets a reference to the given BilingualName and assigns it to the DisplayName field.
+func (o *PluginManifest) SetDisplayName(v BilingualName) {
+	o.DisplayName = &v
+}
+
 // GetDescription returns the Description field value
-func (o *PluginManifest) GetDescription() string {
+func (o *PluginManifest) GetDescription() ManifestDescription {
 	if o == nil {
-		var ret string
+		var ret ManifestDescription
 		return ret
 	}
 
@@ -150,7 +184,7 @@ func (o *PluginManifest) GetDescription() string {
 
 // GetDescriptionOk returns a tuple with the Description field value
 // and a boolean to check if the value has been set.
-func (o *PluginManifest) GetDescriptionOk() (*string, bool) {
+func (o *PluginManifest) GetDescriptionOk() (*ManifestDescription, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -158,7 +192,7 @@ func (o *PluginManifest) GetDescriptionOk() (*string, bool) {
 }
 
 // SetDescription sets field value
-func (o *PluginManifest) SetDescription(v string) {
+func (o *PluginManifest) SetDescription(v ManifestDescription) {
 	o.Description = v
 }
 
@@ -367,6 +401,9 @@ func (o PluginManifest) ToMap() (map[string]interface{}, error) {
 	toSerialize["schemaVersion"] = o.SchemaVersion
 	toSerialize["name"] = o.Name
 	toSerialize["version"] = o.Version
+	if !IsNil(o.DisplayName) {
+		toSerialize["displayName"] = o.DisplayName
+	}
 	toSerialize["description"] = o.Description
 	toSerialize["author"] = o.Author
 	toSerialize["license"] = o.License
@@ -433,6 +470,7 @@ func (o *PluginManifest) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "schemaVersion")
 		delete(additionalProperties, "name")
 		delete(additionalProperties, "version")
+		delete(additionalProperties, "displayName")
 		delete(additionalProperties, "description")
 		delete(additionalProperties, "author")
 		delete(additionalProperties, "license")

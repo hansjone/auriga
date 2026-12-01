@@ -22,14 +22,15 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion struct for ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion struct {
-	VersionId        string    `json:"versionId"`
-	Version          string    `json:"version"`
-	State            string    `json:"state"`
-	Description      string    `json:"description"`
-	AuthorName       *string   `json:"authorName,omitempty"`
-	AuthorDepartment *string   `json:"authorDepartment,omitempty"`
-	PublishedVersion *string   `json:"publishedVersion,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
+	VersionId        string                                                     `json:"versionId"`
+	Version          string                                                     `json:"version"`
+	State            string                                                     `json:"state"`
+	DisplayName      ShellAuthresourcePackageSchemaJsonDefsBilingualName        `json:"displayName"`
+	Description      ShellAuthresourcePackageSchemaJsonDefsBilingualDescription `json:"description"`
+	AuthorName       *string                                                    `json:"authorName,omitempty"`
+	AuthorDepartment *string                                                    `json:"authorDepartment,omitempty"`
+	PublishedVersion *string                                                    `json:"publishedVersion,omitempty"`
+	CreatedAt        time.Time                                                  `json:"createdAt"`
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion
@@ -38,11 +39,12 @@ type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion S
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion(versionId string, version string, state string, description string, createdAt time.Time) *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion {
+func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion(versionId string, version string, state string, displayName ShellAuthresourcePackageSchemaJsonDefsBilingualName, description ShellAuthresourcePackageSchemaJsonDefsBilingualDescription, createdAt time.Time) *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion{}
 	this.VersionId = versionId
 	this.Version = version
 	this.State = state
+	this.DisplayName = displayName
 	this.Description = description
 	this.CreatedAt = createdAt
 	return &this
@@ -128,10 +130,34 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersio
 	o.State = v
 }
 
-// GetDescription returns the Description field value
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) GetDescription() string {
+// GetDisplayName returns the DisplayName field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) GetDisplayName() ShellAuthresourcePackageSchemaJsonDefsBilingualName {
 	if o == nil {
-		var ret string
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualName
+		return ret
+	}
+
+	return o.DisplayName
+}
+
+// GetDisplayNameOk returns a tuple with the DisplayName field value
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) GetDisplayNameOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualName, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.DisplayName, true
+}
+
+// SetDisplayName sets field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) SetDisplayName(v ShellAuthresourcePackageSchemaJsonDefsBilingualName) {
+	o.DisplayName = v
+}
+
+// GetDescription returns the Description field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) GetDescription() ShellAuthresourcePackageSchemaJsonDefsBilingualDescription {
+	if o == nil {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualDescription
 		return ret
 	}
 
@@ -140,7 +166,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersio
 
 // GetDescriptionOk returns a tuple with the Description field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) GetDescriptionOk() (*string, bool) {
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) GetDescriptionOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualDescription, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -148,7 +174,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersio
 }
 
 // SetDescription sets field value
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) SetDescription(v string) {
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion) SetDescription(v ShellAuthresourcePackageSchemaJsonDefsBilingualDescription) {
 	o.Description = v
 }
 
@@ -285,6 +311,7 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion
 	toSerialize["versionId"] = o.VersionId
 	toSerialize["version"] = o.Version
 	toSerialize["state"] = o.State
+	toSerialize["displayName"] = o.DisplayName
 	toSerialize["description"] = o.Description
 	if !IsNil(o.AuthorName) {
 		toSerialize["authorName"] = o.AuthorName
@@ -307,6 +334,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersio
 		"versionId",
 		"version",
 		"state",
+		"displayName",
 		"description",
 		"createdAt",
 	}

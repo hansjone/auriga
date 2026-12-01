@@ -22,17 +22,18 @@ var _ MappedNullable = &UnifiedPackageMarket{}
 
 // UnifiedPackageMarket struct for UnifiedPackageMarket
 type UnifiedPackageMarket struct {
-	AuthorId          string     `json:"authorId"`
-	AuthorName        *string    `json:"authorName,omitempty"`
-	AuthorDepartment  *string    `json:"authorDepartment,omitempty"`
-	PublishedAt       *time.Time `json:"publishedAt,omitempty"`
-	Version           string     `json:"version"`
-	DshVersionRange   string     `json:"dshVersionRange"`
-	Description       string     `json:"description"`
-	Tags              []string   `json:"tags"`
-	InstallationCount int64      `json:"installationCount"`
-	StarCount         int64      `json:"starCount"`
-	Starred           bool       `json:"starred"`
+	AuthorId          string               `json:"authorId"`
+	AuthorName        *string              `json:"authorName,omitempty"`
+	AuthorDepartment  *string              `json:"authorDepartment,omitempty"`
+	PublishedAt       *time.Time           `json:"publishedAt,omitempty"`
+	Version           string               `json:"version"`
+	DshVersionRange   string               `json:"dshVersionRange"`
+	DisplayName       BilingualName        `json:"displayName"`
+	Description       BilingualDescription `json:"description"`
+	Tags              []string             `json:"tags"`
+	InstallationCount int64                `json:"installationCount"`
+	StarCount         int64                `json:"starCount"`
+	Starred           bool                 `json:"starred"`
 }
 
 type _UnifiedPackageMarket UnifiedPackageMarket
@@ -41,11 +42,12 @@ type _UnifiedPackageMarket UnifiedPackageMarket
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewUnifiedPackageMarket(authorId string, version string, dshVersionRange string, description string, tags []string, installationCount int64, starCount int64, starred bool) *UnifiedPackageMarket {
+func NewUnifiedPackageMarket(authorId string, version string, dshVersionRange string, displayName BilingualName, description BilingualDescription, tags []string, installationCount int64, starCount int64, starred bool) *UnifiedPackageMarket {
 	this := UnifiedPackageMarket{}
 	this.AuthorId = authorId
 	this.Version = version
 	this.DshVersionRange = dshVersionRange
+	this.DisplayName = displayName
 	this.Description = description
 	this.Tags = tags
 	this.InstallationCount = installationCount
@@ -230,10 +232,34 @@ func (o *UnifiedPackageMarket) SetDshVersionRange(v string) {
 	o.DshVersionRange = v
 }
 
-// GetDescription returns the Description field value
-func (o *UnifiedPackageMarket) GetDescription() string {
+// GetDisplayName returns the DisplayName field value
+func (o *UnifiedPackageMarket) GetDisplayName() BilingualName {
 	if o == nil {
-		var ret string
+		var ret BilingualName
+		return ret
+	}
+
+	return o.DisplayName
+}
+
+// GetDisplayNameOk returns a tuple with the DisplayName field value
+// and a boolean to check if the value has been set.
+func (o *UnifiedPackageMarket) GetDisplayNameOk() (*BilingualName, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.DisplayName, true
+}
+
+// SetDisplayName sets field value
+func (o *UnifiedPackageMarket) SetDisplayName(v BilingualName) {
+	o.DisplayName = v
+}
+
+// GetDescription returns the Description field value
+func (o *UnifiedPackageMarket) GetDescription() BilingualDescription {
+	if o == nil {
+		var ret BilingualDescription
 		return ret
 	}
 
@@ -242,7 +268,7 @@ func (o *UnifiedPackageMarket) GetDescription() string {
 
 // GetDescriptionOk returns a tuple with the Description field value
 // and a boolean to check if the value has been set.
-func (o *UnifiedPackageMarket) GetDescriptionOk() (*string, bool) {
+func (o *UnifiedPackageMarket) GetDescriptionOk() (*BilingualDescription, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -250,7 +276,7 @@ func (o *UnifiedPackageMarket) GetDescriptionOk() (*string, bool) {
 }
 
 // SetDescription sets field value
-func (o *UnifiedPackageMarket) SetDescription(v string) {
+func (o *UnifiedPackageMarket) SetDescription(v BilingualDescription) {
 	o.Description = v
 }
 
@@ -372,6 +398,7 @@ func (o UnifiedPackageMarket) ToMap() (map[string]interface{}, error) {
 	}
 	toSerialize["version"] = o.Version
 	toSerialize["dshVersionRange"] = o.DshVersionRange
+	toSerialize["displayName"] = o.DisplayName
 	toSerialize["description"] = o.Description
 	toSerialize["tags"] = o.Tags
 	toSerialize["installationCount"] = o.InstallationCount
@@ -388,6 +415,7 @@ func (o *UnifiedPackageMarket) UnmarshalJSON(data []byte) (err error) {
 		"authorId",
 		"version",
 		"dshVersionRange",
+		"displayName",
 		"description",
 		"tags",
 		"installationCount",

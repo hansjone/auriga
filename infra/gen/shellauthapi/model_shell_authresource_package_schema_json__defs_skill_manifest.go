@@ -23,7 +23,8 @@ type ShellAuthresourcePackageSchemaJsonDefsSkillManifest struct {
 	SchemaVersion        int32                                                         `json:"schemaVersion"`
 	Name                 string                                                        `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
 	Version              string                                                        `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
-	Description          string                                                        `json:"description"`
+	DisplayName          *ShellAuthresourcePackageSchemaJsonDefsBilingualName          `json:"displayName,omitempty"`
+	Description          ShellAuthresourcePackageSchemaJsonDefsManifestDescription     `json:"description"`
 	Author               ShellAuthresourcePackageSchemaJsonDefsPluginManifestAuthor    `json:"author"`
 	License              string                                                        `json:"license"`
 	Permissions          ShellAuthresourcePackageSchemaJsonDefsPermissions             `json:"permissions"`
@@ -41,7 +42,7 @@ type _ShellAuthresourcePackageSchemaJsonDefsSkillManifest ShellAuthresourcePacka
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthresourcePackageSchemaJsonDefsSkillManifest(schemaVersion int32, name string, version string, description string, author ShellAuthresourcePackageSchemaJsonDefsPluginManifestAuthor, license string, permissions ShellAuthresourcePackageSchemaJsonDefsPermissions, runtimes []ShellAuthresourcePackageSchemaJsonDefsRuntime, artifacts []ShellAuthresourcePackageSchemaJsonDefsSkillArtifact, signature ShellAuthresourcePackageSchemaJsonDefsPluginManifestSignature, kind string, skill ShellAuthresourcePackageSchemaJsonDefsSkill) *ShellAuthresourcePackageSchemaJsonDefsSkillManifest {
+func NewShellAuthresourcePackageSchemaJsonDefsSkillManifest(schemaVersion int32, name string, version string, description ShellAuthresourcePackageSchemaJsonDefsManifestDescription, author ShellAuthresourcePackageSchemaJsonDefsPluginManifestAuthor, license string, permissions ShellAuthresourcePackageSchemaJsonDefsPermissions, runtimes []ShellAuthresourcePackageSchemaJsonDefsRuntime, artifacts []ShellAuthresourcePackageSchemaJsonDefsSkillArtifact, signature ShellAuthresourcePackageSchemaJsonDefsPluginManifestSignature, kind string, skill ShellAuthresourcePackageSchemaJsonDefsSkill) *ShellAuthresourcePackageSchemaJsonDefsSkillManifest {
 	this := ShellAuthresourcePackageSchemaJsonDefsSkillManifest{}
 	this.SchemaVersion = schemaVersion
 	this.Name = name
@@ -138,10 +139,42 @@ func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetVersion(v strin
 	o.Version = v
 }
 
+// GetDisplayName returns the DisplayName field value if set, zero value otherwise.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDisplayName() ShellAuthresourcePackageSchemaJsonDefsBilingualName {
+	if o == nil || IsNil(o.DisplayName) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualName
+		return ret
+	}
+	return *o.DisplayName
+}
+
+// GetDisplayNameOk returns a tuple with the DisplayName field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDisplayNameOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualName, bool) {
+	if o == nil || IsNil(o.DisplayName) {
+		return nil, false
+	}
+	return o.DisplayName, true
+}
+
+// HasDisplayName returns a boolean if a field has been set.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) HasDisplayName() bool {
+	if o != nil && !IsNil(o.DisplayName) {
+		return true
+	}
+
+	return false
+}
+
+// SetDisplayName gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualName and assigns it to the DisplayName field.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetDisplayName(v ShellAuthresourcePackageSchemaJsonDefsBilingualName) {
+	o.DisplayName = &v
+}
+
 // GetDescription returns the Description field value
-func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescription() string {
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescription() ShellAuthresourcePackageSchemaJsonDefsManifestDescription {
 	if o == nil {
-		var ret string
+		var ret ShellAuthresourcePackageSchemaJsonDefsManifestDescription
 		return ret
 	}
 
@@ -150,7 +183,7 @@ func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescription() s
 
 // GetDescriptionOk returns a tuple with the Description field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescriptionOk() (*string, bool) {
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescriptionOk() (*ShellAuthresourcePackageSchemaJsonDefsManifestDescription, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -158,7 +191,7 @@ func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescriptionOk()
 }
 
 // SetDescription sets field value
-func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetDescription(v string) {
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetDescription(v ShellAuthresourcePackageSchemaJsonDefsManifestDescription) {
 	o.Description = v
 }
 
@@ -367,6 +400,9 @@ func (o ShellAuthresourcePackageSchemaJsonDefsSkillManifest) ToMap() (map[string
 	toSerialize["schemaVersion"] = o.SchemaVersion
 	toSerialize["name"] = o.Name
 	toSerialize["version"] = o.Version
+	if !IsNil(o.DisplayName) {
+		toSerialize["displayName"] = o.DisplayName
+	}
 	toSerialize["description"] = o.Description
 	toSerialize["author"] = o.Author
 	toSerialize["license"] = o.License
@@ -433,6 +469,7 @@ func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) UnmarshalJSON(data
 		delete(additionalProperties, "schemaVersion")
 		delete(additionalProperties, "name")
 		delete(additionalProperties, "version")
+		delete(additionalProperties, "displayName")
 		delete(additionalProperties, "description")
 		delete(additionalProperties, "author")
 		delete(additionalProperties, "license")
