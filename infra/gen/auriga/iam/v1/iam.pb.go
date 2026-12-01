@@ -2086,6 +2086,110 @@ func (x *IssueInstanceAiTokenResponse) GetExpiresAt() *timestamppb.Timestamp {
 	return nil
 }
 
+type VerifyWorkspaceDeviceRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	AccountId     string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	DeviceId      string                 `protobuf:"bytes,3,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyWorkspaceDeviceRequest) Reset() {
+	*x = VerifyWorkspaceDeviceRequest{}
+	mi := &file_auriga_iam_v1_iam_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyWorkspaceDeviceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyWorkspaceDeviceRequest) ProtoMessage() {}
+
+func (x *VerifyWorkspaceDeviceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_iam_v1_iam_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyWorkspaceDeviceRequest.ProtoReflect.Descriptor instead.
+func (*VerifyWorkspaceDeviceRequest) Descriptor() ([]byte, []int) {
+	return file_auriga_iam_v1_iam_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *VerifyWorkspaceDeviceRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *VerifyWorkspaceDeviceRequest) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *VerifyWorkspaceDeviceRequest) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+type VerifyWorkspaceDeviceResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Active        bool                   `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyWorkspaceDeviceResponse) Reset() {
+	*x = VerifyWorkspaceDeviceResponse{}
+	mi := &file_auriga_iam_v1_iam_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyWorkspaceDeviceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyWorkspaceDeviceResponse) ProtoMessage() {}
+
+func (x *VerifyWorkspaceDeviceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_iam_v1_iam_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyWorkspaceDeviceResponse.ProtoReflect.Descriptor instead.
+func (*VerifyWorkspaceDeviceResponse) Descriptor() ([]byte, []int) {
+	return file_auriga_iam_v1_iam_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *VerifyWorkspaceDeviceResponse) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
 var File_auriga_iam_v1_iam_proto protoreflect.FileDescriptor
 
 const file_auriga_iam_v1_iam_proto_rawDesc = "" +
@@ -2245,7 +2349,14 @@ const file_auriga_iam_v1_iam_proto_rawDesc = "" +
 	"\x1cIssueInstanceAiTokenResponse\x12!\n" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x129\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt*\xf3\x01\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"w\n" +
+	"\x1cVerifyWorkspaceDeviceRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x02 \x01(\tR\taccountId\x12\x1b\n" +
+	"\tdevice_id\x18\x03 \x01(\tR\bdeviceId\"7\n" +
+	"\x1dVerifyWorkspaceDeviceResponse\x12\x16\n" +
+	"\x06active\x18\x01 \x01(\bR\x06active*\xf3\x01\n" +
 	"\fRevokeReason\x12\x1d\n" +
 	"\x19REVOKE_REASON_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14REVOKE_REASON_LOGOUT\x10\x01\x12\x16\n" +
@@ -2268,12 +2379,13 @@ const file_auriga_iam_v1_iam_proto_rawDesc = "" +
 	"\x11KEY_STATE_CURRENT\x10\x01\x12\x12\n" +
 	"\x0eKEY_STATE_NEXT\x10\x02\x12\x16\n" +
 	"\x12KEY_STATE_RETIRING\x10\x03\x12\x15\n" +
-	"\x11KEY_STATE_REVOKED\x10\x042\xf2\x03\n" +
+	"\x11KEY_STATE_REVOKED\x10\x042\xe6\x04\n" +
 	"\x13DeviceAccessService\x12i\n" +
 	"\x12VerifyDeviceAccess\x12(.auriga.iam.v1.VerifyDeviceAccessRequest\x1a).auriga.iam.v1.VerifyDeviceAccessResponse\x12o\n" +
 	"\x14VerifyDeviceAiAccess\x12*.auriga.iam.v1.VerifyDeviceAiAccessRequest\x1a+.auriga.iam.v1.VerifyDeviceAiAccessResponse\x12u\n" +
 	"\x16VerifyDeviceCredential\x12,.auriga.iam.v1.VerifyDeviceCredentialRequest\x1a-.auriga.iam.v1.VerifyDeviceCredentialResponse\x12\x87\x01\n" +
-	"\x1cVerifyStandardDeviceAiAccess\x122.auriga.iam.v1.VerifyStandardDeviceAiAccessRequest\x1a3.auriga.iam.v1.VerifyStandardDeviceAiAccessResponse2\xa7\x03\n" +
+	"\x1cVerifyStandardDeviceAiAccess\x122.auriga.iam.v1.VerifyStandardDeviceAiAccessRequest\x1a3.auriga.iam.v1.VerifyStandardDeviceAiAccessResponse\x12r\n" +
+	"\x15VerifyWorkspaceDevice\x12+.auriga.iam.v1.VerifyWorkspaceDeviceRequest\x1a,.auriga.iam.v1.VerifyWorkspaceDeviceResponse2\xa7\x03\n" +
 	"\x0eSessionService\x12f\n" +
 	"\x11IntrospectSession\x12'.auriga.iam.v1.IntrospectSessionRequest\x1a(.auriga.iam.v1.IntrospectSessionResponse\x12]\n" +
 	"\x0eRevokeSessions\x12$.auriga.iam.v1.RevokeSessionsRequest\x1a%.auriga.iam.v1.RevokeSessionsResponse\x12W\n" +
@@ -2303,7 +2415,7 @@ func file_auriga_iam_v1_iam_proto_rawDescGZIP() []byte {
 }
 
 var file_auriga_iam_v1_iam_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_auriga_iam_v1_iam_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_auriga_iam_v1_iam_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_auriga_iam_v1_iam_proto_goTypes = []any{
 	(RevokeReason)(0),    // 0: auriga.iam.v1.RevokeReason
 	(SessionAudience)(0), // 1: auriga.iam.v1.SessionAudience
@@ -2339,67 +2451,71 @@ var file_auriga_iam_v1_iam_proto_goTypes = []any{
 	(*GetPublicKeysResponse)(nil),                // 31: auriga.iam.v1.GetPublicKeysResponse
 	(*IssueInstanceAiTokenRequest)(nil),          // 32: auriga.iam.v1.IssueInstanceAiTokenRequest
 	(*IssueInstanceAiTokenResponse)(nil),         // 33: auriga.iam.v1.IssueInstanceAiTokenResponse
-	(*timestamppb.Timestamp)(nil),                // 34: google.protobuf.Timestamp
+	(*VerifyWorkspaceDeviceRequest)(nil),         // 34: auriga.iam.v1.VerifyWorkspaceDeviceRequest
+	(*VerifyWorkspaceDeviceResponse)(nil),        // 35: auriga.iam.v1.VerifyWorkspaceDeviceResponse
+	(*timestamppb.Timestamp)(nil),                // 36: google.protobuf.Timestamp
 }
 var file_auriga_iam_v1_iam_proto_depIdxs = []int32{
-	34, // 0: auriga.iam.v1.VerifyStandardDeviceAiAccessResponse.expires_at:type_name -> google.protobuf.Timestamp
-	34, // 1: auriga.iam.v1.VerifyDeviceAccessResponse.expires_at:type_name -> google.protobuf.Timestamp
-	34, // 2: auriga.iam.v1.VerifyDeviceAiAccessResponse.expires_at:type_name -> google.protobuf.Timestamp
-	34, // 3: auriga.iam.v1.VerifyDeviceCredentialResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 0: auriga.iam.v1.VerifyStandardDeviceAiAccessResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 1: auriga.iam.v1.VerifyDeviceAccessResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 2: auriga.iam.v1.VerifyDeviceAiAccessResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 3: auriga.iam.v1.VerifyDeviceCredentialResponse.expires_at:type_name -> google.protobuf.Timestamp
 	18, // 4: auriga.iam.v1.VerifyAdminSessionCsrfResponse.session:type_name -> auriga.iam.v1.Session
 	1,  // 5: auriga.iam.v1.TouchSessionRequest.audience:type_name -> auriga.iam.v1.SessionAudience
-	34, // 6: auriga.iam.v1.TouchSessionResponse.idle_expires_at:type_name -> google.protobuf.Timestamp
+	36, // 6: auriga.iam.v1.TouchSessionResponse.idle_expires_at:type_name -> google.protobuf.Timestamp
 	1,  // 7: auriga.iam.v1.IntrospectSessionRequest.audience:type_name -> auriga.iam.v1.SessionAudience
 	18, // 8: auriga.iam.v1.IntrospectSessionResponse.session:type_name -> auriga.iam.v1.Session
-	34, // 9: auriga.iam.v1.IntrospectSessionResponse.access_token_expires_at:type_name -> google.protobuf.Timestamp
+	36, // 9: auriga.iam.v1.IntrospectSessionResponse.access_token_expires_at:type_name -> google.protobuf.Timestamp
 	1,  // 10: auriga.iam.v1.Session.audience:type_name -> auriga.iam.v1.SessionAudience
-	34, // 11: auriga.iam.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	34, // 12: auriga.iam.v1.Session.step_up_at:type_name -> google.protobuf.Timestamp
-	34, // 13: auriga.iam.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
-	34, // 14: auriga.iam.v1.Session.idle_expires_at:type_name -> google.protobuf.Timestamp
+	36, // 11: auriga.iam.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	36, // 12: auriga.iam.v1.Session.step_up_at:type_name -> google.protobuf.Timestamp
+	36, // 13: auriga.iam.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 14: auriga.iam.v1.Session.idle_expires_at:type_name -> google.protobuf.Timestamp
 	0,  // 15: auriga.iam.v1.RevokeSessionsRequest.reason:type_name -> auriga.iam.v1.RevokeReason
 	2,  // 16: auriga.iam.v1.Account.status:type_name -> auriga.iam.v1.AccountStatus
-	34, // 17: auriga.iam.v1.Account.created_at:type_name -> google.protobuf.Timestamp
-	34, // 18: auriga.iam.v1.Account.last_login_at:type_name -> google.protobuf.Timestamp
+	36, // 17: auriga.iam.v1.Account.created_at:type_name -> google.protobuf.Timestamp
+	36, // 18: auriga.iam.v1.Account.last_login_at:type_name -> google.protobuf.Timestamp
 	21, // 19: auriga.iam.v1.GetAccountResponse.account:type_name -> auriga.iam.v1.Account
 	21, // 20: auriga.iam.v1.BatchGetAccountsResponse.accounts:type_name -> auriga.iam.v1.Account
 	3,  // 21: auriga.iam.v1.SigningKey.state:type_name -> auriga.iam.v1.KeyState
-	34, // 22: auriga.iam.v1.SigningKey.not_before:type_name -> google.protobuf.Timestamp
-	34, // 23: auriga.iam.v1.SigningKey.not_after:type_name -> google.protobuf.Timestamp
+	36, // 22: auriga.iam.v1.SigningKey.not_before:type_name -> google.protobuf.Timestamp
+	36, // 23: auriga.iam.v1.SigningKey.not_after:type_name -> google.protobuf.Timestamp
 	26, // 24: auriga.iam.v1.GetSigningKeysResponse.keys:type_name -> auriga.iam.v1.SigningKey
 	3,  // 25: auriga.iam.v1.PublicKey.state:type_name -> auriga.iam.v1.KeyState
-	34, // 26: auriga.iam.v1.PublicKey.not_before:type_name -> google.protobuf.Timestamp
-	34, // 27: auriga.iam.v1.PublicKey.not_after:type_name -> google.protobuf.Timestamp
+	36, // 26: auriga.iam.v1.PublicKey.not_before:type_name -> google.protobuf.Timestamp
+	36, // 27: auriga.iam.v1.PublicKey.not_after:type_name -> google.protobuf.Timestamp
 	30, // 28: auriga.iam.v1.GetPublicKeysResponse.keys:type_name -> auriga.iam.v1.PublicKey
-	34, // 29: auriga.iam.v1.IssueInstanceAiTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 29: auriga.iam.v1.IssueInstanceAiTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
 	6,  // 30: auriga.iam.v1.DeviceAccessService.VerifyDeviceAccess:input_type -> auriga.iam.v1.VerifyDeviceAccessRequest
 	8,  // 31: auriga.iam.v1.DeviceAccessService.VerifyDeviceAiAccess:input_type -> auriga.iam.v1.VerifyDeviceAiAccessRequest
 	10, // 32: auriga.iam.v1.DeviceAccessService.VerifyDeviceCredential:input_type -> auriga.iam.v1.VerifyDeviceCredentialRequest
 	4,  // 33: auriga.iam.v1.DeviceAccessService.VerifyStandardDeviceAiAccess:input_type -> auriga.iam.v1.VerifyStandardDeviceAiAccessRequest
-	16, // 34: auriga.iam.v1.SessionService.IntrospectSession:input_type -> auriga.iam.v1.IntrospectSessionRequest
-	19, // 35: auriga.iam.v1.SessionService.RevokeSessions:input_type -> auriga.iam.v1.RevokeSessionsRequest
-	14, // 36: auriga.iam.v1.SessionService.TouchSession:input_type -> auriga.iam.v1.TouchSessionRequest
-	12, // 37: auriga.iam.v1.SessionService.VerifyAdminSessionCsrf:input_type -> auriga.iam.v1.VerifyAdminSessionCsrfRequest
-	22, // 38: auriga.iam.v1.AccountService.GetAccount:input_type -> auriga.iam.v1.GetAccountRequest
-	24, // 39: auriga.iam.v1.AccountService.BatchGetAccounts:input_type -> auriga.iam.v1.BatchGetAccountsRequest
-	27, // 40: auriga.iam.v1.IdentityHeaderKeyService.GetSigningKeys:input_type -> auriga.iam.v1.GetSigningKeysRequest
-	29, // 41: auriga.iam.v1.IdentityHeaderKeyService.GetPublicKeys:input_type -> auriga.iam.v1.GetPublicKeysRequest
-	32, // 42: auriga.iam.v1.InstanceAiTokenService.IssueInstanceAiToken:input_type -> auriga.iam.v1.IssueInstanceAiTokenRequest
-	7,  // 43: auriga.iam.v1.DeviceAccessService.VerifyDeviceAccess:output_type -> auriga.iam.v1.VerifyDeviceAccessResponse
-	9,  // 44: auriga.iam.v1.DeviceAccessService.VerifyDeviceAiAccess:output_type -> auriga.iam.v1.VerifyDeviceAiAccessResponse
-	11, // 45: auriga.iam.v1.DeviceAccessService.VerifyDeviceCredential:output_type -> auriga.iam.v1.VerifyDeviceCredentialResponse
-	5,  // 46: auriga.iam.v1.DeviceAccessService.VerifyStandardDeviceAiAccess:output_type -> auriga.iam.v1.VerifyStandardDeviceAiAccessResponse
-	17, // 47: auriga.iam.v1.SessionService.IntrospectSession:output_type -> auriga.iam.v1.IntrospectSessionResponse
-	20, // 48: auriga.iam.v1.SessionService.RevokeSessions:output_type -> auriga.iam.v1.RevokeSessionsResponse
-	15, // 49: auriga.iam.v1.SessionService.TouchSession:output_type -> auriga.iam.v1.TouchSessionResponse
-	13, // 50: auriga.iam.v1.SessionService.VerifyAdminSessionCsrf:output_type -> auriga.iam.v1.VerifyAdminSessionCsrfResponse
-	23, // 51: auriga.iam.v1.AccountService.GetAccount:output_type -> auriga.iam.v1.GetAccountResponse
-	25, // 52: auriga.iam.v1.AccountService.BatchGetAccounts:output_type -> auriga.iam.v1.BatchGetAccountsResponse
-	28, // 53: auriga.iam.v1.IdentityHeaderKeyService.GetSigningKeys:output_type -> auriga.iam.v1.GetSigningKeysResponse
-	31, // 54: auriga.iam.v1.IdentityHeaderKeyService.GetPublicKeys:output_type -> auriga.iam.v1.GetPublicKeysResponse
-	33, // 55: auriga.iam.v1.InstanceAiTokenService.IssueInstanceAiToken:output_type -> auriga.iam.v1.IssueInstanceAiTokenResponse
-	43, // [43:56] is the sub-list for method output_type
-	30, // [30:43] is the sub-list for method input_type
+	34, // 34: auriga.iam.v1.DeviceAccessService.VerifyWorkspaceDevice:input_type -> auriga.iam.v1.VerifyWorkspaceDeviceRequest
+	16, // 35: auriga.iam.v1.SessionService.IntrospectSession:input_type -> auriga.iam.v1.IntrospectSessionRequest
+	19, // 36: auriga.iam.v1.SessionService.RevokeSessions:input_type -> auriga.iam.v1.RevokeSessionsRequest
+	14, // 37: auriga.iam.v1.SessionService.TouchSession:input_type -> auriga.iam.v1.TouchSessionRequest
+	12, // 38: auriga.iam.v1.SessionService.VerifyAdminSessionCsrf:input_type -> auriga.iam.v1.VerifyAdminSessionCsrfRequest
+	22, // 39: auriga.iam.v1.AccountService.GetAccount:input_type -> auriga.iam.v1.GetAccountRequest
+	24, // 40: auriga.iam.v1.AccountService.BatchGetAccounts:input_type -> auriga.iam.v1.BatchGetAccountsRequest
+	27, // 41: auriga.iam.v1.IdentityHeaderKeyService.GetSigningKeys:input_type -> auriga.iam.v1.GetSigningKeysRequest
+	29, // 42: auriga.iam.v1.IdentityHeaderKeyService.GetPublicKeys:input_type -> auriga.iam.v1.GetPublicKeysRequest
+	32, // 43: auriga.iam.v1.InstanceAiTokenService.IssueInstanceAiToken:input_type -> auriga.iam.v1.IssueInstanceAiTokenRequest
+	7,  // 44: auriga.iam.v1.DeviceAccessService.VerifyDeviceAccess:output_type -> auriga.iam.v1.VerifyDeviceAccessResponse
+	9,  // 45: auriga.iam.v1.DeviceAccessService.VerifyDeviceAiAccess:output_type -> auriga.iam.v1.VerifyDeviceAiAccessResponse
+	11, // 46: auriga.iam.v1.DeviceAccessService.VerifyDeviceCredential:output_type -> auriga.iam.v1.VerifyDeviceCredentialResponse
+	5,  // 47: auriga.iam.v1.DeviceAccessService.VerifyStandardDeviceAiAccess:output_type -> auriga.iam.v1.VerifyStandardDeviceAiAccessResponse
+	35, // 48: auriga.iam.v1.DeviceAccessService.VerifyWorkspaceDevice:output_type -> auriga.iam.v1.VerifyWorkspaceDeviceResponse
+	17, // 49: auriga.iam.v1.SessionService.IntrospectSession:output_type -> auriga.iam.v1.IntrospectSessionResponse
+	20, // 50: auriga.iam.v1.SessionService.RevokeSessions:output_type -> auriga.iam.v1.RevokeSessionsResponse
+	15, // 51: auriga.iam.v1.SessionService.TouchSession:output_type -> auriga.iam.v1.TouchSessionResponse
+	13, // 52: auriga.iam.v1.SessionService.VerifyAdminSessionCsrf:output_type -> auriga.iam.v1.VerifyAdminSessionCsrfResponse
+	23, // 53: auriga.iam.v1.AccountService.GetAccount:output_type -> auriga.iam.v1.GetAccountResponse
+	25, // 54: auriga.iam.v1.AccountService.BatchGetAccounts:output_type -> auriga.iam.v1.BatchGetAccountsResponse
+	28, // 55: auriga.iam.v1.IdentityHeaderKeyService.GetSigningKeys:output_type -> auriga.iam.v1.GetSigningKeysResponse
+	31, // 56: auriga.iam.v1.IdentityHeaderKeyService.GetPublicKeys:output_type -> auriga.iam.v1.GetPublicKeysResponse
+	33, // 57: auriga.iam.v1.InstanceAiTokenService.IssueInstanceAiToken:output_type -> auriga.iam.v1.IssueInstanceAiTokenResponse
+	44, // [44:58] is the sub-list for method output_type
+	30, // [30:44] is the sub-list for method input_type
 	30, // [30:30] is the sub-list for extension type_name
 	30, // [30:30] is the sub-list for extension extendee
 	0,  // [0:30] is the sub-list for field type_name
@@ -2416,7 +2532,7 @@ func file_auriga_iam_v1_iam_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auriga_iam_v1_iam_proto_rawDesc), len(file_auriga_iam_v1_iam_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   5,
 		},
