@@ -628,9 +628,17 @@ class UacFlowPostgresTest {
           f.call(
               () -> new DeviceAccessAuthority(store, f.sessions, api.tokens).access(api.access)));
       assertThrows(AurigaException.class, () -> f.read(api.sid));
-      // Only the access token expires. Its last unused refresh must survive an extended outage.
-      f.time.advance(TokenService.ACCESS_TTL_SECONDS);
-      api.identity("device-session", api.access, 401);
+      if (upstream == 503) {
+        // Only the access token expires during this extended outage.
+        f.time.advance(TokenService.ACCESS_TTL_SECONDS);
+        api.identity("device-session", api.access, 401);
+      } else {
+        // The old signed role is still unexpired; correct permissions must come from a
+        // fresh projection after suspension, even on a brief outage.
+        f.time.advance(30);
+        var previous = f.portalSigner.verify(f.session(api.sid).path("accessToken").asString());
+        assertTrue(previous.path("perms").toString().contains("resource.packages.read"));
+      }
       api.refresh(api.refresh, 503);
       f.portalPermissions.set(Set.of());
       f.call(
