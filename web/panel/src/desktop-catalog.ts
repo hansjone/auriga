@@ -9,6 +9,7 @@ import {
 } from './resource-diagnostics';
 import type {
   PanelContext,
+  LocalResource,
   SkillInstallation,
   SkillPackage,
   SkillVersion,
@@ -34,6 +35,12 @@ type PluginOperation = {
 export interface InstallationSnapshot {
   identity?: { ownerId: string; tenantId: string };
   items: SkillInstallation[];
+  cloudUnavailable?: boolean;
+  localResources?: LocalResource[];
+  localInventory?: {
+    plugins: 'available' | 'unknown';
+    skills: 'available' | 'unknown';
+  };
   sharedAvailable?: boolean;
   sharedUnavailableReason?: string;
   pendingRestart?: boolean;
@@ -48,6 +55,7 @@ export function validateInstallations(value: InstallationSnapshot) {
   if (
     !value ||
     [
+      'cloudUnavailable',
       'sharedAvailable',
       'pendingRestart',
       'hostBusy',
@@ -80,6 +88,36 @@ export function validateInstallations(value: InstallationSnapshot) {
             (row.pluginObservation.version !== undefined &&
               typeof row.pluginObservation.version !== 'string'))),
     )
+  )
+    throw new Error('invalid');
+  if (
+    value.localResources !== undefined &&
+    (!Array.isArray(value.localResources) ||
+      value.localResources.length > 10000 ||
+      value.localResources.some(
+        (row) =>
+          !row ||
+          typeof row.id !== 'string' ||
+          typeof row.name !== 'string' ||
+          !['plugin', 'skill'].includes(row.kind) ||
+          row.state !== 'installed' ||
+          ['version', 'description', 'provider'].some(
+            (key) =>
+              key in row && typeof row[key as keyof LocalResource] !== 'string',
+          ) ||
+          ['enabled', 'active'].some(
+            (key) =>
+              key in row &&
+              typeof row[key as keyof LocalResource] !== 'boolean',
+          ),
+      ))
+  )
+    throw new Error('invalid');
+  if (
+    value.localInventory !== undefined &&
+    (!value.localInventory ||
+      !['available', 'unknown'].includes(value.localInventory.plugins) ||
+      !['available', 'unknown'].includes(value.localInventory.skills))
   )
     throw new Error('invalid');
   const blocked = value.blockedPersonalPlugins ?? [];
@@ -298,6 +336,7 @@ export class DesktopCatalog {
   private scheduleSync() {
     if (
       !this.syncWork ||
+      this.suspended ||
       this.syncTimer ||
       this.lifetime.signal.aborted ||
       this.readOperation ||
@@ -374,6 +413,8 @@ export class DesktopCatalog {
     }
   }
   private lifetime = new AbortController();
+  private suspended = false;
+  private session = new AbortController();
   private progressTimer?: ReturnType<typeof setTimeout>;
   private installationPoll = false;
   private pollUntil = 0;
@@ -407,6 +448,29 @@ export class DesktopCatalog {
     this.listeners.clear();
   }
 
+  suspend() {
+    this.suspended = true;
+    this.session.abort();
+    this.queuedWork = undefined;
+    this.refreshes.clear();
+    this.stopSync();
+    this.readOperation?.abort();
+    const pending = this.pendingPlugin;
+    this.stopPluginPoll();
+    this.pendingPlugin = pending;
+    this.stale = !!this.snapshot;
+    this.emit();
+  }
+
+  resume() {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
+    if (this.suspended) {
+      this.suspended = false;
+      this.session = new AbortController();
+    }
+    return this.refresh();
+  }
+
   rejectAccess(error: unknown) {
     this.stopSync();
     this.readOperation?.abort();
@@ -431,29 +495,19 @@ export class DesktopCatalog {
     }
     this.stopSync();
     this.error = error;
-    const status = catalogStatus(error);
-    if (
-      error instanceof CatalogIdentityMismatch ||
-      !isTransientCatalogError(error)
-    ) {
-      const pending = this.pendingPlugin;
+    // Failed reads (including sign-out/denial) are not resource deletions.
+    // Retain the last successful presentation, with all mutations fenced until
+    // a successful refresh. A contradictory owner is the isolation boundary.
+    if (error instanceof CatalogIdentityMismatch) {
       this.dropSnapshot();
-      // Losing read access does not prove an earlier write failed. Only actual
-      // session disposal or an authoritative installation revision resolves it.
-      if (!(error instanceof CatalogIdentityMismatch))
-        this.pendingPlugin = pending;
-    } else {
-      this.stale = !!this.snapshot;
-      if (status === 401) {
-        // A 401 can be temporary while the host checks the session. Keep only
-        // the currently displayed snapshot; do not surface other cached pages.
-        this.marketPages.clear();
-        const pending = this.pendingPlugin;
-        this.stopPluginPoll();
-        // A temporary auth check must not turn a lost response into permission
-        // to submit again. Actual session disposal still clears this selection.
-        this.pendingPlugin = pending;
-      }
+      return;
+    }
+    this.stale = !!this.snapshot;
+    if (isCatalogAccessError(error)) {
+      const pending = this.pendingPlugin;
+      this.stopPluginPoll();
+      // A lost write response remains unresolved, even across an auth failure.
+      this.pendingPlugin = pending;
     }
   }
 
@@ -517,7 +571,7 @@ export class DesktopCatalog {
   }
 
   private schedulePluginPoll() {
-    const signal = this.lifetime.signal;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     if (
       this.progressTimer ||
       signal.aborted ||
@@ -686,6 +740,25 @@ export class DesktopCatalog {
     // A reconciliation-in-progress response is not a complete new snapshot.
     // Preserve the last complete result for display only; run() fences writes.
     if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
+    const previous = this.snapshot?.installations;
+    if (installations.cloudUnavailable && previous)
+      installations.items = previous.items;
+    // A failed native provider is not an uninstall. Keep that provider's last
+    // observation while exposing the unknown inventory state to the UI.
+    if (previous?.localResources && installations.localInventory) {
+      const rows = new Map(
+        (installations.localResources ?? []).map((row) => [row.id, row]),
+      );
+      for (const row of previous.localResources) {
+        const provider = row.kind === 'plugin' ? 'plugins' : 'skills';
+        if (
+          installations.localInventory[provider] === 'unknown' &&
+          !rows.has(row.id)
+        )
+          rows.set(row.id, row);
+      }
+      installations.localResources = [...rows.values()];
+    }
     return installations;
   }
 
@@ -697,7 +770,7 @@ export class DesktopCatalog {
     work: (signal: AbortSignal) => Promise<void>,
     background = false,
   ) {
-    if (this.lifetime.signal.aborted) return;
+    if (this.lifetime.signal.aborted || this.suspended) return;
     if (this.readOperation || this.loading || this.mutating) {
       this.queuedWork = work;
       return;
@@ -709,7 +782,11 @@ export class DesktopCatalog {
     const lifetime = this.lifetime.signal;
     const operation = new AbortController();
     this.readOperation = operation;
-    const signal = AbortSignal.any([lifetime, operation.signal]);
+    const signal = AbortSignal.any([
+      lifetime,
+      this.session.signal,
+      operation.signal,
+    ]);
     this.emit();
     try {
       await work(signal);
@@ -807,21 +884,25 @@ export class DesktopCatalog {
 
   private async summaries(packages: SkillPackage[], signal: AbortSignal) {
     const pending = packages.filter(
-      (pack) => pack.defaultVersionId && !pack.market,
+      (pack) =>
+        (pack.defaultVersionId || pack.latestVersion?.versionId) &&
+        !pack.market,
     );
     const result = new Map<string, SkillVersion>();
     for (let index = 0; index < pending.length; index += 6) {
       await readTogether(
         pending.slice(index, index + 6).map(async (pack) => {
           try {
+            const versionId =
+              pack.defaultVersionId ?? pack.latestVersion?.versionId;
             const version = await this.get(
-              'packages/' + pack.id + '/versions/' + pack.defaultVersionId,
+              'packages/' + pack.id + '/versions/' + versionId,
               signal,
             );
             if (
               version?.kind !== pack.kind ||
               version.packageId !== pack.id ||
-              version.id !== pack.defaultVersionId
+              version.id !== versionId
             )
               throw new Error('invalid');
             result.set(pack.id, version);
@@ -1013,12 +1094,17 @@ export class DesktopCatalog {
   }
 
   async versionsFor(pack: SkillPackage, signal: AbortSignal) {
-    if (this.stale || this.lifetime.signal.aborted || !this.snapshot)
+    if (this.lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
     if (existing) return existing;
+    if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
-    const active = AbortSignal.any([signal, this.lifetime.signal]);
+    const active = AbortSignal.any([
+      signal,
+      this.lifetime.signal,
+      this.session.signal,
+    ]);
     const result = await this.readVersions(pack, active);
     if (!active.aborted && current === this.snapshot?.market)
       this.versions.set(pack.id, result);
@@ -1152,14 +1238,16 @@ export class DesktopCatalog {
   }
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
-    const signal = this.lifetime.signal;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     if (
       !this.snapshot ||
+      this.suspended ||
       this.loading ||
       !!this.readOperation ||
       this.mutating ||
       this.stale ||
       this.snapshot.installations.hostBusy ||
+      this.snapshot.installations.cloudUnavailable ||
       signal.aborted
     )
       throw new Error('unavailable');
@@ -1184,7 +1272,7 @@ export class DesktopCatalog {
       const next = this.queuedWork;
       this.queuedWork = undefined;
       this.emit();
-      if (next && !signal.aborted) void this.run(next);
+      if (next && !this.lifetime.signal.aborted) void this.run(next);
     }
   }
 

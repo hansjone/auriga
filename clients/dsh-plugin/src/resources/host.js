@@ -7,12 +7,70 @@ import { nativePluginFailure } from './diagnostics.js';
 /** @param {any} ctx */
 export function resourceHost(ctx) {
   function manager() {
-    const host = ctx.get?.('pluginManager');
+    const host = ctx?.get?.('pluginManager') ?? ctx?.pluginManager;
     if (!host || typeof host.listBundles !== 'function')
       refuse('resource.apply_failed');
     return host;
   }
   return {
+    /** Read native third-party bundles, including disabled/manual installations. */
+    async list() {
+      const rows = await manager().listBundles();
+      if (!Array.isArray(rows)) refuse('resource.apply_failed');
+      const bundles = rows
+        .filter(
+          (row) =>
+            row &&
+            typeof row.name === 'string' &&
+            row.name !== 'auriga-dsh' &&
+            row.official !== true &&
+            !row.name.startsWith('@deepseek-ai/') &&
+            (row.installed === true ||
+              row.availability === 'installation' ||
+              row.availability === 'profile'),
+        )
+        .map((row) => ({
+          name: row.name,
+          ...(typeof row.version === 'string' ? { version: row.version } : {}),
+          ...(typeof row.description === 'string'
+            ? { description: row.description }
+            : {}),
+          ...(typeof row.enabled === 'boolean' ? { enabled: row.enabled } : {}),
+        }));
+      // Hand-written profile patches can load third-party modules without a bundle.
+      const host = manager();
+      if (typeof host.listPlugins === 'function') {
+        const entries = await host.listPlugins();
+        if (!Array.isArray(entries)) refuse('resource.apply_failed');
+        const covered = new Set(
+          rows.flatMap((row) =>
+            (row.rows ?? []).map((/** @type {any} */ item) => item.entryId),
+          ),
+        );
+        const names = new Set(bundles.map((row) => row.name));
+        for (const entry of entries) {
+          if (
+            covered.has(entry.entryId) ||
+            typeof entry.moduleName !== 'string'
+          )
+            continue;
+          const name =
+            /^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9][a-z0-9._-]*)(?=\/|$)/.exec(
+              entry.moduleName,
+            )?.[0];
+          if (
+            !name ||
+            name === 'auriga-dsh' ||
+            name.startsWith('@deepseek-ai/') ||
+            names.has(name)
+          )
+            continue;
+          names.add(name);
+          bundles.push({ name, enabled: entry.enabled === true });
+        }
+      }
+      return bundles;
+    },
     /** @param {string} name */
     async observe(name) {
       try {

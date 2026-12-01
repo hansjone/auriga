@@ -4,8 +4,30 @@ export type ResourcePackage = components['schemas']['Package'];
 export type ResourceVersion = components['schemas']['Version'];
 export type PackagePage = components['schemas']['PackagePage'];
 export type VersionPage = components['schemas']['VersionPage'];
-export type SkillPackage = components['schemas']['UnifiedPackage'];
-export type SkillVersion = components['schemas']['UnifiedVersion'];
+export interface LocalObservation {
+  state: 'installed' | 'not_installed' | 'unknown';
+  installed?: boolean;
+  version?: string;
+  enabled?: boolean;
+  active?: boolean;
+}
+export interface LocalResource {
+  id: string;
+  kind: 'plugin' | 'skill';
+  name: string;
+  state: 'installed';
+  version?: string;
+  description?: string;
+  provider?: string;
+  enabled?: boolean;
+  active?: boolean;
+}
+export type SkillPackage = components['schemas']['UnifiedPackage'] & {
+  localObservation?: LocalObservation;
+};
+export type SkillVersion = components['schemas']['UnifiedVersion'] & {
+  localObservation?: LocalObservation;
+};
 export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   pluginFailure?: { reason: string; trace_id: string };
   pluginObservation?: {

@@ -108,6 +108,8 @@ test('desktop login starts verified market prefetch before the Auriga main panel
   const ownerId = '01900000-0000-7000-8000-000000000001';
   const prefetched = [];
   const cleared = [];
+  const suspended = [];
+  const resumed = [];
   const host = surfaceHost(
     async (url) => {
       const path = new URL(url).pathname;
@@ -148,6 +150,12 @@ test('desktop login starts verified market prefetch before the Auriga main panel
         static clearCatalog(scope) {
           cleared.push(scope);
         }
+        static suspendCatalog(scope) {
+          suspended.push(scope);
+        }
+        static resumeCatalog(scope) {
+          resumed.push(scope);
+        }
       },
     );
     await flush();
@@ -171,9 +179,57 @@ test('desktop login starts verified market prefetch before the Auriga main panel
     loggedIn = false;
     host.expire(4000);
     await flush();
-    assert.equal(cleared[1], prefetched[1]);
-    assert.equal(panel.context, undefined);
+    assert.equal(cleared.length, 1, 'sign-out retains resource presentation');
+    assert.equal(suspended.at(-1), prefetched[1]);
+    assert.equal(panel.context.catalogSession, prefetched[1]);
+    loggedIn = true;
+    host.expire(4000);
+    await flush();
+    assert.equal(resumed.at(-1), prefetched[1]);
+    assert.equal(panel.context.catalogSession, prefetched[1]);
     main.close();
+    launcher.close();
+    host.dispose();
+  } finally {
+    host.close();
+  }
+});
+
+test('sign-out while the verified panel loads does not start a late catalog prefetch', async () => {
+  let loggedIn = true;
+  const prefetched = [];
+  const host = surfaceHost(
+    async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/auriga/shell/status'))
+        return response(200, {
+          loggedIn,
+          account: loggedIn ? { subject: 'alice' } : null,
+        });
+      if (path.endsWith('/auriga/uac/status'))
+        return response(200, { available: false });
+      return response(200, localBoot(true));
+    },
+    { defined: false, accountLauncher: true, url: 'http://127.0.0.1:12345/' },
+  );
+  try {
+    const launcher = host.mount('settings.launcher');
+    await flush();
+    const script = host.document.querySelector('script[data-auriga-panel]');
+    assert.ok(script);
+    loggedIn = false;
+    host.expire(15000);
+    await flush();
+    host.completeScript(
+      script,
+      class extends host.window.HTMLElement {
+        static prefetchCatalog(context) {
+          prefetched.push(context);
+        }
+      },
+    );
+    await flush();
+    assert.equal(prefetched.length, 0);
     launcher.close();
     host.dispose();
   } finally {
@@ -439,10 +495,14 @@ async function exerciseRealSettings(delayed) {
     assert.equal(shellCommands[0].credentials, 'same-origin');
     assert.equal(shellCommands[0].redirect, 'error');
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
-    assert.equal(panel.context, undefined, 'logout clears the catalog context');
+    assert.equal(
+      panel.context.catalogSession.ownerId,
+      'alice',
+      'logout retains the catalog presentation scope',
+    );
     settings.close();
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
-    assert.equal(panel.context, undefined);
+    assert.equal(panel.context.catalogSession.ownerId, 'alice');
     main.close();
     host.dispose();
     assert.equal(host.counts.timers.size, 0);

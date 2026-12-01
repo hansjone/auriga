@@ -308,6 +308,37 @@ test('a pre-invalidated shell cannot start a platform call', async (t) => {
   assert.equal(connection.calls.length, before);
 });
 
+test('concurrent user calls trigger one resident recovery and never send after logout', async (t) => {
+  const { runtime, connection } = await fixture(t);
+  const original = connection.ipc.call;
+  let reconnects = 0;
+  connection.ipc.call = async (message) => {
+    if (message.action === 'reconnect') {
+      reconnects++;
+      connection.transition('authenticated');
+    }
+    return original(message);
+  };
+  connection.transition('unreachable');
+  await Promise.all(
+    [1, 2, 3].map(() =>
+      runtime.broker.call('UnifiedListResourcePackages', {
+        limit: 10,
+        kind: 'skill',
+      }),
+    ),
+  );
+  assert.equal(reconnects, 1);
+  connection.transition('unreachable');
+  const pending = runtime.broker.call('UnifiedListResourcePackages', {
+    limit: 10,
+    kind: 'skill',
+  });
+  connection.logout();
+  await assert.rejects(pending, { code: 'common.unauthenticated' });
+  assert.equal(reconnects, 1);
+});
+
 test('broker.call waits for transient unreachable state to recover to authenticated', async (t) => {
   const { runtime, connection } = await fixture(t);
   connection.transition('unreachable');
@@ -381,7 +412,10 @@ test('broker.call rejects queued call when account switches immediately after re
   connection.transition('authenticated');
   connection.transition('authenticated', { memberId: randomUUID() });
   await assert.rejects(pending, { code: 'common.unauthenticated' });
-  assert.equal(connection.calls.length, before);
+  assert.deepEqual(
+    connection.calls.slice(before).map((call) => call.action),
+    ['reconnect'],
+  );
 });
 
 test('broker.call never retries upstream HTTP 409 or non-retryable post-exec conflict even when revision advances', async (t) => {

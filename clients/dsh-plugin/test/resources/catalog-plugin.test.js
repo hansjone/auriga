@@ -124,7 +124,7 @@ test('plugin lifecycle actions are refused before cloud selection', async (t) =>
   );
 });
 
-test('native adapter exposes only observe/install and lets native installation choose activation', async () => {
+test('native adapter exposes inventory/observe/install and lets native installation choose activation', async () => {
   const calls = [];
   const host = resourceHost({
     get: () => ({
@@ -135,7 +135,7 @@ test('native adapter exposes only observe/install and lets native installation c
       },
     }),
   });
-  assert.deepEqual(Object.keys(host).sort(), ['install', 'observe']);
+  assert.deepEqual(Object.keys(host).sort(), ['install', 'list', 'observe']);
   await host.install(join(tmpdir(), 'example.tgz'), 'example');
   assert.equal(calls.length, 1);
   assert.equal(Object.hasOwn(calls[0].options, 'enabled'), false);

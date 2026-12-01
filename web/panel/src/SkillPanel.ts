@@ -309,7 +309,11 @@ export class SkillPanel {
       deprecated: '已下架',
       withdrawn: '已撤回',
     };
-    return this.zh ? (zh[value] ?? '未知状态') : value.replaceAll('_', ' ');
+    return this.zh
+      ? (zh[value] ?? '未知状态')
+      : value === 'published'
+        ? 'Published'
+        : value.replaceAll('_', ' ');
   }
   private pluginFailure(card: HTMLElement, row?: Installation) {
     if (
@@ -603,7 +607,11 @@ export class SkillPanel {
     return b;
   }
   private get actionsBlocked() {
-    return this.desktop?.stale === true || this.hostBusy;
+    return (
+      this.desktop?.stale === true ||
+      this.hostBusy ||
+      this.desktop?.snapshot?.installations.cloudUnavailable === true
+    );
   }
   private async open(pack: Package) {
     if (this.actionsBlocked) return;
@@ -1245,6 +1253,34 @@ export class SkillPanel {
     version: Version | undefined,
   ) {
     const kind = this.resourceKind(pack);
+    const lifecycle = version?.state ?? pack.latestVersion?.state;
+    if (
+      !pack.defaultVersionId ||
+      (lifecycle && lifecycle !== 'published' && !pack.market)
+    ) {
+      const button = this.button(
+        this.status(lifecycle ?? 'draft') +
+          this.text(' · 不可安装', ' · Not installable'),
+        () => undefined,
+        true,
+      );
+      button.className = 'secondary resource-card-action';
+      return button;
+    }
+    const observed = version?.localObservation ?? pack.localObservation;
+    if (observed?.state === 'installed') {
+      const label = !observed.version
+        ? this.text('已安装 · 版本待确认', 'Installed · Version unconfirmed')
+        : observed.version !== (version?.version ?? pack.market?.version)
+          ? this.text('已安装 · 本地版本 ', 'Installed · Local version ') +
+            observed.version
+          : observed.enabled === false
+            ? this.text('已安装 · 已停用', 'Installed · Disabled')
+            : this.text('已安装', 'Installed');
+      const button = this.button(label, () => undefined, true);
+      button.className = 'secondary resource-card-action';
+      return button;
+    }
     const defaultId = version?.id ?? pack.defaultVersionId;
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
@@ -1332,10 +1368,14 @@ export class SkillPanel {
   private marketAttribution(pack: Package, version: Version | undefined) {
     const author =
       (pack.market && marketAuthor(pack.market)) ||
+      pack.latestVersion?.authorName ||
+      version?.authorName ||
       version?.manifest.author?.displayName ||
-      this.text('未知', 'Unknown');
+      this.text('未提供', 'Not provided');
     const department =
-      (pack.market && marketDepartment(pack.market)) || undefined;
+      (pack.market && marketDepartment(pack.market)) ||
+      pack.latestVersion?.authorDepartment ||
+      version?.authorDepartment;
     const line = element('p', undefined, 'resource-attribution');
     line.append(element('span', author, 'resource-author'));
     if (department) {
@@ -1506,7 +1546,29 @@ export class SkillPanel {
     this.root.setAttribute('aria-busy', String(this.pending));
     this.headerActions();
     const displayed = marketList ? this.displayedMarketPackages() : [];
+    if (marketList)
+      this.root.append(
+        element(
+          'p',
+          this.text(
+            '已发布资源可按权限安装；仅本人可查看自己的未发布上传。待评审、草稿与驳回版本不可安装。',
+            'Published resources are installable subject to permissions. Only you can see your unpublished uploads; drafts, pending reviews and rejected versions cannot be installed.',
+          ),
+          'muted market-scope-notice',
+        ),
+      );
     this.syncReadNotice();
+    if (this.desktop?.snapshot?.installations.cloudUnavailable)
+      this.root.append(
+        element(
+          'p',
+          this.text(
+            '平台暂不可用：本机盘点仍可查看，平台记录为最后已知结果，联网确认前不可执行云端操作。',
+            'Platform unavailable: local inventory remains visible; platform records are last known results and cloud actions are disabled until verified online.',
+          ),
+          'notice',
+        ),
+      );
     const message = this.desktopError || this.notice;
     if (
       this.activeKinds().includes('skill') &&
@@ -1622,9 +1684,12 @@ export class SkillPanel {
         const installed = this.installation(pack.id);
         const kind = this.resourceKind(pack);
         const action = this.button(
-          this.retryPluginInstall(installed, version.id, kind)
-            ? this.text('重试此版本', 'Retry this version')
-            : this.text('安装此精确版本', 'Install this exact version'),
+          version.state !== 'published'
+            ? this.status(version.state) +
+                this.text(' · 不可安装', ' · Not installable')
+            : this.retryPluginInstall(installed, version.id, kind)
+              ? this.text('重试此版本', 'Retry this version')
+              : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
               pack.id,
@@ -1662,9 +1727,16 @@ export class SkillPanel {
           fieldList([
             [
               this.text('作者', 'Author'),
-              version.manifest.author?.displayName ??
+              version.authorName ??
+                version.manifest.author?.displayName ??
                 this.text('未提供', 'Not provided'),
             ],
+            [
+              this.text('部门', 'Department'),
+              version.authorDepartment ?? this.text('未提供', 'Not provided'),
+            ],
+            [this.text('上传时间', 'Uploaded'), version.createdAt],
+            [this.text('状态', 'Status'), this.status(version.state)],
             [this.text('许可证', 'License'), version.manifest.license ?? '—'],
             [
               this.text('签名', 'Signature'),
@@ -1723,6 +1795,75 @@ export class SkillPanel {
       const cards = element('div', undefined, 'cards');
       this.root.append(cards);
       if (this.mine) {
+        const local =
+          this.desktop?.snapshot?.installations.localResources?.filter(
+            (item) => item.kind === this.kind,
+          ) ?? [];
+        if (local.length) {
+          cards.append(
+            element(
+              'h3',
+              this.text(
+                '本机资源（含手动安装）',
+                'Local resources (including manual installs)',
+              ),
+              'section-title',
+            ),
+          );
+          for (const item of local) {
+            const card = element(
+              'article',
+              undefined,
+              'card resource-card local-resource-card',
+            );
+            card.append(
+              resourceHeading(item.name, this.kind, this.label),
+              element(
+                'p',
+                item.version ?? this.text('未提供版本', 'Version not provided'),
+                'resource-version-label',
+              ),
+              this.badge(
+                item.enabled === false
+                  ? this.text('已安装 · 已停用', 'Installed · Disabled')
+                  : this.text('已安装', 'Installed'),
+              ),
+              element('p', item.description ?? '', 'resource-description'),
+              element(
+                'p',
+                this.text(
+                  '由 DSH 管理；本机存在不代表已安装市场中的精确版本。',
+                  'Managed by DSH; local presence does not imply this exact market version is installed.',
+                ),
+                'muted',
+              ),
+            );
+            cards.append(card);
+          }
+        }
+        if (
+          this.desktop?.snapshot?.installations.localInventory?.[
+            this.kind === 'plugin' ? 'plugins' : 'skills'
+          ] === 'unknown'
+        )
+          cards.append(
+            element(
+              'p',
+              this.text(
+                '本机盘点暂不可用，不能据此判断未安装。',
+                'Local inventory is unavailable; absence is not proof of not being installed.',
+              ),
+              'notice',
+            ),
+          );
+        if (this.rows.length)
+          cards.append(
+            element(
+              'h3',
+              this.text('平台安装记录', 'Platform installation records'),
+              'section-title',
+            ),
+          );
         for (const row of this.rows) {
           const id = row.resource.identity;
           const card = element('article', undefined, 'card resource-card');
@@ -1846,7 +1987,14 @@ export class SkillPanel {
               this.packLabel(pack),
             ),
           );
-          const shownVersion = version?.version ?? pack.market?.version;
+          const lifecycle = pack.defaultVersionId
+            ? 'published'
+            : (version?.state ?? pack.latestVersion?.state ?? 'draft');
+          top.append(this.badge(this.status(lifecycle)));
+          const shownVersion =
+            version?.version ??
+            pack.market?.version ??
+            pack.latestVersion?.version;
           if (shownVersion)
             top.append(
               element('span', shownVersion, 'resource-version-corner'),
@@ -1857,6 +2005,7 @@ export class SkillPanel {
               'p',
               pack.market?.description ??
                 version?.manifest.description ??
+                pack.latestVersion?.description ??
                 this.text(
                   '查看版本、权限与来源，选择适合的技能。',
                   'Review versions, permissions and source to choose a skill.',
@@ -1901,6 +2050,12 @@ export class SkillPanel {
       }
       if (
         !(this.mine ? this.rows : this.packages).length &&
+        !(
+          this.mine &&
+          this.desktop?.snapshot?.installations.localResources?.some(
+            (item) => item.kind === this.kind,
+          )
+        ) &&
         !this.pending &&
         !message
       ) {

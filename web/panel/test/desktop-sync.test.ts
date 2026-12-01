@@ -32,6 +32,52 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe('desktop bounded synchronization', () => {
+  it('retains native and cloud observations when providers become unavailable', async () => {
+    let unavailable = false;
+    const native = {
+      id: 'plugin:cnms',
+      kind: 'plugin',
+      name: 'cnms',
+      state: 'installed',
+    };
+    const cloud = {
+      resource: {
+        identity: { kind: 'plugin', packageId: 'tool', versionId: 'v1' },
+      },
+      state: 'applied',
+    };
+    const catalog = new DesktopCatalog(
+      async (path) =>
+        Response.json(
+          path.startsWith('catalog/packages')
+            ? { items: [] }
+            : {
+                identity: { ownerId: 'member', tenantId: 'tenant' },
+                items: unavailable ? [] : [cloud],
+                cloudUnavailable: unavailable,
+                localResources: unavailable ? [] : [native],
+                localInventory: {
+                  plugins: unavailable ? 'unknown' : 'available',
+                  skills: 'available',
+                },
+              },
+        ),
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh();
+      unavailable = true;
+      await catalog.refresh();
+      expect(catalog.snapshot?.installations.items).toEqual([cloud]);
+      expect(catalog.snapshot?.installations.localResources).toEqual([native]);
+      expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+      expect(catalog.snapshot?.installations.localInventory?.plugins).toBe(
+        'unknown',
+      );
+    } finally {
+      catalog.dispose();
+    }
+  });
   it('does not start plugin progress polling from stale cloud applying intent', async () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -193,7 +239,8 @@ describe('desktop bounded synchronization', () => {
       const count = f.host.mock.calls.length;
       await vi.advanceTimersByTimeAsync(120000);
       expect(f.host.mock.calls).toHaveLength(count);
-      if (status === 403) expect(f.catalog.snapshot).toBeUndefined();
+      expect(f.catalog.snapshot).toBeDefined();
+      expect(f.catalog.stale).toBe(true);
       f.catalog.dispose();
     },
   );

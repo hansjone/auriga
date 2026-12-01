@@ -135,6 +135,15 @@ public final class CatalogWorkflow {
     return " AND (p.visibility='tenant' OR (p.visibility='members' AND NOT :external) OR (p.visibility='groups' AND p.group_ids && CAST(:groups AS uuid[])))";
   }
 
+  // Unpublished uploads are private to their owner, not a tenant-wide catalog entry.
+  // Released packages remain discoverable under the existing visibility policy.
+  private String discoverable() {
+    return " AND (p.owner_id=:account OR EXISTS (SELECT 1 FROM resource.catalog_version released"
+        + " WHERE released.tenant_id=p.tenant_id AND released.package_id=p.id"
+        + " AND (released.state IN ('published','deprecated')"
+        + " OR (released.state='withdrawn' AND released.release_sequence IS NOT NULL))))";
+  }
+
   Map<String, Object> args(ResourceAccess.Reader r, Object... pairs) {
     var a = db.args(pairs);
     a.put("external", r.external());
@@ -501,7 +510,7 @@ public final class CatalogWorkflow {
         var contributor = access.desktopContributor(actor);
         return tx.write(() -> packageJson(ownedSubmissionPackage(contributor, id)));
       }
-      return tx.write(() -> visibleMarketPackage(reader, id, false));
+      return tx.write(() -> visibleMarketPackage(reader, id, true));
     }
     return detail(actor, id, null, false);
   }
@@ -511,14 +520,20 @@ public final class CatalogWorkflow {
     return tx.write(
         () -> {
           if (v != null)
-            return versionJson(r, ver(r, p, v, admin), actor.type() != PrincipalType.DEVICE);
-          return visibleMarketPackage(r, p, actor.type() != PrincipalType.DEVICE);
+            return versionJson(r, ver(r, p, v, admin), true);
+          return visibleMarketPackage(r, p, true);
         });
   }
 
   private ObjectNode visibleMarketPackage(
       ResourceAccess.Reader reader, UUID id, boolean includeLatest) {
     var pack = pkg(reader, id, false);
+    if (!reader.account().equals(pack.get("owner_id"))
+        && db.rows(
+                "SELECT p.id FROM resource.catalog_package p WHERE p.tenant_id=:tenant AND p.id=:p"
+                    + discoverable(),
+                args(reader, "p", id, "account", reader.account()))
+            .isEmpty()) throw missing();
     var single = List.of(pack);
     return marketPackage(
         reader,
@@ -577,6 +592,7 @@ public final class CatalogWorkflow {
                   + visible(r)
                   + (kind == null ? "" : " AND p.kind=:kind")
                   + (p == null ? "" : " AND p.id=:p");
+          if (p == null && phase == null) where += discoverable();
           if (phase != null)
             where +=
                 phase.equals("review")
@@ -623,7 +639,7 @@ public final class CatalogWorkflow {
           var items = result.putArray("items");
           var window = rows.subList(0, Math.min(limit, rows.size()));
           boolean packagePage = p == null && phase == null;
-          boolean extended = actor.type() != PrincipalType.DEVICE;
+          boolean extended = true;
           Map<Object, Map<String, Object>> releases =
               packagePage ? marketReleases(r, window) : Map.of();
           Map<Object, Map<String, Object>> latest =
@@ -671,7 +687,8 @@ public final class CatalogWorkflow {
           ON dv.tenant_id=p.tenant_id AND dv.id=p.default_version_id AND dv.state='published'
         """;
     String where =
-        " WHERE p.tenant_id=:tenant" + visible(r) + (kind == null ? "" : " AND p.kind=:kind");
+        " WHERE p.tenant_id=:tenant" + visible(r) + discoverable()
+            + (kind == null ? "" : " AND p.kind=:kind");
     if (!query.isEmpty())
       where +=
           """
@@ -722,7 +739,7 @@ public final class CatalogWorkflow {
               """;
           default -> "p.id DESC";
         };
-    var a = args(r, "kind", kind, "limit", limit, "offset", (long) (page - 1) * limit);
+    var a = args(r, "kind", kind, "account", r.account(), "limit", limit, "offset", (long) (page - 1) * limit);
     if (!query.isEmpty())
       a.put("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
     int total =
@@ -739,7 +756,7 @@ public final class CatalogWorkflow {
             a);
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
-    boolean extended = actor.type() != PrincipalType.DEVICE;
+    boolean extended = true;
     Map<Object, Map<String, Object>> releases = marketReleases(r, rows);
     Map<Object, Map<String, Object>> latest = extended ? latestVersions(r, rows) : Map.of();
     Map<Object, String> published = extended ? publishedVersions(rows) : Map.of();
@@ -970,7 +987,7 @@ public final class CatalogWorkflow {
                   "previousPublishedId",
                   previousPublishedId));
           operations.recorded(r, "resource.version.submit", v);
-          return reviewJson(r, review, actor.type() != PrincipalType.DEVICE);
+          return reviewJson(r, review, true);
         });
   }
 

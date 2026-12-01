@@ -99,7 +99,7 @@ export async function boundedBody(response, limit = 2097152) {
 export function createPlatform(config, fetcher = globalThis.fetch) {
   const issuerPath = new URL(config.issuer).pathname.replace(/\/$/, '');
   /** @param {string} path @param {{form?:boolean,token?:string,method?:string,body?:object,signal?:AbortSignal,headers?:object}} options */
-  async function request(
+  async function requestOnce(
     path,
     {
       form,
@@ -211,6 +211,31 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         enumerable: false,
       });
     return data;
+  }
+  async function request(path, options = {}) {
+    // Token rotation, login and other writes are never replayed: a lost response
+    // does not prove that the server did not consume the grant or execute a write.
+    const method = options.method ?? (options.form ? 'POST' : 'GET');
+    const safe = ['GET', 'HEAD'].includes(method.toUpperCase());
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
+      : AbortSignal.timeout(15000);
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return await requestOnce(path, { ...options, signal });
+      } catch (error) {
+        if (
+          !safe ||
+          attempt >= 1 ||
+          signal.aborted ||
+          !(
+            error instanceof TypeError || [502, 503, 504].includes(error.status)
+          )
+        )
+          throw error;
+      }
+    }
   }
   function selectedClient(id = config.clientId) {
     if (![config.clientId, config.nativeClientId].includes(id))
