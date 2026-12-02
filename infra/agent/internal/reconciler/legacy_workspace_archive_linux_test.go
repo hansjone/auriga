@@ -28,7 +28,7 @@ func TestLegacyWorkspaceArchiveRequiresExactHeldGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	spec := &nodev1.InstanceSpec{InstanceId: instance, TenantId: "tenant", OwnerId: "member", Generation: 4, Desired: nodev1.DesiredState_DESIRED_STATE_STOPPED}
 	if err := store.PutDesiredWithTrace(spec, ""); err != nil {
 		t.Fatal(err)
@@ -46,6 +46,9 @@ func TestLegacyWorkspaceArchiveRequiresExactHeldGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
+	if err := os.Chmod(out, 0700); err != nil {
+		t.Fatal(err)
+	}
 	checks := 0
 	stopVerified := false
 	var onCheck func() error
@@ -84,6 +87,9 @@ func TestLegacyWorkspaceArchiveRequiresExactHeldGeneration(t *testing.T) {
 		return nil
 	}
 	second := t.TempDir()
+	if err := os.Chmod(second, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := rec.archiveLegacyWorkspace(t.Context(), layout, second, instance, operation, "tenant", "member", 4); err == nil || checks != 5 {
 		t.Fatal(err, checks)
 	}

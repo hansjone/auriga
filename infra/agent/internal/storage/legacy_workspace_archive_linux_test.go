@@ -56,6 +56,9 @@ func TestArchiveLegacyWorkspacePreservesSourceAndVerifiesRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
+	if err := os.Chmod(out, 0700); err != nil {
+		t.Fatal(err)
+	}
 	checks := 0
 	stopped := func(context.Context) error { checks++; return nil }
 	archive := func(op string) (string, error) {
@@ -73,7 +76,7 @@ func TestArchiveLegacyWorkspacePreservesSourceAndVerifiesRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	tr := tar.NewReader(f)
 	if h, err := tr.Next(); err != nil || h.Name != "./" {
 		t.Fatal(h, err)
@@ -115,6 +118,9 @@ func TestArchiveLegacyWorkspaceDoesNotPublishWithoutFinalStopProof(t *testing.T)
 		t.Fatal(err)
 	}
 	out := t.TempDir()
+	if err := os.Chmod(out, 0700); err != nil {
+		t.Fatal(err)
+	}
 	rechecks := 0
 	_, err := ArchiveLegacyWorkspace(t.Context(), layout, out, id, op, func(context.Context) error {
 		rechecks++
@@ -128,5 +134,37 @@ func TestArchiveLegacyWorkspaceDoesNotPublishWithoutFinalStopProof(t *testing.T)
 	}
 	if paths, err := os.ReadDir(out); err != nil || len(paths) != 0 {
 		t.Fatal(paths, err)
+	}
+}
+
+func TestArchiveEntryRequiresMountOfInstanceStorage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "workspace"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "note"), []byte("note"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = parent.Close() }()
+	mount, err := MountID(int(parent.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"workspace", "note"} {
+		if f, err := openArchiveEntry(parent, name, mount+"0"); err == nil {
+			_ = f.Close()
+			t.Fatal("accepted entry on another mount", name)
+		}
+		f, err := openArchiveEntry(parent, name, mount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

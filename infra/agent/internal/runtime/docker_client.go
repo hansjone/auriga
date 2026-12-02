@@ -269,6 +269,13 @@ func (c *EngineClient) ContainerStart(ctx context.Context, id string) error {
 	return err
 }
 
+// A 304 means another caller already started this container. Only Docker's
+// definite transition from stopped to running can issue a new recovery proof.
+func (c *EngineClient) startStoppedContainer(ctx context.Context, id string) error {
+	_, _, err := c.doJSON(ctx, http.MethodPost, "/containers/"+id+"/start", nil, http.StatusNoContent)
+	return err
+}
+
 func (c *EngineClient) ContainerStop(ctx context.Context, id string, timeoutSec int) error {
 	path := fmt.Sprintf("/containers/%s/stop?t=%d", id, timeoutSec)
 	_, status, err := c.doJSON(ctx, http.MethodPost, path, nil, http.StatusNoContent, http.StatusOK, http.StatusNotModified, http.StatusNotFound)

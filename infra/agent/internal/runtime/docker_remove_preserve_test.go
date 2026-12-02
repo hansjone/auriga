@@ -21,7 +21,7 @@ func TestDockerRemoveKeepingDataDoesNotDeleteVolumes(t *testing.T) {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{%q:"true",%q:%q}}}`, id, labelManaged, labelInstance, instance)
+			_, _ = fmt.Fprintf(w, `{"Id":%q,"Config":{"Labels":{%q:"true",%q:%q}}}`, id, labelManaged, labelInstance, instance)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
 			w.WriteHeader(http.StatusNotModified)
 		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+id):

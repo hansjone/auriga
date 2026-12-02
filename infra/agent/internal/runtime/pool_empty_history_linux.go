@@ -10,31 +10,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
+	"github.com/hansjone/auriga/infra/agent/internal/storage"
 	"golang.org/x/sys/unix"
 )
 
 func verifyEmptyPoolHistory(ctx context.Context, mount, members string) error {
-	return inspectEmptyPoolHistory(ctx, mount, members, trustedXFSHistoryMount, historyMountID)
-}
-
-func historyMountID(fd int) (string, error) {
-	b, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(fd))
-	if err != nil {
-		return "", err
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if id, ok := strings.CutPrefix(line, "mnt_id:"); ok {
-			id = strings.TrimSpace(id)
-			if n, err := strconv.ParseUint(id, 10, 64); err == nil && n > 0 {
-				return id, nil
-			}
-			break
-		}
-	}
-	return "", fmt.Errorf("filesystem mount identity unavailable")
+	return inspectEmptyPoolHistory(ctx, mount, members, trustedXFSHistoryMount, storage.MountID)
 }
 
 func trustedXFSHistoryMount(mount, id string, fd int) error {
@@ -46,7 +29,7 @@ func trustedXFSHistoryMount(mount, id string, fd int) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return confirmHistoryMount(f, mount, id)
 }
 
@@ -140,7 +123,7 @@ func inspectEmptyPoolHistory(ctx context.Context, mount, members string, verifyM
 	}
 	f := os.NewFile(uintptr(fd), "shared session history")
 	fd = -1 // os.File owns this descriptor now.
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	entries, err := f.Readdirnames(1)
 	if len(entries) != 0 {
 		return fmt.Errorf("nonempty shared session history is outside empty recovery scope")

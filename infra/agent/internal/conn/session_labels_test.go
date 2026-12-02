@@ -1,10 +1,13 @@
 package conn
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/hansjone/auriga/infra/agent/internal/identity"
+	"github.com/hansjone/auriga/infra/agent/internal/reconciler"
 	agentruntime "github.com/hansjone/auriga/infra/agent/internal/runtime"
+	"github.com/hansjone/auriga/infra/agent/internal/storage"
 	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
 )
 
@@ -79,4 +82,28 @@ func TestSendHelloLabels(t *testing.T) {
 			t.Fatalf("hello labels = %#v", got)
 		}
 	})
+}
+
+func TestFencedPurgeHelloRequiresInstalledDriver(t *testing.T) {
+	mat := &identity.Material{NodeID: "node"}
+	prep := &agentruntime.Preparing{Layout: &storage.Layout{}, UIDs: &storage.UIDTable{}, Inner: &agentruntime.Docker{}}
+	for _, tc := range []struct {
+		name   string
+		config Config
+		want   bool
+	}{
+		{"installed", Config{Reconciler: &reconciler.Reconciler{Driver: prep}}, runtime.GOOS == "linux"},
+		{"insecure", Config{AllowInsecure: true, Reconciler: &reconciler.Reconciler{Driver: prep}}, false},
+		{"uninstalled", Config{Labels: map[string]string{"auriga.legacy-workspace-purge": "fenced-v1"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := &captureHelloStream{}
+			if err := New(tc.config).sendHello(stream, mat); err != nil {
+				t.Fatal(err)
+			}
+			if got := stream.sent[0].GetHello().GetLabels()["auriga.legacy-workspace-purge"] == "fenced-v1"; got != tc.want {
+				t.Fatalf("purge advertised=%v", got)
+			}
+		})
+	}
 }

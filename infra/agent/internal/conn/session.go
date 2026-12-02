@@ -633,6 +633,17 @@ func (s *Session) sendHello(stream nodev1.NodeControlService_SessionClient, mat 
 			}
 		}
 	}
+	if runtime.GOOS == "linux" && !s.cfg.AllowInsecure && s.cfg.Reconciler != nil {
+		prep, ok := s.cfg.Reconciler.Driver.(*agentruntime.Preparing)
+		if ok && prep.Layout != nil && prep.UIDs != nil {
+			if _, ok := prep.Inner.(*agentruntime.Docker); ok {
+				if labels == nil {
+					labels = make(map[string]string, 1)
+				}
+				labels["auriga.legacy-workspace-purge"] = "fenced-v1"
+			}
+		}
+	}
 	if s.cfg.LegacyArchive != nil && !s.cfg.AllowInsecure && goos() == "linux" {
 		if labels == nil {
 			labels = make(map[string]string, 1)
