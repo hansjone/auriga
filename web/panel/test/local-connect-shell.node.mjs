@@ -525,7 +525,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),
-        ['概览', '资源市场', '我的资源', 'Team 工具', '收件箱', '外观', '设置'],
+        ['概览', '资源市场', '我的资源', 'Team 工具', '收件箱', '主题', '设置'],
       );
       tabs[3].click();
       await flush();
