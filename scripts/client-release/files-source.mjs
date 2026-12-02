@@ -90,7 +90,7 @@ export function describeCandidate(candidate) {
 
 function curlHttps(url, path, caFile) {
   const result = spawnSync(
-    'curl.exe',
+    process.platform === 'win32' ? 'curl.exe' : 'curl',
     [
       ...(caFile ? ['--cacert', caFile] : []),
       '--fail',
