@@ -1533,8 +1533,13 @@ test('field registry gate: every written top-level field is registered and basel
   );
   assert.equal(signed.requires, undefined);
   for (const [name, fields] of Object.entries(FIELD_REGISTRY))
-    for (const feature of Object.values(fields))
-      assert.equal(feature, '', `${name} 现在只应有基线字段`);
+    for (const [field, feature] of Object.entries(fields)) {
+      const expected =
+        name === 'windows-client.json' && field === 'buildNodeArchiveSha256'
+          ? 'linux-build-node-archive-sha256'
+          : '';
+      assert.equal(feature, expected, `${name}.${field}`);
+    }
   // 门禁本身：漏登记的字段写出时失败；说明性字段只带空 requires；能力字段带能力名。
   const registry = { 'a.json': { old: '', note: 'info', power: 'cap.power' } };
   assert.throws(

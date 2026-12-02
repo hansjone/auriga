@@ -300,16 +300,17 @@ export function verifyInputs(
   if (manifest.bytes !== actual.reduce((n, f) => n + f.bytes, 0))
     throw new Error('离线输入体积不符');
   let toolsMatch;
+  let verifiedTools;
   if (checkTools) {
-    const tools = systemTools(target);
+    verifiedTools = systemTools(target);
     const baseline = resolveToolsBaseline(toolsBaseline, target);
-    toolsMatch = assertToolsAllowed(tools, manifest.tools, baseline);
+    toolsMatch = assertToolsAllowed(verifiedTools, manifest.tools, baseline);
   }
   return {
     ...manifest,
     directory: resolve(directory),
     manifestSha256: expected,
-    ...(toolsMatch ? { toolsMatch } : {}),
+    ...(toolsMatch ? { toolsMatch, verifiedTools } : {}),
   };
 }
 

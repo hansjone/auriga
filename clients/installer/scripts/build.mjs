@@ -49,7 +49,10 @@ import {
 } from '../runtime/verify.mjs';
 import { sha256File, assertNoSecrets, listFiles } from './lib/files.mjs';
 import { verifyInputs } from '../../../scripts/client-release/inputs.mjs';
-import { toolsBaselineOption } from '../../../scripts/client-release/baseline.mjs';
+import {
+  matchTools,
+  toolsBaselineOption,
+} from '../../../scripts/client-release/baseline.mjs';
 import {
   clientPlatform,
   hostClientTarget,
@@ -159,9 +162,9 @@ export function validateUacConfigDir(dir) {
 }
 const isWin = process.platform === 'win32';
 // Git Bash's GNU tar treats `D:` as a remote host; use the Windows bsdtar.
-const TAR = isWin
+const DEFAULT_TAR = isWin
   ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
-  : 'tar';
+  : '/usr/bin/tar';
 
 function npmFlags(target) {
   return [
@@ -219,7 +222,7 @@ const NOTICE = [
  * Existing exclusions cover pinned dependencies. MinGit false positives are
  * excluded only when the exact path and hash match the upstream distribution.
  */
-export function scanForSecrets(stage, tgz, work) {
+export function scanForSecrets(stage, tgz, work, tar = DEFAULT_TAR) {
   const upstreamGitFile = gitRuntimeScanException(stage);
   const thirdParty = (p) =>
     (p.startsWith('/payload/upstream/app/node_modules/') &&
@@ -236,7 +239,7 @@ export function scanForSecrets(stage, tgz, work) {
   const expanded = join(work, 'plugin-tgz-scan');
   rmSync(expanded, { recursive: true, force: true });
   mkdirSync(expanded, { recursive: true });
-  run(TAR, ['-xf', tgz, '-C', expanded]);
+  run(tar, ['-xf', tgz, '-C', expanded]);
   assertNoSecrets(expanded, () => false);
 }
 
@@ -315,11 +318,11 @@ export async function nodeRuntime(
   return { zip: archive, archive, sha256: actual };
 }
 
-function readTgzPackageJson(tgz) {
-  return JSON.parse(run(TAR, ['-xOf', tgz, 'package/package.json']));
+function readTgzPackageJson(tgz, tar) {
+  return JSON.parse(run(tar, ['-xOf', tgz, 'package/package.json']));
 }
 
-export async function build(args) {
+export async function build(args, expectedTools) {
   if (typeof args['broker-artifact'] !== 'string')
     throw new Error('--broker-artifact is required');
   const target = clientPlatform(args.target ?? hostClientTarget());
@@ -347,6 +350,12 @@ export async function build(args) {
         },
       )
     : null;
+  if (expectedTools && !matchTools(inputs?.verifiedTools, expectedTools))
+    throw new Error('系统工具在构建期间发生变化，请重新核对工具基线');
+  const tar =
+    offline && target.os === 'linux'
+      ? inputs.verifiedTools.find((tool) => tool.name === 'tar').path
+      : DEFAULT_TAR;
   if (offline && args.upstream && args.upstream !== config.dsh)
     throw new Error('离线构建不能更换未批准的 DSH 版本');
   if (offline && !args['plugin-tgz'])
@@ -370,7 +379,7 @@ export async function build(args) {
       .pop();
     tgz = join(work, name);
   }
-  const pluginPkg = readTgzPackageJson(tgz);
+  const pluginPkg = readTgzPackageJson(tgz, tar);
   if (
     (process.env.GITHUB_REF_NAME?.startsWith('desktop-v') ||
       process.env.RELEASE_BUILD === 'true') &&
@@ -407,7 +416,7 @@ export async function build(args) {
   );
   const nodeTmp = join(work, 'node');
   mkdirSync(nodeTmp, { recursive: true });
-  run(TAR, ['-xf', node.archive, '-C', nodeTmp]);
+  run(tar, ['-xf', node.archive, '-C', nodeTmp]);
   const nodeSrc = join(nodeTmp, target.nodeExtractDir(config.node));
   mkdirSync(join(payload, 'upstream', 'node'), { recursive: true });
   const runtimeNode = join(payload, 'upstream', 'node', target.nodeBin);
@@ -418,6 +427,7 @@ export async function build(args) {
 
   if (target.target === 'win-x64' || target.target === 'linux-x64') {
     await assemblePython({
+      tar,
       payload,
       inputs: inputs ? inputs.directory : cache,
       offline,
@@ -432,7 +442,7 @@ export async function build(args) {
       offline ? undefined : download,
     );
     stageGitRuntime(gitLock, gitArchive, payload, (archive, directory) =>
-      run(TAR, ['-xf', archive, '-C', directory]),
+      run(tar, ['-xf', archive, '-C', directory]),
     );
   }
 
@@ -521,7 +531,7 @@ export async function build(args) {
     });
     const expanded = join(work, 'offline-plugin');
     mkdirSync(expanded);
-    run(TAR, ['-xf', tgz, '-C', expanded]);
+    run(tar, ['-xf', tgz, '-C', expanded]);
     cpSync(join(expanded, 'package'), join(plugin, 'node_modules/auriga-dsh'), {
       recursive: true,
     });
@@ -824,7 +834,7 @@ export async function build(args) {
     join(payload, 'manifest.json'),
     JSON.stringify(manifest, null, 2) + '\n',
   );
-  scanForSecrets(stage, tgz, work);
+  scanForSecrets(stage, tgz, work, tar);
 
   // 6. Package archive.
   let zip = null;
@@ -833,12 +843,12 @@ export async function build(args) {
     if (target.target === 'win-x64') {
       zip = `${stage}.zip`;
       rmSync(zip, { force: true });
-      run(TAR, ['-a', '-cf', zip, '-C', stage, '.']);
+      run(tar, ['-a', '-cf', zip, '-C', stage, '.']);
       archive = zip;
     } else {
       archive = join(out, target.setupName(desktopVersion));
       rmSync(archive, { force: true });
-      run(TAR, ['-czf', archive, '-C', stage, '.']);
+      run(tar, ['-czf', archive, '-C', stage, '.']);
     }
   }
   let exe = null;

@@ -231,6 +231,9 @@ export async function assemblePython({
   inputs,
   offline = false,
   lockFile = PYTHON_LOCK,
+  tar = process.platform === 'win32'
+    ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/tar.exe')
+    : '/usr/bin/tar',
 }) {
   const lock = readPythonLock(lockFile);
   const linux = lock.target.startsWith('linux');
@@ -243,10 +246,6 @@ export async function assemblePython({
       'Python assembly requires a fresh payload runtime directory',
     );
   mkdirSync(staging, { recursive: true });
-  const tar =
-    process.platform === 'win32'
-      ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/tar.exe')
-      : 'tar';
   try {
     run(tar, [
       '-xf',

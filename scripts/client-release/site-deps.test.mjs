@@ -7,11 +7,13 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  copyFileSync,
+  realpathSync,
   readFileSync,
   writeFileSync,
   rmSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   ROOT,
@@ -42,6 +44,7 @@ import {
   parseArgs,
   resolveDevkit,
 } from './site-deps.mjs';
+import { classifyLockChanges } from './online.mjs';
 import { validateBuildOptions, systemToolsEvidence } from './build.mjs';
 import { lockIdentity } from './inputs.mjs';
 import { sha256File } from '../../clients/installer/runtime/verify.mjs';
@@ -537,3 +540,100 @@ test('Linux 签名套件按自身锁发现和导入，与 Windows 缓存独立',
   assert.equal(resolveDevkit(options).source, 'cache');
   assert.equal(parseArgs(['status', '--target', target]).target, target);
 });
+
+test('Linux 只更换构建 Node 的批准归档摘要时旧套件失效，Windows 身份兼容', (t) => {
+  const root = temporary(t);
+  const kit = temporary(t);
+  const linux = lockIdentity(ROOT, 'linux-x64');
+  const windows = lockIdentity(ROOT);
+  const pin = 'scripts/client-release/build-node.json';
+  for (const path of new Set([
+    ...Object.keys(linux.locks),
+    ...Object.keys(windows.locks),
+    pin,
+  ])) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    copyFileSync(join(ROOT, path), join(root, path));
+  }
+  writeFileSync(join(kit, 'dependency'), 'bytes');
+  const sealed = sealInputs(kit, [], root, 'linux-x64');
+  const trustFingerprint = signKit(kit, sealed);
+  const initial = verifyInputs(kit, undefined, root, {
+    target: 'linux-x64',
+    checkTools: false,
+    trustFingerprint,
+  });
+  assert.deepEqual(initial.requires, ['linux-build-node-archive-sha256']);
+  const nodePin = JSON.parse(readFileSync(join(root, pin)));
+  nodePin.linuxX64TarSha256 = '9'.repeat(64);
+  writeFileSync(join(root, pin), JSON.stringify(nodePin));
+  const changedLinux = lockIdentity(root, 'linux-x64');
+  assert.equal(changedLinux.buildNodeArchiveSha256, nodePin.linuxX64TarSha256);
+  assert.notEqual(changedLinux.lockSha256, linux.lockSha256);
+  assert.deepEqual(lockIdentity(root), windows);
+  assert.throws(
+    () =>
+      verifyInputs(kit, undefined, root, {
+        target: 'linux-x64',
+        checkTools: false,
+        trustFingerprint,
+      }),
+    /依赖锁不匹配/,
+  );
+  assert.deepEqual(classifyLockChanges(initial, changedLinux, {}).unsupported, [
+    pin,
+  ]);
+});
+
+test(
+  '首次使用 Linux 签名套件且缓存不存在时，实际 tar 和 cc 均按发行摘要核对',
+  { skip: process.platform !== 'linux' || process.arch !== 'x64' },
+  (t) => {
+    const target = 'linux-x64';
+    const dir = temporary(t);
+    const cacheDir = join(temporary(t), 'not-created');
+    const tools = systemTools(target);
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ['tar', 'cc'],
+    );
+    for (const tool of tools) {
+      assert.equal(tool.path, realpathSync('/usr/bin/' + tool.name));
+      assert.equal(tool.sha256, sha256File(tool.path));
+    }
+    writeFileSync(join(dir, 'dependency'), 'pinned bytes');
+    const sealed = sealInputs(dir, tools, ROOT, target);
+    const trustFingerprint = signKit(dir, sealed);
+    const resolved = resolveDevkit({
+      cacheDir,
+      kits: [{ path: dir, trustFingerprint }],
+      target,
+      log() {},
+    });
+    const verified = verifyInputs(
+      resolved.location,
+      resolved.devkitSha256,
+      ROOT,
+      { target, trustFingerprint, toolsBaseline: cacheDir },
+    );
+    assert.equal(verified.toolsMatch.source, 'manifest');
+    assert.deepEqual(verified.verifiedTools, tools);
+    assert.equal(existsSync(cacheDir), false);
+    const staleDir = temporary(t);
+    writeFileSync(join(staleDir, 'dependency'), 'pinned bytes');
+    const stale = sealInputs(
+      staleDir,
+      [tools[0], { ...tools[1], sha256: '0'.repeat(64) }],
+      ROOT,
+      target,
+    );
+    assert.throws(
+      () =>
+        verifyInputs(staleDir, stale.manifestSha256, ROOT, {
+          target,
+          toolsBaseline: cacheDir,
+        }),
+      /系统工具摘要发生变化/,
+    );
+  },
+);
