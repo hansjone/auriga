@@ -49,6 +49,6 @@ test('compiled tray menu and launcher connect the same explicit fallback command
   );
   assert.match(
     core,
-    /registerFallbackLogin\(control, \(\) => shellAuth, report\)/,
+    /registerFallbackLogin\(control, \(\) => shellOwner\?\.auth, report\)/,
   );
 });

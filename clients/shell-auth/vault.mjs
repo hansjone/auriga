@@ -133,9 +133,28 @@ export class Vault {
     safePath(this.file);
     if (!existsSync(this.file)) return null;
     if (lstatSync(this.file).size > 1048576) throw new Error('vault limit');
-    return JSON.parse(
-      this.crypt('unprotect', readFileSync(this.file)).toString('utf8'),
-    );
+    const encrypted = readFileSync(this.file);
+    let plaintext;
+    try {
+      plaintext = this.crypt('unprotect', encrypted);
+    } catch (error) {
+      if (process.platform !== 'win32' || error.status !== 3) throw error;
+      // Only discard rejected DPAPI data if CurrentUser storage itself works.
+      const probe = randomBytes(32);
+      if (!this.crypt('unprotect', this.crypt('protect', probe)).equals(probe))
+        throw new Error('protected credential storage unavailable');
+      try {
+        plaintext = this.crypt('unprotect', encrypted);
+      } catch (retryError) {
+        if (retryError.status !== 3) throw retryError;
+        safePath(this.file);
+        if (!readFileSync(this.file).equals(encrypted))
+          throw new Error('vault changed');
+        unlinkSync(this.file);
+        return null;
+      }
+    }
+    return JSON.parse(plaintext.toString('utf8'));
   }
   async save(value) {
     safePath(this.directory);

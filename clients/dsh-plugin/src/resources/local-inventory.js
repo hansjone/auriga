@@ -4,8 +4,17 @@
 export async function localInventory(options) {
   /** @type {any[]} */ const localResources = [];
   const availability = { plugins: 'unknown', skills: 'unknown' };
+  // These read-only sources are independent. Preserve native skill precedence
+  // when merging, but do not make each discovery wait for the previous one.
+  const [plugins, nativeSkills, privateSkills] = await Promise.allSettled([
+    (async () => options.pluginHost.list())(),
+    (async () => options.host.list())(),
+    (async () =>
+      options.privateSkills?.list ? options.privateSkills.list() : [])(),
+  ]);
   try {
-    const rows = await options.pluginHost.list();
+    if (plugins.status === 'rejected') throw plugins.reason;
+    const rows = plugins.value;
     if (!Array.isArray(rows)) throw new Error('invalid inventory');
     for (const row of rows) {
       if (typeof row?.name !== 'string') throw new Error('invalid inventory');
@@ -17,7 +26,8 @@ export async function localInventory(options) {
   }
   const skills = new Map();
   try {
-    const observed = await options.host.list();
+    if (nativeSkills.status === 'rejected') throw nativeSkills.reason;
+    const observed = nativeSkills.value;
     const rows = Array.isArray(observed) ? observed : observed.skills;
     if (!Array.isArray(rows)) throw new Error('invalid inventory');
     for (const row of rows) {
@@ -32,14 +42,10 @@ export async function localInventory(options) {
     /* Keep private entries independently observable. */
   }
   try {
-    if (options.privateSkills?.list) {
-      for (const row of await options.privateSkills.list()) {
-        if (!skills.has(row.name))
-          skills.set(
-            row.name,
-            project({ ...row, provider: 'private' }, 'skill'),
-          );
-      }
+    if (privateSkills.status === 'rejected') throw privateSkills.reason;
+    for (const row of privateSkills.value) {
+      if (!skills.has(row.name))
+        skills.set(row.name, project({ ...row, provider: 'private' }, 'skill'));
     }
   } catch {
     availability.skills = 'unknown';
@@ -66,14 +72,29 @@ function project(row, kind) {
  * @param {any} value @param {any} snapshot */
 export function localObservation(value, snapshot) {
   const kind = value.kind ?? value.manifest?.kind;
+  const packageName =
+    value.manifest?.plugin?.packageName ??
+    value.packageName ??
+    value.market?.packageName;
   const name =
     kind === 'plugin'
-      ? (value.manifest?.plugin?.packageName ??
-        value.packageName ??
-        value.market?.packageName ??
-        value.name)
+      ? (packageName ?? value.name)
       : (value.manifest?.name ?? value.name);
   if (!name || !['plugin', 'skill'].includes(kind)) return { state: 'unknown' };
+  // A legacy market slug is not a scoped npm identity. When either match is
+  // possible, only a manifest or explicit packageName can resolve it.
+  if (
+    kind === 'plugin' &&
+    !packageName &&
+    typeof name === 'string' &&
+    snapshot.localResources.some(
+      (/** @type {any} */ item) =>
+        item.kind === kind &&
+        item.name !== name &&
+        item.name.split('/').pop() === name.split('/').pop(),
+    )
+  )
+    return { state: 'unknown' };
   const row = snapshot.localResources.find(
     (/** @type {any} */ item) => item.kind === kind && item.name === name,
   );

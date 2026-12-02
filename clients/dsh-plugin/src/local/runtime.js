@@ -875,9 +875,20 @@ export async function createConnectRuntime({
       /** @type {any} */ input = undefined,
     ) {
       if (!requests.has(req)) return refuse('common.forbidden');
-      if (action === 'reconnect') {
+      if (action === 'retry_local_uac' || action === 'reconnect') {
         if (input !== undefined) return refuse('common.validation_failed');
-        if (!broker.state.current()) await broker.state.connect();
+        // The settings view can outlive its IPC lease. Rediscover the owner
+        // before issuing an epoch-bound command; never reuse the old epoch.
+        if (!broker.state.current()) await broker.state.connect(true);
+        if (
+          action === 'retry_local_uac' &&
+          broker.state.current()?.state !== 'authenticated'
+        ) {
+          await broker.state.command('retry_local_uac');
+          return this.status(req);
+        }
+        // A concurrent proof relay may have already completed login. Asking
+        // for another proof would conflict; revalidate the existing session.
         // Discovery only restores IPC. The fixed broker command must also force
         // platform credential refresh/revalidation without opening a new login.
         await broker.state.command('reconnect');

@@ -136,6 +136,7 @@ export async function catalogRequest(
   parent?: AbortSignal,
   body?: unknown,
   scope?: CatalogScope,
+  summaryList = false,
 ) {
   const controller = new AbortController();
   let cancel: (() => void) | undefined;
@@ -163,6 +164,7 @@ export async function catalogRequest(
             signal: controller.signal,
             headers: {
               accept: 'application/json',
+              ...(summaryList ? { 'x-auriga-catalog-view': 'summary' } : {}),
               ...(scope ? { 'x-auriga-catalog-owner': scope.ownerId } : {}),
               ...(scope?.generation
                 ? { 'x-auriga-catalog-generation': scope.generation }
@@ -325,6 +327,49 @@ export type MarketPage = {
   query: MarketListQuery;
   requestedPage: number;
 };
+
+// Inventory arrays are immutable after a read. Index once per snapshot, not
+// once per visible card on every render.
+function indexNative(rows: LocalResource[]) {
+  const byName = {
+    plugin: new Map<string, LocalResource>(),
+    skill: new Map<string, LocalResource>(),
+  };
+  const pluginBasenames = new Map<string, Set<string>>();
+  for (const row of rows) {
+    byName[row.kind].set(row.name, row);
+    if (row.kind === 'plugin') {
+      const basename = row.name.split('/').pop()!;
+      const names = pluginBasenames.get(basename) ?? new Set<string>();
+      names.add(row.name);
+      pluginBasenames.set(basename, names);
+    }
+  }
+  return { byName, pluginBasenames };
+}
+const nativeIndexes = new WeakMap<
+  LocalResource[],
+  ReturnType<typeof indexNative>
+>();
+export function nativeIndex(inventory?: InstallationSnapshot) {
+  const rows = inventory?.localResources;
+  if (!rows) return;
+  let index = nativeIndexes.get(rows);
+  if (!index) nativeIndexes.set(rows, (index = indexNative(rows)));
+  return index;
+}
+// A matching basename prompts a manifest read; it never proves identity.
+export function needsNativeIdentity(
+  pack: SkillPackage,
+  inventory?: InstallationSnapshot,
+) {
+  if (pack.kind !== 'plugin' || pack.packageName || pack.market?.packageName)
+    return false;
+  const names = nativeIndex(inventory)?.pluginBasenames.get(
+    pack.name.split('/').pop()!,
+  );
+  return !!names && (names.size > 1 || !names.has(pack.name));
+}
 
 export function marketQueryKey(query: MarketListQuery) {
   return JSON.stringify([
@@ -489,8 +534,82 @@ export class DesktopCatalog {
     }
   }
 
+  // A scoped list response is safe to display, but never an installation or
+  // authorization snapshot. Discard it on suspension, denial or scope change.
+  private preview?: MarketPage;
+  private previewNavigation?: {
+    base: MarketPage;
+    key: string;
+    controller: AbortController;
+    page?: MarketPage;
+  };
+
+  private navigatePreview(query: MarketListQuery) {
+    const base = this.preview;
+    if (!base || this.snapshot || !this.readOperation) return;
+    const key = marketQueryKey(query);
+    if (
+      this.previewNavigation?.base === base &&
+      this.previewNavigation.key === key
+    )
+      return;
+    this.previewNavigation?.controller.abort();
+    this.previewNavigation = undefined;
+    if (key === marketQueryKey(base.query)) return;
+    const controller = new AbortController();
+    const nav = (this.previewNavigation = {
+      base,
+      key,
+      controller,
+      page: undefined as MarketPage | undefined,
+    });
+    if (
+      query.kind &&
+      query.page === 1 &&
+      marketQueryKey({ ...query, kind: undefined }) ===
+        marketQueryKey(base.query) &&
+      base.total === base.packages.length
+    ) {
+      const packages = base.packages.filter((pack) => pack.kind === query.kind);
+      nav.page = {
+        packages,
+        summaries: new Map(),
+        total: packages.length,
+        query,
+        requestedPage: 1,
+      };
+      return;
+    }
+    const signal = AbortSignal.any([
+      controller.signal,
+      this.readOperation.signal,
+      this.session.signal,
+      this.lifetime.signal,
+    ]);
+    void this.packagesPage(query, signal)
+      .then((page) => {
+        if (signal.aborted || this.preview !== base) return;
+        nav.page = page;
+        this.emit();
+      })
+      .catch((error: unknown) => {
+        if (
+          !signal.aborted &&
+          this.preview === base &&
+          isCatalogAccessError(error)
+        )
+          this.rejectAccess(error);
+      });
+  }
+
+  private clearPreview() {
+    this.previewNavigation?.controller.abort();
+    this.previewNavigation = undefined;
+    this.preview = undefined;
+  }
+
   pageFor(query: MarketListQuery) {
-    const page = this.snapshot?.marketPage;
+    const page = this.snapshot?.marketPage ?? this.preview;
     const key = marketQueryKey(query);
     if (
       page &&
@@ -498,6 +617,12 @@ export class DesktopCatalog {
         key === marketQueryKey({ ...page.query, page: page.requestedPage }))
     )
       return page;
+    if (
+      this.preview &&
+      this.previewNavigation?.base === this.preview &&
+      this.previewNavigation.key === key
+    )
+      return this.previewNavigation.page;
     if (this.stale) return this.marketPages.get(key)?.page;
     return this.cachedPage(query);
   }
@@ -554,6 +679,7 @@ export class DesktopCatalog {
   }
 
   suspend() {
+    this.clearPreview();
     this.suspended = true;
     this.session.abort();
     this.queuedWork = undefined;
@@ -598,6 +724,7 @@ export class DesktopCatalog {
       this.busy();
       return;
     }
+    if (isHardCatalogFailure(error)) this.clearPreview();
     this.stopSync();
     this.error = error;
     // Failed reads (including sign-out/denial) are not resource deletions.
@@ -619,6 +746,7 @@ export class DesktopCatalog {
   private dropSnapshot() {
     this.stopPluginPoll();
     this.snapshot = undefined;
+    this.clearPreview();
     this.stale = false;
     this.marketPages.clear();
     this.clearVersions();
@@ -916,6 +1044,7 @@ export class DesktopCatalog {
     } finally {
       operation.abort();
       this.readOperation = undefined;
+      this.listRead = undefined;
       this.loading = false;
       this.scheduleSync();
       this.schedulePluginPoll();
@@ -961,7 +1090,14 @@ export class DesktopCatalog {
     if (query.kind) params.set('kind', query.kind);
     if (query.search.trim()) params.set('search', query.search.trim());
     if (query.sort) params.set('sort', query.sort);
-    const value = await this.get('packages?' + params, signal);
+    const value = await catalogRequest(
+      this.fetch,
+      'packages?' + params,
+      signal,
+      undefined,
+      this.scope,
+      true,
+    );
     if (
       !Array.isArray(value.items) ||
       value.items.length > query.pageSize ||
@@ -986,21 +1122,24 @@ export class DesktopCatalog {
       return { ...result, requestedPage: query.page };
     }
     const packages = value.items as SkillPackage[];
-    const summaries = await this.summaries(packages, signal);
     return {
       packages,
-      summaries,
+      summaries: new Map<string, SkillVersion>(),
       total,
       query,
       requestedPage: query.page,
     } satisfies MarketPage;
   }
 
-  private async summaries(packages: SkillPackage[], signal: AbortSignal) {
+  private async summaries(
+    packages: SkillPackage[],
+    signal: AbortSignal,
+    resolveIdentity = false,
+  ) {
     const pending = packages.filter(
       (pack) =>
         (pack.defaultVersionId || pack.latestVersion?.versionId) &&
-        !pack.market,
+        (!pack.market || resolveIdentity),
     );
     const result = new Map<string, SkillVersion>();
     for (let index = 0; index < pending.length; index += 6) {
@@ -1009,9 +1148,13 @@ export class DesktopCatalog {
           try {
             const versionId =
               pack.defaultVersionId ?? pack.latestVersion?.versionId;
-            const version = await this.get(
+            const version = await catalogRequest(
+              this.fetch,
               'packages/' + pack.id + '/versions/' + versionId,
               signal,
+              undefined,
+              this.scope,
+              true,
             );
             if (
               version?.kind !== pack.kind ||
@@ -1031,6 +1174,10 @@ export class DesktopCatalog {
   }
 
   private refreshes = new Map<string, Promise<void>>();
+  // Only a list-only navigation can be superseded, never an authorization,
+  // installation, mutation-recovery or explicit refresh read.
+  private navigationKey?: string;
+  private listRead?: AbortSignal;
 
   refresh(selected?: SkillPackage, query?: MarketListQuery, force = true) {
     const key = JSON.stringify([
@@ -1038,6 +1185,14 @@ export class DesktopCatalog {
       query && marketQueryKey(query),
       force,
     ]);
+    if (!force && query && !selected) this.navigatePreview(query);
+    if (!force && query && !selected && this.navigationKey !== key) {
+      // Invalidate even a queued navigation: A → B → A in one turn must not
+      // share A's obsolete promise and accidentally leave B in the queue.
+      if (this.navigationKey) this.refreshes.delete(this.navigationKey);
+      this.navigationKey = key;
+      if (this.listRead && !this.listRead.aborted) this.readOperation?.abort();
+    }
     const existing = this.refreshes.get(key);
     if (existing) return existing;
     const task = this.performRefresh(selected, query, force).finally(() => {
@@ -1066,6 +1221,7 @@ export class DesktopCatalog {
     ) {
       const cached = this.cachedPage(query);
       if (cached && this.snapshot) {
+        this.lastQuery = query;
         if (cached !== this.snapshot.marketPage) {
           this.snapshot = { ...this.snapshot, marketPage: cached };
         }
@@ -1073,6 +1229,13 @@ export class DesktopCatalog {
         return;
       }
     }
+    // Reconciliation retries reuse the completed market half of this read;
+    // an explicit refresh starts a new read and revalidates both halves.
+    let completedPage: MarketPage | undefined;
+    const navigationPreview =
+      !force && query && this.previewNavigation?.key === marketQueryKey(query)
+        ? this.previewNavigation
+        : undefined;
     await this.run(async (signal) => {
       const startMutationVersion = this.mutationVersion;
       if (query) this.lastQuery = query;
@@ -1082,18 +1245,55 @@ export class DesktopCatalog {
         this.lastQuery;
       if (marketQuery) {
         const recheckInstallations = force || this.stale || !this.snapshot;
+        if (!recheckInstallations && !selected && query) this.listRead = signal;
         const cached =
           !recheckInstallations && !selected && this.cachedPage(marketQuery);
         // Validate current identity when recovering, even if the list request
         // would independently fail. Do not mask an account mismatch with a 503.
+        const list = Promise.resolve(
+          cached ||
+            completedPage ||
+            (!recheckInstallations && navigationPreview?.page) ||
+            this.packagesPage(marketQuery, signal),
+        );
+        const market = list.then(async (page) => {
+          if (cached || completedPage || signal.aborted) return page;
+          if (!this.snapshot && startMutationVersion === this.mutationVersion) {
+            this.preview = page;
+            this.emit();
+          }
+          completedPage = {
+            ...page,
+            summaries: await this.summaries(page.packages, signal),
+          };
+          return completedPage;
+        });
+        // Let the list response reach the UI before cold native inventory can
+        // occupy the host. Still attempt inventory if the list was denied/down.
+        const inventory = () =>
+          this.readInstallations(signal).catch((error: unknown) => {
+            if (
+              !signal.aborted &&
+              this.preview &&
+              isCatalogAccessError(error)
+            ) {
+              this.clearPreview();
+              this.queuedWork = undefined;
+              this.emit();
+            }
+            throw error;
+          });
         const pair = await readInstallationsWithMarket(
-          recheckInstallations
-            ? this.readInstallations(signal)
-            : this.snapshot!.installations,
-          cached || this.packagesPage(marketQuery, signal),
+          !recheckInstallations
+            ? this.snapshot!.installations
+            : this.snapshot
+              ? inventory()
+              : list.then(inventory, inventory),
+          market,
         );
         if (signal.aborted || this.mutationVersion !== startMutationVersion)
           return;
+        this.clearPreview();
         if ('marketError' in pair) {
           this.commitInstallationsDespiteMarket(
             pair.installations,
@@ -1102,7 +1302,29 @@ export class DesktopCatalog {
           );
           return;
         }
-        const { installations, marketPage } = pair;
+        const { installations } = pair;
+        let marketPage = pair.marketPage;
+        const ambiguous = marketPage.packages.filter(
+          (pack) =>
+            pack.market &&
+            pack.defaultVersionId &&
+            !marketPage.summaries.has(pack.id) &&
+            needsNativeIdentity(pack, installations),
+        );
+        if (ambiguous.length) {
+          try {
+            const resolved = await this.summaries(ambiguous, signal, true);
+            marketPage = {
+              ...marketPage,
+              summaries: new Map([...marketPage.summaries, ...resolved]),
+            };
+          } catch (error) {
+            if (isHardCatalogFailure(error)) throw error;
+            // Unresolved candidate remains unconfirmed, never installable by guess.
+          }
+          if (signal.aborted || this.mutationVersion !== startMutationVersion)
+            return;
+        }
         const current =
           selected &&
           marketPage.packages.find((pack) => pack.id === selected.id);

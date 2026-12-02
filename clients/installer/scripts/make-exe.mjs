@@ -7,6 +7,8 @@
  * runs install.ps1 (arguments are forwarded) and cleans up.
  *
  *   node scripts/make-exe.mjs --stage <package dir> --out <exe path>
+ *   node scripts/make-exe.mjs --helper-x86 <diagnostic output directory>
+ * The latter only builds a separate comparison helper; it never stages a package.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -46,6 +48,7 @@ export function compileStub(output, icon, options = {}) {
       '/nologo',
       '/codepage:65001',
       '/target:winexe',
+      '/platform:x86',
       '/optimize+',
       '/r:System.Windows.Forms.dll',
       '/r:System.Drawing.dll',
@@ -73,6 +76,7 @@ export function compileTray(output, icon) {
       '/nologo',
       '/codepage:65001',
       '/target:winexe',
+      '/platform:x86',
       '/optimize+',
       '/r:System.Windows.Forms.dll',
       '/r:System.Drawing.dll',
@@ -91,7 +95,7 @@ export function compileTray(output, icon) {
 }
 
 /** Native Win32 helper (windows/helper/WinHelper.cs): fast NTFS/process/ACL ops without PowerShell cold starts. */
-export function compileHelper(output) {
+export function compileHelper(output, { x86 = false } = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   mkdirSync(dirname(output), { recursive: true });
   const result = spawnSync(
@@ -100,6 +104,7 @@ export function compileHelper(output) {
       '/nologo',
       '/codepage:65001',
       '/target:exe',
+      ...(x86 ? ['/platform:x86'] : []),
       '/optimize+',
       '/r:System.Web.Extensions.dll',
       '/r:System.Management.dll',
@@ -156,7 +161,13 @@ export function makeExe({ stage, out, icon, archive, manifest }) {
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const get = (k) => args[args.indexOf(`--${k}`) + 1];
-  mkdirSync(dirname(resolve(get('out'))), { recursive: true });
-  console.log(makeExe({ stage: get('stage'), out: get('out') }));
+  if (args.includes('--helper-x86')) {
+    if (args.length !== 2 || args[0] !== '--helper-x86' || !args[1] || args[1].startsWith('--'))
+      throw new Error('Usage: make-exe.mjs --helper-x86 <diagnostic output directory>');
+    console.log(compileHelper(join(resolve(args[1]), 'auriga-win-helper-x86.exe'), { x86: true }));
+  } else {
+    const get = (k) => args[args.indexOf(`--${k}`) + 1];
+    mkdirSync(dirname(resolve(get('out'))), { recursive: true });
+    console.log(makeExe({ stage: get('stage'), out: get('out') }));
+  }
 }

@@ -250,7 +250,14 @@ public static class Helper {
       else if (args.Length == 1 && (args[0] == "protect" || args[0] == "unprotect")) {
         byte[] value = Convert.FromBase64String(Line(Input, 2097152));
         byte[] entropy = Encoding.UTF8.GetBytes("auriga.shell-auth.v1");
-        byte[] result = args[0] == "protect" ? ProtectedData.Protect(value, entropy, DataProtectionScope.CurrentUser) : ProtectedData.Unprotect(value, entropy, DataProtectionScope.CurrentUser);
+        byte[] result;
+        try {
+          result = args[0] == "protect" ? ProtectedData.Protect(value, entropy, DataProtectionScope.CurrentUser) : ProtectedData.Unprotect(value, entropy, DataProtectionScope.CurrentUser);
+        } catch (System.Security.Cryptography.CryptographicException) {
+          // Candidate only: caller must verify a new round trip and retry this blob.
+          if (args[0] == "unprotect") return 3;
+          throw;
+        }
         Output.WriteLine(Convert.ToBase64String(result)); Array.Clear(value, 0, value.Length); Array.Clear(result, 0, result.Length);
       } else return 2;
       return 0;

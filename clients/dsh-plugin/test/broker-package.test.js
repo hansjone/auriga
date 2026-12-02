@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,6 @@ import {
   requestControlDescriptor,
   resetDescriptorState,
   verifyBrokerPackage,
-  writeBrokerInstallation,
 } from '../src/local/broker-package.js';
 import { packageBroker } from '../scripts/package-broker.mjs';
 
@@ -62,75 +61,6 @@ test('unlisted executable and conflicting artifact versions are refused', async 
   await packageBroker(source, destination);
   await writeFile(join(destination, 'extra.mjs'), 'extra');
   await assert.rejects(verifyBrokerPackage(destination), /unlisted/);
-});
-test('independent restart preserves an installation-level raw-token opt-out', async (t) => {
-  const { root } = await artifact(t),
-    installation = join(root, 'installation');
-  const config = { platformOrigin: 'https://platform.example.com' };
-  await writeBrokerInstallation(installation, config);
-  const file = join(installation, 'desktop-origin.json');
-  await writeFile(
-    file,
-    JSON.stringify({
-      origin: config.platformOrigin,
-      allowRawAgentToken: false,
-    }),
-  );
-  await writeBrokerInstallation(installation, config);
-  assert.equal(
-    JSON.parse(await readFile(file, 'utf8')).allowRawAgentToken,
-    false,
-  );
-});
-test('invalid stored raw-token policy is not replaced with an enabled default', async (t) => {
-  const { root } = await artifact(t),
-    installation = join(root, 'installation');
-  await mkdir(installation);
-  const file = join(installation, 'desktop-origin.json'),
-    prior = JSON.stringify({ allowRawAgentToken: 'false' });
-  await writeFile(file, prior);
-  await assert.rejects(
-    writeBrokerInstallation(installation, {
-      platformOrigin: 'https://platform.example.com',
-    }),
-    /installation invalid/,
-  );
-  assert.equal(await readFile(file, 'utf8'), prior);
-});
-test('fallback installation preserves confirmed HTTP/IP binding from desktop root or config', async (t) => {
-  const { root } = await artifact(t),
-    installation = join(root, 'installation'),
-    desktopRoot = join(root, 'desktop-root');
-  await mkdir(desktopRoot);
-  const origin = 'http://192.168.10.20:8080';
-  await writeFile(
-    join(desktopRoot, 'desktop-origin.json'),
-    JSON.stringify({ origin, accessMode: 'ip', confirmedOrigin: origin }),
-  );
-  await writeBrokerInstallation(
-    installation,
-    { platformOrigin: origin },
-    { desktopRoot },
-  );
-  const written = JSON.parse(
-    await readFile(join(installation, 'desktop-origin.json'), 'utf8'),
-  );
-  assert.equal(written.origin, origin);
-  assert.equal(written.accessMode, 'ip');
-  assert.equal(written.confirmedOrigin, origin);
-
-  // A different origin must not inherit another origin's IP confirmation.
-  const otherOrigin = 'http://192.168.10.99:8080';
-  await writeBrokerInstallation(
-    installation,
-    { platformOrigin: otherOrigin },
-    { desktopRoot },
-  );
-  const otherWritten = JSON.parse(
-    await readFile(join(installation, 'desktop-origin.json'), 'utf8'),
-  );
-  assert.equal(otherWritten.accessMode, undefined);
-  assert.equal(otherWritten.confirmedOrigin, undefined);
 });
 test('control IPC descriptor renegotiation retries and does not permanently cache failure', async (t) => {
   t.after(() => resetDescriptorState());

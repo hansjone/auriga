@@ -260,7 +260,9 @@ static class Setup
             // so probes never create or delete the real %ProgramFiles%\Auriga DSH.
             string programFiles = Environment.GetEnvironmentVariable("AURIGA_TEST_PROGRAM_FILES");
             if (string.IsNullOrEmpty(programFiles))
-                programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                programFiles = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+                    ? Environment.GetEnvironmentVariable("ProgramW6432")
+                    : Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             if (!string.IsNullOrEmpty(programFiles))
             {
                 string legacy = Path.Combine(programFiles, FolderName);
@@ -839,7 +841,12 @@ static class Setup
         }
     }
 
-    public static string PowerShell { get { return Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"); } }
+    // Start native PowerShell so install.ps1 sees the same system paths as earlier x64 installs.
+    public static string PowerShell { get {
+        string system = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Sysnative") : Environment.SystemDirectory;
+        return Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+    } }
 
     // Open a unique log before staging. Do not repeatedly reopen a privileged path,
     // or use a standard user's directory for writes made by an elevated process.

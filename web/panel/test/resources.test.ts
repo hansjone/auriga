@@ -271,6 +271,248 @@ it('uses one login prefetch across tabs and even after remounting the desktop pa
   AurigaTeamPanel.clearCatalog(catalogSession);
 });
 
+it('renders only the requested 12 of 500 packages before native inventory resolves', async () => {
+  const f = desktopFixture();
+  const catalog = Array.from({ length: 500 }, (_, i) => ({
+    ...f.pack,
+    id: id(100 + i),
+    name: `Resource ${i}`,
+    kind: i % 2 ? 'skill' : 'plugin',
+    market: { version: '1.0.0', tags: [], description: 'Summary' },
+  }));
+  let release!: (value: Response) => void;
+  const inventory = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const pages: number[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/installations') return inventory;
+    if (!path.startsWith('catalog/packages?'))
+      throw new Error('Unexpected request ' + path);
+    const params = new URLSearchParams(path.split('?')[1]);
+    const page = Number(params.get('page'));
+    const size = Number(params.get('limit'));
+    expect(size).toBe(12);
+    expect(new Headers(init?.headers).get('x-auriga-catalog-view')).toBe(
+      'summary',
+    );
+    pages.push(page);
+    const items = params.has('kind')
+      ? catalog.filter((pack) => pack.kind === params.get('kind'))
+      : catalog;
+    return json({
+      items: items.slice((page - 1) * size, page * size),
+      total: items.length,
+    });
+  });
+  const w = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    catalogSession: { ownerId: desktopOwner.ownerId },
+    fetch,
+  });
+  wrappers.push(w);
+  await flushPromises();
+  expect(w.findAll('article.resource-card')).toHaveLength(12);
+  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  expect(pages).toEqual([1]);
+  await click(w, 'Skills');
+  expect(w.findAll('article.resource-card')).toHaveLength(12);
+  expect(w.get('.resource-card').text()).toContain('Resource 1');
+  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+  expect(pages).toEqual([1, 1]);
+  release(json({ identity: desktopOwner, items: [] }));
+  await flushPromises();
+  await w.get('.market-pager-page[aria-label="Page 2"]').trigger('click');
+  await flushPromises();
+  expect(w.findAll('article.resource-card')).toHaveLength(12);
+  expect(w.get('.resource-card').text()).toContain('Resource 25');
+  expect(pages).toEqual([1, 1, 2]);
+  expect(fetch.mock.calls).toHaveLength(4);
+});
+
+it.each(['wrong-owner', '401', '403'])(
+  'withdraws single-page previews immediately on %s even with a pending manifest',
+  async (denial) => {
+    const f = desktopFixture();
+    let finishInventory!: (response: Response) => void;
+    let finishManifest!: (response: Response) => void;
+    const inventory = new Promise<Response>((resolve) => {
+      finishInventory = resolve;
+    });
+    const manifest = new Promise<Response>((resolve) => {
+      finishManifest = resolve;
+    });
+    const fetch = vi.fn(async (path: string) => {
+      if (path === 'catalog/installations') return inventory;
+      if (path.endsWith('/versions/' + f.version.id)) return manifest;
+      return json({
+        items: [
+          f.pack,
+          {
+            ...f.pack,
+            id: id(33),
+            kind: 'skill',
+            name: 'Other',
+            defaultVersionId: null,
+          },
+        ],
+        total: 2,
+      });
+    });
+    const w = mountPanel({
+      mode: 'connect',
+      protocol: 1,
+      locale: 'en',
+      catalogSession: { ownerId: desktopOwner.ownerId },
+      fetch,
+    });
+    wrappers.push(w);
+    await flushPromises();
+    expect(w.findAll('.resource-card')).toHaveLength(2);
+    await click(w, 'Plugins');
+    expect(w.findAll('.resource-card')).toHaveLength(1);
+    expect(w.get('.resource-card').text()).toContain(f.pack.name);
+    expect(
+      fetch.mock.calls.filter(([path]) => path.startsWith('catalog/packages?')),
+    ).toHaveLength(1);
+    finishInventory(
+      denial === 'wrong-owner'
+        ? json({ identity: { ...desktopOwner, ownerId: id(99) }, items: [] })
+        : json({}, Number(denial)),
+    );
+    await flushPromises();
+    expect(w.find('.resource-card').exists()).toBe(false);
+    finishManifest(json(f.version));
+    await flushPromises();
+    expect(w.find('.resource-card').exists()).toBe(false);
+  },
+);
+
+it.each([
+  ['1.2.0', 'available', 'Update available · 1.2.0 → 1.3.0'],
+  ['1.3.0', 'available', 'Installed'],
+  ['1.4.0', 'available', 'Installed · Local version 1.4.0'],
+  [undefined, 'available', 'Installed · Version unconfirmed'],
+  ['dev', 'available', 'Installed · Local version dev'],
+  ['01.2.0', 'available', 'Installed · Local version 01.2.0'],
+  ['1.2.0', 'unknown', 'Status unconfirmed'],
+])(
+  'checks signed CNMS identity without writing: %s/%s',
+  async (local, availability, label) => {
+    const f = desktopFixture();
+    const name = '@local/cnms-file-assistant';
+    const pack = {
+      ...f.pack,
+      name: 'cnms-file-assistant',
+      market: { version: '1.3.0', tags: [], description: 'CNMS' },
+    };
+    const version = {
+      ...f.version,
+      version: '1.3.0',
+      manifest: {
+        ...f.version.manifest,
+        version: '1.3.0',
+        plugin: { packageName: name },
+      },
+    };
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      expect(init?.method ?? 'GET').toBe('GET');
+      if (path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          items: [],
+          localInventory: { plugins: availability, skills: 'available' },
+          localResources: [
+            {
+              id: 'plugin:' + name,
+              kind: 'plugin',
+              name,
+              state: 'installed',
+              version: local,
+            },
+          ],
+        });
+      if (path.endsWith('/versions/' + version.id)) return json(version);
+      if (path.includes('/versions?')) return json({ items: [version] });
+      return json({ items: [pack], total: 1 });
+    });
+    const w = await render('plugin', fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    const action = w.get('.resource-card-action');
+    expect(action.text()).toBe(label);
+    expect(action.element.disabled).toBe(true);
+    action.element.click();
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    await click(w, 'Versions');
+    expect(w.find('.resource-version-install').exists()).toBe(false);
+    expect(w.get('.resource-version-row-actions').text()).toContain(label);
+    expect(
+      fetch.mock.calls.every(
+        ([path, init]) =>
+          path !== 'catalog/actions' && (init?.method ?? 'GET') === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+it.each([
+  ['@other/cnms-file-assistant', 'Install'],
+  [undefined, 'Status unconfirmed'],
+])(
+  'does not infer CNMS ownership from a basename: %s',
+  async (manifestName, expected) => {
+    const f = desktopFixture();
+    const name = '@local/cnms-file-assistant';
+    const pack = {
+      ...f.pack,
+      name: 'cnms-file-assistant',
+      market: { version: '1.3.0', tags: [] },
+    };
+    const fetch = vi.fn(async (path: string) => {
+      if (path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          items: [],
+          localInventory: { plugins: 'available', skills: 'available' },
+          localResources: [
+            {
+              id: 'plugin:' + name,
+              kind: 'plugin',
+              name,
+              state: 'installed',
+              version: '1.2.0',
+            },
+          ],
+        });
+      if (path.endsWith('/versions/' + f.version.id))
+        return manifestName
+          ? json({
+              ...f.version,
+              version: '1.3.0',
+              manifest: {
+                ...f.version.manifest,
+                plugin: { packageName: manifestName },
+              },
+            })
+          : json({}, 404);
+      return json({ items: [pack], total: 1 });
+    });
+    const w = await render('plugin', fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.get('.resource-card-action').text()).toBe(expected);
+    expect(w.get('.resource-card-action').element.disabled).toBe(!manifestName);
+    expect(fetch.mock.calls.some(([path]) => path === 'catalog/actions')).toBe(
+      false,
+    );
+  },
+);
+
 it('uses placeholders only on cold navigation and reuses catalog pages without rereading installations', async () => {
   const f = desktopFixture();
   const second = {
@@ -355,6 +597,169 @@ it('filters single-page catalogs locally across kinds and keeps version details 
   expect(w.text()).toContain(f.pack.name);
   expect(w.text()).toContain(skillPack.name);
   expect(fetch.mock.calls).toHaveLength(afterInitial);
+});
+
+const kindButton = (w: NativeWrapper, label: string) =>
+  w.findAll('.market-kind-filter').find((b) => b.text() === label)!
+    .element as HTMLButtonElement;
+
+it('reuses the cached All page immediately during a slow kind read', async () => {
+  const f = desktopFixture();
+  const packs = Array.from({ length: 12 }, (_, index) => ({
+    ...f.pack,
+    id: id(40 + index),
+    name: `Cached resource ${index}`,
+    defaultVersionId: undefined,
+  }));
+  let finish!: (response: Response) => void;
+  const slow = new Promise<Response>((resolve) => (finish = resolve));
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (!path.startsWith('catalog/packages?')) return f.fetch(path, init);
+    return path.includes('kind=plugin')
+      ? slow
+      : json({ items: packs, total: 13 });
+  });
+  const catalogSession = { ownerId: desktopOwner.ownerId };
+  const w = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    fetch,
+    catalogSession,
+  });
+  wrappers.push(w);
+  try {
+    await flushPromises();
+    expect(w.text()).toContain(packs[0].name);
+    kindButton(w, 'Plugins').click();
+    await flushPromises();
+    expect(
+      fetch.mock.calls.filter(([p]) => p.includes('kind=plugin')),
+    ).toHaveLength(1);
+    const reads = fetch.mock.calls.length;
+    expect(w.get('button.resource-refresh').element.disabled).toBe(true);
+    expect(kindButton(w, 'All').disabled).toBe(false);
+    kindButton(w, 'All').click();
+    expect(kindButton(w, 'All').getAttribute('aria-pressed')).toBe('true');
+    expect(w.text()).toContain(packs[0].name);
+    kindButton(w, 'All').click();
+    finish(json({}, 503));
+    await flushPromises();
+    expect(fetch.mock.calls).toHaveLength(reads);
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+    expect(kindButton(w, 'Plugins').disabled).toBe(false);
+    expect(w.get('button.resource-refresh').element.disabled).toBe(false);
+    expect(w.text()).toContain(packs[0].name);
+  } finally {
+    finish(json({}, 503));
+    w.unmount();
+    AurigaTeamPanel.clearCatalog(catalogSession);
+  }
+});
+
+it.each([false, true])(
+  'shows the latest kind before a slower request settles (desktop=%s)',
+  async (desktop) => {
+    const f = desktopFixture();
+    const skill = {
+      ...f.pack,
+      id: id(22),
+      kind: 'skill',
+      name: 'Latest skill',
+      defaultVersionId: undefined,
+    };
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => (finish = resolve));
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (!path.startsWith('catalog/packages?')) return f.fetch(path, init);
+      const kind = new URLSearchParams(path.split('?')[1]).get('kind');
+      if (kind === 'plugin') return slow; // Intentionally ignore cancellation.
+      if (kind === 'skill') return json({ items: [skill], total: 1 });
+      // No complete catalog to filter locally: each kind requires its own read.
+      return json({ items: [{ ...skill, name: 'Unfiltered row' }], total: 13 });
+    });
+    const w = mountPanel({
+      mode: 'connect',
+      protocol: 1,
+      locale: 'en',
+      fetch,
+      ...(desktop && { catalogSession: { ownerId: desktopOwner.ownerId } }),
+    });
+    wrappers.push(w);
+    await flushPromises();
+    const button = (label: string) => kindButton(w, label);
+    try {
+      button('Plugins').click();
+      await flushPromises();
+      expect(
+        fetch.mock.calls.filter(([p]) => p.includes('kind=plugin')),
+      ).toHaveLength(1);
+      expect(button('Skills').disabled).toBe(false);
+      button('Skills').click();
+      if (desktop) {
+        // All three clicks share one turn: the queued first Skills must not
+        // deduplicate away the final Skills, nor should cached All be fetched.
+        button('All').click();
+        button('Skills').click();
+      }
+      await flushPromises();
+      expect(
+        fetch.mock.calls.filter(
+          ([p]) => p.startsWith('catalog/packages?') && !p.includes('kind='),
+        ),
+      ).toHaveLength(1);
+      expect(button('Skills').getAttribute('aria-pressed')).toBe('true');
+      expect(w.text()).toContain(skill.name);
+      expect(
+        fetch.mock.calls.filter(([p]) => p.includes('kind=skill')),
+      ).toHaveLength(1);
+    } finally {
+      finish(json({ items: [f.pack], total: 1 }));
+      await flushPromises();
+    }
+    expect(w.text()).toContain(skill.name);
+    expect(w.text()).not.toContain(f.pack.name);
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+    expect(w.get('button.resource-refresh').element.disabled).toBe(false);
+  },
+);
+
+it('commits the final queued Skills navigation without a panel listener retry', async () => {
+  const f = desktopFixture();
+  const all = { page: 1, pageSize: 12, search: '', sort: '' } as const;
+  const skills = { ...all, kind: 'skill' } as const;
+  let finish!: (response: Response) => void;
+  const slow = new Promise<Response>((resolve) => (finish = resolve));
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (!path.startsWith('catalog/packages?')) return f.fetch(path, init);
+    if (path.includes('kind=plugin')) return slow;
+    return json({ items: [], total: path.includes('kind=skill') ? 0 : 13 });
+  });
+  const catalog = new DesktopCatalog(fetch, desktopOwner);
+  try {
+    await catalog.refresh(undefined, all);
+    const pending = catalog.refresh(
+      undefined,
+      { ...all, kind: 'plugin' },
+      false,
+    );
+    await flushPromises();
+    const queued = [skills, all, skills].map((query) =>
+      catalog.refresh(undefined, query, false),
+    );
+    await Promise.all(queued);
+    await flushPromises(); // Queuing a refresh does not await its background read.
+    expect(catalog.snapshot?.marketPage?.query.kind).toBe('skill');
+    expect(
+      fetch.mock.calls.filter(([p]) => p.startsWith('catalog/packages?')),
+    ).toHaveLength(3);
+    finish(json({ items: [], total: 0 }));
+    await pending;
+    expect(catalog.snapshot?.marketPage?.query.kind).toBe('skill');
+  } finally {
+    finish(json({ items: [], total: 0 }));
+    catalog.dispose();
+  }
 });
 
 it('uses stale data only for the requested market query', async () => {
@@ -731,7 +1136,7 @@ it('retains the complete market read-only when background reconciliation is busy
   await click(w, 'Refresh');
   expect(w.get('.cards').element).toBe(cards);
   expect(w.text()).toContain(f.pack.name);
-  expect(w.text()).toContain('Background synchronization');
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(w.text()).not.toContain('Wait a moment');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
@@ -760,11 +1165,8 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await vi.advanceTimersByTimeAsync(301000);
     await flushPromises();
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.get('.resource-read-notice').text()).toContain(
-      'synchronization is paused',
-    );
-    const retry = w.get('.resource-read-notice button');
-    expect(retry.text()).toBe('Retry refresh');
+    expect(w.find('.resource-read-notice').exists()).toBe(false);
+    const retry = w.get('button.resource-refresh');
     expect((retry.element as HTMLButtonElement).disabled).toBe(false);
     busy = false;
     await retry.trigger('click');
@@ -1072,9 +1474,10 @@ it.each(['unknown', 'host_busy'] as const)(
         (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
       ).toBe(true);
     } else {
-      expect(w.get('.resource-read-notice [role="status"]').text()).toContain(
-        'Background synchronization',
+      expect(w.get('.resource-read-notice [role="alert"]').text()).toContain(
+        'do not repeatedly submit installation',
       );
+      expect(w.text()).not.toContain('Background synchronization');
       expect(w.text()).not.toContain('Confirming installation result');
     }
   },

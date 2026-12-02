@@ -132,6 +132,7 @@ test(
     );
     const event = JSON.parse(text.trim());
     assert.equal(event.stage, 'shell_identity');
+    assert.equal(event.startupStage, 'binding');
     assert.equal(event.state, 'unreachable');
     assert.equal(event.reason, 'shell_restarted');
     assert.equal(event.level, 'WARN');

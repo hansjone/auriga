@@ -22,6 +22,8 @@ See the [integration boundary and regression requirements](../../docs/dev/plugin
 
 ## Shell authentication migration status
 
+Auriga Desktop owns the platform broker and its credential store. The plugin displays the company scan dialog and relays the login proof over private IPC; it never starts a fallback broker. A plugin without an owning shell cannot establish a Desktop platform session just by saving an origin. Reloading a plugin replaces its IPC client, not the broker. Existing plugin-owned credentials are not imported. Upgrade the shell and plugin together.
+
 The plugin inherits the authenticated shell snapshot through C's private broker.
 Its sidebar/settings actions open or cancel shell login and request logout; it
 ships no login HTML, password/TOTP form or plugin-owned browser session. Native

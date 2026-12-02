@@ -98,6 +98,59 @@ test('native inventory includes manual/market, disabled bundles and all third-pa
     'installed',
   );
 });
+test('legacy CNMS slug is not evidence of absence; exact manifest identity resolves the native version', () => {
+  const snapshot = {
+    localInventory: { plugins: 'available' },
+    localResources: [
+      { kind: 'plugin', name: '@local/cnms-file-assistant', version: '1.2.0' },
+    ],
+  };
+  const summary = {
+    kind: 'plugin',
+    name: 'cnms-file-assistant',
+    market: { version: '1.3.0' },
+  };
+  assert.deepEqual(localObservation(summary, snapshot), { state: 'unknown' });
+  const version = (packageName) => ({
+    ...summary,
+    manifest: { plugin: { packageName } },
+  });
+  assert.deepEqual(
+    localObservation(version('@local/cnms-file-assistant'), snapshot),
+    { state: 'installed', installed: true, version: '1.2.0' },
+  );
+  assert.deepEqual(
+    localObservation(version('@other/cnms-file-assistant'), snapshot),
+    { state: 'not_installed', installed: false },
+  );
+});
+
+test('slow plugin discovery does not delay starting either skill scan', async () => {
+  const started = [];
+  let finish;
+  const gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const scan = (name) => ({
+    list: async () => {
+      started.push(name);
+      await gate;
+      return [];
+    },
+  });
+  const result = localInventory({
+    pluginHost: scan('plugin'),
+    host: scan('skill'),
+    privateSkills: scan('private'),
+  });
+  try {
+    await Promise.resolve();
+    assert.deepEqual(started.sort(), ['plugin', 'private', 'skill']);
+  } finally {
+    finish();
+    await result;
+  }
+});
 test('incomplete native discovery never proves absence but preserves observed skills', async () => {
   const snapshot = await localInventory({
     host: {

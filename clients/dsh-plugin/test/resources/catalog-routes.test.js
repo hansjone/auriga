@@ -138,6 +138,42 @@ test('catalog readers allow plugin/skill with native access token, rejecting arb
   assert.equal(calls, 3);
 });
 
+test('market summary skips native discovery but legacy lists still observe it', async (t) => {
+  const f = catalogFixture(t);
+  let scans = 0;
+  const route = catalogRoutes({
+    ...f,
+    ctx: {
+      skills: {
+        list() {
+          scans++;
+          return [];
+        },
+      },
+    },
+    fetchImpl: async () => Response.json({ items: [] }),
+  });
+  for (const path of [
+    'packages?kind=skill',
+    `packages/${f.packageId}/versions/${f.versionId}`,
+  ]) {
+    for (const summary of [true, false]) {
+      const before = scans;
+      const res = response();
+      await route(
+        {
+          method: 'GET',
+          url: '/auriga/resources/catalog/' + path,
+          headers: summary ? { 'x-auriga-catalog-view': 'summary' } : {},
+        },
+        res,
+      );
+      assert.equal(res.status, 200);
+      assert.equal(scans - before, summary ? 0 : 1);
+    }
+  }
+});
+
 test('desktop catalog requests are fenced to the current native owner', async (t) => {
   const f = catalogFixture(t);
   let calls = 0;

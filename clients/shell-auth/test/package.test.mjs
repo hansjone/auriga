@@ -148,6 +148,12 @@ test(
     const { startDesktopAuth } = await import(
       pathToFileURL(join(output, 'desktop.mjs')).href
     );
+    const invalidRoot = join(directory, 'invalid-installation');
+    mkdirSync(invalidRoot);
+    writeFileSync(join(invalidRoot, 'desktop-origin.json'), '{');
+    await assert.rejects(startDesktopAuth({ root: invalidRoot, dataHome }), {
+      aurigaStartupStage: 'binding',
+    });
     const opened = [];
     let skipped = 0;
     desktop = await startDesktopAuth({

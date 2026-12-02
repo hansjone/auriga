@@ -23,6 +23,10 @@ export interface LocalResource {
   active?: boolean;
 }
 export type SkillPackage = components['schemas']['UnifiedPackage'] & {
+  packageName?: string;
+  market?: NonNullable<components['schemas']['UnifiedPackage']['market']> & {
+    packageName?: string;
+  };
   localObservation?: LocalObservation;
 };
 export type SkillVersion = components['schemas']['UnifiedVersion'] & {

@@ -3009,7 +3009,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           } else if (path === 'auriga/uac/logout') {
             signedOutRoute = 'auriga/uac/status';
           }
-          identityChanged(signedOutRoute);
+          // The modal consumes pending QR results directly. Waking every
+          // identity subscriber on each waiting poll only duplicates status GETs.
+          if (
+            path !== 'auriga/uac/poll' ||
+            value?.state !== 'signed_out' ||
+            !['waiting', 'scanned', 'verifying'].includes(value?.challenge?.state)
+          )
+            identityChanged(signedOutRoute);
           return value;
         };
         // Native host controls when the public primitives expose them;

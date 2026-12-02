@@ -114,6 +114,21 @@ test('offline reconnect keeps resident credentials but never reports platform co
   assert.equal(f.platform.opened.length, 1);
 });
 
+test('the settings retry button rediscovers lost IPC and revalidates an already admitted session', async (t) => {
+  const f = await platformRuntime(t);
+  const before = f.runtime.status(f.req).account;
+  f.runtime.broker.state.disconnect();
+  assert.equal(f.runtime.broker.state.current(), undefined);
+  await assert.rejects(f.runtime.command(f.req, 'retry_local_uac', {}), {
+    code: 'common.validation_failed',
+  });
+  const restored = await f.runtime.command(f.req, 'retry_local_uac');
+  assert.equal(restored.connected, true);
+  assert.equal(restored.account.subject, before.subject);
+  assert.equal(f.refreshes(), 1);
+  assert.equal(f.platform.opened.length, 1);
+});
+
 test('revoked or signed-out platform session cannot be revived by reconnect', async (t) => {
   const f = await platformRuntime(t);
   f.platform.platform.refresh = async () => {

@@ -365,7 +365,7 @@ export function createShellState(options) {
     else if (event.type !== 'ack') throw fail('common.unavailable');
     return event;
   }
-  async function connectOnce() {
+  async function connectOnce(manualRetry = false) {
     const c = ++connection;
     unsubscribe?.();
     subscription = undefined;
@@ -374,7 +374,8 @@ export function createShellState(options) {
     if (closed || !options.transport) return;
     const g = generation;
     try {
-      if (started) await options.transport.reconnect?.();
+      if (started || manualRetry)
+        await options.transport.reconnect?.(manualRetry);
       started = true;
       const command = envelope('snapshot', true);
       const event = await options.transport.send(command);
@@ -425,13 +426,13 @@ export function createShellState(options) {
     }
   }
 
-  function connect() {
+  function connect(manualRetry = false) {
     if (closed) return Promise.resolve();
     stopped = false;
     if (connecting) return connecting;
     clearTimeout(recoveryTimer);
     recoveryTimer = undefined;
-    const work = connectOnce();
+    const work = connectOnce(manualRetry);
     connecting = work;
     void work.finally(() => {
       if (connecting === work) connecting = undefined;

@@ -219,9 +219,16 @@ static class Desktop
         catch (Exception) { return false; }
     }
 
+    // Sysnative is visible only to WOW64 callers. Never persist it in a Run value or shortcut.
+    public static string NativeSystemDirectory(bool forCurrentProcess)
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            forCurrentProcess && Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? "Sysnative" : "System32");
+    }
+
     public static string StartupCommand(string root)
     {
-        string ps = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        string ps = Path.Combine(NativeSystemDirectory(false), "WindowsPowerShell", "v1.0", "powershell.exe");
         return Quote(ps) + " -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " +
             Quote(Path.Combine(root, "bin", "auriga-autostart.ps1"));
     }
@@ -559,7 +566,7 @@ sealed class TrayApp : ApplicationContext
         if (links.Exists(l => l.Equals(uninstall, StringComparison.OrdinalIgnoreCase)) && File.Exists(uninstall)) return;
         if (File.Exists(uninstall) && !Desktop.SamePath(DesktopShortcut.GetTarget(uninstall), cmd))
             return;
-        DesktopShortcut.Save(uninstall, cmd, Environment.SystemDirectory, DesktopShortcut.UninstallLabel(Desktop.Brand), ico);
+        DesktopShortcut.Save(uninstall, cmd, Desktop.NativeSystemDirectory(false), DesktopShortcut.UninstallLabel(Desktop.Brand), ico);
         if (!links.Exists(l => l.Equals(uninstall, StringComparison.OrdinalIgnoreCase))) links.Add(uninstall);
         shell["shortcuts"] = links.ToArray();
         File.WriteAllText(file + ".tmp", Desktop.Json.Serialize(shell), new UTF8Encoding(false));
@@ -1579,7 +1586,7 @@ sealed class UninstallForm : Form
         {
             try
             {
-                var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                var start = new ProcessStartInfo(Path.Combine(Desktop.NativeSystemDirectory(true), "WindowsPowerShell", "v1.0", "powershell.exe"),
                     "-NoProfile -ExecutionPolicy Bypass -File " + Desktop.Quote(script) + " -Quiet -ReportResult" + (purgeData ? " -PurgeData" : ""))
                 { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath(), RedirectStandardOutput = true };
                 using (var p = Process.Start(start))

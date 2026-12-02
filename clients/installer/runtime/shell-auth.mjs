@@ -10,11 +10,36 @@ export function shellAuthFailureReason(error) {
   const message = String(error?.message ?? '');
   if (/trusted HTTPS platform origin required|invalid issuer/.test(message))
     return 'origin_rejected';
-  if (/Windows shell helper required/.test(message)) return 'helper_missing';
+  if (
+    /Windows shell helper required/.test(message) ||
+    (error?.code === 'ENOENT' && /shell-helper\.exe/i.test(error?.path ?? ''))
+  )
+    return 'helper_missing';
   if (/\bsecure\b/.test(message) || error?.cmd?.includes?.(' secure '))
     return 'acl_failed';
   if (/reparse path rejected/.test(message)) return 'reparse_rejected';
-  if (error?.code === 'ERR_MODULE_NOT_FOUND') return 'component_missing';
+  if (
+    /wrong directory owner|vault key permissions/.test(message) ||
+    ['EACCES', 'EPERM'].includes(error?.code)
+  )
+    return 'acl_failed';
+  if (/invalid sealed credentials|invalid vault key|vault limit/.test(message))
+    return 'vault_invalid';
+  if (
+    /invalid client id|distinct native client id required/.test(message) ||
+    (error?.aurigaStartupStage === 'binding' &&
+      (error instanceof SyntaxError || error instanceof TypeError)) ||
+    (['binding', 'broker'].includes(error?.aurigaStartupStage) &&
+      error?.code === 'ERR_INVALID_URL')
+  )
+    return 'origin_rejected';
+  if (
+    /OS peer verifier unavailable|protected credential storage unavailable on this OS/.test(
+      message,
+    ) ||
+    error?.code === 'ERR_MODULE_NOT_FOUND'
+  )
+    return 'component_missing';
   return 'unavailable';
 }
 
@@ -41,8 +66,22 @@ export async function startShellAuth({
     if (!auth) onFailure('not_configured');
     return auth;
   } catch (error) {
-    onFailure(shellAuthFailureReason(error));
+    const failure = shellAuthFailureReason(error);
+    const startupStage = [
+      'binding',
+      'vault',
+      'diagnostics',
+      'broker',
+      'initialize',
+      'loopback',
+      'business',
+      'ipc',
+    ].includes(error?.aurigaStartupStage)
+      ? error.aurigaStartupStage
+      : undefined;
+    onFailure(failure);
     const event = {
+      ...(startupStage && { startupStage }),
       stage: 'shell_identity',
       phase: 'end',
       result: 'failure',
@@ -72,7 +111,9 @@ export async function startShellAuth({
         }),
       );
     }
-    console.error('Auriga 平台认证暂不可用，继续使用本地 DSH。');
+    console.error(
+      `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}]`,
+    );
     return undefined;
   }
 }
@@ -123,20 +164,31 @@ const sleep = (ms) =>
 export function bindControlDescriptorRenegotiation(
   shellAuth,
   child,
-  { log = console.error } = {},
+  {
+    log = console.error,
+    active = () => true,
+    onUnavailable = () => {},
+    requestRetry,
+  } = {},
 ) {
+  const getAuth = typeof shellAuth === 'function' ? shellAuth : () => shellAuth;
   if (
     !shellAuth ||
-    typeof shellAuth.issueDescriptor !== 'function' ||
     !child ||
     typeof child.on !== 'function' ||
     typeof child.send !== 'function'
   )
     return () => {};
   let disposed = false;
+  const live = () =>
+    !disposed &&
+    active() &&
+    child.connected &&
+    child.exitCode === null &&
+    child.signalCode === null;
   const onMessage = async (message) => {
     if (
-      disposed ||
+      !live() ||
       !message ||
       message.aurigaDesktop !== 'shell-descriptor-request' ||
       typeof message.requestId !== 'string' ||
@@ -145,7 +197,7 @@ export function bindControlDescriptorRenegotiation(
     )
       return;
     const reply = (payload) => {
-      if (disposed || !child.connected) return;
+      if (!live()) return;
       try {
         child.send(
           {
@@ -159,15 +211,23 @@ export function bindControlDescriptorRenegotiation(
         /* Child IPC closed before reply. */
       }
     };
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (message.manualRetry === true && !getAuth()) await requestRetry?.();
+    if (!live()) return;
+    const auth = getAuth();
+    if (!auth?.issueDescriptor) return reply({ error: 'ipc_unavailable' });
     let lastError;
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (!live() || auth !== getAuth()) return;
       try {
-        const descriptor = await shellAuth.issueDescriptor(child);
-        reply({ descriptor });
+        const descriptor = await auth.issueDescriptor(child);
+        if (auth === getAuth()) reply({ descriptor });
         return;
       } catch (error) {
         lastError = error;
+        if (shellAttachFailureReason(error) === 'ipc_unavailable') {
+          if (live() && auth === getAuth()) onUnavailable(auth);
+          break;
+        }
         if (
           attempt < 2 &&
           !disposed &&
@@ -186,10 +246,12 @@ export function bindControlDescriptorRenegotiation(
     if (disposed) return;
     disposed = true;
     child.off?.('message', onMessage);
+    child.off?.('disconnect', cleanup);
     child.off?.('exit', cleanup);
     child.off?.('close', cleanup);
   };
   child.on('message', onMessage);
+  child.once?.('disconnect', cleanup);
   child.once?.('exit', cleanup);
   child.once?.('close', cleanup);
   return cleanup;

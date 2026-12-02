@@ -54,6 +54,7 @@ export function createLocalSurfaceHandler({
       const pkg = JSON.parse(
         readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
       );
+      const status = runtime?.status(req);
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
@@ -63,16 +64,16 @@ export function createLocalSurfaceHandler({
           mode,
           protocol: PROTOCOL_VERSION,
           pluginVersion: pkg.version,
-          status: runtime
-            ? runtime.status(req).connected
+          status: status
+            ? status.connected
               ? 'connected'
               : 'disconnected'
             : 'unconfigured',
-          ...(runtime
+          ...(status
             ? {
                 connection: {
-                  connected: runtime.status(req).connected,
-                  ...runtime.status(req).connection,
+                  connected: status.connected,
+                  ...status.connection,
                 },
               }
             : {}),

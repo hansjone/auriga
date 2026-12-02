@@ -23,10 +23,10 @@ const {
 import { Supervisor, packagedTrust } from './supervisor.mjs';
 import { superviseDsh } from './desktop-supervision.mjs';
 import {
-  attachShellAuth,
   startShellAuth,
   registerFallbackLogin,
 } from './shell-auth.mjs';
+import { createShellAuthOwner } from './shell-auth-owner.mjs';
 import { createDesktopReporter } from './desktop-report.mjs';
 import { assertLocalPath } from './host-lock.mjs';
 import { pathOperationLock, processAlive } from './operation-lock.mjs';
@@ -1854,15 +1854,14 @@ async function launchLocked({
   );
   const releaseSingleton = tree.singleton();
   let session,
-    shellAuth,
-    shellFailure,
+    shellOwner,
     statusTimer,
     desktopReporter,
     localProxy;
   const hasShell = existsSync(
     join(versionDir(root, initial.current), 'auriga/shell-auth/desktop.mjs'),
   );
-  if (hasShell) supervisor.shellSnapshot = () => shellAuth?.snapshot();
+  if (hasShell) supervisor.shellSnapshot = () => shellOwner?.auth?.snapshot();
 
   try {
     // Stop and verify all writers before applying a repair update. Do not run
@@ -1935,7 +1934,7 @@ async function launchLocked({
       );
     } else supervisor.trust = packagedTrust(dir);
     if (existsSync(join(dir, 'auriga/shell-auth/desktop.mjs')))
-      supervisor.shellSnapshot = () => shellAuth?.snapshot();
+      supervisor.shellSnapshot = () => shellOwner?.auth?.snapshot();
     await supervisor.prepare();
     const proxyStore = createProxyConfigStore({
       dataHome: state.dataHome,
@@ -1950,27 +1949,26 @@ async function launchLocked({
     const resolveWsAgent = (url, tlsOpts) =>
       resolveWsProxyAgent(url, () => proxyStore.get().config, tlsOpts);
     if (existsSync(join(dir, 'auriga/shell-auth/desktop.mjs'))) {
-      supervisor.shellSnapshot = () => shellAuth?.snapshot();
-      shellAuth = await startShellAuth({
-        root,
-        dataHome: state.dataHome,
-        dir,
-        fetcher: controlledFetch,
-        resolveWsAgent,
-        onFailure: (reason) => {
-          shellFailure = reason;
-        },
+      supervisor.shellSnapshot = () => shellOwner?.auth?.snapshot();
+      shellOwner = createShellAuthOwner({
+        signal: control?.signal,
+        stopping: () => Boolean(control?.requested),
+        start: (onFailure) => startShellAuth({
+          root, dataHome: state.dataHome, dir, fetcher: controlledFetch,
+          resolveWsAgent, onFailure,
+        }),
       });
-    } else shellFailure = 'component_missing';
+      await shellOwner.start();
+    }
     desktopReporter = createDesktopReporter({
       root,
-      getAuth: () => shellAuth,
+      getAuth: () => shellOwner?.auth,
       fetcher: controlledFetch,
     }).start();
     if (control) {
       let last = '';
       const publish = () => {
-        const platform = platformStatus(shellAuth, shellFailure);
+        const platform = platformStatus(shellOwner?.auth, shellOwner ? shellOwner.failure : 'component_missing');
         const text = JSON.stringify(platform);
         if (text === last) return;
         last = text;
@@ -1979,7 +1977,7 @@ async function launchLocked({
       publish();
       statusTimer = setInterval(publish, 2000);
       statusTimer.unref();
-      registerFallbackLogin(control, () => shellAuth, report);
+      registerFallbackLogin(control, () => shellOwner?.auth, report);
     }
     await supervisor.reconcile(true);
     if (
@@ -2005,7 +2003,7 @@ async function launchLocked({
               control.requestUpdateRestart();
           });
         }
-        if (shellAuth) await attachShellAuth(shellAuth, child);
+        await shellOwner?.attach(child);
       },
       start: () =>
         spawn(
@@ -2025,17 +2023,14 @@ async function launchLocked({
               control ? 'ignore' : 'inherit',
               'inherit',
               'inherit',
-              ...(control
-                ? [shellAuth ? 'pipe' : 'ignore', 'ipc']
-                : shellAuth
-                  ? ['pipe']
-                  : []),
+              ...(control || shellOwner ? ['ignore', 'ipc'] : []),
             ],
             env: launchEnv(
               dir,
               state.dataHome,
               {
                 ...env,
+                AURIGA_DESKTOP_AUTH_OWNER_PID: String(process.pid),
                 AURIGA_DESKTOP_ROOT: root,
                 AURIGA_DESKTOP_RUNTIME: join(dir, 'auriga/runtime/update.mjs'),
                 AURIGA_DESKTOP_TRAY_UPDATE: control?.requestUpdateRestart
@@ -2061,7 +2056,7 @@ async function launchLocked({
     desktopReporter?.close();
     try {
       try {
-        await shellAuth?.close();
+        await shellOwner?.close();
       } finally {
         try {
           await localProxy?.close();
