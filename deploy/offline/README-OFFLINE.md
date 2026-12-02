@@ -71,6 +71,8 @@ sudo ./auriga deps import /media/auriga-deps.tar --trust-fingerprint SHA256:<64�
 sudo ./auriga deps import /srv/auriga/kits/auriga-devkit-0.2.0 --trust-state   # 直接导入解包后的发行开发套件
 ```
 
+Linux x64 桌面客户端使用同版源码、独立签名的 `auriga-client-linux-<锁摘要>.tar` 和已核验的 Linux 引导 Node。按源码根目录 `MAINTAIN.md` 的「Linux x64 桌面客户端公测版」配置现场输入，运行 `./auriga deps status --client`。完全断网时运行 `./auriga client build --offline --channel beta --sequence <预留序号> --version <版本>`。
+
 Windows 客户端（`auriga.exe`，在提权的管理员 PowerShell 里运行）。配置只读固定的 `%ProgramData%\Auriga\site.json`（不接受 `--config`）；该文件、所在目录 `%ProgramData%\Auriga` 与 `deps.cache` 必须由 Administrators 或 SYSTEM 所有、普通用户（Users、Authenticated Users、Everyone 等）没有任何写类权限，空 DACL 视为全开放而拒绝；更上层祖先（如 `C:\ProgramData`、`D:\`）允许普通用户新建子项，但不得能删除/改名子项或改权限。新建目录会继承 `C:\ProgramData` 中 Users 的“新建文件”权限，需要先收紧：
 
 ```powershell

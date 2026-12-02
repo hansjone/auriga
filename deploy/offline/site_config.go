@@ -806,7 +806,13 @@ func (s *siteServer) validate() error {
 }
 
 func (c *siteClient) validate() error {
-	if err := checkWindowsPath("client.out", c.Out); err != nil {
+	// Existing Linux server configurations can include a Windows client section.
+	// Its paths use a single platform syntax; the build command checks the host.
+	checkPath := checkWindowsPath
+	if siteGOOS == "linux" && pathpkg.IsAbs(c.Out) {
+		checkPath = checkConfigPath
+	}
+	if err := checkPath("client.out", c.Out); err != nil {
 		return err
 	}
 	u, err := url.Parse(c.PlatformOrigin)
@@ -815,7 +821,7 @@ func (c *siteClient) validate() error {
 	}
 	for name, value := range map[string]*string{"client.verifyKey": c.VerifyKey, "client.releasePublicKey": c.ReleasePublicKey, "client.resourceTrustJson": c.ResourceTrustJSON} {
 		if value != nil {
-			if err := checkWindowsPath(name, *value); err != nil {
+			if err := checkPath(name, *value); err != nil {
 				return err
 			}
 		}

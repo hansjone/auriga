@@ -214,6 +214,7 @@ const depsHelp = `用法：./auriga deps status [--json] [--source <目录>] [--
       ./auriga deps import <目录或归档> [--trust-fingerprint <指纹> | --trust-state] [--source <目录>] [--config <site.json>] [--client]
       ./auriga deps baseline --client [--json] [--source <目录>] [--config <site.json>]
 站点依赖缓存。Linux 服务端需要 sudo/root，配置读 /etc/auriga/site.json（root 所有、0600 或 0644）。
+Linux x64 桌面依赖加 --client，按 Linux x64 选择签名套件与锁。
 Windows 客户端加 --client（或 baseline --client）：只读固定的 %ProgramData%\Auriga\site.json，要求它与所在目录、deps.cache 由 Administrators/SYSTEM 所有、普通用户无写（上层祖先不得让普通用户删除或替换子项），须在提权的管理员终端运行；转调 scripts/client-release/site-deps.mjs。
   客户端套件：deps.kits 只用带 trustFingerprint 的发行签名套件（trustState 不适用）；import --client 只接受 --trust-fingerprint。
 依赖输入按生态（go、web、java、python、system）的锁摘要整套选取：可写缓存 deps.cache → deps.kits 套件 → 依赖源。
@@ -235,12 +236,12 @@ const runtimeHelp = `用法：./auriga runtime attach --bundle <目录> --root <
             仅接受与 active.json 生效镜像一致且通过 runtime-release verify 的输入，完成后请同步更新 site.json。
 `
 
-const clientHelp = `用法：./auriga client build --version <SemVer> [--channel stable|beta] [--sequence <整数>] [--source <源码根>]
-Windows 客户端薄壳（设计 D13）。读 site.json 的 client 段与 deps.cache/kits，解析现场套件后调用同一套 auriga-client 离线构建。
-  --version 必填；sequence 取 client.platformOrigin 公开 /api/resource/v1/desktop/latest（stable、beta）可见最大序号 +1，
-  各渠道 404 时从 1 起，其他错误直接失败；已撤回的发行不可见，必要时用 --sequence 指定更大的值。
+const clientHelp = `用法：./auriga client build --version <SemVer> [--channel stable|beta] [--offline] [--sequence <整数>] [--source <源码根>]
+Linux x64 和 Windows x64 桌面客户端构建。读 site.json 的 client 段与 deps.cache/kits，解析现场套件后调用同一套 auriga-client 离线构建。
+  --version 必填；sequence 取 client.platformOrigin 公开 /api/resource/v1/desktop/latest（两个平台的 stable、beta）可见最大序号 +1，
+  完全断网时用 --offline --sequence <已预留序号>。各渠道 404 时从 1 起，其他错误直接失败；已撤回的发行不可见，必要时用 --sequence 指定更大的值。
   只产出待签目录，并提示下一步人工 auriga-client sign --review-only；不自动签名。
-主入口仍是 scripts/client-release/auriga-client.cmd；本命令为可选薄壳。
+Linux 使用 ./auriga client build；Windows 也可使用 scripts/client-release/auriga-client.cmd。
 `
 
 func printTopHelp(w io.Writer) {
@@ -272,7 +273,7 @@ func printTopHelp(w io.Writer) {
 
 站点构建（需要 root，读 /etc/auriga/site.json）
   deps status|fetch|import   依赖缓存：看缺什么、按配置的依赖源补 Go/Web 依赖、导入手工缓存或套件
-  deps … --client / baseline --client  Windows 客户端依赖与系统工具基线（转调 site-deps.mjs）
+  deps … --client / baseline --client  桌面客户端依赖与系统工具基线（转调 site-deps.mjs）
   deploy [<提交号>]          本机全量构建并部署（无 state 时首次安装）；失败且数据未被触碰时自动回滚
   runtime attach|sync-pin    受控追加 DSH 运行时，或在 runtime-upgrade 后同步安装钉定快照与 state/stack.env
   adopt --stack-env … --deploy-nas …  接管已有 deploy-nas 站点（建立 state，不重启；不在 sudo 工作流白名单）
@@ -285,7 +286,7 @@ func printTopHelp(w io.Writer) {
   status 会同时显示安装来源与当前发行；deploy/rollback/adopt 每次写 <logs.dir>/<时间>-<命令>.log 与 .json 收据，
   退出码 0 成功、1 未切换就失败、2 已自动回滚、3 需人工；--json 标准输出只打印脱敏收据
 
-Windows 客户端
+桌面客户端（Linux x64 和 Windows x64）
   client build    读 site.json 映射为 auriga-client 离线构建（--version 必填；sequence 从平台账本取）
 
 维护者
@@ -442,7 +443,7 @@ func init() {
 	}
 	depsConfig := "站点配置路径；只允许 root 直接运行时使用，经 sudo 调用时拒绝（默认读 /etc/auriga/site.json）"
 	depsSource := "源码目录；只允许 root 直接运行时使用，经 sudo 调用时拒绝（默认用配置的 source.dir）"
-	clientFlag := "客户端模式：转调 scripts/client-release/site-deps.mjs，读写现场客户端套件（Windows 可用）"
+	clientFlag := "客户端模式：转调 scripts/client-release/site-deps.mjs，读写现场客户端套件（Linux x64 或 Windows x64）"
 	helpSpecs["deps status"] = helpSpec{
 		usage:   "./auriga deps status [--json] [--source <目录>] [--config <site.json>] [--client]",
 		summary: "逐生态（go、web、java、python、system）比较当前源码锁摘要，列出命中位置（缓存或哪个套件）或缺失及可用补法，并列出工具镜像、基础镜像。服务端需要 sudo/root；--client 走客户端依赖。",
@@ -489,17 +490,18 @@ func init() {
 		docs: map[string]string{"config": depsConfig, "source": depsSource, "json": "只输出机器可读 JSON", "client": "必填：客户端系统工具基线"},
 	}
 	helpSpecs["client build"] = helpSpec{
-		usage:   "./auriga client build --version <SemVer> [--channel stable|beta] [--sequence <整数>] [--source <源码根>]",
-		summary: "Windows 客户端薄壳：读 site.json，把 client 段与 deps.cache/kits 映射为 auriga-client build --offline，sequence 从平台公开桌面账本自动取。",
+		usage:   "./auriga client build --version <SemVer> [--channel stable|beta] [--offline] [--sequence <整数>] [--source <源码根>]",
+		summary: "Linux x64 和 Windows x64 客户端构建：读 site.json，把 client 段与 deps.cache/kits 映射为 auriga-client build --offline，sequence 从平台公开桌面账本自动取。",
 		notes: []string{
 			"--version 必填。基础输入来自现场缓存（deps fetch/import --client），以写入缓存时记录的清单摘要（site-dependencies.json）走 --site-kit --devkit-sha256；deps.kits 套件先按其 trustFingerprint 验签。",
-			"client.verifyKey/trustFingerprint 始终传入以核验签名源码。构建 Node 只用套件内 build-node/node.exe，执行前核对其摘要等于套件清单登记值，不用系统 Node。",
-			"sequence = stable、beta 两渠道 latest 可见最大序号 +1（404 视为该渠道无发行，其他错误失败；只允许同源 https 重定向）。",
-			"签名不自动化：结束后提示 auriga-client sign --review-only。主入口仍是 auriga-client.cmd。",
+			"client.verifyKey/trustFingerprint 始终传入以核验签名源码。构建 Node 只用套件内 build-node/bin/node（Linux）或 build-node/node.exe（Windows），执行前核对其摘要等于套件清单登记值，不用系统 Node。",
+			"sequence = 两个平台 stable、beta 两渠道 latest 可见最大序号 +1（404 视为该渠道无发行，其他错误失败；只允许同源 https 重定向）。",
+			"签名不自动化：结束后提示 auriga-client sign --review-only。Linux 使用 node scripts/client-release/cli.mjs sign；Windows 可使用 auriga-client.cmd。",
 		},
 		docs: map[string]string{
 			"version":  "客户端版本（SemVer），必填",
 			"channel":  "桌面渠道 stable 或 beta，默认 stable",
+			"offline":  "断网构建，跳过公开账本查询，须提供预留的 --sequence",
 			"sequence": "手动指定发布序号（不小于账本可见最大序号 +1；用于已撤回发行导致的冲突）",
 			"source":   "源码根（含 scripts/client-release）；默认 source.dir 或当前目录",
 			"config":   "站点配置路径；Windows 不接受（只读固定的 %ProgramData%\\Auriga\\site.json）",
@@ -599,6 +601,8 @@ func init() {
 			"outdir":                "输出目录；留空为 .offline-releases/<标签>",
 			"cache-dir":             "开发套件缓存目录",
 			"sign-key":              "发行签名私钥（必填，需永久保管）",
+			"linux-client":          "Linux x64 签名桌面客户端输入 tar",
+			"linux-client-sha256":   "Linux 桌面套件完整 tar SHA256",
 			"windows-client":        "Windows 签名客户端输入 tar",
 			"windows-client-sha256": "Windows 侧确认的完整 tar SHA256",
 			"dsh-source":            "批准的 DSH 源码归档文件或 Forgejo HTTPS 附件 URL",

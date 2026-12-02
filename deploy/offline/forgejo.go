@@ -281,8 +281,13 @@ func forgejoReleaseBody(m distributionManifest, key string) (string, error) {
 	fmt.Fprintf(&body, "发行公钥指纹 SHA256(SPKI DER)：`%s`。从独立渠道核对后使用 `--trust-fingerprint %s` 或 `--verify-key`。\n\n", fp, fp)
 	if m.Windows != nil {
 		fmt.Fprintf(&body, "Windows 先用 Get-FileHash 核验源码和套件归档，再解包，核验引导 Node 后执行客户端命令。\n\n- `%s` SHA256 `%s`\n", windowsBuildNodePath, m.Windows.BuildNodeSHA)
+	}
+	if m.Linux != nil {
+		fmt.Fprintf(&body, "Linux x64 桌面开发请用 sha256sum 核对源码、套件归档与引导 Node。\n\n- `%s` SHA256 `%s`\n", linuxDesktopKit.Node, m.Linux.BuildNodeSHA)
+	}
+	if m.Windows != nil || m.Linux != nil {
 		for _, file := range m.Archives {
-			if file.Name == "auriga-source-"+m.Tag+".tar" || strings.HasPrefix(file.Name, windowsClientPrefix) {
+			if file.Name == "auriga-source-"+m.Tag+".tar" || strings.HasPrefix(file.Name, windowsClientPrefix) || strings.HasPrefix(file.Name, linuxClientPrefix) {
 				fmt.Fprintf(&body, "- `%s` SHA256 `%s`\n", file.Name, file.SHA256)
 			}
 		}

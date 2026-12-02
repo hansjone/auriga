@@ -12,9 +12,9 @@ package main
 //     以 --site-kit --devkit-sha256 传入；不重新对当前文件自算摘要充当“批准摘要”。
 //   - deps.kits 中的发行套件：先用该套件配置的 trustFingerprint 验签（site-deps.mjs），
 //     构建时再用 client 段的发行钥验签。
-//   - 构建 Node：只执行套件内 build-node/node.exe，执行前核对其摘要等于上述清单登记值
+//   - 构建 Node：只执行本机平台套件内的构建 Node，执行前核对其摘要等于上述清单登记值
 //     （等价于 auriga-client.cmd 对 AURIGA_CLIENT_NODE_SHA256 的门禁），不用系统 Node。
-// sequence 从 platformOrigin 的公开 /api/resource/v1/desktop/latest 取（stable、beta 取最大值）+1；
+// sequence 从 platformOrigin 的公开 /api/resource/v1/desktop/latest 取（按平台和 stable、beta 取最大值）+1，完全断网时用预留序号；
 // 签名不自动化，只提示人工 sign --review-only。
 
 import (
@@ -39,7 +39,6 @@ import (
 const (
 	clientBuildCLIRel = "scripts/client-release/cli.mjs"
 	desktopLatestPath = "/api/resource/v1/desktop/latest"
-	clientBuildNode   = "build-node/node.exe"
 )
 
 // desktopChannels 是平台资源服务接受的全部渠道；发布序号在渠道间全局递增。
@@ -146,6 +145,9 @@ func (a clientOfflineBuildArgs) argv() []string {
 		"--release-public-key", a.ReleasePublicKey,
 		"--resource-trust-json", a.ResourceTrustJSON,
 	}
+	if hostDesktopKit() == linuxDesktopKit {
+		args = append(args, "--target", linuxDesktopKit.Target)
+	}
 	if a.VerifyKey != "" {
 		args = append(args, "--verify-key", a.VerifyKey)
 	}
@@ -167,6 +169,7 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	config := f.String("config", "", "")
 	source := f.String("source", "", "")
 	channel := f.String("channel", "stable", "")
+	offline := f.Bool("offline", false, "")
 	sequence := f.Int64("sequence", 0, "")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -187,22 +190,18 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	if cfg.Client == nil {
 		return errors.New("缺少 client 段；请在 site.json 配置 client")
 	}
+	if !filepath.IsAbs(cfg.Client.Out) {
+		return fmt.Errorf("client.out 必须是本机 %s 的绝对路径", hostDesktopKit().Target)
+	}
 	src, err := resolveClientSource(*source, cfg, inv)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := depsSignalContext()
 	defer cancel()
-	next, err := clientLatestSequence(ctx, cfg.Client.PlatformOrigin)
+	seq, err := clientBuildSequence(ctx, cfg.Client.PlatformOrigin, *sequence, *offline)
 	if err != nil {
 		return err
-	}
-	seq := next
-	if *sequence != 0 {
-		if *sequence < next {
-			return fmt.Errorf("--sequence %d 小于发布账本可见的下一个序号 %d", *sequence, next)
-		}
-		seq = *sequence
 	}
 	kit, err := clientDevkitResolver(ctx, cfg, src)
 	if err != nil {
@@ -222,13 +221,33 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 			}
 		}
 	}
-	fmt.Fprintf(w, "现场客户端套件 %s（来源 %s，清单 SHA-256 %s）\n发布序号 %d（%s%s 可见最大序号 +1 为 %d）\n", mapped.Devkit, kit.Source, mapped.DevkitSHA256, mapped.Sequence, strings.TrimRight(cfg.Client.PlatformOrigin, "/"), desktopLatestPath, next)
+	fmt.Fprintf(w, "现场客户端套件 %s（%s，来源 %s，清单 SHA-256 %s）\n发布序号 %d\n", mapped.Devkit, hostDesktopKit().Target, kit.Source, mapped.DevkitSHA256, mapped.Sequence)
 	fmt.Fprintln(w, "注意：已撤回的发行不在公开接口中，若发布时提示序号不大于平台最高序号，请用 --sequence 指定更大的值重建。")
 	if err := clientBuildRunner(ctx, src, mapped, w); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "\n已产出待签目录 %s（收据 offline-evidence.json，系统工具依据见其 systemTools 字段）\n下一步请人工审阅签名：\n  auriga-client sign --dir %s --review-only\n核对 reviewSha256 后再：\n  auriga-client sign --dir %s --key-file <现场桌面私钥> --confirm-sha256 <审阅摘要>\n", mapped.Out, mapped.Out, mapped.Out)
 	return nil
+}
+
+func clientBuildSequence(ctx context.Context, origin string, requested int64, offline bool) (int64, error) {
+	if offline {
+		if requested <= 0 {
+			return 0, errors.New("--offline 需要用 --sequence 指定已预留的正整数发行序号")
+		}
+		return requested, nil
+	}
+	next, err := clientLatestSequence(ctx, origin)
+	if err != nil {
+		return 0, err
+	}
+	if requested == 0 {
+		return next, nil
+	}
+	if requested < next {
+		return 0, fmt.Errorf("--sequence %d 小于发布账本可见的下一个序号 %d", requested, next)
+	}
+	return requested, nil
 }
 
 // fetchDesktopLatestSequence 读取公开 latest 接口（各渠道），返回下一个可用序号。
@@ -252,14 +271,16 @@ func fetchDesktopLatestSequence(ctx context.Context, origin string) (int64, erro
 		},
 	}
 	var highest int64
-	for _, channel := range desktopChannels {
-		u := base.String() + desktopLatestPath + "?channel=" + channel
-		n, found, err := fetchChannelLatest(ctx, client, u)
-		if err != nil {
-			return 0, err
-		}
-		if found && n > highest {
-			highest = n
+	for _, platform := range []desktopKitPlatform{windowsDesktopKit, linuxDesktopKit} {
+		for _, channel := range desktopChannels {
+			u := base.String() + desktopLatestPath + "?channel=" + channel + "&platform=" + platform.Target
+			n, found, err := fetchChannelLatest(ctx, client, u)
+			if err != nil {
+				return 0, err
+			}
+			if found && n > highest {
+				highest = n
+			}
 		}
 	}
 	return highest + 1, nil
@@ -302,8 +323,8 @@ func fetchChannelLatest(ctx context.Context, client *http.Client, u string) (int
 	}
 }
 
-// verifyClientBuildNode 核对套件清单摘要与其中登记的构建 Node 摘要，返回 node.exe 路径。
-func verifyClientBuildNode(devkit, manifestSHA256 string) (string, error) {
+// verifyClientBuildNode 核对套件清单摘要与其中登记的构建 Node 摘要，返回本机目标 Node 路径。
+func verifyClientBuildNode(devkit, manifestSHA256 string, platform desktopKitPlatform) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(devkit, "windows-client.json"))
 	if err != nil {
 		return "", fmt.Errorf("读取 windows-client.json：%w", err)
@@ -313,7 +334,8 @@ func verifyClientBuildNode(devkit, manifestSHA256 string) (string, error) {
 		return "", fmt.Errorf("现场客户端套件清单摘要与记录不符：%s", devkit)
 	}
 	var manifest struct {
-		Files []struct {
+		Platform string `json:"platform"`
+		Files    []struct {
 			Path   string `json:"path"`
 			SHA256 string `json:"sha256"`
 		} `json:"files"`
@@ -321,16 +343,22 @@ func verifyClientBuildNode(devkit, manifestSHA256 string) (string, error) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return "", fmt.Errorf("windows-client.json 无效：%w", err)
 	}
+	if manifest.Platform != platform.Target {
+		return "", fmt.Errorf("套件平台 %q 与本机 %s 不符", manifest.Platform, platform.Target)
+	}
 	want := ""
 	for _, f := range manifest.Files {
-		if f.Path == clientBuildNode {
+		if f.Path == platform.Node {
 			want = f.SHA256
 		}
 	}
 	if !hex64.MatchString(want) {
-		return "", fmt.Errorf("套件清单未登记 %s", clientBuildNode)
+		return "", fmt.Errorf("套件清单未登记 %s", platform.Node)
 	}
-	node := filepath.Join(devkit, filepath.FromSlash(clientBuildNode))
+	node := filepath.Join(devkit, filepath.FromSlash(platform.Node))
+	if err := noSymlinks(node); err != nil {
+		return "", err
+	}
 	got, err := digest(node)
 	if err != nil {
 		return "", fmt.Errorf("现场套件缺少构建 Node %s：%w", node, err)
@@ -364,7 +392,7 @@ func runAurigaClientBuild(ctx context.Context, source string, mapped clientOffli
 	if st, err := os.Stat(cli); err != nil || !st.Mode().IsRegular() {
 		return fmt.Errorf("找不到 %s", clientBuildCLIRel)
 	}
-	nodeExe, err := verifyClientBuildNode(mapped.Devkit, mapped.DevkitSHA256)
+	nodeExe, err := verifyClientBuildNode(mapped.Devkit, mapped.DevkitSHA256, hostDesktopKit())
 	if err != nil {
 		return err
 	}

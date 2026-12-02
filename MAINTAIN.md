@@ -192,6 +192,48 @@ sudo ./auriga trust add-site-key /media/site-public.pem --confirm-fingerprint "$
 
 `--allow-unsigned` 仅用于 verify/unpack/install/upgrade 的显式应急缺签名例外，打印警告；不是未知签名者/错误签名的绕过。安装和升级记录永久告警，doctor持续FAIL；无签名首次安装不能自行接纳后来的包内发行根。源码基线和devkit不支持无签名例外。资源初始化残缺时保留原材料，从备份恢复；确认从未使用才由维护者人工隔离整个残缺目录重试。健康升级后的旧发行归档失败只警告，旧目录必须人工归档后才能再次升级。
 
+## Linux x64 桌面客户端公测版
+
+现场准备同一发行的源码包 `auriga-source-<版本>.tar`、桌面套件 `auriga-client-linux-<锁摘要>.tar` 和 Linux x64 引导程序 `auriga`。从独立批准的渠道核对发行公钥指纹、两份归档与引导程序的 SHA256，再解包到 Linux 本地文件系统并保留文件执行位。桌面套件与服务端累积套件 `auriga-devkit-*` 分开下载。
+
+在现场 Linux x64 构建机配置 `/etc/auriga/site.json`。以下示例使用已独立核准的发行公钥、已登记的站点桌面公钥和资源信任根。路径替换成实际绝对路径，套件目录填解包后的顶层目录，输出目录每次使用新路径。
+
+```json
+{
+  "schemaVersion": 1,
+  "source": { "dir": "/srv/auriga/source" },
+  "deps": {
+    "cache": "/srv/auriga/cache",
+    "kits": [{
+      "path": "/srv/auriga/kits/auriga-client-linux-<锁摘要>",
+      "trustFingerprint": "SHA256:<独立批准的发行公钥指纹>"
+    }]
+  },
+  "client": {
+    "out": "/srv/auriga/builds/linux-beta-1",
+    "platformOrigin": "https://portal.example.com",
+    "verifyKey": "/etc/auriga/issuer-public.pem",
+    "releasePublicKey": "/etc/auriga/desktop-public.pem",
+    "resourceTrustJson": "/etc/auriga/resource-roots.json"
+  }
+}
+```
+
+由构建机管理员在受信目录安装源码、套件和配置。配置由 root 所有，权限 0600 或 0644。使用已审核的套件内 Node 引导依赖解析。在断网前从管理台确认两平台共用发行账本的最高序号，并为本次构建预留一个更大的序号。
+
+```sh
+KIT='/srv/auriga/kits/auriga-client-linux-<锁摘要>'
+# 将上行占位路径替换为实际目录；先核对引导 Node 的 SHA256，再加入 PATH。
+sha256sum "$KIT/build-node/bin/node"
+export PATH="$KIT/build-node/bin:$PATH"
+cd /srv/auriga/source
+./auriga deps status --client --json
+unshare --net ./auriga client build --offline --version 1.0.0-beta.1 --channel beta --sequence 101
+node scripts/client-release/cli.mjs sign --dir /srv/auriga/builds/linux-beta-1 --review-only
+```
+
+上例的 101 改为现场预留值。在隔离的签名环境按审阅结果使用 `sign --key-file <桌面私钥> --confirm-sha256 <审阅摘要>`，同时传入同一个 `--dir`。管理员将签名清单与 `.tar.gz` 安装包发布到 Linux x64 公测渠道。现场准备工具、验签和断网构建均在 Linux x64 上运行。
+
 ## 客户端发布（Windows 开发机）
 
 桌面客户端使用独立的 `scripts/client-release/auriga-client.cmd`，服务端 `./auriga` 仍只在 Linux 运行。当前客户端目标为 Windows x64；平台配方、引导程序布局和安装器命名集中于 `scripts/client-release/platform.mjs`，以后扩展 Linux 客户端时沿用来源与签名协议。

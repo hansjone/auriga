@@ -178,7 +178,7 @@ func writeDownloads(root string, m distributionManifest, cat devkitCatalog, asse
 	} else {
 		fmt.Fprintf(&b, "只部署：未分卷时只需 auriga-offline-%s.tar 和 SHA256SUMS 两个文件。\n先系统 tar 解包，进入包目录运行 ./auriga verify .，再 sudo ./auriga install --address 192.0.2.10。上述发行包验证和安装均指定已批准的发行公钥或指纹。\n", tag)
 	}
-	fmt.Fprintf(&b, "源码和 Linux 构建：下载 auriga-source-%s.tar 和 auriga-devkit-%s.tar。源码包自带 Linux amd64 CLI、版本基线和公钥。\n服务端分卷：下载同名前缀全部 .partNNN、.parts.json 及 .sig；另下载 auriga 引导程序，用 ./auriga unpack 首卷 --out 新目录。\n累积基线 %s，最新 %s，支持 %d 版。\n", tag, tag, cat.Baseline, cat.Latest, len(cat.Versions))
+	fmt.Fprintf(&b, "源码和 Linux 服务端构建：下载 auriga-source-%s.tar 和 auriga-devkit-%s.tar。源码包自带 Linux amd64 CLI、版本基线和公钥。\n服务端分卷：下载同名前缀全部 .partNNN、.parts.json 及 .sig；另下载 auriga 引导程序，用 ./auriga unpack 首卷 --out 新目录。\n累积基线 %s，最新 %s，支持 %d 版。\n", tag, tag, cat.Baseline, cat.Latest, len(cat.Versions))
 	if m.Baseline == tag {
 		b.WriteString("本版为新基线，请下载完整 devkit 到新目录。旧基线仍可从原发行下载。\n")
 	} else {
@@ -188,13 +188,17 @@ func writeDownloads(root string, m distributionManifest, cat devkitCatalog, asse
 		b.WriteString("Windows 开发：从核准的 Release 正文或组织文档取得源码、Windows 套件和引导 Node 的 SHA256。先用 Get-FileHash 校验两份完整归档，再解包，最后在执行前校验解包后的引导 Node。\n")
 		fmt.Fprintf(&b, "Windows 引导 Node SHA256 %s  %s\n", m.Windows.BuildNodeSHA, windowsBuildNodePath)
 	}
+	if m.Linux != nil {
+		b.WriteString("Linux x64 桌面开发：下载源码及 auriga-client-linux 套件；解包前用 sha256sum 对照独立批准的两份完整归档摘要。\n")
+		fmt.Fprintf(&b, "Linux x64 引导 Node SHA256 %s  %s\n", m.Linux.BuildNodeSHA, linuxDesktopKit.Node)
+	}
 	for _, archive := range m.Archives {
-		if strings.HasPrefix(archive.Name, windowsClientPrefix) || strings.HasPrefix(archive.Name, dshArchivePrefix) ||
+		if strings.HasPrefix(archive.Name, linuxClientPrefix) || strings.HasPrefix(archive.Name, windowsClientPrefix) || strings.HasPrefix(archive.Name, dshArchivePrefix) ||
 			(m.Windows != nil && archive.Name == "auriga-source-"+tag+".tar") {
 			fmt.Fprintf(&b, "完整归档 SHA256 %s  %s\n", archive.SHA256, archive.Name)
 		}
 	}
-	b.WriteString("Windows 或 DSH 分卷：按 .parts.json 顺序以二进制拼接，校验完整归档 SHA256。DSH 源码供只读参考，许可证与来源清单同页下载。\n校验全离线，必须用已独立核对的 --trust-fingerprint 或 --verify-key 固定发行身份。\n\n")
+	b.WriteString("桌面套件或 DSH 分卷：按 .parts.json 顺序以二进制拼接，校验完整归档 SHA256。DSH 源码供只读参考，许可证与来源清单同页下载。\n校验全离线，必须用已独立核对的 --trust-fingerprint 或 --verify-key 固定发行身份。\n\n")
 	for _, a := range assets {
 		purpose := "可选：引导程序/公钥"
 		switch {
@@ -205,7 +209,9 @@ func writeDownloads(root string, m distributionManifest, cat devkitCatalog, asse
 		case strings.HasPrefix(a.Name, "auriga-devkit-") && strings.Contains(a.Name, "-delta.tar"):
 			purpose = "已有上版套件可选：相对上版增量（新基线需完整套件）"
 		case strings.HasPrefix(a.Name, "auriga-devkit-"):
-			purpose = "首次改代码必下：累积依赖/工具镜像"
+			purpose = "Linux 服务端构建必下：累积依赖/工具镜像"
+		case strings.HasPrefix(a.Name, linuxClientPrefix):
+			purpose = "Linux x64 桌面开发必下：签名客户端输入套件或分卷"
 		case strings.HasPrefix(a.Name, windowsClientPrefix):
 			purpose = "Windows 开发必下：签名客户端输入套件或分卷"
 		case strings.HasPrefix(a.Name, dshArchivePrefix):
