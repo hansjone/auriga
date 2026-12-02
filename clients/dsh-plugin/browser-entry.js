@@ -2300,7 +2300,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/** Fetch the host state at boot and adopt keys not written this session. */
-		async function loadFromHost() {
+		async function loadFromHost(owner) {
 			// Blue-team T2/A4 + post-release review 🟠-1: the probe must not hang
 			// forever — a stalled host (accepts the connection, never answers, or
 			// delivers headers but stalls the body) would keep the push gate shut
@@ -2330,6 +2330,7 @@ window.__ModuleLoader__.load({
 			} catch {
 				// host unreachable / timed out — keep using localStorage
 				clearTimeout(timeoutId);
+				if (!holdsPageOwner(owner)) return;
 				// A timed-out probe's rejection is already consumed by the race;
 				// nothing else can observe it. Release the gate and bail.
 				settleHostProbe();
@@ -2352,6 +2353,7 @@ window.__ModuleLoader__.load({
 				return;
 			}
 			clearTimeout(timeoutId);
+			if (!holdsPageOwner(owner)) return;
 			timeoutId = null;
 			try {
 				if (parsed === null || typeof parsed !== "object" || parsed.ok !== true || typeof parsed.value !== "object" || parsed.value === null) {
@@ -10835,7 +10837,7 @@ window.__ModuleLoader__.load({
 			ensureMaterialStyle(ctx);
 			// The settings row renders exactly one <select>. Its list is centred from the sheet
 			// above: ::picker(select) is a pseudo-element, so an inline style cannot reach it.
-			ensureSelectStyle();
+			const selectStyle = ensureSelectStyle();
 			// Issue #110: publish the low-power switch before the first wallpaper
 			// render, so a restart does not paint one blurred frame first.
 			applyPerformanceMode();
@@ -11014,6 +11016,13 @@ window.__ModuleLoader__.load({
 				if (!holdsPageOwner(owner)) return;
 				teardownWallpaper();
 				teardownMaterial();
+				selectStyle.remove();
+				const root = document.documentElement;
+				root.removeAttribute(SCHEME_ATTR);
+				root.removeAttribute("data-dsh-material");
+				for (const variable of [COMPOSER_FILL_VAR, LIQUID_THICKNESS_VAR, GLASS_BLUR_VAR, GLASS_TONE_VAR, GLASS_TINT_VAR, MODAL_FILL_VAR]) {
+					root.style.removeProperty(variable);
+				}
 				// The low-power flag is ours; leaving it behind would keep the host's
 				// own glass flat after the plugin is gone (same residue rule as the
 				// material sheet).
@@ -12070,7 +12079,7 @@ window.__ModuleLoader__.load({
 			// per-launch random port (which changes the origin and would
 			// otherwise orphan the localStorage copy).
 			onHostReady = myOnHostReady;
-			loadFromHost();
+			loadFromHost(owner);
 			// B-4: apply() ran to completion — only now may the snapshot say
 			// "ready". The async host adoption re-publishes later and inherits
 			// this flag (publishStatus merges, never retracts).
@@ -12201,7 +12210,6 @@ window.__ModuleLoader__.load({
     style.textContent = css
     sheetEl = style
   }
-  ensureSheet()
   var scheduled = false
   var sync = function () {
     // T9: the ONE live gate of the wake path. A wake queued (rAF or the 120ms
@@ -12322,7 +12330,14 @@ window.__ModuleLoader__.load({
       }
       var st = publishedState()
       if (st && st.armed === true) return
-      if (!document.body) { report(0, 0, 0); return }
+      if (!document.body) {
+        if (dclHandler === null) {
+          dclHandler = function () { dclHandler = null; arm() }
+          document.addEventListener("DOMContentLoaded", dclHandler, { once: true })
+        }
+        report(0, 0, 0)
+        return
+      }
       var moNew = null
       try {
         moNew = new MutationObserver(wake)
@@ -12335,17 +12350,7 @@ window.__ModuleLoader__.load({
       sync()
     } catch {}
   }
-  arm()
-  // A copy that ran before <body> parsed still has to hook the page later, instead
-  // of leaving the icon un-replaced for the whole session (the 9.29.0 behaviour).
-  // The handle is kept so dispose can DETACH it (T9) — a pending recovery that
-  // fired after teardown used to re-arm the hook of an unmounted fiber.
-  if (!owned && !document.body) {
-    dclHandler = function () { dclHandler = null; arm() }
-    try {
-      document.addEventListener("DOMContentLoaded", dclHandler, { once: true })
-    } catch {}
-  }
+  report(0, 0, 0)
   } catch {}
 })()
 
@@ -12489,9 +12494,10 @@ window.__ModuleLoader__.load({
       tab_team_short: '团队',
       tab_inbox: '收件箱',
       tab_settings: '设置',
-      tab_appearance: '外观',
+      tab_appearance: '主题',
       tab_memwiki: '记忆',
-      appearanceUnavailable: '外观暂不可用。',
+      appearanceUnavailable: '主题暂不可用。',
+      appearanceEnabled: '使用 Auriga 主题',
       nav_expand: '展开导航',
       nav_collapse: '收起导航',
       nav_label: 'Auriga 导航',
@@ -12759,9 +12765,10 @@ window.__ModuleLoader__.load({
       tab_team_short: 'Team',
       tab_inbox: 'Inbox',
       tab_settings: 'Settings',
-      tab_appearance: 'Appearance',
+      tab_appearance: 'Theme',
       tab_memwiki: 'Memory',
-      appearanceUnavailable: 'Appearance settings are unavailable.',
+      appearanceUnavailable: 'Theme settings are unavailable.',
+      appearanceEnabled: 'Use Auriga theme',
       nav_expand: 'Expand navigation',
       nav_collapse: 'Collapse navigation',
       nav_label: 'Auriga navigation',
@@ -13292,6 +13299,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-tabpanel>.auriga-overview{flex:1;min-height:0}
 .auriga-appearance-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
 .auriga-appearance-page>:first-child{min-width:0}
+.auriga-appearance-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0 12px;border:1px solid var(--auriga-line);border-radius:8px;font-size:14px}
+.auriga-appearance-toggle .auriga-setting-switch:not([aria-checked=true]){background:color-mix(in srgb,var(--dsw-alias-label-secondary,CanvasText) 30%,var(--dsw-alias-bg-layer-1,Canvas));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-secondary,CanvasText) 45%,transparent)}
+.auriga-appearance-toggle .auriga-setting-switch:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,currentColor);outline-offset:2px}
+.auriga-appearance-toggle .auriga-setting-switch:disabled{opacity:.5;cursor:default}
 .auriga-memory-page{height:100%;min-height:0;overflow:auto;padding:clamp(12px,3vw,32px);box-sizing:border-box;container-type:inline-size}
 .auriga-memory-content{max-width:1024px;margin-inline:auto;font-size:14px;line-height:1.5}
 .auriga-memory-content .auriga-settings-card{margin-bottom:16px}
@@ -17825,6 +17836,111 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             phase?.status && phase.status !== 'ready' && notice(phase, retry),
           );
         }
+        const appearanceKey = 'auriga.theme.enabled';
+        const themeState = { enabled: true, busy: false, failed: false };
+        try {
+          themeState.enabled =
+            window.localStorage.getItem(appearanceKey) !== 'false';
+        } catch {
+          /* This window can still change its theme without local storage. */
+        }
+        let appearance;
+        try {
+          const module = require('auriga-dsh/appearance');
+          let standaloneDreamSkin = false;
+          try {
+            require('dsh-dream-skin');
+            standaloneDreamSkin = true;
+          } catch {
+            /* Only the Auriga-integrated theme is controlled here. */
+          }
+          if (
+            !standaloneDreamSkin &&
+            module.__aurigaAppearanceInject?.length &&
+            ctx.inject &&
+            typeof module.install === 'function'
+          )
+            appearance = module;
+        } catch {
+          /* Older web hosts can load the Auriga shell without the theme bundle. */
+        }
+        let appearanceScope;
+        const startAppearance = () => {
+          if (disposed) return;
+          appearanceScope ??= ctx.inject(
+            appearance.__aurigaAppearanceInject,
+            function aurigaTheme(scope) {
+              appearance.install(scope);
+            },
+          );
+          return appearanceScope;
+        };
+        const stopAppearance = async () => {
+          const scope = appearanceScope;
+          appearanceScope = undefined;
+          await scope?.dispose();
+        };
+        const toggleAppearance = async () => {
+          if (themeState.busy || disposed) return;
+          const next = !themeState.enabled;
+          themeState.busy = true;
+          themeState.failed = false;
+          emit();
+          try {
+            if (next) await startAppearance();
+            else await stopAppearance();
+            themeState.enabled = next;
+            try {
+              window.localStorage.setItem(appearanceKey, String(next));
+            } catch {
+              /* The current theme is already applied. */
+            }
+          } catch {
+            themeState.failed = true;
+            if (next) await stopAppearance().catch(() => {});
+          } finally {
+            themeState.busy = false;
+            emit();
+          }
+        };
+        function ThemePage({ renderSlot }) {
+          useHostState();
+          const { enabled, busy, failed } = themeState;
+          return h(
+            'div',
+            {
+              className: 'auriga-appearance-page',
+              'data-testid': 'auriga-appearance',
+            },
+            appearance &&
+              h(
+                'div',
+                { className: 'auriga-appearance-toggle' },
+                h('span', null, t('appearanceEnabled')),
+                h('button', {
+                  type: 'button',
+                  className: 'auriga-setting-switch',
+                  role: 'switch',
+                  'aria-label': t('appearanceEnabled'),
+                  'aria-checked': enabled ? 'true' : 'false',
+                  disabled: busy,
+                  onClick: toggleAppearance,
+                }),
+              ),
+            (!appearance ||
+              failed ||
+              (enabled && typeof renderSlot !== 'function')) &&
+              h(
+                'p',
+                { className: 'auriga-muted', role: 'status' },
+                t('appearanceUnavailable'),
+              ),
+            appearance &&
+              enabled &&
+              typeof renderSlot === 'function' &&
+              renderSlot('auriga.appearance.body', {}),
+          );
+        }
         function Main({ renderSlot } = {}) {
           const desktop = useDesktopUpdate();
           const host = useHostState();
@@ -18147,21 +18263,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel('inbox', h(ConsentSection)),
             panel(
               'appearance',
-              tab === 'appearance' &&
-                h(
-                  'div',
-                  {
-                    className: 'auriga-appearance-page',
-                    'data-testid': 'auriga-appearance',
-                  },
-                  typeof renderSlot === 'function'
-                    ? renderSlot('auriga.appearance.body', {})
-                    : h(
-                        'p',
-                        { className: 'auriga-muted', role: 'status' },
-                        t('appearanceUnavailable'),
-                      ),
-                ),
+              tab === 'appearance' && h(ThemePage, { renderSlot }),
             ),
             Memory &&
               panel(
@@ -18709,24 +18811,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           }
         }, 'auriga-shell: platform login');
         let launchSelected = false;
-        try {
-          const appearance = require('auriga-dsh/appearance');
-          let standaloneDreamSkin = false;
-          try {
-            require('dsh-dream-skin');
-            standaloneDreamSkin = true;
-          } catch {
-            /* Standalone dream-skin client is absent — Auriga owns appearance. */
-          }
-          if (
-            !standaloneDreamSkin &&
-            typeof appearance?.install === 'function'
-          ) {
-            appearance.install(ctx);
-          }
-        } catch {
-          /* client.js loaded alone (tests) — appearance bundle optional. */
-        }
         effect(
           () =>
             ctx.slots.inject('main', () => {
@@ -18770,6 +18854,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             }),
           'auriga-shell: main',
         );
+        if (appearance && themeState.enabled) {
+          void Promise.resolve()
+            .then(startAppearance)
+            .catch(() => {
+              themeState.failed = true;
+              emit();
+            });
+        }
         // Model providers, discovery, editing and streams belong to DSH's
         // native Models settings and llm-pi-ai; no Auriga model UI is mounted.
         const dispose = () => {
@@ -18784,6 +18876,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           timers.clear();
           cleanups.reverse().forEach((cleanup) => cleanup());
           cleanups.length = 0;
+          void stopAppearance().catch(() => {});
           listeners.clear();
           state.toast = undefined;
         };

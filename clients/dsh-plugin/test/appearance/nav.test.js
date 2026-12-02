@@ -5,8 +5,12 @@ import vm from 'node:vm';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
 
-async function fixture() {
+async function fixture({ enabled, standalone = false } = {}) {
   const dom = new JSDOM('<!doctype html>', { url: 'http://127.0.0.1:12345/' });
+  if (enabled !== undefined)
+    dom.window.localStorage.setItem('auriga.theme.enabled', String(enabled));
+  dom.window.localStorage.setItem('dsh-dream-skin:skin', 'ivory');
+  let active = 0;
   let module;
   let values = [];
   let effects = [];
@@ -73,6 +77,14 @@ async function fixture() {
     if (name === 'react') return React;
     if (name === '@deepseek-ai/dsh-client-ui-primitives')
       return { Modal: function Modal() {} };
+    if (name === 'auriga-dsh/appearance')
+      return {
+        __aurigaAppearanceInject: ['slots', 'locale', 'theme'],
+        install() {
+          active++;
+        },
+      };
+    if (standalone && name === 'dsh-dream-skin') return {};
     throw new Error(name);
   });
   const slots = new Map();
@@ -101,6 +113,11 @@ async function fixture() {
       },
     },
     on: () => () => {},
+    inject(dependencies, apply) {
+      if (!dependencies.includes('theme')) return;
+      apply();
+      return { dispose: () => active-- };
+    },
     effect: (fn) => fn(),
     get: () => undefined,
   };
@@ -111,6 +128,23 @@ async function fixture() {
     slots,
     slotOptions,
     dictionaries,
+    active: () => active,
+    preference: (key) => dom.window.localStorage.getItem(key),
+    theme() {
+      const props = { renderSlot: (name) => name };
+      cursor = 0;
+      const first = slots.get('main')(props);
+      first.props.onTabChange('appearance');
+      cursor = 0;
+      const tree = slots.get('main')(props);
+      const panel = tree.children.find(
+        (child) => child?.props?.id === 'auriga-panel-appearance',
+      );
+      const page = panel.children.find(
+        (child) => typeof child?.type === 'function',
+      );
+      return page.type(page.props);
+    },
     close: () => {
       for (const v of values) v?.cleanup?.();
       dispose?.();
@@ -119,15 +153,47 @@ async function fixture() {
   };
 }
 
-test('Auriga shell registers appearance as a first-level Activity Bar route', async () => {
+test('Auriga registers Theme as a first-level Activity Bar route', async () => {
   const f = await fixture();
   try {
-    assert.equal(f.dictionaries.zh.tab_appearance, '外观');
-    assert.equal(f.dictionaries.en.tab_appearance, 'Appearance');
+    assert.equal(f.dictionaries.zh.tab_appearance, '主题');
+    assert.equal(f.dictionaries.en.tab_appearance, 'Theme');
     const main = f.slotOptions.get('main');
     assert.ok(main?.children?.['auriga.appearance.body']);
     assert.equal(main.children['auriga.appearance.body'].kind, 'single');
   } finally {
     f.close();
+  }
+});
+
+test('the theme switch unloads and restores only the Auriga appearance scope', async () => {
+  const f = await fixture();
+  const toggle = () => f.theme().children[0].children[1];
+  try {
+    assert.equal(f.active(), 1);
+    assert.equal(toggle().props['aria-checked'], 'true');
+    await toggle().props.onClick();
+    assert.equal(f.active(), 0);
+    assert.equal(toggle().props['aria-checked'], 'false');
+    assert.equal(f.preference('auriga.theme.enabled'), 'false');
+    assert.equal(f.preference('dsh-dream-skin:skin'), 'ivory');
+    assert.ok(!f.theme().children.includes('auriga.appearance.body'));
+    await toggle().props.onClick();
+    assert.equal(f.active(), 1);
+    assert.equal(toggle().props['aria-checked'], 'true');
+    assert.equal(f.preference('auriga.theme.enabled'), 'true');
+    assert.ok(f.theme().children.includes('auriga.appearance.body'));
+  } finally {
+    f.close();
+  }
+  for (const options of [{ enabled: false }, { standalone: true }]) {
+    const restored = await fixture(options);
+    try {
+      assert.equal(restored.active(), 0);
+      const page = restored.theme();
+      assert.ok(!page.children.includes('auriga.appearance.body'));
+    } finally {
+      restored.close();
+    }
   }
 });

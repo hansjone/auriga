@@ -2296,7 +2296,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/** Fetch the host state at boot and adopt keys not written this session. */
-		async function loadFromHost() {
+		async function loadFromHost(owner) {
 			// Blue-team T2/A4 + post-release review 🟠-1: the probe must not hang
 			// forever — a stalled host (accepts the connection, never answers, or
 			// delivers headers but stalls the body) would keep the push gate shut
@@ -2326,6 +2326,7 @@ window.__ModuleLoader__.load({
 			} catch {
 				// host unreachable / timed out — keep using localStorage
 				clearTimeout(timeoutId);
+				if (!holdsPageOwner(owner)) return;
 				// A timed-out probe's rejection is already consumed by the race;
 				// nothing else can observe it. Release the gate and bail.
 				settleHostProbe();
@@ -2348,6 +2349,7 @@ window.__ModuleLoader__.load({
 				return;
 			}
 			clearTimeout(timeoutId);
+			if (!holdsPageOwner(owner)) return;
 			timeoutId = null;
 			try {
 				if (parsed === null || typeof parsed !== "object" || parsed.ok !== true || typeof parsed.value !== "object" || parsed.value === null) {
@@ -10831,7 +10833,7 @@ window.__ModuleLoader__.load({
 			ensureMaterialStyle(ctx);
 			// The settings row renders exactly one <select>. Its list is centred from the sheet
 			// above: ::picker(select) is a pseudo-element, so an inline style cannot reach it.
-			ensureSelectStyle();
+			const selectStyle = ensureSelectStyle();
 			// Issue #110: publish the low-power switch before the first wallpaper
 			// render, so a restart does not paint one blurred frame first.
 			applyPerformanceMode();
@@ -11010,6 +11012,13 @@ window.__ModuleLoader__.load({
 				if (!holdsPageOwner(owner)) return;
 				teardownWallpaper();
 				teardownMaterial();
+				selectStyle.remove();
+				const root = document.documentElement;
+				root.removeAttribute(SCHEME_ATTR);
+				root.removeAttribute("data-dsh-material");
+				for (const variable of [COMPOSER_FILL_VAR, LIQUID_THICKNESS_VAR, GLASS_BLUR_VAR, GLASS_TONE_VAR, GLASS_TINT_VAR, MODAL_FILL_VAR]) {
+					root.style.removeProperty(variable);
+				}
 				// The low-power flag is ours; leaving it behind would keep the host's
 				// own glass flat after the plugin is gone (same residue rule as the
 				// material sheet).
@@ -12066,7 +12075,7 @@ window.__ModuleLoader__.load({
 			// per-launch random port (which changes the origin and would
 			// otherwise orphan the localStorage copy).
 			onHostReady = myOnHostReady;
-			loadFromHost();
+			loadFromHost(owner);
 			// B-4: apply() ran to completion — only now may the snapshot say
 			// "ready". The async host adoption re-publishes later and inherits
 			// this flag (publishStatus merges, never retracts).
@@ -12197,7 +12206,6 @@ window.__ModuleLoader__.load({
     style.textContent = css
     sheetEl = style
   }
-  ensureSheet()
   var scheduled = false
   var sync = function () {
     // T9: the ONE live gate of the wake path. A wake queued (rAF or the 120ms
@@ -12318,7 +12326,14 @@ window.__ModuleLoader__.load({
       }
       var st = publishedState()
       if (st && st.armed === true) return
-      if (!document.body) { report(0, 0, 0); return }
+      if (!document.body) {
+        if (dclHandler === null) {
+          dclHandler = function () { dclHandler = null; arm() }
+          document.addEventListener("DOMContentLoaded", dclHandler, { once: true })
+        }
+        report(0, 0, 0)
+        return
+      }
       var moNew = null
       try {
         moNew = new MutationObserver(wake)
@@ -12331,17 +12346,7 @@ window.__ModuleLoader__.load({
       sync()
     } catch {}
   }
-  arm()
-  // A copy that ran before <body> parsed still has to hook the page later, instead
-  // of leaving the icon un-replaced for the whole session (the 9.29.0 behaviour).
-  // The handle is kept so dispose can DETACH it (T9) — a pending recovery that
-  // fired after teardown used to re-arm the hook of an unmounted fiber.
-  if (!owned && !document.body) {
-    dclHandler = function () { dclHandler = null; arm() }
-    try {
-      document.addEventListener("DOMContentLoaded", dclHandler, { once: true })
-    } catch {}
-  }
+  report(0, 0, 0)
   } catch {}
 })()
 

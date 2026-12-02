@@ -200,8 +200,56 @@ if (!client.includes('sessionAlive')) {
   );
 }
 
-// Prevent cordis from auto-activating this as a second client plugin.
-// Auriga's client explicitly calls exports.install(ctx).
+// A late host response may only update the preference cache for its page owner.
+client = client.replace(
+  'async function loadFromHost() {',
+  'async function loadFromHost(owner) {',
+);
+client = client.replace(
+  '\t\t\t\tclearTimeout(timeoutId);\n\t\t\t\t// A timed-out probe',
+  '\t\t\t\tclearTimeout(timeoutId);\n\t\t\t\tif (!holdsPageOwner(owner)) return;\n\t\t\t\t// A timed-out probe',
+);
+client = client.replace(
+  '\t\t\tclearTimeout(timeoutId);\n\t\t\ttimeoutId = null;\n\t\t\ttry {',
+  '\t\t\tclearTimeout(timeoutId);\n\t\t\tif (!holdsPageOwner(owner)) return;\n\t\t\ttimeoutId = null;\n\t\t\ttry {',
+);
+client = client.replace('\t\t\tloadFromHost();', '\t\t\tloadFromHost(owner);');
+
+// The host can unload our theme while keeping the rest of the shell active.
+client = client.replace(
+  '\t\t\tensureSelectStyle();',
+  '\t\t\tconst selectStyle = ensureSelectStyle();',
+);
+client = client.replace(
+  '\t\t\t\tteardownMaterial();',
+  `\t\t\t\tteardownMaterial();
+				selectStyle.remove();
+				const root = document.documentElement;
+				root.removeAttribute(SCHEME_ATTR);
+				root.removeAttribute("data-dsh-material");
+				for (const variable of [COMPOSER_FILL_VAR, LIQUID_THICKNESS_VAR, GLASS_BLUR_VAR, GLASS_TONE_VAR, GLASS_TINT_VAR, MODAL_FILL_VAR]) {
+					root.style.removeProperty(variable);
+				}`,
+);
+// Publish the lifecycle callbacks without arming before the user preference is read.
+client = client.replace('  ensureSheet()\n  var scheduled', '  var scheduled');
+client = client.replace(
+  / {2}arm\(\)\n {2}\/\/ A copy that ran before <body>[\s\S]*?\n {2}}\n {2}} catch \{\}/,
+  '  report(0, 0, 0)\n  } catch {}',
+);
+client = client.replace(
+  '      if (!document.body) { report(0, 0, 0); return }',
+  `      if (!document.body) {
+        if (dclHandler === null) {
+          dclHandler = function () { dclHandler = null; arm() }
+          document.addEventListener("DOMContentLoaded", dclHandler, { once: true })
+        }
+        report(0, 0, 0)
+        return
+      }`,
+);
+
+// Auriga's client explicitly calls exports.install(ctx) from its own scope.
 client = client.replace(
   'exports.apply = apply;\n\t\texports.inject = inject;',
   'exports.install = apply;\n\t\texports.apply = function aurigaAppearanceNoop() {};\n\t\texports.inject = [];\n\t\texports.__aurigaAppearanceInject = inject;',
