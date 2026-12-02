@@ -6234,22 +6234,6 @@ window.__ModuleLoader__.load({
             /* Older hosts without settings.launcher keep their default footer. */
           }
         }, 'auriga-shell: account launcher');
-        effect(
-          () =>
-            ctx.slots.inject('settings.section', () =>
-              ctx.slots.register(
-                {
-                  name: 'settings.section',
-                  id: 'auriga-dsh',
-                  order: 50,
-                  label: () => t('panel'),
-                  locale: NS,
-                },
-                () => h(Settings, { embedded: true }),
-              ),
-            ),
-          'auriga-shell: settings section',
-        );
         effect(() => {
           try {
             return ctx.slots.inject('shell.overlay', () => {
