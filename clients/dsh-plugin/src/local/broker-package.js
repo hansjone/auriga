@@ -312,14 +312,18 @@ async function inheritedDescriptor() {
   descriptorPending = (async () => {
     // Prefer the live parent Node control IPC when available to avoid waiting
     // on Windows anonymous-pipe fd3 timing races (5-8s timeouts).
+    let triedControl = false;
     if (process.connected && typeof process.send === 'function') {
+      triedControl = true;
       const fromControl = await requestControlDescriptor();
       if (fromControl) return fromControl;
     }
     const fromFd3 = await readFd3Descriptor(3000);
     if (fromFd3) return fromFd3;
-    const fromControl = await requestControlDescriptor();
-    if (fromControl) return fromControl;
+    if (!triedControl) {
+      const fromControl = await requestControlDescriptor();
+      if (fromControl) return fromControl;
+    }
     return undefined;
   })();
   try {
