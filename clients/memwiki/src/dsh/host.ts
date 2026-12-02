@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { makeRoutes } from './routes.ts'
 import { MemwikiSettingsService } from './service.ts'
+import { installMemorySkill } from '../skill.ts'
 
 interface HostContext extends Context {
   webServer: { register(route: WebRoute): () => void }
@@ -52,4 +53,5 @@ export async function installMemory(context: Context): Promise<void> {
   // Use DSH's existing MCP bridge under Auriga's lifecycle, without a profile row.
   const bridge = await import('@deepseek-ai/dsh-mcp-client')
   await ctx.plugin(bridge, memoryMcpConfig())
+  installMemorySkill(ctx)
 }

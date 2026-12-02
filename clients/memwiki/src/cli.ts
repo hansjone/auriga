@@ -21,7 +21,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const pkgRoot = path.resolve(here, '..')
 const cliJs = path.join(here, 'cli.js')
 
-const HELP = `dsh-memwiki — 多个 AI 共用的记忆 wiki
+const HELP = `dsh-memwiki — Markdown 记忆库
 
 用法：
   dsh-memwiki init [dir] [--name <名>] [--git]

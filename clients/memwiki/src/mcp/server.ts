@@ -8,7 +8,7 @@ import type { MetaPatch, PageType, WriteOp } from '../types.ts'
 import { MemwikiError, PAGE_TYPES } from '../types.ts'
 import { SecretStore } from '../secrets/store.ts'
 
-const INSTRUCTIONS = `共享记忆 wiki 规则：
+const INSTRUCTIONS = `记忆库使用规则：
 1. 任务开始调用 memwiki_context；写入前先 memwiki_search。
 2. 一个事实一个归属；纠正优先于补充，只写当前正确说法。
 3. 页面不写凭据值，只写 secret:<名字>；写入时用 verify 参数顺带核实，旧页仅核实时用 memwiki_verify。
@@ -127,7 +127,7 @@ export function createMemwikiServer(wiki: Memwiki | undefined, secrets?: SecretS
   }
 
   registerTool('memwiki_context', {
-    description: '返回共享记忆库的精简目录（每页一行摘要，置顶页、规则、用户偏好和当前项目的页面在前）。任务开始时先调用一次，了解已有哪些知识；会话开始已注入过目录就不用再调。',
+    description: '返回当前记忆库的精简目录（每页一行摘要，置顶页、规则、用户偏好和当前项目的页面在前）。需要回忆时先查询，会话已取得目录时可复用。',
     inputSchema: {
       project: z.string().optional().describe('当前项目名，等于项目 git 根目录的目录名（如 netx）；该项目的页面会排在前面'),
     },
@@ -206,7 +206,7 @@ export function createMemwikiServer(wiki: Memwiki | undefined, secrets?: SecretS
       heading: z.string().optional().describe('section 要替换的标题；append 时表示追加到这一节末尾'),
       meta: z.record(z.string(), z.unknown()).optional().describe('页头字段对象，如 {"type":"howto","tags":["windows"]}；tags/aliases 必须是字符串数组；值为 null 表示删除该字段'),
       title: z.string().optional().describe('页面标题；create 必填，任何模式均可修改'),
-      summary: z.string().optional().describe('一句话摘要（≤120 个字符，超了会被拒；能单独看懂，会出现在所有 AI 的开场目录里）；create 必填，任何模式均可修改'),
+      summary: z.string().optional().describe('一句话摘要（≤120 个字符，超了会被拒；须能独立理解，会出现在记忆库目录里）。create 必填，任何模式均可修改'),
       force: z.boolean().optional().describe('create：确实是不同主题时跳过相似拦截；必须写明 reason'),
       reason: z.string().describe('为什么写/改，会记进日志和 git 提交'),
       source: z.string().optional().describe('依据，如 session:claude/<会话ID>、file:netx/README.md、url:https://...'),

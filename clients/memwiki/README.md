@@ -11,3 +11,5 @@
 Git 不影响 Markdown、全文搜索、MCP、月度日志和回收站。可以在「版本管理」启用本地提交，再按需添加远程仓库。自动推送默认关闭，各记忆库独立保存选项。合并操作将源页备份到回收站。
 
 在安装目录运行 `bin\auriga-desktop.cmd memwiki setup codex` 可生成外部 Agent 的 MCP 接入配置。也可选 `claude` 或 `cursor`。配置使用当前实际目录。切换 Vault 或更换桌面发行版后，重新生成外部客户端的配置并重新连接。
+
+Auriga 桌面启动时通过 DSH Skill Registry 注册内置的 `memwiki` Skill，供本机桌面用户查询和记录个人记忆。内置 Skill 随桌面版本更新。
