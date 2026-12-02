@@ -62,6 +62,16 @@ test('vendored client keeps late host-restore ownership across dispose races', (
     /if \(onHostReady === myOnHostReady\) onHostReady = null/,
   );
   assert.match(client, /onHostReady = myOnHostReady/);
+  assert.match(client, /async function loadFromHost\(owner\)/);
+  assert.match(client, /loadFromHost\(owner\);/);
+  assert.equal(
+    [
+      ...client.matchAll(
+        /clearTimeout\(timeoutId\);\s+if \(!holdsPageOwner\(owner\)\) return;/g,
+      ),
+    ].length,
+    2,
+  );
   assert.doesNotMatch(
     client,
     /if \(typeof onHostReady === 'function'\) onHostReady = null/,
