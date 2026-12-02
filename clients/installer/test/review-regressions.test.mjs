@@ -117,6 +117,7 @@ for (const mode of ['roots', 'stale-envelope', 'unknown-ledger'])
     }
     await f.s.prepare();
     assert(f.s.privateOnly);
+    assert.notEqual((await f.s.reconcile(true)).sharedSkillsUnused, true);
     assert.equal(f.s.guardian.read(), null);
     assert(!existsSync(join(f.s.guardian.directory, 'high-watermarks.json')));
   });
@@ -151,6 +152,7 @@ test('ordinary first shared activation authorizes staging without stopping the r
   durableJson(join(f.directory, 'ledger.json'), f.ledger);
   await f.s.prepare();
   assert.equal(f.s.privateOnly, true);
+  assert.equal((await f.s.reconcile(true)).sharedSkillsUnused, true);
   assert.equal(f.s.guardian.read(), null);
   assert.equal(f.s.guardian.cleared(), true);
 

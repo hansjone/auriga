@@ -145,3 +145,57 @@ test('launch stops after initial apply when control already requested stop', asy
   assert.equal(updateMod.calls, 1);
   assert.equal(events.length, 0);
 });
+
+test('launch stays quiet for unused shared skills and warns for an actual disable', async (t) => {
+  const base = tempBase(t),
+    root = join(base, 'app'),
+    dataHome = join(base, 'home'),
+    runtime = join(base, 'runtime');
+  const payload = buildPayload(base);
+  install({ payload: payload.dir, root, dataHome, smoke: () => {} });
+  cpSync(new URL('../runtime/', import.meta.url), runtime, { recursive: true });
+  writeFileSync(
+    join(runtime, 'process-tree.mjs'),
+    `export class ProcessTree {
+      record = { children: [] };
+      singleton() { return () => {}; }
+      async stopTree() {}
+    }
+    export function assertNTFS() {}
+    export function processIdentity() { return null; }
+    export function sameProcess() { return false; }
+    export let notices = 0;
+    export function notifyPrivateOnly() { notices++; }
+    export function notifySharedRestart() {}`,
+  );
+  writeFileSync(
+    join(runtime, 'supervisor.mjs'),
+    `export let unused = true;
+    export function simulateDisable() { unused = false; }
+    export class Supervisor {
+      privateOnly = true;
+      guardian = { read: () => unused ? null : { guardian: { state: 'private_only' } } };
+      async prepareForUpdate() {}
+      async prepare() {}
+      async reconcile() { return { privateOnly: true, sharedSkillsUnused: unused }; }
+    }
+    export function packagedTrust() { return null; }`,
+  );
+  writeFileSync(
+    join(runtime, 'desktop-supervision.mjs'),
+    'export async function superviseDsh() { return 0; }',
+  );
+  const load = (path) => import(pathToFileURL(join(runtime, path)));
+  const [{ launch }, processTree, supervisor] = await Promise.all([
+    load('core.mjs'),
+    load('process-tree.mjs'),
+    load('supervisor.mjs'),
+  ]);
+
+  assert.equal(await launch({ root }), 0);
+  assert.equal(await launch({ root }), 0);
+  assert.equal(processTree.notices, 0);
+  supervisor.simulateDisable();
+  assert.equal(await launch({ root }), 0);
+  assert.equal(processTree.notices, 1);
+});
