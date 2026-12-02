@@ -61,20 +61,24 @@ export async function startDesktopAuth({
   fetcher = globalThis.fetch,
   resolveWsAgent,
 }) {
-  const originFile = safePath(join(root, 'desktop-origin.json'));
-  if (!existsSync(originFile)) return undefined;
-  const installation = JSON.parse(readFileSync(originFile, 'utf8'));
-  const origin = installation.origin;
-  const helper = shellHelperPath();
-  const vault = new Vault(join(dataHome, 'auriga', 'shell-auth'), helper);
   let broker, ipc, loopback, business;
-  const log = createLog(join(dataHome, 'auriga', 'logs'), helper, () => {
-    const identity = broker?.projection?.identity;
-    return identity
-      ? { tenantId: identity.tenantId, providerId: identity.providerId }
-      : {};
-  });
+  let stage = 'binding';
   try {
+    const originFile = safePath(join(root, 'desktop-origin.json'));
+    if (!existsSync(originFile)) return undefined;
+    const installation = JSON.parse(readFileSync(originFile, 'utf8'));
+    const origin = installation.origin;
+    const helper = shellHelperPath();
+    stage = 'vault';
+    const vault = new Vault(join(dataHome, 'auriga', 'shell-auth'), helper);
+    stage = 'diagnostics';
+    const log = createLog(join(dataHome, 'auriga', 'logs'), helper, () => {
+      const identity = broker?.projection?.identity;
+      return identity
+        ? { tenantId: identity.tenantId, providerId: identity.providerId }
+        : {};
+    });
+    stage = 'broker';
     broker = new Broker({
       platform: createPlatform(
         trustedConfig({
@@ -92,8 +96,11 @@ export async function startDesktopAuth({
       openBrowser,
       log,
     });
+    stage = 'initialize';
     await broker.initialize();
+    stage = 'loopback';
     loopback = await createLoopback({ broker, validate: valid, onSkipLogin });
+    stage = 'business';
     business = new BusinessProxy(
       broker,
       fetcher,
@@ -111,6 +118,7 @@ export async function startDesktopAuth({
         ...(resolveWsAgent ? { resolveWsAgent } : {}),
       },
     );
+    stage = 'ipc';
     ipc = await startIpc({ helper, broker, business });
     let lastWall = Date.now();
     const timer = setInterval(() => {
@@ -147,10 +155,18 @@ export async function startDesktopAuth({
       },
     };
   } catch (error) {
-    await ipc?.close();
-    await loopback?.close();
-    business?.close();
-    await broker?.close();
-    throw error;
+    // Do not lose the failing stage (or leave later resources open) when a
+    // partially initialized component also fails its close. Never log raw errors.
+    for (const resource of [ipc, loopback, business, broker]) {
+      try {
+        await resource?.close();
+      } catch {
+        // Preserve the startup failure for the owning launcher.
+      }
+    }
+    const failure =
+      error instanceof Error ? error : new Error('shell startup failed');
+    failure.aurigaStartupStage = stage;
+    throw failure;
   }
 }

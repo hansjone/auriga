@@ -133,17 +133,36 @@ export class Vault {
     safePath(this.file);
     if (!existsSync(this.file)) return null;
     if (lstatSync(this.file).size > 1048576) throw new Error('vault limit');
-    return JSON.parse(
-      this.crypt('unprotect', readFileSync(this.file)).toString('utf8'),
-    );
+    const encrypted = readFileSync(this.file);
+    let plaintext;
+    try {
+      plaintext = this.crypt('unprotect', encrypted);
+    } catch (error) {
+      if (process.platform !== 'win32' || error.status !== 3) throw error;
+      // Only discard rejected DPAPI data if CurrentUser storage itself works.
+      const probe = randomBytes(32);
+      if (!this.crypt('unprotect', this.crypt('protect', probe)).equals(probe))
+        throw new Error('protected credential storage unavailable');
+      try {
+        plaintext = this.crypt('unprotect', encrypted);
+      } catch (retryError) {
+        if (retryError.status !== 3) throw retryError;
+        safePath(this.file);
+        if (!readFileSync(this.file).equals(encrypted))
+          throw new Error('vault changed');
+        // The unreadable record could be an explicit logout. Restore the
+        // existing signed-out state atomically, including across restarts.
+        const recovered = { manualLoginRequired: true, revocations: [] };
+        await this.save(recovered);
+        return recovered;
+      }
+    }
+    return JSON.parse(plaintext.toString('utf8'));
   }
   async save(value) {
     safePath(this.directory);
     safePath(this.file);
-    const encrypted = this.crypt(
-      'protect',
-      Buffer.from(JSON.stringify(value)),
-    );
+    const encrypted = this.crypt('protect', Buffer.from(JSON.stringify(value)));
     const temp = join(dirname(this.file), randomUUID() + '.tmp');
     try {
       writeFileSync(temp, encrypted, { flag: 'wx', mode: 0o600 });

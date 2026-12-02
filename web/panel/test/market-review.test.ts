@@ -132,7 +132,7 @@ it('lists manually installed local resources even without platform installation 
 
 it.each([
   [undefined, 'Installed · Version unconfirmed'],
-  ['0.9.0', 'Installed · Local version 0.9.0'],
+  ['0.9.0', 'Update available · 0.9.0 → 1.0.0'],
 ])(
   'never offers blind installation for locally present version %s',
   async (localVersion, label) => {

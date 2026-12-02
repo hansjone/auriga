@@ -12443,7 +12443,7 @@ window.__ModuleLoader__.load({
       unsupported: '协议不受支持，请升级插件。',
       verification: '界面清单验证未通过，请检查受信发行配置。',
       unavailable: '暂时无法加载，请稍后重试。',
-      inbox: '系统收件箱',
+      inbox: '邮件',
       consent: '首联授权',
       consentMissing: '首联授权尚未接入当前宿主。',
       external: '外部消息',
@@ -12492,7 +12492,7 @@ window.__ModuleLoader__.load({
       tab_mine_short: '资源',
       tab_team: 'Team 工具',
       tab_team_short: '团队',
-      tab_inbox: '收件箱',
+      tab_inbox: '邮件',
       tab_settings: '设置',
       tab_appearance: '主题',
       tab_memwiki: '记忆',
@@ -12711,7 +12711,7 @@ window.__ModuleLoader__.load({
       verification:
         'UI manifest verification failed. Check the trusted release configuration.',
       unavailable: 'Temporarily unavailable. Try again later.',
-      inbox: 'System inbox',
+      inbox: 'Mail',
       consent: 'First-contact authorization',
       consentMissing:
         'First-contact authorization is not connected to this host.',
@@ -12763,7 +12763,7 @@ window.__ModuleLoader__.load({
       tab_mine_short: 'Library',
       tab_team: 'Team tools',
       tab_team_short: 'Team',
-      tab_inbox: 'Inbox',
+      tab_inbox: 'Mail',
       tab_settings: 'Settings',
       tab_appearance: 'Theme',
       tab_memwiki: 'Memory',
@@ -15372,7 +15372,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           } else if (path === 'auriga/uac/logout') {
             signedOutRoute = 'auriga/uac/status';
           }
-          identityChanged(signedOutRoute);
+          // The modal consumes pending QR results directly. Waking every
+          // identity subscriber on each waiting poll only duplicates status GETs.
+          if (
+            path !== 'auriga/uac/poll' ||
+            value?.state !== 'signed_out' ||
+            !['waiting', 'scanned', 'verifying'].includes(
+              value?.challenge?.state,
+            )
+          )
+            identityChanged(signedOutRoute);
           return value;
         };
         // Native host controls when the public primitives expose them;

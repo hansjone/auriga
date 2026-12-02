@@ -547,6 +547,9 @@ dd {
   min-width: 0;
   height: 100%;
 }
+.resource-card[data-package-id][tabindex='0']:not([aria-disabled='true']) {
+  cursor: pointer;
+}
 .resource-card-top {
   display: flex;
   align-items: flex-start;

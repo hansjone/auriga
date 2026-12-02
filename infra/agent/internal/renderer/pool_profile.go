@@ -296,7 +296,6 @@ func validatePoolConfig(row poolProfileRow) error {
 		"tools":                     {"mode": "native", "maxParallelSubCalls": 1},
 		"agent-loop":                {"agents": []any{}, "maxParallelToolCalls": 1},
 		"agent-preset-registry":     {"default": "auriga-shared"},
-		"agent-default-model":       {"provider": "auriga-shared", "model": "auriga"},
 		"skill-filesystem":          {"providerName": "auriga-shared", "includeDefaultRoots": false, "customSkillDirs": []any{"/run/auriga/skills-active/current"}},
 		"credentials-local":         {"path": "/home/dsh/.host/.dsh/shared-host-credentials.yaml", "watch": false},
 		"client-connection":         {"trustedHosts": []any{}},
@@ -305,6 +304,14 @@ func validatePoolConfig(row poolProfileRow) error {
 	}
 	var expected map[string]any
 	switch row.Name {
+	case "@deepseek-ai/dsh-agent-default-model":
+		// Profiles created before the shared default was renamed use "auto".
+		// Both forms must still match the entire approved config.
+		model := "auriga"
+		if row.Config["model"] == "auto" {
+			model = "auto"
+		}
+		expected = map[string]any{"provider": "auriga-shared", "model": model}
 	case SharedBrowserModule:
 		expected = map[string]any{"distIndex": SharedFrontendIndex}
 	case "auriga-dsh/shared-ports":

@@ -22,6 +22,8 @@ See the [integration boundary and regression requirements](../../docs/dev/plugin
 
 ## Shell authentication migration status
 
+Auriga Desktop owns its platform broker and credential store. Reloading its plugin reconnects to the launcher over private IPC. On Windows, a plugin installed directly in native DSH can still start its packaged broker after the user configures the platform address. The two installations keep their existing credentials separately.
+
 The plugin inherits the authenticated shell snapshot through C's private broker.
 Its sidebar/settings actions open or cancel shell login and request logout; it
 ships no login HTML, password/TOTP form or plugin-owned browser session. Native

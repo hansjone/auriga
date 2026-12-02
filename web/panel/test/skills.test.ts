@@ -121,6 +121,68 @@ it('offers a next step for empty skill markets and installations', async () => {
 async function settle() {
   for (let n = 0; n < 8; n++) await Promise.resolve();
 }
+it('renders market cards without rescanning the installation inventory', async () => {
+  const { SkillPanel } = await import('../src/SkillPanel');
+  const packages = Array.from({ length: 12 }, (_, i) => ({
+    id: `market-${i}`,
+    name: `Market ${i}`,
+    kind: 'skill',
+  }));
+  let reads = 0;
+  const items = Array.from({ length: 500 }, (_, i) => ({
+    ...row,
+    resource: {
+      ...row.resource,
+      installationMode: i === 498 ? 'required' : 'default',
+      identity: {
+        ...identity,
+        get packageId() {
+          reads++;
+          return i >= 498 ? packages[0].id : `other-${i}`;
+        },
+      },
+    },
+  }));
+  let inventory = items;
+  const root = document.createElement('div');
+  const panel = new SkillPanel(
+    root,
+    {
+      mode: 'connect',
+      protocol: 1,
+      locale: 'en',
+      fetch: async (path: string) => {
+        if (path === 'catalog/installations') {
+          const response = Response.json({});
+          vi.spyOn(response, 'json').mockResolvedValue({ items: inventory });
+          return response;
+        }
+        return Response.json({ items: packages, total: packages.length });
+      },
+    },
+    false,
+  );
+  try {
+    const firstCard = () => root.querySelector('[data-package-id="market-0"]');
+    await vi.waitFor(() =>
+      expect(firstCard()?.textContent).toContain('required'),
+    );
+    expect(root.querySelectorAll('article.resource-card')).toHaveLength(12);
+    expect(reads).toBeLessThanOrEqual(items.length);
+    reads = 0;
+    panel.render();
+    expect(reads).toBe(0);
+    inventory = [];
+    clickRefresh(root);
+    await vi.waitFor(() =>
+      expect(firstCard()?.textContent).not.toContain('required'),
+    );
+    expect(firstCard()).not.toBeNull();
+  } finally {
+    panel.dispose();
+  }
+});
+
 it.each([false, true])(
   'keeps failed installation capability unknown (mine=%s)',
   async (mine) => {

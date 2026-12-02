@@ -10,6 +10,7 @@ import {
   rm,
 } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createShellClientTransport } from './shell-client-transport.js';
 import { randomUUID } from 'node:crypto';
 import { fstatSync, createReadStream } from 'node:fs';
 import { isatty } from 'node:tty';
@@ -228,7 +229,7 @@ async function readFd3Descriptor(timeoutMs = 8000) {
 /**
  * Renegotiate the shell-auth descriptor over the private parent Node IPC
  * channel when the one-shot fd3 handoff did not arrive or the plugin reloaded.
- * @param {{channel?:{connected?:boolean,send?:Function,on?:Function,off?:Function},timeoutMs?:number,attempts?:number}} [options]
+ * @param {{channel?:{connected?:boolean,send?:Function,on?:Function,off?:Function},timeoutMs?:number,attempts?:number,manualRetry?:boolean}} [options]
  */
 export async function requestControlDescriptor(options = {}) {
   const channel = options.channel ?? process;
@@ -275,7 +276,11 @@ export async function requestControlDescriptor(options = {}) {
       channel.on?.('disconnect', onDisconnect);
       try {
         channel.send?.(
-          { aurigaDesktop: 'shell-descriptor-request', requestId },
+          {
+            aurigaDesktop: 'shell-descriptor-request',
+            requestId,
+            ...(options.manualRetry === true ? { manualRetry: true } : {}),
+          },
           (/** @type {any} */ error) => {
             if (error) finish(undefined);
           },
@@ -431,7 +436,64 @@ export async function writeBrokerInstallation(root, config, options = {}) {
 
 /** @param {{directory?:string,config?:any,dataHome?:string}} [options] */
 export async function connectPackagedBroker(options = {}) {
-  let descriptor = await inheritedDescriptor();
+  const launcherOwned =
+    process.env.AURIGA_DESKTOP_AUTH_OWNER_PID === String(process.ppid);
+  let descriptor = launcherOwned ? undefined : await inheritedDescriptor();
+  // Older desktop launchers pass the descriptor on fd3. Only a genuinely
+  // standalone Windows installation owns a separate plugin vault.
+  const standalone =
+    !launcherOwned &&
+    !process.env.AURIGA_DESKTOP_ROOT &&
+    !process.env.AURIGA_DESKTOP_AUTH_OWNER_PID &&
+    process.platform === 'win32' &&
+    options.config?.platformOrigin &&
+    options.dataHome;
+  if (!launcherOwned && !descriptor && !standalone) return undefined;
+  const directory =
+    options.directory ??
+    fileURLToPath(new URL('../../shell-auth/', import.meta.url));
+  const artifact = await verifyBrokerPackage(directory);
+  const { connectIpc } = await import(
+    pathToFileURL(resolve(artifact.base, 'ipc.mjs')).href
+  );
+  const { requireValid } = await import(
+    pathToFileURL(resolve(artifact.base, 'schema.mjs')).href
+  );
+  const openDescriptor = async (/** @type {any} */ descriptor) => {
+    const unix =
+      descriptor.transport === 'unix' || process.platform === 'linux';
+    if (
+      descriptor.protocolVersion !== 1 ||
+      typeof descriptor.pipe !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(descriptor.capability)
+    )
+      throw new Error('broker descriptor invalid');
+    if (unix) {
+      if (
+        !/[/\\]auriga-shell-[a-f0-9]{32}\.sock$/.test(descriptor.pipe) ||
+        (descriptor.helperPath != null &&
+          typeof descriptor.helperPath !== 'string')
+      )
+        throw new Error('broker descriptor invalid');
+    } else {
+      const helper = artifact.manifest.files.find(
+        (/** @type {any} */ e) => e.path === 'windows/shell-helper.exe',
+      );
+      if (
+        !/^auriga-shell-[a-f0-9]{32}$/.test(descriptor.pipe) ||
+        typeof descriptor.helperPath !== 'string'
+      )
+        throw new Error('broker descriptor invalid');
+      const actual = await realpath(descriptor.helperPath);
+      if (
+        createHash('sha256')
+          .update(await readFile(actual))
+          .digest('hex') !== helper.sha256
+      )
+        throw new Error('broker helper version mismatch');
+    }
+    return connectIpc(descriptor);
+  };
   /** @type {import('node:child_process').ChildProcess|undefined} */ let child;
   const stop = () => {
     if (!child || child.exitCode !== null) return;
@@ -444,16 +506,7 @@ export async function connectPackagedBroker(options = {}) {
     owned.once('exit', () => clearTimeout(timer));
   };
   try {
-    if (
-      !descriptor &&
-      process.platform === 'win32' &&
-      options.config?.platformOrigin &&
-      options.dataHome
-    ) {
-      await verifyBrokerPackage(
-        options.directory ??
-          fileURLToPath(new URL('../../shell-auth/', import.meta.url)),
-      );
+    if (!descriptor && standalone && options.dataHome) {
       const root = join(options.dataHome, 'broker-installation');
       await writeBrokerInstallation(root, options.config);
       // Spawn only our packaged entry, with public storage paths on argv. The
@@ -496,57 +549,22 @@ export async function connectPackagedBroker(options = {}) {
         child?.once('message', received);
       });
     }
-    if (!descriptor) return undefined;
-    const directory =
-      options.directory ??
-      fileURLToPath(new URL('../../shell-auth/', import.meta.url));
-    const artifact = await verifyBrokerPackage(directory);
-    const unix =
-      descriptor.transport === 'unix' || process.platform === 'linux';
-    if (
-      descriptor.protocolVersion !== 1 ||
-      typeof descriptor.pipe !== 'string' ||
-      !/^[A-Za-z0-9_-]{43}$/.test(descriptor.capability)
-    )
-      throw new Error('broker descriptor invalid');
-    if (unix) {
-      if (
-        !/[/\\]auriga-shell-[a-f0-9]{32}\.sock$/.test(descriptor.pipe) ||
-        (descriptor.helperPath != null &&
-          typeof descriptor.helperPath !== 'string')
-      )
-        throw new Error('broker descriptor invalid');
-    } else {
-      const helper = artifact.manifest.files.find(
-        (/** @type {any} */ e) => e.path === 'windows/shell-helper.exe',
-      );
-      if (
-        !/^auriga-shell-[a-f0-9]{32}$/.test(descriptor.pipe) ||
-        typeof descriptor.helperPath !== 'string'
-      )
-        throw new Error('broker descriptor invalid');
-      const actual = await realpath(descriptor.helperPath);
-      if (
-        createHash('sha256')
-          .update(await readFile(actual))
-          .digest('hex') !== helper.sha256
-      )
-        throw new Error('broker helper version mismatch');
+    const ipc = launcherOwned
+      ? createShellClientTransport(
+          (manualRetry) =>
+            requestControlDescriptor({ attempts: 1, manualRetry }),
+          openDescriptor,
+        )
+      : await openDescriptor(descriptor);
+    if (child) {
+      const close = ipc.close.bind(ipc);
+      ipc.close = () => {
+        close();
+        stop();
+      };
+      child.once('exit', close);
+      child.on('error', close);
     }
-    const { connectIpc } = await import(
-      pathToFileURL(resolve(artifact.base, 'ipc.mjs')).href
-    );
-    const { requireValid } = await import(
-      pathToFileURL(resolve(artifact.base, 'schema.mjs')).href
-    );
-    const ipc = connectIpc(descriptor),
-      close = ipc.close.bind(ipc);
-    ipc.close = () => {
-      close();
-      stop();
-    };
-    child?.once('exit', () => close());
-    child?.on('error', () => close());
     return {
       ipc,
       validate: requireValid,

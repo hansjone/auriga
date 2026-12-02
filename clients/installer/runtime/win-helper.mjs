@@ -16,15 +16,45 @@ export function winHelperPath() {
   return existsSync(bundled) ? bundled : null;
 }
 
+// Log only process metadata: the probe's arguments and output can contain
+// local paths and process command lines (including credentials).
+export function runStartupProbe(helper, args, options, run = spawnSync) {
+  const { error, pid, status, signal, stdout } = run(helper, args, options);
+  if (!error && status === 0 && !signal) return stdout;
+  const childPid = Number.isInteger(pid) && pid > 0 ? pid : null;
+  const outcome =
+    error?.code === 'ETIMEDOUT'
+      ? 'timeout'
+      : error
+        ? childPid
+          ? 'execution-error'
+          : 'spawn-failed'
+        : signal
+          ? 'signaled'
+          : 'exited';
+  const fields = [`outcome=${outcome}`, `pid=${childPid ?? 'unavailable'}`];
+  if (error?.code) fields.push(`code=${error.code}`);
+  if (outcome === 'timeout') fields.push(`timeoutMs=${options.timeout}`);
+  if (Number.isInteger(status)) {
+    const hex = (status >>> 0).toString(16).toUpperCase().padStart(8, '0');
+    fields.push(`exit=${status}`, `exitHex=0x${hex}`);
+  }
+  if (signal) fields.push(`signal=${signal}`);
+  throw new Error(`auriga-win-helper.exe startup-probe: ${fields.join(' ')}`);
+}
+
 export function execWinHelper(args, { timeout = 15000 } = {}) {
   const helper = winHelperPath();
   if (!helper) return null;
-  return execFileSync(helper, args, {
+  const options = {
     encoding: 'utf8',
     timeout,
     windowsHide: true,
     maxBuffer: 32 * 1024 * 1024,
-  });
+  };
+  return args[0] === 'startup-probe'
+    ? runStartupProbe(helper, args, options)
+    : execFileSync(helper, args, options);
 }
 
 export function spawnWinHelper(args, { timeout = 60000 } = {}) {

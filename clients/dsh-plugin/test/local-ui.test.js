@@ -88,6 +88,23 @@ test('local packaged routes expose only unconfigured package metadata and fixed 
       assert.equal(code.headers['x-content-type-options'], 'nosniff');
     }
   }));
+test('bootstrap reads one fresh connection snapshot per request', async () =>
+  fixture(async ({ createLocalSurfaceHandler }) => {
+    let reads = 0;
+    const handler = createLocalSurfaceHandler({
+      mode: 'connect',
+      auth: { requestRejection() {} },
+      runtime: { status: () => ({ connected: ++reads === 1 }) },
+    });
+    for (const connected of [true, false]) {
+      const res = result();
+      handler({ method: 'GET', url: '/auriga/bootstrap' }, res);
+      const body = JSON.parse(res.body);
+      assert.equal(body.connection.connected, connected);
+      assert.equal(body.status, connected ? 'connected' : 'disconnected');
+    }
+    assert.equal(reads, 2);
+  }));
 test('local routes preserve native authentication, exact paths and read-only methods', async () =>
   fixture(async ({ createLocalSurfaceHandler }) => {
     for (const status of [401, 403]) {

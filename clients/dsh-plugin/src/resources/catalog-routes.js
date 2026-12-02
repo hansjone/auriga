@@ -265,7 +265,17 @@ export function catalogRoutes(options) {
           )
         )
           refuse('common.validation_failed');
-        if (!runtime.resourceIdentity) {
+        // Market cards can render platform metadata immediately. Their separate
+        // installations request supplies the local inventory, even when an old
+        // list summary needs a version manifest to identify its native package.
+        // Interactive detail and legacy callers keep native observations inline.
+        const summary =
+          (pathname === 'packages' ||
+            /^packages\/[a-f0-9-]{36}\/versions\/[a-f0-9-]{36}$/.test(
+              pathname,
+            )) &&
+          req.headers?.['x-auriga-catalog-view'] === 'summary';
+        if (!runtime.resourceIdentity && !summary) {
           const snapshot = await inventory();
           const rows = Array.isArray(value.items) ? value.items : [value];
           // Match against local inventory directly in memory (0 extra version RPCs).

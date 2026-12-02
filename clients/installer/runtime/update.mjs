@@ -670,8 +670,18 @@ export function createUpdater({
               return { ...state, available: null, checkId: randomUUID() };
             }
             const body = verified(envelope, state);
-            const version = current().version;
+            const active = current();
+            const version = active.version;
             const installed = compare(body.version, version) === 0;
+            // A standalone installation may have completed a previously failed
+            // update. Retire its live error, not the historical attempt/report.
+            const resolvedFailure =
+              installed &&
+              active.current === body.packageId &&
+              state.phase === 'failed' &&
+              state.lastAttempt?.result === 'failed' &&
+              state.lastAttempt.channel === channel &&
+              state.lastAttempt.targetVersion === body.version;
             const required = compare(version, body.minimumVersion) < 0;
             const alreadyQueued =
               pendingDigest !== null && releaseDigest(body) === pendingDigest;
@@ -711,6 +721,15 @@ export function createUpdater({
             }
             return {
               ...state,
+              ...(resolvedFailure && {
+                phase: 'idle',
+                error: null,
+                failure: null,
+                stage: null,
+                applyRetry: null,
+                downloadedBytes: 0,
+                totalBytes: 0,
+              }),
               channelWatermarks,
               available,
               requiredRelease: required ? envelope : null,

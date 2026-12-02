@@ -47,7 +47,7 @@ export async function createBroker({
   }
   const transport = ipc
     ? {
-        reconnect: () => ipc.reconnect?.(),
+        reconnect: (manualRetry = false) => ipc.reconnect?.(manualRetry),
         async send(/** @type {any} */ command) {
           validate('ShellAuthCommand', command);
           if (command.action !== 'subscribe') {

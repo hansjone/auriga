@@ -22,7 +22,11 @@ async function fixture(t) {
   await mkdir(local, { recursive: true });
   await mkdir(join(artifact, 'windows'), { recursive: true });
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
-  for (const name of ['broker-launcher.js', 'broker-package.js'])
+  for (const name of [
+    'broker-launcher.js',
+    'broker-package.js',
+    'shell-client-transport.js',
+  ])
     await copyFile(
       new URL('../src/local/' + name, import.meta.url),
       join(local, name),
