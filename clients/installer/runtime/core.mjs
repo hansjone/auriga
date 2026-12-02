@@ -1981,10 +1981,11 @@ async function launchLocked({
       statusTimer.unref();
       registerFallbackLogin(control, () => shellAuth, report);
     }
-    await supervisor.reconcile(true);
+    const sharedSkills = await supervisor.reconcile(true);
     if (
-      supervisor.privateOnly ||
-      supervisor.guardian.read()?.guardian.state === 'private_only'
+      !sharedSkills?.sharedSkillsUnused &&
+      (supervisor.privateOnly ||
+        supervisor.guardian.read()?.guardian.state === 'private_only')
     )
       notifyPrivateOnly();
     const status = await superviseDsh({

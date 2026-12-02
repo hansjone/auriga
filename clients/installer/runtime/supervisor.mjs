@@ -325,7 +325,7 @@ export class Supervisor {
       )
     ) {
       this.privateOnly = true;
-      return { privateOnly: true };
+      return { privateOnly: true, sharedSkillsUnused: !old };
     }
     if (this.shellSnapshot) {
       const shell = this.shellSnapshot();
