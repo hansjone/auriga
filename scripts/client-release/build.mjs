@@ -504,7 +504,10 @@ export async function buildWorker(optionsFile, hooks = {}) {
   const target = clientPlatform(o.target);
   const brokerArgs = [join(root, 'clients/shell-auth/build.mjs'), broker];
   // Linux Desktop packages use Unix IPC; skip the Windows helper compiler.
-  if (target.target === 'linux-x64') brokerArgs.push('--skip-windows-helper');
+  if (target.target === 'linux-x64') {
+    const compiler = kit.verifiedTools.find((tool) => tool.name === 'cc');
+    brokerArgs.push('--skip-windows-helper', `--cc=${compiler.path}`);
+  }
   run(brokerArgs, brokerEnv);
   const pluginVersion = JSON.parse(
     readFileSync(join(root, 'clients/dsh-plugin/package.json')),
@@ -519,30 +522,33 @@ export async function buildWorker(optionsFile, hooks = {}) {
     '--out',
     pluginOut,
   ]);
-  const result = await build({
-    offline: true,
-    target: target.target,
-    'offline-inputs': kit.directory,
-    'offline-inputs-sha256': kit.manifestSha256,
-    'broker-artifact': broker,
-    'plugin-tgz': join(pluginOut, `auriga-dsh-${pluginVersion}.tgz`),
-    out: o.out,
-    ...(target.target === 'win-x64' ? { exe: true } : {}),
-    'desktop-version': o.version,
-    'release-public-key': o['release-public-key'],
-    'resource-trust-json': o['resource-trust-json'],
-    ...(o['uac-config-dir'] ? { 'uac-config-dir': o['uac-config-dir'] } : {}),
-    ...(o['default-proxy-file']
-      ? { 'default-proxy-file': o['default-proxy-file'] }
-      : {}),
-    ...(o['platform-origin']
-      ? {
-          'platform-origin': o['platform-origin'],
-          'platform-access-mode': o['platform-access-mode'],
-          'confirm-platform-origin': o['confirm-platform-origin'],
-        }
-      : {}),
-  });
+  const result = await build(
+    {
+      offline: true,
+      target: target.target,
+      'offline-inputs': kit.directory,
+      'offline-inputs-sha256': kit.manifestSha256,
+      'broker-artifact': broker,
+      'plugin-tgz': join(pluginOut, `auriga-dsh-${pluginVersion}.tgz`),
+      out: o.out,
+      ...(target.target === 'win-x64' ? { exe: true } : {}),
+      'desktop-version': o.version,
+      'release-public-key': o['release-public-key'],
+      'resource-trust-json': o['resource-trust-json'],
+      ...(o['uac-config-dir'] ? { 'uac-config-dir': o['uac-config-dir'] } : {}),
+      ...(o['default-proxy-file']
+        ? { 'default-proxy-file': o['default-proxy-file'] }
+        : {}),
+      ...(o['platform-origin']
+        ? {
+            'platform-origin': o['platform-origin'],
+            'platform-access-mode': o['platform-access-mode'],
+            'confirm-platform-origin': o['confirm-platform-origin'],
+          }
+        : {}),
+    },
+    kit.verifiedTools,
+  );
   if (
     sourceIdentity(sourceRoot, inputTrust(o)).sourceTreeSha256 !==
     source.sourceTreeSha256
@@ -587,10 +593,7 @@ export async function buildWorker(optionsFile, hooks = {}) {
         proxies: false,
         nodeNetworkGuard: true,
         deniedRequests: 0,
-        nativeTools:
-          kit.toolsMatch?.source === 'baseline'
-            ? kit.toolsMatch.baseline.tools
-            : kit.tools,
+        nativeTools: kit.verifiedTools,
         // 收据记录系统工具依据：发行清单，或现场登记的基线（路径、Windows 版本、登记时间、摘要）。
         systemTools: systemToolsEvidence(kit.toolsMatch),
         inputsSha256: kit.manifestSha256,

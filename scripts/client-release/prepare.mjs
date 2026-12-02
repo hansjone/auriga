@@ -235,7 +235,7 @@ export async function prepareInputs(parent, options = {}) {
   if (!pnpmBuildVersion) throw new Error('pnpm 必须固定精确版本');
   const tar =
     platform.target === 'linux-x64'
-      ? tools[0].path
+      ? tools.find((tool) => tool.name === 'tar').path
       : join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/tar.exe');
   await downloadPythonInputs(
     readPythonLock(pythonLockForTarget(target)),

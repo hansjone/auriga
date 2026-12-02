@@ -34,6 +34,7 @@ export const FIELD_REGISTRY = {
     schema: BASELINE,
     platform: BASELINE,
     buildNode: BASELINE,
+    buildNodeArchiveSha256: 'linux-build-node-archive-sha256',
     locks: BASELINE,
     lockSha256: BASELINE,
     tools: BASELINE,
