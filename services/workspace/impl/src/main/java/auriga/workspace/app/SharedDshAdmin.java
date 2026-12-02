@@ -583,13 +583,13 @@ public final class SharedDshAdmin {
     if (started) {
       var counts =
           store.one(
-              """
-          SELECT count(*) FILTER (WHERE o.state='succeeded') AS done,
-                 count(*) FILTER (WHERE o.state IN ('failed','blocked') OR o.id IS NULL) AS blocked
-            FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o
-              ON o.tenant_id=m.tenant_id AND o.id=m.operation_id
-           WHERE m.tenant_id=? AND m.batch_id=?
-          """,
+              "SELECT count(*) FILTER (WHERE state='succeeded') AS done, "
+                  + "count(*) FILTER (WHERE state IN ('failed','blocked') OR state IS NULL OR cleanup_phase='failed') AS blocked "
+                  + "FROM (SELECT "
+                  + SharedDshMaintenance.OPERATION_STATE
+                  + " AS state,q.phase AS cleanup_phase "
+                  + SharedDshMaintenance.PROGRESS_ROWS
+                  + " WHERE m.tenant_id=? AND m.batch_id=?) members",
               store.tenant(),
               id);
       state =
@@ -930,7 +930,11 @@ public final class SharedDshAdmin {
     for (var m : stored.members()) {
       var found =
           store.jdbc.queryForList(
-              "SELECT o.* FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id WHERE m.tenant_id=? AND m.batch_id=? AND m.member_id=?",
+              "SELECT o.*, "
+                  + SharedDshMaintenance.OPERATION_STATE
+                  + " AS display_state, q.phase AS cleanup_phase "
+                  + SharedDshMaintenance.PROGRESS_ROWS
+                  + " WHERE m.tenant_id=? AND m.batch_id=? AND m.member_id=?",
               store.tenant(),
               id,
               m.memberId());
@@ -939,29 +943,16 @@ public final class SharedDshAdmin {
       v.put("memberId", m.memberId());
       v.put("revision", p.isEmpty() ? 1L : p.getFirst().get("revision"));
       var op = found.isEmpty() ? Map.<String, Object>of() : found.getFirst();
-      String state = Objects.toString(op.get("state"), "blocked");
+      String state = Objects.toString(op.get("display_state"), "blocked");
       v.put("state", state);
       if (op.get("action") != null) v.put("action", op.get("action"));
       v.put("sessionsDiscarded", Boolean.TRUE.equals(op.get("sessions_discarded")));
       v.put("workspaceEmpty", state.equals("succeeded"));
       if (op.get("id") != null) {
         v.put("operationId", op.get("id"));
-        var purge =
-            store.jdbc.queryForList(
-                """
-            SELECT CASE q.phase WHEN 'preparing' THEN 'authorized' ELSE q.phase END AS state
-            FROM shared_dsh_legacy_purge q
-            WHERE q.tenant_id=? AND q.operation_id=?
-            """,
-                store.tenant(),
-                op.get("id"));
-        if (!purge.isEmpty()) {
-          var phase = purge.getFirst().get("state");
-          v.put("legacyPurgeState", phase);
-          state = "confirmed".equals(phase) ? "succeeded" : "preparing";
-          v.put("state", state);
-          v.put("workspaceEmpty", state.equals("succeeded"));
-        }
+        var phase = op.get("cleanup_phase");
+        if (phase != null)
+          v.put("legacyPurgeState", "preparing".equals(phase) ? "authorized" : phase);
       }
       if (Set.of("failed", "blocked").contains(state))
         v.put("failureCode", Objects.toString(op.get("failure_code"), "recovery-required"));
@@ -970,7 +961,11 @@ public final class SharedDshAdmin {
     String state =
         members.stream().allMatch(m -> m.get("state").equals("succeeded"))
             ? "completed"
-            : members.stream().anyMatch(m -> Set.of("failed", "blocked").contains(m.get("state")))
+            : members.stream()
+                    .anyMatch(
+                        m ->
+                            Set.of("failed", "blocked").contains(m.get("state"))
+                                || "failed".equals(m.get("legacyPurgeState")))
                 ? "blocked"
                 : "running";
     var body =

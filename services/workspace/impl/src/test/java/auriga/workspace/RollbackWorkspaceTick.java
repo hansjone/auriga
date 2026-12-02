@@ -26,7 +26,11 @@ final class RollbackWorkspaceTick {
       SharedDshAuthority.Inputs authority,
       Clock clock,
       UUID node,
-      UUID session) {
+      UUID session,
+      UUID actor,
+      UUID member,
+      long revision,
+      boolean ready) {
     try (var baseline = new Baseline(Path.of(directory).toRealPath().toUri().toURL())) {
       var placementsClass = baseline.loadClass("auriga.workspace.app.SharedDshPlacements");
       var probeClass = baseline.loadClass("auriga.workspace.app.SharedDshPlacements$EntryProbe");
@@ -65,6 +69,43 @@ final class RollbackWorkspaceTick {
       // Also invoke directly because the scheduler handles and logs subsystem exceptions.
       placementsClass.getMethod("recover").invoke(placements);
       workspaceClass.getMethod("tickTenant").invoke(workspace);
+      if (ready) {
+        store.tx(
+            () ->
+                store.jdbc.update(
+                    "INSERT INTO shared_dsh_entitlement(tenant_id,member_id,granted) VALUES(?,?,true) ON CONFLICT(tenant_id,member_id) DO UPDATE SET granted=true",
+                    store.tenant(),
+                    member));
+        var write =
+            placementsClass.getMethod(
+                "switchMode",
+                UUID.class,
+                UUID.class,
+                UUID.class,
+                String.class,
+                long.class,
+                String.class,
+                String.class);
+        var rejected =
+            assertThrows(
+                java.lang.reflect.InvocationTargetException.class,
+                () ->
+                    write.invoke(
+                        placements,
+                        actor,
+                        session,
+                        member,
+                        "dedicated",
+                        revision,
+                        UUID.randomUUID().toString(),
+                        "rollback attempt on reserved placement"));
+        Throwable cause = rejected;
+        while (cause.getCause() != null) cause = cause.getCause();
+        assertInstanceOf(org.postgresql.util.PSQLException.class, cause);
+        var sql = (org.postgresql.util.PSQLException) cause;
+        assertEquals("23505", sql.getSQLState());
+        assertEquals("shared_dsh_one_operation", sql.getServerErrorMessage().getConstraint());
+      }
       var deliveriesClass = baseline.loadClass("auriga.workspace.app.NodeDeliveries");
       var deliveries =
           deliveriesClass

@@ -1747,17 +1747,17 @@ class SharedDshPostgresTest {
 
   @Test
   void approvedEmptySharedWorkspaceQueuesOnlyExactLegacyPurgeAfterEntryProbe() throws Exception {
-    exerciseLegacyCleanup(false, false, false);
+    exerciseLegacyCleanup(CleanupScenario.normal);
   }
 
   @Test
   void awaitingLegacyCleanupOccupiesOnlyOneOfTwentyPlaces() throws Exception {
-    exerciseLegacyCleanup(true, false, false);
+    exerciseLegacyCleanup(CleanupScenario.fillPool);
   }
 
   @Test
   void emptyPoolRecoveryRequiresNewMemberPageBeforePendingLegacyPurge() throws Exception {
-    exerciseLegacyCleanup(false, true, false);
+    exerciseLegacyCleanup(CleanupScenario.recoverBeforeDispatch);
   }
 
   @Test
@@ -1765,11 +1765,32 @@ class SharedDshPostgresTest {
       named = "AURIGA_COMPAT_WORKSPACE_CLASSES",
       matches = ".+")
   void oldWorkspaceTickPreservesMemberAndPendingLegacyCleanup() throws Exception {
-    exerciseLegacyCleanup(false, false, true);
+    exerciseLegacyCleanup(CleanupScenario.runOldTick);
   }
 
-  private void exerciseLegacyCleanup(
-      boolean fillPool, boolean recoverBeforeDispatch, boolean runOldTick) throws Exception {
+  @Test
+  void memberReloginNeedsCurrentPageAndCanResumeLegacyCleanup() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.relogin);
+  }
+
+  @Test
+  void planSummaryMatchesMemberProgressOnPurgeFailureAndRetry() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.failedDelivery);
+  }
+
+  enum CleanupScenario {
+    normal,
+    fillPool,
+    recoverBeforeDispatch,
+    runOldTick,
+    relogin,
+    failedDelivery
+  }
+
+  private void exerciseLegacyCleanup(CleanupScenario scenario) throws Exception {
+    boolean fillPool = scenario == CleanupScenario.fillPool;
+    boolean recoverBeforeDispatch = scenario == CleanupScenario.recoverBeforeDispatch;
+    boolean runOldTick = scenario == CleanupScenario.runOldTick;
     UUID member = UUID.randomUUID(), id = legacy(member), unrelated = legacy(UUID.randomUUID());
     UUID original = UUID.randomUUID();
     run(
@@ -1944,6 +1965,90 @@ class SharedDshPostgresTest {
     assertEquals("running", queued.body().get("state"));
     verifyLegacyRollbackState(runOldTick, member, original, operation, "queued");
     var deliveries = new auriga.workspace.app.NodeDeliveries(store, clock);
+    assertPlanState(admin, batch, "running");
+    if (scenario == CleanupScenario.relogin) {
+      revokeMember(member, "logout");
+      expiredSessions.add(session);
+      session = UUID.randomUUID();
+      var login = allocate(member);
+      assertTrue(login.authGeneration() > current.authGeneration());
+      assertTrue(login.binding().getRevision() > current.binding().getRevision());
+      assertTrue(
+          run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
+      var refresh =
+          auriga.workspace.domain.SharedDshPolicy.intent(
+              login.binding().getPlacementId(), login.binding(), "prepare-empty");
+      assertTrue(run(() -> service.confirmInitial(ack(refresh).setWorkspaceEmpty(true).build())));
+      var afterLogin = run(() -> admin.progress(batch));
+      assertEquals(
+          "awaiting-entry",
+          ((List<Map<String, Object>>) afterLogin.body().get("members"))
+              .getFirst()
+              .get("legacyPurgeState"));
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () ->
+                      admin.confirmLegacyPurge(
+                          actor, session, batch, operation, id, "old-login", afterLogin.etag())));
+      // Even a served receipt for the same binding cannot cross an authorization generation.
+      var stale = saveMemberOpen(member, login.binding());
+      run(
+          () ->
+              store.tx(
+                  () ->
+                      store.jdbc.update(
+                          "UPDATE shared_dsh_open SET auth_generation=auth_generation-1 WHERE tenant_id=? AND jti=?",
+                          tenant,
+                          stale)));
+      servedPages.add(stale);
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () ->
+                      admin.confirmLegacyPurge(
+                          actor,
+                          session,
+                          batch,
+                          operation,
+                          id,
+                          "old-authority",
+                          afterLogin.etag())));
+      servedPages.add(saveMemberOpen(member, login.binding()));
+      run(
+          () ->
+              admin.confirmLegacyPurge(
+                  actor, session, batch, operation, id, "new-login-page", afterLogin.etag()));
+    }
+    if (scenario == CleanupScenario.failedDelivery) {
+      for (int i = 0; i < auriga.workspace.domain.NodeDeliveryPolicy.MAX_ATTEMPTS; i++) {
+        var cmd =
+            run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true)))
+                .getFirst();
+        run(
+            () ->
+                store.tx(
+                    () -> {
+                      deliveries.timeout(original, session, cmd);
+                      return null;
+                    }));
+        seconds += 300;
+      }
+      assertPlanState(admin, batch, "blocked");
+      var failed = run(() -> admin.progress(batch));
+      assertEquals(
+          "failed",
+          ((List<Map<String, Object>>) failed.body().get("members"))
+              .getFirst()
+              .get("legacyPurgeState"));
+      run(
+          () ->
+              admin.confirmLegacyPurge(
+                  actor, session, batch, operation, id, "retry-after-failure", failed.etag()));
+      assertPlanState(admin, batch, "running");
+    }
     if (recoverBeforeDispatch) {
       var hello =
           Hello.newBuilder()
@@ -2094,7 +2199,21 @@ class SharedDshPostgresTest {
           service.recover();
           return null;
         });
-    assertEquals("completed", run(() -> admin.progress(batch)).body().get("state"));
+    assertPlanState(admin, batch, "completed");
+  }
+
+  private void assertPlanState(
+      auriga.workspace.app.SharedDshAdmin admin, UUID plan, String expected) {
+    assertEquals(expected, run(() -> admin.progress(plan)).body().get("state"));
+    assertEquals(expected, run(() -> admin.plan(plan)).body().get("state"));
+    var items = (List<Map<String, Object>>) run(admin::plans).body().get("items");
+    assertEquals(
+        expected,
+        items.stream()
+            .filter(x -> plan.toString().equals(x.get("planId").toString()))
+            .findFirst()
+            .orElseThrow()
+            .get("state"));
   }
 
   private void verifyLegacyRollbackState(
@@ -2129,7 +2248,11 @@ class SharedDshPostgresTest {
                 inputs,
                 clock,
                 node,
-                session);
+                session,
+                actor,
+                member,
+                ((Number) before.get("revision")).longValue(),
+                "ready".equals(before.get("state")));
             return null;
           });
       assertEquals(before, snapshot.get());
@@ -2144,8 +2267,8 @@ class SharedDshPostgresTest {
                 () ->
                     store.jdbc.update(
                         """
-      INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at)
-      VALUES(?,?,?,?,?,?,?)
+      INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at,auth_generation)
+      VALUES(?,?,?,?,?,?,?,(SELECT auth_generation FROM shared_dsh_placement WHERE tenant_id=? AND member_id=?))
       """,
                         tenant,
                         member,
@@ -2153,7 +2276,9 @@ class SharedDshPostgresTest {
                         session,
                         ticket,
                         binding.toByteArray(),
-                        seconds)));
+                        seconds,
+                        tenant,
+                        member)));
     return ticket;
   }
 
