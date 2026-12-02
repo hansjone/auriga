@@ -200,7 +200,21 @@ if (!client.includes('sessionAlive')) {
   );
 }
 
-// Prevent cordis from auto-activating this as a second client plugin.
+// A late host response may only update the preference cache for its page owner.
+client = client.replace(
+  'async function loadFromHost() {',
+  'async function loadFromHost(owner) {',
+);
+client = client.replace(
+  '\t\t\t\tclearTimeout(timeoutId);\n\t\t\t\t// A timed-out probe',
+  '\t\t\t\tclearTimeout(timeoutId);\n\t\t\t\tif (!holdsPageOwner(owner)) return;\n\t\t\t\t// A timed-out probe',
+);
+client = client.replace(
+  '\t\t\tclearTimeout(timeoutId);\n\t\t\ttimeoutId = null;\n\t\t\ttry {',
+  '\t\t\tclearTimeout(timeoutId);\n\t\t\tif (!holdsPageOwner(owner)) return;\n\t\t\ttimeoutId = null;\n\t\t\ttry {',
+);
+client = client.replace('\t\t\tloadFromHost();', '\t\t\tloadFromHost(owner);');
+
 // The host can unload our theme while keeping the rest of the shell active.
 client = client.replace(
   '\t\t\tensureSelectStyle();',
@@ -212,6 +226,7 @@ client = client.replace(
 				selectStyle.remove();
 				const root = document.documentElement;
 				root.removeAttribute(SCHEME_ATTR);
+				root.removeAttribute("data-dsh-material");
 				for (const variable of [COMPOSER_FILL_VAR, LIQUID_THICKNESS_VAR, GLASS_BLUR_VAR, GLASS_TONE_VAR, GLASS_TINT_VAR, MODAL_FILL_VAR]) {
 					root.style.removeProperty(variable);
 				}`,
@@ -234,7 +249,7 @@ client = client.replace(
       }`,
 );
 
-// Auriga's client explicitly calls exports.install(ctx).
+// Auriga's client explicitly calls exports.install(ctx) from its own scope.
 client = client.replace(
   'exports.apply = apply;\n\t\texports.inject = inject;',
   'exports.install = apply;\n\t\texports.apply = function aurigaAppearanceNoop() {};\n\t\texports.inject = [];\n\t\texports.__aurigaAppearanceInject = inject;',
