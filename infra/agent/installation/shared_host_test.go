@@ -84,7 +84,26 @@ func TestSharedInstallationProfileUsesTheProductionPoolValidator(t *testing.T) {
 	if err := ValidateSharedProfile(profile); err != nil {
 		t.Fatal(err)
 	}
-	for _, invalid := range [][]byte{nil, []byte("[]"), append(append([]byte{}, profile...), []byte("\n- id: arbitrary-shell\n  name: '@deepseek-ai/dsh-tool-shell'\n")...)} {
+	// Older installations use the previous shared default model in an otherwise
+	// identical profile. Accept that exact configuration, not arbitrary aliases.
+	profile = bytes.ReplaceAll(profile, []byte("\r\n"), []byte("\n"))
+	const current = "provider: auriga-shared\n    model: auriga"
+	if bytes.Count(profile, []byte(current)) != 1 {
+		t.Fatal("expected one canonical default model in the example profile")
+	}
+	withDefault := func(config string) []byte {
+		return bytes.Replace(profile, []byte(current), []byte(config), 1)
+	}
+	if err := ValidateSharedProfile(withDefault("provider: auriga-shared\n    model: auto")); err != nil {
+		t.Fatalf("previous shared default model rejected: %v", err)
+	}
+	for _, invalid := range [][]byte{
+		nil, []byte("[]"),
+		append(bytes.Clone(profile), []byte("\n- id: arbitrary-shell\n  name: '@deepseek-ai/dsh-tool-shell'\n")...),
+		withDefault("provider: other\n    model: auto"),
+		withDefault("provider: auriga-shared\n    model: other"),
+		withDefault("provider: auriga-shared\n    model: auto\n    extra: true"),
+	} {
 		if err := ValidateSharedProfile(invalid); err == nil {
 			t.Fatal("non-production profile accepted by installation facade")
 		}
