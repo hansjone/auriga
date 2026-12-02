@@ -67,22 +67,88 @@ function installation(t) {
     accountStat.uid === process.getuid() &&
     !(accountStat.mode & 0o022)
       ? accountHome
-      : fallbackHome;
+      : accountStat?.isDirectory()
+        ? join('/run/user', String(process.getuid()))
+        : fallbackHome;
   const browserDir = join(home, 'Auriga DSH Login-' + digest);
   t.after(() => rmSync(browserDir, { recursive: true, force: true }));
   const sessionDir = join(dataHome, '.auriga-tray-' + digest);
-  return { base, runtime, bin, sessionDir, browserDir, home, fallbackHome };
+  return {
+    base,
+    runtime,
+    bin,
+    sessionDir,
+    browserDir,
+    home,
+    fallbackHome,
+    dataHome,
+  };
 }
 
-for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
+function packageUninstaller(base) {
+  const trayDir = join(base, 'versions', 'test', 'auriga', 'tray');
+  const installBin = join(base, 'bin');
+  mkdirSync(trayDir, { recursive: true });
+  mkdirSync(installBin);
+  copyFileSync(traySh, join(trayDir, 'auriga-desktop-tray'));
+  chmodSync(join(trayDir, 'auriga-desktop-tray'), 0o755);
+  symlinkSync(trayJs, join(trayDir, 'auriga-desktop-tray.mjs'));
+  const uninstall = join(installBin, 'uninstall.sh');
+  copyFileSync(join(here, '../linux/launcher/uninstall.sh'), uninstall);
+
+  return uninstall;
+}
+
+for (const scenario of [
+  'first-login',
+  'authenticated',
+  'no-browser',
+  'group-native',
+  'group-snap',
+]) {
   test(
     'Linux 桌面快捷方式授权交接 ' + scenario,
     { skip: process.platform !== 'linux', timeout: 25000 },
     async (t) => {
-      if (scenario === 'authenticated' && !existsSync('/usr/bin/gio'))
+      const group = scenario.startsWith('group-');
+      const snap = scenario === 'group-snap';
+      if (
+        (scenario === 'authenticated' || group) &&
+        !existsSync('/usr/bin/gio')
+      )
         return t.skip('GIO unavailable');
-      const { base, runtime, bin, browserDir, home, fallbackHome } =
+      const { base, runtime, bin, browserDir, home, fallbackHome, dataHome } =
         installation(t);
+      let allowedParent = home;
+      if (group) {
+        const accountStat = lstatSync(userInfo().homedir, {
+          throwIfNoEntry: false,
+        });
+        if (accountStat?.isDirectory() && (accountStat.mode & 0o777) !== 0o775)
+          return t.skip('needs group-writable login home');
+        const userRuntime = join('/run/user', String(process.getuid()));
+        const stat = lstatSync(userRuntime, { throwIfNoEntry: false });
+        if (
+          !stat?.isDirectory() ||
+          stat.uid !== process.getuid() ||
+          (stat.mode & 0o777) !== 0o700
+        )
+          return t.skip('needs private login runtime');
+        chmodSync(fallbackHome, 0o775);
+        if (snap) chmodSync(dataHome, 0o775);
+        allowedParent = snap ? join(userRuntime, 'snap.firefox') : userRuntime;
+        if (snap)
+          t.after(() =>
+            rmSync(
+              join(
+                userRuntime,
+                '.auriga-tray-' +
+                  createHash('sha256').update(base).digest('hex').slice(0, 24),
+              ),
+              { recursive: true, force: true },
+            ),
+          );
+      }
       const gate = join(base, 'continue');
       const journal = join(base, 'events');
       writeFileSync(journal, '');
@@ -105,6 +171,12 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
       import {appendFileSync,existsSync} from 'node:fs';
       import {setTimeout as delay} from 'node:timers/promises';
       const log = (s) => appendFileSync(process.env.JOURNAL, s+'\\n');
+      if (process.argv[2]==='uninstall') {
+        const {openVersionSession}=await import('${new URL('../runtime/core.mjs', import.meta.url).href}');
+        openVersionSession(process.argv[process.argv.indexOf('--root')+1]).close();
+        log('uninstall');
+        process.exit(0);
+      }
       log('launch');
       console.log('@@auriga {"event":"ready"}');
       console.log('http://127.0.0.1:12722/?token=synthetic-wrong-port');
@@ -129,7 +201,7 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
         ...process.env,
         PATH: bin,
         HOME: fallbackHome,
-        TEST_LOGIN_HOME: home,
+        TEST_LOGIN_HOME: allowedParent,
         XDG_RUNTIME_DIR: base,
         JOURNAL: journal,
         GATE: gate,
@@ -181,8 +253,9 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
           'test-editor',
           "require('node:fs').appendFileSync(process.env.JOURNAL,'editor\\n')",
         );
+        const browserName = snap ? 'firefox_firefox' : 'browser';
         for (const [name, program, mime] of [
-          ['browser', browser, 'x-scheme-handler/http'],
+          [browserName, browser, 'x-scheme-handler/http'],
           ['editor', editor, 'text/html'],
         ]) {
           writeFileSync(
@@ -193,18 +266,23 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
               program +
               '" %U\nMimeType=' +
               mime +
-              ';\n',
+              ';\n' +
+              (snap && name === browserName
+                ? 'X-SnapInstanceName=firefox\n'
+                : ''),
           );
         }
         writeFileSync(
           join(env.XDG_CONFIG_HOME, 'mimeapps.list'),
-          '[Default Applications]\nx-scheme-handler/http=browser.desktop;\ntext/html=editor.desktop;\n',
+          '[Default Applications]\nx-scheme-handler/http=' +
+            browserName +
+            '.desktop;\ntext/html=editor.desktop;\n',
         );
         if (resolver === 'real-gio') {
           symlinkSync('/usr/bin/gio', join(bin, 'gio'));
           for (const [mime, name] of [
             ['text/html', 'editor'],
-            ['x-scheme-handler/http', 'browser'],
+            ['x-scheme-handler/http', browserName],
           ]) {
             const query = spawnSync('/usr/bin/gio', ['mime', mime], {
               env: { ...env, LC_ALL: 'C' },
@@ -239,7 +317,7 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
         }
       }
       if (first) installBrowser('xdg-mime');
-      if (scenario === 'authenticated') installBrowser('real-gio');
+      if (scenario === 'authenticated' || group) installBrowser('real-gio');
       const start = (launchEnv = env) =>
         spawn(process.execPath, [trayJs, '--root', base], { env: launchEnv });
       const tray = start();
@@ -283,11 +361,27 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
         'second desktop click did not reopen',
       );
       assert.equal(events(), 'launch\nwaiting\nopened\nopened\n');
-      tray.kill('SIGTERM');
+      if (group) {
+        const remove = spawn(
+          '/bin/bash',
+          [packageUninstaller(base), '--quiet'],
+          { env: { ...terminalEnv, PATH: '/usr/bin:/bin' } },
+        );
+        assert.deepEqual(await once(remove, 'close'), [0, null]);
+        assert.ok(events().endsWith('uninstall\n'));
+      } else tray.kill('SIGTERM');
       assert.deepEqual(await closed, [0, null]);
       assert.equal(existsSync(browserDir), false);
       assert.match(output, /diagnostic/);
       assert.doesNotMatch(output, /synthetic/);
+      if (group) {
+        assert.equal(lstatSync(fallbackHome).mode & 0o777, 0o775);
+        assert.equal(lstatSync(dataHome).mode & 0o777, snap ? 0o775 : 0o700);
+        assert.equal(
+          existsSync(join(allowedParent, browserDir.split('/').at(-1))),
+          false,
+        );
+      }
     },
   );
 }
@@ -383,7 +477,7 @@ test(
   '托盘等待慢退出的进程树，停止确认发生在清理完成后',
   { skip: process.platform !== 'linux', timeout: 25000 },
   async (t) => {
-    const { base, runtime, bin } = installation(t);
+    const { base, runtime, bin, fallbackHome } = installation(t);
     // A pre-existing name in the shared temporary directory is irrelevant to
     // both desktop startup and uninstall. Never modify an occupied fixture.
     const digest = createHash('sha256').update(base).digest('hex').slice(0, 24);
@@ -395,15 +489,7 @@ test(
     t.after(() => rmSync(legacy, { force: true }));
     const log = join(base, 'stages');
     writeFileSync(log, '');
-    const trayDir = join(base, 'versions', 'test', 'auriga', 'tray');
-    const installBin = join(base, 'bin');
-    mkdirSync(trayDir, { recursive: true });
-    mkdirSync(installBin);
-    copyFileSync(traySh, join(trayDir, 'auriga-desktop-tray'));
-    chmodSync(join(trayDir, 'auriga-desktop-tray'), 0o755);
-    symlinkSync(trayJs, join(trayDir, 'auriga-desktop-tray.mjs'));
-    const uninstall = join(installBin, 'uninstall.sh');
-    copyFileSync(join(here, '../linux/launcher/uninstall.sh'), uninstall);
+    const uninstall = packageUninstaller(base);
     writeFileSync(
       join(runtime, 'cli.mjs'),
       `
@@ -416,7 +502,13 @@ test(
     process.stdin.on('data',()=>child.send('stop'));
   `,
     );
-    const env = { ...process.env, XDG_RUNTIME_DIR: base, PATH: bin, LOG: log };
+    const env = {
+      ...process.env,
+      HOME: fallbackHome,
+      XDG_RUNTIME_DIR: base,
+      PATH: bin,
+      LOG: log,
+    };
     const owner = spawn(process.execPath, [trayJs, '--root', base], { env });
     const done = once(owner, 'close');
     t.after(async () => {
@@ -441,7 +533,7 @@ test(
   '启动器异常退出且子进程持有输出管道时托盘收回进程组',
   { skip: process.platform !== 'linux', timeout: 20000 },
   async (t) => {
-    const { base, runtime, bin } = installation(t);
+    const { base, runtime, bin, fallbackHome } = installation(t);
     const log = join(base, 'child');
     writeFileSync(
       join(runtime, 'cli.mjs'),
@@ -452,7 +544,13 @@ test(
     process.stdin.once('data',()=>process.exit(17));
   `,
     );
-    const env = { ...process.env, LOG: log, PATH: bin, XDG_RUNTIME_DIR: base };
+    const env = {
+      ...process.env,
+      HOME: fallbackHome,
+      LOG: log,
+      PATH: bin,
+      XDG_RUNTIME_DIR: base,
+    };
     const owner = spawn(process.execPath, [trayJs, '--root', base], { env });
     const done = once(owner, 'close');
     t.after(async () => {
@@ -476,5 +574,50 @@ test(
       'isolated descendant is still running',
     );
     assert.equal(readFileSync(log, 'utf8'), String(pid));
+  },
+);
+
+test(
+  '0775 目录且缺少图形运行目录时提示修复，卸载仍检查实际安装锁',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const login = lstatSync(userInfo().homedir, { throwIfNoEntry: false });
+    if (login?.isDirectory() && !(login.mode & 0o022))
+      return t.skip('needs group-writable login home');
+    if (existsSync(join('/run/user', String(process.getuid()))))
+      return t.skip('needs absent login runtime');
+    const { base, runtime, bin, dataHome, fallbackHome } = installation(t);
+    chmodSync(dataHome, 0o775);
+    chmodSync(fallbackHome, 0o775);
+    const env = { ...process.env, HOME: fallbackHome, PATH: '/usr/bin:/bin' };
+    const { pathOperationLock } = await import('../runtime/operation-lock.mjs');
+    const status = spawnSync(process.execPath, [trayJs, '--root', base], {
+      env: { ...env, PATH: bin },
+      encoding: 'utf8',
+    });
+    assert.equal(status.status, 1);
+    assert.match(status.stderr, /chmod go-w/);
+    const uninstall = packageUninstaller(base);
+    writeFileSync(
+      join(runtime, 'cli.mjs'),
+      `
+    import {openVersionSession} from '${new URL('../runtime/core.mjs', import.meta.url).href}';
+    if(process.argv[2]!=='uninstall') throw new Error('unexpected command');
+    openVersionSession(process.argv[process.argv.indexOf('--root')+1]).close();
+  `,
+    );
+    const run = () =>
+      spawnSync('/bin/bash', [uninstall, '--quiet'], { env, encoding: 'utf8' });
+    for (const path of [base, dataHome]) {
+      const release = pathOperationLock(path);
+      try {
+        assert.notEqual(run().status, 0);
+      } finally {
+        release();
+      }
+    }
+    assert.equal(run().status, 0);
+    assert.equal(lstatSync(dataHome).mode & 0o777, 0o775);
+    assert.equal(lstatSync(fallbackHome).mode & 0o777, 0o775);
   },
 );

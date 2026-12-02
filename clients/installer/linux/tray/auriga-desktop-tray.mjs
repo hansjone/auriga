@@ -118,17 +118,18 @@ async function defaultBrowser() {
   }
 }
 
-async function launchBrowser(target) {
-  const id = await defaultBrowser();
-  if (!id) return false;
+function browserEntry(id) {
   const dirs = [
     process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'),
     ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
   ];
-  const desktopFile = dirs
+  return dirs
     .filter(isAbsolute)
     .map((dir) => join(dir, 'applications', id))
     .find(existsSync);
+}
+
+async function launchBrowser(id, desktopFile, target) {
   const launchers = [['gtk-launch', [id, target]]];
   if (desktopFile) launchers.push(['gio', ['launch', desktopFile, target]]);
   for (const [tool, args] of launchers) {
@@ -153,7 +154,7 @@ function redirectDocument(url) {
   );
 }
 
-async function openUi(dir, url, handoffs) {
+async function openUi(dirs, url, handoffs, initializedDirs) {
   let file;
   const route = '/' + randomUUID();
   const landing = new URL(route, url);
@@ -184,7 +185,7 @@ async function openUi(dir, url, handoffs) {
     bridge.closeAllConnections();
     if (file) {
       rmSync(file, { force: true });
-      removeEmptyDirectory(dir);
+      removeEmptyDirectory(dirname(file));
     }
   }
   const timer = setTimeout(close, 60000);
@@ -197,9 +198,23 @@ async function openUi(dir, url, handoffs) {
     await once(bridge, 'listening');
     if (!handoffs.has(close)) return;
     landing.port = String(bridge.address().port);
-    file = join(privateDirectory(dir), 'handoff-' + randomUUID() + '.html');
-    writeFileSync(file, redirectDocument(landing), { flag: 'wx', mode: 0o600 });
-    if ((await launchBrowser(pathToFileURL(file).href)) || used) return;
+    const id = await defaultBrowser();
+    if (!handoffs.has(close)) return;
+    if (id) {
+      const entry = browserEntry(id);
+      const dir = browserDirectory(dirs, entry);
+      if (!initializedDirs.has(dir)) {
+        clearHandoffs(dir);
+        initializedDirs.add(dir);
+      }
+      file = join(privateDirectory(dir), 'handoff-' + randomUUID() + '.html');
+      writeFileSync(file, redirectDocument(landing), {
+        flag: 'wx',
+        mode: 0o600,
+      });
+      if ((await launchBrowser(id, entry, pathToFileURL(file).href)) || used)
+        return;
+    }
     notify(
       '无法打开默认浏览器。请配置桌面默认浏览器，并安装 GIO 或 GTK 桌面启动工具，然后再次点击 Auriga DSH。',
     );
@@ -266,25 +281,55 @@ function privateDirectory(dir) {
   return dir;
 }
 
+const privateSessionHint =
+  '请重新登录 Linux 图形会话以建立 /run/user/<UID> 私有目录，或由账户所有者取消主目录的组和其他用户写权限（chmod go-w "$HOME"），再点击 Auriga DSH。';
+
 function trayDirectories(root) {
   const digest = createHash('sha256')
     .update(realpathSync(root))
     .digest('hex')
     .slice(0, 24);
   const state = JSON.parse(readFileSync(join(root, 'install.json'), 'utf8'));
-  const accountHome = protectedParent(userInfo().homedir);
-  const controlParent = protectedParent(state.dataHome) ?? accountHome;
+  const loginHome = userInfo().homedir;
+  const accountHome = protectedParent(loginHome);
+  const home = existsSync(loginHome) ? accountHome : protectedParent(homedir());
+  const runtime = '/run/user/' + process.getuid();
+  const st = lstatSync(runtime, { throwIfNoEntry: false });
+  const privateRuntime =
+    st?.isDirectory() &&
+    st.uid === process.getuid() &&
+    (st.mode & 0o777) === 0o700
+      ? runtime
+      : undefined;
+  const controlParent =
+    protectedParent(state.dataHome) ?? accountHome ?? privateRuntime;
   if (!controlParent)
-    throw new Error(
-      '桌面控制目录需要当前用户拥有的受保护数据目录或登录主目录。',
-    );
-  const home = accountHome ?? protectedParent(homedir());
+    throw Object.assign(new Error(privateSessionHint), {
+      code: 'desktop.no_private_control',
+    });
+  const name = 'Auriga DSH Login-' + digest;
   return {
     control: privateDirectory(join(controlParent, '.auriga-tray-' + digest)),
-    // Confined browsers share non-hidden files in the login home. XDG user
-    // directories may be redirected to a hidden folder or outside the home.
-    browser: home && join(home, 'Auriga DSH Login-' + digest),
+    browser: home && join(home, name),
+    runtime: privateRuntime,
+    name,
   };
+}
+
+// A confined Snap may read its own session runtime tree even when its user's
+// login home is group-writable. Use only the selected desktop entry's instance.
+function browserDirectory(dirs, entry) {
+  if (dirs.browser) return dirs.browser;
+  if (!dirs.runtime) throw new Error(privateSessionHint);
+  const instance =
+    entry &&
+    /^X-SnapInstanceName=([a-z0-9][a-z0-9-]*(?:_[a-z0-9]+)?)\r?$/m.exec(
+      readFileSync(entry, 'utf8'),
+    )?.[1];
+  const parent = instance
+    ? privateDirectory(join(dirs.runtime, 'snap.' + instance))
+    : dirs.runtime;
+  return join(parent, dirs.name);
 }
 
 function removeEmptyDirectory(dir) {
@@ -364,14 +409,17 @@ async function desktop(root, stop) {
     // Only the lock owner can retire files left by a crashed launcher.
     rmSync(socketPath, { force: true });
     clearHandoffs(dirs.browser);
-    if (!stop) await runTray(root, dirs.browser, socketPath, fd);
+    if (dirs.runtime) clearHandoffs(join(dirs.runtime, dirs.name));
+    if (!stop && !dirs.browser && !dirs.runtime)
+      throw new Error(privateSessionHint);
+    if (!stop) await runTray(root, dirs, socketPath, fd);
   } finally {
     if (fd !== undefined) closeSync(fd);
     closeSync(dirFd);
   }
 }
 
-async function runTray(root, dir, socketPath, ownerFd) {
+async function runTray(root, dirs, socketPath, ownerFd) {
   if (!existsSync(join(root, 'install.json')))
     throw new Error('desktop installation missing');
   let launcher;
@@ -379,6 +427,7 @@ async function runTray(root, dir, socketPath, ownerFd) {
   let killTimer;
   const stopClients = new Set();
   const handoffs = new Set();
+  const initializedDirs = new Set();
   function killGroup() {
     if (!launcher?.pid) return;
     try {
@@ -405,8 +454,12 @@ async function runTray(root, dir, socketPath, ownerFd) {
     openRequested = false;
     const url = new URL(dshUrl);
     if (platformState !== 'authenticated') url.hash = 'auriga=platform-login';
-    void openUi(dir, url, handoffs).catch(() =>
-      notify('无法创建私有浏览器入口，请检查桌面运行目录。'),
+    void openUi(dirs, url, handoffs, initializedDirs).catch((error) =>
+      notify(
+        error.message === privateSessionHint
+          ? privateSessionHint
+          : '无法创建私有浏览器入口，请检查桌面运行目录。',
+      ),
     );
   };
   const server = createServer((socket) => {
@@ -518,6 +571,11 @@ const root = resolve(
 try {
   await desktop(root, args.stop);
 } catch (error) {
+  if (!args.stop && error.message === privateSessionHint)
+    notify(privateSessionHint);
   console.error(error.message || error);
-  process.exit(1);
+  // The uninstall CLI independently takes the installation and data locks.
+  process.exit(
+    args.stop && error.code === 'desktop.no_private_control' ? 3 : 1,
+  );
 }
