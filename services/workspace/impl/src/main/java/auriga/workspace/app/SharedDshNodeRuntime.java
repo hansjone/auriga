@@ -231,7 +231,13 @@ public final class SharedDshNodeRuntime {
           long now = placements.now();
           store.jdbc.update(
               "INSERT INTO shared_dsh_legacy_archive_request(tenant_id,operation_id,node_id,intent,expires_at,next_attempt_at)"
-                  + " VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+                  + " VALUES(?,?,?,?,?,?) ON CONFLICT (tenant_id,operation_id) DO UPDATE"
+                  + " SET expires_at=excluded.expires_at,next_attempt_at=excluded.next_attempt_at,attempts=0"
+                  + " WHERE shared_dsh_legacy_archive_request.node_id=excluded.node_id"
+                  + " AND shared_dsh_legacy_archive_request.intent=excluded.intent"
+                  + " AND (shared_dsh_legacy_archive_request.expires_at<excluded.next_attempt_at OR"
+                  + " (shared_dsh_legacy_archive_request.attempts=3 AND shared_dsh_legacy_archive_request.next_attempt_at<excluded.next_attempt_at))"
+                  + " AND NOT EXISTS (SELECT 1 FROM shared_dsh_legacy_archive a WHERE a.tenant_id=excluded.tenant_id AND a.operation_id=excluded.operation_id)",
               store.tenant(),
               operation,
               node,

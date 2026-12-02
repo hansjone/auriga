@@ -135,7 +135,8 @@ public final class WorkspaceAdmin {
       long generation,
       boolean purge,
       UUID actor,
-      java.time.Clock clock) {
+      java.time.Clock clock,
+      String jobKind) {
     UUID id = (UUID) row.get("id");
     store.jdbc.update(
         "UPDATE workspace_job SET done=true WHERE tenant_id=? AND instance_id=? AND NOT done",
@@ -156,10 +157,11 @@ public final class WorkspaceAdmin {
               .setPurgeData(purge)
               .build();
       store.jdbc.update(
-          "INSERT INTO workspace_job(id,tenant_id,instance_id,kind,due_at,command,generation) VALUES(?,?,?,'delete',?,?,?)",
+          "INSERT INTO workspace_job(id,tenant_id,instance_id,kind,due_at,command,generation) VALUES(?,?,?,?,?,?,?)",
           UuidV7.next(clock),
           store.tenant(),
           id,
+          jobKind,
           time(clock.instant()),
           command.toByteArray(),
           generation);
@@ -180,7 +182,8 @@ public final class WorkspaceAdmin {
                   .setGeneration(previous.getGeneration() + 1)
                   .setDesired(DesiredState.DESIRED_STATE_STOPPED)
                   .build());
-          queueDeletion(store, row, previous.getGeneration() + 1, purge, actor, service.clock);
+          queueDeletion(
+              store, row, previous.getGeneration() + 1, purge, actor, service.clock, "delete");
           if (row.get("node_id") == null)
             service.publish(
                 "instance.deleted",

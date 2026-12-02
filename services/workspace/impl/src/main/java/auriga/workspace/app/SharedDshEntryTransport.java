@@ -105,6 +105,15 @@ public final class SharedDshEntryTransport
 
   @Override
   public boolean consumed(UUID jti) {
+    return ticketEvidence(jti, false);
+  }
+
+  @Override
+  public boolean servedMemberPage(UUID jti) {
+    return ticketEvidence(jti, true);
+  }
+
+  private boolean ticketEvidence(UUID jti, boolean requirePage) {
     try {
       if (nats.getStatus() != Connection.Status.CONNECTED)
         throw new IllegalStateException("Shared entry ledger disconnected");
@@ -113,7 +122,11 @@ public final class SharedDshEntryTransport
       if (status.getStorageType() != StorageType.File
           || (!status.getTtl().isZero() && status.getTtl().compareTo(Duration.ofHours(12)) < 0))
         throw new IllegalStateException("Shared entry ledger retention invalid");
-      return ledger.get("ticket." + jti) != null;
+      var ticket = ledger.get("ticket." + jti);
+      if (ticket == null) return false;
+      if (!requirePage) return true;
+      var served = json.readTree(ticket.getValue()).path("PageServed");
+      return served.isBoolean() && served.booleanValue();
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new AurigaException(CommonErrors.UNAVAILABLE);
@@ -124,8 +137,9 @@ public final class SharedDshEntryTransport
 
   @Override
   public boolean ready(SharedDshBinding binding) {
-    // This profile probe is only for initial empty workspaces, including an explicitly
-    // approved legacy purge. Ordinary switches still need their separate challenge.
+    // This profile probe is only for admitting initial empty workspaces.
+    // Destructive cleanup requires separate evidence from the actual member page. Ordinary switches
+    // still need their separate challenge.
     boolean initial =
         store.tx(
             () -> {

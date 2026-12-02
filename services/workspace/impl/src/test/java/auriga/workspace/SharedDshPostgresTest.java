@@ -27,6 +27,7 @@ class SharedDshPostgresTest {
   long seconds = 1000;
   boolean authorityAvailable = true, probe = true, expiredResources = false;
   boolean browserPrincipalPresent = true;
+  final Set<UUID> servedPages = new HashSet<>();
   final Set<UUID> disabled = new HashSet<>();
   final Set<UUID> expiredSessions = new HashSet<>();
   final Map<UUID, String> digests = new HashMap<>();
@@ -118,7 +119,20 @@ class SharedDshPostgresTest {
 
   @BeforeEach
   void setup() {
-    service = new SharedDshPlacements(store, inputs, b -> probe, clock);
+    service =
+        new SharedDshPlacements(
+            store,
+            inputs,
+            new SharedDshPlacements.EntryProbe() {
+              public boolean ready(SharedDshBinding binding) {
+                return probe;
+              }
+
+              public boolean servedMemberPage(UUID ticket) {
+                return servedPages.contains(ticket);
+              }
+            },
+            clock);
   }
 
   record AdmissionFixture(
@@ -1631,8 +1645,17 @@ class SharedDshPostgresTest {
     seconds = queuedAt + 901;
     assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
     assertFalse(run(() -> runtime.recordLegacyArchive(original, archive, copied)));
-    // Restore the injected clock solely to exercise a valid receipt for the last attempt.
-    seconds = queuedAt + 2 * SharedDshNodeRuntime.LEGACY_ARCHIVE_ATTEMPT_SECONDS + 1;
+    // A new explicit copy approval revives an expired request, on the same held source.
+    run(
+        () ->
+            admin.requestLegacyArchive(
+                actor,
+                session,
+                batch,
+                operation,
+                "reauthorize-copy",
+                run(() -> admin.progress(batch)).etag()));
+    assertEquals(archive, run(() -> runtime.pendingLegacyArchive(original)).orElseThrow());
     assertTrue(run(() -> runtime.pendingLegacyArchive(unrelated)).isEmpty());
     assertFalse(run(() -> runtime.recordLegacyArchive(unrelated, archive, copied)));
     assertFalse(
@@ -1838,10 +1861,64 @@ class SharedDshPostgresTest {
     assertEquals(false, legacyDeleteState(id).get("deleted"));
     probe = true;
     assertTrue(run(() -> service.confirmInitial(prepared)));
-    assertTrue(run(() -> service.commit(operation)));
+    assertTrue(legacyDeleteJobs(id).isEmpty());
+    var awaiting = run(() -> admin.progress(batch));
+    assertEquals(
+        "awaiting-entry",
+        ((List<Map<String, Object>>) awaiting.body().get("members"))
+            .getFirst()
+            .get("legacyPurgeState"));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.confirmLegacyPurge(
+                        actor, session, batch, operation, id, "before-entry", awaiting.etag())));
     var current = run(() -> service.current(member, session));
     assertEquals("ready", current.state());
     assertEquals(target.toString(), current.binding().getPhysicalInstanceId());
+    UUID ticket = UUID.randomUUID();
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        """
+        INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at)
+        VALUES(?,?,'member-open',?,?,?,?)
+        """,
+                        tenant,
+                        member,
+                        session,
+                        ticket,
+                        current.binding().toByteArray(),
+                        seconds)));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.confirmLegacyPurge(
+                        actor, session, batch, operation, id, "before-html", awaiting.etag())));
+    servedPages.add(ticket);
+    var queued =
+        run(
+            () ->
+                admin.confirmLegacyPurge(
+                    actor, session, batch, operation, id, "after-entry", awaiting.etag()));
+    assertEquals(
+        queued.etag(),
+        run(() ->
+                admin.confirmLegacyPurge(
+                    actor, session, batch, operation, id, "after-entry", awaiting.etag()))
+            .etag());
+    assertEquals("running", queued.body().get("state"));
+    var deliveries = new auriga.workspace.app.NodeDeliveries(store, clock);
+    assertTrue(
+        run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), false))).isEmpty());
+    assertEquals(
+        1, run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).size());
     var jobs = legacyDeleteJobs(id);
     assertEquals(1, jobs.size());
     var job = jobs.getFirst();
@@ -1858,6 +1935,37 @@ class SharedDshPostgresTest {
     assertEquals(false, deleting.get("deletion_event_sent"));
     assertEquals(unrelatedBefore, instanceSnapshot(unrelated));
     assertTrue(legacyDeleteJobs(unrelated).isEmpty());
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        """
+        UPDATE instance SET phase='absent', observed_generation=generation-1,deletion_event_sent=true
+        WHERE tenant_id=? AND id=?
+        """,
+                        tenant,
+                        id)));
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    assertEquals("running", run(() -> admin.progress(batch)).body().get("state"));
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "UPDATE instance SET observed_generation=generation WHERE tenant_id=? AND id=?",
+                        tenant,
+                        id)));
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    assertEquals("completed", run(() -> admin.progress(batch)).body().get("state"));
   }
 
   private Map<String, Object> legacyDeleteState(UUID instance) {
@@ -1877,7 +1985,7 @@ class SharedDshPostgresTest {
             store.tx(
                 () ->
                     store.jdbc.queryForList(
-                        "SELECT j.generation,j.command,j.done,i.node_id FROM workspace_job j JOIN instance i ON i.tenant_id=j.tenant_id AND i.id=j.instance_id WHERE j.tenant_id=? AND j.instance_id=? AND j.kind='delete'",
+                        "SELECT j.generation,j.command,j.done,i.node_id FROM workspace_job j JOIN instance i ON i.tenant_id=j.tenant_id AND i.id=j.instance_id WHERE j.tenant_id=? AND j.instance_id=? AND j.kind IN ('delete','legacy-purge')",
                         tenant,
                         instance)));
   }
@@ -2170,8 +2278,10 @@ class SharedDshPostgresTest {
                         b, UUID.fromString(current.binding().getPlacementId()), session)));
   }
 
-  @Test
-  void emptyPoolRecoveryRequiresFreshStopAndTwoBoundNodeAcknowledgements() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"normal", "superseded", "expired"})
+  void emptyPoolRecoveryRequiresFreshStopAndTwoBoundNodeAcknowledgements(String outcome)
+      throws Exception {
     UUID member = UUID.randomUUID(), owner = UUID.randomUUID();
     var old = allocate(member);
     var oldBinding = old.binding();
@@ -2234,6 +2344,35 @@ class SharedDshPostgresTest {
     assertEquals(prepare.getCandidates(0), run(() -> service.resourceView(candidate)));
     assertEquals("unavailable", run(() -> service.current(member, session)).state());
     var prepared = EmptySharedPoolRecoveryReceipt.newBuilder().setIntent(prepare).build();
+    if (!outcome.equals("normal")) {
+      if (outcome.equals("expired")) seconds += 1801;
+      else
+        run(
+            () ->
+                store.tx(
+                    () ->
+                        store.jdbc.update(
+                            "UPDATE shared_dsh_placement SET auth_generation=auth_generation+1 WHERE tenant_id=? AND member_id=?",
+                            tenant,
+                            member)));
+      assertTrue(run(() -> runtime.pendingEmptyPoolRecovery(owner)).isEmpty());
+      assertEquals(
+          outcome,
+          run(
+              () ->
+                  store.tx(
+                      () ->
+                          store.jdbc.queryForObject(
+                              "SELECT state FROM shared_dsh_empty_pool_recovery WHERE tenant_id=? AND stop_id=?",
+                              String.class,
+                              tenant,
+                              stop))));
+      assertFalse(run(() -> runtime.acceptEmptyPoolRecovery(owner, prepare, prepared)));
+      browserPrincipalPresent = true;
+      var retry = run(() -> admin.recoverEmptyPool(actor, session, pool, "recovery-retry"));
+      assertNotEquals(stop, retry.body().get("stopId"));
+      return;
+    }
     assertFalse(run(() -> runtime.acceptEmptyPoolRecovery(UUID.randomUUID(), prepare, prepared)));
     assertTrue(run(() -> runtime.acceptEmptyPoolRecovery(owner, prepare, prepared)));
     var commit = run(() -> runtime.pendingEmptyPoolRecovery(owner)).orElseThrow();

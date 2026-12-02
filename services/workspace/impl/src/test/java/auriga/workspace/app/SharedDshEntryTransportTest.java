@@ -96,6 +96,18 @@ class SharedDshEntryTransportTest {
     var entry = transport(ip(), connection);
     var id = UUID.randomUUID();
     assertFalse(entry.consumed(id));
+    assertFalse(entry.servedMemberPage(id));
+    var record = mock(io.nats.client.api.KeyValueEntry.class);
+    when(ledger.get("ticket." + id)).thenReturn(record);
+    for (String value :
+        java.util.List.of("{}", "{\"PageServed\":false}", "{\"PageServed\":\"true\"}")) {
+      when(record.getValue()).thenReturn(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      assertTrue(entry.consumed(id));
+      assertFalse(entry.servedMemberPage(id));
+    }
+    when(record.getValue())
+        .thenReturn("{\"PageServed\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    assertTrue(entry.servedMemberPage(id));
     when(ledger.get("ticket." + id)).thenThrow(new java.io.IOException("synthetic ledger outage"));
     assertThrows(AurigaException.class, () -> entry.consumed(id));
     when(status.getStorageType()).thenReturn(StorageType.Memory);

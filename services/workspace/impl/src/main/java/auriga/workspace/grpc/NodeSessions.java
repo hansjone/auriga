@@ -362,6 +362,7 @@ public final class NodeSessions implements AutoCloseable {
     boolean sharedPreparation;
     boolean legacyArchive;
     boolean emptyPoolRecovery;
+    boolean fencedPurge;
     EmptySharedPoolRecoveryIntent poolRecoveryInFlight;
     long poolRecoveryWaitUntil;
     LegacyWorkspaceArchiveIntent legacyArchiveInFlight;
@@ -460,6 +461,11 @@ public final class NodeSessions implements AutoCloseable {
                 hello = true;
                 sharedPreparation = SharedDshNodeRuntime.supports(h);
                 emptyPoolRecovery = SharedDshNodeRuntime.supportsEmptyRecovery(h);
+                fencedPurge =
+                    h.getOs().equals("linux")
+                        && h.getDriversList().contains(RuntimeKind.RUNTIME_KIND_DOCKER)
+                        && "fenced-v1"
+                            .equals(h.getLabelsOrDefault("auriga.legacy-workspace-purge", ""));
                 legacyArchive =
                     h.getOs().equals("linux")
                         && h.getDriversList().contains(RuntimeKind.RUNTIME_KIND_DOCKER)
@@ -655,7 +661,8 @@ public final class NodeSessions implements AutoCloseable {
                     }
                   }
                   specCursor = rows.size() < 64 ? null : (UUID) rows.getLast().get("id");
-                  for (var delivery : deliveries.claim(node, holder, inFlight.keySet())) {
+                  for (var delivery :
+                      deliveries.claim(node, holder, inFlight.keySet(), fencedPurge)) {
                     inFlight.put(delivery.id(), delivery);
                     frames.add(delivery.message());
                   }
