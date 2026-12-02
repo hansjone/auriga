@@ -144,6 +144,7 @@ export function reviewRelease(options) {
       );
       const actual = verifyPackage(payload);
       if (
+        (actual.target ?? 'win-x64') !== body.platform ||
         actual.id !== body.packageId ||
         actual.bundleVersion !== body.version ||
         canonical(body.components) !==
@@ -224,6 +225,7 @@ export function reviewRelease(options) {
       notAfter: body.notAfter,
       minimumVersion: body.minimumVersion,
       channel: body.channel,
+      platform: body.platform,
       rolloutPercentage: body.rolloutPercentage,
       rollbackFrom: body.rollbackFrom,
       publishedAt: body.publishedAt,

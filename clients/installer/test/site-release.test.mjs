@@ -524,7 +524,10 @@ test('publish-validation uses normal admin endpoint and verifies public download
     buildRecord,
     JSON.stringify({ publicKeyFingerprint: keyFingerprint }),
   );
-  let envelope = release(privateKey, bytes),
+  let envelope = release(privateKey, bytes, {
+      platform: 'linux-x64',
+      channel: 'beta',
+    }),
     posts = 0,
     requests = 0,
     badDownload = false,
@@ -562,7 +565,10 @@ test('publish-validation uses normal admin endpoint and verifies public download
         res.end(
           JSON.stringify({ items: stale ? [{ manifest: envelope }] : [] }),
         );
-    } else if (req.url.startsWith('/api/resource/v1/desktop/latest'))
+    } else if (
+      req.url ===
+      '/api/resource/v1/desktop/latest?channel=beta&platform=linux-x64'
+    )
       res.end(JSON.stringify(envelope));
     else if (req.url === '/api/resource/v1/desktop/packages/2')
       res.end(badDownload ? 'bad bytes' : bytes);
@@ -613,7 +619,7 @@ test('publish-validation uses normal admin endpoint and verifies public download
   redirect = true;
   await assert.rejects(publish(options));
   redirect = false;
-  envelope = { ...envelope, channel: 'beta' };
+  envelope = { ...envelope, channel: 'stable' };
   writeFileSync(manifest, JSON.stringify(envelope));
   await assert.rejects(publish(options), /signature/);
   writeFileSync(

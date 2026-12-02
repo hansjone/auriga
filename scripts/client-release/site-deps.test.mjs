@@ -184,11 +184,16 @@ test('verifyInputs：基线放宽工具但不绕过非工具摘要', (t) => {
 
 // —— 以下为独审补充：缓存记录、套件独立信任、原子导入、files 编码、基线目录、参数 ——
 
-function sealedKit(dir) {
+function sealedKit(dir, platform = 'win-x64') {
   mkdirSync(join(dir, 'build-node'), { recursive: true });
   writeFileSync(join(dir, 'build-node', 'node.exe'), 'fake node');
   writeFileSync(join(dir, 'payload.bin'), 'client-kit-bytes');
-  return sealInputs(dir, [{ path: 'tool', sha256: 'a'.repeat(64) }], ROOT);
+  return sealInputs(
+    dir,
+    [{ path: 'tool', sha256: 'a'.repeat(64) }],
+    ROOT,
+    platform,
+  );
 }
 
 function signKit(dir, sealed, { lockSha256 = sealed.lockSha256 } = {}) {
@@ -196,7 +201,7 @@ function signKit(dir, sealed, { lockSha256 = sealed.lockSha256 } = {}) {
   const release = {
     schemaVersion: 1,
     version: '0.0.1',
-    platform: 'win-x64',
+    platform: sealed.platform,
     lockSha256,
     manifestSha256: sealed.manifestSha256,
   };
@@ -511,4 +516,24 @@ test('build：--site-kit 必须带 --devkit-sha256；收据记录基线依据', 
   assert.equal(ev.source, 'baseline');
   assert.equal(ev.windowsVersion, '10.0.22631');
   assert.match(ev.toolsSha256, /^[a-f0-9]{64}$/);
+});
+
+test('Linux 签名套件按自身锁发现和导入，与 Windows 缓存独立', (t) => {
+  const target = 'linux-x64';
+  const options = { cacheDir: temporary(t), target, log() {} };
+  const { lockSha256 } = lockIdentity(ROOT, target);
+  const media = temporary(t);
+  const dir = join(media, `auriga-client-linux-${lockSha256}`);
+  mkdirSync(dir);
+  const kit = sealedKit(dir, target);
+  const fingerprint = signKit(dir, kit);
+  const kits = [{ path: media, trustFingerprint: fingerprint }];
+  assert.equal(resolveDevkit({ ...options, kits }).location, dir);
+  assert.equal(
+    clientStatus({ ...options, kits, target: 'win-x64' }).present,
+    false,
+  );
+  clientImport({ ...options, from: dir, trustFingerprint: fingerprint });
+  assert.equal(resolveDevkit(options).source, 'cache');
+  assert.equal(parseArgs(['status', '--target', target]).target, target);
 });

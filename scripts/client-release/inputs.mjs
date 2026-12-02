@@ -304,7 +304,7 @@ function resolveToolsBaseline(value, target = CLIENT_TARGET) {
     const path = resolve(value);
     // 可写缓存目录：未登记基线时为 null（只按发行清单核对），不能把目录当文件读。
     if (existsSync(path) && lstatSync(path).isDirectory())
-      return readBaseline(path);
+      return readBaseline(path, target);
     // 直接给基线文件路径
     const raw = JSON.parse(readFileSync(path, 'utf8'));
     if (

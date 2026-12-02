@@ -18,5 +18,5 @@ Remove:   <InstallDir>/bin/uninstall.sh [--purge-data]
 
 Based on the open-source DSH (MIT); see licenses/NOTICE.txt inside the package.
 Without arguments, auriga-desktop starts the Linux tray supervisor (notify-send +
-browser). Platform auth uses Unix-socket shell-auth; managed Python is still
-Windows-first on this branch.
+browser). Platform auth uses Unix-socket shell-auth. The package includes its
+own Node and Python runtimes.

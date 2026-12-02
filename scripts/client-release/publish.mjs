@@ -128,7 +128,7 @@ export async function publish(options) {
   );
   const latest = await json(
     await request(
-      `${portal}/api/resource/v1/desktop/latest?channel=${encodeURIComponent(envelope.channel)}`,
+      `${portal}/api/resource/v1/desktop/latest?channel=${encodeURIComponent(envelope.channel)}&platform=${encodeURIComponent(envelope.platform)}`,
     ),
   );
   verifyRelease(latest, {

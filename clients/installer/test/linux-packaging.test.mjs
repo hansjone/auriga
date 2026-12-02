@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  lstatSync,
+  statSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { materializeSymlinks } from '../scripts/lib/materialize-links.mjs';
+import { slim } from '../scripts/build.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientPlatform } from '../../../scripts/client-release/platform.mjs';
@@ -63,5 +76,45 @@ test(
     assert.match(paths.bin, /[/\\]bin$/);
     assert.match(paths.site, /lib\/python3\.12\/site-packages$/);
     assert.equal(paths.config.endsWith('pip.conf'), true);
+  },
+);
+
+test('package slimming retains native prebuilds for the requested operating system', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-slim-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'pkg/prebuilds');
+  for (const arch of [
+    'linux-x64',
+    'linux-x64-gnu',
+    'linux-arm64',
+    'win32-x64',
+  ]) {
+    mkdirSync(join(root, arch), { recursive: true });
+    writeFileSync(join(root, arch, 'binding.node'), arch);
+  }
+  slim(dir, { files: 0 }, clientPlatform('linux-x64'));
+  assert.ok(existsSync(join(root, 'linux-x64/binding.node')));
+  assert.ok(existsSync(join(root, 'linux-x64-gnu/binding.node')));
+  assert.equal(existsSync(join(root, 'win32-x64')), false);
+  assert.equal(existsSync(join(root, 'linux-arm64')), false);
+});
+
+test(
+  'Linux runtime aliases survive relocation as executable regular files',
+  { skip: process.platform !== 'linux' },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'desktop-links-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const root = join(dir, 'input');
+    mkdirSync(join(root, 'bin'), { recursive: true });
+    writeFileSync(join(root, 'bin/python3.12'), '#!/bin/sh\n', { mode: 0o755 });
+    symlinkSync('python3.12', join(root, 'bin/python3'));
+    symlinkSync('python3', join(root, 'bin/python'));
+    symlinkSync('bin', join(root, 'aliases'));
+    materializeSymlinks(root);
+    assert.ok(lstatSync(join(root, 'aliases/python')).isFile());
+    assert.ok(statSync(join(root, 'bin/python')).mode & 0o100);
+    symlinkSync('../', join(root, 'outside'));
+    assert.throws(() => materializeSymlinks(root), /outside input/);
   },
 );

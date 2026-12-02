@@ -246,16 +246,22 @@ function dirSize(dir) {
   return total;
 }
 
-const PLATFORM_DIRS =
-  /^(linux|darwin|android|freebsd|openbsd|win32-arm64|win32-ia32)/;
+const PLATFORM_DIRS = /^(linux|darwin|android|freebsd|openbsd|win32)(?:-|$)/;
 
 /** Remove source maps, type declarations, readmes and other-platform prebuilds. */
-function slim(modules, counter) {
+export function slim(modules, counter, target) {
+  const nativePrefix = `${target.os}-${target.arch}`;
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (basename(dir) === 'prebuilds' && PLATFORM_DIRS.test(entry.name)) {
+        if (
+          basename(dir) === 'prebuilds' &&
+          PLATFORM_DIRS.test(entry.name) &&
+          entry.name !== target.os &&
+          entry.name !== nativePrefix &&
+          !entry.name.startsWith(nativePrefix + '-')
+        ) {
           counter.files += listFiles(full).length;
           rmSync(full, { recursive: true, force: true });
         } else walk(full);
@@ -404,19 +410,11 @@ export async function build(args) {
   run(TAR, ['-xf', node.archive, '-C', nodeTmp]);
   const nodeSrc = join(nodeTmp, target.nodeExtractDir(config.node));
   mkdirSync(join(payload, 'upstream', 'node'), { recursive: true });
-  if (target.target === 'win-x64') {
-    for (const f of ['node.exe', 'LICENSE'])
-      cpSync(join(nodeSrc, f), join(payload, 'upstream', 'node', f));
-  } else {
-    // Keep the official linux layout (bin/node, lib, LICENSE, …).
-    for (const entry of readdirSync(nodeSrc)) {
-      if (entry === 'CHANGELOG.md' || entry === 'README.md') continue;
-      cpSync(join(nodeSrc, entry), join(payload, 'upstream', 'node', entry), {
-        recursive: true,
-      });
-    }
-    chmodSync(join(payload, 'upstream', 'node', 'bin', 'node'), 0o755);
-  }
+  const runtimeNode = join(payload, 'upstream', 'node', target.nodeBin);
+  mkdirSync(dirname(runtimeNode), { recursive: true });
+  cpSync(join(nodeSrc, target.nodeBin), runtimeNode);
+  cpSync(join(nodeSrc, 'LICENSE'), join(payload, 'upstream', 'node/LICENSE'));
+  if (target.os === 'linux') chmodSync(runtimeNode, 0o755);
 
   if (target.target === 'win-x64' || target.target === 'linux-x64') {
     await assemblePython({
@@ -538,8 +536,8 @@ export async function build(args) {
   // 3b. Size trimming (no runtime code removed).
   const sizeBefore = dirSize(app) + dirSize(join(plugin, 'node_modules'));
   const removed = { files: 0 };
-  slim(join(app, 'node_modules'), removed);
-  slim(join(plugin, 'node_modules'), removed);
+  slim(join(app, 'node_modules'), removed, target);
+  slim(join(plugin, 'node_modules'), removed, target);
   const withoutLibreoffice = args['without-libreoffice'] === true;
   if (withoutLibreoffice)
     rmSync(join(app, 'node_modules', '@deepseek-ai', target.libreofficeKit), {

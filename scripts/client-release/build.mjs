@@ -251,10 +251,7 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
   const spawn = hooks.spawn ?? spawnSync;
   const out = resolve(options.out);
   physical(dirname(out));
-  if (
-    out.toLowerCase().startsWith(kit.directory.toLowerCase() + '\\') ||
-    out === kit.directory
-  )
+  if (isInside(out, kit.directory))
     throw new Error('构建输出不得位于只读 devkit 内');
   const customTemp =
     typeof options.temp === 'string' && options.temp.length > 0;
@@ -373,7 +370,7 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
   }
   if (result.status !== 0)
     throw new Error(
-      `Windows 离线构建失败（退出码 ${result.status}），保留输出目录供排查`,
+      `桌面客户端离线构建失败（退出码 ${result.status}），保留输出目录供排查`,
     );
   console.log(uacBuildNotice(options));
   return { out };

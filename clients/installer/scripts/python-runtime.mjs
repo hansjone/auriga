@@ -9,11 +9,11 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { materializeSymlinks } from './lib/materialize-links.mjs';
 import { listFiles, sha256File } from '../runtime/verify.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -254,15 +254,20 @@ export async function assemblePython({
       '-C',
       staging,
     ]);
-    cpSync(join(staging, 'python'), directory, { recursive: true });
+    const extracted = join(staging, 'python');
+    if (linux) {
+      for (const path of ['include', 'share'])
+        rmSync(join(extracted, path), { recursive: true, force: true });
+      materializeSymlinks(extracted);
+    }
+    cpSync(extracted, directory, { recursive: true });
   } finally {
     rmSync(staging, { recursive: true });
   }
   // install_only includes build/debug artifacts and pip. Ship exactly our wheel set.
   if (linux) {
-    for (const path of ['include', 'share'])
-      rmSync(join(directory, path), { recursive: true, force: true });
     const stdlib = linuxStdlib(directory);
+    cpSync(join(stdlib, 'LICENSE.txt'), join(directory, 'LICENSE.txt'));
     rmSync(join(stdlib, 'ensurepip'), { recursive: true, force: true });
     rmSync(join(stdlib, 'site-packages'), { recursive: true, force: true });
     mkdirSync(join(stdlib, 'site-packages'), { recursive: true });
@@ -313,13 +318,7 @@ export async function assemblePython({
   if (linux) {
     const bin = join(directory, 'bin');
     const alias = join(bin, 'python');
-    if (!existsSync(alias))
-      try {
-        symlinkSync('python3', alias);
-      } catch {
-        cpSync(python, alias);
-        chmodSync(alias, 0o755);
-      }
+    if (!existsSync(alias)) cpSync(python, alias);
   } else {
     // Real executables also work in bash and direct subprocess calls (unlike .cmd aliases).
     cpSync(python, join(directory, 'python3.exe'));
