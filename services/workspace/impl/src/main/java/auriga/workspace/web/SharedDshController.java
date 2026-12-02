@@ -355,6 +355,30 @@ public class SharedDshController {
         true);
   }
 
+  @PostMapping(
+      "/admin/placement-rebuild-plans/{planId}/operations/{operationId}/confirm-legacy-purge")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.write")
+  public ResponseEntity<java.util.Map<String, Object>> confirmLegacyPurge(
+      @PathVariable UUID planId,
+      @PathVariable UUID operationId,
+      @RequestHeader("Idempotency-Key") String key,
+      @RequestHeader(value = "If-Match", required = false) String etag,
+      @RequestBody FreshSharedRequest body,
+      HttpServletRequest request) {
+    var p = administrator(request, true);
+    return response(
+        admin.confirmLegacyPurge(
+            UUID.fromString(p.subject()),
+            session(p),
+            planId,
+            operationId,
+            body.purgeLegacyInstanceId(),
+            key,
+            etag),
+        true);
+  }
+
   @PostMapping("/admin/placement-rebuild-plans/{planId}/operations/{operationId}/archive-copy")
   @AdminOnly
   @RequiresPermission("workspace.placements.write")

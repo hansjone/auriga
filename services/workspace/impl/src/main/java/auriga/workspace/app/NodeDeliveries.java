@@ -37,24 +37,29 @@ public final class NodeDeliveries {
   }
 
   public List<Delivery> claim(UUID node, UUID session, Set<UUID> inFlight) {
+    return claim(node, session, inFlight, false);
+  }
+
+  public List<Delivery> claim(UUID node, UUID session, Set<UUID> inFlight, boolean fencedPurge) {
     List<Delivery> deliveries = new ArrayList<>();
     // A disconnect after the final send must still reach a terminal state without an ACK.
     var exhausted =
         store.jdbc.queryForList(
-            "UPDATE workspace_job SET done=true,failed=true,last_error=COALESCE(last_error,'common.unavailable') WHERE tenant_id=? AND NOT done AND kind IN ('restart','delete') AND attempts>=? AND due_at<=? AND instance_id IN (SELECT id FROM instance WHERE tenant_id=? AND node_id=?) RETURNING id,instance_id,kind",
+            "UPDATE workspace_job SET done=true,failed=true,last_error=COALESCE(last_error,'common.unavailable') WHERE tenant_id=? AND NOT done AND kind IN ('restart','delete','legacy-purge') AND attempts>=? AND due_at<=? AND instance_id IN (SELECT id FROM instance WHERE tenant_id=? AND node_id=?) RETURNING id,instance_id,kind",
             store.tenant(),
             NodeDeliveryPolicy.MAX_ATTEMPTS,
             time(clock.instant()),
             store.tenant(),
             node);
     for (var job : exhausted)
-      if (job.get("kind").equals("delete"))
+      if (!job.get("kind").equals("restart"))
         deletionFailed(node, (UUID) job.get("id"), (UUID) job.get("instance_id"));
     var jobs =
         store.jdbc.queryForList(
-            "SELECT j.* FROM workspace_job j JOIN instance i ON i.id=j.instance_id AND i.tenant_id=j.tenant_id WHERE j.tenant_id=? AND i.node_id=? AND (j.kind='delete' OR (j.kind='restart' AND NOT i.deleted)) AND NOT j.done AND j.due_at<=? AND j.attempts<? ORDER BY j.due_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 32",
+            "SELECT j.* FROM workspace_job j JOIN instance i ON i.id=j.instance_id AND i.tenant_id=j.tenant_id WHERE j.tenant_id=? AND i.node_id=? AND (j.kind='delete' OR (j.kind='restart' AND NOT i.deleted) OR (j.kind='legacy-purge' AND ? AND EXISTS (SELECT 1 FROM shared_dsh_legacy_purge q WHERE q.tenant_id=j.tenant_id AND q.legacy_instance_id=i.id AND q.node_id=i.node_id AND q.stopped_generation+1=j.generation AND i.generation=j.generation AND i.deleted AND i.purge_data AND q.confirmed_by IS NOT NULL))) AND NOT j.done AND j.due_at<=? AND j.attempts<? ORDER BY j.due_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 32",
             store.tenant(),
             node,
+            fencedPurge,
             time(clock.instant()),
             NodeDeliveryPolicy.MAX_ATTEMPTS);
     for (var job : jobs) {
@@ -82,7 +87,7 @@ public final class NodeDeliveries {
             new Delivery(
                 id,
                 (UUID) job.get("instance_id"),
-                kind,
+                kind.equals("legacy-purge") ? "delete" : kind,
                 ((Number) job.get("generation")).longValue(),
                 attempt,
                 deadline,

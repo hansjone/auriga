@@ -23,7 +23,8 @@ class SharedDshAdminDiagnosticsTest {
   private final WorkspaceStore store =
       spy(new WorkspaceStore(jdbc, mock(TenantTransactionManager.class)));
   private final SharedDshAdmin admin =
-      new SharedDshAdmin(store, null, null, null, Clock.fixed(Instant.ofEpochSecond(100), ZoneOffset.UTC));
+      new SharedDshAdmin(
+          store, null, null, null, Clock.fixed(Instant.ofEpochSecond(100), ZoneOffset.UTC));
 
   SharedDshAdminDiagnosticsTest() {
     doAnswer(call -> call.<Supplier<?>>getArgument(0).get()).when(store).tx(any());
@@ -32,7 +33,12 @@ class SharedDshAdminDiagnosticsTest {
   @Test
   void unknownMemoryRemainsAbsentForExpiredFutureAndOtherOwnerSamples() {
     when(jdbc.queryForList(contains("FROM shared_dsh_pool p"), eq(tenant)))
-        .thenReturn(List.of(pool(true, 99, 110), pool(true, 99, 100), pool(true, 101, 120), pool(false, 99, 110)));
+        .thenReturn(
+            List.of(
+                pool(true, 99, 110),
+                pool(true, 99, 100),
+                pool(true, 101, 120),
+                pool(false, 99, 110)));
     var result = TenantContext.call(tenant, admin::capacityStatus);
     var pools = WorkspaceService.JSON.valueToTree(result.body()).path("pools");
     assertEquals(4, pools.size());
@@ -47,7 +53,12 @@ class SharedDshAdminDiagnosticsTest {
   void returnsLatestDurableImpactPerOperationWithoutConsultingTelemetry() {
     UUID first = UUID.randomUUID(), second = UUID.randomUUID();
     when(jdbc.queryForList(contains("kind='placement.guardian_impact'"), eq(tenant)))
-        .thenReturn(List.of(impact(first, 60, "blocked", tenant), impact(first, 70, "stopped", tenant), impact(first, 61, "blocked", tenant), impact(second, 65, "blocked", tenant)));
+        .thenReturn(
+            List.of(
+                impact(first, 60, "blocked", tenant),
+                impact(first, 70, "stopped", tenant),
+                impact(first, 61, "blocked", tenant),
+                impact(second, 65, "blocked", tenant)));
     var result = TenantContext.call(tenant, admin::maintenanceImpacts);
     JsonNode impacts = WorkspaceService.JSON.valueToTree(result.body()).path("impacts");
     assertEquals(2, impacts.size());
@@ -60,21 +71,53 @@ class SharedDshAdminDiagnosticsTest {
   void mixedTenantImpactFailsClosedInsteadOfExposingAffectedMembers() {
     when(jdbc.queryForList(contains("kind='placement.guardian_impact'"), eq(tenant)))
         .thenReturn(List.of(impact(UUID.randomUUID(), 65, "blocked", UUID.randomUUID())));
-    var failure = assertThrows(AurigaException.class, () -> TenantContext.call(tenant, admin::maintenanceImpacts));
+    var failure =
+        assertThrows(
+            AurigaException.class, () -> TenantContext.call(tenant, admin::maintenanceImpacts));
     assertEquals(CommonErrors.UNAVAILABLE, failure.errorCode());
   }
 
   private Map<String, Object> pool(boolean live, long observed, long until) {
     return Map.of(
-        "id", UUID.randomUUID(), "mode", "shared", "state", "ready", "registered", 4L,
-        "active", 1L, "sample_owner_live", live, "observed_at", observed, "valid_until", until,
-        "used_bytes", 0L, "limit_bytes", 128L);
+        "id",
+        UUID.randomUUID(),
+        "mode",
+        "shared",
+        "state",
+        "ready",
+        "registered",
+        4L,
+        "active",
+        1L,
+        "sample_owner_live",
+        live,
+        "observed_at",
+        observed,
+        "valid_until",
+        until,
+        "used_bytes",
+        0L,
+        "limit_bytes",
+        128L);
   }
 
-  private Map<String, Object> impact(UUID operation, long observed, String state, UUID affectedTenant) {
-    return Map.of("payload", WorkspaceService.JSON.writeValueAsBytes(Map.of(
-        "tenantId", tenant, "physicalInstanceId", pool, "operationId", operation,
-        "observedAt", observed, "state", state, "affected", List.of(Map.of(
-            "tenantId", affectedTenant, "physicalInstanceId", pool)))));
+  private Map<String, Object> impact(
+      UUID operation, long observed, String state, UUID affectedTenant) {
+    return Map.of(
+        "payload",
+        WorkspaceService.JSON.writeValueAsBytes(
+            Map.of(
+                "tenantId",
+                tenant,
+                "physicalInstanceId",
+                pool,
+                "operationId",
+                operation,
+                "observedAt",
+                observed,
+                "state",
+                state,
+                "affected",
+                List.of(Map.of("tenantId", affectedTenant, "physicalInstanceId", pool)))));
   }
 }

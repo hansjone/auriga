@@ -830,6 +830,24 @@ public final class SharedDshAdmin {
         });
   }
 
+  public Result confirmLegacyPurge(
+      UUID actor, UUID session, UUID plan, UUID operation, UUID instance, String key, String etag) {
+    valid(instance != null);
+    return mutate(
+        actor,
+        session,
+        "confirm-legacy-purge",
+        plan + "/" + operation,
+        key,
+        "purge:" + instance,
+        etag,
+        () -> {
+          match(etag, progressView(plan).etag());
+          placements.confirmLegacyPurge(actor, session, plan, operation, instance);
+          return progressView(plan);
+        });
+  }
+
   /** Authorized copy only: never starts or resumes the migration state machine. */
   public Result requestLegacyArchive(
       UUID actor, UUID session, UUID plan, UUID operation, String key, String etag) {
@@ -935,13 +953,15 @@ public final class SharedDshAdmin {
                               AND i.observed_generation=i.generation AND i.deletion_event_sent
                          THEN 'confirmed'
                         WHEN j.failed OR o.state='failed' THEN 'failed'
+                        WHEN q.confirmed_by IS NULL AND p.state='ready' THEN 'awaiting-entry'
                         WHEN i.deleted THEN 'queued'
                         ELSE 'authorized' END AS state
             FROM shared_dsh_legacy_purge q
             JOIN shared_dsh_operation o ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
+            JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id
             JOIN instance i ON i.tenant_id=q.tenant_id AND i.id=q.legacy_instance_id
             LEFT JOIN workspace_job j ON j.tenant_id=i.tenant_id AND j.instance_id=i.id
-              AND j.kind='delete' AND j.generation=q.stopped_generation+1
+              AND j.kind='legacy-purge' AND j.generation=q.stopped_generation+1
             WHERE q.tenant_id=? AND q.operation_id=?
             """,
                 store.tenant(),
