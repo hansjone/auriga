@@ -18,6 +18,7 @@ type NATSSharedEntryStore struct{ KV jetstream.KeyValue }
 type sharedStoredBinding struct {
 	CookieHash string
 	Binding    SharedBrowserBinding
+	PageServed bool `json:",omitempty"`
 }
 
 func sharedCookieHash(s string) string {
@@ -32,7 +33,7 @@ func (s *NATSSharedEntryStore) ConsumeAndBind(ctx context.Context, jti string, e
 	if err != nil || status.TTL() > 0 && status.TTL() < 12*time.Hour {
 		return errors.New("common.unavailable")
 	}
-	raw, err := json.Marshal(sharedStoredBinding{sharedCookieHash(cookie), b})
+	raw, err := json.Marshal(sharedStoredBinding{CookieHash: sharedCookieHash(cookie), Binding: b})
 	if err != nil {
 		return err
 	}
@@ -67,5 +68,28 @@ func (s *NATSSharedEntryStore) Lookup(ctx context.Context, cookie string) (Share
 	if subtle.ConstantTimeCompare([]byte(stored.CookieHash), []byte(sharedCookieHash(cookie))) != 1 {
 		return zero, errors.New("shared.revoked")
 	}
+	stored.Binding.entryRevision = entry.Revision()
+	stored.Binding.pageServed = stored.PageServed
 	return stored.Binding, nil
+}
+
+// Update the exact redeemed entry we authenticated, under the same ticket-only NATS ACL.
+func (s *NATSSharedEntryStore) MarkPageServed(ctx context.Context, cookie string, b SharedBrowserBinding) error {
+	jti, _, ok := strings.Cut(cookie, ".")
+	if s == nil || s.KV == nil || !ok || !sharedUUID.MatchString(jti) || b.entryRevision == 0 {
+		return errors.New("common.unavailable")
+	}
+	raw, err := json.Marshal(sharedStoredBinding{CookieHash: sharedCookieHash(cookie), Binding: b, PageServed: true})
+	if err != nil {
+		return err
+	}
+	_, err = s.KV.Update(ctx, "ticket."+jti, raw, b.entryRevision)
+	if errors.Is(err, jetstream.ErrKeyExists) {
+		// Another tab can complete the same page concurrently.
+		current, readErr := s.Lookup(ctx, cookie)
+		if readErr == nil && current.pageServed {
+			return nil
+		}
+	}
+	return err
 }

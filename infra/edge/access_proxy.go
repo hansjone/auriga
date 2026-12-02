@@ -34,7 +34,7 @@ var placementRebuildReadPath = regexp.MustCompile(`^/api/workspace/v1/admin/plac
 var placementRebuildStartPath = regexp.MustCompile(`^/api/workspace/v1/admin/placement-rebuild-plans/` + placementUUID + `/start$`)
 var placementLegacyArchivePath = regexp.MustCompile(`^/api/workspace/v1/admin/placement-rebuild-plans/` + placementUUID + `/operations/` + placementUUID + `/archive-copy$`)
 var emptySharedPoolRecoveryPath = regexp.MustCompile(`^/api/workspace/v1/admin/shared-pools/` + placementUUID + `/recover-empty$`)
-var placementFreshSharedPath = regexp.MustCompile(`^/api/workspace/v1/admin/placement-rebuild-plans/` + placementUUID + `/operations/` + placementUUID + `/fresh-shared$`)
+var placementLegacyActionPath = regexp.MustCompile(`^/api/workspace/v1/admin/placement-rebuild-plans/` + placementUUID + `/operations/` + placementUUID + `/(fresh-shared|confirm-legacy-purge)$`)
 var placementRebuildProgressPath = regexp.MustCompile(`^/api/workspace/v1/admin/placement-rebuild-plans/` + placementUUID + `/progress$`)
 
 func parseDecimalInt(raw string) (int, bool) {
@@ -132,7 +132,7 @@ func placementBrowserOperation(r *http.Request) bool {
 			r.URL.Path == "/api/workspace/v1/admin/placement-rebuild-plans" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-rebuild-plans/preflight" ||
 			placementSwitchCreatePath.MatchString(r.URL.Path) || placementRebuildStartPath.MatchString(r.URL.Path) ||
-			placementLegacyArchivePath.MatchString(r.URL.Path) || placementFreshSharedPath.MatchString(r.URL.Path) ||
+			placementLegacyArchivePath.MatchString(r.URL.Path) || placementLegacyActionPath.MatchString(r.URL.Path) ||
 			emptySharedPoolRecoveryPath.MatchString(r.URL.Path)
 	case http.MethodPut:
 		return placementEntitlementPath.MatchString(r.URL.Path) || placementRebuildReadPath.MatchString(r.URL.Path)

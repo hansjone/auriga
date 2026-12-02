@@ -53,6 +53,22 @@ func TestSharedNATSAtomicBinding(t *testing.T) {
 	if _, err = store.Lookup(ctx, jti+".forged"); err == nil {
 		t.Fatal("forged cookie")
 	}
+	if b.pageServed {
+		t.Fatal("exchange alone recorded page delivery")
+	}
+	if err = store.MarkPageServed(ctx, cookie, b); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.MarkPageServed(ctx, cookie, b); err != nil {
+		t.Fatal("second tab did not observe the first delivery", err)
+	}
+	b, err = store.Lookup(ctx, cookie)
+	if err != nil || !b.pageServed || !sharedEqual(b.Binding, binding.Binding) {
+		t.Fatal("entry receipt or original binding lost", err)
+	}
+	if err = store.ConsumeAndBind(ctx, jti, time.Now().Add(time.Minute), cookie, binding); err == nil {
+		t.Fatal("page confirmation reset ticket redemption")
+	}
 }
 func TestSharedIPBrowser(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -66,6 +82,11 @@ func TestSharedIPBrowser(t *testing.T) {
 			t.Error(e)
 		}
 		seen <- c
+		if c["canonicalPath"] == "/" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<html>member page</html>"))
+			return
+		}
 		w.WriteHeader(204)
 	}))
 	now := time.Now()
@@ -107,6 +128,33 @@ func TestSharedIPBrowser(t *testing.T) {
 	readIPResponse(t, resp, 204, "")
 	if got := <-seen; got["canonicalPath"] != "/auriga/resources/catalog/actions" || got["method"] != "POST" {
 		t.Fatal("wrong shared catalog request identity")
+	}
+	store := browser.g.Shared.Store.(*sharedTestStore)
+	served := func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		for _, binding := range store.cookies {
+			if binding.pageServed {
+				return true
+			}
+		}
+		return false
+	}
+	if served() {
+		t.Fatal("exchange and API access marked page as served")
+	}
+	if html := readIPResponse(t, browser.get(t, instanceMount(sharedTestID)), 200, ""); html != "<html>member page</html>" {
+		t.Fatal("unexpected member page", html)
+	}
+	if got := <-seen; got["canonicalPath"] != "/" {
+		t.Fatal("unexpected root request")
+	}
+	until := time.Now().Add(2 * time.Second)
+	for !served() && time.Now().Before(until) {
+		time.Sleep(time.Millisecond)
+	}
+	if !served() {
+		t.Fatal("member HTML delivery did not confirm entry")
 	}
 	a.mu.Lock()
 	a.binding["epoch"] = 2

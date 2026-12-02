@@ -129,6 +129,13 @@ func (s *sharedTestStore) Lookup(_ context.Context, c string) (SharedBrowserBind
 	}
 	return b, nil
 }
+func (s *sharedTestStore) MarkPageServed(_ context.Context, c string, b SharedBrowserBinding) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b.pageServed = true
+	s.cookies[c] = b
+	return nil
+}
 func TestSharedExchange(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	now := time.Now()

@@ -21,6 +21,8 @@ type SharedBrowserBinding struct {
 	PlatformSessionID string
 	Target            InstanceTarget
 	ExpiresAt         time.Time
+	entryRevision     uint64
+	pageServed        bool
 }
 
 // SharedEntryStore must persist ConsumeAndBind atomically across edge replicas/restarts.
@@ -28,6 +30,7 @@ type SharedBrowserBinding struct {
 type SharedEntryStore interface {
 	ConsumeAndBind(context.Context, string, time.Time, string, SharedBrowserBinding) error
 	Lookup(context.Context, string) (SharedBrowserBinding, error)
+	MarkPageServed(context.Context, string, SharedBrowserBinding) error
 }
 
 // SharedEntryAuthority adapters must use W Resolve + current IAM authorization, not projections.
@@ -243,7 +246,16 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 		}
 		return stripInstanceSetCookie(resp)
 	}
-	proxy.ServeHTTP(w, r.WithContext(ctx))
+	if b.Binding["mode"] == "shared" && !b.pageServed && canonical == "/" && r.Method == http.MethodGet &&
+		r.URL.RawQuery == "" && !r.URL.ForceQuery && r.Header.Get("Range") == "" && r.Header.Get("Upgrade") == "" {
+		if proxySharedEntryPage(w, r.WithContext(ctx), proxy) && ctx.Err() == nil {
+			if err := e.Store.MarkPageServed(ctx, raw, b); err != nil && g.Log != nil {
+				g.Log.WarnContext(ctx, "could not persist shared entry page receipt", "request_id", rid, "error", err)
+			}
+		}
+	} else {
+		proxy.ServeHTTP(w, r.WithContext(ctx))
+	}
 	return true
 }
 func (e *SharedEntry) exchange(w http.ResponseWriter, r *http.Request, id string, target InstanceTarget, secure bool, now time.Time) {
