@@ -104,32 +104,69 @@ func TestMapClientBuildArgsSignedKit(t *testing.T) {
 }
 
 func TestVerifyClientBuildNode(t *testing.T) {
-	dir := t.TempDir()
-	node := []byte("fake node.exe")
-	if err := os.MkdirAll(filepath.Join(dir, "build-node"), 0755); err != nil {
+	for _, platform := range []desktopKitPlatform{windowsDesktopKit, linuxDesktopKit} {
+		t.Run(platform.Target, func(t *testing.T) {
+			dir := t.TempDir()
+			nodePath := filepath.Join(dir, filepath.FromSlash(platform.Node))
+			node := []byte("test node")
+			writeReleaseFixture(t, nodePath, node)
+			if err := os.Chmod(nodePath, 0755); err != nil {
+				t.Fatal(err)
+			}
+			nodeSum := sha256.Sum256(node)
+			manifest := fmt.Appendf(nil, `{"platform":%q,"files":[{"path":%q,"sha256":"%x"}]}`, platform.Target, platform.Node, nodeSum)
+			writeReleaseFixture(t, filepath.Join(dir, "windows-client.json"), manifest)
+			sum := sha256.Sum256(manifest)
+			recorded := hex.EncodeToString(sum[:])
+			if _, err := verifyClientBuildNode(dir, recorded, platform); err != nil {
+				t.Fatal(err)
+			}
+			other := windowsDesktopKit
+			if other == platform {
+				other = linuxDesktopKit
+			}
+			if _, err := verifyClientBuildNode(dir, recorded, other); err == nil {
+				t.Fatal("accepted another platform")
+			}
+			if _, err := verifyClientBuildNode(dir, testManifestSHA, platform); err == nil {
+				t.Fatal("accepted wrong manifest digest")
+			}
+			writeReleaseFixture(t, nodePath, []byte("modified node"))
+			if _, err := verifyClientBuildNode(dir, recorded, platform); err == nil {
+				t.Fatal("accepted wrong Node digest")
+			}
+		})
+	}
+}
+
+func TestLinuxClientConfigAndTarget(t *testing.T) {
+	old := siteGOOS
+	siteGOOS = "linux"
+	t.Cleanup(func() { siteGOOS = old })
+	const example = `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"client":{"out":"/srv/build/output","platformOrigin":"https://portal.example.com","verifyKey":"/etc/auriga/release.pem","releasePublicKey":"/etc/auriga/desktop.pem","resourceTrustJson":"/etc/auriga/roots.json"}}`
+	if _, err := parseSiteConfig([]byte(example)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "build-node", "node.exe"), node, 0755); err != nil {
-		t.Fatal(err)
+	if _, err := parseSiteConfig([]byte(strings.Replace(example, "/etc/auriga/desktop.pem", "relative.pem", 1))); err == nil {
+		t.Fatal("relative key path accepted")
 	}
-	nodeSum := sha256.Sum256(node)
-	manifest := []byte(fmt.Sprintf(`{"files":[{"path":"build-node/node.exe","sha256":"%s"}]}`, hex.EncodeToString(nodeSum[:])))
-	if err := os.WriteFile(filepath.Join(dir, "windows-client.json"), manifest, 0644); err != nil {
-		t.Fatal(err)
+	if hostDesktopKit() == linuxDesktopKit && !strings.Contains(strings.Join((clientOfflineBuildArgs{}).argv(), " "), "--target linux-x64") {
+		t.Fatal("Linux build invoked Windows default")
 	}
-	sum := sha256.Sum256(manifest)
-	recorded := hex.EncodeToString(sum[:])
-	if _, err := verifyClientBuildNode(dir, recorded); err != nil {
-		t.Fatal(err)
+}
+
+func TestDisconnectedBuildUsesReservedSequence(t *testing.T) {
+	old := clientLatestSequence
+	clientLatestSequence = func(context.Context, string) (int64, error) {
+		t.Fatal("disconnected mode contacted portal")
+		return 0, nil
 	}
-	if _, err := verifyClientBuildNode(dir, testManifestSHA); err == nil || !strings.Contains(err.Error(), "清单摘要") {
-		t.Fatalf("清单与记录不符应拒绝：%v", err)
+	t.Cleanup(func() { clientLatestSequence = old })
+	if n, err := clientBuildSequence(t.Context(), "https://portal.example", 12, true); err != nil || n != 12 {
+		t.Fatal(n, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "build-node", "node.exe"), []byte("system node"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := verifyClientBuildNode(dir, recorded); err == nil || !strings.Contains(err.Error(), "构建 Node") {
-		t.Fatalf("构建 Node 被替换应拒绝：%v", err)
+	if _, err := clientBuildSequence(t.Context(), "https://portal.example", 0, true); err == nil {
+		t.Fatal("missing reserved sequence accepted")
 	}
 }
 
@@ -157,7 +194,7 @@ func TestFetchDesktopLatestSequence(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		ch := r.URL.Query().Get("channel")
+		ch := r.URL.Query().Get("platform") + ":" + r.URL.Query().Get("channel")
 		if code := status[ch]; code != 0 {
 			w.WriteHeader(code)
 			return
@@ -178,23 +215,23 @@ func TestFetchDesktopLatestSequence(t *testing.T) {
 	if n, err := fetchDesktopLatestSequence(ctx, srv.URL); err != nil || n != 1 {
 		t.Fatalf("各渠道 404 应从 1 起：%d %v", n, err)
 	}
-	latest["stable"] = `{"sequence":5,"version":"1.0.0"}`
-	latest["beta"] = `{"sequence":7}`
+	latest["win-x64:stable"] = `{"sequence":5,"version":"1.0.0"}`
+	latest["linux-x64:beta"] = `{"sequence":7}`
 	if n, err := fetchDesktopLatestSequence(ctx, srv.URL); err != nil || n != 8 {
 		t.Fatalf("应取各渠道最大序号 +1：%d %v", n, err)
 	}
 	for _, body := range []string{`{"sequence":0}`, `{"sequence":1.5}`, `{"sequence":"x"}`, `not json`, `{}`} {
-		latest["beta"] = body
+		latest["linux-x64:beta"] = body
 		if _, err := fetchDesktopLatestSequence(ctx, srv.URL); err == nil {
 			t.Errorf("无效响应 %s 应失败", body)
 		}
 	}
-	latest["beta"] = `{"sequence":7}`
-	status["beta"] = http.StatusInternalServerError
+	latest["linux-x64:beta"] = `{"sequence":7}`
+	status["linux-x64:beta"] = http.StatusInternalServerError
 	if _, err := fetchDesktopLatestSequence(ctx, srv.URL); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("非 404 错误必须失败：%v", err)
 	}
-	status["beta"] = 0
+	status["linux-x64:beta"] = 0
 	if _, err := fetchDesktopLatestSequence(ctx, srv.URL+"/redirect"); err == nil || !strings.Contains(err.Error(), "重定向") {
 		t.Fatalf("重定向到非 https/他源应失败：%v", err)
 	}
@@ -256,6 +293,9 @@ func TestClientDepsArgvMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(*got, " ")
+	if hostDesktopKit() == linuxDesktopKit && !strings.Contains(strings.Join(*got, " "), "--target linux-x64") {
+		t.Fatal("Linux deps invoked Windows default")
+	}
 	for _, want := range []string{"--kit " + `D:\kit` + " --kit-fingerprint " + strings.Repeat("a", 64), "--files " + files, "--npm " + npm, "--ca-file " + ca, "--allow-public", "--json"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("应传 %q：%v", want, *got)

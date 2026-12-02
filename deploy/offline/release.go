@@ -18,6 +18,7 @@ import (
 type releaseOptions struct {
 	Source, Tag, Index, Out, Cache, Key  string
 	WindowsClient, WindowsSHA, DSHSource string
+	LinuxClient, LinuxSHA                string
 	Limit                                int64
 	Build                                bool
 	SourceOnly                           bool
@@ -51,7 +52,8 @@ type distributionManifest struct {
 	Versions    map[string]string    `json:"supportedVersions"`
 	ResetReason string               `json:"resetReason,omitempty"`
 	Gate        buildGate            `json:"offlineBuildGate"`
-	Windows     *windowsReleaseInput `json:"windowsClient,omitempty"`
+	Windows     *desktopReleaseInput `json:"windowsClient,omitempty"`
+	Linux       *desktopReleaseInput `json:"linuxClient,omitempty"`
 	SourceOnly  bool                 `json:"sourceOnly,omitempty"`
 }
 
@@ -77,6 +79,8 @@ func releaseCommand(args []string) error {
 	f.StringVar(&o.Key, "sign-key", "", "")
 	f.StringVar(&o.WindowsClient, "windows-client", "", "Windows 签名客户端输入 tar")
 	f.StringVar(&o.WindowsSHA, "windows-client-sha256", "", "Windows 侧确认的完整 tar SHA256")
+	f.StringVar(&o.LinuxClient, "linux-client", "", "Linux x64 签名桌面客户端输入 tar")
+	f.StringVar(&o.LinuxSHA, "linux-client-sha256", "", "Linux 桌面套件完整 tar SHA256")
 	f.StringVar(&o.DSHSource, "dsh-source", "", "批准的 DSH 源码归档文件或 Forgejo HTTPS 附件 URL")
 	f.Int64Var(&o.Limit, "attachment-limit", 0, "附件分卷上限（字节）；0 发布完整归档，正数适用于受限传输介质")
 	f.BoolVar(&o.Build, "build", false, "")
@@ -258,6 +262,9 @@ func generateRelease(o releaseOptions, builders releaseBuilders) error {
 	if o.SourceOnly && o.Build {
 		return errors.New("--source-only 不接受用于选择安装附件的 --build；断网构建验证自动运行")
 	}
+	if (o.LinuxClient == "") != (o.LinuxSHA == "") || (o.LinuxClient != "" && !hex64.MatchString(o.LinuxSHA)) {
+		return errors.New("--linux-client 与 --linux-client-sha256 需要同时提供，摘要为完整 tar 的 SHA256")
+	}
 	if o.WindowsClient == "" || !hex64.MatchString(o.WindowsSHA) || o.DSHSource == "" {
 		return errors.New("release 需要 --windows-client、--windows-client-sha256 和 --dsh-source")
 	}
@@ -326,16 +333,31 @@ func generateRelease(o releaseOptions, builders releaseBuilders) error {
 			}
 		}
 	}
-	windowsTar := filepath.Join(stage, filepath.Base(o.WindowsClient))
-	if err := noSymlinks(o.WindowsClient); err != nil {
-		return err
+	stageKit := func(path, sha string, platform desktopKitPlatform) (*desktopReleaseInput, string, error) {
+		if err := noSymlinks(path); err != nil {
+			return nil, "", err
+		}
+		tarPath := filepath.Join(stage, filepath.Base(path))
+		if err := copyFileContext(ctx, path, tarPath, 0644); err != nil {
+			return nil, "", err
+		}
+		verified, err := verifyDesktopKit(ctx, tarPath, sha, o.Source, public, scratch, platform)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s 客户端附件: %w", platform.Target, err)
+		}
+		return &verified, tarPath, nil
 	}
-	if err := copyFileContext(ctx, o.WindowsClient, windowsTar, 0644); err != nil {
-		return err
-	}
-	windows, err := verifyWindowsRelease(ctx, windowsTar, o.WindowsSHA, o.Source, public, scratch)
+	windows, windowsTar, err := stageKit(o.WindowsClient, o.WindowsSHA, windowsDesktopKit)
 	if err != nil {
-		return fmt.Errorf("Windows 客户端附件: %w", err)
+		return err
+	}
+	var linux *desktopReleaseInput
+	var linuxTar string
+	if o.LinuxClient != "" {
+		linux, linuxTar, err = stageKit(o.LinuxClient, o.LinuxSHA, linuxDesktopKit)
+		if err != nil {
+			return err
+		}
 	}
 	dshArchive, extraFiles, err := stageDSHSource(ctx, o.Source, o.DSHSource, stage)
 	if err != nil {
@@ -395,6 +417,9 @@ func generateRelease(o releaseOptions, builders releaseBuilders) error {
 		return err
 	}
 	releaseArchives := []string{kitTarget, sourceTar, windowsTar, dshArchive}
+	if linux != nil {
+		releaseArchives = append(releaseArchives, linuxTar)
+	}
 	if o.Previous != "" && cat.Baseline != o.Tag {
 		deltaTarget := filepath.Join(stage, "auriga-devkit-"+o.Tag+"-delta.tar")
 		if err := writeDevkitDeltaContext(ctx, o.Previous, cumulative, deltaTarget, o.Key); err != nil {
@@ -505,7 +530,7 @@ func generateRelease(o releaseOptions, builders releaseBuilders) error {
 		return err
 	}
 	assets = append(assets, pubAsset)
-	manifest := distributionManifest{Schema: 1, Tag: o.Tag, Commit: commit, Locks: locks, Devkit: cached, Assets: assets, Archives: archives, Baseline: cat.Baseline, ResetReason: cat.ResetReason, Gate: gate, Windows: &windows, SourceOnly: o.SourceOnly}
+	manifest := distributionManifest{Schema: 1, Tag: o.Tag, Commit: commit, Locks: locks, Devkit: cached, Assets: assets, Archives: archives, Baseline: cat.Baseline, ResetReason: cat.ResetReason, Gate: gate, Windows: windows, Linux: linux, SourceOnly: o.SourceOnly}
 	if err := writeDownloads(stage, manifest, cat, assets); err != nil {
 		return err
 	}

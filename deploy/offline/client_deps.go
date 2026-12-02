@@ -65,6 +65,9 @@ func runClientDeps(ctx context.Context, cfg *siteConfig, source string, req clie
 	}
 	write := req.Action == "fetch" || req.Action == "import" || req.Action == "baseline"
 	args := []string{script, req.Action, "--cache", cfg.Deps.Cache, "--source", source}
+	if hostDesktopKit() == linuxDesktopKit {
+		args = append(args, "--target", linuxDesktopKit.Target)
+	}
 	if req.JSON {
 		args = append(args, "--json")
 	}

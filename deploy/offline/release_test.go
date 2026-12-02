@@ -51,6 +51,7 @@ func TestReleaseCacheSignedPartsAndTagGate(t *testing.T) {
 	key, public := testSigningKeys(t)
 	dshSource := fixtureDSHReleaseInput(t, source)
 	windowsArchive, windowsSHA, nodeSHA := fixtureWindowsReleaseInput(t, source, t.TempDir(), key)
+	linuxArchive, linuxSHA, linuxNodeSHA := fixtureDesktopReleaseInput(t, source, t.TempDir(), key, linuxDesktopKit)
 	for _, args := range [][]string{{"init"}, {"config", "user.name", "fixture"}, {"config", "user.email", "fixture@example.com"}} {
 		if _, err := gitAt(source, args...); err != nil {
 			t.Fatal(err)
@@ -142,7 +143,7 @@ func TestReleaseCacheSignedPartsAndTagGate(t *testing.T) {
 		return os.WriteFile(out, []byte("fixture windows cli"), 0755)
 	}
 	parent := t.TempDir()
-	opts := releaseOptions{Source: source, Tag: "1.0", Index: index, Out: filepath.Join(parent, "v1"), Cache: filepath.Join(parent, "cache"), Key: key, Limit: 65536, NewBaseline: true, WindowsClient: windowsArchive, WindowsSHA: windowsSHA, DSHSource: dshSource}
+	opts := releaseOptions{Source: source, Tag: "1.0", Index: index, Out: filepath.Join(parent, "v1"), Cache: filepath.Join(parent, "cache"), Key: key, Limit: 65536, NewBaseline: true, WindowsClient: windowsArchive, WindowsSHA: windowsSHA, LinuxClient: linuxArchive, LinuxSHA: linuxSHA, DSHSource: dshSource}
 	if err := generateRelease(opts, builders); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +265,10 @@ exec "$GATE_COMMIT_REAL_GIT" "$@"
 	if manifest.Windows == nil || manifest.Windows.BuildNodeSHA != nodeSHA {
 		t.Fatal("release manifest missing verified Windows bootstrap digest")
 	}
-	for _, attachment := range []string{filepath.Base(windowsArchive), "auriga-dsh-source-0.2.1.tar.gz", "auriga-dsh-source-0.2.1-LICENSE.txt", "auriga-dsh-source-0.2.1-provenance.json"} {
+	if manifest.Linux == nil || manifest.Linux.BuildNodeSHA != linuxNodeSHA || !strings.Contains(string(downloads), linuxNodeSHA) {
+		t.Fatal("Linux desktop kit bootstrap digest missing")
+	}
+	for _, attachment := range []string{filepath.Base(linuxArchive), filepath.Base(windowsArchive), "auriga-dsh-source-0.2.1.tar.gz", "auriga-dsh-source-0.2.1-LICENSE.txt", "auriga-dsh-source-0.2.1-provenance.json"} {
 		found := false
 		for _, asset := range manifest.Assets {
 			found = found || asset.Name == attachment
