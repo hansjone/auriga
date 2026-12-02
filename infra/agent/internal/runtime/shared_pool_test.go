@@ -129,6 +129,41 @@ func applyPool(t *testing.T, m *SharedPools, i *nodev1.SharedDshRuntimeIntent) *
 	}
 	return r
 }
+func TestCrashObservationDoesNotRefenceConfirmedStoppedPool(t *testing.T) {
+	m, supervisor, _ := newPoolTest(t)
+	ctx := t.Context()
+	prepare := poolIntent("prepare-empty", "p", "alice")
+	applyPool(t, m, prepare)
+	pool := prepare.Binding.PhysicalInstanceId
+	supervisor.deny = true
+	if got := applyPool(t, m, poolIntent("stop-pool", "stop", "alice")); got.Outcome != "unconfirmed" {
+		t.Fatal(got)
+	}
+	supervisor.deny = false
+	first, err := m.observeCrash(ctx, pool, poolID("first observation"))
+	if err != nil || first == nil || first.State != "stopped" || supervisor.stops != 2 {
+		t.Fatal(first, err, supervisor.stops)
+	}
+	// A new view ID for the same stopped tree must not create another stop or
+	// advance the fence, including after a node process restart.
+	m = &SharedPools{Layout: m.Layout, Supervisor: supervisor, Sessions: m.Sessions, Now: m.Now}
+	second, err := m.observeCrash(ctx, pool, poolID("next view"))
+	if err != nil || second != nil || supervisor.stops != 2 {
+		t.Fatal(second, err, supervisor.stops)
+	}
+	impacts, err := m.GuardianImpacts(pool)
+	if err != nil || len(impacts) != 1 || !proto.Equal(first, impacts[0]) {
+		t.Fatal(impacts, err)
+	}
+	// A historical stop receipt does not suppress a fresh stop if Engine no
+	// longer confirms that the execution tree is stopped.
+	supervisor.stopped = false
+	third, err := m.observeCrash(ctx, pool, poolID("unconfirmed tree"))
+	if err != nil || third == nil || third.State != "stopped" || supervisor.stops != 3 {
+		t.Fatal(third, err, supervisor.stops)
+	}
+}
+
 func TestSharedPoolDirectoriesArchiveAndRestart(t *testing.T) {
 	ctx := context.Background()
 	m, _, _ := newPoolTest(t)
@@ -272,6 +307,30 @@ func TestSharedPoolGuardianAffectsAllAndBlocksRecovery(t *testing.T) {
 	}
 	if m.Sessions.(*poolSessionDouble).discards != 0 || m.Sessions.(*poolSessionDouble).histories != 1 {
 		t.Fatal("sessions restored")
+	}
+	if e = m.AuthorizePoolStart(ctx, poolID("pool"), views, poolViewDouble{}); e == nil {
+		t.Fatal("pre-recovery views unlocked startup")
+	}
+	m = &SharedPools{Layout: m.Layout, Supervisor: s, Sessions: m.Sessions, Now: m.Now}
+	if e = m.AdmitTask(ctx, a.Binding, poolID("stale-task"), 1, 100); e == nil {
+		t.Fatal("pre-recovery binding unlocked task after agent restart")
+	}
+	for _, action := range []string{"prepare-empty", "archive-reset", "cooperative-cancel", "discard-sessions"} {
+		old := proto.Clone(a).(*nodev1.SharedDshRuntimeIntent)
+		old.Action = action
+		if r, err := m.Apply(ctx, old); err == nil || r != nil {
+			t.Fatal("retired runtime command reached worker", action, r, err)
+		}
+	}
+	for i, command := range []*nodev1.SharedDshRuntimeIntent{a, b} {
+		fresh := proto.Clone(command).(*nodev1.SharedDshRuntimeIntent)
+		fresh.OperationId = fresh.Binding.PlacementId
+		fresh.Binding.Epoch++
+		fresh.Binding.Revision++
+		if r := applyPool(t, m, fresh); r.Outcome != "confirmed" {
+			t.Fatal(r)
+		}
+		views[i] = poolView(fresh.Binding)
 	}
 	if e = m.AuthorizePoolStart(ctx, poolID("pool"), views, poolViewDouble{}); e != nil {
 		t.Fatal(e)

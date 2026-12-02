@@ -37,24 +37,29 @@ public final class NodeDeliveries {
   }
 
   public List<Delivery> claim(UUID node, UUID session, Set<UUID> inFlight) {
+    return claim(node, session, inFlight, false);
+  }
+
+  public List<Delivery> claim(UUID node, UUID session, Set<UUID> inFlight, boolean fencedPurge) {
     List<Delivery> deliveries = new ArrayList<>();
     // A disconnect after the final send must still reach a terminal state without an ACK.
     var exhausted =
         store.jdbc.queryForList(
-            "UPDATE workspace_job SET done=true,failed=true,last_error=COALESCE(last_error,'common.unavailable') WHERE tenant_id=? AND NOT done AND kind IN ('restart','delete') AND attempts>=? AND due_at<=? AND instance_id IN (SELECT id FROM instance WHERE tenant_id=? AND node_id=?) RETURNING id,instance_id,kind",
+            "UPDATE workspace_job SET done=true,failed=true,last_error=COALESCE(last_error,'common.unavailable') WHERE tenant_id=? AND NOT done AND kind IN ('restart','delete','legacy-purge') AND attempts>=? AND due_at<=? AND instance_id IN (SELECT id FROM instance WHERE tenant_id=? AND node_id=?) RETURNING id,instance_id,kind",
             store.tenant(),
             NodeDeliveryPolicy.MAX_ATTEMPTS,
             time(clock.instant()),
             store.tenant(),
             node);
     for (var job : exhausted)
-      if (job.get("kind").equals("delete"))
+      if (!job.get("kind").equals("restart"))
         deletionFailed(node, (UUID) job.get("id"), (UUID) job.get("instance_id"));
     var jobs =
         store.jdbc.queryForList(
-            "SELECT j.* FROM workspace_job j JOIN instance i ON i.id=j.instance_id AND i.tenant_id=j.tenant_id WHERE j.tenant_id=? AND i.node_id=? AND (j.kind='delete' OR (j.kind='restart' AND NOT i.deleted)) AND NOT j.done AND j.due_at<=? AND j.attempts<? ORDER BY j.due_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 32",
+            "SELECT j.* FROM workspace_job j JOIN instance i ON i.id=j.instance_id AND i.tenant_id=j.tenant_id WHERE j.tenant_id=? AND i.node_id=? AND (j.kind='delete' OR (j.kind='restart' AND NOT i.deleted) OR (j.kind='legacy-purge' AND ? AND EXISTS (SELECT 1 FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o ON o.tenant_id=q.tenant_id AND o.id=q.operation_id JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id AND p.pool_id=o.target_pool JOIN shared_dsh_pool t ON t.tenant_id=p.tenant_id AND t.id=p.pool_id WHERE p.state='ready' AND t.state='ready' AND q.phase='queued' AND q.confirmed_epoch=p.epoch AND q.confirmed_revision=p.revision AND q.confirmed_auth_generation=p.auth_generation AND o.legacy_cleanup_reserved AND q.tenant_id=j.tenant_id AND q.legacy_instance_id=i.id AND q.node_id=i.node_id AND q.stopped_generation+1=j.generation AND i.generation=j.generation AND i.deleted AND i.purge_data AND q.confirmed_by IS NOT NULL))) AND NOT j.done AND j.due_at<=? AND j.attempts<? ORDER BY j.due_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 32",
             store.tenant(),
             node,
+            fencedPurge,
             time(clock.instant()),
             NodeDeliveryPolicy.MAX_ATTEMPTS);
     for (var job : jobs) {
@@ -82,7 +87,7 @@ public final class NodeDeliveries {
             new Delivery(
                 id,
                 (UUID) job.get("instance_id"),
-                kind,
+                kind.equals("legacy-purge") ? "delete" : kind,
                 ((Number) job.get("generation")).longValue(),
                 attempt,
                 deadline,
@@ -132,6 +137,14 @@ public final class NodeDeliveries {
 
   private void deletionFailed(UUID node, UUID job, UUID instance) {
     UUID tenant = store.tenant();
+    store.jdbc.update(
+        """
+        UPDATE shared_dsh_legacy_purge q SET phase='failed' FROM workspace_job j
+        WHERE q.tenant_id=? AND j.tenant_id=q.tenant_id AND j.id=? AND j.kind='legacy-purge'
+          AND j.instance_id=q.legacy_instance_id AND j.generation=q.stopped_generation+1 AND q.phase='queued'
+        """,
+        tenant,
+        job);
     org.springframework.transaction.support.TransactionSynchronizationManager
         .registerSynchronization(
             new org.springframework.transaction.support.TransactionSynchronization() {

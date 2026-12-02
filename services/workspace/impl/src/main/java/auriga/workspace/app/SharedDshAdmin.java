@@ -583,13 +583,13 @@ public final class SharedDshAdmin {
     if (started) {
       var counts =
           store.one(
-              """
-          SELECT count(*) FILTER (WHERE o.state='succeeded') AS done,
-                 count(*) FILTER (WHERE o.state IN ('failed','blocked') OR o.id IS NULL) AS blocked
-            FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o
-              ON o.tenant_id=m.tenant_id AND o.id=m.operation_id
-           WHERE m.tenant_id=? AND m.batch_id=?
-          """,
+              "SELECT count(*) FILTER (WHERE state='succeeded') AS done, "
+                  + "count(*) FILTER (WHERE state IN ('failed','blocked') OR state IS NULL OR cleanup_phase='failed') AS blocked "
+                  + "FROM (SELECT "
+                  + SharedDshMaintenance.OPERATION_STATE
+                  + " AS state,q.phase AS cleanup_phase "
+                  + SharedDshMaintenance.PROGRESS_ROWS
+                  + " WHERE m.tenant_id=? AND m.batch_id=?) members",
               store.tenant(),
               id);
       state =
@@ -599,6 +599,92 @@ public final class SharedDshAdmin {
     }
     body.put("state", state);
     return body;
+  }
+
+  public Result capacityStatus() {
+    return store.tx(
+        () -> {
+          var rows =
+              store.jdbc.queryForList(
+                  """
+                  SELECT p.id,p.state,p.mode,m.observed_at,m.valid_until,m.used_bytes,m.limit_bytes,
+                         (SELECT count(*) FROM shared_dsh_placement x
+                          WHERE x.tenant_id=p.tenant_id AND x.pool_id=p.id) AS registered,
+                         (SELECT count(*) FROM shared_dsh_active a
+                          WHERE a.tenant_id=p.tenant_id AND a.pool_id=p.id) AS active,
+                         (s.holder=m.holder AND s.expires_at>clock_timestamp() AND NOT n.revoked)
+                            AS sample_owner_live
+                  FROM shared_dsh_pool p
+                  LEFT JOIN shared_dsh_pool_node pn ON pn.tenant_id=p.tenant_id AND pn.pool_id=p.id
+                  LEFT JOIN node n ON n.tenant_id=pn.tenant_id AND n.id=pn.node_id
+                  LEFT JOIN node_session s ON s.tenant_id=pn.tenant_id AND s.node_id=pn.node_id
+                  LEFT JOIN shared_dsh_pool_memory m
+                    ON m.tenant_id=pn.tenant_id AND m.pool_id=pn.pool_id AND m.node_id=pn.node_id
+                  WHERE p.tenant_id=? AND p.state<>'retired' ORDER BY p.id
+                  """,
+                  store.tenant());
+          long now = now();
+          var pools = new ArrayList<Map<String, Object>>();
+          for (var row : rows) {
+            var pool = new LinkedHashMap<String, Object>();
+            pool.put("physicalInstanceId", row.get("id"));
+            pool.put("mode", row.get("mode"));
+            pool.put("state", row.get("state"));
+            pool.put("registered", row.get("registered"));
+            pool.put("active", row.get("active"));
+            if (Boolean.TRUE.equals(row.get("sample_owner_live"))
+                && number(row, "observed_at") <= now
+                && now < number(row, "valid_until"))
+              pool.put(
+                  "memory",
+                  Map.of(
+                      "usedBytes", row.get("used_bytes"),
+                      "limitBytes", row.get("limit_bytes"),
+                      "observedAt", row.get("observed_at"),
+                      "validUntil", row.get("valid_until")));
+            pools.add(pool);
+          }
+          return result(Map.of("pools", pools));
+        });
+  }
+
+  public Result maintenanceImpacts() {
+    return store.tx(
+        () -> {
+          String tenant = store.tenant().toString();
+          // Read both pending and delivered records. Only the workspace stop receipt can
+          // replace a blocked impact with stopped; a node report alone does not clear it.
+          var rows =
+              store.jdbc.queryForList(
+                  "SELECT payload FROM shared_dsh_outbox WHERE tenant_id=?"
+                      + " AND kind='placement.guardian_impact' ORDER BY created_at,id",
+                  store.tenant());
+          var impacts = new LinkedHashMap<String, tools.jackson.databind.JsonNode>();
+          for (var row : rows) {
+            var impact = WorkspaceService.JSON.readTree((byte[]) row.get("payload"));
+            var operation = impact.path("operationId").asText();
+            var pool = impact.path("physicalInstanceId").asText();
+            var affected = impact.path("affected");
+            long observed = impact.path("observedAt").asLong(-1);
+            if (!tenant.equals(impact.path("tenantId").asText())
+                || !uuid(operation)
+                || !uuid(pool)
+                || observed < 0
+                || !affected.isArray()
+                || affected.isEmpty()) throw new AurigaException(CommonErrors.UNAVAILABLE);
+            for (var binding : affected) {
+              if (!tenant.equals(binding.path("tenantId").asText())
+                  || !pool.equals(binding.path("physicalInstanceId").asText()))
+                throw new AurigaException(CommonErrors.UNAVAILABLE);
+            }
+            var previous = impacts.get(operation);
+            if (previous != null && !pool.equals(previous.path("physicalInstanceId").asText()))
+              throw new AurigaException(CommonErrors.UNAVAILABLE);
+            if (previous == null || observed >= previous.path("observedAt").asLong())
+              impacts.put(operation, impact);
+          }
+          return result(Map.of("impacts", List.copyOf(impacts.values())));
+        });
   }
 
   public Result plans() {
@@ -696,6 +782,142 @@ public final class SharedDshAdmin {
         });
   }
 
+  public Result recoverEmptyPool(UUID actor, UUID session, UUID pool, String key) {
+    return mutate(
+        actor,
+        session,
+        "recover-empty-pool",
+        pool.toString(),
+        key,
+        "require-empty-shared-session-history",
+        null,
+        () ->
+            result(
+                Map.of(
+                    "poolId",
+                    pool,
+                    "stopId",
+                    placements.startEmptyPoolRecovery(actor, session, pool),
+                    "state",
+                    "stopping")));
+  }
+
+  /** Explicit destructive approval, separate from the original move and archive-copy actions. */
+  public Result proceedWithoutLegacyData(
+      UUID actor, UUID session, UUID plan, UUID operation, UUID instance, String key, String etag) {
+    valid(instance != null);
+    return mutate(
+        actor,
+        session,
+        "fresh-shared-purge",
+        plan + "/" + operation,
+        key,
+        "purge:" + instance,
+        etag,
+        () -> {
+          match(etag, progressView(plan).etag());
+          conflict(
+              store.jdbc.queryForObject(
+                      "SELECT count(*) FROM shared_dsh_maintenance WHERE tenant_id=? AND batch_id=? AND operation_id=? AND legacy_instance_id=?",
+                      Long.class,
+                      store.tenant(),
+                      plan,
+                      operation,
+                      instance)
+                  == 1);
+          placements.proceedWithoutLegacyData(actor, session, plan, operation);
+          return progressView(plan);
+        });
+  }
+
+  public Result confirmLegacyPurge(
+      UUID actor, UUID session, UUID plan, UUID operation, UUID instance, String key, String etag) {
+    valid(instance != null);
+    return mutate(
+        actor,
+        session,
+        "confirm-legacy-purge",
+        plan + "/" + operation,
+        key,
+        "purge:" + instance,
+        etag,
+        () -> {
+          match(etag, progressView(plan).etag());
+          placements.confirmLegacyPurge(actor, session, plan, operation, instance);
+          return progressView(plan);
+        });
+  }
+
+  /** Authorized copy only: never starts or resumes the migration state machine. */
+  public Result requestLegacyArchive(
+      UUID actor, UUID session, UUID plan, UUID operation, String key, String etag) {
+    return mutate(
+        actor,
+        session,
+        "archive-legacy",
+        plan + "/" + operation,
+        key,
+        "confirmed:copy-only",
+        etag,
+        () -> {
+          match(etag, progressView(plan).etag());
+          var candidates =
+              store.jdbc.queryForList(
+                  """
+              SELECT i.node_id,i.generation FROM shared_dsh_maintenance m
+              JOIN instance i ON i.tenant_id=m.tenant_id AND i.id=m.legacy_instance_id
+              WHERE m.tenant_id=? AND m.batch_id=? AND m.operation_id=? AND i.node_id IS NOT NULL
+              """,
+                  store.tenant(),
+                  plan,
+                  operation);
+          if (candidates.size() != 1) throw new AurigaException(CommonErrors.NOT_FOUND);
+          var source = candidates.getFirst();
+          conflict(
+              new SharedDshNodeRuntime(store, placements)
+                  .queueLegacyArchive(
+                      (UUID) source.get("node_id"),
+                      operation,
+                      ((Number) source.get("generation")).longValue()));
+          return progressView(plan);
+        });
+  }
+
+  /** Reports copy evidence separately from migration progress and never exposes storage paths. */
+  public Result legacyArchiveStatus(UUID plan, UUID operation) {
+    return locked(
+        () -> {
+          var rows =
+              store.jdbc.queryForList(
+                  """
+          SELECT CASE WHEN a.operation_id IS NOT NULL THEN 'verified'
+                      WHEN q.expires_at < ? OR (q.attempts = 3 AND q.next_attempt_at < ?) THEN 'unconfirmed'
+                      WHEN q.operation_id IS NOT NULL THEN 'requested'
+                      ELSE 'not-requested' END AS copy_state
+          FROM shared_dsh_maintenance m
+          LEFT JOIN shared_dsh_legacy_archive_request q
+            ON q.tenant_id=m.tenant_id AND q.operation_id=m.operation_id
+          LEFT JOIN shared_dsh_legacy_archive a
+            ON a.tenant_id=m.tenant_id AND a.operation_id=m.operation_id
+          WHERE m.tenant_id=? AND m.batch_id=? AND m.operation_id=?
+          """,
+                  now(),
+                  now(),
+                  store.tenant(),
+                  plan,
+                  operation);
+          if (rows.size() != 1) throw new AurigaException(CommonErrors.NOT_FOUND);
+          return result(
+              Map.of(
+                  "planId",
+                  plan,
+                  "operationId",
+                  operation,
+                  "state",
+                  rows.getFirst().get("copy_state")));
+        });
+  }
+
   public Result progress(UUID id) {
     return locked(() -> progressView(id));
   }
@@ -708,7 +930,11 @@ public final class SharedDshAdmin {
     for (var m : stored.members()) {
       var found =
           store.jdbc.queryForList(
-              "SELECT o.* FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id WHERE m.tenant_id=? AND m.batch_id=? AND m.member_id=?",
+              "SELECT o.*, "
+                  + SharedDshMaintenance.OPERATION_STATE
+                  + " AS display_state, q.phase AS cleanup_phase "
+                  + SharedDshMaintenance.PROGRESS_ROWS
+                  + " WHERE m.tenant_id=? AND m.batch_id=? AND m.member_id=?",
               store.tenant(),
               id,
               m.memberId());
@@ -717,12 +943,17 @@ public final class SharedDshAdmin {
       v.put("memberId", m.memberId());
       v.put("revision", p.isEmpty() ? 1L : p.getFirst().get("revision"));
       var op = found.isEmpty() ? Map.<String, Object>of() : found.getFirst();
-      String state = Objects.toString(op.get("state"), "blocked");
+      String state = Objects.toString(op.get("display_state"), "blocked");
       v.put("state", state);
       if (op.get("action") != null) v.put("action", op.get("action"));
       v.put("sessionsDiscarded", Boolean.TRUE.equals(op.get("sessions_discarded")));
       v.put("workspaceEmpty", state.equals("succeeded"));
-      if (op.get("id") != null) v.put("operationId", op.get("id"));
+      if (op.get("id") != null) {
+        v.put("operationId", op.get("id"));
+        var phase = op.get("cleanup_phase");
+        if (phase != null)
+          v.put("legacyPurgeState", "preparing".equals(phase) ? "authorized" : phase);
+      }
       if (Set.of("failed", "blocked").contains(state))
         v.put("failureCode", Objects.toString(op.get("failure_code"), "recovery-required"));
       members.add(v);
@@ -730,7 +961,11 @@ public final class SharedDshAdmin {
     String state =
         members.stream().allMatch(m -> m.get("state").equals("succeeded"))
             ? "completed"
-            : members.stream().anyMatch(m -> Set.of("failed", "blocked").contains(m.get("state")))
+            : members.stream()
+                    .anyMatch(
+                        m ->
+                            Set.of("failed", "blocked").contains(m.get("state"))
+                                || "failed".equals(m.get("legacyPurgeState")))
                 ? "blocked"
                 : "running";
     var body =

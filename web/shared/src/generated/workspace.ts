@@ -187,6 +187,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/shared-pools/{poolId}/recover-empty': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 请求节点重新验证并恢复无会话历史的共享池
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。写入还要求 Origin/CSRF 和严格600秒内step-up；未来时间拒绝。幂等键按租户、操作者、操作、目标及完整请求指纹24小时持久化；同键异请求409，先查已有幂等结果再核原If-Match。
+     */
+    post: operations['requestDshEmptyPoolRecovery'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/fresh-shared': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 为指定旧独享实例的成员准备空共享工作区，保留旧数据
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。写入还要求 Origin/CSRF 和严格600秒内step-up；未来时间拒绝。幂等键按租户、操作者、操作、目标及完整请求指纹24小时持久化；同键异请求409，先查已有幂等结果再核原If-Match。
+     */
+    post: operations['requestDshFreshSharedWorkspace'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/archive-copy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 读取旧工作区归档证据状态
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。
+     */
+    get: operations['getDshLegacyArchiveStatus'];
+    put?: never;
+    /**
+     * 请求原节点复制归档旧工作区
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。写入还要求 Origin/CSRF 和严格600秒内step-up；未来时间拒绝。幂等键按租户、操作者、操作、目标及完整请求指纹24小时持久化；同键异请求409，先查已有幂等结果再核原If-Match。
+     */
+    post: operations['requestDshLegacyArchiveCopy'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/confirm-legacy-purge': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 确认成员已进入新工作区后清理指定旧独享实例
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。写入还要求 Origin/CSRF 和严格600秒内step-up；未来时间拒绝。幂等键按租户、操作者、操作、目标及完整请求指纹24小时持久化；同键异请求409，先查已有幂等结果再核原If-Match。
+     */
+    post: operations['confirmDshLegacyPurge'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/placement-capacity': {
     parameters: {
       query?: never;
@@ -199,6 +283,46 @@ export interface paths {
      * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。
      */
     get: operations['getDshPlacementCapacity'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/placement-capacity-status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 读取池状态及可用的逐池权威内存观测
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。
+     */
+    get: operations['getDshPlacementCapacityStatus'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/placement-maintenance-impacts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 独立于内存观测读取持久化全池影响
+     * @description 租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。
+     */
+    get: operations['getDshPlacementMaintenanceImpacts'];
     put?: never;
     post?: never;
     delete?: never;
@@ -767,6 +891,10 @@ export interface components {
       revision: number;
       sessionsDiscarded: boolean;
       workspaceEmpty: boolean;
+      legacyPurgeState?: components['schemas']['DshLegacyPurgeState'];
+      displayName?: string;
+      legacyInstanceName?: string;
+      action?: string;
       /** @enum {string} */
       state:
         | 'accepted'
@@ -784,9 +912,6 @@ export interface components {
         | 'prepare-failed'
         | 'revoked'
         | 'recovery-required';
-      displayName?: string;
-      legacyInstanceName?: string;
-      action?: string;
     } & (unknown & unknown);
     DshRebuildPlanMember: {
       /** Format: uuid */
@@ -1282,6 +1407,29 @@ export interface components {
       /** @enum {string} */
       filePolicy: 'archive-and-reset';
     };
+    /** @enum {string} */
+    DshLegacyPurgeState:
+      'authorized' | 'awaiting-entry' | 'queued' | 'confirmed' | 'failed';
+    DshEmptyPoolRecoveryAccepted: {
+      /** Format: uuid */
+      poolId: string;
+      /** Format: uuid */
+      stopId: string;
+      /** @enum {string} */
+      state: 'stopping';
+    };
+    DshFreshSharedRequest: {
+      /** Format: uuid */
+      purgeLegacyInstanceId: string;
+    };
+    DshLegacyArchiveStatus: {
+      /** Format: uuid */
+      planId: string;
+      /** Format: uuid */
+      operationId: string;
+      /** @enum {string} */
+      state: 'not-requested' | 'requested' | 'unconfirmed' | 'verified';
+    };
     DshPoolCapacity: {
       /** Format: uuid */
       physicalInstanceId: string;
@@ -1374,6 +1522,34 @@ export interface components {
       /** Format: int64 */
       validUntil: number;
       pools: components['schemas']['DshPoolCapacity'][];
+      impacts: components['schemas']['GuardianImpact'][];
+    };
+    DshPoolMemoryObservation: {
+      /** Format: int64 */
+      observedAt: number;
+      /** Format: int64 */
+      validUntil: number;
+      /** Format: int64 */
+      usedBytes: number;
+      /** Format: int64 */
+      limitBytes: number;
+    };
+    DshPoolObservation: {
+      /** Format: uuid */
+      physicalInstanceId: string;
+      mode: components['schemas']['DshInstanceMode'];
+      /** @enum {string} */
+      state: 'pending' | 'ready' | 'blocked';
+      /** Format: int64 */
+      registered: number;
+      /** Format: int64 */
+      active: number;
+      memory?: components['schemas']['DshPoolMemoryObservation'];
+    };
+    DshPoolCapacityStatus: {
+      pools: components['schemas']['DshPoolObservation'][];
+    };
+    DshMaintenanceImpacts: {
       impacts: components['schemas']['GuardianImpact'][];
     };
     DshPlacementOpen: {
@@ -2284,6 +2460,469 @@ export interface operations {
       503: components['responses']['503'];
     };
   };
+  requestDshEmptyPoolRecovery: {
+    parameters: {
+      query?: never;
+      header: {
+        'Idempotency-Key': string;
+      };
+      path: {
+        poolId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      202: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshEmptyPoolRecoveryAccepted'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.conflict 或 shared.stop_unconfirmed */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  requestDshFreshSharedWorkspace: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+      };
+      path: {
+        planId: string;
+        operationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DshFreshSharedRequest'];
+      };
+    };
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      202: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshRebuildProgress'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.conflict 或 shared.stop_unconfirmed */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 缺少 If-Match，common.validation_failed */
+      428: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getDshLegacyArchiveStatus: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        planId: string;
+        operationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshLegacyArchiveStatus'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  requestDshLegacyArchiveCopy: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+      };
+      path: {
+        planId: string;
+        operationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      202: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshRebuildProgress'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.conflict 或 shared.stop_unconfirmed */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 缺少 If-Match，common.validation_failed */
+      428: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  confirmDshLegacyPurge: {
+    parameters: {
+      query?: never;
+      header: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+      };
+      path: {
+        planId: string;
+        operationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DshFreshSharedRequest'];
+      };
+    };
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      202: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshRebuildProgress'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.conflict 或 shared.stop_unconfirmed */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 缺少 If-Match，common.validation_failed */
+      428: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   getDshPlacementCapacity: {
     parameters: {
       query?: never;
@@ -2303,6 +2942,142 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['DshCapacitySnapshot'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getDshPlacementCapacityStatus: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshPoolCapacityStatus'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden 或 iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getDshPlacementMaintenanceImpacts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 权威快照；仅管理会话，同租户。 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          /** @description 服务端不透明强标签，客户端原样回传，禁止由 revision 拼装。 */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DshMaintenanceImpacts'];
         };
       };
       /** @description common.validation_failed */

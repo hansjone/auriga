@@ -134,7 +134,7 @@ func TestGCExecutionArchiveSurvivesNewDesiredAndFailedDelete(t *testing.T) {
 	if !g.cached(t, s.Dsh.Digest) {
 		t.Fatal("old actual archive lost during newer desired")
 	}
-	cleanup := &runtime.Preparing{Inner: d, Artifacts: g.art, Executions: f.store}
+	cleanup := &runtime.Preparing{Inner: d, Artifacts: g.art, Executions: f.store, Layout: &storage.Layout{InstancesDir: t.TempDir()}}
 	e.mu.Lock()
 	e.mode = "remove-fail"
 	e.mu.Unlock()

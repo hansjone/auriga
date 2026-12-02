@@ -36,6 +36,7 @@ type poolOperation struct {
 	Receipt     *nodev1.SharedDshRuntimeReceipt
 	Expires     int64
 	Pending     bool
+	StopFence   uint64 `json:",omitempty"`
 }
 type poolState struct {
 	Tenant               string
@@ -44,7 +45,9 @@ type poolState struct {
 	Active               map[string]string
 	Impacts              map[string]*nodev1.SharedDshGuardianImpact
 	Contaminated         bool
+	HistoryFence         map[string]*nodev1.SharedDshBinding `json:",omitempty"`
 	Fence                uint64
+	RecoverySource       *frozenPoolRecoverySource `json:",omitempty"`
 	Quiesced             map[string]*nodev1.SharedDshBinding
 	Released             map[string]*nodev1.SharedDshRevocation
 	Retiring             map[string]*nodev1.SharedDshBinding
@@ -63,6 +66,7 @@ type SharedPools struct {
 	mu         sync.Mutex
 	inflight   map[string]bool
 	stopping   map[string]int
+	recovering map[string]bool
 }
 
 // Bindings reads the node-owned ledger for complete resource admission snapshots.
@@ -237,6 +241,9 @@ func (m *SharedPools) Apply(ctx context.Context, in *nodev1.SharedDshRuntimeInte
 	default:
 		return nil, fmt.Errorf("unknown action")
 	}
+	if m.recovering[b.PhysicalInstanceId] && in.Action != "stop-pool" {
+		return nil, fmt.Errorf("pool recovery already in progress")
+	}
 	s, p, e := m.load(b.PhysicalInstanceId)
 	if e != nil {
 		return nil, e
@@ -246,6 +253,14 @@ func (m *SharedPools) Apply(ctx context.Context, in *nodev1.SharedDshRuntimeInte
 	}
 	if rev := s.Released[b.MemberId]; rev != nil && (b.Epoch < rev.Epoch || b.Revision < rev.Revision) {
 		return nil, fmt.Errorf("released binding")
+	}
+	if recoveryCandidatesPending(s) && in.Action != "stop-pool" && !s.RecoverySource.acceptsPreparation(in) {
+		return nil, fmt.Errorf("shared recovery source is frozen")
+	}
+	// Still allow stopping an exact current binding. A retired binding must
+	// neither register itself again nor replay work against historical data.
+	if !historyFenceAllows(s, b) && (in.Action != "stop-pool" || !proto.Equal(s.Bindings[b.MemberId], b)) {
+		return nil, fmt.Errorf("runtime intent belongs to retired placement epoch")
 	}
 	key := b.PhysicalInstanceId + "/" + b.MemberId
 	if m.inflight[key] {
@@ -330,6 +345,12 @@ func (m *SharedPools) Apply(ctx context.Context, in *nodev1.SharedDshRuntimeInte
 	}
 	op.Pending = false
 	op.Receipt = r
+	if current && in.Action == "stop-pool" && r.Outcome == "confirmed" && r.ExecutionTreeStopped {
+		op.StopFence = fence
+	}
+	if current && in.Action == "prepare-empty" && r.Outcome == "confirmed" {
+		noteRecoveryPreparation(s)
+	}
 	if e = savePool(p, s); e != nil {
 		return nil, e
 	}
@@ -386,9 +407,19 @@ func (m *SharedPools) executeIntent(ctx context.Context, in *nodev1.SharedDshRun
 	return r
 }
 
+// observeCrash does not invent a new crash operation after the pool has already
+// been fenced and its execution tree is stopped. Existing impacts still replay.
+func (m *SharedPools) observeCrash(ctx context.Context, pool, operation string) (*nodev1.SharedDshGuardianImpact, error) {
+	return m.trip(ctx, pool, operation, "crash", true)
+}
+
 // Trip must be called by the out-of-process resource/health observer. Persisting
 // contamination precedes Stop; all placements are included, never just the owner.
 func (m *SharedPools) Trip(ctx context.Context, pool, operation, reason string) (*nodev1.SharedDshGuardianImpact, error) {
+	return m.trip(ctx, pool, operation, reason, false)
+}
+
+func (m *SharedPools) trip(ctx context.Context, pool, operation, reason string, suppressStopped bool) (*nodev1.SharedDshGuardianImpact, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Layout == nil || !poolUUID.MatchString(pool) || !poolUUID.MatchString(operation) {
@@ -412,6 +443,22 @@ func (m *SharedPools) Trip(ctx context.Context, pool, operation, reason string) 
 	key := pool + "/guardian/" + operation
 	if old := s.Impacts[operation]; old != nil && old.State == "stopped" {
 		return proto.Clone(old).(*nodev1.SharedDshGuardianImpact), nil
+	}
+	if suppressStopped && s.Contaminated && s.Impacts[operation] == nil {
+		checkedFence := s.Fence
+		m.mu.Unlock()
+		stopped := m.stopped(ctx, pool)
+		m.mu.Lock()
+		s, p, e = m.load(pool)
+		if e != nil {
+			return nil, e
+		}
+		if stopped && s.Contaminated && s.Fence == checkedFence && s.Impacts[operation] == nil {
+			return nil, nil
+		}
+		if old := s.Impacts[operation]; old != nil && old.State == "stopped" {
+			return proto.Clone(old).(*nodev1.SharedDshGuardianImpact), nil
+		}
 	}
 	if m.inflight[key] {
 		return proto.Clone(s.Impacts[operation]).(*nodev1.SharedDshGuardianImpact), nil

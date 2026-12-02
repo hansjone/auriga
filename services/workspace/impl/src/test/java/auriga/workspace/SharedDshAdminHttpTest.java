@@ -119,6 +119,36 @@ class SharedDshAdminHttpTest {
   }
 
   @Test
+  void independentDiagnosticsRequireAdminReadAndDisableCaching() throws Exception {
+    var capacity = "/api/workspace/v1/admin/placement-capacity-status";
+    var impacts = "/api/workspace/v1/admin/placement-maintenance-impacts";
+    login(TokenContext.PORTAL, Set.of("workspace.placements.read"), now);
+    mvc.perform(get(capacity)).andExpect(status().isForbidden());
+    mvc.perform(get(impacts)).andExpect(status().isForbidden());
+    login(TokenContext.ADMIN, Set.of(), now);
+    mvc.perform(get(capacity)).andExpect(status().isForbidden());
+    mvc.perform(get(impacts)).andExpect(status().isForbidden());
+    verifyNoInteractions(admin);
+
+    login(TokenContext.ADMIN, Set.of("workspace.placements.read"), now);
+    when(admin.capacityStatus()).thenThrow(new AurigaException(CommonErrors.UNAVAILABLE));
+    when(admin.maintenanceImpacts())
+        .thenReturn(new SharedDshAdmin.Result(Map.of("impacts", List.of()), null));
+    mvc.perform(get(capacity)).andExpect(status().isServiceUnavailable());
+    mvc.perform(get(impacts))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.impacts").isEmpty());
+    doReturn(new SharedDshAdmin.Result(Map.of("pools", List.of()), null))
+        .when(admin)
+        .capacityStatus();
+    mvc.perform(get(capacity))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.pools").isEmpty());
+  }
+
+  @Test
   void writesEnforceOriginCsrfGateWithoutStepUp() throws Exception {
     login(TokenContext.ADMIN, Set.of("workspace.placements.write"), null);
     doThrow(new AurigaException(CommonErrors.FORBIDDEN)).when(gate).require(any(), any(), eq(true));
@@ -184,6 +214,27 @@ class SharedDshAdminHttpTest {
     verify(authorization, times(3)).requireRead();
     verify(authorization, never()).requireWrite();
     verify(gate, atLeastOnce()).require(any(), any(), eq(true));
+  }
+
+  @Test
+  void archiveCopyRequiresAdminWriteAndFreshStepUp() throws Exception {
+    var path =
+        "/api/workspace/v1/admin/placement-rebuild-plans/{plan}/operations/{operation}/archive-copy";
+    var operation = UUID.randomUUID();
+    login(TokenContext.ADMIN, Set.of("workspace.placements.read"), now);
+    mvc.perform(
+            post(path, member, operation)
+                .header("Idempotency-Key", "copy")
+                .header("If-Match", "\"opaque\""))
+        .andExpect(status().isForbidden());
+    login(TokenContext.ADMIN, Set.of("workspace.placements.write"), now.minusSeconds(601));
+    doThrow(new AurigaException(CommonErrors.STEP_UP_REQUIRED)).when(authorization).requireWrite();
+    mvc.perform(
+            post(path, member, operation)
+                .header("Idempotency-Key", "copy")
+                .header("If-Match", "\"opaque\""))
+        .andExpect(status().isForbidden());
+    verifyNoInteractions(admin);
   }
 
   @Test

@@ -228,7 +228,7 @@ func (m *PersistentPools) publishDedicatedReady(ctx context.Context, view *nodev
 	if err != nil {
 		return err
 	}
-	if s.Contaminated || poolStopPending(s) || m.Pools.stopping[pool] > 0 || len(s.Bindings) != 1 || !proto.Equal(s.Bindings[view.Binding.MemberId], view.Binding) || memberOperationBlocked(s, view.Binding) || proto.Equal(s.Quiesced[view.Binding.MemberId], view.Binding) || (s.DedicatedMaintenance != nil && (!proto.Equal(s.DedicatedMaintenance, view.Binding) || len(s.Active) != 0 || m.Pools.inflight[pool+"/"+view.Binding.MemberId])) {
+	if !historyFenceAllows(s, view.Binding) || m.Pools.recovering[pool] || s.Contaminated || poolStopPending(s) || m.Pools.stopping[pool] > 0 || len(s.Bindings) != 1 || !proto.Equal(s.Bindings[view.Binding.MemberId], view.Binding) || memberOperationBlocked(s, view.Binding) || proto.Equal(s.Quiesced[view.Binding.MemberId], view.Binding) || (s.DedicatedMaintenance != nil && (!proto.Equal(s.DedicatedMaintenance, view.Binding) || len(s.Active) != 0 || m.Pools.inflight[pool+"/"+view.Binding.MemberId])) {
 		return fmt.Errorf("dedicated ready admission fence changed")
 	}
 	m.Driver.mu.Lock()

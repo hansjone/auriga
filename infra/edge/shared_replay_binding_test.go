@@ -30,7 +30,8 @@ type sharedReplayFixtureEntry struct {
 	raw []byte
 }
 
-func (e sharedReplayFixtureEntry) Value() []byte { return bytes.Clone(e.raw) }
+func (e sharedReplayFixtureEntry) Value() []byte    { return bytes.Clone(e.raw) }
+func (e sharedReplayFixtureEntry) Revision() uint64 { return 1 }
 
 type sharedReplayFixtureKV struct {
 	jetstream.KeyValue

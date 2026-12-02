@@ -105,6 +105,15 @@ public final class SharedDshEntryTransport
 
   @Override
   public boolean consumed(UUID jti) {
+    return ticketEvidence(jti, false);
+  }
+
+  @Override
+  public boolean servedMemberPage(UUID jti) {
+    return ticketEvidence(jti, true);
+  }
+
+  private boolean ticketEvidence(UUID jti, boolean requirePage) {
     try {
       if (nats.getStatus() != Connection.Status.CONNECTED)
         throw new IllegalStateException("Shared entry ledger disconnected");
@@ -113,7 +122,11 @@ public final class SharedDshEntryTransport
       if (status.getStorageType() != StorageType.File
           || (!status.getTtl().isZero() && status.getTtl().compareTo(Duration.ofHours(12)) < 0))
         throw new IllegalStateException("Shared entry ledger retention invalid");
-      return ledger.get("ticket." + jti) != null;
+      var ticket = ledger.get("ticket." + jti);
+      if (ticket == null) return false;
+      if (!requirePage) return true;
+      var served = json.readTree(ticket.getValue()).path("PageServed");
+      return served.isBoolean() && served.booleanValue();
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new AurigaException(CommonErrors.UNAVAILABLE);
@@ -124,8 +137,9 @@ public final class SharedDshEntryTransport
 
   @Override
   public boolean ready(SharedDshBinding binding) {
-    // This adapter is intentionally initial-only. Mode switches/recovery retain
-    // K's separate challenge, normal HTML page and host-signed receipt protocol.
+    // This profile probe is only for admitting initial empty workspaces.
+    // Destructive cleanup requires separate evidence from the actual member page. Ordinary switches
+    // still need their separate challenge.
     boolean initial =
         store.tx(
             () -> {
@@ -138,7 +152,13 @@ public final class SharedDshEntryTransport
               return rows.size() == 1
                   && SharedDshPlacements.binding(rows.getFirst()).equals(binding)
                   && store.jdbc.queryForObject(
-                          "SELECT count(*) FROM shared_dsh_operation WHERE tenant_id=? AND placement_id=?",
+                          """
+                           SELECT count(*) FROM shared_dsh_operation o
+                           WHERE o.tenant_id=? AND o.placement_id=?
+                             AND NOT EXISTS (SELECT 1 FROM shared_dsh_legacy_purge p WHERE p.tenant_id=o.tenant_id
+                               AND p.operation_id=o.id AND ((o.state='succeeded' AND o.action='prepare-empty')
+                                 OR (o.state='failed' AND p.phase='failed' AND NOT o.legacy_cleanup_reserved)))
+                           """,
                           Long.class,
                           store.tenant(),
                           UUID.fromString(binding.getPlacementId()))

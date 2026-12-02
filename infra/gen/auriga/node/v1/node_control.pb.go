@@ -224,6 +224,8 @@ type SessionRequest struct {
 	//	*SessionRequest_SharedDshResourceReport
 	//	*SessionRequest_SharedDshGuardianImpact
 	//	*SessionRequest_SharedDshPoolMemorySample
+	//	*SessionRequest_LegacyWorkspaceArchiveReceipt
+	//	*SessionRequest_EmptySharedPoolRecoveryReceipt
 	Body          isSessionRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -374,6 +376,24 @@ func (x *SessionRequest) GetSharedDshPoolMemorySample() *SharedDshPoolMemorySamp
 	return nil
 }
 
+func (x *SessionRequest) GetLegacyWorkspaceArchiveReceipt() *LegacyWorkspaceArchiveReceipt {
+	if x != nil {
+		if x, ok := x.Body.(*SessionRequest_LegacyWorkspaceArchiveReceipt); ok {
+			return x.LegacyWorkspaceArchiveReceipt
+		}
+	}
+	return nil
+}
+
+func (x *SessionRequest) GetEmptySharedPoolRecoveryReceipt() *EmptySharedPoolRecoveryReceipt {
+	if x != nil {
+		if x, ok := x.Body.(*SessionRequest_EmptySharedPoolRecoveryReceipt); ok {
+			return x.EmptySharedPoolRecoveryReceipt
+		}
+	}
+	return nil
+}
+
 type isSessionRequest_Body interface {
 	isSessionRequest_Body()
 }
@@ -427,6 +447,14 @@ type SessionRequest_SharedDshPoolMemorySample struct {
 	SharedDshPoolMemorySample *SharedDshPoolMemorySample `protobuf:"bytes,12,opt,name=shared_dsh_pool_memory_sample,json=sharedDshPoolMemorySample,proto3,oneof"`
 }
 
+type SessionRequest_LegacyWorkspaceArchiveReceipt struct {
+	LegacyWorkspaceArchiveReceipt *LegacyWorkspaceArchiveReceipt `protobuf:"bytes,13,opt,name=legacy_workspace_archive_receipt,json=legacyWorkspaceArchiveReceipt,proto3,oneof"`
+}
+
+type SessionRequest_EmptySharedPoolRecoveryReceipt struct {
+	EmptySharedPoolRecoveryReceipt *EmptySharedPoolRecoveryReceipt `protobuf:"bytes,14,opt,name=empty_shared_pool_recovery_receipt,json=emptySharedPoolRecoveryReceipt,proto3,oneof"`
+}
+
 func (*SessionRequest_Hello) isSessionRequest_Body() {}
 
 func (*SessionRequest_Inventory) isSessionRequest_Body() {}
@@ -451,6 +479,10 @@ func (*SessionRequest_SharedDshGuardianImpact) isSessionRequest_Body() {}
 
 func (*SessionRequest_SharedDshPoolMemorySample) isSessionRequest_Body() {}
 
+func (*SessionRequest_LegacyWorkspaceArchiveReceipt) isSessionRequest_Body() {}
+
+func (*SessionRequest_EmptySharedPoolRecoveryReceipt) isSessionRequest_Body() {}
+
 // workspace → 节点代理（设计文档里的 ControlMessage）。
 type SessionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -467,6 +499,8 @@ type SessionResponse struct {
 	//	*SessionResponse_SharedDshRuntimeIntent
 	//	*SessionResponse_SharedDshResourceView
 	//	*SessionResponse_SharedDshRevocation
+	//	*SessionResponse_LegacyWorkspaceArchiveIntent
+	//	*SessionResponse_EmptySharedPoolRecoveryIntent
 	Body          isSessionResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -608,6 +642,24 @@ func (x *SessionResponse) GetSharedDshRevocation() *SharedDshRevocation {
 	return nil
 }
 
+func (x *SessionResponse) GetLegacyWorkspaceArchiveIntent() *LegacyWorkspaceArchiveIntent {
+	if x != nil {
+		if x, ok := x.Body.(*SessionResponse_LegacyWorkspaceArchiveIntent); ok {
+			return x.LegacyWorkspaceArchiveIntent
+		}
+	}
+	return nil
+}
+
+func (x *SessionResponse) GetEmptySharedPoolRecoveryIntent() *EmptySharedPoolRecoveryIntent {
+	if x != nil {
+		if x, ok := x.Body.(*SessionResponse_EmptySharedPoolRecoveryIntent); ok {
+			return x.EmptySharedPoolRecoveryIntent
+		}
+	}
+	return nil
+}
+
 type isSessionResponse_Body interface {
 	isSessionResponse_Body()
 }
@@ -656,6 +708,14 @@ type SessionResponse_SharedDshRevocation struct {
 	SharedDshRevocation *SharedDshRevocation `protobuf:"bytes,11,opt,name=shared_dsh_revocation,json=sharedDshRevocation,proto3,oneof"`
 }
 
+type SessionResponse_LegacyWorkspaceArchiveIntent struct {
+	LegacyWorkspaceArchiveIntent *LegacyWorkspaceArchiveIntent `protobuf:"bytes,12,opt,name=legacy_workspace_archive_intent,json=legacyWorkspaceArchiveIntent,proto3,oneof"`
+}
+
+type SessionResponse_EmptySharedPoolRecoveryIntent struct {
+	EmptySharedPoolRecoveryIntent *EmptySharedPoolRecoveryIntent `protobuf:"bytes,13,opt,name=empty_shared_pool_recovery_intent,json=emptySharedPoolRecoveryIntent,proto3,oneof"`
+}
+
 func (*SessionResponse_Welcome) isSessionResponse_Body() {}
 
 func (*SessionResponse_Apply) isSessionResponse_Body() {}
@@ -677,6 +737,270 @@ func (*SessionResponse_SharedDshRuntimeIntent) isSessionResponse_Body() {}
 func (*SessionResponse_SharedDshResourceView) isSessionResponse_Body() {}
 
 func (*SessionResponse_SharedDshRevocation) isSessionResponse_Body() {}
+
+func (*SessionResponse_LegacyWorkspaceArchiveIntent) isSessionResponse_Body() {}
+
+func (*SessionResponse_EmptySharedPoolRecoveryIntent) isSessionResponse_Body() {}
+
+// Legacy maintenance archives are copy-only, not pool archive-reset receipts.
+// Available only to nodes advertising the exact legacy archive capability.
+type LegacyWorkspaceArchiveIntent struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SchemaVersion     uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
+	OperationId       string                 `protobuf:"bytes,2,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	NodeId            string                 `protobuf:"bytes,3,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Source            *SharedDshBinding      `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	StoppedGeneration int64                  `protobuf:"varint,5,opt,name=stopped_generation,json=stoppedGeneration,proto3" json:"stopped_generation,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *LegacyWorkspaceArchiveIntent) Reset() {
+	*x = LegacyWorkspaceArchiveIntent{}
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LegacyWorkspaceArchiveIntent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LegacyWorkspaceArchiveIntent) ProtoMessage() {}
+
+func (x *LegacyWorkspaceArchiveIntent) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LegacyWorkspaceArchiveIntent.ProtoReflect.Descriptor instead.
+func (*LegacyWorkspaceArchiveIntent) Descriptor() ([]byte, []int) {
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *LegacyWorkspaceArchiveIntent) GetSchemaVersion() uint32 {
+	if x != nil {
+		return x.SchemaVersion
+	}
+	return 0
+}
+
+func (x *LegacyWorkspaceArchiveIntent) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *LegacyWorkspaceArchiveIntent) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *LegacyWorkspaceArchiveIntent) GetSource() *SharedDshBinding {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *LegacyWorkspaceArchiveIntent) GetStoppedGeneration() int64 {
+	if x != nil {
+		return x.StoppedGeneration
+	}
+	return 0
+}
+
+type LegacyWorkspaceArchiveReceipt struct {
+	state  protoimpl.MessageState        `protogen:"open.v1"`
+	Intent *LegacyWorkspaceArchiveIntent `protobuf:"bytes,1,opt,name=intent,proto3" json:"intent,omitempty"`
+	// sha256:<64 lower-case hex>; a receipt is sent only after verified publication.
+	ArchiveDigest string `protobuf:"bytes,2,opt,name=archive_digest,json=archiveDigest,proto3" json:"archive_digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LegacyWorkspaceArchiveReceipt) Reset() {
+	*x = LegacyWorkspaceArchiveReceipt{}
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LegacyWorkspaceArchiveReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LegacyWorkspaceArchiveReceipt) ProtoMessage() {}
+
+func (x *LegacyWorkspaceArchiveReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LegacyWorkspaceArchiveReceipt.ProtoReflect.Descriptor instead.
+func (*LegacyWorkspaceArchiveReceipt) Descriptor() ([]byte, []int) {
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *LegacyWorkspaceArchiveReceipt) GetIntent() *LegacyWorkspaceArchiveIntent {
+	if x != nil {
+		return x.Intent
+	}
+	return nil
+}
+
+func (x *LegacyWorkspaceArchiveReceipt) GetArchiveDigest() string {
+	if x != nil {
+		return x.ArchiveDigest
+	}
+	return ""
+}
+
+// Two-phase, exact-node recovery; no history deletion and no process startup.
+type EmptySharedPoolRecoveryIntent struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	SchemaVersion uint32                   `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
+	RequestId     string                   `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	NodeId        string                   `protobuf:"bytes,3,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Stop          *SharedDshRuntimeReceipt `protobuf:"bytes,4,opt,name=stop,proto3" json:"stop,omitempty"`
+	Candidates    []*SharedDshResourceView `protobuf:"bytes,5,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	Commit        bool                     `protobuf:"varint,6,opt,name=commit,proto3" json:"commit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmptySharedPoolRecoveryIntent) Reset() {
+	*x = EmptySharedPoolRecoveryIntent{}
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmptySharedPoolRecoveryIntent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmptySharedPoolRecoveryIntent) ProtoMessage() {}
+
+func (x *EmptySharedPoolRecoveryIntent) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmptySharedPoolRecoveryIntent.ProtoReflect.Descriptor instead.
+func (*EmptySharedPoolRecoveryIntent) Descriptor() ([]byte, []int) {
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *EmptySharedPoolRecoveryIntent) GetSchemaVersion() uint32 {
+	if x != nil {
+		return x.SchemaVersion
+	}
+	return 0
+}
+
+func (x *EmptySharedPoolRecoveryIntent) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *EmptySharedPoolRecoveryIntent) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *EmptySharedPoolRecoveryIntent) GetStop() *SharedDshRuntimeReceipt {
+	if x != nil {
+		return x.Stop
+	}
+	return nil
+}
+
+func (x *EmptySharedPoolRecoveryIntent) GetCandidates() []*SharedDshResourceView {
+	if x != nil {
+		return x.Candidates
+	}
+	return nil
+}
+
+func (x *EmptySharedPoolRecoveryIntent) GetCommit() bool {
+	if x != nil {
+		return x.Commit
+	}
+	return false
+}
+
+type EmptySharedPoolRecoveryReceipt struct {
+	state         protoimpl.MessageState         `protogen:"open.v1"`
+	Intent        *EmptySharedPoolRecoveryIntent `protobuf:"bytes,1,opt,name=intent,proto3" json:"intent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmptySharedPoolRecoveryReceipt) Reset() {
+	*x = EmptySharedPoolRecoveryReceipt{}
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmptySharedPoolRecoveryReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmptySharedPoolRecoveryReceipt) ProtoMessage() {}
+
+func (x *EmptySharedPoolRecoveryReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmptySharedPoolRecoveryReceipt.ProtoReflect.Descriptor instead.
+func (*EmptySharedPoolRecoveryReceipt) Descriptor() ([]byte, []int) {
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *EmptySharedPoolRecoveryReceipt) GetIntent() *EmptySharedPoolRecoveryIntent {
+	if x != nil {
+		return x.Intent
+	}
+	return nil
+}
 
 type Hello struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
@@ -709,7 +1033,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[2]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -721,7 +1045,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[2]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -734,7 +1058,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{2}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Hello) GetNodeId() string {
@@ -841,7 +1165,7 @@ type Capacity struct {
 
 func (x *Capacity) Reset() {
 	*x = Capacity{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[3]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -853,7 +1177,7 @@ func (x *Capacity) String() string {
 func (*Capacity) ProtoMessage() {}
 
 func (x *Capacity) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[3]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -866,7 +1190,7 @@ func (x *Capacity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Capacity.ProtoReflect.Descriptor instead.
 func (*Capacity) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{3}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Capacity) GetCpuMillis() int64 {
@@ -909,7 +1233,7 @@ type Inventory struct {
 
 func (x *Inventory) Reset() {
 	*x = Inventory{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[4]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -921,7 +1245,7 @@ func (x *Inventory) String() string {
 func (*Inventory) ProtoMessage() {}
 
 func (x *Inventory) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[4]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -934,7 +1258,7 @@ func (x *Inventory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Inventory.ProtoReflect.Descriptor instead.
 func (*Inventory) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{4}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Inventory) GetInstances() []*InstanceStatus {
@@ -964,7 +1288,7 @@ type CachedArtifact struct {
 
 func (x *CachedArtifact) Reset() {
 	*x = CachedArtifact{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[5]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -976,7 +1300,7 @@ func (x *CachedArtifact) String() string {
 func (*CachedArtifact) ProtoMessage() {}
 
 func (x *CachedArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[5]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -989,7 +1313,7 @@ func (x *CachedArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CachedArtifact.ProtoReflect.Descriptor instead.
 func (*CachedArtifact) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{5}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CachedArtifact) GetDigest() string {
@@ -1037,7 +1361,7 @@ type InstanceStatus struct {
 
 func (x *InstanceStatus) Reset() {
 	*x = InstanceStatus{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[6]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1049,7 +1373,7 @@ func (x *InstanceStatus) String() string {
 func (*InstanceStatus) ProtoMessage() {}
 
 func (x *InstanceStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[6]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1062,7 +1386,7 @@ func (x *InstanceStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceStatus.ProtoReflect.Descriptor instead.
 func (*InstanceStatus) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{6}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *InstanceStatus) GetInstanceId() string {
@@ -1157,7 +1481,7 @@ type InstanceError struct {
 
 func (x *InstanceError) Reset() {
 	*x = InstanceError{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[7]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1169,7 +1493,7 @@ func (x *InstanceError) String() string {
 func (*InstanceError) ProtoMessage() {}
 
 func (x *InstanceError) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[7]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1182,7 +1506,7 @@ func (x *InstanceError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceError.ProtoReflect.Descriptor instead.
 func (*InstanceError) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{7}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *InstanceError) GetCode() string {
@@ -1231,7 +1555,7 @@ type NodeUsage struct {
 
 func (x *NodeUsage) Reset() {
 	*x = NodeUsage{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[8]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1243,7 +1567,7 @@ func (x *NodeUsage) String() string {
 func (*NodeUsage) ProtoMessage() {}
 
 func (x *NodeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[8]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1256,7 +1580,7 @@ func (x *NodeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeUsage.ProtoReflect.Descriptor instead.
 func (*NodeUsage) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{8}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *NodeUsage) GetSampledAt() *timestamppb.Timestamp {
@@ -1292,7 +1616,7 @@ type NodeResources struct {
 
 func (x *NodeResources) Reset() {
 	*x = NodeResources{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[9]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1304,7 +1628,7 @@ func (x *NodeResources) String() string {
 func (*NodeResources) ProtoMessage() {}
 
 func (x *NodeResources) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[9]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1317,7 +1641,7 @@ func (x *NodeResources) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeResources.ProtoReflect.Descriptor instead.
 func (*NodeResources) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{9}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *NodeResources) GetCpuMillisUsed() int64 {
@@ -1365,7 +1689,7 @@ type InstanceUsage struct {
 
 func (x *InstanceUsage) Reset() {
 	*x = InstanceUsage{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[10]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1377,7 +1701,7 @@ func (x *InstanceUsage) String() string {
 func (*InstanceUsage) ProtoMessage() {}
 
 func (x *InstanceUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[10]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1390,7 +1714,7 @@ func (x *InstanceUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceUsage.ProtoReflect.Descriptor instead.
 func (*InstanceUsage) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{10}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *InstanceUsage) GetInstanceId() string {
@@ -1463,7 +1787,7 @@ type WakeSchedule struct {
 
 func (x *WakeSchedule) Reset() {
 	*x = WakeSchedule{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[11]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1799,7 @@ func (x *WakeSchedule) String() string {
 func (*WakeSchedule) ProtoMessage() {}
 
 func (x *WakeSchedule) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[11]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1812,7 @@ func (x *WakeSchedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeSchedule.ProtoReflect.Descriptor instead.
 func (*WakeSchedule) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{11}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WakeSchedule) GetInstanceId() string {
@@ -1526,7 +1850,7 @@ type CommandResult struct {
 
 func (x *CommandResult) Reset() {
 	*x = CommandResult{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[12]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1538,7 +1862,7 @@ func (x *CommandResult) String() string {
 func (*CommandResult) ProtoMessage() {}
 
 func (x *CommandResult) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[12]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1551,7 +1875,7 @@ func (x *CommandResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResult.ProtoReflect.Descriptor instead.
 func (*CommandResult) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{12}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CommandResult) GetCommandId() string {
@@ -1604,7 +1928,7 @@ type LogChunk struct {
 
 func (x *LogChunk) Reset() {
 	*x = LogChunk{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[13]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1616,7 +1940,7 @@ func (x *LogChunk) String() string {
 func (*LogChunk) ProtoMessage() {}
 
 func (x *LogChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[13]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1629,7 +1953,7 @@ func (x *LogChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogChunk.ProtoReflect.Descriptor instead.
 func (*LogChunk) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{13}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *LogChunk) GetCommandId() string {
@@ -1679,7 +2003,7 @@ type Welcome struct {
 
 func (x *Welcome) Reset() {
 	*x = Welcome{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[14]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1691,7 +2015,7 @@ func (x *Welcome) String() string {
 func (*Welcome) ProtoMessage() {}
 
 func (x *Welcome) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[14]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1704,7 +2028,7 @@ func (x *Welcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Welcome.ProtoReflect.Descriptor instead.
 func (*Welcome) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{14}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Welcome) GetNodeId() string {
@@ -1749,7 +2073,7 @@ type ApplySpec struct {
 
 func (x *ApplySpec) Reset() {
 	*x = ApplySpec{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[15]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1761,7 +2085,7 @@ func (x *ApplySpec) String() string {
 func (*ApplySpec) ProtoMessage() {}
 
 func (x *ApplySpec) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[15]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1774,7 +2098,7 @@ func (x *ApplySpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplySpec.ProtoReflect.Descriptor instead.
 func (*ApplySpec) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{15}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ApplySpec) GetSpec() *InstanceSpec {
@@ -1804,7 +2128,7 @@ type DeleteInstance struct {
 
 func (x *DeleteInstance) Reset() {
 	*x = DeleteInstance{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[16]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1816,7 +2140,7 @@ func (x *DeleteInstance) String() string {
 func (*DeleteInstance) ProtoMessage() {}
 
 func (x *DeleteInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[16]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1829,7 +2153,7 @@ func (x *DeleteInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteInstance.ProtoReflect.Descriptor instead.
 func (*DeleteInstance) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{16}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DeleteInstance) GetInstanceId() string {
@@ -1875,7 +2199,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[17]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1887,7 +2211,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[17]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1900,7 +2224,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{17}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Command) GetCommandId() string {
@@ -2045,7 +2369,7 @@ type RestartCommand struct {
 
 func (x *RestartCommand) Reset() {
 	*x = RestartCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[18]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2057,7 +2381,7 @@ func (x *RestartCommand) String() string {
 func (*RestartCommand) ProtoMessage() {}
 
 func (x *RestartCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[18]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2070,7 +2394,7 @@ func (x *RestartCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestartCommand.ProtoReflect.Descriptor instead.
 func (*RestartCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{18}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RestartCommand) GetGrace() *durationpb.Duration {
@@ -2100,7 +2424,7 @@ type SnapshotCommand struct {
 
 func (x *SnapshotCommand) Reset() {
 	*x = SnapshotCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[19]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2112,7 +2436,7 @@ func (x *SnapshotCommand) String() string {
 func (*SnapshotCommand) ProtoMessage() {}
 
 func (x *SnapshotCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[19]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2125,7 +2449,7 @@ func (x *SnapshotCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotCommand.ProtoReflect.Descriptor instead.
 func (*SnapshotCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{19}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SnapshotCommand) GetOnline() bool {
@@ -2154,7 +2478,7 @@ type RestoreCommand struct {
 
 func (x *RestoreCommand) Reset() {
 	*x = RestoreCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[20]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2166,7 +2490,7 @@ func (x *RestoreCommand) String() string {
 func (*RestoreCommand) ProtoMessage() {}
 
 func (x *RestoreCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[20]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2179,7 +2503,7 @@ func (x *RestoreCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreCommand.ProtoReflect.Descriptor instead.
 func (*RestoreCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{20}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RestoreCommand) GetSource() string {
@@ -2206,7 +2530,7 @@ type ArchiveCommand struct {
 
 func (x *ArchiveCommand) Reset() {
 	*x = ArchiveCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[21]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2218,7 +2542,7 @@ func (x *ArchiveCommand) String() string {
 func (*ArchiveCommand) ProtoMessage() {}
 
 func (x *ArchiveCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[21]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2231,7 +2555,7 @@ func (x *ArchiveCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveCommand.ProtoReflect.Descriptor instead.
 func (*ArchiveCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{21}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ArchiveCommand) GetUploadUrl() string {
@@ -2251,7 +2575,7 @@ type ExportCommand struct {
 
 func (x *ExportCommand) Reset() {
 	*x = ExportCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[22]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2263,7 +2587,7 @@ func (x *ExportCommand) String() string {
 func (*ExportCommand) ProtoMessage() {}
 
 func (x *ExportCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[22]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2276,7 +2600,7 @@ func (x *ExportCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportCommand.ProtoReflect.Descriptor instead.
 func (*ExportCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{22}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ExportCommand) GetUploadUrl() string {
@@ -2300,7 +2624,7 @@ type TailLogCommand struct {
 
 func (x *TailLogCommand) Reset() {
 	*x = TailLogCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[23]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2312,7 +2636,7 @@ func (x *TailLogCommand) String() string {
 func (*TailLogCommand) ProtoMessage() {}
 
 func (x *TailLogCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[23]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2325,7 +2649,7 @@ func (x *TailLogCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailLogCommand.ProtoReflect.Descriptor instead.
 func (*TailLogCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{23}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *TailLogCommand) GetLines() uint32 {
@@ -2358,7 +2682,7 @@ type DrainCommand struct {
 
 func (x *DrainCommand) Reset() {
 	*x = DrainCommand{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[24]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2370,7 +2694,7 @@ func (x *DrainCommand) String() string {
 func (*DrainCommand) ProtoMessage() {}
 
 func (x *DrainCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[24]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2383,7 +2707,7 @@ func (x *DrainCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainCommand.ProtoReflect.Descriptor instead.
 func (*DrainCommand) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{24}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{28}
 }
 
 // 平台侧限制。节点本地策略仍然优先。
@@ -2397,7 +2721,7 @@ type PolicyHint struct {
 
 func (x *PolicyHint) Reset() {
 	*x = PolicyHint{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[25]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2409,7 +2733,7 @@ func (x *PolicyHint) String() string {
 func (*PolicyHint) ProtoMessage() {}
 
 func (x *PolicyHint) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[25]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2422,7 +2746,7 @@ func (x *PolicyHint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyHint.ProtoReflect.Descriptor instead.
 func (*PolicyHint) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{25}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PolicyHint) GetMaxConcurrentPrepare() uint32 {
@@ -2449,7 +2773,7 @@ type UpdateAgent struct {
 
 func (x *UpdateAgent) Reset() {
 	*x = UpdateAgent{}
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[26]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2461,7 +2785,7 @@ func (x *UpdateAgent) String() string {
 func (*UpdateAgent) ProtoMessage() {}
 
 func (x *UpdateAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_node_v1_node_control_proto_msgTypes[26]
+	mi := &file_auriga_node_v1_node_control_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2474,7 +2798,7 @@ func (x *UpdateAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgent.ProtoReflect.Descriptor instead.
 func (*UpdateAgent) Descriptor() ([]byte, []int) {
-	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{26}
+	return file_auriga_node_v1_node_control_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *UpdateAgent) GetVersion() string {
@@ -2523,7 +2847,7 @@ var File_auriga_node_v1_node_control_proto protoreflect.FileDescriptor
 
 const file_auriga_node_v1_node_control_proto_rawDesc = "" +
 	"\n" +
-	"!auriga/node/v1/node_control.proto\x12\x0eauriga.node.v1\x1a\x19auriga/node/v1/spec.proto\x1a#auriga/node/v1/msgnet_control.proto\x1a(auriga/node/v1/shared_dsh_contract.proto\x1a auriga/resource/v1/unified.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8f\a\n" +
+	"!auriga/node/v1/node_control.proto\x12\x0eauriga.node.v1\x1a\x19auriga/node/v1/spec.proto\x1a#auriga/node/v1/msgnet_control.proto\x1a(auriga/node/v1/shared_dsh_contract.proto\x1a auriga/resource/v1/unified.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x87\t\n" +
 	"\x0eSessionRequest\x12-\n" +
 	"\x05hello\x18\x01 \x01(\v2\x15.auriga.node.v1.HelloH\x00R\x05hello\x129\n" +
 	"\tinventory\x18\x02 \x01(\v2\x19.auriga.node.v1.InventoryH\x00R\tinventory\x128\n" +
@@ -2537,8 +2861,10 @@ const file_auriga_node_v1_node_control_proto_rawDesc = "" +
 	"\x1ashared_dsh_resource_report\x18\n" +
 	" \x01(\v2'.auriga.node.v1.SharedDshResourceReportH\x00R\x17sharedDshResourceReport\x12f\n" +
 	"\x1ashared_dsh_guardian_impact\x18\v \x01(\v2'.auriga.node.v1.SharedDshGuardianImpactH\x00R\x17sharedDshGuardianImpact\x12m\n" +
-	"\x1dshared_dsh_pool_memory_sample\x18\f \x01(\v2).auriga.node.v1.SharedDshPoolMemorySampleH\x00R\x19sharedDshPoolMemorySampleB\x06\n" +
-	"\x04body\"\xbe\x06\n" +
+	"\x1dshared_dsh_pool_memory_sample\x18\f \x01(\v2).auriga.node.v1.SharedDshPoolMemorySampleH\x00R\x19sharedDshPoolMemorySample\x12x\n" +
+	" legacy_workspace_archive_receipt\x18\r \x01(\v2-.auriga.node.v1.LegacyWorkspaceArchiveReceiptH\x00R\x1dlegacyWorkspaceArchiveReceipt\x12|\n" +
+	"\"empty_shared_pool_recovery_receipt\x18\x0e \x01(\v2..auriga.node.v1.EmptySharedPoolRecoveryReceiptH\x00R\x1eemptySharedPoolRecoveryReceiptB\x06\n" +
+	"\x04body\"\xb0\b\n" +
 	"\x0fSessionResponse\x123\n" +
 	"\awelcome\x18\x01 \x01(\v2\x17.auriga.node.v1.WelcomeH\x00R\awelcome\x121\n" +
 	"\x05apply\x18\x02 \x01(\v2\x19.auriga.node.v1.ApplySpecH\x00R\x05apply\x128\n" +
@@ -2551,8 +2877,31 @@ const file_auriga_node_v1_node_control_proto_rawDesc = "" +
 	"\x19shared_dsh_runtime_intent\x18\t \x01(\v2&.auriga.node.v1.SharedDshRuntimeIntentH\x00R\x16sharedDshRuntimeIntent\x12`\n" +
 	"\x18shared_dsh_resource_view\x18\n" +
 	" \x01(\v2%.auriga.node.v1.SharedDshResourceViewH\x00R\x15sharedDshResourceView\x12Y\n" +
-	"\x15shared_dsh_revocation\x18\v \x01(\v2#.auriga.node.v1.SharedDshRevocationH\x00R\x13sharedDshRevocationB\x06\n" +
-	"\x04body\"\xb6\x04\n" +
+	"\x15shared_dsh_revocation\x18\v \x01(\v2#.auriga.node.v1.SharedDshRevocationH\x00R\x13sharedDshRevocation\x12u\n" +
+	"\x1flegacy_workspace_archive_intent\x18\f \x01(\v2,.auriga.node.v1.LegacyWorkspaceArchiveIntentH\x00R\x1clegacyWorkspaceArchiveIntent\x12y\n" +
+	"!empty_shared_pool_recovery_intent\x18\r \x01(\v2-.auriga.node.v1.EmptySharedPoolRecoveryIntentH\x00R\x1demptySharedPoolRecoveryIntentB\x06\n" +
+	"\x04body\"\xea\x01\n" +
+	"\x1cLegacyWorkspaceArchiveIntent\x12%\n" +
+	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12!\n" +
+	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x17\n" +
+	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x128\n" +
+	"\x06source\x18\x04 \x01(\v2 .auriga.node.v1.SharedDshBindingR\x06source\x12-\n" +
+	"\x12stopped_generation\x18\x05 \x01(\x03R\x11stoppedGeneration\"\x8c\x01\n" +
+	"\x1dLegacyWorkspaceArchiveReceipt\x12D\n" +
+	"\x06intent\x18\x01 \x01(\v2,.auriga.node.v1.LegacyWorkspaceArchiveIntentR\x06intent\x12%\n" +
+	"\x0earchive_digest\x18\x02 \x01(\tR\rarchiveDigest\"\x9a\x02\n" +
+	"\x1dEmptySharedPoolRecoveryIntent\x12%\n" +
+	"\x0eschema_version\x18\x01 \x01(\rR\rschemaVersion\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\x12\x17\n" +
+	"\anode_id\x18\x03 \x01(\tR\x06nodeId\x12;\n" +
+	"\x04stop\x18\x04 \x01(\v2'.auriga.node.v1.SharedDshRuntimeReceiptR\x04stop\x12E\n" +
+	"\n" +
+	"candidates\x18\x05 \x03(\v2%.auriga.node.v1.SharedDshResourceViewR\n" +
+	"candidates\x12\x16\n" +
+	"\x06commit\x18\x06 \x01(\bR\x06commit\"g\n" +
+	"\x1eEmptySharedPoolRecoveryReceipt\x12E\n" +
+	"\x06intent\x18\x01 \x01(\v2-.auriga.node.v1.EmptySharedPoolRecoveryIntentR\x06intent\"\xb6\x04\n" +
 	"\x05Hello\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12)\n" +
@@ -2762,123 +3111,137 @@ func file_auriga_node_v1_node_control_proto_rawDescGZIP() []byte {
 }
 
 var file_auriga_node_v1_node_control_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_auriga_node_v1_node_control_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_auriga_node_v1_node_control_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_auriga_node_v1_node_control_proto_goTypes = []any{
-	(InstancePhase)(0),                   // 0: auriga.node.v1.InstancePhase
-	(RestartReason)(0),                   // 1: auriga.node.v1.RestartReason
-	(LogStream)(0),                       // 2: auriga.node.v1.LogStream
-	(*SessionRequest)(nil),               // 3: auriga.node.v1.SessionRequest
-	(*SessionResponse)(nil),              // 4: auriga.node.v1.SessionResponse
-	(*Hello)(nil),                        // 5: auriga.node.v1.Hello
-	(*Capacity)(nil),                     // 6: auriga.node.v1.Capacity
-	(*Inventory)(nil),                    // 7: auriga.node.v1.Inventory
-	(*CachedArtifact)(nil),               // 8: auriga.node.v1.CachedArtifact
-	(*InstanceStatus)(nil),               // 9: auriga.node.v1.InstanceStatus
-	(*InstanceError)(nil),                // 10: auriga.node.v1.InstanceError
-	(*NodeUsage)(nil),                    // 11: auriga.node.v1.NodeUsage
-	(*NodeResources)(nil),                // 12: auriga.node.v1.NodeResources
-	(*InstanceUsage)(nil),                // 13: auriga.node.v1.InstanceUsage
-	(*WakeSchedule)(nil),                 // 14: auriga.node.v1.WakeSchedule
-	(*CommandResult)(nil),                // 15: auriga.node.v1.CommandResult
-	(*LogChunk)(nil),                     // 16: auriga.node.v1.LogChunk
-	(*Welcome)(nil),                      // 17: auriga.node.v1.Welcome
-	(*ApplySpec)(nil),                    // 18: auriga.node.v1.ApplySpec
-	(*DeleteInstance)(nil),               // 19: auriga.node.v1.DeleteInstance
-	(*Command)(nil),                      // 20: auriga.node.v1.Command
-	(*RestartCommand)(nil),               // 21: auriga.node.v1.RestartCommand
-	(*SnapshotCommand)(nil),              // 22: auriga.node.v1.SnapshotCommand
-	(*RestoreCommand)(nil),               // 23: auriga.node.v1.RestoreCommand
-	(*ArchiveCommand)(nil),               // 24: auriga.node.v1.ArchiveCommand
-	(*ExportCommand)(nil),                // 25: auriga.node.v1.ExportCommand
-	(*TailLogCommand)(nil),               // 26: auriga.node.v1.TailLogCommand
-	(*DrainCommand)(nil),                 // 27: auriga.node.v1.DrainCommand
-	(*PolicyHint)(nil),                   // 28: auriga.node.v1.PolicyHint
-	(*UpdateAgent)(nil),                  // 29: auriga.node.v1.UpdateAgent
-	nil,                                  // 30: auriga.node.v1.Hello.LabelsEntry
-	nil,                                  // 31: auriga.node.v1.CommandResult.OutputEntry
-	(*MsgnetControlReceipt)(nil),         // 32: auriga.node.v1.MsgnetControlReceipt
-	(*SharedDshRuntimeReceipt)(nil),      // 33: auriga.node.v1.SharedDshRuntimeReceipt
-	(*SharedDshResourceReport)(nil),      // 34: auriga.node.v1.SharedDshResourceReport
-	(*SharedDshGuardianImpact)(nil),      // 35: auriga.node.v1.SharedDshGuardianImpact
-	(*SharedDshPoolMemorySample)(nil),    // 36: auriga.node.v1.SharedDshPoolMemorySample
-	(*MsgnetControlPackage)(nil),         // 37: auriga.node.v1.MsgnetControlPackage
-	(*MsgnetTransportBundle)(nil),        // 38: auriga.node.v1.MsgnetTransportBundle
-	(*SharedDshRuntimeIntent)(nil),       // 39: auriga.node.v1.SharedDshRuntimeIntent
-	(*SharedDshResourceView)(nil),        // 40: auriga.node.v1.SharedDshResourceView
-	(*SharedDshRevocation)(nil),          // 41: auriga.node.v1.SharedDshRevocation
-	(RuntimeKind)(0),                     // 42: auriga.node.v1.RuntimeKind
-	(*timestamppb.Timestamp)(nil),        // 43: google.protobuf.Timestamp
-	(*v1.UnifiedInstallationReport)(nil), // 44: auriga.resource.v1.UnifiedInstallationReport
-	(*v1.UnifiedGuardianState)(nil),      // 45: auriga.resource.v1.UnifiedGuardianState
-	(*durationpb.Duration)(nil),          // 46: google.protobuf.Duration
-	(*InstanceSpec)(nil),                 // 47: auriga.node.v1.InstanceSpec
-	(*SignedArtifact)(nil),               // 48: auriga.node.v1.SignedArtifact
+	(InstancePhase)(0),                     // 0: auriga.node.v1.InstancePhase
+	(RestartReason)(0),                     // 1: auriga.node.v1.RestartReason
+	(LogStream)(0),                         // 2: auriga.node.v1.LogStream
+	(*SessionRequest)(nil),                 // 3: auriga.node.v1.SessionRequest
+	(*SessionResponse)(nil),                // 4: auriga.node.v1.SessionResponse
+	(*LegacyWorkspaceArchiveIntent)(nil),   // 5: auriga.node.v1.LegacyWorkspaceArchiveIntent
+	(*LegacyWorkspaceArchiveReceipt)(nil),  // 6: auriga.node.v1.LegacyWorkspaceArchiveReceipt
+	(*EmptySharedPoolRecoveryIntent)(nil),  // 7: auriga.node.v1.EmptySharedPoolRecoveryIntent
+	(*EmptySharedPoolRecoveryReceipt)(nil), // 8: auriga.node.v1.EmptySharedPoolRecoveryReceipt
+	(*Hello)(nil),                          // 9: auriga.node.v1.Hello
+	(*Capacity)(nil),                       // 10: auriga.node.v1.Capacity
+	(*Inventory)(nil),                      // 11: auriga.node.v1.Inventory
+	(*CachedArtifact)(nil),                 // 12: auriga.node.v1.CachedArtifact
+	(*InstanceStatus)(nil),                 // 13: auriga.node.v1.InstanceStatus
+	(*InstanceError)(nil),                  // 14: auriga.node.v1.InstanceError
+	(*NodeUsage)(nil),                      // 15: auriga.node.v1.NodeUsage
+	(*NodeResources)(nil),                  // 16: auriga.node.v1.NodeResources
+	(*InstanceUsage)(nil),                  // 17: auriga.node.v1.InstanceUsage
+	(*WakeSchedule)(nil),                   // 18: auriga.node.v1.WakeSchedule
+	(*CommandResult)(nil),                  // 19: auriga.node.v1.CommandResult
+	(*LogChunk)(nil),                       // 20: auriga.node.v1.LogChunk
+	(*Welcome)(nil),                        // 21: auriga.node.v1.Welcome
+	(*ApplySpec)(nil),                      // 22: auriga.node.v1.ApplySpec
+	(*DeleteInstance)(nil),                 // 23: auriga.node.v1.DeleteInstance
+	(*Command)(nil),                        // 24: auriga.node.v1.Command
+	(*RestartCommand)(nil),                 // 25: auriga.node.v1.RestartCommand
+	(*SnapshotCommand)(nil),                // 26: auriga.node.v1.SnapshotCommand
+	(*RestoreCommand)(nil),                 // 27: auriga.node.v1.RestoreCommand
+	(*ArchiveCommand)(nil),                 // 28: auriga.node.v1.ArchiveCommand
+	(*ExportCommand)(nil),                  // 29: auriga.node.v1.ExportCommand
+	(*TailLogCommand)(nil),                 // 30: auriga.node.v1.TailLogCommand
+	(*DrainCommand)(nil),                   // 31: auriga.node.v1.DrainCommand
+	(*PolicyHint)(nil),                     // 32: auriga.node.v1.PolicyHint
+	(*UpdateAgent)(nil),                    // 33: auriga.node.v1.UpdateAgent
+	nil,                                    // 34: auriga.node.v1.Hello.LabelsEntry
+	nil,                                    // 35: auriga.node.v1.CommandResult.OutputEntry
+	(*MsgnetControlReceipt)(nil),           // 36: auriga.node.v1.MsgnetControlReceipt
+	(*SharedDshRuntimeReceipt)(nil),        // 37: auriga.node.v1.SharedDshRuntimeReceipt
+	(*SharedDshResourceReport)(nil),        // 38: auriga.node.v1.SharedDshResourceReport
+	(*SharedDshGuardianImpact)(nil),        // 39: auriga.node.v1.SharedDshGuardianImpact
+	(*SharedDshPoolMemorySample)(nil),      // 40: auriga.node.v1.SharedDshPoolMemorySample
+	(*MsgnetControlPackage)(nil),           // 41: auriga.node.v1.MsgnetControlPackage
+	(*MsgnetTransportBundle)(nil),          // 42: auriga.node.v1.MsgnetTransportBundle
+	(*SharedDshRuntimeIntent)(nil),         // 43: auriga.node.v1.SharedDshRuntimeIntent
+	(*SharedDshResourceView)(nil),          // 44: auriga.node.v1.SharedDshResourceView
+	(*SharedDshRevocation)(nil),            // 45: auriga.node.v1.SharedDshRevocation
+	(*SharedDshBinding)(nil),               // 46: auriga.node.v1.SharedDshBinding
+	(RuntimeKind)(0),                       // 47: auriga.node.v1.RuntimeKind
+	(*timestamppb.Timestamp)(nil),          // 48: google.protobuf.Timestamp
+	(*v1.UnifiedInstallationReport)(nil),   // 49: auriga.resource.v1.UnifiedInstallationReport
+	(*v1.UnifiedGuardianState)(nil),        // 50: auriga.resource.v1.UnifiedGuardianState
+	(*durationpb.Duration)(nil),            // 51: google.protobuf.Duration
+	(*InstanceSpec)(nil),                   // 52: auriga.node.v1.InstanceSpec
+	(*SignedArtifact)(nil),                 // 53: auriga.node.v1.SignedArtifact
 }
 var file_auriga_node_v1_node_control_proto_depIdxs = []int32{
-	5,  // 0: auriga.node.v1.SessionRequest.hello:type_name -> auriga.node.v1.Hello
-	7,  // 1: auriga.node.v1.SessionRequest.inventory:type_name -> auriga.node.v1.Inventory
-	9,  // 2: auriga.node.v1.SessionRequest.status:type_name -> auriga.node.v1.InstanceStatus
-	11, // 3: auriga.node.v1.SessionRequest.usage:type_name -> auriga.node.v1.NodeUsage
-	14, // 4: auriga.node.v1.SessionRequest.wake:type_name -> auriga.node.v1.WakeSchedule
-	15, // 5: auriga.node.v1.SessionRequest.result:type_name -> auriga.node.v1.CommandResult
-	16, // 6: auriga.node.v1.SessionRequest.log:type_name -> auriga.node.v1.LogChunk
-	32, // 7: auriga.node.v1.SessionRequest.msgnet_control_receipt:type_name -> auriga.node.v1.MsgnetControlReceipt
-	33, // 8: auriga.node.v1.SessionRequest.shared_dsh_runtime_receipt:type_name -> auriga.node.v1.SharedDshRuntimeReceipt
-	34, // 9: auriga.node.v1.SessionRequest.shared_dsh_resource_report:type_name -> auriga.node.v1.SharedDshResourceReport
-	35, // 10: auriga.node.v1.SessionRequest.shared_dsh_guardian_impact:type_name -> auriga.node.v1.SharedDshGuardianImpact
-	36, // 11: auriga.node.v1.SessionRequest.shared_dsh_pool_memory_sample:type_name -> auriga.node.v1.SharedDshPoolMemorySample
-	17, // 12: auriga.node.v1.SessionResponse.welcome:type_name -> auriga.node.v1.Welcome
-	18, // 13: auriga.node.v1.SessionResponse.apply:type_name -> auriga.node.v1.ApplySpec
-	19, // 14: auriga.node.v1.SessionResponse.delete:type_name -> auriga.node.v1.DeleteInstance
-	20, // 15: auriga.node.v1.SessionResponse.command:type_name -> auriga.node.v1.Command
-	28, // 16: auriga.node.v1.SessionResponse.policy:type_name -> auriga.node.v1.PolicyHint
-	29, // 17: auriga.node.v1.SessionResponse.update:type_name -> auriga.node.v1.UpdateAgent
-	37, // 18: auriga.node.v1.SessionResponse.msgnet_control_package:type_name -> auriga.node.v1.MsgnetControlPackage
-	38, // 19: auriga.node.v1.SessionResponse.msgnet_transport_bundle:type_name -> auriga.node.v1.MsgnetTransportBundle
-	39, // 20: auriga.node.v1.SessionResponse.shared_dsh_runtime_intent:type_name -> auriga.node.v1.SharedDshRuntimeIntent
-	40, // 21: auriga.node.v1.SessionResponse.shared_dsh_resource_view:type_name -> auriga.node.v1.SharedDshResourceView
-	41, // 22: auriga.node.v1.SessionResponse.shared_dsh_revocation:type_name -> auriga.node.v1.SharedDshRevocation
-	42, // 23: auriga.node.v1.Hello.drivers:type_name -> auriga.node.v1.RuntimeKind
-	6,  // 24: auriga.node.v1.Hello.capacity:type_name -> auriga.node.v1.Capacity
-	30, // 25: auriga.node.v1.Hello.labels:type_name -> auriga.node.v1.Hello.LabelsEntry
-	43, // 26: auriga.node.v1.Hello.node_time:type_name -> google.protobuf.Timestamp
-	9,  // 27: auriga.node.v1.Inventory.instances:type_name -> auriga.node.v1.InstanceStatus
-	8,  // 28: auriga.node.v1.Inventory.artifacts:type_name -> auriga.node.v1.CachedArtifact
-	0,  // 29: auriga.node.v1.InstanceStatus.phase:type_name -> auriga.node.v1.InstancePhase
-	1,  // 30: auriga.node.v1.InstanceStatus.restart_reasons:type_name -> auriga.node.v1.RestartReason
-	10, // 31: auriga.node.v1.InstanceStatus.error:type_name -> auriga.node.v1.InstanceError
-	43, // 32: auriga.node.v1.InstanceStatus.started_at:type_name -> google.protobuf.Timestamp
-	43, // 33: auriga.node.v1.InstanceStatus.updated_at:type_name -> google.protobuf.Timestamp
-	44, // 34: auriga.node.v1.InstanceStatus.unified_resource_reports:type_name -> auriga.resource.v1.UnifiedInstallationReport
-	45, // 35: auriga.node.v1.InstanceStatus.unified_guardian:type_name -> auriga.resource.v1.UnifiedGuardianState
-	43, // 36: auriga.node.v1.InstanceError.next_retry_at:type_name -> google.protobuf.Timestamp
-	43, // 37: auriga.node.v1.NodeUsage.sampled_at:type_name -> google.protobuf.Timestamp
-	12, // 38: auriga.node.v1.NodeUsage.node:type_name -> auriga.node.v1.NodeResources
-	13, // 39: auriga.node.v1.NodeUsage.instances:type_name -> auriga.node.v1.InstanceUsage
-	43, // 40: auriga.node.v1.WakeSchedule.next_wake_at:type_name -> google.protobuf.Timestamp
-	10, // 41: auriga.node.v1.CommandResult.error:type_name -> auriga.node.v1.InstanceError
-	31, // 42: auriga.node.v1.CommandResult.output:type_name -> auriga.node.v1.CommandResult.OutputEntry
-	2,  // 43: auriga.node.v1.LogChunk.stream:type_name -> auriga.node.v1.LogStream
-	43, // 44: auriga.node.v1.Welcome.server_time:type_name -> google.protobuf.Timestamp
-	46, // 45: auriga.node.v1.Welcome.heartbeat_interval:type_name -> google.protobuf.Duration
-	47, // 46: auriga.node.v1.ApplySpec.spec:type_name -> auriga.node.v1.InstanceSpec
-	21, // 47: auriga.node.v1.Command.restart:type_name -> auriga.node.v1.RestartCommand
-	22, // 48: auriga.node.v1.Command.snapshot:type_name -> auriga.node.v1.SnapshotCommand
-	23, // 49: auriga.node.v1.Command.restore:type_name -> auriga.node.v1.RestoreCommand
-	24, // 50: auriga.node.v1.Command.archive:type_name -> auriga.node.v1.ArchiveCommand
-	25, // 51: auriga.node.v1.Command.export:type_name -> auriga.node.v1.ExportCommand
-	26, // 52: auriga.node.v1.Command.tail_log:type_name -> auriga.node.v1.TailLogCommand
-	27, // 53: auriga.node.v1.Command.drain:type_name -> auriga.node.v1.DrainCommand
-	46, // 54: auriga.node.v1.RestartCommand.grace:type_name -> google.protobuf.Duration
-	46, // 55: auriga.node.v1.TailLogCommand.max_duration:type_name -> google.protobuf.Duration
-	48, // 56: auriga.node.v1.UpdateAgent.signed:type_name -> auriga.node.v1.SignedArtifact
-	3,  // 57: auriga.node.v1.NodeControlService.Session:input_type -> auriga.node.v1.SessionRequest
-	4,  // 58: auriga.node.v1.NodeControlService.Session:output_type -> auriga.node.v1.SessionResponse
-	58, // [58:59] is the sub-list for method output_type
-	57, // [57:58] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	9,  // 0: auriga.node.v1.SessionRequest.hello:type_name -> auriga.node.v1.Hello
+	11, // 1: auriga.node.v1.SessionRequest.inventory:type_name -> auriga.node.v1.Inventory
+	13, // 2: auriga.node.v1.SessionRequest.status:type_name -> auriga.node.v1.InstanceStatus
+	15, // 3: auriga.node.v1.SessionRequest.usage:type_name -> auriga.node.v1.NodeUsage
+	18, // 4: auriga.node.v1.SessionRequest.wake:type_name -> auriga.node.v1.WakeSchedule
+	19, // 5: auriga.node.v1.SessionRequest.result:type_name -> auriga.node.v1.CommandResult
+	20, // 6: auriga.node.v1.SessionRequest.log:type_name -> auriga.node.v1.LogChunk
+	36, // 7: auriga.node.v1.SessionRequest.msgnet_control_receipt:type_name -> auriga.node.v1.MsgnetControlReceipt
+	37, // 8: auriga.node.v1.SessionRequest.shared_dsh_runtime_receipt:type_name -> auriga.node.v1.SharedDshRuntimeReceipt
+	38, // 9: auriga.node.v1.SessionRequest.shared_dsh_resource_report:type_name -> auriga.node.v1.SharedDshResourceReport
+	39, // 10: auriga.node.v1.SessionRequest.shared_dsh_guardian_impact:type_name -> auriga.node.v1.SharedDshGuardianImpact
+	40, // 11: auriga.node.v1.SessionRequest.shared_dsh_pool_memory_sample:type_name -> auriga.node.v1.SharedDshPoolMemorySample
+	6,  // 12: auriga.node.v1.SessionRequest.legacy_workspace_archive_receipt:type_name -> auriga.node.v1.LegacyWorkspaceArchiveReceipt
+	8,  // 13: auriga.node.v1.SessionRequest.empty_shared_pool_recovery_receipt:type_name -> auriga.node.v1.EmptySharedPoolRecoveryReceipt
+	21, // 14: auriga.node.v1.SessionResponse.welcome:type_name -> auriga.node.v1.Welcome
+	22, // 15: auriga.node.v1.SessionResponse.apply:type_name -> auriga.node.v1.ApplySpec
+	23, // 16: auriga.node.v1.SessionResponse.delete:type_name -> auriga.node.v1.DeleteInstance
+	24, // 17: auriga.node.v1.SessionResponse.command:type_name -> auriga.node.v1.Command
+	32, // 18: auriga.node.v1.SessionResponse.policy:type_name -> auriga.node.v1.PolicyHint
+	33, // 19: auriga.node.v1.SessionResponse.update:type_name -> auriga.node.v1.UpdateAgent
+	41, // 20: auriga.node.v1.SessionResponse.msgnet_control_package:type_name -> auriga.node.v1.MsgnetControlPackage
+	42, // 21: auriga.node.v1.SessionResponse.msgnet_transport_bundle:type_name -> auriga.node.v1.MsgnetTransportBundle
+	43, // 22: auriga.node.v1.SessionResponse.shared_dsh_runtime_intent:type_name -> auriga.node.v1.SharedDshRuntimeIntent
+	44, // 23: auriga.node.v1.SessionResponse.shared_dsh_resource_view:type_name -> auriga.node.v1.SharedDshResourceView
+	45, // 24: auriga.node.v1.SessionResponse.shared_dsh_revocation:type_name -> auriga.node.v1.SharedDshRevocation
+	5,  // 25: auriga.node.v1.SessionResponse.legacy_workspace_archive_intent:type_name -> auriga.node.v1.LegacyWorkspaceArchiveIntent
+	7,  // 26: auriga.node.v1.SessionResponse.empty_shared_pool_recovery_intent:type_name -> auriga.node.v1.EmptySharedPoolRecoveryIntent
+	46, // 27: auriga.node.v1.LegacyWorkspaceArchiveIntent.source:type_name -> auriga.node.v1.SharedDshBinding
+	5,  // 28: auriga.node.v1.LegacyWorkspaceArchiveReceipt.intent:type_name -> auriga.node.v1.LegacyWorkspaceArchiveIntent
+	37, // 29: auriga.node.v1.EmptySharedPoolRecoveryIntent.stop:type_name -> auriga.node.v1.SharedDshRuntimeReceipt
+	44, // 30: auriga.node.v1.EmptySharedPoolRecoveryIntent.candidates:type_name -> auriga.node.v1.SharedDshResourceView
+	7,  // 31: auriga.node.v1.EmptySharedPoolRecoveryReceipt.intent:type_name -> auriga.node.v1.EmptySharedPoolRecoveryIntent
+	47, // 32: auriga.node.v1.Hello.drivers:type_name -> auriga.node.v1.RuntimeKind
+	10, // 33: auriga.node.v1.Hello.capacity:type_name -> auriga.node.v1.Capacity
+	34, // 34: auriga.node.v1.Hello.labels:type_name -> auriga.node.v1.Hello.LabelsEntry
+	48, // 35: auriga.node.v1.Hello.node_time:type_name -> google.protobuf.Timestamp
+	13, // 36: auriga.node.v1.Inventory.instances:type_name -> auriga.node.v1.InstanceStatus
+	12, // 37: auriga.node.v1.Inventory.artifacts:type_name -> auriga.node.v1.CachedArtifact
+	0,  // 38: auriga.node.v1.InstanceStatus.phase:type_name -> auriga.node.v1.InstancePhase
+	1,  // 39: auriga.node.v1.InstanceStatus.restart_reasons:type_name -> auriga.node.v1.RestartReason
+	14, // 40: auriga.node.v1.InstanceStatus.error:type_name -> auriga.node.v1.InstanceError
+	48, // 41: auriga.node.v1.InstanceStatus.started_at:type_name -> google.protobuf.Timestamp
+	48, // 42: auriga.node.v1.InstanceStatus.updated_at:type_name -> google.protobuf.Timestamp
+	49, // 43: auriga.node.v1.InstanceStatus.unified_resource_reports:type_name -> auriga.resource.v1.UnifiedInstallationReport
+	50, // 44: auriga.node.v1.InstanceStatus.unified_guardian:type_name -> auriga.resource.v1.UnifiedGuardianState
+	48, // 45: auriga.node.v1.InstanceError.next_retry_at:type_name -> google.protobuf.Timestamp
+	48, // 46: auriga.node.v1.NodeUsage.sampled_at:type_name -> google.protobuf.Timestamp
+	16, // 47: auriga.node.v1.NodeUsage.node:type_name -> auriga.node.v1.NodeResources
+	17, // 48: auriga.node.v1.NodeUsage.instances:type_name -> auriga.node.v1.InstanceUsage
+	48, // 49: auriga.node.v1.WakeSchedule.next_wake_at:type_name -> google.protobuf.Timestamp
+	14, // 50: auriga.node.v1.CommandResult.error:type_name -> auriga.node.v1.InstanceError
+	35, // 51: auriga.node.v1.CommandResult.output:type_name -> auriga.node.v1.CommandResult.OutputEntry
+	2,  // 52: auriga.node.v1.LogChunk.stream:type_name -> auriga.node.v1.LogStream
+	48, // 53: auriga.node.v1.Welcome.server_time:type_name -> google.protobuf.Timestamp
+	51, // 54: auriga.node.v1.Welcome.heartbeat_interval:type_name -> google.protobuf.Duration
+	52, // 55: auriga.node.v1.ApplySpec.spec:type_name -> auriga.node.v1.InstanceSpec
+	25, // 56: auriga.node.v1.Command.restart:type_name -> auriga.node.v1.RestartCommand
+	26, // 57: auriga.node.v1.Command.snapshot:type_name -> auriga.node.v1.SnapshotCommand
+	27, // 58: auriga.node.v1.Command.restore:type_name -> auriga.node.v1.RestoreCommand
+	28, // 59: auriga.node.v1.Command.archive:type_name -> auriga.node.v1.ArchiveCommand
+	29, // 60: auriga.node.v1.Command.export:type_name -> auriga.node.v1.ExportCommand
+	30, // 61: auriga.node.v1.Command.tail_log:type_name -> auriga.node.v1.TailLogCommand
+	31, // 62: auriga.node.v1.Command.drain:type_name -> auriga.node.v1.DrainCommand
+	51, // 63: auriga.node.v1.RestartCommand.grace:type_name -> google.protobuf.Duration
+	51, // 64: auriga.node.v1.TailLogCommand.max_duration:type_name -> google.protobuf.Duration
+	53, // 65: auriga.node.v1.UpdateAgent.signed:type_name -> auriga.node.v1.SignedArtifact
+	3,  // 66: auriga.node.v1.NodeControlService.Session:input_type -> auriga.node.v1.SessionRequest
+	4,  // 67: auriga.node.v1.NodeControlService.Session:output_type -> auriga.node.v1.SessionResponse
+	67, // [67:68] is the sub-list for method output_type
+	66, // [66:67] is the sub-list for method input_type
+	66, // [66:66] is the sub-list for extension type_name
+	66, // [66:66] is the sub-list for extension extendee
+	0,  // [0:66] is the sub-list for field type_name
 }
 
 func init() { file_auriga_node_v1_node_control_proto_init() }
@@ -2902,6 +3265,8 @@ func file_auriga_node_v1_node_control_proto_init() {
 		(*SessionRequest_SharedDshResourceReport)(nil),
 		(*SessionRequest_SharedDshGuardianImpact)(nil),
 		(*SessionRequest_SharedDshPoolMemorySample)(nil),
+		(*SessionRequest_LegacyWorkspaceArchiveReceipt)(nil),
+		(*SessionRequest_EmptySharedPoolRecoveryReceipt)(nil),
 	}
 	file_auriga_node_v1_node_control_proto_msgTypes[1].OneofWrappers = []any{
 		(*SessionResponse_Welcome)(nil),
@@ -2915,9 +3280,11 @@ func file_auriga_node_v1_node_control_proto_init() {
 		(*SessionResponse_SharedDshRuntimeIntent)(nil),
 		(*SessionResponse_SharedDshResourceView)(nil),
 		(*SessionResponse_SharedDshRevocation)(nil),
+		(*SessionResponse_LegacyWorkspaceArchiveIntent)(nil),
+		(*SessionResponse_EmptySharedPoolRecoveryIntent)(nil),
 	}
-	file_auriga_node_v1_node_control_proto_msgTypes[3].OneofWrappers = []any{}
-	file_auriga_node_v1_node_control_proto_msgTypes[17].OneofWrappers = []any{
+	file_auriga_node_v1_node_control_proto_msgTypes[7].OneofWrappers = []any{}
+	file_auriga_node_v1_node_control_proto_msgTypes[21].OneofWrappers = []any{
 		(*Command_Restart)(nil),
 		(*Command_Snapshot)(nil),
 		(*Command_Restore)(nil),
@@ -2932,7 +3299,7 @@ func file_auriga_node_v1_node_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auriga_node_v1_node_control_proto_rawDesc), len(file_auriga_node_v1_node_control_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   29,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

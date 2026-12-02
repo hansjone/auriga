@@ -134,7 +134,7 @@ func (m *SharedPools) activeTask(b *nodev1.SharedDshBinding, available bool) (st
 	if !available && !proto.Equal(s.Bindings[b.MemberId], b) {
 		return "", nil
 	}
-	if !proto.Equal(s.Bindings[b.MemberId], b) || (available && (s.Contaminated || poolStopPending(s) || m.stopping[b.PhysicalInstanceId] > 0 || m.inflight[b.PhysicalInstanceId+"/"+b.MemberId] || memberOperationBlocked(s, b) || proto.Equal(s.Quiesced[b.MemberId], b))) {
+	if !proto.Equal(s.Bindings[b.MemberId], b) || (available && !m.taskBindingAvailable(s, b)) {
 		return "", fmt.Errorf("pool binding unavailable")
 	}
 	return s.Active[b.MemberId], nil

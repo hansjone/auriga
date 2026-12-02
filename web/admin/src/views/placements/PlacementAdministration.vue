@@ -15,6 +15,7 @@ import { HintTrigger, isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import AdminStepper from '../../admin/ui/AdminStepper.vue';
+import LegacyWorkspaceActions from './LegacyWorkspaceActions.vue';
 import { resourceZh, resourceEn } from '../../admin/resourceMessages';
 import {
   placementAdminApi as api,
@@ -23,7 +24,8 @@ import {
   type Plan,
   type PlanRequest,
   type PlanProgress,
-  type Capacity,
+  type CapacityStatus,
+  type MaintenanceImpacts,
   type Candidate,
   type Preflight,
   type Summary,
@@ -128,6 +130,10 @@ const permissions = ref<string[]>([]),
   busy = ref(false),
   error = ref(''),
   capacityError = ref(''),
+  impactError = ref(''),
+  capacityBusy = ref(false),
+  impactBusy = ref(false),
+  impactsLoaded = ref(false),
   notice = ref('');
 const canRead = computed(() =>
   permissions.value.includes('workspace.placements.read'),
@@ -315,15 +321,21 @@ async function reviewTargets() {
   }
 }
 const progress = ref<PlanProgress>(),
-  snapshot = ref<Capacity>();
-const impacts = ref<Capacity['impacts']>([]);
+  capacitySnapshot = ref<CapacityStatus>();
+const progressTag = ref('');
+const poolRecovery = ref<
+  Record<string, { key: string; message: string; accepted: boolean }>
+>({});
+const impacts = ref<MaintenanceImpacts['impacts']>([]);
 const now = ref(Date.now() / 1000);
-const stale = computed(
-  () =>
-    !snapshot.value ||
-    snapshot.value.observedAt > now.value ||
-    snapshot.value.validUntil <= now.value,
-);
+function memorySample(pool: CapacityStatus['pools'][number]) {
+  const sample = pool.memory;
+  return sample &&
+    sample.observedAt <= now.value &&
+    now.value < sample.validUntil
+    ? sample
+    : undefined;
+}
 const pending = shallowRef<{
   kind: 'create' | 'update' | 'start';
   id: string;
@@ -360,9 +372,11 @@ async function access(write = false) {
     history.value = [];
     preflight.value = undefined;
     plan.value = undefined;
-    snapshot.value = undefined;
+    capacitySnapshot.value = undefined;
+    poolRecovery.value = {};
     portal.value = '';
     impacts.value = [];
+    impactsLoaded.value = false;
     progress.value = undefined;
     rows.value = [];
     etag.value = '';
@@ -370,6 +384,44 @@ async function access(write = false) {
     return false;
   }
   return true;
+}
+async function recoverPool(pool: string) {
+  if (
+    !canWrite.value ||
+    capacityBusy.value ||
+    poolRecovery.value[pool]?.accepted
+  )
+    return;
+  capacityBusy.value = true;
+  try {
+    if (!(await access(true))) return;
+    const key = poolRecovery.value[pool]?.key || intentKey();
+    poolRecovery.value[pool] = { key, message: '', accepted: false };
+    const result = await api.recoverPool(pool, key, abort.signal);
+    if (result.poolId !== pool || result.state !== 'stopping')
+      throw new Error('shared.binding_mismatch');
+    poolRecovery.value[pool] = {
+      key,
+      message: t('recoveryAccepted'),
+      accepted: true,
+    };
+  } catch (e) {
+    if (alive) {
+      const state = poolRecovery.value[pool];
+      if (state) {
+        if (
+          isApiError(e) &&
+          e.status >= 400 &&
+          e.status < 500 &&
+          ![408, 429].includes(e.status)
+        )
+          state.key = '';
+        state.message = state.key ? t('uncertain') : fail(e);
+      } else capacityError.value = fail(e);
+    }
+  } finally {
+    if (alive) capacityBusy.value = false;
+  }
 }
 function number(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -379,16 +431,40 @@ function number(value: unknown) {
 function time(value: number) {
   return new Date(value * 1000).toLocaleString();
 }
-async function capacity() {
-  if (busy.value) return;
-  busy.value = true;
+async function capacity(authorized = false) {
+  if (capacityBusy.value) return;
+  capacityBusy.value = true;
   capacityError.value = '';
   try {
-    if (!(await access())) return;
-    const value = await api.capacity(abort.signal);
-    if (!alive) return;
-    snapshot.value = value;
+    if (!authorized && !(await access())) return;
+    const value = await api.capacityStatus(abort.signal);
+    if (!alive || !canRead.value) return;
+    capacitySnapshot.value = value;
+    for (const id of Object.keys(poolRecovery.value)) {
+      if (
+        poolRecovery.value[id].accepted ||
+        !value.pools.some((pool) => pool.physicalInstanceId === id)
+      )
+        delete poolRecovery.value[id];
+    }
     now.value = Date.now() / 1000;
+  } catch (e) {
+    if (alive) {
+      capacitySnapshot.value = undefined;
+      capacityError.value = fail(e);
+    }
+  } finally {
+    if (alive) capacityBusy.value = false;
+  }
+}
+async function maintenanceImpacts(authorized = false) {
+  if (impactBusy.value) return;
+  impactBusy.value = true;
+  impactError.value = '';
+  try {
+    if (!authorized && !(await access())) return;
+    const value = await api.maintenanceImpacts(abort.signal);
+    if (!alive || !canRead.value) return;
     const seen = new Map(impacts.value.map((v) => [v.operationId, v]));
     for (const impact of value.impacts) {
       const previous = seen.get(impact.operationId);
@@ -396,13 +472,11 @@ async function capacity() {
         seen.set(impact.operationId, impact);
     }
     impacts.value = [...seen.values()];
+    impactsLoaded.value = true;
   } catch (e) {
-    if (alive) {
-      snapshot.value = undefined;
-      capacityError.value = fail(e);
-    }
+    if (alive) impactError.value = fail(e);
   } finally {
-    if (alive) busy.value = false;
+    if (alive) impactBusy.value = false;
   }
 }
 function uuid(s: string) {
@@ -452,6 +526,7 @@ async function readPlan(id: string) {
   plan.value = undefined;
   planId.value = id;
   progress.value = undefined;
+  progressTag.value = '';
   etag.value = '';
   preflight.value = undefined;
   try {
@@ -476,6 +551,7 @@ function reset() {
   if (busy.value || pending.value) return;
   plan.value = undefined;
   progress.value = undefined;
+  progressTag.value = '';
   etag.value = '';
   planId.value = '';
   reason.value = '';
@@ -488,6 +564,13 @@ function reset() {
   confirmed.value = false;
   notice.value = '';
   error.value = '';
+}
+function targetAvailable(member: PlanProgress['members'][number]) {
+  return (
+    member.state === 'succeeded' ||
+    member.legacyPurgeState === 'awaiting-entry' ||
+    member.legacyPurgeState === 'queued'
+  );
 }
 function checkProgress(value: PlanProgress, expected: Plan) {
   if (
@@ -587,7 +670,7 @@ async function write(kind: 'create' | 'update' | 'start') {
       if (!plan.value || value.planId !== intent.id) throw new Error('binding');
       checkProgress(value, plan.value);
       progress.value = value;
-      if (value.members.some((m) => m.state === 'succeeded')) void loadPortal();
+      if (value.members.some(targetAvailable)) void loadPortal();
       if (plan.value) plan.value = { ...plan.value, state: value.state };
       etag.value = '';
       notice.value = t('registeredOnly');
@@ -655,12 +738,16 @@ async function readProgress() {
       if (original.data.planId !== planId.value) throw new Error('binding');
       plan.value = original.data;
     }
-    const value = await api.progress(planId.value, abort.signal);
+    const { data: value, etag: tag } = await api.progress(
+      planId.value,
+      abort.signal,
+    );
     if (!alive) return;
     checkProgress(value, plan.value);
     if (!progress.value || value.revision >= progress.value.revision) {
       progress.value = value;
-      if (value.members.some((m) => m.state === 'succeeded')) void loadPortal();
+      progressTag.value = tag;
+      if (value.members.some(targetAvailable)) void loadPortal();
       if (plan.value) plan.value = { ...plan.value, state: value.state };
       etag.value = '';
       confirmed.value = false;
@@ -672,15 +759,28 @@ async function readProgress() {
   }
 }
 async function loadPage() {
-  await capacity();
-  if (!alive || !canRead.value) return;
   busy.value = true;
   const member = route?.query.memberId;
   try {
+    if (!(await access())) return;
     await Promise.all([
-      discover(0, typeof member === 'string' ? member : undefined),
-      refreshHistory(),
+      ...(showCapacity.value ? [capacity(true)] : []),
+      ...(showRebuild.value || showMigrationWizard.value
+        ? [maintenanceImpacts(true)]
+        : []),
+      ...(showMigration.value
+        ? [
+            discover(0, typeof member === 'string' ? member : undefined),
+            refreshHistory(),
+          ]
+        : []),
     ]);
+  } catch (e) {
+    if (alive) {
+      if (showCapacity.value) capacityError.value = fail(e);
+      if (showRebuild.value) impactError.value = fail(e);
+      if (showMigration.value) historyError.value = fail(e);
+    }
   } finally {
     if (alive) busy.value = false;
   }
@@ -726,11 +826,12 @@ onBeforeUnmount(() => {
     <p v-if="membershipReady && !canRead">{{ t('denied') }}</p>
     <section v-if="showCapacity" class="placement-panel" aria-label="capacity">
       <header class="section-head placement-toolbar">
-        <p v-if="snapshot" class="muted">
-          {{ t('observed') }}: {{ time(snapshot.observedAt) }}
-        </p>
-        <span v-else />
-        <button type="button" :disabled="busy" @click="capacity">
+        <span />
+        <button
+          type="button"
+          :disabled="busy || capacityBusy"
+          @click="capacity()"
+        >
           {{ t('refresh') }}
         </button>
       </header>
@@ -738,64 +839,77 @@ onBeforeUnmount(() => {
         v-if="capacityError"
         state="error"
         :title="t('capacityErrorTitle')"
-        :message="t('failed')"
+        :message="t('capacityUnavailable')"
         :retry-label="t('refresh')"
         :technical="capacityError"
         :technical-label="t('technical')"
-        @retry="capacity"
+        @retry="capacity()"
       />
       <AdminAsyncState
-        v-else-if="busy && !snapshot"
+        v-else-if="(busy || capacityBusy) && !capacitySnapshot"
         state="loading"
         :rows="3"
       />
-      <template v-else-if="snapshot">
-        <p v-if="stale" role="alert">{{ t('stale') }}</p>
-        <p v-if="!snapshot.pools.length">{{ t('empty') }}</p>
+      <template v-else-if="capacitySnapshot">
+        <p v-if="!capacitySnapshot.pools.length">{{ t('empty') }}</p>
         <div class="capacity-grid">
           <article
-            v-for="pool in snapshot.pools"
+            v-for="pool in capacitySnapshot.pools"
             :key="pool.physicalInstanceId"
             class="capacity-card"
           >
+            <h3>
+              {{ t(pool.mode === 'shared' ? 'sharedPool' : 'dedicatedPool') }}
+            </h3>
             <details>
               <summary>{{ t('technical') }}</summary>
               {{ pool.physicalInstanceId }}
             </details>
             <dl class="capacity-dl">
               <div>
+                <dt>{{ t('poolState') }}</dt>
+                <dd>{{ t('poolStates.' + pool.state) }}</dd>
+              </div>
+              <div>
                 <dt>{{ t('registered') }}</dt>
-                <dd>
-                  {{ number(pool.registered) }} /
-                  {{ number(pool.registeredLimit) }}
-                </dd>
+                <dd>{{ number(pool.registered) }}</dd>
               </div>
               <div>
                 <dt>{{ t('active') }}</dt>
-                <dd>
-                  {{ number(pool.active) }} / {{ number(pool.activeLimit) }}
-                </dd>
+                <dd>{{ number(pool.active) }}</dd>
               </div>
               <div>
                 <dt>{{ t('memory') }}</dt>
                 <dd>
-                  {{ number(pool.memoryUsedBytes) }} /
-                  {{ number(pool.memoryLimitBytes) }}
-                </dd>
-              </div>
-              <div>
-                <dt>{{ t('accepting') }}</dt>
-                <dd>
-                  {{
-                    stale
-                      ? t('unknown')
-                      : typeof pool.accepting === 'boolean'
-                        ? t(pool.accepting ? 'yes' : 'no')
-                        : t('unknown')
-                  }}
+                  {{ number(memorySample(pool)?.usedBytes) }} /
+                  {{ number(memorySample(pool)?.limitBytes) }}
                 </dd>
               </div>
             </dl>
+            <p v-if="memorySample(pool)" class="muted">
+              {{ t('observed') }}: {{ time(memorySample(pool)!.observedAt) }}
+            </p>
+            <p v-else>{{ t('memoryUnavailable') }}</p>
+            <button
+              v-if="
+                canWrite && pool.mode === 'shared' && pool.state === 'blocked'
+              "
+              type="button"
+              :disabled="
+                busy ||
+                capacityBusy ||
+                poolRecovery[pool.physicalInstanceId]?.accepted
+              "
+              @click="recoverPool(pool.physicalInstanceId)"
+            >
+              {{ t('recoverEmpty') }}
+            </button>
+            <p
+              v-if="poolRecovery[pool.physicalInstanceId]?.message"
+              role="status"
+            >
+              {{ poolRecovery[pool.physicalInstanceId].message }}
+            </p>
           </article>
         </div>
       </template>
@@ -809,27 +923,31 @@ onBeforeUnmount(() => {
             <p>{{ t('retained') }}</p>
           </HintTrigger>
         </div>
-        <button type="button" :disabled="busy" @click="capacity">
+        <button
+          type="button"
+          :disabled="busy || impactBusy"
+          @click="maintenanceImpacts()"
+        >
           {{ t('refresh') }}
         </button>
       </header>
       <AdminAsyncState
-        v-if="capacityError"
+        v-if="impactError"
         state="error"
         :title="t('rebuildErrorTitle')"
-        :message="t('failed')"
+        :message="t('impactsUnavailable')"
         :retry-label="t('refresh')"
-        :technical="capacityError"
+        :technical="impactError"
         :technical-label="t('technical')"
-        @retry="capacity"
+        @retry="maintenanceImpacts()"
       />
       <AdminAsyncState
-        v-else-if="busy && !impacts.length"
+        v-else-if="(busy || impactBusy) && !impactsLoaded"
         state="loading"
         :rows="3"
       />
       <AdminAsyncState
-        v-else-if="!impacts.length"
+        v-else-if="impactsLoaded && !impacts.length"
         state="empty"
         :message="t('rebuildEmpty')"
       />
@@ -1185,7 +1303,11 @@ onBeforeUnmount(() => {
                       i.affected.map((a) => memberName(a.memberId)),
                     )
                     .join(', ')
-                : t(stale ? 'unknown' : 'noObservedImpact')
+                : t(
+                    impactsLoaded && !impactError
+                      ? 'noObservedImpact'
+                      : 'unknown',
+                  )
             }}
           </p>
           <ul>
@@ -1309,12 +1431,17 @@ onBeforeUnmount(() => {
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="progress" role="status">
         <h4>{{ t(progress.state) }}</h4>
-        <article v-for="member in progress.members" :key="member.memberId">
+        <article
+          v-for="(member, index) in progress.members"
+          :key="member.memberId"
+        >
           <p>
             {{ member.displayName || memberName(member.memberId) }} ·
             {{ member.legacyInstanceName || '' }} ·
             {{
-              member.action === 'archive-reset' && member.state === 'preparing'
+              !member.legacyPurgeState &&
+              member.action === 'archive-reset' &&
+              member.state === 'preparing'
                 ? t('archiving')
                 : risk('states.' + member.state)
             }}
@@ -1322,6 +1449,17 @@ onBeforeUnmount(() => {
           <p v-if="member.failureCode">
             {{ risk('failures.' + member.failureCode) }} · {{ t('recovery') }}
           </p>
+          <LegacyWorkspaceActions
+            v-if="plan && member.operationId"
+            :key="plan.planId + '/' + member.operationId"
+            :plan-id="plan.planId"
+            :source="plan.members[index]"
+            :member="member"
+            :etag="progressTag"
+            :can-write="canWrite"
+            :authorize="access"
+            @refresh="readProgress"
+          />
           <p>
             {{ t('sessions') }}:
             {{ t(member.sessionsDiscarded ? 'yes' : 'no') }} ·
@@ -1334,7 +1472,7 @@ onBeforeUnmount(() => {
               {{ member.operationId || t('unknown') }}</code
             >
           </details>
-          <template v-if="member.state === 'succeeded'"
+          <template v-if="targetAvailable(member)"
             ><RouterLink :to="'/members/' + member.memberId">{{
               t('memberDetail')
             }}</RouterLink>

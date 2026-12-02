@@ -353,6 +353,40 @@ func TestPersistentPoolRejectsChangedProcessAndDoesNotRestartStoppedPool(t *test
 	}
 }
 
+type lostAuthorityAfterStart struct {
+	runtime.PoolResourceVerifier
+	engine *releaseEngine
+}
+
+func (v lostAuthorityAfterStart) Verify(ctx context.Context, pool string, views []*nodev1.SharedDshResourceView) error {
+	v.engine.mu.Lock()
+	started := len(v.engine.starts) > 0
+	v.engine.mu.Unlock()
+	if started {
+		return errors.New("resource authority expired during activation")
+	}
+	return v.PoolResourceVerifier.Verify(ctx, pool, views)
+}
+
+func TestPersistentPoolRechecksAuthorityBeforePublishing(t *testing.T) {
+	m, engine, _ := persistentFixture(t)
+	m.Resources = lostAuthorityAfterStart{m.Resources, engine}
+	var published int
+	m.Publish = func(string, runtime.Endpoint) { published++ }
+	command := persistentIntent(1)
+	if err := m.View(t.Context(), persistentView(command)); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := m.Prepare(t.Context(), command); err == nil || receipt.GetOutcome() == "confirmed" || published != 0 {
+		t.Fatal(receipt, err, published)
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if len(engine.starts) != 1 {
+		t.Fatal("expected initial Engine activation")
+	}
+}
+
 func TestPersistentPoolExpiredAuthorityProducesActualStopReceipt(t *testing.T) {
 	m, engine, _ := persistentFixture(t)
 	command := persistentIntent(1)

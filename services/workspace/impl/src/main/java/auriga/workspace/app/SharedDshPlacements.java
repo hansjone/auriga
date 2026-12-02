@@ -20,6 +20,10 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   /** Probe must use the normal edge page, validate the expected binding, and fail closed. */
   public interface EntryProbe {
     boolean ready(SharedDshBinding binding);
+
+    default boolean servedMemberPage(UUID ticket) {
+      return false;
+    }
   }
 
   public record Delivery(UUID id, String kind, byte[] payload) {}
@@ -38,7 +42,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
     this.tasks = new SharedDshTaskAdmission(store, this, clock);
   }
 
-  private long now() {
+  long now() {
     return clock.instant().getEpochSecond();
   }
 
@@ -186,8 +190,9 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             store.jdbc.queryForObject(
                 "SELECT (SELECT count(*) FROM shared_dsh_placement x WHERE"
                     + " x.tenant_id=? AND x.pool_id=?)+(SELECT count(*) FROM"
-                    + " shared_dsh_operation o WHERE o.tenant_id=? AND o.target_pool=?"
-                    + " AND o.state NOT IN ('succeeded','failed'))+(SELECT count(*) FROM"
+                    + " shared_dsh_operation o JOIN shared_dsh_placement occupied ON occupied.tenant_id=o.tenant_id"
+                    + " AND occupied.id=o.placement_id WHERE o.tenant_id=? AND o.target_pool=?"
+                    + " AND occupied.pool_id<>o.target_pool AND o.state NOT IN ('succeeded','failed'))+(SELECT count(*) FROM"
                     + " shared_dsh_operation r WHERE r.tenant_id=? AND r.rollback_pool=?"
                     + " AND r.recovery_pending AND r.placement_id NOT IN (SELECT x.id FROM"
                     + " shared_dsh_placement x WHERE x.tenant_id=r.tenant_id AND x.pool_id=r.rollback_pool))",
@@ -307,8 +312,43 @@ public final class SharedDshPlacements implements SharedDshAuthority {
               "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=?",
               tenant(),
               row.get("id"));
+          refreshLegacyEntry(row, expected);
           return true;
         });
+  }
+
+  // Ordinary re-login and empty-pool recovery meet at the trusted current placement.
+  private void refreshLegacyEntry(Map<String, Object> row, SharedDshRuntimeIntent prepared) {
+    var jobs =
+        store.jdbc.queryForList(
+            """
+        SELECT o.id,o.intent,q.phase,q.confirmed_epoch,q.confirmed_revision,q.confirmed_auth_generation
+        FROM shared_dsh_operation o JOIN shared_dsh_legacy_purge q ON q.tenant_id=o.tenant_id AND q.operation_id=o.id
+        WHERE o.tenant_id=? AND o.placement_id=? AND o.target_pool=? AND o.legacy_cleanup_reserved
+        """,
+            tenant(),
+            row.get("id"),
+            row.get("pool_id"));
+    if (jobs.isEmpty()) return;
+    var job = jobs.getFirst();
+    boolean sameBinding = Arrays.equals((byte[]) job.get("intent"), prepared.toByteArray());
+    if (!sameBinding)
+      store.jdbc.update(
+          "UPDATE shared_dsh_operation SET intent=? WHERE tenant_id=? AND id=?",
+          prepared.toByteArray(),
+          tenant(),
+          job.get("id"));
+    boolean sameApproval =
+        Objects.equals(job.get("confirmed_epoch"), number(row, "epoch"))
+            && Objects.equals(job.get("confirmed_revision"), number(row, "revision"))
+            && Objects.equals(job.get("confirmed_auth_generation"), number(row, "auth_generation"));
+    if (!sameBinding
+        || "preparing".equals(job.get("phase"))
+        || ("queued".equals(job.get("phase")) && !sameApproval))
+      store.jdbc.update(
+          "UPDATE shared_dsh_legacy_purge SET phase='awaiting-entry' WHERE tenant_id=? AND operation_id=?",
+          tenant(),
+          job.get("id"));
   }
 
   @Override
@@ -341,6 +381,14 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   .build();
           matched(expected.equals(requested));
           UUID session = UUID.fromString(expected.getSessionId());
+          live(
+              store
+                  .jdbc
+                  .queryForList(
+                      "SELECT id FROM shared_dsh_retired_session WHERE tenant_id=? AND id=?",
+                      tenant(),
+                      session)
+                  .isEmpty());
           if (parent != null && !parent.isEmpty()) {
             var parentBinding = session(UUID.fromString(parent));
             matched(
@@ -366,6 +414,44 @@ public final class SharedDshPlacements implements SharedDshAuthority {
               row.get("id"),
               expected.toByteArray());
           return expected;
+        });
+  }
+
+  /**
+   * Ownership check for a future passive history carrier. The caller must derive the member and
+   * current portal session from trusted authentication. No old binding or execution credential is
+   * returned; this method must never be used for live session admission.
+   */
+  public void requireRetiredHistoryOwner(
+      UUID memberId, UUID currentPortalSession, UUID physicalInstance, UUID sessionId) {
+    locked(
+        () -> {
+          inputs.requireMember(tenant(), memberId);
+          inputs.requireSession(tenant(), memberId, currentPortalSession);
+          var rows =
+              store.jdbc.queryForList(
+                  "SELECT r.placement_id,r.binding FROM shared_dsh_retired_session r"
+                      + " JOIN shared_dsh_placement p ON p.tenant_id=r.tenant_id AND p.id=r.placement_id"
+                      + " WHERE r.tenant_id=? AND r.id=? AND p.member_id=?",
+                  tenant(),
+                  sessionId,
+                  memberId);
+          if (rows.size() != 1) throw new AurigaException(CommonErrors.NOT_FOUND);
+          var row = rows.getFirst();
+          SharedDshSessionBinding retired;
+          try {
+            retired = SharedDshSessionBinding.parseFrom((byte[]) row.get("binding"));
+          } catch (com.google.protobuf.InvalidProtocolBufferException corrupt) {
+            throw new AurigaException(CommonErrors.UNAVAILABLE);
+          }
+          if (!retired.getUnknownFields().asMap().isEmpty()
+              || !retired.getTenantId().equals(tenant().toString())
+              || !retired.getMemberId().equals(memberId.toString())
+              || !retired.getPlacementId().equals(row.get("placement_id").toString())
+              || !retired.getPhysicalInstanceId().equals(physicalInstance.toString())
+              || !retired.getSessionId().equals(sessionId.toString()))
+            throw new AurigaException(CommonErrors.NOT_FOUND);
+          return null;
         });
   }
 
@@ -459,11 +545,15 @@ public final class SharedDshPlacements implements SharedDshAuthority {
           if (!active.isEmpty()) for (var op : active) failLocked(op, "revoked");
           else if (revocation.getReason().equals("logout")
               && row.get("state").equals("ready")
-              && pool((UUID) row.get("pool_id")).get("state").equals("ready"))
-            store.jdbc.update(
-                "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=?",
-                tenant(),
-                row.get("id"));
+              && pool((UUID) row.get("pool_id")).get("state").equals("ready")) {
+            var current =
+                store.one(
+                    "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=? RETURNING *",
+                    tenant(),
+                    row.get("id"));
+            refreshLegacyEntry(
+                current, intent(current.get("id").toString(), binding(current), "prepare-empty"));
+          }
           return number(member(member), "revision");
         });
   }
@@ -565,6 +655,16 @@ public final class SharedDshPlacements implements SharedDshAuthority {
       String reason,
       String stepUpRef) {
     UUID member = (UUID) row.get("member_id");
+    conflict(
+        store
+            .jdbc
+            .queryForList(
+                """
+        SELECT 1 FROM shared_dsh_operation WHERE tenant_id=? AND placement_id=? AND legacy_cleanup_reserved
+        """,
+                tenant(),
+                row.get("id"))
+            .isEmpty());
     UUID pool = reserve(member, target), id = UuidV7.next();
     var source = binding(row);
     fence(row);
@@ -626,6 +726,27 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   public void recover() {
     locked(
         () -> {
+          // A compatible older Workspace can complete initial admission while the new
+          // finalizer is offline. Resume at the still non-destructive confirmation step.
+          for (var row :
+              store.jdbc.queryForList(
+                  """
+              SELECT p.* FROM shared_dsh_operation o JOIN shared_dsh_placement p
+                ON p.tenant_id=o.tenant_id AND p.id=o.placement_id AND p.pool_id=o.target_pool
+              JOIN shared_dsh_pool t ON t.tenant_id=p.tenant_id AND t.id=p.pool_id
+              WHERE o.tenant_id=? AND o.legacy_cleanup_reserved AND p.state='ready' AND t.state='ready'
+              """,
+                  tenant()))
+            refreshLegacyEntry(
+                row, intent(row.get("id").toString(), binding(row), "prepare-empty"));
+          for (var op :
+              store.jdbc.queryForList(
+                  """
+              SELECT o.* FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o
+                ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
+              WHERE q.tenant_id=? AND o.legacy_cleanup_reserved AND q.phase<>'confirmed' AND (q.confirmed_by IS NOT NULL OR q.inherited_job)
+              """,
+                  tenant())) completeLegacyPurge(op);
           for (var op :
               store.jdbc.queryForList(
                   "SELECT * FROM shared_dsh_operation WHERE tenant_id=? AND state NOT IN"
@@ -647,7 +768,9 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   tenant(),
                   op.get("id"));
               audit(operation((UUID) op.get("id")), "blocked", "stop-unconfirmed");
-            } else if (!op.get("state").equals("committing")) emit("runtime", readIntent(op));
+            } else if (!op.get("state").equals("committing") && !legacyArchivePaused(op)) {
+              emit("runtime", readIntent(op));
+            }
           }
           for (var stop :
               store.jdbc.queryForList(
@@ -720,9 +843,13 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             pool)) {
       if (!row.get("state").equals("unavailable")) fence(row, "credential-invalid");
       store.jdbc.update(
-          "DELETE FROM shared_dsh_session WHERE tenant_id=? AND placement_id=?",
+          "WITH withdrawn AS (DELETE FROM shared_dsh_session WHERE tenant_id=? AND placement_id=?"
+              + " RETURNING id,tenant_id,placement_id,binding)"
+              + " INSERT INTO shared_dsh_retired_session(id,tenant_id,placement_id,binding,retired_at)"
+              + " SELECT id,tenant_id,placement_id,binding,? FROM withdrawn",
           tenant(),
-          row.get("id"));
+          row.get("id"),
+          now());
     }
   }
 
@@ -815,6 +942,486 @@ public final class SharedDshPlacements implements SharedDshAuthority {
     return true;
   }
 
+  public static final String EMPTY_RECOVERY_CAPABILITY = "auriga.empty-shared-pool-recovery";
+
+  /** A new stop is mandatory: pre-fencing receipts cannot reopen a contained runtime. */
+  UUID startEmptyPoolRecovery(UUID actor, UUID session, UUID poolId) {
+    return locked(
+        () -> {
+          inputs.requirePlacementWrite(tenant(), actor, session, now());
+          var p = pool(poolId);
+          boolean retry = "blocked".equals(p.get("state"));
+          conflict("shared".equals(p.get("mode")) && (retry || "pending".equals(p.get("state"))));
+          var rows = recoveryMembers(poolId);
+          String memberState = retry ? "unavailable" : "pending";
+          conflict(
+              !rows.isEmpty() && rows.stream().allMatch(r -> memberState.equals(r.get("state"))));
+          requireEmptyPlatformHistory(poolId);
+          var owner =
+              store.jdbc.queryForList(
+                  """
+          SELECT n.id,n.hello FROM shared_dsh_pool_node pn JOIN node n
+            ON n.tenant_id=pn.tenant_id AND n.id=pn.node_id
+          WHERE pn.tenant_id=? AND pn.pool_id=? AND NOT n.revoked AND n.schedulable AND NOT n.draining
+          """,
+                  tenant(),
+                  poolId);
+          conflict(owner.size() == 1);
+          try {
+            var hello = Hello.parseFrom((byte[]) owner.getFirst().get("hello"));
+            conflict(SharedDshNodeRuntime.supportsEmptyRecovery(hello));
+          } catch (com.google.protobuf.InvalidProtocolBufferException | NullPointerException e) {
+            throw new AurigaException(CommonErrors.UNAVAILABLE);
+          }
+          conflict(
+              store
+                  .jdbc
+                  .queryForList(
+                      "SELECT 1 FROM shared_dsh_pool_stop WHERE tenant_id=? AND pool_id=? AND state='waiting'",
+                      tenant(),
+                      poolId)
+                  .isEmpty());
+          expirePoolRecoveries();
+          conflict(
+              store
+                  .jdbc
+                  .queryForList(
+                      """
+              SELECT 1 FROM shared_dsh_empty_pool_recovery WHERE tenant_id=? AND pool_id=?
+                AND state IN ('stopping','preparing','committing')
+              """,
+                      tenant(),
+                      poolId)
+                  .isEmpty());
+          UUID stop = UuidV7.next();
+          store.jdbc.update(
+              """
+          INSERT INTO shared_dsh_empty_pool_recovery(tenant_id,pool_id,stop_id,node_id,actor_id,admin_session_id,state,expires_at)
+          VALUES(?,?,?,?,?,?,'stopping',?)
+          """,
+              tenant(),
+              poolId,
+              stop,
+              owner.getFirst().get("id"),
+              actor,
+              session,
+              now() + 1800);
+          var stopBinding = binding(rows.getFirst());
+          if (retry) {
+            var stops =
+                store.jdbc.queryForList(
+                    """
+                SELECT intent,receipt FROM shared_dsh_pool_stop WHERE tenant_id=? AND pool_id=?
+                  AND state='stopped' AND receipt IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1
+                """,
+                    tenant(),
+                    poolId);
+            conflict(stops.size() == 1);
+            var latest = stops.getFirst();
+            try {
+              var previous = parseIntent((byte[]) latest.get("intent"));
+              var proof = SharedDshRuntimeReceipt.parseFrom((byte[]) latest.get("receipt"));
+              conflict(confirms(previous, proof, now()));
+              var binding = proof.getBinding();
+              var sameMember =
+                  rows.stream()
+                      .map(SharedDshPlacements::binding)
+                      .filter(b -> b.getPlacementId().equals(binding.getPlacementId()))
+                      .findFirst()
+                      .orElseThrow();
+              conflict(
+                  binding.getEpoch() + 1 == sameMember.getEpoch()
+                      && binding.getRevision() + 1 == sameMember.getRevision()
+                      && binding.equals(
+                          sameMember.toBuilder()
+                              .setEpoch(binding.getEpoch())
+                              .setRevision(binding.getRevision())
+                              .build()));
+              stopBinding = binding;
+            } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+              throw new IllegalStateException("Invalid durable stop evidence", e);
+            }
+          }
+          requestStop(stop, stopBinding, "credential-stop-unconfirmed");
+          return stop;
+        });
+  }
+
+  private List<Map<String, Object>> recoveryMembers(UUID poolId) {
+    return store.jdbc.queryForList(
+        "SELECT * FROM shared_dsh_placement WHERE tenant_id=? AND pool_id=? ORDER BY id",
+        tenant(),
+        poolId);
+  }
+
+  private void requireEmptyPlatformHistory(UUID poolId) {
+    conflict(
+        store.jdbc.queryForObject(
+                """
+        SELECT (SELECT count(*) FROM shared_dsh_session s JOIN shared_dsh_placement p
+          ON p.tenant_id=s.tenant_id AND p.id=s.placement_id WHERE p.tenant_id=? AND p.pool_id=?)
+         + (SELECT count(*) FROM shared_dsh_retired_session s JOIN shared_dsh_placement p
+          ON p.tenant_id=s.tenant_id AND p.id=s.placement_id WHERE p.tenant_id=? AND p.pool_id=?)
+         + (SELECT count(*) FROM shared_dsh_active WHERE tenant_id=? AND pool_id=?)
+        """,
+                Long.class,
+                tenant(),
+                poolId,
+                tenant(),
+                poolId,
+                tenant(),
+                poolId)
+            == 0);
+  }
+
+  private EmptySharedPoolRecoveryIntent parseEmptyRecovery(Map<String, Object> row) {
+    try {
+      return EmptySharedPoolRecoveryIntent.parseFrom((byte[]) row.get("intent"));
+    } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+      throw new IllegalStateException("Invalid durable pool recovery intent", e);
+    }
+  }
+
+  private void expirePoolRecoveries() {
+    store.jdbc.update(
+        """
+        UPDATE shared_dsh_empty_pool_recovery SET state='expired'
+        WHERE tenant_id=? AND state IN ('stopping','preparing','committing') AND expires_at<=?
+        """,
+        tenant(),
+        now());
+  }
+
+  Optional<EmptySharedPoolRecoveryIntent> pendingEmptyPoolRecovery(UUID node) {
+    return locked(
+        () -> {
+          expirePoolRecoveries();
+          var found =
+              store.jdbc.queryForList(
+                  """
+          SELECT r.*,s.receipt FROM shared_dsh_empty_pool_recovery r JOIN shared_dsh_pool_stop s
+            ON s.tenant_id=r.tenant_id AND s.id=r.stop_id
+          WHERE r.tenant_id=? AND r.node_id=? AND r.state IN ('stopping','preparing','committing') AND s.state='stopped'
+          ORDER BY r.last_dispatch_at NULLS FIRST,r.stop_id
+          """,
+                  tenant(),
+                  node);
+          for (var row : found) {
+            try {
+              var command = pendingRecoveryCommand(node, row);
+              if (command.isPresent()) {
+                store.jdbc.update(
+                    "UPDATE shared_dsh_empty_pool_recovery SET last_dispatch_at=? WHERE tenant_id=? AND stop_id=?",
+                    now(),
+                    tenant(),
+                    row.get("stop_id"));
+                return command;
+              }
+            } catch (AurigaException e) {
+              if (e.errorCode() == CommonErrors.INTERNAL) throw e;
+              // A temporarily unavailable authority for one pool cannot stall other pools.
+            }
+          }
+          return Optional.empty();
+        });
+  }
+
+  private Optional<EmptySharedPoolRecoveryIntent> pendingRecoveryCommand(
+      UUID node, Map<String, Object> row) {
+    UUID poolId = (UUID) row.get("pool_id"), stop = (UUID) row.get("stop_id");
+    requireEmptyPlatformHistory(poolId);
+    if (row.get("intent") != null) {
+      if (!stoppedPoolRecoveryIsCurrent((UUID) row.get("request_id"), node)) {
+        store.jdbc.update(
+            "UPDATE shared_dsh_empty_pool_recovery SET state='superseded' WHERE tenant_id=? AND stop_id=?",
+            tenant(),
+            stop);
+        return Optional.empty();
+      }
+      return Optional.of(parseEmptyRecovery(row));
+    }
+    // The fenced node stream has no browser principal. The exact stop and actor
+    // were already approved by live admin step-up at request creation.
+    var source = stoppedPoolRecoverySource(poolId, stop);
+    conflict(node.equals(source.node()));
+    var b =
+        EmptySharedPoolRecoveryIntent.newBuilder().setSchemaVersion(1).setNodeId(node.toString());
+    try {
+      b.setStop(SharedDshRuntimeReceipt.parseFrom((byte[]) row.get("receipt")));
+    } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+      throw new IllegalStateException("Invalid durable pool stop receipt", e);
+    }
+    var p = pool(poolId);
+    for (var current : recoveryMembers(poolId)) {
+      var old = binding(current);
+      var candidate =
+          old.toBuilder().setEpoch(old.getEpoch() + 1).setRevision(old.getRevision() + 1).build();
+      inputs.requireMember(tenant(), (UUID) current.get("member_id"));
+      var view = inputs.resourceView(candidate);
+      live(
+          view.getBinding().equals(candidate)
+              && "platform".equals(view.getSource())
+              && view.getAuthorizationSetDigest().equals(p.get("authorization_digest")));
+      b.addCandidates(view);
+    }
+    UUID request = recordStoppedPoolRecovery((UUID) row.get("actor_id"), poolId, stop, source);
+    var command = b.setRequestId(request.toString()).build();
+    store.jdbc.update(
+        "UPDATE shared_dsh_empty_pool_recovery SET request_id=?,intent=?,state='preparing' WHERE tenant_id=? AND stop_id=?",
+        request,
+        command.toByteArray(),
+        tenant(),
+        stop);
+    return Optional.of(command);
+  }
+
+  boolean acceptEmptyPoolRecovery(
+      UUID node, EmptySharedPoolRecoveryIntent sent, EmptySharedPoolRecoveryReceipt reply) {
+    return locked(
+        () -> {
+          if (!sent.equals(reply.getIntent())) return false;
+          UUID request = UUID.fromString(sent.getRequestId());
+          var found =
+              store.jdbc.queryForList(
+                  "SELECT * FROM shared_dsh_empty_pool_recovery WHERE tenant_id=? AND node_id=? AND request_id=? AND state IN ('preparing','committing') AND expires_at>?",
+                  tenant(),
+                  node,
+                  request,
+                  now());
+          if (found.size() != 1
+              || !sent.equals(parseEmptyRecovery(found.getFirst()))
+              || !stoppedPoolRecoveryIsCurrent(request, node)) return false;
+          var recovery = found.getFirst();
+          UUID poolId = (UUID) recovery.get("pool_id");
+          requireEmptyPlatformHistory(poolId);
+          for (var view : sent.getCandidatesList()) {
+            var candidate = view.getBinding();
+            inputs.requireMember(tenant(), UUID.fromString(candidate.getMemberId()));
+            live(inputs.resourceView(candidate).equals(view));
+          }
+          if (!sent.getCommit()) {
+            store.jdbc.update(
+                "UPDATE shared_dsh_empty_pool_recovery SET intent=?,state='committing' WHERE tenant_id=? AND request_id=?",
+                sent.toBuilder().setCommit(true).build().toByteArray(),
+                tenant(),
+                request);
+            return true;
+          }
+          for (var view : sent.getCandidatesList()) {
+            var b = view.getBinding();
+            UUID placementId = UUID.fromString(b.getPlacementId());
+            int updated =
+                store.jdbc.update(
+                    """
+            UPDATE shared_dsh_placement SET epoch=?,revision=?,auth_generation=auth_generation+1,state='pending'
+            WHERE tenant_id=? AND pool_id=? AND id=? AND epoch=? AND revision=? AND state='unavailable'
+            """,
+                    b.getEpoch(),
+                    b.getRevision(),
+                    tenant(),
+                    poolId,
+                    placementId,
+                    b.getEpoch() - 1,
+                    b.getRevision() - 1);
+            conflict(updated == 1);
+            var prepare = intent(placementId.toString(), b, "prepare-empty");
+            // This placement already occupies the target. Its separate cleanup must now
+            // require the recovered generation's entry evidence instead of the old one.
+            store.jdbc.update(
+                """
+                UPDATE shared_dsh_operation o SET intent=? WHERE o.tenant_id=? AND o.placement_id=?
+                AND o.target_pool=? AND o.legacy_cleanup_reserved AND o.purpose='maintenance' AND o.state='succeeded'
+                AND o.action='prepare-empty' AND EXISTS (SELECT 1 FROM shared_dsh_legacy_purge q
+                  WHERE q.tenant_id=o.tenant_id AND q.operation_id=o.id AND q.phase<>'confirmed')
+                """,
+                prepare.toByteArray(),
+                tenant(),
+                placementId,
+                poolId);
+            store.jdbc.update(
+                """
+                UPDATE shared_dsh_legacy_purge q SET phase='preparing' FROM shared_dsh_operation o
+                WHERE q.tenant_id=? AND o.tenant_id=q.tenant_id AND q.operation_id=o.id
+                AND o.placement_id=? AND o.target_pool=? AND o.legacy_cleanup_reserved AND q.phase<>'confirmed'
+                """,
+                tenant(),
+                placementId,
+                poolId);
+            emit("runtime", prepare);
+          }
+          store.jdbc.update(
+              "UPDATE shared_dsh_pool SET state='pending' WHERE tenant_id=? AND id=? AND state='blocked'",
+              tenant(),
+              poolId);
+          store.jdbc.update(
+              "UPDATE shared_dsh_empty_pool_recovery SET state='succeeded' WHERE tenant_id=? AND request_id=?",
+              tenant(),
+              request);
+          return true;
+        });
+  }
+
+  /** Records separate recovery authorization; does not dispatch or reopen a pool. */
+  public UUID requestStoppedPoolRecovery(UUID actor, UUID adminSession, UUID poolId, UUID stopId) {
+    return locked(
+        () -> {
+          inputs.requirePlacementWrite(tenant(), actor, adminSession, now());
+          return recordStoppedPoolRecovery(
+              actor, poolId, stopId, stoppedPoolRecoverySource(poolId, stopId));
+        });
+  }
+
+  // Called under the tenant lock, with browser authorization or the matching durable approval.
+  private UUID recordStoppedPoolRecovery(
+      UUID actor, UUID poolId, UUID stopId, PoolRecoverySource source) {
+    UUID id = UuidV7.next();
+    int inserted =
+        store.jdbc.update(
+            "INSERT INTO shared_dsh_pool_recovery_request"
+                + "(tenant_id,id,pool_id,stop_id,node_id,actor_id,requested_at,stop_receipt,member_snapshot)"
+                + " VALUES(?,?,?,?,?,?,?,?,?::jsonb) ON CONFLICT DO NOTHING",
+            tenant(),
+            id,
+            poolId,
+            stopId,
+            source.node(),
+            actor,
+            now(),
+            source.receipt(),
+            source.snapshot());
+    if (inserted == 1) return id;
+    var existing =
+        store.jdbc.queryForList(
+            "SELECT id FROM shared_dsh_pool_recovery_request"
+                + " WHERE tenant_id=? AND pool_id=? AND stop_id=? AND node_id=? AND actor_id=?"
+                + " AND stop_receipt=? AND member_snapshot=?::jsonb",
+            tenant(),
+            poolId,
+            stopId,
+            source.node(),
+            actor,
+            source.receipt(),
+            source.snapshot());
+    conflict(existing.size() == 1);
+    return (UUID) existing.getFirst().get("id");
+  }
+
+  /** Revalidate an existing request before a later node dispatch or acknowledgement. */
+  public boolean stoppedPoolRecoveryIsCurrent(UUID request, UUID node) {
+    return locked(
+        () -> {
+          var rows =
+              store.jdbc.queryForList(
+                  "SELECT pool_id,stop_id FROM shared_dsh_pool_recovery_request"
+                      + " WHERE tenant_id=? AND id=? AND node_id=?",
+                  tenant(),
+                  request,
+                  node);
+          if (rows.size() != 1) return false;
+          var row = rows.getFirst();
+          PoolRecoverySource current;
+          try {
+            current =
+                stoppedPoolRecoverySource((UUID) row.get("pool_id"), (UUID) row.get("stop_id"));
+          } catch (AurigaException unavailable) {
+            return false;
+          }
+          return node.equals(current.node())
+              && !store
+                  .jdbc
+                  .queryForList(
+                      "SELECT id FROM shared_dsh_pool_recovery_request WHERE tenant_id=? AND id=? AND node_id=?"
+                          + " AND stop_receipt=? AND member_snapshot=?::jsonb",
+                      tenant(),
+                      request,
+                      node,
+                      current.receipt(),
+                      current.snapshot())
+                  .isEmpty();
+        });
+  }
+
+  private record PoolRecoverySource(UUID node, byte[] receipt, String snapshot) {}
+
+  // Caller holds the tenant lock.
+  private PoolRecoverySource stoppedPoolRecoverySource(UUID poolId, UUID stopId) {
+    var p = pool(poolId);
+    conflict("shared".equals(p.get("mode")) && "blocked".equals(p.get("state")));
+    var stops =
+        store.jdbc.queryForList(
+            "SELECT s.* FROM shared_dsh_pool_stop s WHERE s.tenant_id=? AND s.pool_id=?"
+                + " AND NOT EXISTS (SELECT 1 FROM shared_dsh_pool_stop w WHERE w.tenant_id=s.tenant_id"
+                + " AND w.pool_id=s.pool_id AND w.state='waiting') ORDER BY s.created_at DESC,s.id DESC LIMIT 1",
+            tenant(),
+            poolId);
+    conflict(!stops.isEmpty() && stopId.equals(stops.getFirst().get("id")));
+    var stop = stops.getFirst();
+    conflict("stopped".equals(stop.get("state")) && stop.get("receipt") != null);
+    var command = parseIntent((byte[]) stop.get("intent"));
+    try {
+      conflict(
+          command.getAction().equals("stop-pool")
+              && command.getOperationId().equals(stopId.toString())
+              && command.getBinding().getTenantId().equals(tenant().toString())
+              && command.getBinding().getPhysicalInstanceId().equals(poolId.toString()));
+      var proof = SharedDshRuntimeReceipt.parseFrom((byte[]) stop.get("receipt"));
+      conflict(
+          proof.getObservedAt() >= number(stop, "created_at") && confirms(command, proof, now()));
+    } catch (com.google.protobuf.InvalidProtocolBufferException corrupt) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+    var owners =
+        store.jdbc.queryForList(
+            "SELECT pn.node_id FROM shared_dsh_pool_node pn JOIN node n"
+                + " ON n.tenant_id=pn.tenant_id AND n.id=pn.node_id WHERE pn.tenant_id=? AND pn.pool_id=?"
+                + " AND NOT n.revoked AND n.schedulable AND NOT n.draining",
+            tenant(),
+            poolId);
+    conflict(owners.size() == 1);
+    var node = owners.getFirst().get("node_id");
+    var rows =
+        store.jdbc.queryForList(
+            "SELECT * FROM shared_dsh_placement WHERE tenant_id=? AND pool_id=? ORDER BY id",
+            tenant(),
+            poolId);
+    conflict(!rows.isEmpty() && rows.stream().allMatch(r -> "unavailable".equals(r.get("state"))));
+    conflict(
+        store
+            .jdbc
+            .queryForList(
+                "SELECT o.id FROM shared_dsh_operation o JOIN shared_dsh_placement p"
+                    + " ON p.tenant_id=o.tenant_id AND p.id=o.placement_id WHERE o.tenant_id=?"
+                    + " AND (p.pool_id=? OR o.target_pool=? OR o.rollback_pool=?)"
+                    + " AND (o.state NOT IN ('succeeded','failed') OR o.recovery_pending)"
+                    // A held legacy source can wait for its stopped target to recover.
+                    // It is not a live member of that pool and must not advance here.
+                    + " AND NOT (p.pool_id<>? AND o.target_pool IS NOT DISTINCT FROM ?"
+                    + " AND o.rollback_pool IS NULL AND o.purpose='maintenance'"
+                    + " AND o.state='blocked' AND o.action='discard-sessions'"
+                    + " AND o.failure_code IS NOT DISTINCT FROM 'recovery-required'"
+                    + " AND o.source_stopped AND NOT o.sessions_discarded"
+                    + " AND o.archive_id IS NULL AND NOT o.recovery_pending)",
+                tenant(),
+                poolId,
+                poolId,
+                poolId,
+                poolId,
+                poolId)
+            .isEmpty());
+    var snapshot =
+        WorkspaceService.JSON.writeValueAsString(
+            rows.stream()
+                .map(
+                    r ->
+                        Map.of(
+                            "binding",
+                            SharedDshEvents.binding(binding(r)),
+                            "authGeneration",
+                            number(r, "auth_generation")))
+                .toList());
+    return new PoolRecoverySource((UUID) node, (byte[]) stop.get("receipt"), snapshot);
+  }
+
   private void recoverPool(UUID id) {
     var p = pool(id);
     if (p.get("state").equals("retired")) return;
@@ -851,6 +1458,8 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   private void prepareMember(Map<String, Object> row) {
     var p = pool((UUID) row.get("pool_id"));
     if (p.get("state").equals("retired")) return;
+    // A whole-pool stop proves quiescence, never permission to run again.
+    if (p.get("mode").equals("shared") && p.get("state").equals("blocked")) return;
     if (p.get("state").equals("blocked")
         && (store.jdbc.queryForObject(
                     "SELECT count(*) FROM shared_dsh_pool_stop WHERE tenant_id=? AND pool_id=? AND"
@@ -913,7 +1522,270 @@ public final class SharedDshPlacements implements SharedDshAuthority {
     emit("runtime", command);
   }
 
+  /** Legacy home is not a pool workspace. Never dispatch generic discard/archive against it. */
+  private static boolean legacyArchivePaused(Map<String, Object> op) {
+    return "maintenance".equals(op.get("purpose"))
+        && "blocked".equals(op.get("state"))
+        && "discard-sessions".equals(op.get("action"))
+        && "recovery-required".equals(op.get("failure_code"))
+        && Boolean.TRUE.equals(op.get("source_stopped"));
+  }
+
+  /** Continue only the explicitly selected member into an empty shared workspace. */
+  void proceedWithoutLegacyData(UUID actor, UUID session, UUID plan, UUID id) {
+    locked(
+        () -> {
+          inputs.requirePlacementWrite(tenant(), actor, session, now());
+          var op = operation(id);
+          var candidates =
+              store.jdbc.queryForList(
+                  """
+          SELECT i.* FROM shared_dsh_maintenance m
+          JOIN instance i ON i.tenant_id=m.tenant_id AND i.id=m.legacy_instance_id
+            AND i.owner_id=m.member_id
+          WHERE m.tenant_id=? AND m.batch_id=? AND m.operation_id=? AND i.node_id IS NOT NULL
+          """,
+                  tenant(),
+                  plan,
+                  id);
+          if (candidates.size() != 1) throw new AurigaException(CommonErrors.NOT_FOUND);
+          var old = candidates.getFirst();
+          conflict(legacyArchivePaused(op) && "shared".equals(op.get("target_mode")));
+          conflict(
+              store
+                  .jdbc
+                  .queryForList(
+                      """
+                      SELECT 1 FROM shared_dsh_legacy_archive_request q WHERE q.tenant_id=? AND q.operation_id=?
+                        AND q.expires_at>=? AND (q.attempts<3 OR q.next_attempt_at>=?)
+                        AND NOT EXISTS (SELECT 1 FROM shared_dsh_legacy_archive a
+                          WHERE a.tenant_id=q.tenant_id AND a.operation_id=q.operation_id)
+                      """,
+                      tenant(),
+                      id,
+                      now(),
+                      now())
+                  .isEmpty());
+          var node = (UUID) old.get("node_id");
+          long generation = number(old, "generation");
+          conflict(
+              new SharedDshNodeRuntime(store, this).mayArchiveParkedLegacy(node, id, generation));
+          var row = placement((UUID) op.get("placement_id"));
+          var targetPool = pool((UUID) op.get("target_pool"));
+          var member = (UUID) row.get("member_id");
+          inputs.requireMember(tenant(), member);
+          // Do not consume the parked stop state while the existing target itself needs recovery.
+          live(
+              "shared".equals(targetPool.get("mode"))
+                  && "ready".equals(targetPool.get("state"))
+                  && targetPool
+                      .get("authorization_digest")
+                      .equals(inputs.authorizationSetDigest(tenant(), member)));
+          store.jdbc.update(
+              "INSERT INTO shared_dsh_legacy_purge(tenant_id,operation_id,legacy_instance_id,node_id,stopped_generation,actor_id,requested_at) VALUES(?,?,?,?,?,?,?)",
+              tenant(),
+              id,
+              old.get("id"),
+              node,
+              generation,
+              actor,
+              now());
+          discard(row);
+          store.jdbc.update(
+              "UPDATE shared_dsh_operation SET sessions_discarded=true WHERE tenant_id=? AND id=?",
+              tenant(),
+              id);
+          var fresh = target(op, row);
+          var prepare = intent(fresh.getPlacementId(), fresh, "prepare-empty");
+          store.jdbc.update(
+              "UPDATE shared_dsh_placement SET pool_id=?,mode='shared',state='pending' WHERE tenant_id=? AND id=?",
+              targetPool.get("id"),
+              tenant(),
+              row.get("id"));
+          store.jdbc.update(
+              "UPDATE shared_dsh_operation SET intent=?,action='prepare-empty',state='succeeded',legacy_cleanup_reserved=true,failure_code=NULL,action_started_at=? WHERE tenant_id=? AND id=?",
+              prepare.toByteArray(),
+              now(),
+              tenant(),
+              id);
+          emit("runtime", prepare);
+          audit(operation(id), "fresh-shared-authorized", null);
+          return null;
+        });
+  }
+
+  void confirmLegacyPurge(UUID actor, UUID session, UUID plan, UUID id, UUID instance) {
+    locked(
+        () -> {
+          inputs.requirePlacementWrite(tenant(), actor, session, now());
+          var op = operation(id);
+          var rows =
+              store.jdbc.queryForList(
+                  """
+              SELECT q.* FROM shared_dsh_legacy_purge q JOIN shared_dsh_maintenance m
+                ON m.tenant_id=q.tenant_id AND m.operation_id=q.operation_id
+              WHERE q.tenant_id=? AND m.batch_id=? AND q.operation_id=? AND q.legacy_instance_id=?
+              """,
+                  tenant(),
+                  plan,
+                  id,
+                  instance);
+          if (rows.isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
+          var approval = rows.getFirst();
+          var jobs =
+              store.jdbc.queryForList(
+                  """
+              SELECT j.* FROM workspace_job j JOIN instance i ON i.id=j.instance_id AND i.tenant_id=j.tenant_id
+              WHERE j.tenant_id=? AND j.instance_id=? AND j.kind='legacy-purge'
+                AND j.generation=? AND i.generation=j.generation AND i.node_id=? AND i.deleted AND i.purge_data
+              """,
+                  tenant(),
+                  instance,
+                  number(approval, "stopped_generation") + 1,
+                  approval.get("node_id"));
+          var row = placement((UUID) op.get("placement_id"));
+          var target = binding(row);
+          if (Objects.equals(approval.get("confirmed_epoch"), target.getEpoch())
+              && Objects.equals(approval.get("confirmed_revision"), target.getRevision())
+              && Objects.equals(
+                  approval.get("confirmed_auth_generation"), number(row, "auth_generation"))
+              && (jobs.isEmpty() || !Boolean.TRUE.equals(jobs.getFirst().get("failed"))))
+            return null;
+          conflict(
+              "succeeded".equals(op.get("state"))
+                  && Boolean.TRUE.equals(op.get("legacy_cleanup_reserved"))
+                  && Set.of("awaiting-entry", "failed", "queued").contains(approval.get("phase"))
+                  && "ready".equals(row.get("state"))
+                  && "ready".equals(pool((UUID) row.get("pool_id")).get("state"))
+                  && readIntent(op).getBinding().equals(target));
+          UUID member = (UUID) row.get("member_id");
+          inputs.requireMember(tenant(), member);
+          live(
+              pool((UUID) row.get("pool_id"))
+                  .get("authorization_digest")
+                  .equals(inputs.authorizationSetDigest(tenant(), member)));
+          var tickets =
+              store.jdbc.queryForList(
+                  """
+              SELECT jti FROM shared_dsh_open WHERE tenant_id=? AND member_id=? AND binding=?
+                AND created_at>=? AND auth_generation=? ORDER BY created_at DESC
+              """,
+                  UUID.class,
+                  tenant(),
+                  member,
+                  target.toByteArray(),
+                  number(approval, "requested_at"),
+                  number(row, "auth_generation"));
+          UUID ticket =
+              tickets.stream()
+                  .filter(entry::servedMemberPage)
+                  .findFirst()
+                  .orElseThrow(() -> new AurigaException(CommonErrors.CONFLICT));
+          store.jdbc.update(
+              """
+              UPDATE shared_dsh_legacy_purge SET phase='queued',confirmed_by=?,confirmed_at=?,entry_ticket_id=?,confirmed_epoch=?,confirmed_revision=?,confirmed_auth_generation=?
+              WHERE tenant_id=? AND operation_id=?
+              """,
+              actor,
+              now(),
+              ticket,
+              target.getEpoch(),
+              target.getRevision(),
+              number(row, "auth_generation"),
+              tenant(),
+              id);
+          if (jobs.isEmpty()) {
+            queueApprovedLegacyPurge(approval, actor);
+          } else {
+            // A previously queued or exhausted command keeps its original instance and generation.
+            conflict(jobs.size() == 1);
+            store.jdbc.update(
+                "UPDATE workspace_job SET attempts=0,done=false,failed=false,dispatched_session=NULL,last_error=NULL,due_at=? WHERE tenant_id=? AND id=?",
+                WorkspaceStore.time(clock.instant()),
+                tenant(),
+                jobs.getFirst().get("id"));
+          }
+          audit(op, "legacy-purge-confirmed", null);
+          return null;
+        });
+  }
+
+  private void completeLegacyPurge(Map<String, Object> op) {
+    UUID id = (UUID) op.get("id");
+    boolean absent =
+        Boolean.TRUE.equals(
+            store.jdbc.queryForObject(
+                """
+        SELECT EXISTS (SELECT 1 FROM shared_dsh_legacy_purge q JOIN instance i
+          ON i.tenant_id=q.tenant_id AND i.id=q.legacy_instance_id AND i.node_id=q.node_id
+          WHERE q.tenant_id=? AND q.operation_id=? AND (q.confirmed_by IS NOT NULL OR q.inherited_job)
+            AND i.deleted AND i.purge_data AND i.phase='absent' AND i.deletion_event_sent
+            AND i.observed_generation=i.generation AND i.generation=q.stopped_generation+1)
+        """,
+                Boolean.class,
+                tenant(),
+                id));
+    if (!absent) return;
+    store.jdbc.update(
+        "UPDATE shared_dsh_legacy_purge SET phase='confirmed' WHERE tenant_id=? AND operation_id=?",
+        tenant(),
+        id);
+    store.jdbc.update(
+        "UPDATE shared_dsh_maintenance SET state='succeeded' WHERE tenant_id=? AND operation_id=?",
+        tenant(),
+        id);
+    store.jdbc.update(
+        "UPDATE shared_dsh_operation SET legacy_cleanup_reserved=false WHERE tenant_id=? AND id=?",
+        tenant(),
+        id);
+    audit(op, "succeeded", null);
+  }
+
+  private void queueApprovedLegacyPurge(Map<String, Object> approval, UUID actor) {
+    UUID oldId = (UUID) approval.get("legacy_instance_id");
+    var old = store.instance(oldId);
+    long generation = number(approval, "stopped_generation");
+    var prior = WorkspaceService.spec(old);
+    conflict(
+        Objects.equals(old.get("node_id"), approval.get("node_id"))
+            && Boolean.TRUE.equals(old.get("shared_rebuild_hold"))
+            && !Boolean.TRUE.equals(old.get("purge_data"))
+            && !Boolean.TRUE.equals(old.get("ready"))
+            && !Boolean.TRUE.equals(old.get("restart_pending"))
+            && "stopped".equals(old.get("phase"))
+            && number(old, "generation") == generation
+            && number(old, "observed_generation") == generation
+            && prior.getGeneration() == generation
+            && prior.getDesired() == DesiredState.DESIRED_STATE_STOPPED);
+    var next = prior.toBuilder().setGeneration(generation + 1).clearSecrets().build();
+    store.jdbc.update(
+        "UPDATE instance SET spec=?,generation=? WHERE tenant_id=? AND id=?",
+        next.toByteArray(),
+        next.getGeneration(),
+        tenant(),
+        oldId);
+    store.jdbc.update(
+        "INSERT INTO instance_spec(id,tenant_id,instance_id,generation,spec,created_at) VALUES(?,?,?,?,?,?)",
+        UuidV7.next(),
+        tenant(),
+        oldId,
+        next.getGeneration(),
+        next.toByteArray(),
+        WorkspaceStore.time(clock.instant()));
+    WorkspaceAdmin.queueDeletion(
+        store, old, next.getGeneration(), true, actor, clock, "legacy-purge");
+  }
+
+  /** Receives the real stop result from the original node; parks before unsupported file work. */
+  boolean legacyStopReceipt(SharedDshRuntimeReceipt receipt) {
+    return receipt(receipt, true);
+  }
+
   public boolean receipt(SharedDshRuntimeReceipt receipt) {
+    return receipt(receipt, false);
+  }
+
+  private boolean receipt(SharedDshRuntimeReceipt receipt, boolean parkLegacy) {
     recover();
     return locked(
         () -> {
@@ -925,13 +1797,18 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                       + " recovery_pending",
                   tenant(),
                   id);
-          if (!recovery.isEmpty()) return recoveryReceipt(recovery.getFirst(), receipt);
+          if (!recovery.isEmpty())
+            return !parkLegacy && recoveryReceipt(recovery.getFirst(), receipt);
           var rows =
               store.jdbc.queryForList(
                   "SELECT * FROM shared_dsh_operation WHERE tenant_id=? AND id=?", tenant(), id);
-          if (rows.isEmpty()) return stopped(receipt);
+          if (rows.isEmpty()) return !parkLegacy && stopped(receipt);
           var op = rows.getFirst();
-          if (op.get("state").equals("failed")) return stopped(receipt);
+          if (legacyArchivePaused(op)) return false;
+          if (parkLegacy
+              && (!"maintenance".equals(op.get("purpose"))
+                  || !"stop-pool".equals(op.get("action")))) return false;
+          if (op.get("state").equals("failed")) return !parkLegacy && stopped(receipt);
           if (Set.of("succeeded", "committing").contains(op.get("state").toString())) return false;
           var expected = readIntent(op);
           boolean matches =
@@ -972,7 +1849,17 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   id);
               if (source(op).getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED)
                 retire(UUID.fromString(source(op).getPhysicalInstanceId()));
-              next(op, expected.getBinding(), "discard-sessions", "preparing");
+              if (parkLegacy) {
+                var waiting = intent(id.toString(), expected.getBinding(), "discard-sessions");
+                store.jdbc.update(
+                    "UPDATE shared_dsh_operation SET intent=?,action='discard-sessions',state='blocked',"
+                        + "failure_code='recovery-required',action_started_at=? WHERE tenant_id=? AND id=?",
+                    waiting.toByteArray(),
+                    now(),
+                    tenant(),
+                    id);
+                audit(operation(id), "blocked", "recovery-required");
+              } else next(op, expected.getBinding(), "discard-sessions", "preparing");
             }
             case "discard-sessions" -> {
               discard(row);
@@ -1436,9 +2323,29 @@ public final class SharedDshPlacements implements SharedDshAuthority {
           if (!requested.getTenantId().equals(tenant().toString()))
             throw new AurigaException(CommonErrors.NOT_FOUND);
           var row = member(UUID.fromString(requested.getMemberId()));
-          matched(
-              binding(row).equals(requested)
-                  && requested.getTenantId().equals(tenant().toString()));
+          if (!binding(row).equals(requested)) {
+            // Candidate snapshots do not modify the published view of the current placement.
+            for (var recovery :
+                store.jdbc.queryForList(
+                    """
+                SELECT * FROM shared_dsh_empty_pool_recovery
+                WHERE tenant_id=? AND pool_id=? AND state IN ('preparing','committing') AND expires_at>?
+                """,
+                    tenant(),
+                    row.get("pool_id"),
+                    now())) {
+              if (!stoppedPoolRecoveryIsCurrent(
+                  (UUID) recovery.get("request_id"), (UUID) recovery.get("node_id"))) continue;
+              for (var candidate : parseEmptyRecovery(recovery).getCandidatesList()) {
+                if (candidate.getBinding().equals(requested)) {
+                  inputs.requireMember(tenant(), UUID.fromString(requested.getMemberId()));
+                  live(inputs.resourceView(requested).equals(candidate));
+                  return candidate;
+                }
+              }
+            }
+            matched(false);
+          }
           inputs.requireMember(tenant(), UUID.fromString(requested.getMemberId()));
           var view = inputs.resourceView(requested);
           valid(

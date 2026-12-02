@@ -26,7 +26,10 @@ class SharedDshPostgresTest {
   UUID tenant = UUID.randomUUID(), session = UUID.randomUUID(), actor = UUID.randomUUID();
   long seconds = 1000;
   boolean authorityAvailable = true, probe = true, expiredResources = false;
+  boolean browserPrincipalPresent = true;
+  final Set<UUID> servedPages = new HashSet<>();
   final Set<UUID> disabled = new HashSet<>();
+  final Set<UUID> expiredSessions = new HashSet<>();
   final Map<UUID, String> digests = new HashMap<>();
   final Map<String, String> resourceViewIds = new HashMap<>();
   final Clock clock =
@@ -54,6 +57,9 @@ class SharedDshPostgresTest {
 
         public void requireSession(UUID t, UUID m, UUID s) {
           requireMember(t, m);
+          if (expiredSessions.contains(s))
+            throw new auriga.common.error.AurigaException(
+                auriga.common.error.CommonErrors.UNAUTHENTICATED);
         }
 
         public String authorizationSetDigest(UUID t, UUID m) {
@@ -83,6 +89,9 @@ class SharedDshPostgresTest {
         }
 
         public void requirePlacementWrite(UUID t, UUID a, UUID s, long now) {
+          if (!browserPrincipalPresent)
+            throw new auriga.common.error.AurigaException(
+                auriga.common.error.CommonErrors.UNAUTHENTICATED);
           requireMember(t, a);
         }
       };
@@ -110,7 +119,20 @@ class SharedDshPostgresTest {
 
   @BeforeEach
   void setup() {
-    service = new SharedDshPlacements(store, inputs, b -> probe, clock);
+    service =
+        new SharedDshPlacements(
+            store,
+            inputs,
+            new SharedDshPlacements.EntryProbe() {
+              public boolean ready(SharedDshBinding binding) {
+                return probe;
+              }
+
+              public boolean servedMemberPage(UUID ticket) {
+                return servedPages.contains(ticket);
+              }
+            },
+            clock);
   }
 
   record AdmissionFixture(
@@ -687,8 +709,7 @@ class SharedDshPostgresTest {
     assertTrue(run(() -> service.receipt(ack(stop).setExecutionTreeStopped(true).build())));
     assertNotEquals("retired", poolRow(other.binding().getPhysicalInstanceId()).get("state"));
     finishRecovery(id);
-    assertEquals("pending", run(() -> service.current(sibling, session)).state());
-    confirmPending(sibling);
+    assertEquals("unavailable", run(() -> service.current(sibling, session)).state());
   }
 
   @Test
@@ -1487,6 +1508,808 @@ class SharedDshPostgresTest {
   }
 
   @Test
+  void legacyMaintenanceStopUsesOnlyOriginalNodeAndRequiresRealConfirmation() throws Exception {
+    UUID member = UUID.randomUUID(), id = legacy(member);
+    UUID original = UUID.randomUUID(), unrelated = UUID.randomUUID();
+    run(
+        () ->
+            store.tx(
+                () -> {
+                  for (UUID node : List.of(original, unrelated))
+                    store.jdbc.update(
+                        "INSERT INTO node(id,tenant_id,name,hostname,os,arch,agent_version,sealing_key,certificate_serial,certificate_expires_at,joined_at,schedulable) VALUES(?,?,'test','example.com','linux','amd64','test',?,?,now()+interval '1 day',now(),true)",
+                        node,
+                        tenant,
+                        new byte[32],
+                        node.toString());
+                  return store.jdbc.update(
+                      "UPDATE instance SET node_id=? WHERE id=?", original, id);
+                }));
+    var resident = ready(UUID.randomUUID());
+    UUID targetPool = UUID.fromString(resident.binding().getPhysicalInstanceId());
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
+                        tenant,
+                        targetPool,
+                        original)));
+    var admin = admin();
+    var plan =
+        new auriga.workspace.app.SharedDshAdmin.PlanRequest(
+            List.of(new auriga.workspace.app.SharedDshAdmin.Member(member, id, "shared")),
+            "test rebuild");
+    var saved = run(() -> admin.save(actor, session, null, plan, "plan", null));
+    var batch = UUID.fromString(saved.body().get("planId").toString());
+    var started = run(() -> admin.start(actor, session, batch, "start", saved.etag()));
+    var operation =
+        (UUID)
+            ((List<Map<String, Object>>) started.body().get("members"))
+                .getFirst()
+                .get("operationId");
+    seconds += 31;
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    var runtime = new SharedDshNodeRuntime(store, service);
+    assertTrue(run(() -> store.tx(() -> runtime.pending(original, null))).deliveries().isEmpty());
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "UPDATE instance SET observed_generation=generation,phase='stopped' WHERE id=?",
+                        id)));
+    assertTrue(run(() -> store.tx(() -> runtime.pending(unrelated, null))).deliveries().isEmpty());
+    var delivery =
+        run(() -> store.tx(() -> runtime.pending(original, null))).deliveries().getFirst();
+    assertEquals("stop-pool", delivery.intent().getAction());
+    assertEquals(operation.toString(), delivery.intent().getOperationId());
+    var stop = ack(delivery.intent()).setExecutionTreeStopped(true).build();
+    assertFalse(run(() -> store.tx(() -> runtime.receipt(unrelated, delivery, stop))));
+    assertFalse(
+        run(
+            () ->
+                store.tx(
+                    () ->
+                        runtime.receipt(
+                            original,
+                            delivery,
+                            stop.toBuilder().setExecutionTreeStopped(false).build()))));
+    assertFalse(run(() -> runtime.mayArchiveParkedLegacy(original, operation, 2)));
+    assertTrue(run(() -> store.tx(() -> runtime.receipt(original, delivery, stop))));
+    assertFalse(run(() -> store.tx(() -> runtime.receipt(original, delivery, stop))));
+    assertTrue(run(() -> runtime.mayArchiveParkedLegacy(original, operation, 2)));
+    assertFalse(run(() -> runtime.mayArchiveParkedLegacy(unrelated, operation, 2)));
+    assertFalse(run(() -> runtime.mayArchiveParkedLegacy(original, operation, 1)));
+    var archive =
+        run(() -> runtime.parkedLegacyArchiveIntent(original, operation, 2)).orElseThrow();
+    assertEquals(delivery.intent().getBinding(), archive.getSource());
+    var copied =
+        LegacyWorkspaceArchiveReceipt.newBuilder()
+            .setIntent(archive)
+            .setArchiveDigest("sha256:" + "a".repeat(64))
+            .build();
+    assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+    assertFalse(run(() -> runtime.recordLegacyArchive(original, archive, copied)));
+    assertFalse(run(() -> runtime.queueLegacyArchive(unrelated, operation, 2)));
+    assertEquals(
+        "not-requested",
+        run(() -> admin().legacyArchiveStatus(batch, operation)).body().get("state"));
+    var parked = run(() -> admin.progress(batch));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.requestLegacyArchive(
+                        actor, session, batch, operation, "copy", "\"stale\"")));
+    assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+    var requested =
+        run(
+            () ->
+                admin.requestLegacyArchive(
+                    actor, session, batch, operation, "copy", parked.etag()));
+    assertEquals(
+        requested.etag(),
+        run(() ->
+                admin.requestLegacyArchive(actor, session, batch, operation, "copy", parked.etag()))
+            .etag());
+    assertEquals("blocked", requested.body().get("state"));
+    assertEquals(
+        "requested", run(() -> admin().legacyArchiveStatus(batch, operation)).body().get("state"));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () -> run(() -> admin().legacyArchiveStatus(UUID.randomUUID(), operation)));
+    long queuedAt = seconds;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      assertEquals(archive, run(() -> runtime.pendingLegacyArchive(original)).orElseThrow());
+      assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+      if (attempt < 2) {
+        seconds += SharedDshNodeRuntime.LEGACY_ARCHIVE_ATTEMPT_SECONDS - 1;
+        assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+        seconds++;
+      }
+    }
+    assertEquals(
+        "requested", run(() -> admin.legacyArchiveStatus(batch, operation)).body().get("state"));
+    seconds = queuedAt + 3 * SharedDshNodeRuntime.LEGACY_ARCHIVE_ATTEMPT_SECONDS + 1;
+    assertEquals(
+        "unconfirmed", run(() -> admin.legacyArchiveStatus(batch, operation)).body().get("state"));
+    assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+    assertFalse(run(() -> runtime.recordLegacyArchive(original, archive, copied)));
+    seconds = queuedAt + 901;
+    assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+    assertFalse(run(() -> runtime.recordLegacyArchive(original, archive, copied)));
+    // A new explicit copy approval revives an expired request, on the same held source.
+    run(
+        () ->
+            admin.requestLegacyArchive(
+                actor,
+                session,
+                batch,
+                operation,
+                "reauthorize-copy",
+                run(() -> admin.progress(batch)).etag()));
+    assertEquals(archive, run(() -> runtime.pendingLegacyArchive(original)).orElseThrow());
+    assertTrue(run(() -> runtime.pendingLegacyArchive(unrelated)).isEmpty());
+    assertFalse(run(() -> runtime.recordLegacyArchive(unrelated, archive, copied)));
+    assertFalse(
+        run(
+            () ->
+                runtime.recordLegacyArchive(
+                    original,
+                    archive,
+                    copied.toBuilder()
+                        .setIntent(archive.toBuilder().setStoppedGeneration(3))
+                        .build())));
+    assertTrue(run(() -> runtime.recordLegacyArchive(original, archive, copied)));
+    assertTrue(run(() -> runtime.pendingLegacyArchive(original)).isEmpty());
+    assertEquals(
+        Map.of("planId", batch, "operationId", operation, "state", "verified"),
+        run(() -> admin().legacyArchiveStatus(batch, operation)).body());
+    assertTrue(run(() -> runtime.recordLegacyArchive(original, archive, copied)));
+    assertFalse(
+        run(
+            () ->
+                runtime.recordLegacyArchive(
+                    original,
+                    archive,
+                    copied.toBuilder().setArchiveDigest("sha256:" + "b".repeat(64)).build())));
+    assertFalse(
+        TenantContext.call(
+            UUID.randomUUID(), () -> runtime.mayArchiveParkedLegacy(original, operation, 2)));
+    var op = op(operation);
+    assertEquals(true, op.get("source_stopped"));
+    assertEquals("blocked", op.get("state"));
+    assertEquals("recovery-required", op.get("failure_code"));
+    assertEquals(false, op.get("sessions_discarded"));
+    assertNull(op.get("archive_id"));
+    var parkedIntent = SharedDshRuntimeIntent.parseFrom((byte[]) op.get("intent"));
+    assertFalse(run(() -> service.receipt(ack(parkedIntent).setSessionsDiscarded(true).build())));
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    for (var deliveryRow : run(() -> service.pendingRuntime(null))) {
+      assertNotEquals(
+          operation.toString(),
+          SharedDshRuntimeIntent.parseFrom(deliveryRow.payload()).getOperationId());
+    }
+    assertEquals("switching", run(() -> service.current(member, session)).state());
+
+    assertEquals(targetPool, op.get("target_pool"));
+    var residentView = run(() -> service.resourceView(resident.binding()));
+    run(
+        () ->
+            service.reportResource(
+                SharedDshResourceReport.newBuilder()
+                    .setSchemaVersion(1)
+                    .setBinding(resident.binding())
+                    .setViewId(residentView.getViewId())
+                    .setStatus("rejected")
+                    .setReason("cleanup-unconfirmed")
+                    .setObservedAt(seconds)
+                    .build()));
+    var targetStop =
+        run(
+            () ->
+                store.tx(
+                    () ->
+                        store.one(
+                            "SELECT * FROM shared_dsh_pool_stop WHERE tenant_id=? AND pool_id=?",
+                            tenant,
+                            targetPool)));
+    var targetIntent = SharedDshRuntimeIntent.parseFrom((byte[]) targetStop.get("intent"));
+    assertTrue(run(() -> service.receipt(ack(targetIntent).setExecutionTreeStopped(true).build())));
+    UUID targetStopId = (UUID) targetStop.get("id");
+    var recovery =
+        run(() -> service.requestStoppedPoolRecovery(actor, session, targetPool, targetStopId));
+    assertTrue(run(() -> service.stoppedPoolRecoveryIsCurrent(recovery, original)));
+    assertEquals("blocked", op(operation).get("state"));
+    assertFalse((boolean) op(operation).get("sessions_discarded"));
+    // The exception above does not apply once the migration's action changes.
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "UPDATE shared_dsh_operation SET action='archive-reset' WHERE tenant_id=? AND id=?",
+                        tenant,
+                        operation)));
+    assertFalse(run(() -> service.stoppedPoolRecoveryIsCurrent(recovery, original)));
+  }
+
+  @Test
+  void approvedEmptySharedWorkspaceQueuesOnlyExactLegacyPurgeAfterEntryProbe() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.normal);
+  }
+
+  @Test
+  void awaitingLegacyCleanupOccupiesOnlyOneOfTwentyPlaces() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.fillPool);
+  }
+
+  @Test
+  void emptyPoolRecoveryRequiresNewMemberPageBeforePendingLegacyPurge() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.recoverBeforeDispatch);
+  }
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+      named = "AURIGA_COMPAT_WORKSPACE_CLASSES",
+      matches = ".+")
+  void oldWorkspaceTickPreservesMemberAndPendingLegacyCleanup() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.runOldTick);
+  }
+
+  @Test
+  void memberReloginNeedsCurrentPageAndCanResumeLegacyCleanup() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.relogin);
+  }
+
+  @Test
+  void planSummaryMatchesMemberProgressOnPurgeFailureAndRetry() throws Exception {
+    exerciseLegacyCleanup(CleanupScenario.failedDelivery);
+  }
+
+  enum CleanupScenario {
+    normal,
+    fillPool,
+    recoverBeforeDispatch,
+    runOldTick,
+    relogin,
+    failedDelivery
+  }
+
+  private void exerciseLegacyCleanup(CleanupScenario scenario) throws Exception {
+    boolean fillPool = scenario == CleanupScenario.fillPool;
+    boolean recoverBeforeDispatch = scenario == CleanupScenario.recoverBeforeDispatch;
+    boolean runOldTick = scenario == CleanupScenario.runOldTick;
+    UUID member = UUID.randomUUID(), id = legacy(member), unrelated = legacy(UUID.randomUUID());
+    UUID original = UUID.randomUUID();
+    run(
+        () ->
+            store.tx(
+                () -> {
+                  store.jdbc.update(
+                      "INSERT INTO node(id,tenant_id,name,hostname,os,arch,agent_version,sealing_key,certificate_serial,certificate_expires_at,joined_at,schedulable) VALUES(?,?,'test','example.com','linux','amd64','test',?,?,now()+interval '1 day',now(),true)",
+                      original,
+                      tenant,
+                      new byte[32],
+                      original.toString());
+                  return store.jdbc.update(
+                      "UPDATE instance SET node_id=? WHERE id=?", original, id);
+                }));
+    var resident = ready(UUID.randomUUID());
+    UUID target = UUID.fromString(resident.binding().getPhysicalInstanceId());
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
+                        tenant,
+                        target,
+                        original)));
+    var admin = admin();
+    var plan =
+        new auriga.workspace.app.SharedDshAdmin.PlanRequest(
+            List.of(new auriga.workspace.app.SharedDshAdmin.Member(member, id, "shared")),
+            "fresh shared workspace");
+    var saved = run(() -> admin.save(actor, session, null, plan, "plan", null));
+    var batch = UUID.fromString(saved.body().get("planId").toString());
+    var started = run(() -> admin.start(actor, session, batch, "start", saved.etag()));
+    var operation =
+        (UUID)
+            ((List<Map<String, Object>>) started.body().get("members"))
+                .getFirst()
+                .get("operationId");
+    if (runOldTick) {
+      // Keep unrelated instance lifecycle outside this rollback fixture's tenant tick.
+      run(
+          () ->
+              store.tx(
+                  () ->
+                      store.jdbc.update(
+                          "UPDATE instance SET shared_rebuild_hold=true WHERE tenant_id=? AND id=?",
+                          tenant,
+                          unrelated)));
+    }
+    var unrelatedBefore = instanceSnapshot(unrelated);
+    var beforeStop = run(() -> admin.progress(batch));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.proceedWithoutLegacyData(
+                        actor, session, batch, operation, id, "before-stop", beforeStop.etag())));
+    seconds += 31;
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "UPDATE instance SET observed_generation=generation,phase='stopped' WHERE id=?",
+                        id)));
+    var runtime = new SharedDshNodeRuntime(store, service);
+    var delivery =
+        run(() -> store.tx(() -> runtime.pending(original, null))).deliveries().getFirst();
+    assertEquals("stop-pool", delivery.intent().getAction());
+    var stop = ack(delivery.intent()).setExecutionTreeStopped(true).build();
+    assertTrue(run(() -> store.tx(() -> runtime.receipt(original, delivery, stop))));
+
+    var parked = run(() -> admin.progress(batch));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.proceedWithoutLegacyData(
+                        actor, session, batch, operation, id, "stale", "\"stale\"")));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.proceedWithoutLegacyData(
+                        actor,
+                        session,
+                        batch,
+                        operation,
+                        unrelated,
+                        "wrong-instance",
+                        parked.etag())));
+    var approved =
+        run(
+            () ->
+                admin.proceedWithoutLegacyData(
+                    actor, session, batch, operation, id, "purge", parked.etag()));
+    assertEquals(
+        approved.etag(),
+        run(() ->
+                admin.proceedWithoutLegacyData(
+                    actor, session, batch, operation, id, "purge", parked.etag()))
+            .etag());
+    assertTrue(legacyDeleteJobs(id).isEmpty());
+    assertEquals(false, legacyDeleteState(id).get("deleted"));
+
+    var prepare = command(operation);
+    assertEquals("prepare-empty", prepare.getAction());
+    assertEquals(target.toString(), prepare.getBinding().getPhysicalInstanceId());
+    assertEquals(prepare.getBinding().getPlacementId(), prepare.getOperationId());
+    verifyLegacyRollbackState(runOldTick, member, original, operation, "preparing");
+    var prepared = ack(prepare).setWorkspaceEmpty(true).build();
+    probe = false;
+    assertFalse(run(() -> service.confirmInitial(prepared)));
+    assertTrue(legacyDeleteJobs(id).isEmpty());
+    assertEquals(false, legacyDeleteState(id).get("deleted"));
+    probe = true;
+    assertTrue(run(() -> service.confirmInitial(prepared)));
+    assertTrue(legacyDeleteJobs(id).isEmpty());
+    if (fillPool) {
+      // The resident and transitioned member already occupy two slots.
+      for (int i = 2; i < 20; i++)
+        assertEquals(
+            target.toString(), allocate(UUID.randomUUID()).binding().getPhysicalInstanceId());
+      assertThrows(auriga.common.error.AurigaException.class, () -> allocate(UUID.randomUUID()));
+    }
+    verifyLegacyRollbackState(runOldTick, member, original, operation, "awaiting-entry");
+    var awaiting = run(() -> admin.progress(batch));
+    assertEquals(
+        "awaiting-entry",
+        ((List<Map<String, Object>>) awaiting.body().get("members"))
+            .getFirst()
+            .get("legacyPurgeState"));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.confirmLegacyPurge(
+                        actor, session, batch, operation, id, "before-entry", awaiting.etag())));
+    var current = run(() -> service.current(member, session));
+    assertEquals("ready", current.state());
+    assertEquals(target.toString(), current.binding().getPhysicalInstanceId());
+    UUID ticket = saveMemberOpen(member, current.binding());
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    admin.confirmLegacyPurge(
+                        actor, session, batch, operation, id, "before-html", awaiting.etag())));
+    servedPages.add(ticket);
+    var queued =
+        run(
+            () ->
+                admin.confirmLegacyPurge(
+                    actor, session, batch, operation, id, "after-entry", awaiting.etag()));
+    assertEquals(
+        queued.etag(),
+        run(() ->
+                admin.confirmLegacyPurge(
+                    actor, session, batch, operation, id, "after-entry", awaiting.etag()))
+            .etag());
+    assertEquals("running", queued.body().get("state"));
+    verifyLegacyRollbackState(runOldTick, member, original, operation, "queued");
+    var deliveries = new auriga.workspace.app.NodeDeliveries(store, clock);
+    assertPlanState(admin, batch, "running");
+    if (scenario == CleanupScenario.relogin) {
+      revokeMember(member, "logout");
+      expiredSessions.add(session);
+      session = UUID.randomUUID();
+      var login = allocate(member);
+      assertTrue(login.authGeneration() > current.authGeneration());
+      assertTrue(login.binding().getRevision() > current.binding().getRevision());
+      assertTrue(
+          run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
+      // Logout preserves ready for a healthy pool. The real logout transaction must
+      // invalidate the old cleanup approval without requiring a new runtime prepare.
+      assertEquals("ready", login.state());
+      assertEquals(login.binding(), command(operation).getBinding());
+      run(
+          () -> {
+            service.recover();
+            return null;
+          });
+      var afterLogin = run(() -> admin.progress(batch));
+      assertEquals(
+          "awaiting-entry",
+          ((List<Map<String, Object>>) afterLogin.body().get("members"))
+              .getFirst()
+              .get("legacyPurgeState"));
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () ->
+                      admin.confirmLegacyPurge(
+                          actor, session, batch, operation, id, "old-login", afterLogin.etag())));
+      // Even a served receipt for the same binding cannot cross an authorization generation.
+      var stale = saveMemberOpen(member, login.binding());
+      run(
+          () ->
+              store.tx(
+                  () ->
+                      store.jdbc.update(
+                          "UPDATE shared_dsh_open SET auth_generation=auth_generation-1 WHERE tenant_id=? AND jti=?",
+                          tenant,
+                          stale)));
+      servedPages.add(stale);
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () ->
+                      admin.confirmLegacyPurge(
+                          actor,
+                          session,
+                          batch,
+                          operation,
+                          id,
+                          "old-authority",
+                          afterLogin.etag())));
+      servedPages.add(saveMemberOpen(member, login.binding()));
+      run(
+          () ->
+              admin.confirmLegacyPurge(
+                  actor, session, batch, operation, id, "new-login-page", afterLogin.etag()));
+    }
+    if (scenario == CleanupScenario.failedDelivery) {
+      for (int i = 0; i < auriga.workspace.domain.NodeDeliveryPolicy.MAX_ATTEMPTS; i++) {
+        var cmd =
+            run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true)))
+                .getFirst();
+        run(
+            () ->
+                store.tx(
+                    () -> {
+                      deliveries.timeout(original, session, cmd);
+                      return null;
+                    }));
+        seconds += 300;
+      }
+      assertPlanState(admin, batch, "blocked");
+      var failed = run(() -> admin.progress(batch));
+      assertEquals(
+          "failed",
+          ((List<Map<String, Object>>) failed.body().get("members"))
+              .getFirst()
+              .get("legacyPurgeState"));
+      run(
+          () ->
+              admin.confirmLegacyPurge(
+                  actor, session, batch, operation, id, "retry-after-failure", failed.etag()));
+      assertPlanState(admin, batch, "running");
+    }
+    if (recoverBeforeDispatch) {
+      var hello =
+          Hello.newBuilder()
+              .setOs("linux")
+              .addDrivers(RuntimeKind.RUNTIME_KIND_DOCKER)
+              .putLabels(SharedDshNodeRuntime.CAPABILITY, SharedDshNodeRuntime.PREPARATION)
+              .putLabels(SharedDshNodeRuntime.PROCESS_CAPABILITY, SharedDshNodeRuntime.PROCESS)
+              .putLabels(SharedDshPlacements.EMPTY_RECOVERY_CAPABILITY, "fenced-v1")
+              .build();
+      run(
+          () ->
+              store.tx(
+                  () ->
+                      store.jdbc.update(
+                          "UPDATE node SET hello=? WHERE tenant_id=? AND id=?",
+                          hello.toByteArray(),
+                          tenant,
+                          original)));
+      var resource = run(() -> service.resourceView(resident.binding()));
+      run(
+          () ->
+              service.reportResource(
+                  SharedDshResourceReport.newBuilder()
+                      .setSchemaVersion(1)
+                      .setBinding(resident.binding())
+                      .setViewId(resource.getViewId())
+                      .setStatus("rejected")
+                      .setReason("cleanup-unconfirmed")
+                      .setObservedAt(seconds)
+                      .build()));
+      var stopped =
+          run(
+              () ->
+                  store.tx(
+                      () ->
+                          store.one(
+                              "SELECT intent FROM shared_dsh_pool_stop WHERE tenant_id=? AND pool_id=? AND state='waiting'",
+                              tenant,
+                              target)));
+      var forcedStop = SharedDshRuntimeIntent.parseFrom((byte[]) stopped.get("intent"));
+      assertTrue(run(() -> service.receipt(ack(forcedStop).setExecutionTreeStopped(true).build())));
+      assertTrue(
+          run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
+      var recovery = run(() -> admin.recoverEmptyPool(actor, session, target, "after-protection"));
+      var freshStop = (UUID) recovery.body().get("stopId");
+      var stopDelivery =
+          run(() -> store.tx(() -> runtime.pending(original, null))).deliveries().stream()
+              .filter(d -> freshStop.toString().equals(d.intent().getOperationId()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(
+          run(
+              () ->
+                  store.tx(
+                      () ->
+                          runtime.receipt(
+                              original,
+                              stopDelivery,
+                              ack(stopDelivery.intent()).setExecutionTreeStopped(true).build()))));
+      for (boolean phase : List.of(false, true)) {
+        var next = run(() -> runtime.pendingEmptyPoolRecovery(original)).orElseThrow();
+        assertEquals(phase, next.getCommit());
+        assertTrue(
+            run(
+                () ->
+                    runtime.acceptEmptyPoolRecovery(
+                        original,
+                        next,
+                        EmptySharedPoolRecoveryReceipt.newBuilder().setIntent(next).build())));
+      }
+      var reprepare = command(operation);
+      assertTrue(reprepare.getBinding().getEpoch() > current.binding().getEpoch());
+      assertTrue(run(() -> service.confirmInitial(ack(reprepare).setWorkspaceEmpty(true).build())));
+      var latest = run(() -> admin.progress(batch));
+      assertEquals(
+          "awaiting-entry",
+          ((List<Map<String, Object>>) latest.body().get("members"))
+              .getFirst()
+              .get("legacyPurgeState"));
+      assertTrue(
+          run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () ->
+                      admin.confirmLegacyPurge(
+                          actor,
+                          session,
+                          batch,
+                          operation,
+                          id,
+                          "pre-recovery-ticket",
+                          latest.etag())));
+      servedPages.add(saveMemberOpen(member, reprepare.getBinding()));
+      run(
+          () ->
+              admin.confirmLegacyPurge(
+                  actor, session, batch, operation, id, "after-recovery-entry", latest.etag()));
+    }
+    assertTrue(
+        run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), false))).isEmpty());
+    assertEquals(
+        1, run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).size());
+    var jobs = legacyDeleteJobs(id);
+    assertEquals(1, jobs.size());
+    var job = jobs.getFirst();
+    assertEquals(original, job.get("node_id"));
+    assertEquals(3, ((Number) job.get("generation")).intValue());
+    assertEquals(false, job.get("done"));
+    var deletion = DeleteInstance.parseFrom((byte[]) job.get("command"));
+    assertEquals(id.toString(), deletion.getInstanceId());
+    assertEquals(3, deletion.getGeneration());
+    assertTrue(deletion.getPurgeData());
+    var deleting = legacyDeleteState(id);
+    assertEquals(true, deleting.get("deleted"));
+    assertEquals("deleting", deleting.get("phase"));
+    assertEquals(false, deleting.get("deletion_event_sent"));
+    assertEquals(unrelatedBefore, instanceSnapshot(unrelated));
+    assertTrue(legacyDeleteJobs(unrelated).isEmpty());
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        """
+        UPDATE instance SET phase='absent', observed_generation=generation-1,deletion_event_sent=true
+        WHERE tenant_id=? AND id=?
+        """,
+                        tenant,
+                        id)));
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    assertEquals("running", run(() -> admin.progress(batch)).body().get("state"));
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        "UPDATE instance SET observed_generation=generation WHERE tenant_id=? AND id=?",
+                        tenant,
+                        id)));
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    assertPlanState(admin, batch, "completed");
+  }
+
+  private void assertPlanState(
+      auriga.workspace.app.SharedDshAdmin admin, UUID plan, String expected) {
+    assertEquals(expected, run(() -> admin.progress(plan)).body().get("state"));
+    assertEquals(expected, run(() -> admin.plan(plan)).body().get("state"));
+    var items = (List<Map<String, Object>>) run(admin::plans).body().get("items");
+    assertEquals(
+        expected,
+        items.stream()
+            .filter(x -> plan.toString().equals(x.get("planId").toString()))
+            .findFirst()
+            .orElseThrow()
+            .get("state"));
+  }
+
+  private void verifyLegacyRollbackState(
+      boolean invokeBaseline, UUID member, UUID node, UUID operation, String phase)
+      throws Exception {
+    assertEquals("succeeded", op(operation).get("state"));
+    var snapshot =
+        (java.util.function.Supplier<Map<String, Object>>)
+            () ->
+                run(
+                    () ->
+                        store.tx(
+                            () ->
+                                store.one(
+                                    """
+        SELECT p.state,p.epoch,p.revision,p.auth_generation,q.phase,o.state AS placement_operation
+        FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o ON q.tenant_id=o.tenant_id AND q.operation_id=o.id
+        JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id
+        WHERE q.tenant_id=? AND q.operation_id=? AND p.member_id=?
+        """,
+                                    tenant,
+                                    operation,
+                                    member)));
+    var before = snapshot.get();
+    assertEquals(phase, before.get("phase"));
+    if (invokeBaseline) {
+      run(
+          () -> {
+            RollbackWorkspaceTick.run(
+                System.getenv("AURIGA_COMPAT_WORKSPACE_CLASSES"),
+                store,
+                inputs,
+                clock,
+                node,
+                session,
+                actor,
+                member,
+                ((Number) before.get("revision")).longValue(),
+                "ready".equals(before.get("state")));
+            return null;
+          });
+      assertEquals(before, snapshot.get());
+    }
+  }
+
+  private UUID saveMemberOpen(UUID member, SharedDshBinding binding) {
+    UUID ticket = UUID.randomUUID();
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        """
+      INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at,auth_generation)
+      VALUES(?,?,?,?,?,?,?,(SELECT auth_generation FROM shared_dsh_placement WHERE tenant_id=? AND member_id=?))
+      """,
+                        tenant,
+                        member,
+                        ticket.toString(),
+                        session,
+                        ticket,
+                        binding.toByteArray(),
+                        seconds,
+                        tenant,
+                        member)));
+    return ticket;
+  }
+
+  private Map<String, Object> legacyDeleteState(UUID instance) {
+    return run(
+        () ->
+            store.tx(
+                () ->
+                    store.one(
+                        "SELECT deleted,phase,deletion_event_sent FROM instance WHERE tenant_id=? AND id=?",
+                        tenant,
+                        instance)));
+  }
+
+  private List<Map<String, Object>> legacyDeleteJobs(UUID instance) {
+    return run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.queryForList(
+                        "SELECT j.generation,j.command,j.done,i.node_id FROM workspace_job j JOIN instance i ON i.tenant_id=j.tenant_id AND i.id=j.instance_id WHERE j.tenant_id=? AND j.instance_id=? AND j.kind IN ('delete','legacy-purge')",
+                        tenant,
+                        instance)));
+  }
+
+  @Test
   void maintenanceChoiceCannotBeChangedOrTargetForeignLegacyInstance() {
     UUID member = UUID.randomUUID(), id = legacy(member), batch = UUID.randomUUID();
     run(
@@ -1762,21 +2585,142 @@ class SharedDshPostgresTest {
     assertEquals("blocked", poolRow(source.binding().getPhysicalInstanceId()).get("state"));
     assertTrue(run(() -> service.receipt(ack(stop).setExecutionTreeStopped(true).build())));
     finish(id);
-    assertEquals("pending", run(() -> service.current(b, session)).state());
-    confirmPending(b);
     var current = run(() -> service.current(b, session));
+    assertEquals("unavailable", current.state());
     assertTrue(current.binding().getEpoch() > sibling.binding().getEpoch());
-    assertEquals(
-        "ready",
-        run(() -> service.resolve(b, UUID.fromString(current.binding().getPlacementId()), session))
-            .state());
-    assertNotNull(change(b, "dedicated", "sibling-promote"));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    service.resolve(
+                        b, UUID.fromString(current.binding().getPlacementId()), session)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"normal", "superseded", "expired"})
+  void emptyPoolRecoveryRequiresFreshStopAndTwoBoundNodeAcknowledgements(String outcome)
+      throws Exception {
+    UUID member = UUID.randomUUID(), owner = UUID.randomUUID();
+    var old = allocate(member);
+    var oldBinding = old.binding();
+    UUID pool = UUID.fromString(oldBinding.getPhysicalInstanceId());
+    var hello =
+        Hello.newBuilder()
+            .setOs("linux")
+            .addDrivers(RuntimeKind.RUNTIME_KIND_DOCKER)
+            .putLabels(SharedDshNodeRuntime.CAPABILITY, SharedDshNodeRuntime.PREPARATION)
+            .putLabels(SharedDshNodeRuntime.PROCESS_CAPABILITY, SharedDshNodeRuntime.PROCESS)
+            .putLabels("auriga.empty-shared-pool-recovery", "fenced-v1")
+            .build();
+    run(
+        () ->
+            store.tx(
+                () -> {
+                  store.jdbc.update(
+                      """
+          INSERT INTO node(id,tenant_id,name,hostname,os,arch,agent_version,sealing_key,certificate_serial,
+            certificate_expires_at,joined_at,schedulable,hello)
+          VALUES(?,?,'test','example.com','linux','amd64','test',?,?,now()+interval '1 day',now(),true,?)
+          """,
+                      owner,
+                      tenant,
+                      new byte[32],
+                      owner.toString(),
+                      hello.toByteArray());
+                  return store.jdbc.update(
+                      "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
+                      tenant,
+                      pool,
+                      owner);
+                }));
+    var admin = admin();
+    var requested = run(() -> admin.recoverEmptyPool(actor, session, pool, "recover-one"));
+    UUID stop = (UUID) requested.body().get("stopId");
+    browserPrincipalPresent =
+        false; // NodeControl has a node identity, never the browser principal.
+    var runtime = new SharedDshNodeRuntime(store, service);
+    assertTrue(run(() -> runtime.pendingEmptyPoolRecovery(owner)).isEmpty());
+    var delivery =
+        run(() -> store.tx(() -> runtime.pending(owner, null))).deliveries().stream()
+            .filter(d -> d.intent().getOperationId().equals(stop.toString()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(oldBinding, delivery.intent().getBinding());
+    assertTrue(
+        run(
+            () ->
+                store.tx(
+                    () ->
+                        runtime.receipt(
+                            owner,
+                            delivery,
+                            ack(delivery.intent()).setExecutionTreeStopped(true).build()))));
+    var prepare = run(() -> runtime.pendingEmptyPoolRecovery(owner)).orElseThrow();
+    assertFalse(prepare.getCommit());
+    var candidate = prepare.getCandidates(0).getBinding();
+    assertEquals(oldBinding.getEpoch() + 2, candidate.getEpoch());
+    assertEquals(prepare.getCandidates(0), run(() -> service.resourceView(candidate)));
+    assertEquals("unavailable", run(() -> service.current(member, session)).state());
+    var prepared = EmptySharedPoolRecoveryReceipt.newBuilder().setIntent(prepare).build();
+    if (!outcome.equals("normal")) {
+      if (outcome.equals("expired")) seconds += 1801;
+      else
+        run(
+            () ->
+                store.tx(
+                    () ->
+                        store.jdbc.update(
+                            "UPDATE shared_dsh_placement SET auth_generation=auth_generation+1 WHERE tenant_id=? AND member_id=?",
+                            tenant,
+                            member)));
+      assertTrue(run(() -> runtime.pendingEmptyPoolRecovery(owner)).isEmpty());
+      assertEquals(
+          outcome,
+          run(
+              () ->
+                  store.tx(
+                      () ->
+                          store.jdbc.queryForObject(
+                              "SELECT state FROM shared_dsh_empty_pool_recovery WHERE tenant_id=? AND stop_id=?",
+                              String.class,
+                              tenant,
+                              stop))));
+      assertFalse(run(() -> runtime.acceptEmptyPoolRecovery(owner, prepare, prepared)));
+      browserPrincipalPresent = true;
+      var retry = run(() -> admin.recoverEmptyPool(actor, session, pool, "recovery-retry"));
+      assertNotEquals(stop, retry.body().get("stopId"));
+      return;
+    }
+    assertFalse(run(() -> runtime.acceptEmptyPoolRecovery(UUID.randomUUID(), prepare, prepared)));
+    assertTrue(run(() -> runtime.acceptEmptyPoolRecovery(owner, prepare, prepared)));
+    var commit = run(() -> runtime.pendingEmptyPoolRecovery(owner)).orElseThrow();
+    assertTrue(commit.getCommit());
+    assertFalse(run(() -> runtime.acceptEmptyPoolRecovery(owner, commit, prepared)));
+    assertEquals("blocked", poolRow(pool.toString()).get("state"));
+    assertTrue(
+        run(
+            () ->
+                runtime.acceptEmptyPoolRecovery(
+                    owner,
+                    commit,
+                    EmptySharedPoolRecoveryReceipt.newBuilder().setIntent(commit).build())));
+    assertTrue(run(() -> runtime.pendingEmptyPoolRecovery(owner)).isEmpty());
+    assertEquals("pending", run(() -> service.current(member, session)).state());
+    var initial =
+        auriga.workspace.domain.SharedDshPolicy.intent(
+            candidate.getPlacementId(), candidate, "prepare-empty");
+    assertEquals(candidate, initial.getBinding());
+    assertTrue(run(() -> service.confirmInitial(ack(initial).setWorkspaceEmpty(true).build())));
+    assertEquals("ready", run(() -> service.current(member, session)).state());
   }
 
   @Test
   void guardianStopIdAndReceiptPersistAcrossRestartAndRequireRenewedResources() throws Exception {
     UUID member = UUID.randomUUID();
     var p = ready(member);
+    var sessionId = UUID.randomUUID();
+    var old = run(() -> service.register(sessionBinding(p, sessionId), ""));
     var view = run(() -> service.resourceView(p.binding()));
     run(
         () ->
@@ -1796,12 +2740,107 @@ class SharedDshPostgresTest {
                     () ->
                         store.one("SELECT * FROM shared_dsh_pool_stop WHERE tenant_id=?", tenant)));
     assertEquals("credential-stop-unconfirmed", stop.get("reason"));
+    UUID physicalPool = UUID.fromString(p.binding().getPhysicalInstanceId());
+    UUID stopId = (UUID) stop.get("id");
+    UUID owner = UUID.randomUUID();
+    run(
+        () ->
+            store.tx(
+                () -> {
+                  store.jdbc.update(
+                      "INSERT INTO node(id,tenant_id,name,hostname,os,arch,agent_version,sealing_key,certificate_serial,certificate_expires_at,joined_at,schedulable) VALUES(?,?,'test','example.com','linux','amd64','test',?,?,now()+interval '1 day',now(),true)",
+                      owner,
+                      tenant,
+                      new byte[32],
+                      owner.toString());
+                  return store.jdbc.update(
+                      "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
+                      tenant,
+                      physicalPool,
+                      owner);
+                }));
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () -> run(() -> service.requestStoppedPoolRecovery(actor, session, physicalPool, stopId)));
     var intent = SharedDshRuntimeIntent.parseFrom((byte[]) stop.get("intent"));
     service = new SharedDshPlacements(store, inputs, b -> probe, clock);
     assertTrue(run(() -> service.receipt(ack(intent).setExecutionTreeStopped(true).build())));
     assertFalse(run(() -> service.receipt(ack(intent).setExecutionTreeStopped(true).build())));
-    confirmPending(member);
-    assertEquals("ready", allocate(member).state());
+    assertThrows(
+        auriga.common.error.AurigaException.class,
+        () ->
+            run(
+                () ->
+                    service.requestStoppedPoolRecovery(
+                        actor, session, physicalPool, UUID.randomUUID())));
+    var recovery =
+        run(() -> service.requestStoppedPoolRecovery(actor, session, physicalPool, stopId));
+    service = new SharedDshPlacements(store, inputs, b -> probe, clock);
+    assertEquals(
+        recovery,
+        run(() -> service.requestStoppedPoolRecovery(actor, session, physicalPool, stopId)));
+    run(
+        () -> {
+          service.recover();
+          return null;
+        });
+    assertTrue(run(() -> service.stoppedPoolRecoveryIsCurrent(recovery, owner)));
+    assertFalse(run(() -> service.stoppedPoolRecoveryIsCurrent(recovery, UUID.randomUUID())));
+    revokeMember(member, "logout");
+    assertFalse(run(() -> service.stoppedPoolRecoveryIsCurrent(recovery, owner)));
+    var blocked = allocate(member);
+    assertEquals("unavailable", blocked.state());
+    assertEquals("blocked", poolRow(p.binding().getPhysicalInstanceId()).get("state"));
+    assertThrows(RuntimeException.class, () -> run(() -> service.resolveSession(sessionId)));
+    assertThrows(
+        RuntimeException.class,
+        () -> run(() -> service.register(sessionBinding(blocked, sessionId), "")));
+    var fresh = sessionBinding(blocked, UUID.randomUUID());
+    assertThrows(RuntimeException.class, () -> run(() -> service.register(fresh, "")));
+    UUID pool = UUID.fromString(old.getPhysicalInstanceId());
+    UUID currentLogin = UUID.randomUUID();
+    expiredSessions.add(session);
+    run(
+        () -> {
+          service.requireRetiredHistoryOwner(member, currentLogin, pool, sessionId);
+          return null;
+        });
+    for (var target :
+        List.of(
+            List.of(UUID.randomUUID(), currentLogin, pool, sessionId),
+            List.of(member, session, pool, sessionId),
+            List.of(member, currentLogin, UUID.randomUUID(), sessionId),
+            List.of(member, currentLogin, pool, UUID.fromString(fresh.getSessionId())))) {
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () -> {
+                    service.requireRetiredHistoryOwner(
+                        target.get(0), target.get(1), target.get(2), target.get(3));
+                    return null;
+                  }));
+    }
+    assertEquals(
+        old,
+        SharedDshSessionBinding.parseFrom(
+            run(
+                () ->
+                    store.tx(
+                        () ->
+                            store.jdbc.queryForObject(
+                                "SELECT binding FROM shared_dsh_retired_session WHERE id=?",
+                                byte[].class,
+                                sessionId)))));
+    assertTrue(
+        TenantContext.call(
+                UUID.randomUUID(),
+                () ->
+                    store.tx(
+                        () ->
+                            store.jdbc.queryForList(
+                                "SELECT id FROM shared_dsh_retired_session WHERE id=?", sessionId)))
+            .isEmpty());
   }
 
   @Test
@@ -2048,8 +3087,7 @@ class SharedDshPostgresTest {
           service.recover();
           return null;
         });
-    confirmPending(member);
-    assertEquals("ready", allocate(member).state());
+    assertEquals("unavailable", allocate(member).state());
   }
 
   @Test
@@ -2205,7 +3243,7 @@ class SharedDshPostgresTest {
           service.recover();
           return null;
         });
-    confirmPending(member);
+    assertEquals("unavailable", allocate(member).state());
   }
 
   @Test

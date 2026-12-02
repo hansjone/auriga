@@ -29,6 +29,7 @@ it('reads the composite ETag without deriving it, including unassigned members',
   });
   expect(client.readResource).toHaveBeenCalledWith(
     base + '/members/' + memberId + '/placement',
+    signal,
   );
   client.readResource.mockResolvedValue({
     data: { memberId, entitlement: { memberId: 'other', granted: true } },
@@ -97,13 +98,59 @@ it('wires plan creation, read, replacement, start, progress and capacity to froz
     { signal, headers: { 'Idempotency-Key': 'key', 'If-Match': '"tag"' } },
   );
   await api.progress(planId, signal);
-  await api.capacity(signal);
-  expect(client.get).toHaveBeenCalledWith(
+  await api.capacityStatus(signal);
+  await api.maintenanceImpacts(signal);
+  expect(client.readResource).toHaveBeenCalledWith(
     base + '/placement-rebuild-plans/' + planId + '/progress',
-    { signal, cache: 'no-store' },
+    signal,
   );
-  expect(client.get).toHaveBeenCalledWith(base + '/placement-capacity', {
+  for (const endpoint of [
+    'placement-capacity-status',
+    'placement-maintenance-impacts',
+  ]) {
+    expect(client.get).toHaveBeenCalledWith(base + '/' + endpoint, {
+      signal,
+      cache: 'no-store',
+    });
+  }
+});
+it('uses exact maintenance paths and progress preconditions for archive and cleanup', async () => {
+  const op =
+    base + '/placement-rebuild-plans/' + planId + '/operations/' + memberId;
+  await api.archiveStatus(planId, memberId, signal);
+  expect(client.get).toHaveBeenLastCalledWith(op + '/archive-copy', {
     signal,
     cache: 'no-store',
   });
+  for (const action of [
+    'archive-copy',
+    'fresh-shared',
+    'confirm-legacy-purge',
+  ] as const) {
+    await api.legacyAction(
+      planId,
+      memberId,
+      action,
+      'legacy',
+      '"progress"',
+      'intent',
+      signal,
+    );
+    expect(client.post).toHaveBeenLastCalledWith(
+      op + '/' + action,
+      action === 'archive-copy'
+        ? undefined
+        : { purgeLegacyInstanceId: 'legacy' },
+      {
+        signal,
+        headers: { 'If-Match': '"progress"', 'Idempotency-Key': 'intent' },
+      },
+    );
+  }
+  await api.recoverPool(planId, 'intent', signal);
+  expect(client.post).toHaveBeenLastCalledWith(
+    base + '/shared-pools/' + planId + '/recover-empty',
+    undefined,
+    { signal, headers: { 'Idempotency-Key': 'intent' } },
+  );
 });

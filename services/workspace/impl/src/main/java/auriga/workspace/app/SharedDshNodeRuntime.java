@@ -27,6 +27,21 @@ public final class SharedDshNodeRuntime {
     this.placements = placements;
   }
 
+  public static boolean supportsEmptyRecovery(Hello hello) {
+    return supports(hello)
+        && "fenced-v1"
+            .equals(hello.getLabelsOrDefault(SharedDshPlacements.EMPTY_RECOVERY_CAPABILITY, ""));
+  }
+
+  public Optional<EmptySharedPoolRecoveryIntent> pendingEmptyPoolRecovery(UUID node) {
+    return placements.pendingEmptyPoolRecovery(node);
+  }
+
+  public boolean acceptEmptyPoolRecovery(
+      UUID node, EmptySharedPoolRecoveryIntent sent, EmptySharedPoolRecoveryReceipt reply) {
+    return placements.acceptEmptyPoolRecovery(node, sent, reply);
+  }
+
   public static boolean supports(Hello hello) {
     return hello.getOs().equals("linux")
         && hello.getDriversList().contains(RuntimeKind.RUNTIME_KIND_DOCKER)
@@ -53,13 +68,17 @@ public final class SharedDshNodeRuntime {
       UUID pool = UUID.fromString(command.getBinding().getPhysicalInstanceId());
       var owner = owners(pool);
       if (owner.isEmpty()) {
-        if (!command.getAction().equals("prepare-empty")) continue;
-        // The tenant lock held by the node-session guard serializes competing first claims.
-        store.jdbc.update(
-            "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
-            store.tenant(),
-            pool,
-            node);
+        if (command.getAction().equals("stop-pool")) {
+          if (!legacyStopOwner(node, command)) continue;
+        } else {
+          if (!command.getAction().equals("prepare-empty")) continue;
+          // The tenant lock held by the node-session guard serializes competing first claims.
+          store.jdbc.update(
+              "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
+              store.tenant(),
+              pool,
+              node);
+        }
       } else if (!node.equals(owner.getFirst().get("node_id"))) continue;
       result.add(new Delivery(delivery.id(), command));
     }
@@ -74,13 +93,261 @@ public final class SharedDshNodeRuntime {
         || !receipt.getAction().equals(command.getAction())
         || !current(command)) return false;
     var owner = owners(UUID.fromString(command.getBinding().getPhysicalInstanceId()));
-    if (owner.isEmpty() || !node.equals(owner.getFirst().get("node_id"))) return false;
-    if (!(command.getAction().equals("stop-pool")
-        ? placements.receipt(receipt)
-        : placements.confirmInitial(receipt))) return false;
+    if (owner.isEmpty()
+        ? !legacyStopOwner(node, command)
+        : !node.equals(owner.getFirst().get("node_id"))) return false;
+    boolean accepted =
+        owner.isEmpty()
+            ? placements.legacyStopReceipt(receipt)
+            : command.getAction().equals("stop-pool")
+                ? placements.receipt(receipt)
+                : placements.confirmInitial(receipt);
+    if (!accepted) return false;
     // Same tenant transaction as confirmInitial. Sending a frame never acknowledges the outbox.
     placements.delivered(sent.id());
     return true;
+  }
+
+  /** The synthetic maintenance source uses the original instance's pinned node, not a claim. */
+  private boolean legacyStopOwner(UUID node, SharedDshRuntimeIntent command) {
+    var b = command.getBinding();
+    if (!command.getAction().equals("stop-pool")
+        || b.getMode() != DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED) return false;
+    var rows =
+        store.jdbc.queryForList(
+            "SELECT i.* FROM instance i JOIN shared_dsh_maintenance m"
+                + " ON m.tenant_id=i.tenant_id AND m.legacy_instance_id=i.id AND m.member_id=i.owner_id"
+                + " JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id"
+                + " JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id"
+                + " WHERE i.tenant_id=? AND i.id=? AND i.node_id=? AND i.owner_id=?"
+                + " AND i.shared_rebuild_hold AND NOT i.deleted AND NOT i.purge_data"
+                + " AND i.phase='stopped' AND i.observed_generation=i.generation"
+                + " AND NOT i.ready AND NOT i.restart_pending"
+                + " AND m.state='accepted' AND o.id=? AND o.purpose='maintenance'"
+                + " AND o.action='stop-pool' AND o.state IN ('blocked','draining') AND o.intent=?"
+                + " AND p.id=? AND p.member_id=i.owner_id AND p.pool_id=i.id"
+                + " AND p.mode='dedicated' AND p.state='switching' AND p.epoch=?",
+            store.tenant(),
+            UUID.fromString(b.getPhysicalInstanceId()),
+            node,
+            UUID.fromString(b.getMemberId()),
+            UUID.fromString(command.getOperationId()),
+            command.toByteArray(),
+            UUID.fromString(b.getPlacementId()),
+            b.getEpoch() + 1);
+    return rows.size() == 1
+        && WorkspaceService.spec(rows.getFirst()).getDesired()
+            == DesiredState.DESIRED_STATE_STOPPED;
+  }
+
+  /** Internal authorization precondition only; no archive action is dispatched here. */
+  public boolean mayArchiveParkedLegacy(UUID node, UUID operation, long generation) {
+    return parkedLegacyArchiveIntent(node, operation, generation).isPresent();
+  }
+
+  /** Constructs the immutable command only from durable source and stop evidence. */
+  public Optional<LegacyWorkspaceArchiveIntent> parkedLegacyArchiveIntent(
+      UUID node, UUID operation, long generation) {
+    if (generation < 1) return Optional.empty();
+    return store.tx(
+        () -> {
+          store.lock();
+          var rows =
+              store.jdbc.queryForList(
+                  """
+                  SELECT i.spec,o.source_binding,s.intent,s.receipt,s.created_at,
+                         p.id AS placement_id,p.member_id,p.pool_id,p.epoch,p.revision
+                  FROM shared_dsh_operation o
+                  JOIN shared_dsh_maintenance m ON m.tenant_id=o.tenant_id AND m.operation_id=o.id
+                  JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id
+                  JOIN instance i ON i.tenant_id=m.tenant_id AND i.id=m.legacy_instance_id AND i.owner_id=m.member_id
+                  JOIN node n ON n.tenant_id=i.tenant_id AND n.id=i.node_id
+                  JOIN shared_dsh_pool_stop s ON s.tenant_id=o.tenant_id AND s.id=o.id AND s.pool_id=i.id
+                  WHERE o.tenant_id=? AND o.id=? AND i.node_id=? AND NOT n.revoked
+                    AND i.generation=? AND i.observed_generation=i.generation AND i.phase='stopped'
+                    AND i.shared_rebuild_hold AND NOT i.deleted AND NOT i.purge_data
+                    AND NOT i.ready AND NOT i.restart_pending
+                    AND o.purpose='maintenance' AND o.state='blocked' AND o.action='discard-sessions'
+                    AND o.failure_code='recovery-required' AND o.source_stopped
+                    AND NOT o.sessions_discarded AND o.archive_id IS NULL AND NOT o.recovery_pending
+                    AND m.state='accepted' AND p.state='switching' AND p.mode='dedicated'
+                    AND p.member_id=i.owner_id AND p.pool_id=i.id
+                    AND s.state='retired' AND s.receipt IS NOT NULL
+                  """,
+                  store.tenant(),
+                  operation,
+                  node,
+                  generation);
+          if (rows.size() != 1) return Optional.empty();
+          var row = rows.getFirst();
+          try {
+            var spec = WorkspaceService.spec(row);
+            var binding = SharedDshBinding.parseFrom((byte[]) row.get("source_binding"));
+            var stop = SharedDshRuntimeIntent.parseFrom((byte[]) row.get("intent"));
+            var proof = SharedDshRuntimeReceipt.parseFrom((byte[]) row.get("receipt"));
+            boolean valid =
+                spec.getDesired() == DesiredState.DESIRED_STATE_STOPPED
+                    && spec.getGeneration() == generation
+                    && spec.getTenantId().equals(store.tenant().toString())
+                    && spec.getInstanceId().equals(row.get("pool_id").toString())
+                    && spec.getOwnerId().equals(row.get("member_id").toString())
+                    && binding.getTenantId().equals(spec.getTenantId())
+                    && binding.getPhysicalInstanceId().equals(spec.getInstanceId())
+                    && binding.getMemberId().equals(spec.getOwnerId())
+                    && binding.getPlacementId().equals(row.get("placement_id").toString())
+                    && binding.getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED
+                    && binding.getEpoch() + 1 == ((Number) row.get("epoch")).longValue()
+                    && binding.getRevision() + 1 == ((Number) row.get("revision")).longValue()
+                    && stop.equals(intent(operation.toString(), binding, "stop-pool"))
+                    && proof.getObservedAt() >= ((Number) row.get("created_at")).longValue()
+                    && auriga.workspace.domain.SharedDshPolicy.confirms(
+                        stop, proof, placements.now());
+            if (!valid) return Optional.empty();
+            return Optional.of(
+                LegacyWorkspaceArchiveIntent.newBuilder()
+                    .setSchemaVersion(1)
+                    .setOperationId(operation.toString())
+                    .setNodeId(node.toString())
+                    .setSource(binding)
+                    .setStoppedGeneration(generation)
+                    .build());
+          } catch (com.google.protobuf.InvalidProtocolBufferException corrupt) {
+            return Optional.empty();
+          }
+        });
+  }
+
+  public static final String LEGACY_ARCHIVE_CAPABILITY = "auriga.legacy-workspace-archive";
+  public static final long LEGACY_ARCHIVE_ATTEMPT_SECONDS = 150;
+  private static final long LEGACY_ARCHIVE_REQUEST_SECONDS = 900;
+
+  /** An explicit, separately authorized caller must queue the copy; no automatic enqueue. */
+  public boolean queueLegacyArchive(UUID node, UUID operation, long generation) {
+    return store.tx(
+        () -> {
+          store.lock();
+          var command = parkedLegacyArchiveIntent(node, operation, generation);
+          if (command.isEmpty()) return false;
+          long now = placements.now();
+          store.jdbc.update(
+              "INSERT INTO shared_dsh_legacy_archive_request(tenant_id,operation_id,node_id,intent,expires_at,next_attempt_at)"
+                  + " VALUES(?,?,?,?,?,?) ON CONFLICT (tenant_id,operation_id) DO UPDATE"
+                  + " SET expires_at=excluded.expires_at,next_attempt_at=excluded.next_attempt_at,attempts=0"
+                  + " WHERE shared_dsh_legacy_archive_request.node_id=excluded.node_id"
+                  + " AND shared_dsh_legacy_archive_request.intent=excluded.intent"
+                  + " AND (shared_dsh_legacy_archive_request.expires_at<excluded.next_attempt_at OR"
+                  + " (shared_dsh_legacy_archive_request.attempts=3 AND shared_dsh_legacy_archive_request.next_attempt_at<excluded.next_attempt_at))"
+                  + " AND NOT EXISTS (SELECT 1 FROM shared_dsh_legacy_archive a WHERE a.tenant_id=excluded.tenant_id AND a.operation_id=excluded.operation_id)",
+              store.tenant(),
+              operation,
+              node,
+              command.get().toByteArray(),
+              now + LEGACY_ARCHIVE_REQUEST_SECONDS,
+              now);
+          return archiveWasRequested(node, operation, command.get());
+        });
+  }
+
+  /** Called on the authenticated original node's leased stream. */
+  public Optional<LegacyWorkspaceArchiveIntent> pendingLegacyArchive(UUID node) {
+    return store.tx(
+        () -> {
+          store.lock();
+          var rows =
+              store.jdbc.queryForList(
+                  "SELECT q.operation_id,q.intent FROM shared_dsh_legacy_archive_request q"
+                      + " WHERE q.tenant_id=? AND q.node_id=? AND NOT EXISTS (SELECT 1 FROM shared_dsh_legacy_archive a"
+                      + " WHERE a.tenant_id=q.tenant_id AND a.operation_id=q.operation_id)"
+                      + " AND q.operation_id IN (SELECT id FROM shared_dsh_operation WHERE tenant_id=q.tenant_id AND state='blocked')"
+                      + " AND q.attempts<3 AND q.next_attempt_at<=? AND q.expires_at>=?"
+                      + " ORDER BY q.next_attempt_at,q.operation_id LIMIT 100",
+                  store.tenant(),
+                  node,
+                  placements.now(),
+                  placements.now() + LEGACY_ARCHIVE_ATTEMPT_SECONDS);
+          for (var row : rows) {
+            try {
+              var claimed = LegacyWorkspaceArchiveIntent.parseFrom((byte[]) row.get("intent"));
+              var current =
+                  parkedLegacyArchiveIntent(
+                          node, (UUID) row.get("operation_id"), claimed.getStoppedGeneration())
+                      .filter(claimed::equals);
+              if (current.isPresent()) {
+                store.jdbc.update(
+                    "UPDATE shared_dsh_legacy_archive_request"
+                        + " SET attempts=attempts+1,next_attempt_at=? WHERE tenant_id=? AND operation_id=?",
+                    placements.now() + LEGACY_ARCHIVE_ATTEMPT_SECONDS,
+                    store.tenant(),
+                    row.get("operation_id"));
+                return current;
+              }
+            } catch (com.google.protobuf.InvalidProtocolBufferException corrupt) {
+              // No action may be sent from a corrupt persisted intent.
+            }
+          }
+          return Optional.empty();
+        });
+  }
+
+  private boolean archiveWasRequested(
+      UUID node, UUID operation, LegacyWorkspaceArchiveIntent sent) {
+    return !store
+        .jdbc
+        .queryForList(
+            "SELECT operation_id FROM shared_dsh_legacy_archive_request"
+                + " WHERE tenant_id=? AND operation_id=? AND node_id=? AND intent=?",
+            store.tenant(),
+            operation,
+            node,
+            sent.toByteArray())
+        .isEmpty();
+  }
+
+  /** Persists copy evidence; it is not a reset receipt and cannot advance placement. */
+  public boolean recordLegacyArchive(
+      UUID node, LegacyWorkspaceArchiveIntent sent, LegacyWorkspaceArchiveReceipt receipt) {
+    if (!receipt.getUnknownFields().asMap().isEmpty()
+        || !receipt.getIntent().equals(sent)
+        || !sent.getNodeId().equals(node.toString())
+        || !receipt.getArchiveDigest().matches("sha256:[0-9a-f]{64}")
+        || !auriga.workspace.domain.SharedDshPolicy.uuid(sent.getOperationId())) return false;
+    UUID operation = UUID.fromString(sent.getOperationId());
+    return store.tx(
+        () -> {
+          store.lock();
+          if (!archiveWasRequested(node, operation, sent)
+              || parkedLegacyArchiveIntent(node, operation, sent.getStoppedGeneration())
+                  .filter(sent::equals)
+                  .isEmpty()) return false;
+          var existing =
+              store.jdbc.queryForList(
+                  "SELECT intent,digest FROM shared_dsh_legacy_archive WHERE tenant_id=? AND operation_id=?",
+                  store.tenant(),
+                  operation);
+          if (!existing.isEmpty()) {
+            var row = existing.getFirst();
+            return Arrays.equals((byte[]) row.get("intent"), sent.toByteArray())
+                && receipt.getArchiveDigest().equals(row.get("digest"));
+          }
+          if (store
+              .jdbc
+              .queryForList(
+                  "SELECT operation_id FROM shared_dsh_legacy_archive_request"
+                      + " WHERE tenant_id=? AND operation_id=? AND attempts>0 AND expires_at>=? AND next_attempt_at>=?",
+                  store.tenant(),
+                  operation,
+                  placements.now(),
+                  placements.now())
+              .isEmpty()) return false;
+          return store.jdbc.update(
+                  "INSERT INTO shared_dsh_legacy_archive(tenant_id,operation_id,intent,digest,recorded_at) VALUES(?,?,?,?,?)",
+                  store.tenant(),
+                  operation,
+                  sent.toByteArray(),
+                  receipt.getArchiveDigest(),
+                  placements.now())
+              == 1;
+        });
   }
 
   private List<Map<String, Object>> owners(UUID pool) {

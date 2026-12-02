@@ -26,7 +26,7 @@ func (m *SharedPools) dedicatedMaintenance(b *nodev1.SharedDshBinding, begin boo
 	if err != nil {
 		return err
 	}
-	if b.Mode != nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED || len(s.Bindings) != 1 || !proto.Equal(s.Bindings[b.MemberId], b) || s.Contaminated || poolStopPending(s) || m.stopping[b.PhysicalInstanceId] > 0 || memberOperationBlocked(s, b) || proto.Equal(s.Quiesced[b.MemberId], b) {
+	if b.Mode != nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED || len(s.Bindings) != 1 || !proto.Equal(s.Bindings[b.MemberId], b) || !historyFenceAllows(s, b) || m.recovering[b.PhysicalInstanceId] || s.Contaminated || poolStopPending(s) || m.stopping[b.PhysicalInstanceId] > 0 || memberOperationBlocked(s, b) || proto.Equal(s.Quiesced[b.MemberId], b) {
 		return fmt.Errorf("dedicated maintenance binding unavailable")
 	}
 	if s.DedicatedMaintenance != nil && !proto.Equal(s.DedicatedMaintenance, b) {

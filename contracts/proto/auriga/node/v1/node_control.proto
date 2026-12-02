@@ -43,6 +43,8 @@ message SessionRequest {
     SharedDshGuardianImpact shared_dsh_guardian_impact = 11;
     // Exact-byte pool telemetry; authenticated node and current generation required.
     SharedDshPoolMemorySample shared_dsh_pool_memory_sample = 12;
+    LegacyWorkspaceArchiveReceipt legacy_workspace_archive_receipt = 13;
+    EmptySharedPoolRecoveryReceipt empty_shared_pool_recovery_receipt = 14;
   }
 }
 
@@ -60,7 +62,39 @@ message SessionResponse {
     SharedDshRuntimeIntent shared_dsh_runtime_intent = 9;
     SharedDshResourceView shared_dsh_resource_view = 10;
     SharedDshRevocation shared_dsh_revocation = 11;
+    LegacyWorkspaceArchiveIntent legacy_workspace_archive_intent = 12;
+    EmptySharedPoolRecoveryIntent empty_shared_pool_recovery_intent = 13;
   }
+}
+
+// Legacy maintenance archives are copy-only, not pool archive-reset receipts.
+// Available only to nodes advertising the exact legacy archive capability.
+message LegacyWorkspaceArchiveIntent {
+  uint32 schema_version = 1;
+  string operation_id = 2;
+  string node_id = 3;
+  SharedDshBinding source = 4;
+  int64 stopped_generation = 5;
+}
+
+message LegacyWorkspaceArchiveReceipt {
+  LegacyWorkspaceArchiveIntent intent = 1;
+  // sha256:<64 lower-case hex>; a receipt is sent only after verified publication.
+  string archive_digest = 2;
+}
+
+// Two-phase, exact-node recovery; no history deletion and no process startup.
+message EmptySharedPoolRecoveryIntent {
+  uint32 schema_version = 1;
+  string request_id = 2;
+  string node_id = 3;
+  SharedDshRuntimeReceipt stop = 4;
+  repeated SharedDshResourceView candidates = 5;
+  bool commit = 6;
+}
+
+message EmptySharedPoolRecoveryReceipt {
+  EmptySharedPoolRecoveryIntent intent = 1;
 }
 
 // ---------- 节点代理 → workspace ----------

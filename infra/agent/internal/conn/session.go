@@ -50,6 +50,7 @@ type Config struct {
 	AllowInsecure bool
 	SharedPools   *agentruntime.SharedPools
 	SharedRuntime *agentruntime.PersistentPools
+	LegacyArchive legacyArchiveHandler
 
 	HeartbeatInterval time.Duration
 	MinBackoff        time.Duration
@@ -79,6 +80,10 @@ type Session struct {
 	sharedReceiptCh chan *sharedReceipt
 	sharedReportCh  chan *nodev1.SessionRequest
 	sharedWork      *sharedWorkQueue
+	archiveSlot     chan struct{}
+	archiveResults  chan archiveResult
+	recoverySlot    chan struct{}
+	recoveryResults chan emptyRecoveryResult
 	poolMemoryCh    chan queuedPoolMemory
 	connectionEpoch uint64
 	lastPoolMemory  map[string]*nodev1.SharedDshPoolMemorySample
@@ -141,6 +146,10 @@ func New(cfg Config) *Session {
 		resultCh:        make(chan queuedResult, 64),
 		sharedReceiptCh: make(chan *sharedReceipt, 64),
 		sharedReportCh:  make(chan *nodev1.SessionRequest, 128),
+		archiveSlot:     make(chan struct{}, 1),
+		archiveResults:  make(chan archiveResult, 1),
+		recoverySlot:    make(chan struct{}, 1),
+		recoveryResults: make(chan emptyRecoveryResult, 1),
 		poolMemoryCh:    make(chan queuedPoolMemory, 128),
 	}
 	session.sharedWork = newSharedWorkQueue(session)
@@ -442,6 +451,7 @@ func (s *Session) runOnce(ctx context.Context) error {
 		s.cfg.OnWelcome(welcome)
 	}
 
+	ctx = context.WithValue(ctx, legacyArchivePeer{}, mat.NodeID)
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- s.recvLoop(ctx, stream)
@@ -516,6 +526,20 @@ func (s *Session) sendLoop(ctx context.Context, stream nodev1.NodeControlService
 			if err := stream.Send(&nodev1.SessionRequest{
 				Body: &nodev1.SessionRequest_SharedDshRuntimeReceipt{SharedDshRuntimeReceipt: receipt.SharedDshRuntimeReceipt},
 			}); err != nil {
+				return err
+			}
+		case archived := <-s.archiveResults:
+			if archived.session.Err() != nil || archived.session != ctx {
+				continue
+			}
+			if err := stream.Send(&nodev1.SessionRequest{Body: &nodev1.SessionRequest_LegacyWorkspaceArchiveReceipt{LegacyWorkspaceArchiveReceipt: archived.receipt}}); err != nil {
+				return err
+			}
+		case recovered := <-s.recoveryResults:
+			if recovered.session.Err() != nil || recovered.session != ctx {
+				continue
+			}
+			if err := stream.Send(&nodev1.SessionRequest{Body: &nodev1.SessionRequest_EmptySharedPoolRecoveryReceipt{EmptySharedPoolRecoveryReceipt: recovered.receipt}}); err != nil {
 				return err
 			}
 		case report := <-s.sharedReportCh:
@@ -604,7 +628,27 @@ func (s *Session) sendHello(stream nodev1.NodeControlService_SessionClient, mat 
 		labels["auriga.shared-dsh-runtime"] = "prepare-v1"
 		if s.cfg.SharedRuntime != nil {
 			labels["auriga.shared-dsh-process"] = "persistent-v1"
+			if !s.cfg.AllowInsecure && s.cfg.SharedRuntime.SupportsEmptyRecovery() {
+				labels["auriga.empty-shared-pool-recovery"] = "fenced-v1"
+			}
 		}
+	}
+	if runtime.GOOS == "linux" && !s.cfg.AllowInsecure && s.cfg.Reconciler != nil {
+		prep, ok := s.cfg.Reconciler.Driver.(*agentruntime.Preparing)
+		if ok && prep.Layout != nil && prep.UIDs != nil {
+			if _, ok := prep.Inner.(*agentruntime.Docker); ok {
+				if labels == nil {
+					labels = make(map[string]string, 1)
+				}
+				labels["auriga.legacy-workspace-purge"] = "fenced-v1"
+			}
+		}
+	}
+	if s.cfg.LegacyArchive != nil && !s.cfg.AllowInsecure && goos() == "linux" {
+		if labels == nil {
+			labels = make(map[string]string, 1)
+		}
+		labels["auriga.legacy-workspace-archive"] = "copy-v1"
 	}
 	return stream.Send(&nodev1.SessionRequest{
 		Body: &nodev1.SessionRequest_Hello{Hello: &nodev1.Hello{
@@ -706,6 +750,12 @@ func (s *Session) handleControl(ctx context.Context, msg *nodev1.SessionResponse
 		return nil
 	}
 	s.cfg.Logger.Info("control message received", "type", fmt.Sprintf("%T", msg.Body))
+	if recovery, ok := msg.Body.(*nodev1.SessionResponse_EmptySharedPoolRecoveryIntent); ok {
+		return s.acceptEmptyPoolRecovery(ctx, recovery.EmptySharedPoolRecoveryIntent)
+	}
+	if archive, ok := msg.Body.(*nodev1.SessionResponse_LegacyWorkspaceArchiveIntent); ok {
+		return s.acceptLegacyArchive(ctx, archive.LegacyWorkspaceArchiveIntent)
+	}
 	if _, ok := msg.Body.(*nodev1.SessionResponse_SharedDshResourceView); ok {
 		if s.cfg.SharedRuntime == nil {
 			return fmt.Errorf("shared resource receiver unavailable")

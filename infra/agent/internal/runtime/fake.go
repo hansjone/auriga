@@ -86,6 +86,10 @@ func (f *Fake) Stop(_ context.Context, id string, _ time.Duration) error {
 	return nil
 }
 
+func (f *Fake) RemoveKeepingData(ctx context.Context, id string) error {
+	return f.Remove(ctx, id)
+}
+
 func (f *Fake) Remove(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -455,6 +455,82 @@
         }
       }
     },
+    "DshFreshSharedRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "purgeLegacyInstanceId"
+      ],
+      "properties": {
+        "purgeLegacyInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "DshLegacyArchiveStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planId",
+        "operationId",
+        "state"
+      ],
+      "properties": {
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "not-requested",
+            "requested",
+            "unconfirmed",
+            "verified"
+          ]
+        }
+      }
+    },
+    "DshLegacyPurgeState": {
+      "type": "string",
+      "enum": [
+        "authorized",
+        "awaiting-entry",
+        "queued",
+        "confirmed",
+        "failed"
+      ]
+    },
+    "DshEmptyPoolRecoveryAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "poolId",
+        "stopId",
+        "state"
+      ],
+      "properties": {
+        "poolId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "stopId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "stopping"
+          ]
+        }
+      }
+    },
     "DshRebuildMemberProgress": {
       "type": "object",
       "additionalProperties": false,
@@ -484,6 +560,18 @@
         },
         "workspaceEmpty": {
           "type": "boolean"
+        },
+        "legacyPurgeState": {
+          "$ref": "#/$defs/DshLegacyPurgeState"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "legacyInstanceName": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
         },
         "state": {
           "type": "string",
@@ -670,6 +758,109 @@
         },
         "accepting": {
           "type": "boolean"
+        }
+      }
+    },
+    "DshPoolCapacityStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pools"
+      ],
+      "properties": {
+        "pools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DshPoolObservation"
+          }
+        }
+      }
+    },
+    "DshPoolObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "physicalInstanceId",
+        "mode",
+        "state",
+        "registered",
+        "active"
+      ],
+      "properties": {
+        "physicalInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "mode": {
+          "$ref": "#/$defs/DshInstanceMode"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "ready",
+            "blocked"
+          ]
+        },
+        "registered": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "active": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "memory": {
+          "$ref": "#/$defs/DshPoolMemoryObservation"
+        }
+      }
+    },
+    "DshPoolMemoryObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observedAt",
+        "validUntil",
+        "usedBytes",
+        "limitBytes"
+      ],
+      "properties": {
+        "observedAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "validUntil": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "usedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limitBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "DshMaintenanceImpacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "impacts"
+      ],
+      "properties": {
+        "impacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GuardianImpact"
+          }
         }
       }
     },

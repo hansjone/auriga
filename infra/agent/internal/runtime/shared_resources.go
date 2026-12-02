@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
+	"strings"
 
 	"github.com/hansjone/auriga/infra/agent/internal/observer"
 
@@ -91,6 +93,29 @@ type PoolHistoryFence interface {
 }
 
 func (m *SharedPools) RecoverPool(ctx context.Context, pool string, v PoolResourceVerifier) error {
+	return m.recoverPoolHistory(ctx, pool, "", v, nil)
+}
+
+// sealFrozenPoolHistory handles only the history phase of explicit recovery.
+// The stopped pool remains contaminated and cannot start or admit tasks.
+func (m *SharedPools) sealFrozenPoolHistory(ctx context.Context, pool, request string, v PoolResourceVerifier) error {
+	if !poolUUID.MatchString(request) {
+		return fmt.Errorf("invalid shared recovery request")
+	}
+	return m.recoverPoolHistory(ctx, pool, request, v, nil)
+}
+
+// sealFrozenEmptyPoolHistory uses the Linux XFS adapter only for an explicit
+// recovery request. Wire callers must require platform proof that no active or
+// retired sessions exist; the adapter independently verifies node storage.
+func (m *SharedPools) sealFrozenEmptyPoolHistory(ctx context.Context, pool, request string, v PoolResourceVerifier) error {
+	if !poolUUID.MatchString(request) {
+		return fmt.Errorf("invalid shared recovery request")
+	}
+	return m.recoverPoolHistory(ctx, pool, request, v, emptyPoolHistoryFence{layout: m.Layout})
+}
+
+func (m *SharedPools) recoverPoolHistory(ctx context.Context, pool, request string, v PoolResourceVerifier, history PoolHistoryFence) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, _, e := m.load(pool)
@@ -98,13 +123,26 @@ func (m *SharedPools) RecoverPool(ctx context.Context, pool string, v PoolResour
 		return e
 	}
 	if !s.Contaminated {
+		if request != "" {
+			return fmt.Errorf("shared recovery source is not stopped")
+		}
 		return nil
 	}
 	if poolStopPending(s) || m.stopping[pool] > 0 {
 		return fmt.Errorf("pool stop still in progress")
 	}
-	history, ok := m.Sessions.(PoolHistoryFence)
-	if !ok || v == nil {
+	if m.recovering[pool] {
+		return fmt.Errorf("pool recovery already in progress")
+	}
+	for key := range m.inflight {
+		if strings.HasPrefix(key, pool+"/") {
+			return fmt.Errorf("pool operation still in progress")
+		}
+	}
+	if history == nil {
+		history, _ = m.Sessions.(PoolHistoryFence)
+	}
+	if history == nil || v == nil {
 		return fmt.Errorf("pool history fence unavailable")
 	}
 	fence := s.Fence
@@ -112,14 +150,42 @@ func (m *SharedPools) RecoverPool(ctx context.Context, pool string, v PoolResour
 	for _, b := range s.Bindings {
 		bindings = append(bindings, proto.Clone(b).(*nodev1.SharedDshBinding))
 	}
-	m.mu.Unlock()
-	var err error
-	if !m.stopped(ctx, pool) {
-		err = fmt.Errorf("shared.stop_unconfirmed")
-	} else if err = v.Cleanup(ctx, pool); err == nil {
-		err = history.MakeHistoryReadOnly(ctx, pool, bindings)
+	sort.Slice(bindings, func(i, j int) bool { return bindings[i].GetMemberId() < bindings[j].GetMemberId() })
+	if request != "" {
+		frozen := s.RecoverySource
+		if frozen == nil || frozen.RequestID != request || !sameRecoverySource(poolRecoverySource{frozen.Fence, frozen.Bindings}, poolRecoverySource{fence, bindings}) {
+			return fmt.Errorf("shared recovery source is not current")
+		}
+		if frozen.HistorySealed {
+			return nil
+		}
+	} else if s.RecoverySource != nil {
+		return fmt.Errorf("explicit shared recovery phase required")
 	}
-	m.mu.Lock()
+	if m.recovering == nil {
+		m.recovering = map[string]bool{}
+	}
+	// Serialize cleanup for this pool without preventing a new guardian trip.
+	// The final persisted fence check rejects that superseded recovery.
+	m.recovering[pool] = true
+	defer delete(m.recovering, pool)
+	m.mu.Unlock()
+	err := func() error {
+		defer m.mu.Lock()
+		if !m.stopped(ctx, pool) {
+			return fmt.Errorf("shared.stop_unconfirmed")
+		}
+		if err := v.Cleanup(ctx, pool); err != nil {
+			return err
+		}
+		if err := history.MakeHistoryReadOnly(ctx, pool, bindings); err != nil {
+			return err
+		}
+		if !m.stopped(ctx, pool) {
+			return fmt.Errorf("shared.stop_unconfirmed")
+		}
+		return ctx.Err()
+	}()
 	if err != nil {
 		return err
 	}
@@ -130,8 +196,23 @@ func (m *SharedPools) RecoverPool(ctx context.Context, pool string, v PoolResour
 	if s.Fence != fence {
 		return fmt.Errorf("pool recovery superseded")
 	}
-	s.Contaminated = false
-	s.Active = map[string]string{}
+	// Even a successful read-only adapter cannot authorize execution under a
+	// pre-recovery binding. Future preparation must install a newer epoch.
+	if s.HistoryFence == nil {
+		s.HistoryFence = map[string]*nodev1.SharedDshBinding{}
+	}
+	for _, b := range bindings {
+		s.HistoryFence[b.MemberId] = b
+	}
+	if request != "" {
+		if s.RecoverySource == nil || s.RecoverySource.RequestID != request {
+			return fmt.Errorf("shared recovery request superseded")
+		}
+		s.RecoverySource.HistorySealed = true
+	} else {
+		s.Contaminated = false
+		s.Active = map[string]string{}
+	}
 	return savePool(p, s)
 }
 
@@ -141,6 +222,9 @@ func (m *SharedPools) RecoverPool(ctx context.Context, pool string, v PoolResour
 func (m *SharedPools) RevokeMember(ctx context.Context, pool string, r *nodev1.SharedDshRevocation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.recovering[pool] {
+		return fmt.Errorf("pool recovery already in progress")
+	}
 	if r == nil || r.SchemaVersion != 1 || len(r.ProtoReflect().GetUnknown()) != 0 || !poolUUID.MatchString(r.TenantId) || !poolUUID.MatchString(r.MemberId) || !poolUUID.MatchString(r.PlacementId) || r.Epoch < 1 || r.Epoch > 9007199254740991 || r.Revision < 1 || r.Revision > 9007199254740991 || r.AuthGeneration < 1 || r.AuthGeneration > 9007199254740991 || r.RevokedAt < 0 || r.RevokedAt > 9007199254740991 || (r.Reason != "switch" && r.Reason != "member-disabled") {
 		return fmt.Errorf("invalid member release revocation")
 	}
@@ -151,6 +235,9 @@ func (m *SharedPools) RevokeMember(ctx context.Context, pool string, r *nodev1.S
 	}
 	if s.Tenant != r.TenantId {
 		return fmt.Errorf("shared.binding_mismatch")
+	}
+	if recoveryCandidatesPending(s) {
+		return fmt.Errorf("shared recovery source is frozen")
 	}
 	if m.inflight[pool+"/"+r.MemberId] {
 		return fmt.Errorf("member operation in progress")
@@ -228,6 +315,21 @@ func (m *SharedPools) RevokeMember(ctx context.Context, pool string, r *nodev1.S
 	return savePool(p, s)
 }
 
+func historyFenceAllows(s *poolState, b *nodev1.SharedDshBinding) bool {
+	old := s.HistoryFence[b.MemberId]
+	return old == nil || (b.GetEpoch() > old.GetEpoch() && b.GetRevision() > old.GetRevision())
+}
+
+// taskBindingAvailable is shared by new task admission and ongoing capability checks.
+// Caller must hold m.mu.
+func (m *SharedPools) taskBindingAvailable(s *poolState, b *nodev1.SharedDshBinding) bool {
+	pool := b.PhysicalInstanceId
+	return historyFenceAllows(s, b) && !s.Contaminated && !recoveryCandidatesPending(s) && !poolStopPending(s) && m.stopping[pool] == 0 &&
+		!m.recovering[pool] && s.DedicatedMaintenance == nil &&
+		!m.inflight[pool+"/"+b.MemberId] && !memberOperationBlocked(s, b) &&
+		!proto.Equal(s.Quiesced[b.MemberId], b) && proto.Equal(s.Bindings[b.MemberId], b)
+}
+
 // AdmitTask is an additional node-side budget gate. W remains the authority for
 // 20 registrations, pool expansion and member validity. Persisted in-flight
 // slots are not released on restart; stopped-tree/session cleanup is required.
@@ -244,7 +346,7 @@ func (m *SharedPools) AdmitTask(ctx context.Context, b *nodev1.SharedDshBinding,
 	if s.Active == nil {
 		s.Active = map[string]string{}
 	}
-	if memberOperationBlocked(s, b) || s.Contaminated || s.DedicatedMaintenance != nil || m.inflight[b.PhysicalInstanceId+"/"+b.MemberId] || proto.Equal(s.Quiesced[b.MemberId], b) || !proto.Equal(s.Bindings[b.MemberId], b) {
+	if !m.taskBindingAvailable(s, b) {
 		return fmt.Errorf("pool binding unavailable")
 	}
 	if old := s.Active[b.MemberId]; old != "" {
@@ -283,7 +385,7 @@ func (m *SharedPools) AuthorizePoolStart(ctx context.Context, pool string, views
 	if e != nil {
 		return e
 	}
-	if s.Contaminated || poolStopPending(s) || m.stopping[pool] > 0 || len(s.Bindings) == 0 || v == nil {
+	if s.Contaminated || recoveryCandidatesPending(s) || poolStopPending(s) || m.stopping[pool] > 0 || len(s.Bindings) == 0 || v == nil {
 		return fmt.Errorf("pool cleanup unconfirmed")
 	}
 	for _, op := range s.Operations {
@@ -309,6 +411,9 @@ func (m *SharedPools) AuthorizePoolStart(ctx context.Context, pool string, views
 		b := s.Bindings[view.Binding.MemberId]
 		if !proto.Equal(b, view.Binding) {
 			return fmt.Errorf("shared.binding_mismatch")
+		}
+		if !historyFenceAllows(s, b) {
+			return fmt.Errorf("pool requires a new placement epoch after recovery")
 		}
 		bindings[i] = b
 	}
