@@ -290,6 +290,31 @@ function fixture(
   });
   return { updater, root, dataHome, old, next };
 }
+test('独立安装失败目标包后，下次检查清除当前错误但保留失败历史', async (t) => {
+  const f = fixture(t);
+  const lastAttempt = {
+    channel: 'stable', targetVersion: '2.0.0', result: 'failed', stage: 'extract',
+  };
+  changeUpdateState(f.root, (state) => ({
+    ...state, phase: 'failed', error: 'updateFailed', stage: 'extract',
+    failure: { stage: 'extract', code: 'updateFailed' },
+    downloadedBytes: 3, totalBytes: 3, lastAttempt,
+  }));
+  assert.equal((await f.updater.check()).error, 'updateFailed');
+  install({
+    root: f.root, dataHome: f.dataHome, payload: f.next.dir,
+    platformOrigin: 'https://example.com', smoke: () => {},
+  });
+  const status = await f.updater.check();
+  assert.equal(status.phase, 'idle');
+  assert.equal(status.error, null);
+  assert.equal(status.failure, null);
+  assert.equal(status.stage, null);
+  assert.equal(status.downloadedBytes, 0);
+  assert.equal(status.totalBytes, 0);
+  assert.deepEqual(readUpdateState(f.root).lastAttempt, lastAttempt);
+});
+
 test('成功更新保留数据并提示重启', async (t) => {
   const f = fixture(t);
   await f.updater.check();
