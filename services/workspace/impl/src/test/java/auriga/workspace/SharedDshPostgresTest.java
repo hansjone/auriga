@@ -1975,10 +1975,15 @@ class SharedDshPostgresTest {
       assertTrue(login.binding().getRevision() > current.binding().getRevision());
       assertTrue(
           run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
-      var refresh =
-          auriga.workspace.domain.SharedDshPolicy.intent(
-              login.binding().getPlacementId(), login.binding(), "prepare-empty");
-      assertTrue(run(() -> service.confirmInitial(ack(refresh).setWorkspaceEmpty(true).build())));
+      // Logout preserves ready for a healthy pool. The real logout transaction must
+      // invalidate the old cleanup approval without requiring a new runtime prepare.
+      assertEquals("ready", login.state());
+      assertEquals(login.binding(), command(operation).getBinding());
+      run(
+          () -> {
+            service.recover();
+            return null;
+          });
       var afterLogin = run(() -> admin.progress(batch));
       assertEquals(
           "awaiting-entry",
