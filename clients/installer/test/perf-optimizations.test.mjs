@@ -13,12 +13,17 @@ import {
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { compileHelper, makeExe } from '../scripts/make-exe.mjs';
-import { verifyPackage, verifyPackageAsync } from '../runtime/verify.mjs';
+import {
+  verifyPackage,
+  verifyPackageAsync,
+  verifyPackageManifest,
+} from '../runtime/verify.mjs';
 import {
   readSetupEntry,
   readSetupManifest,
+  unpackSetup,
 } from '../runtime/setup-archive.mjs';
-import { install } from '../runtime/core.mjs';
+import { install, launchEnv } from '../runtime/core.mjs';
 import { extractArchive } from '../runtime/update.mjs';
 import { createControl } from '../runtime/tray-control.mjs';
 import { superviseDsh } from '../runtime/desktop-supervision.mjs';
@@ -207,6 +212,21 @@ test(
     const dataDir = join(base, 'data-grant');
     mkdirSync(dataDir, { recursive: true });
     execFileSync(helper, ['grant-modify', dataDir], { windowsHide: true });
+
+    const lnkPath = join(base, 'Auriga Test.lnk');
+    const targetPath = join(base, 'auriga-desktop.cmd');
+    writeFileSync(targetPath, '@echo off\r\n');
+    execFileSync(
+      helper,
+      ['shortcut-save', lnkPath, targetPath, base, 'Auriga DSH', ''],
+      { windowsHide: true },
+    );
+    assert.ok(existsSync(lnkPath));
+    const readTarget = execFileSync(helper, ['shortcut-get', lnkPath], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim();
+    assert.equal(readTarget.toLowerCase(), targetPath.toLowerCase());
   },
 );
 
@@ -262,3 +282,112 @@ test('readSetupEntry rejects malformed or out-of-bounds ZIP payloads', (t) => {
     /invalid setup zip directory bounds/,
   );
 });
+
+test('verifyPackageManifest validates manifest metadata and archiveVerified install skips full rehash', (t) => {
+  const base = tempBase(t);
+  const { dir: payload, manifest } = buildPayload(base, {
+    name: 'fast',
+    pythonContent: 'py-bin',
+  });
+  const checked = verifyPackageManifest(payload);
+  assert.equal(checked.id, manifest.id);
+
+  // Tampering manifest.id must fail closed even in lightweight mode.
+  const badDir = join(base, 'bad-manifest');
+  const { dir: badPayload } = buildPayload(badDir, { name: 'bad-id' });
+  const raw = JSON.parse(
+    readFileSync(join(badPayload, 'manifest.json'), 'utf8'),
+  );
+  raw.id = '0.0.0-dsh0.0.0-000000000000';
+  writeFileSync(join(badPayload, 'manifest.json'), JSON.stringify(raw));
+  assert.throws(() => verifyPackageManifest(badPayload), /component digest/);
+
+  // archiveVerified + movePayload with runtime/python installs cleanly.
+  const root = join(base, 'root');
+  const dataHome = join(base, 'data');
+  const res = install({
+    payload,
+    root,
+    dataHome,
+    movePayload: true,
+    archiveVerified: true,
+    smoke: () => {},
+  });
+  assert.equal(res.id, manifest.id);
+  assert.ok(
+    existsSync(
+      join(root, 'versions', manifest.id, 'runtime/python/python.exe'),
+    ),
+  );
+});
+
+test('launchEnv with prepareUserPython=false skips creating temporary python-user venv', (t) => {
+  const base = tempBase(t);
+  const { dir: payload } = buildPayload(base, { pythonContent: 'py-bin' });
+  const smokeHome = join(base, 'smoke-home');
+  mkdirSync(smokeHome, { recursive: true });
+  const env = launchEnv(payload, smokeHome, process.env, {
+    prepareUserPython: false,
+  });
+  assert.equal(env.DSH_HOME, smokeHome);
+  assert.equal(env.PIP_CONFIG_FILE, undefined);
+  assert.equal(existsSync(join(smokeHome, 'python-user')), false);
+});
+
+test(
+  'AURZIP02 whole-archive SHA-256 verifies clean parallel extract and rejects tampered exe',
+  { skip: !windows, timeout: 60000 },
+  (t) => {
+    const base = tempBase(t);
+    const stage = join(base, 'stage');
+    mkdirSync(join(stage, 'files'), { recursive: true });
+    // Create >64 files to exercise Stub.cs ExtractParallel worker threads.
+    for (let i = 0; i < 80; i++) {
+      writeFileSync(join(stage, 'files', `f-${i}.txt`), `payload-${i}\n`);
+    }
+    writeFileSync(
+      join(stage, 'install.ps1'),
+      `param([switch]$MovePayload, [switch]$ArchiveVerified)
+$count = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'files') -File).Count
+Write-Output ("count=$count move=$MovePayload verified=$ArchiveVerified")
+`,
+    );
+    const exe = makeExe({ stage, out: join(base, 'setup.exe') });
+    const rawExe = readFileSync(exe);
+    assert.equal(
+      rawExe.toString('ascii', rawExe.length - 16, rawExe.length - 8),
+      'AURZIP02',
+    );
+
+    // Clean silent run verifies whole-archive SHA-256, extracts in parallel and passes flags.
+    const ok = execFileSync(exe, ['/VERYSILENT'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.match(ok, /count=80 move=True verified=True/);
+
+    // Unpack verifies SHA-256 cleanly.
+    const outZip = join(base, 'ok.zip');
+    unpackSetup(exe, outZip);
+    assert.ok(existsSync(outZip));
+
+    // Flip 1 byte in the embedded ZIP payload; both unpackSetup and exe must reject it.
+    const tampered = Buffer.from(rawExe);
+    const zipLen = Number(tampered.readBigInt64LE(tampered.length - 8));
+    const zipStart = tampered.length - 48 - zipLen;
+    tampered[zipStart + Math.floor(zipLen / 2)] ^= 0xff;
+    const badExe = join(base, 'tampered.exe');
+    writeFileSync(badExe, tampered);
+
+    assert.throws(
+      () => unpackSetup(badExe, join(base, 'bad.zip')),
+      /SHA-256 mismatch/,
+    );
+    assert.throws(() =>
+      execFileSync(badExe, ['/VERYSILENT'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      }),
+    );
+  },
+);

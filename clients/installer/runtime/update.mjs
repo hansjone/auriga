@@ -28,7 +28,11 @@ import { spawnSync } from 'node:child_process';
 import { Buffer } from 'node:buffer';
 import { randomUUID, createHash } from 'node:crypto';
 import { verifyRelease, releaseDigest } from './release.mjs';
-import { verifyPackageAsync, sha256File } from './verify.mjs';
+import {
+  verifyPackageAsync,
+  verifyPackageManifest,
+  sha256File,
+} from './verify.mjs';
 import {
   defaultSmoke,
   install,
@@ -868,17 +872,17 @@ export function createUpdater({
           installStage = 'verify-package';
           const verifyConcurrency = background ? 4 : 12;
           try {
-            manifest = await verifyPackageAsync(payload, {
-              concurrency: verifyConcurrency,
-            });
+            manifest = reuse
+              ? await verifyPackageAsync(payload, {
+                  concurrency: verifyConcurrency,
+                })
+              : verifyPackageManifest(payload);
           } catch (error) {
             if (!reuse) throw error;
             // Old reusable subtree may have been damaged on disk; retry full extract.
             rmSync(unpackedDir, { recursive: true, force: true });
             payload = await extract(archive, unpackedDir, { reuse: null });
-            manifest = await verifyPackageAsync(payload, {
-              concurrency: verifyConcurrency,
-            });
+            manifest = verifyPackageManifest(payload);
           }
           if (
             manifest.id !== body.packageId ||
@@ -892,6 +896,7 @@ export function createUpdater({
             payload,
             id: body.packageId,
             preverifiedManifest: manifest,
+            archiveVerified: true,
           });
           prestagedTargetId = body.packageId;
           rmSync(unpackedDir, { recursive: true, force: true });
@@ -920,7 +925,10 @@ export function createUpdater({
           payload = await extract(archive, join(temporary, 'unpacked'));
           progress('verifying', { stage: 'verify-package' });
           installStage = 'verify-package';
-          manifest = await verifyPackageAsync(payload);
+          manifest =
+            extract === extractArchive
+              ? verifyPackageManifest(payload)
+              : await verifyPackageAsync(payload);
           if (
             manifest.id !== body.packageId ||
             manifest.bundleVersion !== body.version
@@ -1462,7 +1470,10 @@ async function applyPendingLocked(
       note('verify-package');
       let manifest;
       try {
-        manifest = await verifyPackageAsync(payload);
+        manifest =
+          useRealExtract && !usedReuse
+            ? verifyPackageManifest(payload)
+            : await verifyPackageAsync(payload);
       } catch (error) {
         if (usedReuse) {
           // An unchanged subtree in the old version may have been damaged on disk.
@@ -1477,7 +1488,9 @@ async function applyPendingLocked(
           });
           note('verify-package');
           try {
-            manifest = await verifyPackageAsync(payload);
+            manifest = useRealExtract
+              ? verifyPackageManifest(payload)
+              : await verifyPackageAsync(payload);
           } catch (fullError) {
             if (!fullError.code || !/^(E[A-Z]+)$/.test(fullError.code)) {
               retain = false;
@@ -1514,7 +1527,7 @@ async function applyPendingLocked(
           checkArchive();
           rmSync(unpacked, { recursive: true, force: true });
           payload = await extract(archive, unpacked, { reuse: null });
-          await verifyPackageAsync(payload);
+          verifyPackageManifest(payload);
         }
         return install({
           root,
@@ -1524,6 +1537,7 @@ async function applyPendingLocked(
           session,
           transfer,
           movePayload: useRealExtract,
+          archiveVerified: useRealExtract,
           preverifiedManifest: useRealExtract ? manifest : null,
           progress: (step) => note(step),
         });

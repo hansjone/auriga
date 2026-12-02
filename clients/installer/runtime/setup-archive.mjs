@@ -1,5 +1,13 @@
 ﻿/** Read the embedded ZIP as data; never execute a downloaded installer for updates. */
-import { openSync, closeSync, readSync, writeSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  openSync,
+  closeSync,
+  readSync,
+  writeSync,
+  statSync,
+  rmSync,
+} from 'node:fs';
 import { Buffer } from 'node:buffer';
 import { inflateRawSync } from 'node:zlib';
 
@@ -9,24 +17,44 @@ function locateZipSlice(fd, size) {
   if (size < 19) throw new Error('invalid setup archive');
   readSync(fd, header, 0, 2, 0);
   readSync(fd, trailer, 0, 16, size - 16);
+  const magic = trailer.toString('ascii', 0, 8);
   const length = Number(trailer.readBigInt64LE(8));
+  if (header.toString('ascii') !== 'MZ')
+    throw new Error('invalid setup archive');
+  if (magic === 'AURZIP02') {
+    if (
+      size < 51 ||
+      !Number.isSafeInteger(length) ||
+      length < 1 ||
+      length > size - 50
+    )
+      throw new Error('invalid setup archive');
+    const sha256 = Buffer.alloc(32);
+    readSync(fd, sha256, 0, 32, size - 48);
+    return {
+      start: size - 48 - length,
+      length,
+      sha256: sha256.toString('hex'),
+    };
+  }
   if (
-    header.toString('ascii') !== 'MZ' ||
-    trailer.toString('ascii', 0, 8) !== 'AURZIP01' ||
+    magic !== 'AURZIP01' ||
     !Number.isSafeInteger(length) ||
     length < 1 ||
     length > size - 18
   )
     throw new Error('invalid setup archive');
-  return { start: size - 16 - length, length };
+  return { start: size - 16 - length, length, sha256: null };
 }
 
 export function unpackSetup(file, output) {
   const input = openSync(file, 'r');
   let destination;
+  let verified = false;
   try {
     const size = statSync(file).size;
-    let { start: position, length } = locateZipSlice(input, size);
+    let { start: position, length, sha256 } = locateZipSlice(input, size);
+    const hash = sha256 ? createHash('sha256') : null;
     destination = openSync(output, 'wx', 0o600);
     const buffer = Buffer.alloc(1024 * 1024);
     while (length > 0) {
@@ -38,15 +66,26 @@ export function unpackSetup(file, output) {
         position,
       );
       if (!count) throw new Error('truncated setup archive');
+      if (hash) hash.update(buffer.subarray(0, count));
       let written = 0;
       while (written < count)
         written += writeSync(destination, buffer, written, count - written);
       length -= count;
       position += count;
     }
+    if (hash && hash.digest('hex') !== sha256)
+      throw new Error('setup payload SHA-256 mismatch');
+    verified = true;
   } finally {
     closeSync(input);
     if (destination !== undefined) closeSync(destination);
+    if (!verified && destination !== undefined) {
+      try {
+        rmSync(output, { force: true });
+      } catch {
+        /* best effort cleanup of corrupt output */
+      }
+    }
   }
 }
 

@@ -20,6 +20,7 @@ Autostart=0
 NoAutostart=0
 Progress=0
 MovePayload=0
+ArchiveVerified=0
 CancelFile=
 
 usage() {
@@ -52,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --no-autostart) NoAutostart=1; shift ;;
     --progress) Progress=1; shift ;;
     --move-payload) MovePayload=1; shift ;;
+    --archive-verified) ArchiveVerified=1; shift ;;
     --cancel-file) CancelFile=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 1 ;;
@@ -74,6 +76,7 @@ fi
 Args=("$Cli" install --payload "$Payload" --root "$InstallDir" --data-home "$DataHome")
 [[ $Progress -eq 1 ]] && Args+=(--progress)
 [[ $MovePayload -eq 1 ]] && Args+=(--move-payload)
+[[ $ArchiveVerified -eq 1 ]] && Args+=(--archive-verified)
 [[ -n "$CancelFile" ]] && Args+=(--cancel-file "$CancelFile")
 [[ -n "$PlatformOrigin" ]] && Args+=(--platform-origin "$PlatformOrigin")
 [[ -n "$PlatformAccessMode" ]] && Args+=(--platform-access-mode "$PlatformAccessMode")

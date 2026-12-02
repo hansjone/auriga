@@ -48,15 +48,46 @@ function Get-DesktopRootSuffix([string]$Root) {
   } finally { $hash.Dispose() }
 }
 
+function Resolve-DesktopWinHelper {
+  if ($env:AURIGA_WIN_HELPER -and (Test-Path -LiteralPath $env:AURIGA_WIN_HELPER -PathType Leaf)) {
+    return $env:AURIGA_WIN_HELPER
+  }
+  $sibling = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime\auriga-win-helper.exe'
+  if (Test-Path -LiteralPath $sibling -PathType Leaf) { return $sibling }
+  return $null
+}
+
 function Initialize-DesktopShortcuts {
+  if (Resolve-DesktopWinHelper) { return }
   if (-not ('Auriga.Windows.DesktopShortcut' -as [type])) {
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'DesktopShortcut.cs')
   }
 }
 
+function Get-DesktopUninstallLabel([string]$Name) {
+  return ([char]0x5378 + [char]0x8f7d + ' ' + $Name)
+}
+
 function Get-DesktopShortcutTarget([string]$Path) {
+  $helper = Resolve-DesktopWinHelper
+  if ($helper) {
+    $out = & $helper 'shortcut-get' $Path 2>$null
+    if ($LASTEXITCODE -eq 0) {
+      return ([string]($out -join "`n")).Trim()
+    }
+  }
   Initialize-DesktopShortcuts
   return [Auriga.Windows.DesktopShortcut]::GetTarget($Path)
+}
+
+function Save-DesktopShortcut([string]$Path, [string]$Target, [string]$Directory, [string]$Description, [string]$Icon) {
+  $helper = Resolve-DesktopWinHelper
+  if ($helper) {
+    & $helper 'shortcut-save' $Path $Target $Directory $Description $Icon 2>$null
+    if ($LASTEXITCODE -eq 0) { return }
+  }
+  Initialize-DesktopShortcuts
+  [Auriga.Windows.DesktopShortcut]::Save($Path, $Target, $Directory, $Description, $Icon)
 }
 
 function Find-DesktopShortcutPath([string]$Directory, [string]$Label, [string]$Target, [string]$Suffix) {

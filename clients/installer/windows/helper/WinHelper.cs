@@ -74,12 +74,13 @@ static class WinHelper
         public string szExeFile;
     }
 
+    [STAThread]
     static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe> ...");
+            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save> ...");
             return 2;
         }
         try
@@ -107,6 +108,14 @@ static class WinHelper
                 case "startup-probe":
                     if (args.Length < 2) return 2;
                     return StartupProbe(args[1]);
+                case "shortcut-get":
+                    if (args.Length < 2) return 2;
+                    Console.WriteLine(Auriga.Windows.DesktopShortcut.GetTarget(args[1]));
+                    return 0;
+                case "shortcut-save":
+                    if (args.Length < 6) return 2;
+                    Auriga.Windows.DesktopShortcut.Save(args[1], args[2], args[3], args[4], args[5]);
+                    return 0;
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -324,11 +333,14 @@ static class WinHelper
         }
         else
         {
+            var dirInfo = new DirectoryInfo(directory);
+            var existingOwner = dirInfo.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+            if (!sid.Equals(existingOwner)) acl.SetOwner(sid);
             var rights = FileSystemRights.ReadAndExecute | FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.WriteAttributes;
             acl.AddAccessRule(new FileSystemAccessRule(sid, rights, inherit, propagate, AccessControlType.Allow));
             var denyWrite = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes;
             acl.AddAccessRule(new FileSystemAccessRule(sid, denyWrite, inherit, propagate, AccessControlType.Deny));
-            new DirectoryInfo(directory).SetAccessControl(acl);
+            dirInfo.SetAccessControl(acl);
         }
         return 0;
     }

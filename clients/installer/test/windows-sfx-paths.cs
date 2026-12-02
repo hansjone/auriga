@@ -21,9 +21,12 @@ static class SfxPaths
             Directory.CreateDirectory(directory);
             using (var file = File.OpenRead(args[1]))
             {
-                file.Seek(-8, SeekOrigin.End);
-                var length = new byte[8]; file.Read(length, 0, 8);
-                using (var slice = new Slice(file, file.Length - 16 - BitConverter.ToInt64(length, 0), BitConverter.ToInt64(length, 0)))
+                file.Seek(-16, SeekOrigin.End);
+                var trailer = new byte[16]; file.Read(trailer, 0, 16);
+                string magic = System.Text.Encoding.ASCII.GetString(trailer, 0, 8);
+                long trailerSize = magic == "AURZIP02" ? 48 : 16;
+                long payloadLen = BitConverter.ToInt64(trailer, 8);
+                using (var slice = new Slice(file, file.Length - trailerSize - payloadLen, payloadLen))
                 using (var zip = new ZipArchive(slice, ZipArchiveMode.Read))
                 {
                     if (args[0] == "legacy")
