@@ -150,8 +150,11 @@ export class Vault {
         safePath(this.file);
         if (!readFileSync(this.file).equals(encrypted))
           throw new Error('vault changed');
-        unlinkSync(this.file);
-        return null;
+        // The unreadable record could be an explicit logout. Restore the
+        // existing signed-out state atomically, including across restarts.
+        const recovered = { manualLoginRequired: true, revocations: [] };
+        await this.save(recovered);
+        return recovered;
       }
     }
     return JSON.parse(plaintext.toString('utf8'));

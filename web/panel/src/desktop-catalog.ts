@@ -602,6 +602,14 @@ export class DesktopCatalog {
       });
   }
 
+  private withdrawDeniedPreview(signal: AbortSignal, error: unknown) {
+    if (!signal.aborted && this.preview && isCatalogAccessError(error)) {
+      this.clearPreview();
+      this.queuedWork = undefined;
+      this.emit();
+    }
+  }
+
   private clearPreview() {
     this.previewNavigation?.controller.abort();
     this.previewNavigation = undefined;
@@ -997,7 +1005,7 @@ export class DesktopCatalog {
           installations.localInventory[provider] === 'unknown' &&
           !rows.has(row.id)
         )
-          rows.set(row.id, row);
+          rows.set(row.id, { ...row, lastKnown: true });
       }
       installations.localResources = [...rows.values()];
     }
@@ -1164,6 +1172,7 @@ export class DesktopCatalog {
               throw new Error('invalid');
             result.set(pack.id, version);
           } catch (error) {
+            this.withdrawDeniedPreview(signal, error);
             // The default can be withdrawn between the catalog and version reads.
             if (catalogStatus(error) !== 404) throw error;
           }
@@ -1272,15 +1281,7 @@ export class DesktopCatalog {
         // occupy the host. Still attempt inventory if the list was denied/down.
         const inventory = () =>
           this.readInstallations(signal).catch((error: unknown) => {
-            if (
-              !signal.aborted &&
-              this.preview &&
-              isCatalogAccessError(error)
-            ) {
-              this.clearPreview();
-              this.queuedWork = undefined;
-              this.emit();
-            }
+            this.withdrawDeniedPreview(signal, error);
             throw error;
           });
         const pair = await readInstallationsWithMarket(

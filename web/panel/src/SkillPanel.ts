@@ -1353,11 +1353,6 @@ export class SkillPanel {
   private nativeObservation(pack: Package, version?: Version) {
     const kind = this.resourceKind(pack);
     const inventory = this.desktop?.snapshot?.installations;
-    if (
-      inventory?.localInventory?.[kind === 'plugin' ? 'plugins' : 'skills'] ===
-      'unknown'
-    )
-      return { state: 'unknown' as const };
     const manifestName =
       version?.manifest?.kind === 'plugin'
         ? version.manifest.plugin?.packageName
@@ -1371,11 +1366,17 @@ export class SkillPanel {
           pack.market?.packageName ??
           pack.name)
         : (version?.manifest?.name ?? pack.name);
-    return (
-      nativeIndex(inventory)?.byName[kind].get(nativeName) ??
-      version?.localObservation ??
-      pack.localObservation
-    );
+    const local = nativeIndex(inventory)?.byName[kind].get(nativeName);
+    if (
+      inventory?.localInventory?.[kind === 'plugin' ? 'plugins' : 'skills'] ===
+      'unknown'
+    ) {
+      // Skill discovery combines native and private providers. A result from
+      // the current read is still positive evidence when its peer is offline.
+      if (kind === 'skill' && local && !local.lastKnown) return local;
+      return { state: 'unknown' as const };
+    }
+    return local ?? version?.localObservation ?? pack.localObservation;
   }
 
   private pluginReadOnlyLabel(

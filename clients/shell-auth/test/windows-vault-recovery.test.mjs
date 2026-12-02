@@ -1,12 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  mkdtempSync,
-  rmSync,
-  existsSync,
-  writeFileSync,
-  readFileSync,
-} from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildHelper } from '../windows/build.mjs';
@@ -23,9 +17,12 @@ test(
       buildHelper(join(dir, 'helper.exe')),
     );
     const bad = Buffer.from('not a DPAPI blob');
-    writeFileSync(vault.file, bad);
     assert.equal(await vault.load(), null);
-    assert.equal(existsSync(vault.file), false);
+    writeFileSync(vault.file, bad);
+    const recovered = { revocations: [], manualLoginRequired: true };
+    assert.deepEqual(await vault.load(), recovered);
+    const reopened = new Vault(vault.directory, vault.helper);
+    assert.deepEqual(await reopened.load(), recovered);
     const fresh = { revocations: [], manualLoginRequired: false };
     await vault.save(fresh);
     assert.deepEqual(await vault.load(), fresh);

@@ -333,7 +333,7 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   expect(fetch.mock.calls).toHaveLength(4);
 });
 
-it.each(['wrong-owner', '401', '403'])(
+it.each(['wrong-owner', '401', '403', 'manifest-403'])(
   'withdraws single-page previews immediately on %s even with a pending manifest',
   async (denial) => {
     const f = desktopFixture();
@@ -378,6 +378,15 @@ it.each(['wrong-owner', '401', '403'])(
     expect(
       fetch.mock.calls.filter(([path]) => path.startsWith('catalog/packages?')),
     ).toHaveLength(1);
+    if (denial === 'manifest-403') {
+      finishManifest(json({}, 403));
+      await flushPromises();
+      expect(w.find('.resource-card').exists()).toBe(false);
+      finishInventory(json({ identity: desktopOwner, items: [] }));
+      await flushPromises();
+      expect(w.find('.resource-card').exists()).toBe(false);
+      return;
+    }
     finishInventory(
       denial === 'wrong-owner'
         ? json({ identity: { ...desktopOwner, ownerId: id(99) }, items: [] })
@@ -390,6 +399,39 @@ it.each(['wrong-owner', '401', '403'])(
     expect(w.find('.resource-card').exists()).toBe(false);
   },
 );
+
+it('shows a skill found in this read even when the other local provider is unavailable', async () => {
+  const f = desktopFixture();
+  const pack = {
+    ...f.pack,
+    kind: 'skill',
+    name: 'field-skill',
+    market: { version: '1.0.0', tags: [] },
+  };
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [],
+        localInventory: { plugins: 'available', skills: 'unknown' },
+        localResources: [
+          {
+            id: 'skill:field-skill',
+            name: 'field-skill',
+            kind: 'skill',
+            state: 'installed',
+            version: '1.0.0',
+          },
+        ],
+      });
+    return json({ items: [pack], total: 1 });
+  });
+  const w = await render('skill', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(w.get('.resource-card-action').text()).toBe('Installed');
+  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+});
 
 it.each([
   ['1.2.0', 'available', 'Update available · 1.2.0 → 1.3.0'],

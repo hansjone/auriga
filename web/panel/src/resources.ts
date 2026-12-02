@@ -12,6 +12,7 @@ export interface LocalObservation {
   active?: boolean;
 }
 export interface LocalResource {
+  lastKnown?: true;
   id: string;
   kind: 'plugin' | 'skill';
   name: string;
