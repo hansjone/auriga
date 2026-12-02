@@ -5,28 +5,28 @@
  * login-fallback, and exit cleanly. Uses notify-send instead of a system tray
  * icon until a native indicator is added.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
+  realpathSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { once } from 'node:events';
+import { Buffer } from 'node:buffer';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
-import { createHash } from 'node:crypto';
+import { createConnection, createServer } from 'node:net';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import {
-  clearInterval,
-  clearTimeout,
-  setInterval,
-  setTimeout,
-} from 'node:timers';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const BRAND = 'Auriga DSH';
@@ -90,13 +90,25 @@ function authorizationUrl(line) {
   return null;
 }
 
-async function openUi(url) {
+async function openUi(dir, url) {
+  // The validated URL alphabet contains no HTML attribute delimiters. External
+  // opener and browser processes see only the name of this private local file.
+  const file = join(dir, 'handoff-' + randomUUID() + '.html');
+  writeFileSync(
+    file,
+    '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
+      url.href +
+      '">',
+    { flag: 'wx', mode: 0o600 },
+  );
+  const clean = () => rmSync(file, { force: true });
+  const timer = setTimeout(clean, 60000);
+  timer.unref();
+  const target = pathToFileURL(file).href;
   for (const [command, args] of [
-    ['xdg-open', [url.href]],
-    ['gio', ['open', url.href]],
+    ['xdg-open', [target]],
+    ['gio', ['open', target]],
   ]) {
-    // Browser programs can echo their arguments on failure. Keep the login URL
-    // out of both diagnostics and notifications, including the fallback path.
     const browser = spawn(command, args, { detached: true, stdio: 'ignore' });
     browser.unref();
     try {
@@ -106,6 +118,8 @@ async function openUi(url) {
       // The desktop may provide only one of these launchers.
     }
   }
+  clearTimeout(timer);
+  clean();
   notify(
     '无法打开默认浏览器。请配置桌面默认浏览器并安装 xdg-utils 或 gio，然后再次点击 Auriga DSH。',
   );
@@ -138,104 +152,119 @@ function cliPath(root) {
   );
 }
 
-function lockPath(root) {
+function sessionDirectory(root) {
+  const uid = process.getuid();
   const digest = createHash('sha256')
-    .update(resolve(root).toLowerCase())
+    .update(realpathSync(root))
     .digest('hex')
-    .slice(0, 16);
-  const dir = join(
-    process.env.XDG_RUNTIME_DIR || '/tmp',
-    'auriga-desktop-tray',
-  );
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return join(dir, `lock-${digest}`);
+    .slice(0, 24);
+  const name = 'auriga-tray-' + uid + '-' + digest;
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  const parent = runtime && lstatSync(runtime, { throwIfNoEntry: false });
+  const privateRuntime =
+    parent?.isDirectory() &&
+    parent.uid === uid &&
+    (parent.mode & 0o777) === 0o700 &&
+    resolve(runtime) === runtime &&
+    Buffer.byteLength(join(runtime, name, 'control.sock')) < 108;
+  const dir = join(privateRuntime ? runtime : '/tmp', name);
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700)
+    throw new Error('桌面运行目录必须仅供当前用户访问。');
+  return dir;
 }
 
-function acquireSingleton(root) {
-  const file = lockPath(root);
-  const fd = openSync(file, 'a+', 0o600);
+function clearHandoffs(dir) {
+  for (const name of readdirSync(dir)) {
+    if (/^handoff-[a-f0-9-]+\.html$/.test(name))
+      rmSync(join(dir, name), { force: true });
+  }
+}
+
+async function request(socketPath, command) {
+  const socket = createConnection(socketPath);
+  socket.once('connect', () => socket.write(command));
+  socket.setTimeout(command === 's' ? 35000 : 4000, () =>
+    socket.destroy(new Error('桌面进程没有确认请求。')),
+  );
   try {
-    // Route another desktop click to the existing launcher.
-    const previous = readFileSync(file, 'utf8').trim();
-    if (previous) {
-      const pid = Number(previous);
-      if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid) {
-        let ownerAlive = false;
-        try {
-          process.kill(pid, 0);
-          ownerAlive = true;
-        } catch (error) {
-          if (error.code !== 'ESRCH') throw error;
-        }
-        if (ownerAlive) {
-          // An activation request contains no URL or credentials.
-          closeSync(openSync(file + '.open-' + pid, 'a', 0o600));
-          closeSync(fd);
-          return null;
-        }
+    for await (const reply of socket) {
+      if (reply.toString() === '1') return;
+      break;
+    }
+    throw new Error('桌面进程未接受请求。');
+  } finally {
+    socket.destroy();
+  }
+}
+
+async function desktop(root, stop) {
+  const dir = sessionDirectory(root);
+  const socketPath = join(dir, 'control.sock');
+  const fd = openSync(join(dir, 'owner.lock'), 'a', 0o600);
+  try {
+    const deadline = Date.now() + 4000;
+    for (;;) {
+      // flock locks this open file description, shared with fd 3 in the helper.
+      // The kernel releases it when the tray exits, even after SIGKILL.
+      const result = spawnSync('/usr/bin/flock', ['-n', '-E', '75', '3'], {
+        stdio: ['ignore', 'ignore', 'ignore', fd],
+      });
+      if (result.status === 0) break;
+      if (result.status !== 75)
+        throw new Error('桌面实例锁不可用，请检查系统的 util-linux flock。');
+      try {
+        await request(socketPath, stop ? 's' : 'o');
+        return;
+      } catch (error) {
+        if (
+          !['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE'].includes(
+            error.code,
+          ) ||
+          Date.now() >= deadline
+        )
+          throw error;
+        await delay(40);
       }
     }
-    writeFileSync(file, String(process.pid));
-  } catch (error) {
+    // Only the lock owner can retire files left by a crashed launcher.
+    rmSync(socketPath, { force: true });
+    clearHandoffs(dir);
+    if (!stop) await runTray(root, dir, socketPath);
+  } finally {
     closeSync(fd);
-    throw error;
   }
-  return () => {
-    try {
-      writeFileSync(file, '');
-    } catch {
-      /* ignore */
-    }
-    closeSync(fd);
-  };
 }
 
-function stopSignalFile(root) {
-  return join(
-    process.env.XDG_RUNTIME_DIR || '/tmp',
-    'auriga-desktop-tray',
-    `stop-${createHash('sha256').update(resolve(root)).digest('hex').slice(0, 16)}`,
-  );
-}
-
-async function requestStop(root) {
-  const file = stopSignalFile(root);
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, String(Date.now()), { mode: 0o600 });
-  // Wait briefly for a running tray to notice; uninstall continues regardless.
-  await delay(1500);
-}
-
-async function runTray(root) {
+async function runTray(root, dir, socketPath) {
   if (!existsSync(join(root, 'install.json')))
     throw new Error('desktop installation missing');
-  const release = acquireSingleton(root);
-  if (!release) return;
-  const openFile = lockPath(root) + '.open-' + process.pid;
-  let launcher = null;
+  let launcher;
   let stopping = false;
-  const stopFile = stopSignalFile(root);
-
-  const send = (command) => {
-    if (!launcher || launcher.killed || !launcher.stdin?.writable) return;
-    try {
-      launcher.stdin.write(command + '\n');
-    } catch {
-      /* ignore */
-    }
-  };
-
   let killTimer;
+  const stopClients = new Set();
+  function killGroup() {
+    if (!launcher?.pid) return;
+    try {
+      process.kill(-launcher.pid, 'SIGKILL');
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
+  }
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
-    send('stop');
-    killTimer = setTimeout(() => launcher?.kill('SIGTERM'), 8000);
+    launcher?.stdin.end('stop\n');
+    // The runtime owns normal shutdown (5s DSH grace + 5s tree cleanup).
+    // Only a stuck launcher and its isolated group need this final fallback.
+    killTimer = setTimeout(killGroup, 30000);
     killTimer.unref();
   };
-
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
 
   let platformState;
   let dshUrl;
@@ -245,87 +274,103 @@ async function runTray(root) {
     openRequested = false;
     const url = new URL(dshUrl);
     if (platformState !== 'authenticated') url.hash = 'auriga=platform-login';
-    void openUi(url);
-  };
-  const watcher = setInterval(() => {
-    if (existsSync(stopFile) && readFileSync(stopFile, 'utf8').trim())
-      shutdown();
-    if (existsSync(openFile)) {
-      rmSync(openFile, { force: true });
-      openRequested = true;
-      maybeOpen();
-    }
-  }, 500);
-  watcher.unref();
-
-  launcher = spawn(
-    nodeBin(root),
-    [
-      cliPath(root),
-      'launch',
-      '--root',
-      root,
-      '--stdin-control',
-      '--',
-      '--no-open',
-      '--port',
-      String(PORT),
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  );
-  const lines = createInterface({
-    input: launcher.stdout,
-    crlfDelay: Infinity,
-  });
-  lines.on('line', (line) => {
-    if (line.startsWith('@@auriga ')) {
-      let event;
-      try {
-        event = JSON.parse(line.slice('@@auriga '.length));
-      } catch {
-        return;
-      }
-      if (event?.event === 'platform' && typeof event.state === 'string') {
-        platformState = event.state;
-        maybeOpen();
-      }
-      if (event?.event === 'fallback-login' && event.opened)
-        notify('已打开平台登录页');
-    } else {
-      const url = authorizationUrl(line);
-      if (url) {
-        dshUrl = url;
-        maybeOpen();
-      }
-    }
-  });
-
-  const errors = createInterface({
-    input: launcher.stderr,
-    crlfDelay: Infinity,
-  });
-  errors.on('line', (line) => {
-    const safe = stripVTControlCharacters(line).replace(
-      /token=\S+/gi,
-      'token=[已隐藏]',
+    void openUi(dir, url).catch(() =>
+      notify('无法创建私有浏览器入口，请检查桌面运行目录。'),
     );
-    process.stderr.write(safe + '\n');
+  };
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    socket.setTimeout(4000, () => socket.destroy());
+    socket.once('data', (data) => {
+      if (data.toString() === 's') {
+        socket.setTimeout(0);
+        stopClients.add(socket);
+        socket.once('close', () => stopClients.delete(socket));
+        shutdown();
+      } else if (data.toString() === 'o' && !stopping) {
+        openRequested = true;
+        maybeOpen();
+        socket.end('1');
+      } else socket.end('0');
+    });
   });
-
+  server.listen(socketPath);
+  await once(server, 'listening');
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
   try {
-    const [code] = await once(launcher, 'close');
+    launcher = spawn(
+      nodeBin(root),
+      [
+        cliPath(root),
+        'launch',
+        '--root',
+        root,
+        '--stdin-control',
+        '--',
+        '--no-open',
+        '--port',
+        String(PORT),
+      ],
+      { detached: true, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    launcher.stdin.on('error', () => {}); // EPIPE if the runtime already exited.
+    const lines = createInterface({
+      input: launcher.stdout,
+      crlfDelay: Infinity,
+    });
+    lines.on('line', (line) => {
+      if (line.startsWith('@@auriga ')) {
+        let event;
+        try {
+          event = JSON.parse(line.slice('@@auriga '.length));
+        } catch {
+          return;
+        }
+        if (event?.event === 'platform' && typeof event.state === 'string') {
+          platformState = event.state;
+          maybeOpen();
+        }
+        if (event?.event === 'fallback-login' && event.opened)
+          notify('已打开平台登录页');
+      } else {
+        const url = authorizationUrl(line);
+        if (url) {
+          dshUrl = url;
+          maybeOpen();
+        }
+      }
+    });
+
+    const errors = createInterface({
+      input: launcher.stderr,
+      crlfDelay: Infinity,
+    });
+    errors.on('line', (line) => {
+      const safe = stripVTControlCharacters(line).replace(
+        /token=\S+/gi,
+        'token=[已隐藏]',
+      );
+      process.stderr.write(safe + '\n');
+    });
+
+    // Descendants may still own stdout/stderr after a launcher failure.
+    const [code] = await once(launcher, 'exit');
+    killGroup();
+    launcher.stdout.destroy();
+    launcher.stderr.destroy();
     if (!stopping) {
       notify(`Desktop 已退出 (${code ?? 'signal'})`);
       process.exitCode = code ?? 1;
     }
   } finally {
-    clearInterval(watcher);
     clearTimeout(killTimer);
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
-    rmSync(openFile, { force: true });
-    if (existsSync(stopFile)) writeFileSync(stopFile, '');
-    release();
+    const closed = new Promise((resolve) => server.close(resolve));
+    clearHandoffs(dir);
+    for (const socket of stopClients) socket.end('1');
+    await closed;
   }
 }
 
@@ -338,8 +383,7 @@ const root = resolve(
 );
 
 try {
-  if (args.stop) await requestStop(root);
-  else await runTray(root);
+  await desktop(root, args.stop);
 } catch (error) {
   console.error(error.message || error);
   process.exit(1);
