@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const marketLicense = readFileSync(
   new URL('./DSH-MARKET-LICENSE.txt', import.meta.url),
@@ -10,12 +11,15 @@ export default defineConfig({
   test: { environment: 'jsdom', css: true, clearMocks: true },
   build: {
     rollupOptions: {
-      output: { banner: `/*!\n${marketLicense}\n*/` },
-    },
-    lib: {
-      entry: 'src/index.ts',
-      formats: ['es'],
-      fileName: 'auriga-team-panel',
+      // The host loads this module directly. Preserve its exports and emit a
+      // compact production file under the stable name used by signed packages.
+      input: fileURLToPath(new URL('./src/index.ts', import.meta.url)),
+      preserveEntrySignatures: 'strict',
+      output: {
+        format: 'es',
+        entryFileNames: 'auriga-team-panel.js',
+        banner: `/*!\n${marketLicense}\n*/`,
+      },
     },
   },
 });
