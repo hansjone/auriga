@@ -206,7 +206,7 @@ export function createMemwikiServer(wiki: Memwiki | undefined, secrets?: SecretS
       heading: z.string().optional().describe('section 要替换的标题；append 时表示追加到这一节末尾'),
       meta: z.record(z.string(), z.unknown()).optional().describe('页头字段对象，如 {"type":"howto","tags":["windows"]}；tags/aliases 必须是字符串数组；值为 null 表示删除该字段'),
       title: z.string().optional().describe('页面标题；create 必填，任何模式均可修改'),
-      summary: z.string().optional().describe('一句话摘要（≤120 个字符，须能独立理解，会出现在记忆库目录里）。create 必填，任何模式均可修改'),
+      summary: z.string().optional().describe('一句话摘要（≤120 个字符，超了会被拒；须能独立理解，会出现在记忆库目录里）。create 必填，任何模式均可修改'),
       force: z.boolean().optional().describe('create：确实是不同主题时跳过相似拦截；必须写明 reason'),
       reason: z.string().describe('为什么写/改，会记进日志和 git 提交'),
       source: z.string().optional().describe('依据，如 session:claude/<会话ID>、file:netx/README.md、url:https://...'),
