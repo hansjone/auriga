@@ -477,10 +477,8 @@ export function catalogService(options) {
       if (
         !allowInstalling &&
         installingPlugins.has(row.resource.identity.packageId)
-      ) {
-        row.pluginObservation = { state: 'unknown' };
+      )
         continue;
-      }
       /** @type {any} */ let actual = { state: 'unknown' };
       try {
         const { packageId, versionId } = row.resource.identity;
