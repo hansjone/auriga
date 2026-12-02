@@ -1,3 +1,5 @@
+-- auriga:destructive
+-- Existing queued deletions are reclassified and the accepted job/state values change.
 -- A successful target entry and a separate administrator confirmation precede irreversible cleanup.
 ALTER TABLE shared_dsh_legacy_purge
     ADD COLUMN inherited_job boolean NOT NULL DEFAULT false,
