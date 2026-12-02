@@ -10,7 +10,9 @@ import { JSDOM } from 'jsdom';
 async function fixture(http, options = {}) {
   const api = undefined,
     locale = options.locale ?? 'zh';
-  const dom = new JSDOM('<!doctype html>', { url: 'http://127.0.0.1:12345/' });
+  const dom = new JSDOM('<!doctype html>', {
+    url: options.url ?? 'http://127.0.0.1:12345/',
+  });
   if (options.hash) dom.window.history.replaceState(null, '', options.hash);
   if (options.skipped)
     dom.window.sessionStorage.setItem('auriga.login.skipped', '1');
@@ -1073,24 +1075,27 @@ test('desktop updates stay in the sidebar as availability, byte progress, restar
   let desktop = null;
   let reads = 0;
   const actions = [];
-  const f = await fixture(async (url, init = {}) => {
-    if (!String(url).endsWith('/auriga/settings/desktop'))
-      return { ok: false, status: 404 };
-    if (init.method === 'POST') {
-      actions.push(JSON.parse(init.body).action);
-      if (actions.at(-1) === 'update')
-        desktop = {
-          ...desktop,
-          transferActive: true,
-          phase: 'downloading',
-          downloadedBytes: 8,
-          totalBytes: 100,
-        };
-      return { ok: true, json: async () => desktop };
-    }
-    reads++;
-    return { ok: true, json: async () => ({ desktop }) };
-  });
+  const f = await fixture(
+    async (url, init = {}) => {
+      if (!String(url).endsWith('/auriga/settings/desktop'))
+        return { ok: false, status: 404 };
+      if (init.method === 'POST') {
+        actions.push(JSON.parse(init.body).action);
+        if (actions.at(-1) === 'update')
+          desktop = {
+            ...desktop,
+            transferActive: true,
+            phase: 'downloading',
+            downloadedBytes: 8,
+            totalBytes: 100,
+          };
+        return { ok: true, json: async () => desktop };
+      }
+      reads++;
+      return { ok: true, json: async () => ({ desktop }) };
+    },
+    { url: 'https://instance.example.com:8443/' },
+  );
   const update = async (wide = true) =>
     all(await f.renderLauncher({ wide })).find(
       (node) => node.props.className === 'auriga-sidebar-update',

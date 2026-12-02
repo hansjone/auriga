@@ -2743,12 +2743,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         function useDesktopUpdate() {
           const [desktop, setDesktop] = React.useState(desktopSnapshot);
           React.useEffect(() => {
-            if (
-              !['127.0.0.1', '[::1]', 'localhost'].includes(
-                window.location.hostname,
-              )
-            )
-              return;
             desktopListeners.add(setDesktop);
             setDesktop(desktopSnapshot);
             if (!desktopPolling) {
