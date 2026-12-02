@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -20,9 +21,23 @@ const windowsClientPrefix = "auriga-client-windows-"
 const windowsBuildNodePath = "build-node/node.exe"
 const windowsBuildNodePin = "scripts/client-release/build-node.json"
 
+const linuxClientPrefix = "auriga-client-linux-"
+
+type desktopKitPlatform struct{ Target, Prefix, Node string }
+
+var windowsDesktopKit = desktopKitPlatform{"win-x64", windowsClientPrefix, windowsBuildNodePath}
+var linuxDesktopKit = desktopKitPlatform{"linux-x64", linuxClientPrefix, "build-node/bin/node"}
+
+func hostDesktopKit() desktopKitPlatform {
+	if runtime.GOOS == "linux" {
+		return linuxDesktopKit
+	}
+	return windowsDesktopKit
+}
+
 var windowsBuildNodeVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-type windowsReleaseInput struct {
+type desktopReleaseInput struct {
 	Schema       int    `json:"schemaVersion"`
 	Version      string `json:"version"`
 	Platform     string `json:"platform"`
@@ -31,13 +46,15 @@ type windowsReleaseInput struct {
 	BuildNodeSHA string `json:"buildNodeSha256"`
 }
 
-type windowsClientManifest struct {
-	Schema    int               `json:"schema"`
-	Platform  string            `json:"platform"`
-	BuildNode string            `json:"buildNode"`
-	LockSHA   string            `json:"lockSha256"`
-	Locks     map[string]string `json:"locks"`
-	Files     []struct {
+type desktopKitManifest struct {
+	Schema              int               `json:"schema"`
+	Platform            string            `json:"platform"`
+	BuildNode           string            `json:"buildNode"`
+	BuildNodeArchiveSHA string            `json:"buildNodeArchiveSha256"`
+	Requires            []string          `json:"requires"`
+	LockSHA             string            `json:"lockSha256"`
+	Locks               map[string]string `json:"locks"`
+	Files               []struct {
 		Path string `json:"path"`
 		Size int64  `json:"bytes"`
 		SHA  string `json:"sha256"`
@@ -47,13 +64,15 @@ type windowsClientManifest struct {
 
 // Same lock paths and canonical key order as scripts/client-release/inputs.mjs.
 // Hash the raw files because the Windows tool checks the exact checkout bytes.
-func windowsReleaseLocks(ctx context.Context, root, dshVersion string) (map[string]string, error) {
+func desktopReleaseLocks(ctx context.Context, root, dshVersion string, platform desktopKitPlatform) (map[string]string, error) {
 	names := []string{
 		"package.json", "pnpm-workspace.yaml", ".npmrc", "web/pnpm-lock.yaml",
 		"clients/dsh-plugin/package.json", "clients/dsh-plugin/package-lock.json",
-		"clients/installer/upstream.json", "clients/installer/locks/python-win-x64.json",
-		"clients/installer/locks/git-win-x64.json",
+		"clients/installer/upstream.json", "clients/installer/locks/python-" + platform.Target + ".json",
 		"clients/installer/locks/dsh-" + dshVersion + ".package-lock.json",
+	}
+	if platform == windowsDesktopKit {
+		names = append(names, "clients/installer/locks/git-win-x64.json")
 	}
 	for _, base := range []string{"web", "clients"} {
 		entries, err := os.ReadDir(filepath.Join(root, base))
@@ -84,18 +103,18 @@ func windowsReleaseLocks(ctx context.Context, root, dshVersion string) (map[stri
 	return locks, nil
 }
 
-func verifyWindowsRelease(ctx context.Context, archive, expectedSHA, source, public, scratch string) (windowsReleaseInput, error) {
-	var release windowsReleaseInput
+func verifyDesktopKit(ctx context.Context, archive, expectedSHA, source, public, scratch string, platform desktopKitPlatform) (desktopReleaseInput, error) {
+	var release desktopReleaseInput
 	base := filepath.Base(archive)
 	stem := strings.TrimSuffix(base, ".tar")
-	lockSHA, ok := strings.CutPrefix(stem, windowsClientPrefix)
+	lockSHA, ok := strings.CutPrefix(stem, platform.Prefix)
 	if !strings.HasSuffix(base, ".tar") || !ok || !hex64.MatchString(lockSHA) || !hex64.MatchString(expectedSHA) {
-		return release, errors.New("需要 auriga-client-windows-<锁SHA256>.tar 及批准的完整归档摘要")
+		return release, fmt.Errorf("需要 %s<锁SHA256>.tar 及批准的完整归档摘要", platform.Prefix)
 	}
 
 	// Read the transferred tar without creating its tens of thousands of files
 	// on the maintainer's disk. Keep only the signed metadata and file hashes.
-	meta, err := os.MkdirTemp(scratch, "windows-metadata-")
+	meta, err := os.MkdirTemp(scratch, "desktop-metadata-")
 	if err != nil {
 		return release, err
 	}
@@ -130,25 +149,34 @@ func verifyWindowsRelease(ctx context.Context, archive, expectedSHA, source, pub
 			continue
 		}
 		if seen[name] || len(seen) >= 200000 || h.Size < 0 || h.Size > (128<<30)-size {
-			return release, errors.New("Windows tar 的根目录、重复路径或大小无效")
+			return release, errors.New("桌面套件 tar 的根目录、重复路径或大小无效")
 		}
 		seen[name] = true
 		name, ok := strings.CutPrefix(name, stem+"/")
 		if !ok {
-			return release, errors.New("Windows tar 的根目录与归档名称不一致")
+			return release, errors.New("桌面套件 tar 的根目录与归档名称不一致")
 		}
-		if err := portablePath(portable, name); err != nil {
-			return release, err
+		if platform == windowsDesktopKit {
+			if err := portablePath(portable, name); err != nil {
+				return release, err
+			}
+		} else {
+			if !safeRelative(name) || h.Mode&07000 != 0 {
+				return release, fmt.Errorf("Linux tar 的路径或权限无效 %q", name)
+			}
+			if name == platform.Node && (h.Mode&0100 == 0 || h.Typeflag != tar.TypeReg) {
+				return release, errors.New("Linux 构建 Node 必须是可执行文件")
+			}
 		}
 		if h.Typeflag == tar.TypeDir {
 			continue
 		}
 		if h.Typeflag != tar.TypeReg {
-			return release, errors.New("Windows tar 含链接或特殊文件")
+			return release, errors.New("桌面套件 tar 含链接或特殊文件")
 		}
 		if limit, ok := limits[name]; ok {
 			if h.Size > limit {
-				return release, fmt.Errorf("Windows 发行元数据超限 %s", name)
+				return release, fmt.Errorf("桌面发行元数据超限 %s", name)
 			}
 			raw, err := io.ReadAll(tarReader)
 			if err != nil {
@@ -172,7 +200,7 @@ func verifyWindowsRelease(ctx context.Context, archive, expectedSHA, source, pub
 	for {
 		n, err := stream.Read(padding[:])
 		if len(bytes.Trim(padding[:n], "\x00")) != 0 {
-			return release, errors.New("Windows tar 结束标记后包含数据")
+			return release, errors.New("桌面套件 tar 结束标记后包含数据")
 		}
 		if err == io.EOF {
 			break
@@ -182,7 +210,7 @@ func verifyWindowsRelease(ctx context.Context, archive, expectedSHA, source, pub
 		}
 	}
 	if fmt.Sprintf("%x", archiveHash.Sum(nil)) != expectedSHA {
-		return release, errors.New("完整 Windows tar 摘要与转运批准值不符")
+		return release, errors.New("完整 桌面套件 tar 摘要与转运批准值不符")
 	}
 	if err := verifySignature(meta, public); err != nil {
 		return release, err
@@ -192,7 +220,7 @@ func verifyWindowsRelease(ctx context.Context, archive, expectedSHA, source, pub
 		return release, err
 	}
 	if actual, err := publicFingerprint(filepath.Join(meta, "release-public.pem")); err != nil || actual != expectedKey {
-		return release, errors.New("Windows tar 公钥与本次发行公钥不一致")
+		return release, errors.New("桌面套件 tar 公钥与本次发行公钥不一致")
 	}
 	manifestBytes, err := smallFileContext(ctx, filepath.Join(meta, "windows-client.json"), limits["windows-client.json"])
 	if err != nil {
@@ -209,21 +237,21 @@ func verifyWindowsRelease(ctx context.Context, archive, expectedSHA, source, pub
 		return release, err
 	}
 	if string(sums) != fmt.Sprintf("%s  client-inputs-release.json\n%s  windows-client.json\n", releaseSHA, manifestSHA) {
-		return release, errors.New("Windows 签名清单与内部元数据不一致")
+		return release, errors.New("桌面签名清单与内部元数据不一致")
 	}
 	if err := readJSON(releaseFile, &release); err != nil {
 		return release, err
 	}
-	if release.Schema != 1 || release.Platform != "win-x64" || !regexpVersion.MatchString(release.Version) ||
-		release.LockSHA != lockSHA || release.ManifestSHA != manifestSHA || release.BuildNodeSHA != payload[windowsBuildNodePath].SHA256 ||
+	if release.Schema != 1 || release.Platform != platform.Target || !regexpVersion.MatchString(release.Version) ||
+		release.LockSHA != lockSHA || release.ManifestSHA != manifestSHA || release.BuildNodeSHA != payload[platform.Node].SHA256 ||
 		!hex64.MatchString(release.BuildNodeSHA) {
-		return release, errors.New("Windows 签名发行、归档名称或引导 Node 摘要不一致")
+		return release, errors.New("桌面签名发行、归档名称或引导 Node 摘要不一致")
 	}
-	var m windowsClientManifest
+	var m desktopKitManifest
 	if err := json.Unmarshal(manifestBytes, &m); err != nil {
 		return release, err
 	}
-	return release, verifyWindowsClientManifest(ctx, source, release, m, payload, size)
+	return release, verifyDesktopKitManifest(ctx, source, release, m, payload, size, platform)
 }
 
 type buildNodePin struct {
@@ -236,27 +264,42 @@ type buildNodePin struct {
 	LinuxX64TarSha256Note    string   `json:"linuxX64TarSha256Note"`
 }
 
-func verifyWindowsClientManifest(ctx context.Context, source string, release windowsReleaseInput, m windowsClientManifest, payload map[string]assetInfo, size int64) error {
+func verifyDesktopKitManifest(ctx context.Context, source string, release desktopReleaseInput, m desktopKitManifest, payload map[string]assetInfo, size int64, platform desktopKitPlatform) error {
 	if m.Schema != 1 || m.Platform != release.Platform || m.LockSHA != release.LockSHA || m.Bytes != size || len(m.Files) != len(payload) {
-		return errors.New("Windows 输入清单和归档不一致")
+		return errors.New("桌面输入清单和归档不一致")
 	}
 	var buildNode buildNodePin
 	if err := readJSON(filepath.Join(source, windowsBuildNodePin), &buildNode); err != nil {
-		return fmt.Errorf("读取 Windows 目标源码的构建 Node 版本: %w", err)
+		return fmt.Errorf("读取目标源码的构建 Node 版本: %w", err)
 	}
 	if buildNode.WinX64ZipSha256 != "" && !hex64.MatchString(buildNode.WinX64ZipSha256) {
 		return errors.New("Windows 目标源码的构建 Node zip 摘要无效")
 	}
-	if buildNode.LinuxX64TarSha256 != "" && !hex64.MatchString(buildNode.LinuxX64TarSha256) {
+	if (platform == linuxDesktopKit || buildNode.LinuxX64TarSha256 != "") && !hex64.MatchString(buildNode.LinuxX64TarSha256) {
 		return errors.New("目标源码的 Linux 构建 Node tar 摘要无效")
 	}
+	const archivePinFeature = "linux-build-node-archive-sha256"
+	hasArchiveFeature := false
+	for _, feature := range m.Requires {
+		if platform != linuxDesktopKit || feature != archivePinFeature || hasArchiveFeature {
+			return fmt.Errorf("不支持的桌面套件能力 %q", feature)
+		}
+		hasArchiveFeature = true
+	}
+	if platform == linuxDesktopKit {
+		if !hasArchiveFeature || m.BuildNodeArchiveSHA != buildNode.LinuxX64TarSha256 {
+			return errors.New("Linux 套件未绑定当前源码批准的构建 Node 归档摘要")
+		}
+	} else if m.BuildNodeArchiveSHA != "" {
+		return errors.New("Windows 套件不支持 Linux 引导归档声明")
+	}
 	if !windowsBuildNodeVersion.MatchString(buildNode.Version) || m.BuildNode != buildNode.Version {
-		return errors.New("Windows 输入引导 Node 版本与目标源码不匹配")
+		return errors.New("桌面输入引导 Node 版本与目标源码不匹配")
 	}
 	for _, row := range m.Files {
 		actual, ok := payload[row.Path]
 		if !ok || actual.Size != row.Size || actual.SHA256 != row.SHA {
-			return fmt.Errorf("Windows 输入未登记、重复或摘要不符 %s", row.Path)
+			return fmt.Errorf("桌面输入未登记、重复或摘要不符 %s", row.Path)
 		}
 		delete(payload, row.Path)
 	}
@@ -264,21 +307,22 @@ func verifyWindowsClientManifest(ctx context.Context, source string, release win
 	if err != nil {
 		return err
 	}
-	locks, err := windowsReleaseLocks(ctx, source, upstream.Version)
+	locks, err := desktopReleaseLocks(ctx, source, upstream.Version, platform)
 	if err != nil {
 		return err
 	}
 	canonical, err := json.Marshal(struct {
-		BuildNode string            `json:"buildNode"`
-		Locks     map[string]string `json:"locks"`
-		Platform  string            `json:"platform"`
-		Schema    int               `json:"schema"`
-	}{buildNode.Version, locks, m.Platform, m.Schema})
+		BuildNode           string            `json:"buildNode"`
+		BuildNodeArchiveSHA string            `json:"buildNodeArchiveSha256,omitempty"`
+		Locks               map[string]string `json:"locks"`
+		Platform            string            `json:"platform"`
+		Schema              int               `json:"schema"`
+	}{buildNode.Version, m.BuildNodeArchiveSHA, locks, m.Platform, m.Schema})
 	if err != nil {
 		return err
 	}
 	if !maps.Equal(locks, m.Locks) || fmt.Sprintf("%x", sha256.Sum256(canonical)) != m.LockSHA {
-		return errors.New("Windows 输入依赖锁与目标源码不匹配")
+		return errors.New("桌面输入依赖锁与目标源码不匹配")
 	}
 	return nil
 }

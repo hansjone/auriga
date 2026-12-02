@@ -13,16 +13,22 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { launchEnv, nodeBin } from '../runtime/core.mjs';
 import { sha256File } from '../runtime/verify.mjs';
-import { PYTHON_LOCK, readPythonLock } from './python-runtime.mjs';
+import { hostClientTarget } from '../../../scripts/client-release/platform.mjs';
+import {
+  packagedPythonBin,
+  pythonLockForTarget,
+  readPythonLock,
+} from './python-runtime.mjs';
 
 function checkPython(payload, env) {
-  const lock = readPythonLock();
+  const lockFile = pythonLockForTarget(hostClientTarget());
+  const lock = readPythonLock(lockFile);
   const directory = join(payload, 'runtime/python');
   const manifest = JSON.parse(
     readFileSync(join(directory, 'runtime.json'), 'utf8'),
   );
   if (
-    manifest.lockSha256 !== sha256File(PYTHON_LOCK) ||
+    manifest.lockSha256 !== sha256File(lockFile) ||
     JSON.stringify(manifest.packages) !== JSON.stringify(lock.wheels) ||
     manifest.installed.length !== lock.wheels.length
   )
@@ -35,7 +41,7 @@ function checkPython(payload, env) {
       throw new Error(`Python license missing: ${file}`);
   const imports =
     'import docx, pptx, openpyxl, pandas, PIL, lxml, xlsxwriter; print("ok")';
-  const versions = `import sys, pathlib, importlib.metadata as m; assert pathlib.Path(sys.base_prefix).resolve() == pathlib.Path(${JSON.stringify(directory)}).resolve(); assert sys.version_info[:3] == (${lock.version.split('.').join(',')}); expected=${JSON.stringify(Object.fromEntries(lock.wheels.map((w) => [w.name.toLowerCase().replace(/[-_.]+/g, '-'), w.version])))}; actual={d.metadata['Name'].lower().replace('_','-'):d.version for d in m.distributions(path=[str(pathlib.Path(sys.base_prefix) / 'Lib' / 'site-packages')])}; assert actual == expected, actual; print('versions ok')`;
+  const versions = `import sys, pathlib, importlib.metadata as m; assert pathlib.Path(sys.base_prefix).resolve() == pathlib.Path(${JSON.stringify(directory)}).resolve(); assert sys.version_info[:3] == (${lock.version.split('.').join(',')}); expected=${JSON.stringify(Object.fromEntries(lock.wheels.map((w) => [w.name.toLowerCase().replace(/[-_.]+/g, '-'), w.version])))}; actual={d.metadata['Name'].lower().replace('_','-'):d.version for d in m.distributions(path=[str(pathlib.Path(sys.base_prefix) / ('Lib' if sys.platform == 'win32' else 'lib/python%d.%d' % sys.version_info[:2]) / 'site-packages')])}; assert actual == expected, actual; print('versions ok')`;
   const importMilliseconds = {};
   for (const alias of ['python', 'python3']) {
     for (const source of [imports, versions]) {
@@ -58,7 +64,7 @@ function checkPython(payload, env) {
   }
   for (const module of ['ensurepip', 'pip']) {
     const result = spawnSync(
-      join(directory, 'python.exe'),
+      packagedPythonBin(directory, lock.target),
       ['-I', '-m', module],
       {
         cwd: payload,
@@ -100,7 +106,7 @@ function checkDshPython(payload, env) {
     for (const name of ['python', 'python3']) {
       const r = spawnSync(name, ['-c', 'import sys, docx, pptx, openpyxl, pandas, PIL, lxml, xlsxwriter; print(sys.version.split()[0])'], { env, windowsHide: true, encoding: 'utf8', timeout: 120000 });
       assert.equal(r.status, 0, r.stderr || String(r.error));
-      assert.equal(r.stdout.trim(), ${JSON.stringify(readPythonLock().version)});
+      assert.equal(r.stdout.trim(), ${JSON.stringify(readPythonLock(pythonLockForTarget(hostClientTarget())).version)});
       const pip = spawnSync(name, ['-m', 'pip', '--version'], { env, windowsHide: true, encoding: 'utf8', timeout: 120000 });
       assert.equal(pip.status, 0, pip.stderr || String(pip.error));
       assert.match(pip.stdout, /pip 26[.]3.*python-user/);

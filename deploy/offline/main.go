@@ -109,8 +109,8 @@ func dispatch(args []string) error {
 		return changesCommand(args[1:])
 	}
 	if args[0] == "client" {
-		if runtime.GOOS != "windows" {
-			return errors.New("client build 仅支持 Windows；请在 Windows 现场使用发行附件中的 auriga.exe")
+		if runtime.GOARCH != "amd64" {
+			return errors.New("客户端构建仅支持 Linux x64 和 Windows x64")
 		}
 		if len(args) < 2 {
 			return errors.New("用法：auriga client build --version <SemVer>；运行 auriga client --help 查看说明")

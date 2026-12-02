@@ -20,7 +20,11 @@ Tray="$Ver/auriga/tray/auriga-desktop-tray"
 
 if [[ -x "$Tray" ]]; then
   export AURIGA_INSTALL_DIR="$Root"
-  "$Tray" --stop "$Root" || true
+  stop_status=0
+  "$Tray" --stop "$Root" || stop_status=$?
+  # With no private control location, the runtime's own root/data locks still
+  # decide whether removal is safe. Other stop failures must be reported.
+  if [[ $stop_status != 0 && $stop_status != 3 ]]; then exit "$stop_status"; fi
 fi
 
 Args=("$Cli" uninstall --root "$Root")

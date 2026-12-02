@@ -38,6 +38,7 @@ import {
 import {
   fetchPnpmStore,
   installPluginDeps,
+  materializeSymlinks,
   run,
   stageWorkspaceLocks,
 } from './prepare.mjs';
@@ -106,7 +107,10 @@ export function classifyLockChanges(
   ].sort();
   const changed = paths.filter((p) => base.locks[p] !== current.locks[p]);
   const unsupported = changed.filter((p) => !lockChangeAllowed(p));
-  if (base.buildNode !== current.buildNode) {
+  if (
+    base.buildNode !== current.buildNode ||
+    base.buildNodeArchiveSha256 !== current.buildNodeArchiveSha256
+  ) {
     changed.push(BUILD_NODE_FILE);
     unsupported.push(BUILD_NODE_FILE);
   }
@@ -388,10 +392,21 @@ export function deriveSiteDevkit({
     const env = onlineEnv(work, baseEnv);
     if (plan.pnpm) {
       const workspace = join(work, 'workspace');
-      stageWorkspaceLocks(root, dependencyLocks(root), workspace);
-      fetchPnpmStore(site, workspace, join(site, 'pnpm-store'), env, runner);
+      stageWorkspaceLocks(
+        root,
+        dependencyLocks(root, base.platform),
+        workspace,
+      );
+      fetchPnpmStore(
+        site,
+        workspace,
+        join(site, 'pnpm-store'),
+        env,
+        runner,
+        base.platform,
+      );
     }
-    if (plan.plugin) installPluginDeps(site, root, env, runner);
+    if (plan.plugin) installPluginDeps(site, root, env, runner, base.platform);
     else if (plan.pluginManifest)
       // 插件锁没变、只有 package.json 变化：不联网，只同步 plugin-deps 里的副本。
       cpSync(
@@ -403,7 +418,8 @@ export function deriveSiteDevkit({
       within: site,
       phase: 'online-work-cleanup',
     });
-    const manifest = sealInputs(site, base.tools, root);
+    if (base.platform === 'linux-x64') materializeSymlinks(site);
+    const manifest = sealInputs(site, base.tools, root, base.platform);
     const report = {
       schemaVersion: 1,
       online: true,
@@ -481,6 +497,7 @@ export function startOnlineBuild(options, io = {}) {
   const base = (io.verifyBase ?? verifyInputs)(o.devkit, undefined, root, {
     ...trust,
     lockPolicy: 'skip',
+    target: o.target,
     toolsBaseline: toolsBaselineOption(),
   });
   // 用户显式给出的旧锁：读不到或摘要不符直接报错，不静默降级。
@@ -497,7 +514,7 @@ export function startOnlineBuild(options, io = {}) {
         '--base-pnpm-lock 的摘要与基础套件记录的 web/pnpm-lock.yaml 不符，请使用基础套件对应源码里的原始文件',
       );
   }
-  const plan = classifyLockChanges(base, lockIdentity(root), {
+  const plan = classifyLockChanges(base, lockIdentity(root, o.target), {
     basePackageManager: kitPackageManager(base.directory),
     currentPackageManager: rootPackageManager(root),
   });
@@ -555,7 +572,7 @@ export function startOnlineBuild(options, io = {}) {
     site,
     manifest.manifestSha256,
     root,
-    { toolsBaseline: toolsBaselineOption() },
+    { toolsBaseline: toolsBaselineOption(), target: o.target },
   );
   (io.launch ?? launchOfflineBuild)(o, kit, {
     siteDependencies: join(site, 'site-dependencies.json'),

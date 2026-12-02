@@ -251,10 +251,7 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
   const spawn = hooks.spawn ?? spawnSync;
   const out = resolve(options.out);
   physical(dirname(out));
-  if (
-    out.toLowerCase().startsWith(kit.directory.toLowerCase() + '\\') ||
-    out === kit.directory
-  )
+  if (isInside(out, kit.directory))
     throw new Error('构建输出不得位于只读 devkit 内');
   const customTemp =
     typeof options.temp === 'string' && options.temp.length > 0;
@@ -316,6 +313,7 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
     AURIGA_CLIENT_NETWORK_LOG: join(out, 'network-denials.log'),
     TEMP: tempDir,
     TMP: tempDir,
+    ...(process.platform === 'linux' ? { TMPDIR: tempDir } : {}),
     npm_config_offline: 'true',
     npm_config_ignore_scripts: 'true',
     npm_config_audit: 'false',
@@ -373,7 +371,7 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
   }
   if (result.status !== 0)
     throw new Error(
-      `Windows 离线构建失败（退出码 ${result.status}），保留输出目录供排查`,
+      `桌面客户端离线构建失败（退出码 ${result.status}），保留输出目录供排查`,
     );
   console.log(uacBuildNotice(options));
   return { out };
@@ -506,7 +504,10 @@ export async function buildWorker(optionsFile, hooks = {}) {
   const target = clientPlatform(o.target);
   const brokerArgs = [join(root, 'clients/shell-auth/build.mjs'), broker];
   // Linux Desktop packages use Unix IPC; skip the Windows helper compiler.
-  if (target.target === 'linux-x64') brokerArgs.push('--skip-windows-helper');
+  if (target.target === 'linux-x64') {
+    const compiler = kit.verifiedTools.find((tool) => tool.name === 'cc');
+    brokerArgs.push('--skip-windows-helper', `--cc=${compiler.path}`);
+  }
   run(brokerArgs, brokerEnv);
   const pluginVersion = JSON.parse(
     readFileSync(join(root, 'clients/dsh-plugin/package.json')),
@@ -521,30 +522,33 @@ export async function buildWorker(optionsFile, hooks = {}) {
     '--out',
     pluginOut,
   ]);
-  const result = await build({
-    offline: true,
-    target: target.target,
-    'offline-inputs': kit.directory,
-    'offline-inputs-sha256': kit.manifestSha256,
-    'broker-artifact': broker,
-    'plugin-tgz': join(pluginOut, `auriga-dsh-${pluginVersion}.tgz`),
-    out: o.out,
-    ...(target.target === 'win-x64' ? { exe: true } : {}),
-    'desktop-version': o.version,
-    'release-public-key': o['release-public-key'],
-    'resource-trust-json': o['resource-trust-json'],
-    ...(o['uac-config-dir'] ? { 'uac-config-dir': o['uac-config-dir'] } : {}),
-    ...(o['default-proxy-file']
-      ? { 'default-proxy-file': o['default-proxy-file'] }
-      : {}),
-    ...(o['platform-origin']
-      ? {
-          'platform-origin': o['platform-origin'],
-          'platform-access-mode': o['platform-access-mode'],
-          'confirm-platform-origin': o['confirm-platform-origin'],
-        }
-      : {}),
-  });
+  const result = await build(
+    {
+      offline: true,
+      target: target.target,
+      'offline-inputs': kit.directory,
+      'offline-inputs-sha256': kit.manifestSha256,
+      'broker-artifact': broker,
+      'plugin-tgz': join(pluginOut, `auriga-dsh-${pluginVersion}.tgz`),
+      out: o.out,
+      ...(target.target === 'win-x64' ? { exe: true } : {}),
+      'desktop-version': o.version,
+      'release-public-key': o['release-public-key'],
+      'resource-trust-json': o['resource-trust-json'],
+      ...(o['uac-config-dir'] ? { 'uac-config-dir': o['uac-config-dir'] } : {}),
+      ...(o['default-proxy-file']
+        ? { 'default-proxy-file': o['default-proxy-file'] }
+        : {}),
+      ...(o['platform-origin']
+        ? {
+            'platform-origin': o['platform-origin'],
+            'platform-access-mode': o['platform-access-mode'],
+            'confirm-platform-origin': o['confirm-platform-origin'],
+          }
+        : {}),
+    },
+    kit.verifiedTools,
+  );
   if (
     sourceIdentity(sourceRoot, inputTrust(o)).sourceTreeSha256 !==
     source.sourceTreeSha256
@@ -589,10 +593,7 @@ export async function buildWorker(optionsFile, hooks = {}) {
         proxies: false,
         nodeNetworkGuard: true,
         deniedRequests: 0,
-        nativeTools:
-          kit.toolsMatch?.source === 'baseline'
-            ? kit.toolsMatch.baseline.tools
-            : kit.tools,
+        nativeTools: kit.verifiedTools,
         // 收据记录系统工具依据：发行清单，或现场登记的基线（路径、Windows 版本、登记时间、摘要）。
         systemTools: systemToolsEvidence(kit.toolsMatch),
         inputsSha256: kit.manifestSha256,

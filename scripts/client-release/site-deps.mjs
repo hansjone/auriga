@@ -22,7 +22,7 @@ import {
   systemTools,
   verifyInputs,
 } from './inputs.mjs';
-import { CLIENT_TARGET } from './platform.mjs';
+import { CLIENT_TARGET, clientPlatform } from './platform.mjs';
 import { verifySignedInventory } from './trust.mjs';
 import { prepareInputs } from './prepare.mjs';
 import { cleanupAfterError, removeDirSafely } from './cleanup.mjs';
@@ -98,12 +98,17 @@ export function readCacheRecord(dir, lockSha256) {
 }
 
 /** 发行签名的客户端套件：用配置的独立指纹验签，返回签名元数据绑定的清单摘要。 */
-export function verifySignedClientKit(dir, lockSha256, trustFingerprint) {
+export function verifySignedClientKit(
+  dir,
+  lockSha256,
+  trustFingerprint,
+  platform = CLIENT_TARGET,
+) {
   const signed = verifySignedInventory(dir, { trustFingerprint });
   const release = signed.verifyMetadata('client-inputs-release.json');
   if (
     release.schemaVersion !== 1 ||
-    release.platform !== CLIENT_TARGET ||
+    release.platform !== platform ||
     release.lockSha256 !== lockSha256 ||
     !HASH.test(release.manifestSha256 ?? '')
   )
@@ -121,7 +126,12 @@ export function verifySignedClientKit(dir, lockSha256, trustFingerprint) {
  * 缓存条目以写入记录核对；套件必须带独立信任 trustFingerprint 并通过发行签名校验，
  * 不接受套件用自带公钥或自身清单摘要自证。
  */
-export function findClientKit(cacheDir, lockSha256, kits = []) {
+export function findClientKit(
+  cacheDir,
+  lockSha256,
+  kits = [],
+  platform = CLIENT_TARGET,
+) {
   if (!HASH.test(lockSha256)) throw new Error('客户端锁摘要无效');
   const cacheHit = clientCacheEntry(cacheDir, lockSha256);
   if (looksLikeClientKit(cacheHit)) {
@@ -137,7 +147,7 @@ export function findClientKit(cacheDir, lockSha256, kits = []) {
     const root = resolve(kit.path);
     const candidates = [
       join(root, 'inputs', CLIENT_ECO, lockSha256),
-      join(root, `auriga-client-windows-${lockSha256}`),
+      join(root, `${clientPlatform(platform).kitPrefix}-${lockSha256}`),
       root,
     ];
     for (const dir of candidates) {
@@ -159,6 +169,7 @@ export function findClientKit(cacheDir, lockSha256, kits = []) {
         dir,
         lockSha256,
         kit.trustFingerprint,
+        platform,
       );
       return {
         location: dir,
@@ -176,17 +187,18 @@ export function findClientKit(cacheDir, lockSha256, kits = []) {
 export function clientStatus({
   cacheDir,
   sourceRoot = ROOT,
+  target: platform = CLIENT_TARGET,
   kits = [],
   allowPublic = false,
   acceptNewDeps = false,
   filesSource,
   npmRegistry,
 } = {}) {
-  const identity = lockIdentity(sourceRoot);
-  const hit = findClientKit(cacheDir, identity.lockSha256, kits);
+  const identity = lockIdentity(sourceRoot, platform);
+  const hit = findClientKit(cacheDir, identity.lockSha256, kits, platform);
   let baseline = null;
   try {
-    baseline = readBaseline(cacheDir);
+    baseline = readBaseline(cacheDir, platform);
   } catch {
     baseline = null;
   }
@@ -244,6 +256,7 @@ export async function clientFetch(options) {
   const {
     cacheDir,
     sourceRoot = ROOT,
+    target: platform = CLIENT_TARGET,
     kits = [],
     allowPublic = false,
     acceptNewDeps = false,
@@ -256,8 +269,8 @@ export async function clientFetch(options) {
   } = options;
   const cache = resolve(cacheDir);
   mkdirSync(cache, { recursive: true });
-  const identity = lockIdentity(sourceRoot);
-  const existing = findClientKit(cache, identity.lockSha256, kits);
+  const identity = lockIdentity(sourceRoot, platform);
+  const existing = findClientKit(cache, identity.lockSha256, kits, platform);
   if (existing) {
     log(
       JSON.stringify(
@@ -299,6 +312,7 @@ export async function clientFetch(options) {
       npmRegistry,
       caFile,
       root: sourceRoot,
+      target: platform,
     });
     const prepared = manifest.directory;
     if (existsSync(target)) throw new Error(`缓存条目已存在：${target}`);
@@ -386,10 +400,11 @@ export function clientImport({
   cacheDir,
   from,
   sourceRoot = ROOT,
+  target: platform = CLIENT_TARGET,
   trustFingerprint,
   log = console.log,
 } = {}) {
-  const identity = lockIdentity(sourceRoot);
+  const identity = lockIdentity(sourceRoot, platform);
   const src = resolve(from);
   if (!looksLikeClientKit(src))
     throw new Error(`导入源不是客户端套件（缺少 windows-client.json）：${src}`);
@@ -420,7 +435,12 @@ export function clientImport({
     if (fp) {
       if (!existsSync(join(staging, 'SHA256SUMS.sig')))
         throw new Error('指定了 --trust-fingerprint，但导入源没有发行签名');
-      const verified = verifySignedClientKit(staging, identity.lockSha256, fp);
+      const verified = verifySignedClientKit(
+        staging,
+        identity.lockSha256,
+        fp,
+        platform,
+      );
       expected = verified.manifestSha256;
       signed = true;
       fingerprint = verified.fingerprint;
@@ -428,7 +448,10 @@ export function clientImport({
       expected = manifestDigest(staging);
     }
     // 逐文件核对副本（锁摘要必须与当前源码一致）；系统工具留到构建时按清单/基线核对。
-    verifyInputs(staging, expected, sourceRoot, { checkTools: false });
+    verifyInputs(staging, expected, sourceRoot, {
+      checkTools: false,
+      target: platform,
+    });
     let sourceRecord = null;
     const oldRecord = join(staging, 'site-dependencies.json');
     if (existsSync(oldRecord)) {
@@ -496,8 +519,12 @@ export function clientImport({
   };
 }
 
-export function clientBaseline({ cacheDir, log = console.log } = {}) {
-  const baseline = registerBaseline(cacheDir, systemTools());
+export function clientBaseline({
+  cacheDir,
+  target = CLIENT_TARGET,
+  log = console.log,
+} = {}) {
+  const baseline = registerBaseline(cacheDir, systemTools(target), target);
   const path = join(resolve(cacheDir), BASELINE_FILENAME);
   log(
     JSON.stringify(
@@ -520,11 +547,12 @@ export function clientBaseline({ cacheDir, log = console.log } = {}) {
 export function resolveDevkit({
   cacheDir,
   sourceRoot = ROOT,
+  target: platform = CLIENT_TARGET,
   kits = [],
   log = console.log,
 } = {}) {
-  const identity = lockIdentity(sourceRoot);
-  const hit = findClientKit(cacheDir, identity.lockSha256, kits);
+  const identity = lockIdentity(sourceRoot, platform);
+  const hit = findClientKit(cacheDir, identity.lockSha256, kits, platform);
   if (!hit) {
     const err = new Error(
       `缺少客户端套件（锁摘要 ${identity.lockSha256}）。请先 auriga deps fetch --client 或 deps import --client，或在 deps.kits 配置含该锁且带 trustFingerprint 的发行套件`,
@@ -549,6 +577,7 @@ export function resolveDevkit({
 
 const VALUED = new Set([
   'cache',
+  'target',
   'source',
   'files',
   'npm',
@@ -604,6 +633,7 @@ export async function main(argv = process.argv.slice(2)) {
   const common = {
     cacheDir,
     sourceRoot,
+    target: clientPlatform(args.target).target,
     kits: args.kit,
     allowPublic: Boolean(args['allow-public']),
     acceptNewDeps: Boolean(args['accept-new-deps']),
@@ -623,16 +653,15 @@ export async function main(argv = process.argv.slice(2)) {
       const from = args.from || args._[1];
       if (!from) throw new Error('import 需要 --from <套件目录>');
       return clientImport({
-        cacheDir,
+        ...common,
         from,
-        sourceRoot,
         trustFingerprint: args['trust-fingerprint'],
       });
     }
     case 'baseline':
-      return clientBaseline({ cacheDir });
+      return clientBaseline(common);
     case 'resolve-devkit':
-      return resolveDevkit({ cacheDir, sourceRoot, kits: args.kit });
+      return resolveDevkit(common);
     default:
       throw new Error(`未知子命令：${command}`);
   }

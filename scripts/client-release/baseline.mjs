@@ -7,7 +7,7 @@ import { canonical } from '../../clients/installer/runtime/release.mjs';
 
 export const BASELINE_FILENAME = 'client-tools-baseline.json';
 export const TOOLS_BASELINE_MISMATCH =
-  'Windows 更新导致系统工具变化，请重新 deps baseline --client';
+  '系统工具摘要发生变化，请重新 deps baseline --client';
 
 export function toolsBaselineOption() {
   return process.env.AURIGA_CLIENT_TOOLS_BASELINE || null;
@@ -18,7 +18,7 @@ export function baselinePath(cacheDir) {
 }
 
 /** 把系统工具摘要登记到可写缓存根目录（tools 由调用方传入，通常为 systemTools()）。 */
-export function registerBaseline(cacheDir, tools) {
+export function registerBaseline(cacheDir, tools, target = CLIENT_TARGET) {
   const dir = resolve(cacheDir);
   mkdirSync(dir, { recursive: true });
   if (!Array.isArray(tools) || !tools.length)
@@ -33,7 +33,7 @@ export function registerBaseline(cacheDir, tools) {
   }
   const baseline = {
     schemaVersion: 1,
-    platform: CLIENT_TARGET,
+    platform: target,
     windowsVersion: osRelease(),
     registeredAt: new Date().toISOString(),
     tools,
@@ -44,13 +44,13 @@ export function registerBaseline(cacheDir, tools) {
   return baseline;
 }
 
-export function readBaseline(cacheDir) {
+export function readBaseline(cacheDir, target = CLIENT_TARGET) {
   const file = baselinePath(cacheDir);
   if (!existsSync(file)) return null;
   const baseline = JSON.parse(readFileSync(file, 'utf8'));
   if (
     baseline?.schemaVersion !== 1 ||
-    baseline.platform !== CLIENT_TARGET ||
+    baseline.platform !== target ||
     !Array.isArray(baseline.tools) ||
     !baseline.tools.length
   )

@@ -26,6 +26,23 @@ tar.exe -cf $archive -C $kitParent $kitName
 
 通过批准的 Forgejo 大文件转运把该 tar 放入 Linux 本地制品目录，保留文件名，核对接收回执中的长度与 SHA256。签发版本随 Windows 输入保留。若复用旧套件，当前标签的 Windows 锁与旧套件签名公钥均须匹配。
 
+### Linux x64 桌面套件
+
+在同一源码提交的联网 Linux x64 维护机准备和签署桌面开发套件。维护机使用 `scripts/client-release/build-node.json` 固定的构建 Node。将命令中的版本、套件名、私钥路径替换为本次批准值。
+
+```sh
+KIT_PARENT=/exports/client-kits
+mkdir -p "$KIT_PARENT"
+node scripts/client-release/prepare.mjs "$KIT_PARENT" --target=linux-x64
+KIT_NAME='auriga-client-linux-<prepare 输出的锁摘要>'
+node scripts/client-release/sign-inputs.mjs --devkit "$KIT_PARENT/$KIT_NAME" --target linux-x64 --key-file /secure/release-private.pem --version 1.0.0-beta.1
+LINUX_TAR="$KIT_PARENT/$KIT_NAME.tar"
+tar --hard-dereference -cf "$LINUX_TAR" -C "$KIT_PARENT" "$KIT_NAME"
+sha256sum "$LINUX_TAR"
+```
+
+保留出现于 `prepare.mjs` 输出的套件目录名和 Unix 执行权限，独立核对完整归档摘要并记为 `LINUX_SHA256`。Linux 桌面公测发行在下节命令中一并传入 `--linux-client "$LINUX_TAR" --linux-client-sha256 "$LINUX_SHA256"`。同一发行公钥验证两个桌面套件。旧发行可以继续只提供原有附件。
+
 ## 3. Linux 生成发行目录
 
 在新标签 checkout 中使用 Go 1.27.3，或设置 `AURIGA_GO_IMAGE` 为已批准的 Forgejo Go 工具镜像完整 digest。复用 checkout 时先重编 `bin/auriga-cli`，避免加载上一版的缓存二进制。Docker 需支持 `save --platform`（API 1.48+）。门禁需 Linux root、`dockerd`、`unshare` 及 `nsenter`，以及私有网络、mount 和 PID 命名空间权限。

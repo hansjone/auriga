@@ -72,13 +72,18 @@ func fixtureDSHReleaseInput(t *testing.T, source string) string {
 
 func fixtureWindowsReleaseInput(t *testing.T, source, kitParent, key string) (string, string, string) {
 	t.Helper()
-	writeReleaseFixture(t, filepath.Join(source, "scripts/client-release/build-node.json"), []byte(`{"version":"22.19.0"}`))
+	return fixtureDesktopReleaseInput(t, source, kitParent, key, windowsDesktopKit)
+}
+
+func fixtureDesktopReleaseInput(t *testing.T, source, kitParent, key string, platform desktopKitPlatform) (string, string, string) {
+	t.Helper()
+	writeReleaseFixture(t, filepath.Join(source, "scripts/client-release/build-node.json"), []byte(`{"version":"22.19.0","linuxX64TarSha256":"`+strings.Repeat("a", 64)+`"}`))
 	for _, name := range []string{"package.json", "pnpm-workspace.yaml", ".npmrc", "web/pnpm-lock.yaml",
 		"clients/dsh-plugin/package.json", "clients/dsh-plugin/package-lock.json",
-		"clients/installer/locks/python-win-x64.json", "clients/installer/locks/git-win-x64.json"} {
+		"clients/installer/locks/python-" + platform.Target + ".json", "clients/installer/locks/git-win-x64.json"} {
 		writeReleaseFixture(t, filepath.Join(source, name), []byte("{}\n"))
 	}
-	locks, err := windowsReleaseLocks(t.Context(), source, "0.2.1")
+	locks, err := desktopReleaseLocks(t.Context(), source, "0.2.1", platform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,19 +91,25 @@ func fixtureWindowsReleaseInput(t *testing.T, source, kitParent, key string) (st
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockKey := fmt.Sprintf(`{"buildNode":"22.19.0","locks":%s,"platform":"win-x64","schema":1}`, rawLocks)
+	pinFragment := ""
+	featureFragment := ""
+	if platform == linuxDesktopKit {
+		pinFragment = fmt.Sprintf(`,"buildNodeArchiveSha256":"%s"`, strings.Repeat("a", 64))
+		featureFragment = `,"requires":["linux-build-node-archive-sha256"]`
+	}
+	lockKey := fmt.Sprintf(`{"buildNode":"22.19.0"%s,"locks":%s,"platform":%q,"schema":1}`, pinFragment, rawLocks, platform.Target)
 	lockSHA := fmt.Sprintf("%x", sha256.Sum256([]byte(lockKey)))
-	stem := windowsClientPrefix + lockSHA
+	stem := platform.Prefix + lockSHA
 	kit := filepath.Join(kitParent, stem)
-	node := []byte("fixture Windows Node")
+	node := []byte("fixture " + platform.Target + " Node")
 	nodeSHA := fmt.Sprintf("%x", sha256.Sum256(node))
-	writeReleaseFixture(t, filepath.Join(kit, windowsBuildNodePath), node)
-	manifest := fmt.Appendf(nil, `{"schema":1,"platform":"win-x64","buildNode":"22.19.0","lockSha256":%q,"locks":%s,"files":[{"path":%q,"bytes":%d,"sha256":%q}],"bytes":%d}`,
-		lockSHA, rawLocks, windowsBuildNodePath, len(node), nodeSHA, len(node))
+	writeReleaseFixture(t, filepath.Join(kit, platform.Node), node)
+	manifest := fmt.Appendf(nil, `{"schema":1,"platform":%q,"buildNode":"22.19.0"%s%s,"lockSha256":%q,"locks":%s,"files":[{"path":%q,"bytes":%d,"sha256":%q}],"bytes":%d}`,
+		platform.Target, pinFragment, featureFragment, lockSHA, rawLocks, platform.Node, len(node), nodeSHA, len(node))
 	writeReleaseFixture(t, filepath.Join(kit, "windows-client.json"), manifest)
 	manifestSHA := fmt.Sprintf("%x", sha256.Sum256(manifest))
 	metaFile := filepath.Join(kit, "client-inputs-release.json")
-	if err := jsonFile(metaFile, windowsReleaseInput{1, "1.0", "win-x64", lockSHA, manifestSHA, nodeSHA}, 0644); err != nil {
+	if err := jsonFile(metaFile, desktopReleaseInput{1, "1.0", platform.Target, lockSHA, manifestSHA, nodeSHA}, 0644); err != nil {
 		t.Fatal(err)
 	}
 	metaSHA, err := digest(metaFile)
@@ -113,8 +124,44 @@ func fixtureWindowsReleaseInput(t *testing.T, source, kitParent, key string) (st
 	if err := signingPublic(key, filepath.Join(kit, "release-public.pem")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(filepath.Join(kit, platform.Node), 0755); err != nil {
+		t.Fatal(err)
+	}
 	archive := filepath.Join(t.TempDir(), stem+".tar")
-	if err := pack(kitParent, archive); err != nil {
+	// A Linux tar records Unix executable permissions even when the test host is Windows.
+	if platform == linuxDesktopKit {
+		names, err := regularFiles(kitParent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := os.Create(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tw := tar.NewWriter(out)
+		for _, name := range names {
+			body, err := os.ReadFile(filepath.Join(kitParent, filepath.FromSlash(name)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mode := int64(0644)
+			if name == stem+"/"+platform.Node {
+				mode = 0755
+			}
+			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(body))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := out.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := pack(kitParent, archive); err != nil {
 		t.Fatal(err)
 	}
 	hash, err := digest(archive)
@@ -130,14 +177,14 @@ func TestWindowsReleaseRejectsWrongIssuerAndChangedLock(t *testing.T) {
 	key, public := testSigningKeys(t)
 	archive, hash, nodeSHA := fixtureWindowsReleaseInput(t, source, t.TempDir(), key)
 	scratch := t.TempDir()
-	if info, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, scratch); err != nil || info.BuildNodeSHA != nodeSHA {
+	if info, err := verifyDesktopKit(t.Context(), archive, hash, source, public, scratch, windowsDesktopKit); err != nil || info.BuildNodeSHA != nodeSHA {
 		t.Fatal(info, err)
 	}
 	_, wrong := testSigningKeys(t)
-	if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, wrong, scratch); err == nil || !strings.Contains(err.Error(), "签名不匹配") {
+	if _, err := verifyDesktopKit(t.Context(), archive, hash, source, wrong, scratch, windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "签名不匹配") {
 		t.Fatal("accepted another issuer", err)
 	}
-	if _, err := verifyWindowsRelease(t.Context(), archive, strings.Repeat("0", 64), source, public, scratch); err == nil || !strings.Contains(err.Error(), "转运") {
+	if _, err := verifyDesktopKit(t.Context(), archive, strings.Repeat("0", 64), source, public, scratch, windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "转运") {
 		t.Fatal("accepted changed transferred bytes", err)
 	}
 	raw, err := os.ReadFile(archive)
@@ -148,11 +195,11 @@ func TestWindowsReleaseRejectsWrongIssuerAndChangedLock(t *testing.T) {
 	modified := append(raw, []byte("unexpected tar data")...)
 	writeReleaseFixture(t, trailing, modified)
 	modifiedSHA := fmt.Sprintf("%x", sha256.Sum256(modified))
-	if _, err := verifyWindowsRelease(t.Context(), trailing, modifiedSHA, source, public, scratch); err == nil || !strings.Contains(err.Error(), "结束标记") {
+	if _, err := verifyDesktopKit(t.Context(), trailing, modifiedSHA, source, public, scratch, windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "结束标记") {
 		t.Fatal("accepted bytes appended after Windows tar entries", err)
 	}
 	writeReleaseFixture(t, filepath.Join(source, "web/pnpm-lock.yaml"), []byte("changed\n"))
-	if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, scratch); err == nil || !strings.Contains(err.Error(), "依赖锁") {
+	if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, scratch, windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "依赖锁") {
 		t.Fatal("accepted a kit from a different lock", err)
 	}
 }
@@ -170,7 +217,7 @@ func TestWindowsReleaseLocksMatchNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	locks, err := windowsReleaseLocks(t.Context(), source, pin.Version)
+	locks, err := desktopReleaseLocks(t.Context(), source, pin.Version, windowsDesktopKit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,16 +227,56 @@ func TestWindowsReleaseLocksMatchNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Node lock identity: %v %s", err, raw)
 	}
-	var m windowsClientManifest
+	var m desktopKitManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
 	m.Schema, m.Platform = 1, "win-x64"
-	release := windowsReleaseInput{Platform: "win-x64", LockSHA: m.LockSHA}
+	release := desktopReleaseInput{Platform: "win-x64", LockSHA: m.LockSHA}
 	if len(m.Locks) != len(locks) {
 		t.Fatal("Node and Go lock inventory length differs")
 	}
-	if err := verifyWindowsClientManifest(t.Context(), source, release, m, nil, 0); err != nil {
+	if err := verifyDesktopKitManifest(t.Context(), source, release, m, nil, 0, windowsDesktopKit); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxReleaseRejectsSameVersionWithChangedArchivePin(t *testing.T) {
+	source := t.TempDir()
+	fixtureDSHReleaseInput(t, source)
+	key, pub := testSigningKeys(t)
+	archive, sha, _ := fixtureDesktopReleaseInput(t, source, t.TempDir(), key, linuxDesktopKit)
+	if _, err := verifyDesktopKit(t.Context(), archive, sha, source, pub, t.TempDir(), linuxDesktopKit); err != nil {
+		t.Fatal(err)
+	}
+	writeReleaseFixture(t, filepath.Join(source, windowsBuildNodePin), []byte(`{"version":"22.19.0","linuxX64TarSha256":"`+strings.Repeat("b", 64)+`"}`))
+	if _, err := verifyDesktopKit(t.Context(), archive, sha, source, pub, t.TempDir(), linuxDesktopKit); err == nil {
+		t.Fatal("old Linux kit accepted with changed archive pin")
+	}
+}
+
+func TestLinuxReleaseLocksMatchNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node required")
+	}
+	source, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "--input-type=module", "-e", `import {lockIdentity} from './scripts/client-release/inputs.mjs'; console.log(JSON.stringify(lockIdentity(process.cwd(),'linux-x64')));`)
+	cmd.Dir = source
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	var m desktopKitManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Schema, m.Platform = 1, linuxDesktopKit.Target
+	m.Requires = []string{"linux-build-node-archive-sha256"}
+	if err := verifyDesktopKitManifest(t.Context(), source, desktopReleaseInput{Platform: m.Platform, LockSHA: m.LockSHA}, m, nil, 0, linuxDesktopKit); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -200,11 +287,11 @@ func TestWindowsReleaseRejectsChangedBuildNode(t *testing.T) {
 	key, public := testSigningKeys(t)
 	archive, hash, _ := fixtureWindowsReleaseInput(t, source, t.TempDir(), key)
 	scratch := t.TempDir()
-	if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, scratch); err != nil {
+	if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, scratch, windowsDesktopKit); err != nil {
 		t.Fatal(err)
 	}
 	writeReleaseFixture(t, filepath.Join(source, "scripts/client-release/build-node.json"), []byte(`{"version":"22.20.0"}`))
-	if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, scratch); err == nil || !strings.Contains(err.Error(), "引导 Node 版本") {
+	if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, scratch, windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "引导 Node 版本") {
 		t.Fatal("accepted an old signed kit after changing only the build Node pin", err)
 	}
 }
@@ -222,43 +309,43 @@ func TestWindowsReleaseBuildNodePinStrictPolicy(t *testing.T) {
 
 	t.Run("windows-only legacy pin accepted", func(t *testing.T) {
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0","winX64ZipSha256":"`+winSHA+`","winX64ZipSha256Sources":["https://nodejs.org/dist/v22.19.0/SHASUMS256.txt"],"winX64ZipSha256Note":"win"}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err != nil {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err != nil {
 			t.Fatalf("rejected legacy Windows-only build-node pin: %v", err)
 		}
 	})
 
 	t.Run("multi-platform pin accepted and linux sha isolated from windows verification", func(t *testing.T) {
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0","winX64ZipSha256":"`+winSHA+`","winX64ZipSha256Sources":["https://nodejs.org/dist/v22.19.0/SHASUMS256.txt"],"winX64ZipSha256Note":"win","linuxX64TarSha256":"`+linuxSHA+`","linuxX64TarSha256Sources":["https://nodejs.org/dist/v22.19.0/SHASUMS256.txt"],"linuxX64TarSha256Note":"linux"}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err != nil {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err != nil {
 			t.Fatalf("rejected multi-platform build-node pin: %v", err)
 		}
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0","winX64ZipSha256":"`+winSHA+`","linuxX64TarSha256":"`+linuxSHAB+`"}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err != nil {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err != nil {
 			t.Fatalf("changing valid linuxX64TarSha256 unexpectedly broke Windows verification: %v", err)
 		}
 	})
 
 	t.Run("unknown field still rejected by strict reader", func(t *testing.T) {
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0","linuxX64TarSha256Typo":"`+linuxSHA+`"}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "unknown field") {
 			t.Fatalf("accepted unknown field in build-node.json: %v", err)
 		}
 	})
 
 	t.Run("trailing JSON still rejected", func(t *testing.T) {
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0"}{"extra":true}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err == nil || !strings.Contains(err.Error(), "多余数据") {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "多余数据") {
 			t.Fatalf("accepted trailing JSON in build-node.json: %v", err)
 		}
 	})
 
 	t.Run("invalid windows or linux sha256 rejected", func(t *testing.T) {
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0","winX64ZipSha256":"not-a-sha"}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err == nil || !strings.Contains(err.Error(), "zip 摘要无效") {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "zip 摘要无效") {
 			t.Fatalf("accepted invalid winX64ZipSha256: %v", err)
 		}
 		writeReleaseFixture(t, pinPath, []byte(`{"version":"22.19.0","winX64ZipSha256":"`+winSHA+`","linuxX64TarSha256":"NOTHEX"}`))
-		if _, err := verifyWindowsRelease(t.Context(), archive, hash, source, public, t.TempDir()); err == nil || !strings.Contains(err.Error(), "Linux 构建 Node tar 摘要无效") {
+		if _, err := verifyDesktopKit(t.Context(), archive, hash, source, public, t.TempDir(), windowsDesktopKit); err == nil || !strings.Contains(err.Error(), "Linux 构建 Node tar 摘要无效") {
 			t.Fatalf("accepted invalid linuxX64TarSha256: %v", err)
 		}
 	})

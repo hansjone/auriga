@@ -1,6 +1,13 @@
 # 现场桌面客户端发行
 
-本工具独立于 Linux 服务端 ./auriga。Windows PowerShell5.1 使用本目录 auriga-client.cmd，Node 入口为 cli.mjs。platform.mjs 已登记 win-x64 与 linux-x64；默认仍为 win-x64。Linux 套件须在 Linux x64 主机上 `prepare.mjs --target=linux-x64`，使用 `python-linux-x64.json` 与 Node linux-x64 归档，来源和签名协议与 Windows 相同。
+现场构建入口及发行附件用法见[现场维护手册](../../docs/release/maintainer.zh.md)。本目录提供底层 Node 工具，Windows PowerShell 可使用 `auriga-client.cmd`。直接调用 Node 脚本时默认目标为 `win-x64`。Linux x64 维护机使用下面的命令准备、签发独立的桌面开发套件。请预装 tar、C 编译器 cc 和标准 C 开发头文件，并先创建专用输出目录。
+
+```sh
+node scripts/client-release/prepare.mjs /exports/client-kits --target=linux-x64
+node scripts/client-release/sign-inputs.mjs --target linux-x64 --devkit /exports/client-kits/auriga-client-linux-<锁摘要> --key-file /secure/issuer/release-private.pem --version <发行版本>
+```
+
+按站点独立批准的指纹验签后，用当前源码和 Linux 套件运行 `build --offline --target linux-x64 --channel beta`，其余构建参数见下文。产物为 `auriga-desktop-<版本>-linux-x64.tar.gz`。现场签名沿用 `sign --review-only` 和 `sign --confirm-sha256`，管理台上传这个归档和 `desktop-release.json`。
 
 ## 与 #373 发行附件的关系
 

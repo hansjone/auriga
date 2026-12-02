@@ -9,7 +9,14 @@ import {
   existsSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { basename, join, dirname, resolve, delimiter } from 'node:path';
+import {
+  basename,
+  join,
+  dirname,
+  resolve,
+  delimiter,
+  isAbsolute,
+} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -204,7 +211,7 @@ export function resolvePluginDependency(
 }
 export function buildBroker(
   output,
-  { managedLinux = false, skipWindowsHelper = false } = {},
+  { managedLinux = false, skipWindowsHelper = false, cc = '/usr/bin/cc' } = {},
 ) {
   output = resolve(output);
   safePath(output);
@@ -256,11 +263,9 @@ export function buildBroker(
       const peercred = 'linux/peercred';
       const peercredSrc = join(source, 'linux/peercred.c');
       const peercredOut = join(output, peercred);
-      const compiled = spawnSync(
-        'cc',
-        ['-O2', '-o', peercredOut, peercredSrc],
-        { encoding: 'utf8' },
-      );
+      const compiled = spawnSync(cc, ['-O2', '-o', peercredOut, peercredSrc], {
+        encoding: 'utf8',
+      });
       if (compiled.status !== 0)
         throw new Error(
           `linux peercred helper build failed: ${compiled.stderr || compiled.error}`,
@@ -411,15 +416,22 @@ if (
   const [output, ...flags] = process.argv.slice(2);
   const managedLinux = flags.includes('--managed-linux');
   const skipWindowsHelper = flags.includes('--skip-windows-helper');
+  const compiler = flags.filter((flag) => flag.startsWith('--cc='));
+  const cc = compiler[0]?.slice(5);
   if (
     !output ||
+    compiler.length > 1 ||
+    (cc !== undefined && (!skipWindowsHelper || !isAbsolute(cc))) ||
     flags.some(
-      (flag) => flag !== '--managed-linux' && flag !== '--skip-windows-helper',
+      (flag) =>
+        flag !== '--managed-linux' &&
+        flag !== '--skip-windows-helper' &&
+        !flag.startsWith('--cc='),
     ) ||
     (managedLinux && skipWindowsHelper)
   )
     throw new Error(
-      'usage: build.mjs <output> [--managed-linux | --skip-windows-helper]',
+      'usage: build.mjs <output> [--managed-linux | --skip-windows-helper [--cc=/absolute/path]]',
     );
-  buildBroker(output, { managedLinux, skipWindowsHelper });
+  buildBroker(output, { managedLinux, skipWindowsHelper, cc });
 }
