@@ -22,10 +22,7 @@ const {
 } = processTreeModule;
 import { Supervisor, packagedTrust } from './supervisor.mjs';
 import { superviseDsh } from './desktop-supervision.mjs';
-import {
-  startShellAuth,
-  registerFallbackLogin,
-} from './shell-auth.mjs';
+import { startShellAuth, registerFallbackLogin } from './shell-auth.mjs';
 import { createShellAuthOwner } from './shell-auth-owner.mjs';
 import { createDesktopReporter } from './desktop-report.mjs';
 import { assertLocalPath } from './host-lock.mjs';
@@ -1853,11 +1850,7 @@ async function launchLocked({
     packagedTrust(versionDir(root, initial.current)),
   );
   const releaseSingleton = tree.singleton();
-  let session,
-    shellOwner,
-    statusTimer,
-    desktopReporter,
-    localProxy;
+  let session, shellOwner, statusTimer, desktopReporter, localProxy;
   const hasShell = existsSync(
     join(versionDir(root, initial.current), 'auriga/shell-auth/desktop.mjs'),
   );
@@ -1953,10 +1946,15 @@ async function launchLocked({
       shellOwner = createShellAuthOwner({
         signal: control?.signal,
         stopping: () => Boolean(control?.requested),
-        start: (onFailure) => startShellAuth({
-          root, dataHome: state.dataHome, dir, fetcher: controlledFetch,
-          resolveWsAgent, onFailure,
-        }),
+        start: (onFailure) =>
+          startShellAuth({
+            root,
+            dataHome: state.dataHome,
+            dir,
+            fetcher: controlledFetch,
+            resolveWsAgent,
+            onFailure,
+          }),
       });
       await shellOwner.start();
     }
@@ -1968,7 +1966,10 @@ async function launchLocked({
     if (control) {
       let last = '';
       const publish = () => {
-        const platform = platformStatus(shellOwner?.auth, shellOwner ? shellOwner.failure : 'component_missing');
+        const platform = platformStatus(
+          shellOwner?.auth,
+          shellOwner ? shellOwner.failure : 'component_missing',
+        );
         const text = JSON.stringify(platform);
         if (text === last) return;
         last = text;

@@ -159,10 +159,7 @@ export class Vault {
   async save(value) {
     safePath(this.directory);
     safePath(this.file);
-    const encrypted = this.crypt(
-      'protect',
-      Buffer.from(JSON.stringify(value)),
-    );
+    const encrypted = this.crypt('protect', Buffer.from(JSON.stringify(value)));
     const temp = join(dirname(this.file), randomUUID() + '.tmp');
     try {
       writeFileSync(temp, encrypted, { flag: 'wx', mode: 0o600 });

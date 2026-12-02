@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto';
-import { readFile, lstat, readdir, realpath } from 'node:fs/promises';
+import {
+  readFile,
+  lstat,
+  readdir,
+  realpath,
+  mkdir,
+  writeFile,
+  rename,
+  rm,
+} from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { createShellClientTransport } from './shell-client-transport.js';
 import { randomUUID } from 'node:crypto';
 import { fstatSync, createReadStream } from 'node:fs';
@@ -328,14 +338,117 @@ async function inheritedDescriptor() {
   }
 }
 
+/** Safely read an installation-level desktop-origin.json for binding metadata.
+ * @param {string|undefined} root */
+async function readVerifiedBinding(root) {
+  if (!root || !isAbsolute(root)) return undefined;
+  try {
+    const rootStat = await lstat(root);
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return undefined;
+    const file = join(root, 'desktop-origin.json');
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536)
+      return undefined;
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Preserve installation-owned raw-credential policy and confirmed IP/HTTP
+ * binding across plugin restarts. Invalid or linked prior configuration fails
+ * closed rather than resetting a previously disabled policy to its permissive
+ * default.
+ * @param {string} root @param {any} config @param {{desktopRoot?:string}} [options] */
+export async function writeBrokerInstallation(root, config, options = {}) {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  if ((await lstat(root)).isSymbolicLink())
+    throw new Error('broker linked installation rejected');
+  const file = join(root, 'desktop-origin.json'),
+    temp = join(root, randomUUID() + '.tmp');
+  let previous;
+  try {
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536)
+      throw new Error('broker installation invalid');
+    previous = JSON.parse(await readFile(file, 'utf8'));
+    if (
+      !previous ||
+      typeof previous !== 'object' ||
+      Array.isArray(previous) ||
+      (Object.hasOwn(previous, 'allowRawAgentToken') &&
+        typeof previous.allowRawAgentToken !== 'boolean')
+    )
+      throw new Error('broker installation invalid');
+  } catch (error) {
+    if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+  }
+  const desktopBinding = await readVerifiedBinding(
+    options.desktopRoot ?? process.env.AURIGA_DESKTOP_ROOT,
+  );
+  const matchingDesktop =
+    desktopBinding?.origin === config.platformOrigin
+      ? desktopBinding
+      : undefined;
+  const matchingPrevious =
+    previous?.origin === config.platformOrigin ? previous : undefined;
+  const bindingSource =
+    typeof config.accessMode === 'string' ||
+    typeof config.confirmedOrigin === 'string'
+      ? config
+      : matchingDesktop &&
+          (typeof matchingDesktop.accessMode === 'string' ||
+            typeof matchingDesktop.confirmedOrigin === 'string')
+        ? matchingDesktop
+        : matchingPrevious;
+  const accessMode =
+    typeof bindingSource?.accessMode === 'string'
+      ? bindingSource.accessMode
+      : undefined;
+  const confirmedOrigin =
+    typeof bindingSource?.confirmedOrigin === 'string'
+      ? bindingSource.confirmedOrigin
+      : undefined;
+  try {
+    await writeFile(
+      temp,
+      JSON.stringify({
+        origin: config.platformOrigin,
+        issuer: config.issuer ?? config.platformOrigin,
+        clientId: config.clientId ?? 'auriga-dsh',
+        ...(accessMode ? { accessMode } : {}),
+        ...(confirmedOrigin ? { confirmedOrigin } : {}),
+        ...(config.network ? { network: config.network } : {}),
+        ...(previous?.allowRawAgentToken !== undefined
+          ? { allowRawAgentToken: previous.allowRawAgentToken }
+          : {}),
+      }),
+      { flag: 'wx', mode: 0o600 },
+    );
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
 /** @param {{directory?:string,config?:any,dataHome?:string}} [options] */
 export async function connectPackagedBroker(options = {}) {
-  // No installed plugin can become an auth owner. The marker chooses the
-  // reconnectable private launcher IPC, never an endpoint or a credential.
   const launcherOwned =
     process.env.AURIGA_DESKTOP_AUTH_OWNER_PID === String(process.ppid);
-  const inherited = launcherOwned ? undefined : await inheritedDescriptor();
-  if (!launcherOwned && !inherited) return undefined;
+  let descriptor = launcherOwned ? undefined : await inheritedDescriptor();
+  // Older desktop launchers pass the descriptor on fd3. Only a genuinely
+  // standalone Windows installation owns a separate plugin vault.
+  const standalone =
+    !launcherOwned &&
+    !process.env.AURIGA_DESKTOP_ROOT &&
+    !process.env.AURIGA_DESKTOP_AUTH_OWNER_PID &&
+    process.platform === 'win32' &&
+    options.config?.platformOrigin &&
+    options.dataHome;
+  if (!launcherOwned && !descriptor && !standalone) return undefined;
   const directory =
     options.directory ??
     fileURLToPath(new URL('../../shell-auth/', import.meta.url));
@@ -381,20 +494,89 @@ export async function connectPackagedBroker(options = {}) {
     }
     return connectIpc(descriptor);
   };
-  const ipc = launcherOwned
-    ? createShellClientTransport(
-        (manualRetry) => requestControlDescriptor({ attempts: 1, manualRetry }),
-        openDescriptor,
-      )
-    : await openDescriptor(inherited);
-  return {
-    ipc,
-    validate: requireValid,
-    operations: JSON.parse(
-      await readFile(
-        join(artifact.base, 'schemas/plugin/shell-business-operations.json'),
-        'utf8',
-      ),
-    ).operations,
+  /** @type {import('node:child_process').ChildProcess|undefined} */ let child;
+  const stop = () => {
+    if (!child || child.exitCode !== null) return;
+    const owned = child;
+    if (owned.connected) owned.send({ action: 'close' }, () => {});
+    const timer = setTimeout(() => {
+      owned.kill();
+    }, 5000);
+    timer.unref();
+    owned.once('exit', () => clearTimeout(timer));
   };
+  try {
+    if (!descriptor && standalone && options.dataHome) {
+      const root = join(options.dataHome, 'broker-installation');
+      await writeBrokerInstallation(root, options.config);
+      // Spawn only our packaged entry, with public storage paths on argv. The
+      // descriptor arrives exclusively on the inherited Node IPC pipe.
+      child = spawn(
+        process.execPath,
+        [
+          fileURLToPath(new URL('./broker-launcher.js', import.meta.url)),
+          root,
+          options.dataHome,
+        ],
+        {
+          windowsHide: true,
+          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        },
+      );
+      descriptor = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('broker startup timeout'));
+        }, 15000);
+        const failed = () => {
+          cleanup();
+          reject(new Error('broker startup unavailable'));
+        };
+        const received = (/** @type {any} */ message) => {
+          cleanup();
+          if (!message?.descriptor)
+            reject(new Error('broker startup unavailable'));
+          else resolve(message.descriptor);
+        };
+        const cleanup = () => {
+          clearTimeout(timer);
+          child?.off('error', failed);
+          child?.off('exit', failed);
+          child?.off('message', received);
+        };
+        child?.once('error', failed);
+        child?.once('exit', failed);
+        child?.once('message', received);
+      });
+    }
+    const ipc = launcherOwned
+      ? createShellClientTransport(
+          (manualRetry) =>
+            requestControlDescriptor({ attempts: 1, manualRetry }),
+          openDescriptor,
+        )
+      : await openDescriptor(descriptor);
+    if (child) {
+      const close = ipc.close.bind(ipc);
+      ipc.close = () => {
+        close();
+        stop();
+      };
+      child.once('exit', close);
+      child.on('error', close);
+    }
+    return {
+      ipc,
+      validate: requireValid,
+      operations: JSON.parse(
+        await readFile(
+          join(artifact.base, 'schemas/plugin/shell-business-operations.json'),
+          'utf8',
+        ),
+      ).operations,
+    };
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }

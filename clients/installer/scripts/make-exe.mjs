@@ -162,9 +162,20 @@ export function makeExe({ stage, out, icon, archive, manifest }) {
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (args.includes('--helper-x86')) {
-    if (args.length !== 2 || args[0] !== '--helper-x86' || !args[1] || args[1].startsWith('--'))
-      throw new Error('Usage: make-exe.mjs --helper-x86 <diagnostic output directory>');
-    console.log(compileHelper(join(resolve(args[1]), 'auriga-win-helper-x86.exe'), { x86: true }));
+    if (
+      args.length !== 2 ||
+      args[0] !== '--helper-x86' ||
+      !args[1] ||
+      args[1].startsWith('--')
+    )
+      throw new Error(
+        'Usage: make-exe.mjs --helper-x86 <diagnostic output directory>',
+      );
+    console.log(
+      compileHelper(join(resolve(args[1]), 'auriga-win-helper-x86.exe'), {
+        x86: true,
+      }),
+    );
   } else {
     const get = (k) => args[args.indexOf(`--${k}`) + 1];
     mkdirSync(dirname(resolve(get('out'))), { recursive: true });

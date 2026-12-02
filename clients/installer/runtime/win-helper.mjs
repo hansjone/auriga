@@ -22,9 +22,16 @@ export function runStartupProbe(helper, args, options, run = spawnSync) {
   const { error, pid, status, signal, stdout } = run(helper, args, options);
   if (!error && status === 0 && !signal) return stdout;
   const childPid = Number.isInteger(pid) && pid > 0 ? pid : null;
-  const outcome = error?.code === 'ETIMEDOUT' ? 'timeout'
-    : error ? (childPid ? 'execution-error' : 'spawn-failed')
-    : signal ? 'signaled' : 'exited';
+  const outcome =
+    error?.code === 'ETIMEDOUT'
+      ? 'timeout'
+      : error
+        ? childPid
+          ? 'execution-error'
+          : 'spawn-failed'
+        : signal
+          ? 'signaled'
+          : 'exited';
   const fields = [`outcome=${outcome}`, `pid=${childPid ?? 'unavailable'}`];
   if (error?.code) fields.push(`code=${error.code}`);
   if (outcome === 'timeout') fields.push(`timeoutMs=${options.timeout}`);

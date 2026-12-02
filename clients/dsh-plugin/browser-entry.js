@@ -15366,7 +15366,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           if (
             path !== 'auriga/uac/poll' ||
             value?.state !== 'signed_out' ||
-            !['waiting', 'scanned', 'verifying'].includes(value?.challenge?.state)
+            !['waiting', 'scanned', 'verifying'].includes(
+              value?.challenge?.state,
+            )
           )
             identityChanged(signedOutRoute);
           return value;

@@ -293,17 +293,28 @@ function fixture(
 test('独立安装失败目标包后，下次检查清除当前错误但保留失败历史', async (t) => {
   const f = fixture(t);
   const lastAttempt = {
-    channel: 'stable', targetVersion: '2.0.0', result: 'failed', stage: 'extract',
+    channel: 'stable',
+    targetVersion: '2.0.0',
+    result: 'failed',
+    stage: 'extract',
   };
   changeUpdateState(f.root, (state) => ({
-    ...state, phase: 'failed', error: 'updateFailed', stage: 'extract',
+    ...state,
+    phase: 'failed',
+    error: 'updateFailed',
+    stage: 'extract',
     failure: { stage: 'extract', code: 'updateFailed' },
-    downloadedBytes: 3, totalBytes: 3, lastAttempt,
+    downloadedBytes: 3,
+    totalBytes: 3,
+    lastAttempt,
   }));
   assert.equal((await f.updater.check()).error, 'updateFailed');
   install({
-    root: f.root, dataHome: f.dataHome, payload: f.next.dir,
-    platformOrigin: 'https://example.com', smoke: () => {},
+    root: f.root,
+    dataHome: f.dataHome,
+    payload: f.next.dir,
+    platformOrigin: 'https://example.com',
+    smoke: () => {},
   });
   const status = await f.updater.check();
   assert.equal(status.phase, 'idle');
