@@ -433,7 +433,6 @@ test('independent native slots: settings retains trusted bootstrap and versions 
         'sidebar.panellist',
         'sidebar.brand.mark',
         'sidebar.brand.name',
-        'settings.section',
         'shell.overlay',
         'main',
       ],
@@ -473,8 +472,8 @@ test('independent native slots: settings retains trusted bootstrap and versions 
     assert.equal(calls[0].init.redirect, 'error');
     settings.close();
     host.dispose();
-    assert.equal(host.counts.registered, 6);
-    assert.equal(host.counts.unregistered, 6);
+    assert.equal(host.counts.registered, 5);
+    assert.equal(host.counts.unregistered, 5);
     assert.equal(host.registrations.size, 0);
     assert.equal(host.scheme.size, 0);
     assert.equal(host.subscriptions.size, 0);

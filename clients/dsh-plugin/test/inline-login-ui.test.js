@@ -137,7 +137,6 @@ async function fixture(http, options = {}) {
     throw new Error(name);
   });
   const slots = new Map();
-  const slotOptions = new Map();
   let dictionaries;
   const ctx = {
     locale: {
@@ -152,11 +151,9 @@ async function fixture(http, options = {}) {
       inject: (_name, fn) => fn(),
       register: (options, component) => {
         slots.set(options.name, component);
-        slotOptions.set(options.name, options);
         return () => {
           if (slots.get(options.name) === component) {
             slots.delete(options.name);
-            slotOptions.delete(options.name);
           }
         };
       },
@@ -297,8 +294,8 @@ async function fixture(http, options = {}) {
     },
     hasModelsCard: () => slots.has('settings.models.provider-card'),
     hasAccountLauncher: () => slots.has('settings.launcher'),
-    settingsSection: () => slotOptions.get('settings.section'),
-    renderSettingsSection: () => shallow(slots.get('settings.section')),
+    hasSettingsSection: () => slots.has('settings.section'),
+    renderMain: () => renderSurface('main', slots.get('main')),
     disposePlugin: dispose,
     remountLauncher: () => clearSurface('settings-launcher'),
     renderLauncher: (props = { wide: true }) =>
@@ -1050,34 +1047,27 @@ for (const dismiss of ['skip', 'close'])
     }
   });
 
-for (const [locale, label] of [
-  ['zh', 'Auriga'],
-  ['en', 'Auriga'],
-])
-  test(`native settings section exposes the existing Auriga settings view (${locale}) and disposes it`, async () => {
-    const f = await fixture(undefined, { locale });
-    try {
-      const section = f.settingsSection();
-      assert.ok(
-        section,
-        'Auriga must register in the native settings directory',
-      );
-      assert.equal(section.name, 'settings.section');
-      assert.equal(section.id, 'auriga-dsh');
-      assert.equal(section.order, 50);
-      assert.equal(section.label(), label);
-      assert.equal(typeof section.locale, 'string');
-      const tree = f.renderSettingsSection();
-      assert.equal(tree.type.name, 'Settings');
-      assert.equal(tree.props.embedded, true);
-      f.disposePlugin();
-      assert.equal(f.settingsSection(), undefined);
-      assert.equal(f.hasAccountLauncher(), false);
-      f.disposePlugin();
-    } finally {
-      f.close();
-    }
-  });
+test('Auriga settings are accessible from its own panel without a native settings section', async () => {
+  const f = await fixture();
+  try {
+    assert.equal(f.hasSettingsSection(), false);
+    const main = await f.renderMain();
+    const overview = all(main).find(
+      (node) => node.type?.name === 'OverviewHome',
+    );
+    assert.ok(overview);
+    overview.props.onNavigate('settings');
+    const settings = all(await f.renderMain()).find(
+      (node) => node.type?.name === 'Settings',
+    );
+    assert.ok(settings);
+    assert.equal(settings.props.embedded, true);
+    f.disposePlugin();
+    assert.equal(f.hasAccountLauncher(), false);
+  } finally {
+    f.close();
+  }
+});
 
 test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar, name, empNo and sign-in/out actions', async () => {
   const requests = [];
