@@ -280,11 +280,6 @@ func TestRecoverySourceRejectsOldOrSupersededNodeStop(t *testing.T) {
 	if err != nil || source.fence == 0 || len(source.bindings) != 1 || source.bindings[0].GetEpoch() != 2 {
 		t.Fatal(source, err)
 	}
-	s, path, err := m.load(pool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	op := s.Operations[proof.GetOperationId()+"/stop-pool"]
 	request := poolID("request")
 	if err := m.freezePoolRecoverySource(t.Context(), pool, request, proof); err != nil {
 		t.Fatal(err)
@@ -303,11 +298,11 @@ func TestRecoverySourceRejectsOldOrSupersededNodeStop(t *testing.T) {
 	if err := m.RevokeMember(t.Context(), pool, releasePoolMember(stop.Binding)); err == nil {
 		t.Fatal("frozen source allowed workspace retirement")
 	}
-	s, path, err = m.load(pool)
+	s, path, err := m.load(pool)
 	if err != nil || s.RecoverySource == nil || !s.Contaminated || s.RecoverySource.RequestID != request {
 		t.Fatal(s, err)
 	}
-	op = s.Operations[proof.GetOperationId()+"/stop-pool"]
+	op := s.Operations[proof.GetOperationId()+"/stop-pool"]
 	fence := op.StopFence
 	op.StopFence = 0
 	if err := savePool(path, s); err != nil {

@@ -395,6 +395,49 @@ func (d *Docker) Ensure(ctx context.Context, s *Spec, r *Rendered) error {
 
 type poolStartProofKey struct{}
 
+type poolRecoveryStart struct {
+	prior poolProcess
+	bind  func(context.Context, string, processLifetime) error
+}
+
+// Docker keeps the last exit time on a running container. An intervening
+// stop/restart changes this witness even when the container ID is reused.
+func (p poolRecoveryStart) stoppedExit(container string, state map[string]any) (time.Time, error) {
+	if state["Running"] != false {
+		return time.Time{}, fmt.Errorf("recovery requires a stopped container")
+	}
+	start, err := dockerStateTime(state, "StartedAt")
+	if err != nil {
+		return time.Time{}, err
+	}
+	exit, err := dockerStateTime(state, "FinishedAt")
+	if err != nil {
+		return time.Time{}, err
+	}
+	if p.prior.Container == "" && state["Status"] == "created" && start.IsZero() && exit.IsZero() {
+		return exit, nil
+	}
+	if p.prior.Container != container || p.prior.PID < 1 || start.IsZero() || !start.Equal(p.prior.StartedAt) || !exit.After(start) {
+		return time.Time{}, fmt.Errorf("recovery does not match the last stopped process")
+	}
+	return exit, nil
+}
+
+func (p poolRecoveryStart) bindStarted(ctx context.Context, name string, stoppedExit time.Time, state map[string]any, process processLifetime) error {
+	lastExit, err := dockerStateTime(state, "FinishedAt")
+	if err != nil || !lastExit.Equal(stoppedExit) || !process.startedAt.After(lastExit) {
+		return fmt.Errorf("container changed lifetime during recovery start")
+	}
+	// Save the definite Engine start before health/Host handshakes. A restart
+	// before this durable write cannot adopt the running process.
+	return p.bind(ctx, name, process)
+}
+
+func dockerStateTime(state map[string]any, key string) (time.Time, error) {
+	raw, _ := state[key].(string)
+	return time.Parse(time.RFC3339Nano, raw)
+}
+
 func (d *Docker) Start(ctx context.Context, id string) error {
 	return d.start(ctx, id, nil)
 }
@@ -456,7 +499,22 @@ func (d *Docker) start(ctx context.Context, id string, resources *UnifiedManager
 			return err
 		}
 	}
-	if record.Phase != "started" || liveState["Running"] != true {
+	recovery, isRecovery := ctx.Value(poolStartProofKey{}).(poolRecoveryStart)
+	freshStart := isRecovery && recovery.bind != nil
+	var stoppedExit time.Time
+	if freshStart {
+		stoppedExit, err = recovery.stoppedExit(name, liveState)
+		if err != nil {
+			return err
+		}
+		if err := d.Client.startStoppedContainer(ctx, name); err != nil {
+			return err
+		}
+	} else if isRecovery {
+		if liveState["Running"] != true || recovery.prior.Container != name || recovery.prior.PID != original.pid || !recovery.prior.StartedAt.Equal(original.startedAt) {
+			return fmt.Errorf("verified recovery process is no longer running")
+		}
+	} else if record.Phase != "started" || liveState["Running"] != true {
 		if err := d.Client.ContainerStart(ctx, name); err != nil {
 			return err
 		}
@@ -472,6 +530,11 @@ func (d *Docker) start(ctx context.Context, id string, resources *UnifiedManager
 	process, err := containerProcess(insp)
 	if err != nil {
 		return err
+	}
+	if freshStart {
+		if err := recovery.bindStarted(ctx, name, stoppedExit, startedState, process); err != nil {
+			return err
+		}
 	}
 	if liveState["Running"] == true && original != process {
 		return fmt.Errorf("docker: process changed during recovery")
@@ -491,11 +554,6 @@ func (d *Docker) start(ctx context.Context, id string, resources *UnifiedManager
 	// release_intent_v1 behind and permanently lock the runtime partition.
 	if err := scope.execution.Settle(); err != nil {
 		return err
-	}
-	if bind, ok := ctx.Value(poolStartProofKey{}).(func(context.Context, string, processLifetime) error); ok {
-		if err := bind(ctx, record.ContainerID, process); err != nil {
-			return err
-		}
 	}
 	if err := waitInstanceHealth(ctx, endpoint); err != nil {
 		return fmt.Errorf("docker: %s health not ready: %w", name, err)

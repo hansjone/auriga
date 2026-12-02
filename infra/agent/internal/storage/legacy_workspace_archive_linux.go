@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"syscall"
 )
 
@@ -100,22 +102,30 @@ func ArchiveLegacyWorkspace(ctx context.Context, layout *Layout, archiveDir, ins
 	if err := stopped(ctx); err != nil {
 		return "", err
 	}
-	root, err := os.OpenRoot(source)
+	anchor, err := os.Open(layout.InstancesDir)
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
-	origin, err := root.Stat(".")
+	defer func() { _ = anchor.Close() }()
+	mount, err := MountID(int(anchor.Fd()))
 	if err != nil {
 		return "", err
 	}
-	dev := origin.Sys().(*syscall.Stat_t).Dev
+	root := anchor
+	for _, part := range []string{instance, "home", "workspace"} {
+		next, err := openArchiveEntry(root, part, mount)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = next.Close() }()
+		root = next
+	}
 	f, err := os.CreateTemp(archiveDir, ".legacy-workspace-")
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
-	defer f.Close()
+	defer func() { _ = os.Remove(f.Name()) }()
+	defer func() { _ = f.Close() }()
 	hash := sha256.New()
 	stream := tar.NewWriter(&archiveBudgetWriter{
 		target:    io.MultiWriter(f, hash),
@@ -123,26 +133,30 @@ func ArchiveLegacyWorkspace(ctx context.Context, layout *Layout, archiveDir, ins
 	})
 	var size int64
 	var entries int64
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	var archive func(string, *os.File) error
+	archive = func(name string, file *os.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		before, err := entry.Info()
+		before, err := file.Stat()
 		if err != nil {
 			return err
 		}
 		stat := before.Sys().(*syscall.Stat_t)
-		if stat.Dev != dev || (!before.IsDir() && (!before.Mode().IsRegular() || stat.Nlink != 1)) {
+		if !before.IsDir() && (!before.Mode().IsRegular() || stat.Nlink != 1) {
 			return fmt.Errorf("unsupported legacy workspace entry")
+		}
+		if name == "." && !before.IsDir() {
+			return fmt.Errorf("legacy workspace root is not a directory")
 		}
 		entries++
 		if before.Mode().IsRegular() {
+			if before.Size() > MemberBytes-size {
+				return fmt.Errorf("legacy workspace archive budget exceeded")
+			}
 			size += before.Size()
 		}
-		if entries > MemberInodes || size > MemberBytes {
+		if entries > MemberInodes {
 			return fmt.Errorf("legacy workspace archive budget exceeded")
 		}
 		header, err := tar.FileInfoHeader(before, "")
@@ -155,27 +169,42 @@ func ArchiveLegacyWorkspace(ctx context.Context, layout *Layout, archiveDir, ins
 		if before.IsDir() {
 			header.Name += "/"
 		}
-		if err := stream.WriteHeader(header); err != nil || before.IsDir() {
+		if err := stream.WriteHeader(header); err != nil {
 			return err
 		}
-		file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		opened, err := file.Stat()
-		if err != nil || !os.SameFile(before, opened) || !opened.Mode().IsRegular() || opened.Size() != before.Size() || opened.Sys().(*syscall.Stat_t).Nlink != 1 {
-			return fmt.Errorf("legacy workspace changed during archive")
-		}
-		if _, err := io.CopyN(stream, archiveReader{ctx: ctx, source: file}, before.Size()); err != nil {
+		if before.IsDir() {
+			names, err := file.Readdirnames(int(MemberInodes-entries) + 1)
+			if int64(len(names)) > MemberInodes-entries {
+				return fmt.Errorf("legacy workspace archive budget exceeded")
+			}
+			if err != nil && err != io.EOF {
+				return err
+			}
+			sort.Strings(names)
+			for _, child := range names {
+				next, err := openArchiveEntry(file, child, mount)
+				if err != nil {
+					return err
+				}
+				err = archive(filepath.Join(name, child), next)
+				closeErr := next.Close()
+				if err != nil {
+					return err
+				}
+				if closeErr != nil {
+					return closeErr
+				}
+			}
+		} else if _, err = io.CopyN(stream, archiveReader{ctx: ctx, source: file}, before.Size()); err != nil {
 			return err
 		}
 		after, err := file.Stat()
-		if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || after.Sys().(*syscall.Stat_t).Ctim != stat.Ctim {
+		if err != nil || after.Size() != before.Size() || after.Sys().(*syscall.Stat_t).Ctim != stat.Ctim {
 			return fmt.Errorf("legacy workspace changed during archive")
 		}
 		return nil
-	})
+	}
+	err = archive(".", root)
 	if err != nil {
 		return "", err
 	}
@@ -218,7 +247,7 @@ func ArchiveLegacyWorkspace(ctx context.Context, layout *Layout, archiveDir, ins
 	if err != nil {
 		return "", err
 	}
-	defer published.Close()
+	defer func() { _ = published.Close() }()
 	opened, err := published.Stat()
 	if err != nil || !os.SameFile(publishedInfo, opened) {
 		return "", fmt.Errorf("legacy workspace archive changed")
@@ -234,4 +263,31 @@ func ArchiveLegacyWorkspace(ctx context.Context, layout *Layout, archiveDir, ins
 		return "", err
 	}
 	return "sha256:" + digest, nil
+}
+
+// Pin the directory entry before checking its mount and type. Reopening the
+// validated descriptor through procfs reads the same object even if renamed.
+func openArchiveEntry(parent *os.File, name, mount string) (*os.File, error) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	id, err := MountID(fd)
+	if err != nil {
+		return nil, err
+	}
+	if id != mount {
+		return nil, fmt.Errorf("legacy archive crosses a mount boundary")
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, err
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFDIR, unix.S_IFREG:
+		return os.Open("/proc/self/fd/" + strconv.Itoa(fd))
+	default:
+		return nil, fmt.Errorf("unsupported legacy workspace entry")
+	}
 }

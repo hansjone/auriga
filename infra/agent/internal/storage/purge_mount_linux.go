@@ -29,7 +29,7 @@ func checkInstancePurgeMounts(root string) error {
 	if err != nil {
 		return fmt.Errorf("inspect instance mount boundaries: %w", err)
 	}
-	defer mounts.Close()
+	defer func() { _ = mounts.Close() }()
 	return rejectInstanceMounts(mounts, resolved)
 }
 

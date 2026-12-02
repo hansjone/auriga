@@ -369,12 +369,30 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 		return err
 	}
 	var priorProcess poolProcess
-	if recoveryRequest != "" && record != nil && record.Phase == "started" {
-		if err = unifiedRead(processFile, &priorProcess); err != nil || priorProcess.Container != record.ContainerID {
+	if recoveryRequest != "" {
+		err := unifiedRead(processFile, &priorProcess)
+		switch {
+		case err == nil:
+			if record == nil || priorProcess.Container != record.ContainerID || priorProcess.PID < 1 || priorProcess.StartedAt.IsZero() {
+				return fmt.Errorf("invalid verified prior shared process record")
+			}
+		case !os.IsNotExist(err) || (record != nil && record.Phase != "created"):
 			return fmt.Errorf("missing verified prior shared process record")
 		}
 	}
 	newRecoveryLifetime := recoveryRequest != "" && priorProcess.RecoveryRequest != recoveryRequest
+	if recoveryRequest != "" {
+		proof := poolRecoveryStart{prior: priorProcess}
+		if newRecoveryLifetime {
+			proof.bind = func(startCtx context.Context, container string, process processLifetime) error {
+				if err := m.Pools.AuthorizePoolStart(startCtx, pool, views, m.Resources); err != nil {
+					return err
+				}
+				return unifiedAtomic(processFile, poolProcess{Container: container, PID: process.pid, StartedAt: process.startedAt, RecoveryRequest: recoveryRequest})
+			}
+		}
+		ctx = context.WithValue(ctx, poolStartProofKey{}, proof)
+	}
 	if record == nil {
 		err = m.Driver.Activation.Activate(ctx, full, func(ctx context.Context) error {
 			spec := &Spec{Full: full, InstanceID: pool, Generation: full.Generation, Image: full.Dsh.Image,
@@ -403,7 +421,10 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 				return fmt.Errorf("pool stopped; explicit recovery required")
 			}
 		}
-		if record.Phase == "started" && live["Running"] == true && !newRecoveryLifetime {
+		if live["Running"] == true && (record.Phase == "started" || recoveryRequest != "") {
+			if newRecoveryLifetime {
+				return fmt.Errorf("unproven running process during shared recovery")
+			}
 			process, err := containerProcess(actual)
 			if err != nil {
 				return err
@@ -411,19 +432,10 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 			if err := verifyRecordedPoolProcess(processFile, record.ContainerID, process); err != nil {
 				return err
 			}
+		} else if recoveryRequest != "" && !newRecoveryLifetime {
+			return fmt.Errorf("verified recovery process is no longer running")
 		}
 		err = m.Driver.Activation.Recover(ctx, pool, record.Generation, func(ctx context.Context) error {
-			if newRecoveryLifetime {
-				ctx = context.WithValue(ctx, poolStartProofKey{}, func(startCtx context.Context, container string, process processLifetime) error {
-					if !process.startedAt.After(priorProcess.StartedAt) || container != record.ContainerID {
-						return fmt.Errorf("shared recovery did not create a new process lifetime")
-					}
-					if err := m.Pools.AuthorizePoolStart(startCtx, pool, views, m.Resources); err != nil {
-						return err
-					}
-					return unifiedAtomic(processFile, poolProcess{Container: container, PID: process.pid, StartedAt: process.startedAt, RecoveryRequest: recoveryRequest})
-				})
-			}
 			return m.Driver.Start(ctx, pool)
 		})
 	}
@@ -442,10 +454,7 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 	if err != nil {
 		return err
 	}
-	if newRecoveryLifetime && !priorProcess.StartedAt.IsZero() && !process.startedAt.After(priorProcess.StartedAt) {
-		return fmt.Errorf("shared recovery did not create a new process lifetime")
-	}
-	if initial || newRecoveryLifetime {
+	if initial && recoveryRequest == "" {
 		if err := unifiedAtomic(processFile, poolProcess{Container: record.ContainerID, PID: process.pid, StartedAt: process.startedAt, RecoveryRequest: recoveryRequest}); err != nil {
 			return err
 		}

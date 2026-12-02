@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hansjone/auriga/infra/agent/internal/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -25,7 +26,7 @@ func TestEmptyPoolHistoryRequiresCanonicalSameMount(t *testing.T) {
 		}
 		return nil
 	}
-	inspect := func() error { return inspectEmptyPoolHistory(ctx, mount, members, checkMount, historyMountID) }
+	inspect := func() error { return inspectEmptyPoolHistory(ctx, mount, members, checkMount, storage.MountID) }
 	if err := inspect(); err == nil {
 		t.Fatal("missing pool root mistaken for absent history")
 	}
@@ -56,7 +57,7 @@ func TestEmptyPoolHistoryRequiresCanonicalSameMount(t *testing.T) {
 		if seen == 4 {
 			return "999999999", nil
 		}
-		return historyMountID(fd)
+		return storage.MountID(fd)
 	}
 	if err := inspectEmptyPoolHistory(ctx, mount, members, checkMount, fakeMountID); err == nil {
 		t.Fatal("different mount identity was accepted")
@@ -67,7 +68,7 @@ func TestEmptyPoolHistoryRequiresCanonicalSameMount(t *testing.T) {
 		if seen == 4 {
 			return "", unix.ENOENT
 		}
-		return historyMountID(fd)
+		return storage.MountID(fd)
 	}
 	if err := inspectEmptyPoolHistory(ctx, mount, members, checkMount, fakeProcFailure); err == nil {
 		t.Fatal("proc fd mount proof failure mistaken for path absence")
@@ -82,7 +83,7 @@ func TestEmptyPoolHistoryRequiresCanonicalSameMount(t *testing.T) {
 	if raw, err := os.ReadFile(file); err != nil || string(raw) != "preserve" {
 		t.Fatalf("inspection modified user data: %q %v", raw, err)
 	}
-	if err := inspectEmptyPoolHistory(context.Background(), mount, members, trustedXFSHistoryMount, historyMountID); err == nil {
+	if err := inspectEmptyPoolHistory(context.Background(), mount, members, trustedXFSHistoryMount, storage.MountID); err == nil {
 		t.Fatal("ordinary directory was accepted as its own configured XFS mount")
 	}
 }

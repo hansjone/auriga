@@ -29,7 +29,7 @@ func TestDeleteSerializesDesiredWriteWhileRemoving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	d := blockedRemoveDriver{runtime.NewFake(), make(chan struct{}), make(chan struct{})}
 	r := New(st, d, nil, 1)
 	defer r.Close()
@@ -76,7 +76,7 @@ func TestStaleDeletePreservesNewerInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	layout := &storage.Layout{InstancesDir: t.TempDir()}
 	paths, err := layout.Ensure("legacy", 0, 0)
 	if err != nil {
@@ -120,7 +120,7 @@ func TestDeleteRechecksGenerationAfterStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	layout := &storage.Layout{InstancesDir: t.TempDir()}
 	paths, err := layout.Ensure("legacy", 0, 0)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestPurgeLayoutFailureRetainsUIDAndRequiresRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	layout := &storage.Layout{InstancesDir: t.TempDir()}
 	paths, err := layout.Ensure("legacy", 0, 0)
 	if err != nil {
@@ -242,7 +242,7 @@ func TestDeleteRetryAfterLostStatusAndAgentRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	if desired, err := store.GetDesired("legacy"); err != nil || desired != nil {
 		t.Fatalf("initial agent state cleanup not durable: %v %v", desired, err)
 	}
@@ -267,7 +267,7 @@ func TestDeleteRespectsPurgeData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer st.Close()
+			defer func() { _ = st.Close() }()
 			layout := &storage.Layout{InstancesDir: t.TempDir()}
 			paths, err := layout.Ensure("legacy", 0, 0)
 			if err != nil {

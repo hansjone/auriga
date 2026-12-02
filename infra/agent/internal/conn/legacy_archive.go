@@ -14,7 +14,7 @@ import (
 // route the work to the fenced instance worker before advertising support.
 type legacyArchiveHandler func(context.Context, *nodev1.LegacyWorkspaceArchiveIntent) (string, error)
 
-type legacyArchivePeer struct{ node string }
+type legacyArchivePeer struct{}
 type archiveResult struct {
 	session context.Context
 	receipt *nodev1.LegacyWorkspaceArchiveReceipt
