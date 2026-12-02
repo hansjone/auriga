@@ -190,8 +190,9 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             store.jdbc.queryForObject(
                 "SELECT (SELECT count(*) FROM shared_dsh_placement x WHERE"
                     + " x.tenant_id=? AND x.pool_id=?)+(SELECT count(*) FROM"
-                    + " shared_dsh_operation o WHERE o.tenant_id=? AND o.target_pool=?"
-                    + " AND o.state NOT IN ('succeeded','failed'))+(SELECT count(*) FROM"
+                    + " shared_dsh_operation o JOIN shared_dsh_placement occupied ON occupied.tenant_id=o.tenant_id"
+                    + " AND occupied.id=o.placement_id WHERE o.tenant_id=? AND o.target_pool=?"
+                    + " AND occupied.pool_id<>o.target_pool AND o.state NOT IN ('succeeded','failed'))+(SELECT count(*) FROM"
                     + " shared_dsh_operation r WHERE r.tenant_id=? AND r.rollback_pool=?"
                     + " AND r.recovery_pending AND r.placement_id NOT IN (SELECT x.id FROM"
                     + " shared_dsh_placement x WHERE x.tenant_id=r.tenant_id AND x.pool_id=r.rollback_pool))",
@@ -1159,7 +1160,21 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                     b.getEpoch() - 1,
                     b.getRevision() - 1);
             conflict(updated == 1);
-            emit("runtime", intent(placementId.toString(), b, "prepare-empty"));
+            var prepare = intent(placementId.toString(), b, "prepare-empty");
+            // This placement already occupies the target. Its separate cleanup must now
+            // require the recovered generation's entry evidence instead of the old one.
+            store.jdbc.update(
+                """
+                UPDATE shared_dsh_operation o SET intent=? WHERE o.tenant_id=? AND o.placement_id=?
+                AND o.target_pool=? AND o.purpose='maintenance' AND o.state='preparing'
+                AND o.action='prepare-empty' AND EXISTS (SELECT 1 FROM shared_dsh_legacy_purge q
+                  WHERE q.tenant_id=o.tenant_id AND q.operation_id=o.id)
+                """,
+                prepare.toByteArray(),
+                tenant(),
+                placementId,
+                poolId);
+            emit("runtime", prepare);
           }
           store.jdbc.update(
               "UPDATE shared_dsh_pool SET state='pending' WHERE tenant_id=? AND id=? AND state='blocked'",
@@ -1312,7 +1327,13 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                     + " AND o.state='blocked' AND o.action='discard-sessions'"
                     + " AND o.failure_code IS NOT DISTINCT FROM 'recovery-required'"
                     + " AND o.source_stopped AND NOT o.sessions_discarded"
-                    + " AND o.archive_id IS NULL AND NOT o.recovery_pending)",
+                    + " AND o.archive_id IS NULL AND NOT o.recovery_pending)"
+                    // The source is parked and the target already owns this placement.
+                    // Its entry/cleanup confirmation can wait for empty-pool recovery.
+                    + " AND NOT (p.pool_id=o.target_pool AND o.purpose='maintenance'"
+                    + " AND o.state='preparing' AND o.action='prepare-empty' AND o.sessions_discarded"
+                    + " AND o.source_stopped AND NOT o.recovery_pending AND EXISTS"
+                    + " (SELECT 1 FROM shared_dsh_legacy_purge q WHERE q.tenant_id=o.tenant_id AND q.operation_id=o.id))",
                 tenant(),
                 poolId,
                 poolId,
@@ -1562,11 +1583,12 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   instance,
                   number(approval, "stopped_generation") + 1,
                   approval.get("node_id"));
-          if (approval.get("confirmed_by") != null
-              && (jobs.isEmpty() || !Boolean.TRUE.equals(jobs.getFirst().get("failed"))))
-            return null;
           var row = placement((UUID) op.get("placement_id"));
           var target = binding(row);
+          if (Objects.equals(approval.get("confirmed_epoch"), target.getEpoch())
+              && Objects.equals(approval.get("confirmed_revision"), target.getRevision())
+              && (jobs.isEmpty() || !Boolean.TRUE.equals(jobs.getFirst().get("failed"))))
+            return null;
           conflict(
               "preparing".equals(op.get("state"))
                   && "ready".equals(row.get("state"))
@@ -1596,12 +1618,14 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   .orElseThrow(() -> new AurigaException(CommonErrors.CONFLICT));
           store.jdbc.update(
               """
-              UPDATE shared_dsh_legacy_purge SET confirmed_by=?,confirmed_at=?,entry_ticket_id=?
+              UPDATE shared_dsh_legacy_purge SET confirmed_by=?,confirmed_at=?,entry_ticket_id=?,confirmed_epoch=?,confirmed_revision=?
               WHERE tenant_id=? AND operation_id=?
               """,
               actor,
               now(),
               ticket,
+              target.getEpoch(),
+              target.getRevision(),
               tenant(),
               id);
           if (jobs.isEmpty()) {
