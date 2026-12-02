@@ -1747,6 +1747,21 @@ class SharedDshPostgresTest {
 
   @Test
   void approvedEmptySharedWorkspaceQueuesOnlyExactLegacyPurgeAfterEntryProbe() throws Exception {
+    exerciseLegacyCleanup(false, false);
+  }
+
+  @Test
+  void awaitingLegacyCleanupOccupiesOnlyOneOfTwentyPlaces() throws Exception {
+    exerciseLegacyCleanup(true, false);
+  }
+
+  @Test
+  void emptyPoolRecoveryRequiresNewMemberPageBeforePendingLegacyPurge() throws Exception {
+    exerciseLegacyCleanup(false, true);
+  }
+
+  private void exerciseLegacyCleanup(boolean fillPool, boolean recoverBeforeDispatch)
+      throws Exception {
     UUID member = UUID.randomUUID(), id = legacy(member), unrelated = legacy(UUID.randomUUID());
     UUID original = UUID.randomUUID();
     run(
@@ -1862,6 +1877,13 @@ class SharedDshPostgresTest {
     probe = true;
     assertTrue(run(() -> service.confirmInitial(prepared)));
     assertTrue(legacyDeleteJobs(id).isEmpty());
+    if (fillPool) {
+      // The resident and transitioned member already occupy two slots.
+      for (int i = 2; i < 20; i++)
+        assertEquals(
+            target.toString(), allocate(UUID.randomUUID()).binding().getPhysicalInstanceId());
+      assertThrows(auriga.common.error.AurigaException.class, () -> allocate(UUID.randomUUID()));
+    }
     var awaiting = run(() -> admin.progress(batch));
     assertEquals(
         "awaiting-entry",
@@ -1878,22 +1900,7 @@ class SharedDshPostgresTest {
     var current = run(() -> service.current(member, session));
     assertEquals("ready", current.state());
     assertEquals(target.toString(), current.binding().getPhysicalInstanceId());
-    UUID ticket = UUID.randomUUID();
-    run(
-        () ->
-            store.tx(
-                () ->
-                    store.jdbc.update(
-                        """
-        INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at)
-        VALUES(?,?,'member-open',?,?,?,?)
-        """,
-                        tenant,
-                        member,
-                        session,
-                        ticket,
-                        current.binding().toByteArray(),
-                        seconds)));
+    UUID ticket = saveMemberOpen(member, current.binding());
     assertThrows(
         auriga.common.error.AurigaException.class,
         () ->
@@ -1915,6 +1922,106 @@ class SharedDshPostgresTest {
             .etag());
     assertEquals("running", queued.body().get("state"));
     var deliveries = new auriga.workspace.app.NodeDeliveries(store, clock);
+    if (recoverBeforeDispatch) {
+      var hello =
+          Hello.newBuilder()
+              .setOs("linux")
+              .addDrivers(RuntimeKind.RUNTIME_KIND_DOCKER)
+              .putLabels(SharedDshNodeRuntime.CAPABILITY, SharedDshNodeRuntime.PREPARATION)
+              .putLabels(SharedDshNodeRuntime.PROCESS_CAPABILITY, SharedDshNodeRuntime.PROCESS)
+              .putLabels(SharedDshPlacements.EMPTY_RECOVERY_CAPABILITY, "fenced-v1")
+              .build();
+      run(
+          () ->
+              store.tx(
+                  () ->
+                      store.jdbc.update(
+                          "UPDATE node SET hello=? WHERE tenant_id=? AND id=?",
+                          hello.toByteArray(),
+                          tenant,
+                          original)));
+      var resource = run(() -> service.resourceView(resident.binding()));
+      run(
+          () ->
+              service.reportResource(
+                  SharedDshResourceReport.newBuilder()
+                      .setSchemaVersion(1)
+                      .setBinding(resident.binding())
+                      .setViewId(resource.getViewId())
+                      .setStatus("rejected")
+                      .setReason("cleanup-unconfirmed")
+                      .setObservedAt(seconds)
+                      .build()));
+      var stopped =
+          run(
+              () ->
+                  store.tx(
+                      () ->
+                          store.one(
+                              "SELECT intent FROM shared_dsh_pool_stop WHERE tenant_id=? AND pool_id=? AND state='waiting'",
+                              tenant,
+                              target)));
+      var forcedStop = SharedDshRuntimeIntent.parseFrom((byte[]) stopped.get("intent"));
+      assertTrue(run(() -> service.receipt(ack(forcedStop).setExecutionTreeStopped(true).build())));
+      assertTrue(
+          run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
+      var recovery = run(() -> admin.recoverEmptyPool(actor, session, target, "after-protection"));
+      var freshStop = (UUID) recovery.body().get("stopId");
+      var stopDelivery =
+          run(() -> store.tx(() -> runtime.pending(original, null))).deliveries().stream()
+              .filter(d -> freshStop.toString().equals(d.intent().getOperationId()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(
+          run(
+              () ->
+                  store.tx(
+                      () ->
+                          runtime.receipt(
+                              original,
+                              stopDelivery,
+                              ack(stopDelivery.intent()).setExecutionTreeStopped(true).build()))));
+      for (boolean phase : List.of(false, true)) {
+        var next = run(() -> runtime.pendingEmptyPoolRecovery(original)).orElseThrow();
+        assertEquals(phase, next.getCommit());
+        assertTrue(
+            run(
+                () ->
+                    runtime.acceptEmptyPoolRecovery(
+                        original,
+                        next,
+                        EmptySharedPoolRecoveryReceipt.newBuilder().setIntent(next).build())));
+      }
+      var reprepare = command(operation);
+      assertTrue(reprepare.getBinding().getEpoch() > current.binding().getEpoch());
+      assertTrue(run(() -> service.confirmInitial(ack(reprepare).setWorkspaceEmpty(true).build())));
+      var latest = run(() -> admin.progress(batch));
+      assertEquals(
+          "awaiting-entry",
+          ((List<Map<String, Object>>) latest.body().get("members"))
+              .getFirst()
+              .get("legacyPurgeState"));
+      assertTrue(
+          run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), true))).isEmpty());
+      assertThrows(
+          auriga.common.error.AurigaException.class,
+          () ->
+              run(
+                  () ->
+                      admin.confirmLegacyPurge(
+                          actor,
+                          session,
+                          batch,
+                          operation,
+                          id,
+                          "pre-recovery-ticket",
+                          latest.etag())));
+      servedPages.add(saveMemberOpen(member, reprepare.getBinding()));
+      run(
+          () ->
+              admin.confirmLegacyPurge(
+                  actor, session, batch, operation, id, "after-recovery-entry", latest.etag()));
+    }
     assertTrue(
         run(() -> store.tx(() -> deliveries.claim(original, session, Set.of(), false))).isEmpty());
     assertEquals(
@@ -1966,6 +2073,27 @@ class SharedDshPostgresTest {
           return null;
         });
     assertEquals("completed", run(() -> admin.progress(batch)).body().get("state"));
+  }
+
+  private UUID saveMemberOpen(UUID member, SharedDshBinding binding) {
+    UUID ticket = UUID.randomUUID();
+    run(
+        () ->
+            store.tx(
+                () ->
+                    store.jdbc.update(
+                        """
+      INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at)
+      VALUES(?,?,?,?,?,?,?)
+      """,
+                        tenant,
+                        member,
+                        ticket.toString(),
+                        session,
+                        ticket,
+                        binding.toByteArray(),
+                        seconds)));
+    return ticket;
   }
 
   private Map<String, Object> legacyDeleteState(UUID instance) {

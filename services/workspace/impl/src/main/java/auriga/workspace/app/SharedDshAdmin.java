@@ -953,8 +953,8 @@ public final class SharedDshAdmin {
                               AND i.observed_generation=i.generation AND i.deletion_event_sent
                          THEN 'confirmed'
                         WHEN j.failed OR o.state='failed' THEN 'failed'
-                        WHEN q.confirmed_by IS NULL AND p.state='ready' THEN 'awaiting-entry'
-                        WHEN i.deleted THEN 'queued'
+                        WHEN p.state='ready' AND (q.confirmed_epoch IS DISTINCT FROM p.epoch OR q.confirmed_revision IS DISTINCT FROM p.revision) THEN 'awaiting-entry'
+                        WHEN i.deleted AND q.confirmed_epoch=p.epoch AND q.confirmed_revision=p.revision THEN 'queued'
                         ELSE 'authorized' END AS state
             FROM shared_dsh_legacy_purge q
             JOIN shared_dsh_operation o ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
