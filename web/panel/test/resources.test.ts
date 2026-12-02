@@ -837,6 +837,39 @@ it.each(['DISABLED', 'REMOVED'])(
   },
 );
 
+it.each([
+  ['applied', 'Installed · 1.0.0'],
+  ['applying', 'Installing…'],
+  ['pending_restart', 'Activation unconfirmed · 1.0.0'],
+  ['overridden', 'Overridden by a same-name skill'],
+  ['disabled', 'Disabled'],
+])(
+  'uses the managed skill state %s instead of a versionless name match',
+  async (state, label) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = state;
+    Object.assign(f.pack, {
+      localObservation: { state: 'installed', installed: true },
+    });
+    const w = await render('skill', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    const action = w.get('.resource-card-action');
+    expect(action.text()).toBe(label);
+    expect((action.element as HTMLButtonElement).disabled).toBe(true);
+    expect(w.text()).not.toContain('Version unconfirmed');
+    expect(w.text()).not.toContain('restart');
+    const slots = w.findAll('.resource-card .resource-install-progress');
+    if (state === 'applying') {
+      expect(slots).toHaveLength(1);
+      const slot = w.get('.resource-card .resource-install-progress').element;
+      expect(slot.querySelector('progress')?.hasAttribute('value')).toBe(false);
+      expect(slot.getAttribute('aria-live')).toBe('polite');
+      expect((slot as HTMLElement).hidden).toBe(false);
+    } else expect(slots).toHaveLength(0);
+  },
+);
+
 it('shows an installed restart-required result without offering another install', async () => {
   const f = desktopFixture();
   f.row.state = 'pending_restart';
@@ -1107,7 +1140,7 @@ for (const kind of ['plugin', 'skill'] as const)
       });
       expect(r.init?.headers).toMatchObject({ 'x-auriga-catalog': '1' });
       expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Unknown' : 'Install',
+        kind === 'plugin' ? 'Unknown' : 'Installing…',
       );
       expect(w.text()).not.toContain('Select version');
     });
@@ -1120,7 +1153,7 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).not.toContain('Not installed');
       expect(w.text()).not.toContain('未安装');
       expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Unknown' : 'Install',
+        kind === 'plugin' ? 'Unknown' : 'Installing…',
       );
     });
     it.each(['required', 'default', 'optional'])(

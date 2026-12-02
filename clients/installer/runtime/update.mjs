@@ -428,6 +428,7 @@ export function createUpdater({
   onState = () => {},
   rename = renameSync,
   queueRenameDelays,
+  removeResume = rmSync,
 }) {
   const bindingFile = join(root, 'desktop-origin.json');
   const binding = existsSync(bindingFile)
@@ -728,8 +729,15 @@ export function createUpdater({
         temporary,
         retain = false,
         prestagedTargetId = null;
-      let installStage = 'download',
+      let installStage = 'staging',
         previousId;
+      const cleanResume = (dir) =>
+        removeResume(dir, {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 200,
+        });
       controller = new AbortController();
       try {
         unlock = downloadLock(root);
@@ -762,10 +770,11 @@ export function createUpdater({
           existsSync(identity) &&
           readFileSync(identity, 'utf8') !== body.sha256
         )
-          rmSync(resume, { recursive: true, force: true });
+          cleanResume(resume);
         mkdirSync(resume, { recursive: true });
         writeFileSync(identity, body.sha256, { mode: 0o600 });
-        rmSync(join(resume, 'unpacked'), { recursive: true, force: true });
+        retain = true; // A staging failure must not discard a matching download.
+        cleanResume(join(resume, 'unpacked'));
         if (process.platform === 'win32') {
           const who = spawnSync(
             systemTool('whoami'),
@@ -786,9 +795,10 @@ export function createUpdater({
             throw new Error('cannot secure update staging');
         }
         const archive = stagedPackagePath(temporary);
-        retain = true;
+        installStage = 'download';
         progress('downloading', {
           error: null,
+          failure: null,
           totalBytes: body.sizeBytes,
           stage: 'download',
         });
@@ -817,13 +827,18 @@ export function createUpdater({
             },
           },
         );
-        retain = false;
         // UI shows these verifying stages separately; Ed25519 on the release
         // envelope was already checked before the transfer started.
         progress('verifying', { stage: 'verify-archive' });
         installStage = 'verify-archive';
         const actualSha = downloadResult?.sha256 ?? sha256File(archive);
-        if (actualSha !== body.sha256) throw new Error('package SHA mismatch');
+        if (actualSha !== body.sha256) {
+          retain = false;
+          throw Object.assign(new Error('package SHA mismatch'), {
+            code: 'desktop.archive_invalid',
+          });
+        }
+        // Reuse verified bytes if local preparation fails.
         let payload;
         let manifest;
         let preparedMeta = null;
@@ -899,9 +914,11 @@ export function createUpdater({
             archiveVerified: true,
           });
           prestagedTargetId = body.packageId;
-          rmSync(unpackedDir, { recursive: true, force: true });
+          cleanResume(unpackedDir);
           let smokeVerified = false;
           if (isScopedCore(stagedTarget)) {
+            progress('verifying', { stage: 'smoke' });
+            installStage = 'smoke';
             const smokeHome = mkdtempSync(
               join(tmpdir(), 'auriga-prestage-smoke-'),
             );
@@ -939,7 +956,6 @@ export function createUpdater({
         installStage = 'check-release';
         verified(pending); // expiry may have elapsed during the download
         // A withdrawn or replaced release must not be queued after a long transfer.
-        retain = true;
         const latestResponse = await request(
           platformUrl(origin, latestPath(body.channel), binding),
           { redirect: 'error', signal: controller.signal },
@@ -957,8 +973,9 @@ export function createUpdater({
           retain = false;
           throw new Error('release replaced');
         }
-        retain = false;
         if (defer) {
+          progress('verifying', { stage: 'queue' });
+          installStage = 'queue';
           writeFileSync(
             join(temporary, 'release.json'),
             JSON.stringify(pending),
@@ -971,12 +988,11 @@ export function createUpdater({
               { mode: 0o600 },
             );
           }
-          if (requireApproval)
-            writeFileSync(join(temporary, 'approval-required'), '', {
-              mode: 0o600,
-            });
-          // Keep verified bytes if Windows still refuses the publish rename.
-          retain = true;
+          if (!preparedMeta)
+            rmSync(join(temporary, 'prepared.json'), { force: true });
+          const approval = join(temporary, 'approval-required');
+          if (requireApproval) writeFileSync(approval, '', { mode: 0o600 });
+          else rmSync(approval, { force: true });
           await publishPendingQueue(temporary, queued, {
             rename,
             ...(queueRenameDelays ? { delays: queueRenameDelays } : {}),
@@ -993,7 +1009,7 @@ export function createUpdater({
           prestagedTargetId = null;
           if (oldPreparedId && oldPreparedId !== body.packageId)
             cleanupPreparedVersion(root, oldPreparedId);
-          progress('ready', { available: null, applyRetry: null });
+          progress('ready', { available: null, stage: null, applyRetry: null });
           return {
             restartRequired: true,
             queued: true,
@@ -1014,32 +1030,59 @@ export function createUpdater({
           },
         });
         finishUpdateAttempt(root, 'succeeded');
-        progress('ready', { available: null });
+        retain = false;
+        progress('ready', { available: null, stage: null });
         return {
           restartRequired: true,
           message: `更新完成。请关闭并重新打开 ${BRAND_NAME}。`,
         };
       } catch (error) {
         if (prestagedTargetId) cleanupPreparedVersion(root, prestagedTargetId);
-        if (previousId)
-          finishUpdateAttempt(
-            root,
-            updateWasRolledBack(root, previousId, installStage)
-              ? 'rolled_back'
-              : 'failed',
-            installStage,
-            error.code,
-          );
-        if (temporary)
-          progress(controller.signal.aborted ? 'cancelled' : 'failed', {
-            error: controller.signal.aborted ? null : 'updateFailed',
-          });
+        const code = error.code ?? '';
+        const failure = {
+          stage: installStage,
+          code: /^(?:E[A-Z0-9_]{1,30}|desktop\.[a-z_]{1,40})$/.test(code)
+            ? code
+            : 'updateFailed',
+        };
+        error.updateFailure = failure;
+        logUpdate(root, { phase: 'prepare-failed', ...failure });
+        try {
+          if (previousId)
+            finishUpdateAttempt(
+              root,
+              updateWasRolledBack(root, previousId, installStage)
+                ? 'rolled_back'
+                : 'failed',
+              installStage,
+              failure.code,
+            );
+          if (unlock)
+            progress(controller.signal.aborted ? 'cancelled' : 'failed', {
+              error: controller.signal.aborted ? null : 'updateFailed',
+              stage: installStage,
+              failure: controller.signal.aborted ? null : failure,
+            });
+        } catch {
+          // A diagnostic write must not obscure the original failure.
+        }
         throw error;
       } finally {
-        if (temporary && !retain)
-          rmSync(temporary, { recursive: true, force: true });
-        unlock?.();
-        busy = false;
+        try {
+          if (temporary && !retain) cleanResume(temporary);
+        } catch (error) {
+          logUpdate(root, {
+            phase: 'cleanup-failed',
+            stage: 'staging',
+            code: error.code ?? 'updateFailed',
+          });
+        } finally {
+          try {
+            unlock?.();
+          } finally {
+            busy = false;
+          }
+        }
       }
     },
     start() {

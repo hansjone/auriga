@@ -143,6 +143,30 @@ test('F3 prepared revision/generation advancement reauthorizes while keeping old
   await resumed.reconcile();
   assert(f.tree.stops > 0);
 });
+test('ordinary first shared activation authorizes staging without stopping the running DSH', async (t) => {
+  const f = harness(t);
+  const initial = f.ledger.installations;
+  emptyCurrent(f);
+  f.ledger.installations = [];
+  durableJson(join(f.directory, 'ledger.json'), f.ledger);
+  await f.s.prepare();
+  assert.equal(f.s.privateOnly, true);
+  assert.equal(f.s.guardian.read(), null);
+  assert.equal(f.s.guardian.cleared(), true);
+
+  f.tree.stopped = false;
+  f.ledger.installations = initial;
+  stage(f, false, join(f.home, 'saved-current/example-resource'));
+  assert.deepEqual(await f.s.reconcile(), { active: true, restart: false });
+  const permit = f.s.guardian.read();
+  assert.equal(permit.guardian.state, 'active');
+  assert.equal(permit.guardian.processStopped, false);
+  assert.equal(permit.lastDisableReceiptId, undefined);
+  assert.equal(f.tree.stopped, false);
+  assert.equal(f.tree.stops, 0);
+  assert.equal(f.s.guardian.cleared(), true); // Only C may commit the live view.
+});
+
 test('F4 real child is relaunched in the same session after private-only shared recovery', async (t) => {
   const f = harness(t);
   await f.s.prepare();

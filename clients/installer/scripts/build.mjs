@@ -61,7 +61,6 @@ import {
   prepareGitArchive,
   stageGitRuntime,
 } from './git-runtime.mjs';
-import { packageMemwiki } from '../../memwiki/package.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const installerDir = resolve(here, '..');
@@ -553,6 +552,9 @@ export async function build(args) {
   renameSync(join(plugin, 'node_modules'), join(core, 'node_modules'));
   const anchor = join(app, 'package.json');
   const memwiki = join(payload, DESKTOP_MEMWIKI_DIR);
+  // The offline release entry imports this module before its isolated workspace
+  // has dependencies. Resolve Memwiki's locked esbuild only at packaging time.
+  const { packageMemwiki } = await import('../../memwiki/package.mjs');
   await packageMemwiki(memwiki);
   const appPackage = JSON.parse(readFileSync(anchor, 'utf8'));
   appPackage.dependencies['auriga-dsh'] = pluginPkg.version;

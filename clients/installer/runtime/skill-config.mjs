@@ -25,12 +25,25 @@ export function yamlParser(yaml) {
   };
 }
 
+// On Windows the native directory watcher can prevent replacing the watched
+// `current` directory. This provider alone polls so commits can rename it.
+const POLLING_ROW = SHARED_ROW.replace(
+  '        watch: true\n',
+  '        watch: true\n        watchUsePolling: true\n',
+);
+
 // Parse only. Never evaluate the upstream !!js expressions or serialize user YAML.
-export function mergeSkillPatch(source, parse, dataHome) {
+export function mergeSkillPatch(
+  source,
+  parse,
+  dataHome,
+  { polling = false, existingOnly = false } = {},
+) {
   if (!isAbsolute(dataHome)) throw new Error('DSH_HOME must be absolute');
   const rows = parse(source) ?? [];
   if (!Array.isArray(rows)) throw new Error('Cordis patch must be a sequence');
-  const expected = parse(SHARED_ROW)[0].insert[0];
+  const rowSource = polling ? POLLING_ROW : SHARED_ROW;
+  const expected = parse(rowSource)[0].insert[0];
   const owned = [];
   const providers = [];
   function visit(value) {
@@ -62,20 +75,42 @@ export function mergeSkillPatch(source, parse, dataHome) {
         keys.every((k) => equal(a[k], b[k]))
       );
     };
-    if (!host || !equal(row, expected))
-      throw new Error('conflicting shared provider');
-    return source;
+    if (host && equal(row, expected)) return source;
+    if (host && polling && equal(row, parse(SHARED_ROW)[0].insert[0])) {
+      // Upgrade only the uniquely identified stock block without reserializing
+      // any other entries (or accepting a semantically different provider).
+      const stock = SHARED_ROW.trimEnd();
+      for (const newline of ['\n', '\r\n']) {
+        const block = stock.replaceAll('\n', newline);
+        const index = source.indexOf(block);
+        const end = index + block.length;
+        if (
+          index >= 0 &&
+          (index === 0 || source[index - 1] === '\n') &&
+          (end === source.length || source.startsWith(newline, end)) &&
+          source.lastIndexOf(block) === index
+        ) {
+          const upgraded =
+            source.slice(0, index) +
+            POLLING_ROW.trimEnd().replaceAll('\n', newline) +
+            source.slice(end);
+          return mergeSkillPatch(upgraded, parse, dataHome, { polling });
+        }
+      }
+    }
+    throw new Error('conflicting shared provider');
   }
-  if (source.trim() === '[]') return source.replace('[]', SHARED_ROW.trimEnd());
+  if (existingOnly) return source;
+  if (source.trim() === '[]') return source.replace('[]', rowSource.trimEnd());
   // Appending block items to a nonempty flow sequence is not valid YAML.
   if (source.trimStart().startsWith('['))
     throw new Error('flow sequence patch requires explicit conversion');
-  return source + (source && !source.endsWith('\n') ? '\n' : '') + SHARED_ROW;
+  return source + (source && !source.endsWith('\n') ? '\n' : '') + rowSource;
 }
 
-export function upgradeSkillPatch(file, parse, dataHome) {
+export function upgradeSkillPatch(file, parse, dataHome, options) {
   const source = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  const merged = mergeSkillPatch(source, parse, dataHome);
+  const merged = mergeSkillPatch(source, parse, dataHome, options);
   if (merged !== source) {
     durableWrite(file, merged);
   }

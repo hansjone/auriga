@@ -11,11 +11,17 @@ const source = readFileSync(
 );
 
 test('tray automatic download completion stays silent and schedules retry', () => {
-  const start = source.indexOf('    void DownloadUpdate(bool background)');
+  const start = source.indexOf('    void DownloadUpdate(bool background,');
+  assert.notEqual(start, -1);
   const end = source.indexOf('    void RestartForUpdate()', start);
   const download = source.slice(start, end);
   assert.match(download, /if \(background\) ScheduleUpdateRetry\(\);/);
-  assert.match(download, /if \(!background\) MessageBox\.Show\("下载更新失败/);
+  assert.match(
+    download,
+    /if \(notifyUser\) ShowPreparationFailure\(stage, code\);/,
+  );
+  assert.match(download, /if \(notifyUser\) ConfirmPreparedUpdate\(\);/);
+  assert.match(download, /manualDownloadPending = manual \|\| !background;/);
   assert.match(download, /downloadForm = null;/);
   assert.match(download, /downloadingUpdate = false;/);
   assert.match(download, /updateRetryFailures = 0;/);
@@ -63,10 +69,16 @@ class Desktop {
  public static string Quote(string s) { return s; }
  public static Dictionary<string,object> RunJson(string r,string a,out string e, Action start) { Workers++; start(); e = "stub failure"; return Result; }
 }
-enum MessageBoxButtons { OK }
-enum MessageBoxIcon { Warning, Information }
+enum MessageBoxButtons { OK, YesNo }
+enum MessageBoxIcon { Warning, Information, Question }
+enum DialogResult { No, Yes }
 enum ToolTipIcon { Warning, Info }
-class MessageBox { public static int Calls; public static void Show(string a,string b,MessageBoxButtons c,MessageBoxIcon d) { Calls++; } }
+class MessageBox {
+ public static int Calls;
+ public static DialogResult Choice;
+ public static string Last;
+ public static DialogResult Show(string a,string b,MessageBoxButtons c,MessageBoxIcon d) { Calls++; Last=a; return Choice; }
+}
 class Icon { public void ShowBalloonTip(int a,string b,string c,ToolTipIcon d) {} }
 class ProgressForm {
  public static int Created;
@@ -78,7 +90,7 @@ class ProgressForm {
  public void Activate() { Activations++; }
 }
 class Harness {
- bool exiting,restarting,updateApplying,downloadingUpdate,checkingUpdate,manualCheckPending,busy;
+ bool exiting,restarting,updateApplying,downloadingUpdate,checkingUpdate,manualCheckPending,manualDownloadPending,busy;
  bool updateEnabled=true, restartRequired, AutoDownload=true;
  int updateRetryFailures, downloadPercent=-1, Downloads;
  bool LastBackground;
@@ -91,8 +103,11 @@ class Harness {
  void StartUpdateWorker() {}
  void Post(Action a) { a(); }
  void Log(string s) {}
- void RestartForUpdate() { throw new Exception("unexpected restart"); }
- void DownloadUpdate(bool background) { Downloads++; LastBackground=background; downloadingUpdate=true; busy=true; }
+ int Restarts;
+ void RestartForUpdate() { Restarts++; }
+ void DownloadUpdate(bool background, bool manual=false) { Downloads++; LastBackground=background; manualDownloadPending=manual || !background; downloadingUpdate=true; busy=true; }
+ ${method('ConfirmPreparedUpdate')}
+ ${method('ShowPreparationFailure')}
  ${method('ScheduleUpdateRetry')}
  ${method('ShowDownloadProgress')}
  ${method('CheckUpdate')}
@@ -106,6 +121,7 @@ class Harness {
   Assert(Desktop.Workers==0 && ThreadPool.Work.Count==0 && h.Downloads==0,"download click started duplicate worker");
   Assert(first==h.downloadForm && ProgressForm.Created==1 && first.Reports==2,"observer not reused");
   Assert(!first.Cancellable && first.ControlBox,"automatic observer must close without cancelling");
+  Assert(h.manualDownloadPending,"manual click did not request the result of the existing worker");
   first.IsDisposed=true; h.CheckUpdate(true);
   Assert(h.downloadForm!=first && ProgressForm.Created==2,"disposed observer not recreated");
   h=new Harness(); Desktop.Result=new Dictionary<string,object>{{"available","2.0"}};
@@ -114,6 +130,7 @@ class Harness {
   ThreadPool.Run();
   Assert(Desktop.Workers==1 && h.Downloads==1 && h.LastBackground,"manual check changed automatic download policy");
   Assert(h.downloadForm!=null && !h.downloadForm.Cancellable,"merged manual intent did not attach observer");
+  Assert(h.manualDownloadPending,"merged manual check did not request a completion dialog");
   Assert(!h.checkingUpdate && !h.manualCheckPending,"merged check state not cleared");
   h=new Harness(); h.AutoDownload=false; Desktop.Result=new Dictionary<string,object>{{"available","2.0"}};
   h.CheckUpdate(true); ThreadPool.Run();
@@ -126,6 +143,13 @@ class Harness {
   Assert(h.checkTimer.Interval==60000 && MessageBox.Calls==dialogs,"background check failure not silent/retried");
   Desktop.Result=new Dictionary<string,object>(); h.CheckUpdate(false); ThreadPool.Run();
   Assert(h.updateRetryFailures==0 && h.checkTimer.Interval==6*3600000,"successful empty check did not reset retry cadence");
+  h=new Harness(); Desktop.Result=new Dictionary<string,object>{{"restartRequired",true},{"pendingVersion","2.0"}};
+  MessageBox.Choice=DialogResult.No; h.CheckUpdate(true); ThreadPool.Run();
+  Assert(h.Restarts==0 && h.Downloads==0 && MessageBox.Last.Contains("2.0"),"pending update must prompt before restart without another download");
+  MessageBox.Choice=DialogResult.Yes; h.CheckUpdate(true); ThreadPool.Run();
+  Assert(h.Restarts==1,"accepting prompt did not request restart");
+  h.ShowPreparationFailure("extract","EPERM");
+  Assert(MessageBox.Last.Contains("EPERM / extract") && !MessageBox.Last.Contains("下载"),"extraction failure was reported as a download failure");
   Console.WriteLine("PASS: retry cap; download reuse; manual intent; background policy; silent retry");
  }
 }

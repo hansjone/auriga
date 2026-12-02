@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mergeSkillPatch, yamlParser } from '../runtime/skill-config.mjs';
 export function checkProductionCordis(yaml) {
   const base = new URL('../../../contracts/resource/', import.meta.url);
@@ -27,5 +30,105 @@ export function checkProductionCordis(yaml) {
         item.id,
       );
   }
+  const windows = { polling: true, existingOnly: true };
+  const stock = fixtures.cases.find((item) => item.id === 'idempotent');
+  const original = readFileSync(new URL(stock.inputPath, base), 'utf8');
+  for (const newline of ['\n', '\r\n']) {
+    const input = original.replaceAll('\n', newline) + '# trailing comment';
+    const expected = input.replace(
+      `        watch: true${newline}`,
+      `        watch: true${newline}        watchUsePolling: true${newline}`,
+    );
+    const merge = (source) =>
+      mergeSkillPatch(source, parse, process.cwd(), windows);
+    assert.equal(merge(input), expected);
+    assert.equal(merge(expected), expected);
+    assert.equal(merge('- id: user-only'), '- id: user-only');
+    assert.throws(() => merge(input.replace('watch: true', 'watch: false')));
+    assert.throws(() =>
+      merge(input.replace('watch: true', 'watch: true # custom')),
+    );
+  }
+  assert.equal(
+    parse(mergeSkillPatch('[]', parse, process.cwd(), { polling: true }))[0]
+      .insert[0].config.watchUsePolling,
+    true,
+  );
   return fixtures.cases.length;
+}
+
+export async function checkProductionSkillWatcher(
+  FileSystemSkillProvider,
+  yaml,
+  base,
+) {
+  const home = join(base, 'home');
+  const root = join(home, 'auriga', 'skills-active', 'current');
+  const staging = join(base, 'staging');
+  const parse = yamlParser(yaml);
+  const { config } = parse(
+    mergeSkillPatch('[]', parse, home, { polling: true }),
+  )[0].insert[0];
+  let invalidations = 0;
+  const warnings = [];
+  const provider = new FileSystemSkillProvider(
+    {
+      get: () => undefined,
+      logger: { warn: (message) => warnings.push(message) },
+    },
+    { signal: new AbortController().signal, invalidate: () => invalidations++ },
+    { ...config, dshHome: home, customSkillDirs: [root] },
+  );
+  const writeSkill = async (name) => {
+    await mkdir(join(staging, name), { recursive: true });
+    await writeFile(
+      join(staging, name, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: Isolated watcher fixture.\n---\nFixture.\n`,
+    );
+  };
+  const move = async (from, to) => {
+    // Match the installer's bounded handling of transient Windows rename
+    // failures, but keep the provider's event loop responsive during retries.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(from, to);
+        return;
+      } catch (error) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 15)
+          throw error;
+        await delay(Math.min(50 + attempt * 25, 250));
+      }
+    }
+  };
+  const list = async () =>
+    (await provider.list({ cwd: home })).map((r) => r.name);
+  const waitForInvalidation = async (previous) => {
+    for (
+      let attempt = 0;
+      attempt < 100 && invalidations === previous;
+      attempt++
+    )
+      await delay(50);
+    assert(invalidations > previous, warnings.join('\n'));
+  };
+  try {
+    await mkdir(home);
+    assert.deepEqual(await list(), []);
+    let previous = invalidations;
+    await writeSkill('first');
+    await mkdir(join(home, 'auriga', 'skills-active'), { recursive: true });
+    await move(staging, root);
+    await waitForInvalidation(previous);
+    assert.deepEqual(await list(), ['first']);
+
+    // Windows must allow C's rename-to-backup while the provider is watching.
+    await writeSkill('second');
+    previous = invalidations;
+    await move(root, join(base, 'backup'));
+    await move(staging, root);
+    await waitForInvalidation(previous);
+    assert.deepEqual(await list(), ['second']);
+  } finally {
+    await provider.dispose();
+  }
 }
