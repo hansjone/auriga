@@ -47,12 +47,14 @@ type desktopReleaseInput struct {
 }
 
 type desktopKitManifest struct {
-	Schema    int               `json:"schema"`
-	Platform  string            `json:"platform"`
-	BuildNode string            `json:"buildNode"`
-	LockSHA   string            `json:"lockSha256"`
-	Locks     map[string]string `json:"locks"`
-	Files     []struct {
+	Schema              int               `json:"schema"`
+	Platform            string            `json:"platform"`
+	BuildNode           string            `json:"buildNode"`
+	BuildNodeArchiveSHA string            `json:"buildNodeArchiveSha256"`
+	Requires            []string          `json:"requires"`
+	LockSHA             string            `json:"lockSha256"`
+	Locks               map[string]string `json:"locks"`
+	Files               []struct {
 		Path string `json:"path"`
 		Size int64  `json:"bytes"`
 		SHA  string `json:"sha256"`
@@ -276,6 +278,21 @@ func verifyDesktopKitManifest(ctx context.Context, source string, release deskto
 	if (platform == linuxDesktopKit || buildNode.LinuxX64TarSha256 != "") && !hex64.MatchString(buildNode.LinuxX64TarSha256) {
 		return errors.New("目标源码的 Linux 构建 Node tar 摘要无效")
 	}
+	const archivePinFeature = "linux-build-node-archive-sha256"
+	hasArchiveFeature := false
+	for _, feature := range m.Requires {
+		if platform != linuxDesktopKit || feature != archivePinFeature || hasArchiveFeature {
+			return fmt.Errorf("不支持的桌面套件能力 %q", feature)
+		}
+		hasArchiveFeature = true
+	}
+	if platform == linuxDesktopKit {
+		if !hasArchiveFeature || m.BuildNodeArchiveSHA != buildNode.LinuxX64TarSha256 {
+			return errors.New("Linux 套件未绑定当前源码批准的构建 Node 归档摘要")
+		}
+	} else if m.BuildNodeArchiveSHA != "" {
+		return errors.New("Windows 套件不支持 Linux 引导归档声明")
+	}
 	if !windowsBuildNodeVersion.MatchString(buildNode.Version) || m.BuildNode != buildNode.Version {
 		return errors.New("桌面输入引导 Node 版本与目标源码不匹配")
 	}
@@ -295,11 +312,12 @@ func verifyDesktopKitManifest(ctx context.Context, source string, release deskto
 		return err
 	}
 	canonical, err := json.Marshal(struct {
-		BuildNode string            `json:"buildNode"`
-		Locks     map[string]string `json:"locks"`
-		Platform  string            `json:"platform"`
-		Schema    int               `json:"schema"`
-	}{buildNode.Version, locks, m.Platform, m.Schema})
+		BuildNode           string            `json:"buildNode"`
+		BuildNodeArchiveSHA string            `json:"buildNodeArchiveSha256,omitempty"`
+		Locks               map[string]string `json:"locks"`
+		Platform            string            `json:"platform"`
+		Schema              int               `json:"schema"`
+	}{buildNode.Version, m.BuildNodeArchiveSHA, locks, m.Platform, m.Schema})
 	if err != nil {
 		return err
 	}

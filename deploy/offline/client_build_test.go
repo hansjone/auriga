@@ -170,6 +170,22 @@ func TestDisconnectedBuildUsesReservedSequence(t *testing.T) {
 	}
 }
 
+func TestFirstSignedKitBuildWithoutCache(t *testing.T) {
+	cfg := clientTestConfig()
+	cfg.Deps.Cache = filepath.Join(t.TempDir(), "not-yet-created")
+	kit := clientKit{Location: t.TempDir(), Source: "kit", Signed: true, DevkitSHA256: testManifestSHA}
+	mapped, err := mapClientBuildArgs(cfg, "1.0.0-beta.1", "beta", kit, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := selectClientToolsBaseline(&mapped); err != nil {
+		t.Fatal(err)
+	}
+	if mapped.ToolsBaseline != "" || strings.Contains(strings.Join(clientBuildEnv(mapped), "\n"), "AURIGA_CLIENT_TOOLS_BASELINE=") {
+		t.Fatal("missing cache passed as tools baseline")
+	}
+}
+
 func TestClientBuildEnvOverridesInherited(t *testing.T) {
 	t.Setenv("AURIGA_CLIENT_TOOLS_BASELINE", `C:\evil`)
 	t.Setenv("NODE_OPTIONS", "--require evil.js")
