@@ -26,6 +26,29 @@ export const adminPlacementMessages = {
     affected: '受影响成员',
     retained: '保留最近影响记录；停池完成不代表允许重启。',
     mode: '目标模式',
+    legacyDisposition: '旧工作区处置',
+    readCopy: '查看归档状态',
+    requestCopy: '请求复制旧工作区',
+    prepareFresh: '准备空共享工作区并保留旧数据',
+    entryEvidenceMissing:
+      '尚未满足清理条件。请确认成员已实际进入新工作区，再刷新进度。',
+    purgeConsent: '我确认永久删除旧实例 {instance} 的数据。',
+    confirmPurge: '确认清理旧实例',
+    recoverEmpty: '请求恢复无会话历史的共享池',
+    recoveryAccepted: '恢复请求已登记，正在等待节点确认停机。',
+    purgeStates: {
+      authorized: '正在准备新工作区，旧数据已保留。',
+      'awaiting-entry': '请成员从门户进入新工作区，然后确认是否清理旧实例。',
+      queued: '清理已排队，等待原节点确认。',
+      confirmed: '原节点已确认旧实例清理完成。',
+      failed: '旧实例清理失败。',
+    },
+    copyStates: {
+      'not-requested': '尚未申请归档。',
+      requested: '已请求原节点复制归档。',
+      unconfirmed: '归档尚未确认，可重新申请。',
+      verified: '原节点已确认归档副本。',
+    },
     shared: '共享',
     dedicated: '继续独立',
     remove: '移除',
@@ -91,6 +114,32 @@ export const adminPlacementMessages = {
     retained:
       'Latest impact records retained; stopped does not mean safe to restart.',
     mode: 'Target mode',
+    legacyDisposition: 'Legacy workspace handling',
+    readCopy: 'Check archive status',
+    requestCopy: 'Request a copy of the legacy workspace',
+    prepareFresh: 'Prepare an empty shared workspace and retain legacy data',
+    entryEvidenceMissing:
+      'Cleanup prerequisites are pending. Ask the member to open the new workspace and refresh progress.',
+    purgeConsent:
+      'I confirm permanent deletion of data for the legacy instance {instance}.',
+    confirmPurge: 'Confirm legacy instance cleanup',
+    recoverEmpty: 'Request recovery for a shared pool with no session history',
+    recoveryAccepted:
+      'Recovery requested. Waiting for the node to confirm the stop.',
+    purgeStates: {
+      authorized: 'Preparing the new workspace. Legacy data is retained.',
+      'awaiting-entry':
+        'Ask the member to open the new workspace from the portal before confirming cleanup.',
+      queued: 'Cleanup queued. Waiting for the original node.',
+      confirmed: 'The original node confirmed cleanup.',
+      failed: 'Legacy instance cleanup failed.',
+    },
+    copyStates: {
+      'not-requested': 'No archive requested.',
+      requested: 'Archive requested from the original node.',
+      unconfirmed: 'Archive unconfirmed. You can request another copy.',
+      verified: 'The original node verified the archive.',
+    },
     shared: 'Shared',
     dedicated: 'Remain dedicated',
     remove: 'Remove',

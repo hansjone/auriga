@@ -15,6 +15,9 @@ const mock = vi.hoisted(() => ({
   update: vi.fn(),
   start: vi.fn(),
   progress: vi.fn(),
+  archiveStatus: vi.fn(),
+  legacyAction: vi.fn(),
+  recoverPool: vi.fn(),
 }));
 vi.mock('../../admin/api', () => ({
   adminApi: { membership: mock.membership },
@@ -283,19 +286,22 @@ it('requires explicit export confirmation, preserves ETag, and treats 202 only a
   );
   expect(w.text()).toContain('尚不代表完成');
   mock.progress.mockResolvedValue({
-    planId,
-    revision: 3,
-    state: 'blocked',
-    members: [
-      {
-        memberId,
-        state: 'blocked',
-        failureCode: 'stop-unconfirmed',
-        revision: 1,
-        sessionsDiscarded: false,
-        workspaceEmpty: false,
-      },
-    ],
+    etag: '"progress"',
+    data: {
+      planId,
+      revision: 3,
+      state: 'blocked',
+      members: [
+        {
+          memberId,
+          state: 'blocked',
+          failureCode: 'stop-unconfirmed',
+          revision: 1,
+          sessionsDiscarded: false,
+          workspaceEmpty: false,
+        },
+      ],
+    },
   });
   await click(w, '读取进度');
   expect(w.text()).toContain('无法确认旧执行已停止');
@@ -433,10 +439,13 @@ it('rejects a completed response that omitted the planned member', async () => {
     etag: '"state"',
   });
   mock.progress.mockResolvedValue({
-    planId,
-    revision: 4,
-    state: 'completed',
-    members: [],
+    etag: '"progress"',
+    data: {
+      planId,
+      revision: 4,
+      state: 'completed',
+      members: [],
+    },
   });
   await load(w);
   expect(w.text()).toContain('请求未完成');
@@ -445,6 +454,109 @@ it('rejects a completed response that omitted the planned member', async () => {
   ).toBe(false);
   w.unmount();
 });
+it('reads archive evidence separately and prepares an empty workspace without sending cleanup', async () => {
+  const operationId = '44444444-4444-4444-8444-444444444444';
+  const source = { ...members[0], targetMode: 'shared' };
+  mock.plan.mockResolvedValue({
+    data: { ...plan, state: 'blocked', members: [source] },
+    etag: '"plan"',
+  });
+  const member = {
+    memberId,
+    operationId,
+    revision: 2,
+    state: 'blocked',
+    action: 'discard-sessions',
+    failureCode: 'recovery-required',
+    sessionsDiscarded: false,
+    workspaceEmpty: false,
+  };
+  const snapshot = { planId, state: 'blocked', revision: 2, members: [member] };
+  mock.progress.mockResolvedValue({ data: snapshot, etag: '"progress"' });
+  mock.archiveStatus.mockResolvedValue({
+    planId,
+    operationId,
+    state: 'unconfirmed',
+  });
+  mock.legacyAction.mockResolvedValue(snapshot);
+  const w = await view();
+  await flushPromises();
+  await load(w);
+  await click(w, '查看归档状态');
+  expect(w.text()).toContain('归档尚未确认');
+  expect(mock.legacyAction).not.toHaveBeenCalled();
+  await click(w, '准备空共享工作区并保留旧数据');
+  expect(mock.legacyAction).toHaveBeenCalledExactlyOnceWith(
+    planId,
+    operationId,
+    'fresh-shared',
+    source.legacyInstanceId,
+    '"progress"',
+    expect.any(String),
+    expect.any(AbortSignal),
+  );
+  expect(w.findAll('button').some((b) => b.text() === '确认清理旧实例')).toBe(
+    false,
+  );
+  w.unmount();
+});
+it.each(['awaiting-entry', 'failed'])(
+  'requires separate consent in %s and retries an uncertain purge with its original key',
+  async (legacyPurgeState) => {
+    const operationId = '44444444-4444-4444-8444-444444444444';
+    const source = {
+      ...members[0],
+      targetMode: 'shared',
+      legacyInstanceName: '原工作区',
+    };
+    mock.plan.mockResolvedValue({
+      data: { ...plan, state: 'running', members: [source] },
+      etag: '"plan"',
+    });
+    const member = {
+      memberId,
+      operationId,
+      sessionsDiscarded: true,
+      workspaceEmpty: false,
+      state: 'preparing',
+      revision: 3,
+      legacyPurgeState,
+    };
+    const snapshot = {
+      planId,
+      revision: 2,
+      state: 'running',
+      members: [member],
+    };
+    mock.progress.mockResolvedValue({ data: snapshot, etag: '"progress-3"' });
+    mock.legacyAction
+      .mockRejectedValueOnce(new Error('unconfirmed'))
+      .mockResolvedValue(snapshot);
+    const w = await view();
+    await flushPromises();
+    await load(w);
+    const controls = w.get('[aria-label="旧工作区处置"]');
+    expect(controls.text()).toContain('原工作区');
+    expect(controls.get('button').attributes('disabled')).toBeDefined();
+    expect(mock.legacyAction).not.toHaveBeenCalled();
+    await controls.get('input').setValue(true);
+    await click(w, '确认清理旧实例');
+    const args = mock.legacyAction.mock.calls[0];
+    expect(args).toEqual([
+      planId,
+      operationId,
+      'confirm-legacy-purge',
+      source.legacyInstanceId,
+      '"progress-3"',
+      expect.any(String),
+      expect.any(AbortSignal),
+    ]);
+    await click(w, '重试原请求');
+    expect(mock.legacyAction.mock.calls[1]).toEqual(args);
+    expect(mock.legacyAction).toHaveBeenCalledTimes(2);
+    w.unmount();
+  },
+);
 it('uses unknown text for an unrecognized impact reason and state', async () => {
   mock.maintenanceImpacts.mockResolvedValue({
     impacts: [
@@ -490,19 +602,22 @@ it('restores mixed progress from history and polls the running member without re
     workspaceEmpty: false,
   };
   mock.progress.mockResolvedValue({
-    planId,
-    state: 'blocked',
-    revision: 2,
-    members: [
-      first,
-      {
-        memberId: secondId,
-        state: 'accepted',
-        revision: 2,
-        sessionsDiscarded: false,
-        workspaceEmpty: false,
-      },
-    ],
+    etag: '"progress"',
+    data: {
+      planId,
+      state: 'blocked',
+      revision: 2,
+      members: [
+        first,
+        {
+          memberId: secondId,
+          state: 'accepted',
+          revision: 2,
+          sessionsDiscarded: false,
+          workspaceEmpty: false,
+        },
+      ],
+    },
   });
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const w = await view();

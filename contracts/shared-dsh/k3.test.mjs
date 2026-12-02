@@ -43,22 +43,66 @@ test('K3: R five receipt goldens run in check-schemas, missing script fails', ()
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /five receipt goldens confirmed/);
 });
-test('K3: all nine admin operations have read/write/CAS-specific responses', () => {
+test('K3: admin operations have read/write/CAS-specific responses', () => {
   const api = parse(
     readFileSync(
       new URL('../openapi/shared-dsh-admin.yaml', import.meta.url),
       'utf8',
     ),
   );
-  let count = 0;
+  const reads = [
+    'getMemberDshPlacement',
+    'findDshPlacementSwitch',
+    'getDshRebuildPlan',
+    'getDshRebuildProgress',
+    'getDshPlacementCapacity',
+    'getDshPlacementCapacityStatus',
+    'getDshPlacementMaintenanceImpacts',
+    'getDshLegacyArchiveStatus',
+  ];
+  const writes = [
+    'createDshRebuildPlan',
+    'setMemberDshDedicatedEntitlement',
+    'updateDshRebuildPlan',
+  ];
+  const accepted = [
+    'startDshRebuildPlan',
+    'requestDshFreshSharedWorkspace',
+    'requestDshEmptyPoolRecovery',
+    'requestDshLegacyArchiveCopy',
+    'confirmDshLegacyPurge',
+  ];
+  const seen = [];
   for (const methods of Object.values(api.paths))
     for (const [method, op] of Object.entries(methods)) {
-      count++;
-      const cas = op.parameters.some((p) => p.name === 'If-Match');
+      const name = op.operationId;
+      seen.push(name);
+      const readOnly = reads.includes(name);
+      const cas =
+        !readOnly &&
+        !['createDshRebuildPlan', 'requestDshEmptyPoolRecovery'].includes(name);
+      assert.equal(method === 'get', readOnly, name);
+      assert.equal(
+        op['x-permission'],
+        'workspace.placements.' + (readOnly ? 'read' : 'write'),
+        name,
+      );
+      assert.equal(
+        op.parameters.some((p) => p.name === 'If-Match'),
+        cas,
+        name,
+      );
+      if (!readOnly) {
+        assert.equal(op['x-step-up-max-age-seconds'], 600, name);
+        assert.ok(
+          op.parameters.some((p) => p.name === 'Idempotency-Key' && p.required),
+          name,
+        );
+      }
       assert.deepEqual(
         Object.keys(op.responses).sort(),
         [
-          op.operationId === 'startDshRebuildPlan' ? '202' : '200',
+          accepted.includes(name) ? '202' : '200',
           '400',
           '401',
           '403',
@@ -69,7 +113,44 @@ test('K3: all nine admin operations have read/write/CAS-specific responses', () 
         ].sort(),
       );
     }
-  assert.equal(count, 9);
+  assert.deepEqual(seen.sort(), [...reads, ...writes, ...accepted].sort());
+});
+test('K3: workspace progress and maintenance routes include legacy disposition', () => {
+  const api = parse(
+    readFileSync(new URL('../openapi/workspace.yaml', import.meta.url), 'utf8'),
+  );
+  const companion = parse(
+    readFileSync(
+      new URL('../openapi/shared-dsh-admin.yaml', import.meta.url),
+      'utf8',
+    ),
+  );
+  const progress = api.components.schemas.DshRebuildMemberProgress;
+  assert.equal(
+    progress.properties.legacyPurgeState.$ref,
+    'shared-dsh-admin.yaml#/components/schemas/DshLegacyPurgeState',
+  );
+  assert.ok(!progress.required.includes('legacyPurgeState'));
+  const base =
+    '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/';
+  for (const [route, methods] of [
+    ['archive-copy', ['get', 'post']],
+    ['fresh-shared', ['post']],
+    ['confirm-legacy-purge', ['post']],
+  ]) {
+    assert.equal(
+      api.paths[base + route].$ref,
+      'shared-dsh-admin.yaml#/paths/' + (base + route).replaceAll('/', '~1'),
+    );
+    assert.deepEqual(
+      Object.keys(companion.paths[base + route]).sort(),
+      methods,
+    );
+  }
+  assert.equal(
+    companion.paths[base + 'archive-copy'].post.requestBody,
+    undefined,
+  );
 });
 test('K3: five CloudEvents use frozen data schemas and exact subject/tenant/publisher', () => {
   const rows = [

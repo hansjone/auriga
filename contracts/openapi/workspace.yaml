@@ -448,6 +448,10 @@ paths:
     $ref: 'shared-dsh-admin.yaml#/paths/~1admin~1shared-pools~1{poolId}~1recover-empty'
   /admin/placement-rebuild-plans/{planId}/operations/{operationId}/fresh-shared:
     $ref: 'shared-dsh-admin.yaml#/paths/~1admin~1placement-rebuild-plans~1{planId}~1operations~1{operationId}~1fresh-shared'
+  /admin/placement-rebuild-plans/{planId}/operations/{operationId}/archive-copy:
+    $ref: 'shared-dsh-admin.yaml#/paths/~1admin~1placement-rebuild-plans~1{planId}~1operations~1{operationId}~1archive-copy'
+  /admin/placement-rebuild-plans/{planId}/operations/{operationId}/confirm-legacy-purge:
+    $ref: 'shared-dsh-admin.yaml#/paths/~1admin~1placement-rebuild-plans~1{planId}~1operations~1{operationId}~1confirm-legacy-purge'
   /admin/placement-capacity:
     $ref: 'shared-dsh-admin.yaml#/paths/~1admin~1placement-capacity'
   /admin/placement-capacity-status:
@@ -1031,6 +1035,8 @@ components:
           type: boolean
         workspaceEmpty:
           type: boolean
+        legacyPurgeState:
+          $ref: 'shared-dsh-admin.yaml#/components/schemas/DshLegacyPurgeState'
         state:
           type: string
           enum:

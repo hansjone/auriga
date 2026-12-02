@@ -72,7 +72,23 @@ const defs = {
     filePolicy: enumeration('archive-and-reset'),
   }),
   DshFreshSharedRequest: object({ purgeLegacyInstanceId: id }),
-  DshEmptyPoolRecoveryAccepted: object({ poolId: id, stopId: id, state: enumeration('stopping') }),
+  DshLegacyArchiveStatus: object({
+    planId: id,
+    operationId: id,
+    state: enumeration('not-requested', 'requested', 'unconfirmed', 'verified'),
+  }),
+  DshLegacyPurgeState: enumeration(
+    'authorized',
+    'awaiting-entry',
+    'queued',
+    'confirmed',
+    'failed',
+  ),
+  DshEmptyPoolRecoveryAccepted: object({
+    poolId: id,
+    stopId: id,
+    state: enumeration('stopping'),
+  }),
   DshRebuildMemberProgress: object(
     {
       memberId: id,
@@ -80,7 +96,10 @@ const defs = {
       revision: integer(1),
       sessionsDiscarded: { type: 'boolean' },
       workspaceEmpty: { type: 'boolean' },
-      legacyPurgeState: enumeration('authorized', 'queued', 'confirmed', 'failed'),
+      legacyPurgeState: ref('DshLegacyPurgeState'),
+      displayName: { type: 'string' },
+      legacyInstanceName: { type: 'string' },
+      action: { type: 'string' },
       state: enumeration(
         'accepted',
         'fencing',
@@ -99,7 +118,14 @@ const defs = {
         'recovery-required',
       ),
     },
-    ['operationId', 'failureCode', 'legacyPurgeState'],
+    [
+      'operationId',
+      'failureCode',
+      'legacyPurgeState',
+      'displayName',
+      'legacyInstanceName',
+      'action',
+    ],
   ),
   DshRebuildProgress: object({
     planId: id,
@@ -221,71 +247,75 @@ const operation = (
   parameters = [],
   input,
   accepted = false,
-) => ({
-  tags: ['placements'],
-  operationId,
-  summary,
-  'x-admin-only': true,
-  'x-permission': 'workspace.placements.' + (input ? 'write' : 'read'),
-  ...(input ? { 'x-step-up-max-age-seconds': 600 } : {}),
-  description:
-    '租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。' +
-    (input
-      ? '写入还要求 Origin/CSRF 和严格600秒内step-up；未来时间拒绝。幂等键按租户、操作者、操作、目标及完整请求指纹24小时持久化；同键异请求409，先查已有幂等结果再核原If-Match。'
-      : ''),
-  parameters,
-  ...(input
-    ? {
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/' + input },
+) => {
+  const write = Boolean(input || accepted);
+  return {
+    tags: ['placements'],
+    operationId,
+    summary,
+    'x-admin-only': true,
+    'x-permission': 'workspace.placements.' + (write ? 'write' : 'read'),
+    ...(write ? { 'x-step-up-max-age-seconds': 600 } : {}),
+    description:
+      '租户来自可信认证上下文；目标对象跨租户或不存在均404。每次重新检查有效管理会话和权限。' +
+      (write
+        ? '写入还要求 Origin/CSRF 和严格600秒内step-up；未来时间拒绝。幂等键按租户、操作者、操作、目标及完整请求指纹24小时持久化；同键异请求409，先查已有幂等结果再核原If-Match。'
+        : ''),
+    parameters,
+    ...(input
+      ? {
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/' + input },
+              },
             },
           },
-        },
-      }
-    : {}),
-  responses: {
-    [accepted ? '202' : '200']: response(result),
-    ...Object.fromEntries(
-      [
-        '400',
-        '401',
-        '403',
-        '404',
-        ...(input ? ['409'] : []),
-        ...(parameters.some((p) => p.name === 'If-Match')
-          ? ['412', '428']
-          : []),
-        '503',
-      ].map((code) => [
-        code,
-        {
-          description: {
-            400: 'common.validation_failed',
-            401: 'common.unauthenticated',
-            403: 'common.forbidden 或 iam.step_up_required',
-            404: 'common.not_found',
-            409: 'common.conflict 或 shared.stop_unconfirmed',
-            412: 'common.precondition_failed',
-            428: '缺少 If-Match，common.validation_failed',
-            503: 'common.unavailable',
-          }[code],
-          content: {
-            'application/problem+json': {
-              schema: { $ref: 'common.yaml#/components/schemas/Problem' },
+        }
+      : {}),
+    responses: {
+      [accepted ? '202' : '200']: response(result),
+      ...Object.fromEntries(
+        [
+          '400',
+          '401',
+          '403',
+          '404',
+          ...(write ? ['409'] : []),
+          ...(parameters.some((p) => p.name === 'If-Match')
+            ? ['412', '428']
+            : []),
+          '503',
+        ].map((code) => [
+          code,
+          {
+            description: {
+              400: 'common.validation_failed',
+              401: 'common.unauthenticated',
+              403: 'common.forbidden 或 iam.step_up_required',
+              404: 'common.not_found',
+              409: 'common.conflict 或 shared.stop_unconfirmed',
+              412: 'common.precondition_failed',
+              428: '缺少 If-Match，common.validation_failed',
+              503: 'common.unavailable',
+            }[code],
+            content: {
+              'application/problem+json': {
+                schema: { $ref: 'common.yaml#/components/schemas/Problem' },
+              },
             },
           },
-        },
-      ]),
-    ),
-  },
-});
+        ]),
+      ),
+    },
+  };
+};
 const writes = [
   parameter('If-Match', 'header'),
   parameter('Idempotency-Key', 'header'),
 ];
+const memberOperation = [parameter('planId'), parameter('operationId')];
 const paths = {
   '/admin/members/{memberId}/placement': {
     get: operation(
@@ -344,23 +374,54 @@ const paths = {
     ),
   },
   '/admin/shared-pools/{poolId}/recover-empty': {
-    post: (() => {
-      const recovery = operation(
-        'requestDshEmptyPoolRecovery', '请求节点重新验证并恢复无会话历史的共享池',
-        'DshEmptyPoolRecoveryAccepted', [parameter('poolId'), parameter('Idempotency-Key', 'header')],
-        'DshEmptyPoolRecoveryAccepted', true,
-      );
-      delete recovery.requestBody; // Authorization refers to the exact pool in the URL.
-      return recovery;
-    })(),
-  },
-  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/fresh-shared': {
     post: operation(
-      'requestDshFreshSharedWorkspace', '授权新建空共享工作区并在入口就绪后清理指定旧独享实例',
-      'DshRebuildProgress', [parameter('planId'), parameter('operationId'), ...writes],
-      'DshFreshSharedRequest', true,
+      'requestDshEmptyPoolRecovery',
+      '请求节点重新验证并恢复无会话历史的共享池',
+      'DshEmptyPoolRecoveryAccepted',
+      [parameter('poolId'), parameter('Idempotency-Key', 'header')],
+      undefined,
+      true,
     ),
   },
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/fresh-shared':
+    {
+      post: operation(
+        'requestDshFreshSharedWorkspace',
+        '为指定旧独享实例的成员准备空共享工作区，保留旧数据',
+        'DshRebuildProgress',
+        [...memberOperation, ...writes],
+        'DshFreshSharedRequest',
+        true,
+      ),
+    },
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/archive-copy':
+    {
+      get: operation(
+        'getDshLegacyArchiveStatus',
+        '读取旧工作区归档证据状态',
+        'DshLegacyArchiveStatus',
+        memberOperation,
+      ),
+      post: operation(
+        'requestDshLegacyArchiveCopy',
+        '请求原节点复制归档旧工作区',
+        'DshRebuildProgress',
+        [...memberOperation, ...writes],
+        undefined,
+        true,
+      ),
+    },
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/confirm-legacy-purge':
+    {
+      post: operation(
+        'confirmDshLegacyPurge',
+        '确认成员已进入新工作区后清理指定旧独享实例',
+        'DshRebuildProgress',
+        [...memberOperation, ...writes],
+        'DshFreshSharedRequest',
+        true,
+      ),
+    },
   '/admin/placement-rebuild-plans/{planId}/progress': {
     get: operation(
       'getDshRebuildProgress',
