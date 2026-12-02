@@ -95,7 +95,7 @@ async function select(
   await flushPromises();
   return wrapper
     .findAll('button')
-    .find((b) => b.text() === '校验文件')!
+    .find((b) => ['校验文件', 'Validate files'].includes(b.text()))!
     .trigger('click')
     .then(flushPromises);
 }
@@ -374,7 +374,6 @@ it('按真实渠道上报统计已更新、未更新、失败和回退，旧登�
   const report = (version: string, channel: string, result?: string) => ({
     status: 'active',
     clientVersion: version,
-    platform: 'win32/x64',
     desktopReport: {
       clientVersion: version,
       channel,
@@ -393,7 +392,11 @@ it('按真实渠道上报统计已更新、未更新、失败和回退，旧登�
             { ...report('1.0.0', 'beta', 'failed'), status: 'revoked' },
           ],
         }
-      : { ...ledger, channels: { beta: body } },
+      : {
+          ...ledger,
+          items: [{ manifest: { ...body, version: '1.0.0' }, withdrawn: true }],
+          channels: { beta: body },
+        },
   );
   const wrapper = view();
   await flushPromises();
@@ -488,5 +491,60 @@ it('Linux 发布后即使旧服务返回 Windows 同版同渠道清单也会提�
   await confirm(wrapper);
   expect(wrapper.text()).toContain('latest 自检未通过');
   expect(wrapper.text()).toContain('发行已发布');
+  wrapper.unmount();
+});
+
+it('缺少平台的真实上报按同渠道已发行版本推断，双平台结论冲突时保持未知', async () => {
+  const win = { ...body, version: '3.0.0', platform: 'win-x64' };
+  const linux = { ...body, version: '4.0.0', platform: 'linux-x64' };
+  const history = [
+    win,
+    linux,
+    { ...linux, version: '3.0.0' },
+    { ...win, version: '4.0.0', channel: 'stable' },
+  ];
+  const report = (version: string, platform?: string) => ({
+    status: 'active',
+    platform,
+    desktopReport: {
+      clientVersion: version,
+      channel: 'beta',
+      installationId: 'demo',
+      sequence: 2,
+      reportedAt: '2026-12-01T00:00:00Z',
+    },
+  });
+  api.get.mockImplementation(async (path) =>
+    path === base
+      ? {
+          ...ledger,
+          platforms: { 'win-x64': { beta: win }, 'linux-x64': { beta: linux } },
+          items: history.map((manifest) => ({ manifest, withdrawn: false })),
+        }
+      : {
+          items: [
+            report('4.0.0'),
+            report('3.0.0'),
+            report('2.0.0'),
+            report('3.0.0', 'win32/x64'),
+            report('3.0.0', 'linux/amd64'),
+          ],
+        },
+  );
+  const wrapper = view();
+  await flushPromises();
+  expect(wrapper.get('[data-test=updated]').text()).toContain('2');
+  expect(wrapper.get('[data-test=pending]').text()).toContain('2');
+  expect(wrapper.get('[data-test=unknown]').text()).toContain('1');
+  wrapper.unmount();
+});
+
+it('英文界面报告安装包摘要错误', async () => {
+  const wrapper = view('en');
+  await flushPromises();
+  await select(wrapper, { ...body, sha256: '0'.repeat(64) });
+  expect(wrapper.get('[data-test=validation-error]').text()).toBe(
+    'The package SHA256 differs from the manifest. Publication blocked.',
+  );
   wrapper.unmount();
 });

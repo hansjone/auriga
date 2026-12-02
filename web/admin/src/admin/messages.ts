@@ -283,7 +283,7 @@ const en = {
   desktopSizeMismatch:
     'The package size differs from the manifest. Publication blocked.',
   desktopHashMismatch:
-    'The 安装包 SHA256 differs from the manifest. Publication blocked.',
+    'The package SHA256 differs from the manifest. Publication blocked.',
   desktopKeyMissing:
     'The platform did not return its registered key. Check configuration and refresh.',
   desktopKeyMismatch:

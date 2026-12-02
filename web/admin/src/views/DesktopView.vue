@@ -40,6 +40,7 @@ const platforms = {
   'win-x64': 'Windows x64',
   'linux-x64': 'Linux x64',
 } as const;
+const desktopTargets = Object.keys(platforms) as Manifest['platform'][];
 function currentRelease(
   platform: Manifest['platform'],
   channel: Manifest['channel'],
@@ -54,7 +55,7 @@ function currentRelease(
     : undefined;
 }
 const channelList = computed(() =>
-  (Object.keys(platforms) as Manifest['platform'][]).flatMap((platform) =>
+  desktopTargets.flatMap((platform) =>
     channels.map((channel) => ({
       platform,
       channel,
@@ -76,6 +77,52 @@ const distribution = computed(() => {
   }
   return [...counts].sort(([a], [b]) => a.localeCompare(b));
 });
+type Platform = Manifest['platform'];
+type Report = NonNullable<AdminDevice['desktopReport']>;
+function registeredTarget(platform: string) {
+  switch (platform.toLowerCase()) {
+    case 'win-x64':
+    case 'win32/x64':
+    case 'windows/amd64':
+      return 'win-x64';
+    case 'linux-x64':
+    case 'linux/x64':
+    case 'linux/amd64':
+      return 'linux-x64';
+  }
+}
+// Include withdrawn releases: a device can still have one installed.
+const releaseTargets = computed(() => {
+  const index = new Map<string, Set<Platform>>();
+  function remember(release: Manifest) {
+    const key = `${release.channel}/${release.version}`;
+    const targets = index.get(key) ?? new Set<Platform>();
+    targets.add(release.platform);
+    index.set(key, targets);
+  }
+  for (const item of items.value) remember(item.manifest);
+  for (const { release } of channelList.value) if (release) remember(release);
+  return index;
+});
+function updateStatus(report: Report, platform?: string) {
+  function compare(target: Platform) {
+    const release = currentRelease(target, report.channel);
+    if (!release) return 'unknown';
+    return release.version === report.clientVersion ? 'updated' : 'pending';
+  }
+  if (platform) {
+    const target = registeredTarget(platform);
+    return target ? compare(target) : 'unknown';
+  }
+  // Older reports have no platform. A known version/channel narrows the
+  // possible targets. Otherwise a conclusion must hold for both platforms.
+  const candidates =
+    releaseTargets.value.get(`${report.channel}/${report.clientVersion}`) ??
+    desktopTargets;
+  const outcomes = new Set(Array.from(candidates, compare));
+  const [status] = outcomes;
+  return outcomes.size === 1 && status ? status : 'unknown';
+}
 const updateSummary = computed(() => {
   const result = {
     reported: 0,
@@ -94,18 +141,7 @@ const updateSummary = computed(() => {
       continue;
     }
     result.reported++;
-    const platform = device.platform?.toLowerCase();
-    const target = ['win-x64', 'win32/x64', 'windows/amd64'].includes(
-      platform ?? '',
-    )
-      ? 'win-x64'
-      : ['linux-x64', 'linux/x64', 'linux/amd64'].includes(platform ?? '')
-        ? 'linux-x64'
-        : undefined;
-    const latest = target ? currentRelease(target, report.channel) : undefined;
-    if (!latest) result.unknown++;
-    else if (report.clientVersion === latest.version) result.updated++;
-    else result.pending++;
+    result[updateStatus(report, device.platform)]++;
     if (
       report.lastUpdate?.result === 'failed' ||
       report.lastUpdate?.result === 'rolled_back'

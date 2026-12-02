@@ -1527,7 +1527,7 @@ export interface components {
       };
       rolloutPercentage?: number;
       rollbackFrom?: string | null;
-    } & unknown;
+    };
     DesktopReleaseItem: {
       manifest: components['schemas']['DesktopManifest'];
       withdrawn: boolean;

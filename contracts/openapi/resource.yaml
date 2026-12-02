@@ -14347,11 +14347,13 @@
           },
           "publishedAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "$comment": "auriga-preserve-signature-text"
           },
           "notAfter": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "$comment": "auriga-preserve-signature-text"
           },
           "sequence": {
             "type": "integer",
@@ -14418,44 +14420,40 @@
             ]
           }
         },
-        "allOf": [
-          {
-            "if": {
-              "properties": {
-                "schema": {
-                  "const": 2
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "rolloutPercentage",
-                "rollbackFrom"
-              ]
-            },
-            "else": {
-              "properties": {
-                "channel": {
-                  "const": "stable"
-                }
-              },
-              "not": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "rolloutPercentage"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "rollbackFrom"
-                    ]
-                  }
-                ]
-              }
+        "if": {
+          "properties": {
+            "schema": {
+              "const": 2
             }
           }
-        ]
+        },
+        "then": {
+          "required": [
+            "rolloutPercentage",
+            "rollbackFrom"
+          ]
+        },
+        "else": {
+          "properties": {
+            "channel": {
+              "const": "stable"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "rolloutPercentage"
+                ]
+              },
+              {
+                "required": [
+                  "rollbackFrom"
+                ]
+              }
+            ]
+          }
+        }
       },
       "DesktopReleaseItem": {
         "type": "object",
