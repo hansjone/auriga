@@ -63,6 +63,16 @@ if (mode === 'plugin') {
       '@deepseek-ai/dsh-web-app',
       coreName,
     ]);
+  // Reconciliation reads bundle selections from disk after settings edits.
+  // Retire only the old selection, keeping its files and patches for rollback.
+  const manifest = boot.readProfileManifest('dsh', profileDir);
+  const bundles = manifest.dsh?.profile?.bundles;
+  if (bundles?.includes(memwikiName))
+    boot.writeProfileBundles(
+      profileDir,
+      manifest,
+      bundles.filter((name) => name !== memwikiName),
+    );
   const profile = boot.loadProfileDirectory('dsh', profileDir, anchor);
   Object.assign(
     process.env,
@@ -122,10 +132,7 @@ if (mode === 'plugin') {
   // through the native settings writer after startup instead.
   const runtimeProfile = {
     ...profile,
-    layers: layers.filter((layer) => layer.packageName !== memwikiName),
-    skippedBundles: profile.skippedBundles.filter(
-      (bundle) => bundle.packageName !== memwikiName,
-    ),
+    layers,
   };
   const effectiveEntries = boot.composeEntries([
     boot.readProfilePatches(

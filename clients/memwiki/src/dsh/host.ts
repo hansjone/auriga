@@ -51,5 +51,5 @@ export async function installMemory(context: Context): Promise<void> {
 
   // Use DSH's existing MCP bridge under Auriga's lifecycle, without a profile row.
   const bridge = await import('@deepseek-ai/dsh-mcp-client')
-  ctx.plugin(bridge, memoryMcpConfig())
+  await ctx.plugin(bridge, memoryMcpConfig())
 }

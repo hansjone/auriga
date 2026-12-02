@@ -138,9 +138,19 @@ async function setupClient(client: string, opts: { write: boolean; dir?: string 
       let settings: Record<string, unknown> = {}
       settings = await readJsonForMerge(settingsPath)
       const hooks = (settings.hooks ?? {}) as Record<string, unknown>
-      // Re-running setup replaces our earlier hook instead of stacking duplicates.
-      const ours = (entry: unknown) => JSON.stringify(entry).includes('dsh-memwiki') && JSON.stringify(entry).includes(' context ')
-      const existing = (Array.isArray(hooks.SessionStart) ? hooks.SessionStart as unknown[] : []).filter(e => !ours(e))
+      // Remove only the generated command, preserving other hooks in the group.
+      const sessionStart = Array.isArray(hooks.SessionStart) ? hooks.SessionStart as unknown[] : []
+      const existing = sessionStart.flatMap(entry => {
+        if (!entry || typeof entry !== 'object' || !('hooks' in entry) || !Array.isArray(entry.hooks)) return [entry]
+        const commands = entry.hooks.filter(hook => {
+          if (hook?.type !== 'command' || typeof hook.command !== 'string') return true
+          const script = /^"[^"]+" "([^"]+)" context --dir ".+" --agent claude$/.exec(hook.command)?.[1]
+          if (!script) return true
+          return script !== cliJs && !/(?:^|\/)(?:dsh-memwiki|auriga-dsh\/memwiki)\/lib\/cli\.js$/i.test(script.replaceAll('\\', '/'))
+        })
+        if (commands.length === entry.hooks.length) return [entry]
+        return commands.length ? [{ ...entry, hooks: commands }] : []
+      })
       hooks.SessionStart = [...existing, ...(hookSnippet.hooks.SessionStart as unknown[])]
       settings.hooks = hooks
       await writeFile(settingsPath, JSON.stringify(settings, null, 2) + '\n')
@@ -217,7 +227,7 @@ async function setupClient(client: string, opts: { write: boolean; dir?: string 
           MEMWIKI_AGENT: dsh
 ${Object.entries(mcp.env).filter(([key]) => key !== 'MEMWIKI_AGENT').map(([key, value]) => '          ' + key + ': ' + JSON.stringify(value)).join('\n')}
 `
-  console.log(`# DSH：dsh plugin add 安装本包后会自动挂载 cordis.patch.yml。\n# 仅在需要自定义库目录时，把下面条目合并进 $DSH_HOME/cordis.patch.yml：\n`)
+  console.log(`# Auriga 桌面已内置记忆库。独立的 DSH 实例可把下面条目合并进自己的 cordis.patch.yml：\n`)
   console.log(yaml)
 }
 
