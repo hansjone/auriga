@@ -102,7 +102,7 @@ const localBoot = (connected) => ({
   fetchBase: null,
 });
 
-test('desktop login starts verified market prefetch before the Auriga main panel is opened', async () => {
+test('desktop login defers panel bundle loading until the Auriga main panel is opened, then manages catalog lifecycle', async () => {
   let loggedIn = false;
   let generation = 'a'.repeat(64);
   const ownerId = '01900000-0000-7000-8000-000000000001';
@@ -138,9 +138,16 @@ test('desktop login starts verified market prefetch before the Auriga main panel
     loggedIn = true;
     host.expire(15000);
     await flush();
+    // Overview/launcher login must not eagerly load the resource panel or prefetch market.
+    assert.equal(
+      host.document.querySelector('script[data-auriga-panel]'),
+      null,
+    );
+    assert.equal(prefetched.length, 0);
+    const main = host.mount('main');
+    await flush();
     const script = host.document.querySelector('script[data-auriga-panel]');
     assert.ok(script);
-    assert.equal(prefetched.length, 0);
     host.completeScript(
       script,
       class extends host.window.HTMLElement {
@@ -159,16 +166,14 @@ test('desktop login starts verified market prefetch before the Auriga main panel
       },
     );
     await flush();
-    assert.equal(prefetched.length, 1);
-    assert.equal(prefetched[0].ownerId, ownerId);
-    assert.equal(prefetched[0].generation, generation);
-    const main = host.mount('main');
-    await flush();
     const panel = main.root.querySelector('auriga-team-panel');
-    assert.equal(panel.context.catalogSession, prefetched[0]);
+    assert.ok(panel);
+    const firstScope = panel.context.catalogSession;
+    assert.equal(firstScope.ownerId, ownerId);
+    assert.equal(firstScope.generation, generation);
     panel.dispatchEvent(new host.window.CustomEvent('auriga-auth-required'));
     await flush();
-    assert.equal(suspended.at(-1), prefetched[0]);
+    assert.equal(suspended.at(-1), firstScope);
     assert.equal(
       resumed.length,
       0,
@@ -180,28 +185,24 @@ test('desktop login starts verified market prefetch before the Auriga main panel
     );
     host.expire(4000);
     await flush();
-    assert.equal(resumed.at(-1), prefetched[0]);
-    host.expire(15000);
-    await flush();
-    assert.equal(prefetched.length, 1);
+    assert.equal(resumed.at(-1), firstScope);
     generation = 'b'.repeat(64);
     host.expire(4000);
     await flush();
-    assert.equal(cleared[0], prefetched[0]);
-    assert.equal(prefetched.length, 2);
-    assert.equal(prefetched[1].generation, generation);
-    assert.equal(panel.context.catalogSession, prefetched[1]);
+    assert.equal(cleared[0], firstScope);
+    const secondScope = panel.context.catalogSession;
+    assert.equal(secondScope.generation, generation);
     loggedIn = false;
     host.expire(4000);
     await flush();
     assert.equal(cleared.length, 1, 'sign-out retains resource presentation');
-    assert.equal(suspended.at(-1), prefetched[1]);
-    assert.equal(panel.context.catalogSession, prefetched[1]);
+    assert.equal(suspended.at(-1), secondScope);
+    assert.equal(panel.context.catalogSession, secondScope);
     loggedIn = true;
     host.expire(4000);
     await flush();
-    assert.equal(resumed.at(-1), prefetched[1]);
-    assert.equal(panel.context.catalogSession, prefetched[1]);
+    assert.equal(resumed.at(-1), secondScope);
+    assert.equal(panel.context.catalogSession, secondScope);
     main.close();
     launcher.close();
     host.dispose();
@@ -210,9 +211,8 @@ test('desktop login starts verified market prefetch before the Auriga main panel
   }
 });
 
-test('sign-out while the verified panel loads does not start a late catalog prefetch', async () => {
+test('desktop login without opening the resource panel never triggers background panel script loads', async () => {
   let loggedIn = true;
-  const prefetched = [];
   const host = surfaceHost(
     async (url) => {
       const path = new URL(url).pathname;
@@ -230,72 +230,17 @@ test('sign-out while the verified panel loads does not start a late catalog pref
   try {
     const launcher = host.mount('settings.launcher');
     await flush();
-    const script = host.document.querySelector('script[data-auriga-panel]');
-    assert.ok(script);
-    loggedIn = false;
-    host.expire(15000);
-    await flush();
-    host.completeScript(
-      script,
-      class extends host.window.HTMLElement {
-        static prefetchCatalog(context) {
-          prefetched.push(context);
-        }
-      },
+    assert.equal(
+      host.document.querySelector('script[data-auriga-panel]'),
+      null,
     );
-    await flush();
-    assert.equal(prefetched.length, 0);
-    launcher.close();
-    host.dispose();
-  } finally {
-    host.close();
-  }
-});
-
-test('a desktop login prefetch survives the Auriga main panel closing during verified bundle loading', async () => {
-  let loggedIn = false;
-  const prefetched = [];
-  const host = surfaceHost(
-    async (url) => {
-      const path = new URL(url).pathname;
-      if (path.endsWith('/auriga/shell/status'))
-        return response(200, {
-          loggedIn,
-          account: loggedIn ? { subject: 'fixture-member' } : null,
-        });
-      if (path.endsWith('/auriga/uac/status'))
-        return response(200, { available: false });
-      return response(200, localBoot(true));
-    },
-    { defined: false, accountLauncher: true, url: 'http://127.0.0.1:12345/' },
-  );
-  try {
-    const main = host.mount('main');
-    const launcher = host.mount('settings.launcher');
-    await flush();
-    const first = host.document.querySelector('script[data-auriga-panel]');
-    assert.ok(first);
-    loggedIn = true;
+    loggedIn = false;
     host.expire(15000);
     await flush();
     assert.equal(
       host.document.querySelector('script[data-auriga-panel]'),
-      first,
+      null,
     );
-    main.close();
-    await flush();
-    const retry = host.document.querySelector('script[data-auriga-panel]');
-    assert.ok(retry && retry !== first);
-    host.completeScript(
-      retry,
-      class extends host.window.HTMLElement {
-        static prefetchCatalog(context) {
-          prefetched.push(context.catalogSession.ownerId);
-        }
-      },
-    );
-    await flush();
-    assert.deepEqual(prefetched, ['fixture-member']);
     launcher.close();
     host.dispose();
   } finally {

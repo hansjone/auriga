@@ -207,10 +207,21 @@ export async function attachShellAuth(
     retryDelayMs = 250,
     wait = sleep,
     log = console.error,
+    preferControlIpc = process.platform === 'win32',
   } = {},
 ) {
   if (!shellAuth || !child) return false;
   bindControlDescriptorRenegotiation(shellAuth, child, { log });
+  // On Windows, prefer on-demand descriptor negotiation over the already-open
+  // Node control IPC channel instead of blocking on one-shot fd3 pipe writes.
+  if (
+    preferControlIpc &&
+    child.connected &&
+    typeof shellAuth.issueDescriptor === 'function'
+  ) {
+    child.stdio?.[3]?.destroy?.();
+    return true;
+  }
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (child.exitCode !== null || child.signalCode !== null) break;

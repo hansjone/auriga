@@ -686,7 +686,6 @@ export class SkillPanel {
     kind: 'plugin' | 'skill' = this.kind,
   ) {
     if (
-      this.desktop?.stale === true ||
       (kind === 'skill' && this.hostBusy) ||
       (kind === 'plugin' &&
         (action !== 'install' ||

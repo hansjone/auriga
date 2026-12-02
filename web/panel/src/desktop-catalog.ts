@@ -296,7 +296,8 @@ async function readInstallationsWithMarket<I, M>(
       marketPage: marketResult.value,
     };
   }
-  if (isHardCatalogFailure(marketResult.reason))
+  // Never discard local inventory when only the market request fails (including 401/403/timeout).
+  if (marketResult.reason instanceof CatalogIdentityMismatch)
     throw preferredCatalogFailure([marketResult.reason]);
   return {
     installations: installationsResult.value,
@@ -450,6 +451,7 @@ export class DesktopCatalog {
   }
 
   private started = false;
+  private lastQuery?: MarketListQuery;
   private marketPages = new Map<string, { page: MarketPage; at: number }>();
 
   private cachedPage(query: MarketListQuery) {
@@ -521,7 +523,13 @@ export class DesktopCatalog {
     this.pollUntil = Date.now() + milliseconds;
     this.reconciliationRemaining = undefined;
   }
-  private pendingPlugin?: Action;
+  /** Track in-flight plugin installations per packageId so installing B never
+   * drops A's progress tracking or button lock. */
+  private pendingPlugins = new Map<string, Action>();
+  private get pendingPlugin(): Action | undefined {
+    return this.pendingPlugins.values().next().value;
+  }
+  private mutationVersion = 0;
   /** Retained after write-fence release so a manual retry can reuse the original key. */
   private releasedPluginRequest?: Action;
   constructor(
@@ -552,9 +560,9 @@ export class DesktopCatalog {
     this.refreshes.clear();
     this.stopSync();
     this.readOperation?.abort();
-    const pending = this.pendingPlugin;
+    const pending = [...this.pendingPlugins.entries()];
     this.stopPluginPoll();
-    this.pendingPlugin = pending;
+    for (const [id, action] of pending) this.pendingPlugins.set(id, action);
     this.stale = !!this.snapshot;
     this.emit();
   }
@@ -565,7 +573,7 @@ export class DesktopCatalog {
       this.suspended = false;
       this.session = new AbortController();
     }
-    return this.refresh();
+    return this.refresh(undefined, this.lastQuery);
   }
 
   rejectAccess(error: unknown) {
@@ -581,7 +589,7 @@ export class DesktopCatalog {
     this.pollUntil = 0;
     this.reconciliationRemaining = undefined;
     this.pluginOperation = undefined;
-    this.pendingPlugin = undefined;
+    this.pendingPlugins.clear();
     this.releasedPluginRequest = undefined;
   }
 
@@ -601,10 +609,10 @@ export class DesktopCatalog {
     }
     this.stale = !!this.snapshot;
     if (isCatalogAccessError(error)) {
-      const pending = this.pendingPlugin;
+      const pending = [...this.pendingPlugins.entries()];
       this.stopPluginPoll();
       // A lost write response remains unresolved, even across an auth failure.
-      this.pendingPlugin = pending;
+      for (const [id, action] of pending) this.pendingPlugins.set(id, action);
     }
   }
 
@@ -629,17 +637,16 @@ export class DesktopCatalog {
   }
 
   private get waitingForPlugin() {
-    return this.snapshot?.installations.items.some(
-      (row) =>
-        row.resource.identity.kind === 'plugin' &&
-        row.resource.identity.packageId === this.pendingPlugin?.packageId &&
-        row.resource.identity.versionId === this.pendingPlugin?.versionId &&
-        row.state === 'applying',
-    );
+    return this.snapshot?.installations.items.some((row) => {
+      if (row.resource.identity.kind !== 'plugin' || row.state !== 'applying')
+        return false;
+      const pending = this.pendingPlugins.get(row.resource.identity.packageId);
+      return !!pending && pending.versionId === row.resource.identity.versionId;
+    });
   }
 
   isTrackingPlugin(packageId: string) {
-    return this.pendingPlugin?.packageId === packageId;
+    return this.pendingPlugins.has(packageId);
   }
 
   get pendingPluginResult() {
@@ -647,7 +654,11 @@ export class DesktopCatalog {
   }
 
   private get trackingPlugin() {
-    return this.pendingPlugin || this.waitingForPlugin || this.pluginOperation;
+    return (
+      this.pendingPlugins.size > 0 ||
+      this.waitingForPlugin ||
+      this.pluginOperation
+    );
   }
 
   private readPluginSelection(installations: InstallationSnapshot) {
@@ -662,7 +673,9 @@ export class DesktopCatalog {
       );
     // Clear only the request that the authoritative row settles. A success for
     // a later plugin must not drop an earlier uncertain install's idempotency key.
-    if (matches(this.pendingPlugin)) this.pendingPlugin = undefined;
+    for (const [id, selection] of [...this.pendingPlugins.entries()]) {
+      if (matches(selection)) this.pendingPlugins.delete(id);
+    }
     if (matches(this.releasedPluginRequest))
       this.releasedPluginRequest = undefined;
   }
@@ -775,7 +788,7 @@ export class DesktopCatalog {
             )
               this.releasedPluginRequest = this.pendingPlugin;
           }
-          this.pendingPlugin = undefined;
+          this.pendingPlugins.clear();
           this.emit();
         }
       }
@@ -828,12 +841,16 @@ export class DesktopCatalog {
       await this.get('installations', signal),
     );
     if (signal.aborted) throw new Error('unavailable');
-    if (
-      installations.identity?.ownerId !== this.scope.ownerId ||
-      (this.tenantId && installations.identity.tenantId !== this.tenantId)
-    )
+    if (installations.identity) {
+      if (
+        installations.identity.ownerId !== this.scope.ownerId ||
+        (this.tenantId && installations.identity.tenantId !== this.tenantId)
+      )
+        throw new CatalogIdentityMismatch();
+      this.tenantId ??= installations.identity.tenantId;
+    } else if (!installations.cloudUnavailable) {
       throw new CatalogIdentityMismatch();
-    this.tenantId ??= installations.identity.tenantId;
+    }
     // A reconciliation-in-progress response is not a complete new snapshot.
     // Preserve the last complete result for display only; run() fences writes.
     if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
@@ -1057,8 +1074,12 @@ export class DesktopCatalog {
       }
     }
     await this.run(async (signal) => {
+      const startMutationVersion = this.mutationVersion;
+      if (query) this.lastQuery = query;
       const marketQuery =
-        query ?? (this.stale ? this.snapshot?.marketPage?.query : undefined);
+        query ??
+        (this.stale ? this.snapshot?.marketPage?.query : undefined) ??
+        this.lastQuery;
       if (marketQuery) {
         const recheckInstallations = force || this.stale || !this.snapshot;
         const cached =
@@ -1071,7 +1092,8 @@ export class DesktopCatalog {
             : this.snapshot!.installations,
           cached || this.packagesPage(marketQuery, signal),
         );
-        if (signal.aborted) return;
+        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+          return;
         if ('marketError' in pair) {
           this.commitInstallationsDespiteMarket(
             pair.installations,
@@ -1096,7 +1118,8 @@ export class DesktopCatalog {
             versionError = error;
           }
         }
-        if (signal.aborted) return;
+        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+          return;
         if (
           current &&
           details &&
@@ -1192,7 +1215,8 @@ export class DesktopCatalog {
         this.commitInstallationsDespiteMarket(installations, undefined, error);
         return;
       }
-      if (signal.aborted) return;
+      if (signal.aborted || this.mutationVersion !== startMutationVersion)
+        return;
       this.stale = false;
       const next = {
         market: {
@@ -1356,7 +1380,8 @@ export class DesktopCatalog {
   }
 
   async act<T extends Action>(body: T, kind: Kind) {
-    if (kind === 'plugin' && this.pendingPlugin) throw new Error('unavailable');
+    if (kind === 'plugin' && this.pendingPlugins.has(body.packageId))
+      throw new Error('unavailable');
     return this.mutate(async (signal) => {
       const request =
         kind === 'plugin'
@@ -1374,7 +1399,7 @@ export class DesktopCatalog {
               // A different plugin action must not drop it: a later retry of
               // the uncertain install still needs the original idempotency key.
               if (sameSelection) this.releasedPluginRequest = undefined;
-              this.pendingPlugin = next;
+              this.pendingPlugins.set(body.packageId, next);
               this.observePlugin();
               this.schedulePluginPoll();
               return next;
@@ -1404,7 +1429,7 @@ export class DesktopCatalog {
             this.readPluginSelection({ items: [result.installation] });
           }
           if (kind === 'plugin' && result.confirmationRequired) {
-            this.pendingPlugin = undefined;
+            this.pendingPlugins.delete(body.packageId);
             if (
               this.releasedPluginRequest?.packageId === request.packageId &&
               this.releasedPluginRequest?.versionId === request.versionId &&
@@ -1428,7 +1453,7 @@ export class DesktopCatalog {
             this.observePlugin(this.pluginOperation ? 300000 : 30000);
             return { awaitingResult: true };
           }
-          this.pendingPlugin = undefined;
+          this.pendingPlugins.delete(body.packageId);
           if (
             this.releasedPluginRequest?.packageId === request.packageId &&
             this.releasedPluginRequest?.versionId === request.versionId &&
@@ -1443,18 +1468,10 @@ export class DesktopCatalog {
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    if (
-      !this.snapshot ||
-      this.suspended ||
-      this.loading ||
-      !!this.readOperation ||
-      this.mutating ||
-      this.stale ||
-      this.snapshot.installations.hostBusy ||
-      this.snapshot.installations.cloudUnavailable ||
-      signal.aborted
-    )
+    if (this.suspended || this.mutating || signal.aborted)
       throw new Error('unavailable');
+    this.mutationVersion++;
+    this.readOperation?.abort();
     this.mutating = true;
     this.error = undefined;
     this.emit();

@@ -683,13 +683,13 @@ describe('plugin market', () => {
       catalog.versionsFor(pack, new AbortController().signal),
     ).rejects.toThrow('unavailable');
     catalog.stale = false;
+    catalog.dispose();
     await expect(
       catalog.act(
         { packageId: 'tool', versionId: 'v1', revision: 0 },
         'plugin',
       ),
     ).rejects.toThrow('unavailable');
-    catalog.dispose();
     await expect(
       catalog.versionsFor(pack, new AbortController().signal),
     ).rejects.toThrow('unavailable');

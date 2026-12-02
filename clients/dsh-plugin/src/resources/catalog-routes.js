@@ -134,12 +134,35 @@ export function catalogRoutes(options) {
       });
       res.end(JSON.stringify(body));
     };
-    const runtime = options.current();
-    if (!runtime || !runtime.resolve(req))
-      return send(401, { code: 'common.unauthenticated' });
     const write = req.method === 'POST',
       path = req.url.slice('/auriga/resources/catalog/'.length);
     if (req.method !== 'GET' && !write) return send(405, {});
+    const runtime = options.current();
+    // Local inventory is strictly local and must remain visible even when
+    // cloud authentication or platform connectivity is unavailable.
+    if (!write && path === 'local-inventory') {
+      const snapshot = await inventory();
+      return send(200, snapshot);
+    }
+    if (
+      !write &&
+      path === 'installations' &&
+      !runtime?.resourceIdentity &&
+      (!runtime || !runtime.resolve(req))
+    ) {
+      const snapshot = await inventory();
+      return send(200, {
+        cloud: false,
+        items: [],
+        offline: true,
+        cloudUnavailable: true,
+        sharedAvailable: false,
+        sharedUnavailableReason: 'platform_offline',
+        ...snapshot,
+      });
+    }
+    if (!runtime || !runtime.resolve(req))
+      return send(401, { code: 'common.unauthenticated' });
     if (
       write &&
       (req.headers['x-auriga-catalog'] !== '1' ||
@@ -180,7 +203,10 @@ export function catalogRoutes(options) {
         (generation !== undefined &&
           generation !== runtime.catalogGeneration?.())
       )
-        refuse('common.unauthenticated');
+        throw Object.assign(new Error('common.unauthenticated'), {
+          code: 'common.unauthenticated',
+          catalogScopeMismatch: true,
+        });
       if (
         !write &&
         /^packages(?:\/[a-f0-9-]{36}(?:\/versions(?:\/[a-f0-9-]{36})?)?)?(?:\?[^#\\]*)?$/.test(
@@ -242,31 +268,11 @@ export function catalogRoutes(options) {
         if (!runtime.resourceIdentity) {
           const snapshot = await inventory();
           const rows = Array.isArray(value.items) ? value.items : [value];
-          // A bounded worker pool avoids serial N+1 latency for a catalog page.
-          let cursor = 0;
-          await Promise.all(
-            Array.from({ length: Math.min(4, rows.length) }, async () => {
-              while (cursor < rows.length) {
-                const row = rows[cursor++];
-                if (!row.manifest && !row.defaultVersionId) continue;
-                let version = row;
-                try {
-                  if (!row.manifest)
-                    version = (
-                      await api.request(
-                        '/api/resource/v1/catalog/packages/' +
-                          row.id +
-                          '/versions/' +
-                          row.defaultVersionId,
-                      )
-                    ).value;
-                  row.localObservation = localObservation(version, snapshot);
-                } catch {
-                  row.localObservation = { state: 'unknown' };
-                }
-              }
-            }),
-          );
+          // Match against local inventory directly in memory (0 extra version RPCs).
+          for (const row of rows) {
+            if (!row.manifest && !row.defaultVersionId) continue;
+            row.localObservation = localObservation(row, snapshot);
+          }
           api.check();
         }
         return send(200, value);
@@ -284,21 +290,19 @@ export function catalogRoutes(options) {
         try {
           result = await s.list();
         } catch (error) {
-          if (
-            !snapshot ||
-            /** @type {any} */ (error).code !== 'common.unavailable'
-          )
-            throw error;
+          if (!snapshot) throw error;
           result = {
             identity: api.who,
             cloud: false,
             items: [],
             offline: true,
             sharedAvailable: false,
-            sharedUnavailableReason: 'platform_offline',
+            sharedUnavailableReason:
+              /** @type {any} */ (error)?.code === 'common.unauthenticated'
+                ? 'unauthenticated'
+                : 'platform_offline',
           };
         }
-        api.check();
         return send(200, {
           ...result,
           ...(result.offline === true ? { cloudUnavailable: true } : {}),
@@ -378,6 +382,26 @@ export function catalogRoutes(options) {
       api.check();
       return send(path === 'actions' ? 202 : 200, result);
     } catch (error) {
+      if (
+        !write &&
+        path === 'installations' &&
+        !runtime?.resourceIdentity &&
+        /** @type {any} */ (error)?.catalogScopeMismatch !== true
+      ) {
+        const snapshot = await inventory();
+        return send(200, {
+          cloud: false,
+          items: [],
+          offline: true,
+          cloudUnavailable: true,
+          sharedAvailable: false,
+          sharedUnavailableReason:
+            /** @type {any} */ (error)?.code === 'common.unauthenticated'
+              ? 'unauthenticated'
+              : 'platform_offline',
+          ...snapshot,
+        });
+      }
       const failure = diagnoseResource(error, 'catalog');
       return send(failure.status, failure.body);
     }
