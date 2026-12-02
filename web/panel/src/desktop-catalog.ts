@@ -1005,7 +1005,10 @@ export class DesktopCatalog {
           installations.localInventory[provider] === 'unknown' &&
           !rows.has(row.id)
         )
-          rows.set(row.id, { ...row, lastKnown: true });
+          rows.set(
+            row.id,
+            row.kind === 'skill' ? { ...row, lastKnown: true } : row,
+          );
       }
       installations.localResources = [...rows.values()];
     }
