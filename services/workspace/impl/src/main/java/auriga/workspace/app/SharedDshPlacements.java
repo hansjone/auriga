@@ -312,18 +312,43 @@ public final class SharedDshPlacements implements SharedDshAuthority {
               "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=?",
               tenant(),
               row.get("id"));
-          store.jdbc.update(
-              """
-              UPDATE shared_dsh_legacy_purge q SET phase='awaiting-entry' FROM shared_dsh_operation o
-              WHERE q.tenant_id=? AND q.phase='preparing' AND o.tenant_id=q.tenant_id AND o.id=q.operation_id
-              AND o.placement_id=? AND o.target_pool=? AND o.intent=?
-              """,
-              tenant(),
-              row.get("id"),
-              row.get("pool_id"),
-              expected.toByteArray());
+          refreshLegacyEntry(row, expected);
           return true;
         });
+  }
+
+  // Ordinary re-login and empty-pool recovery meet at the trusted current placement.
+  private void refreshLegacyEntry(Map<String, Object> row, SharedDshRuntimeIntent prepared) {
+    var jobs =
+        store.jdbc.queryForList(
+            """
+        SELECT o.id,o.intent,q.phase,q.confirmed_epoch,q.confirmed_revision,q.confirmed_auth_generation
+        FROM shared_dsh_operation o JOIN shared_dsh_legacy_purge q ON q.tenant_id=o.tenant_id AND q.operation_id=o.id
+        WHERE o.tenant_id=? AND o.placement_id=? AND o.target_pool=? AND o.legacy_cleanup_reserved
+        """,
+            tenant(),
+            row.get("id"),
+            row.get("pool_id"));
+    if (jobs.isEmpty()) return;
+    var job = jobs.getFirst();
+    boolean sameBinding = Arrays.equals((byte[]) job.get("intent"), prepared.toByteArray());
+    if (!sameBinding)
+      store.jdbc.update(
+          "UPDATE shared_dsh_operation SET intent=? WHERE tenant_id=? AND id=?",
+          prepared.toByteArray(),
+          tenant(),
+          job.get("id"));
+    boolean sameApproval =
+        Objects.equals(job.get("confirmed_epoch"), number(row, "epoch"))
+            && Objects.equals(job.get("confirmed_revision"), number(row, "revision"))
+            && Objects.equals(job.get("confirmed_auth_generation"), number(row, "auth_generation"));
+    if (!sameBinding
+        || "preparing".equals(job.get("phase"))
+        || ("queued".equals(job.get("phase")) && !sameApproval))
+      store.jdbc.update(
+          "UPDATE shared_dsh_legacy_purge SET phase='awaiting-entry' WHERE tenant_id=? AND operation_id=?",
+          tenant(),
+          job.get("id"));
   }
 
   @Override
@@ -631,9 +656,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             .jdbc
             .queryForList(
                 """
-        SELECT 1 FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o
-          ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
-        WHERE q.tenant_id=? AND o.placement_id=? AND q.phase<>'confirmed'
+        SELECT 1 FROM shared_dsh_operation WHERE tenant_id=? AND placement_id=? AND legacy_cleanup_reserved
         """,
                 tenant(),
                 row.get("id"))
@@ -701,21 +724,23 @@ public final class SharedDshPlacements implements SharedDshAuthority {
         () -> {
           // A compatible older Workspace can complete initial admission while the new
           // finalizer is offline. Resume at the still non-destructive confirmation step.
-          store.jdbc.update(
-              """
-              UPDATE shared_dsh_legacy_purge q SET phase='awaiting-entry'
-              FROM shared_dsh_operation o JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id
+          for (var row :
+              store.jdbc.queryForList(
+                  """
+              SELECT p.* FROM shared_dsh_operation o JOIN shared_dsh_placement p
+                ON p.tenant_id=o.tenant_id AND p.id=o.placement_id AND p.pool_id=o.target_pool
               JOIN shared_dsh_pool t ON t.tenant_id=p.tenant_id AND t.id=p.pool_id
-              WHERE q.tenant_id=? AND o.tenant_id=q.tenant_id AND o.id=q.operation_id
-                AND q.phase='preparing' AND p.pool_id=o.target_pool AND p.state='ready' AND t.state='ready'
+              WHERE o.tenant_id=? AND o.legacy_cleanup_reserved AND p.state='ready' AND t.state='ready'
               """,
-              tenant());
+                  tenant()))
+            refreshLegacyEntry(
+                row, intent(row.get("id").toString(), binding(row), "prepare-empty"));
           for (var op :
               store.jdbc.queryForList(
                   """
               SELECT o.* FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o
                 ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
-              WHERE q.tenant_id=? AND q.phase<>'confirmed' AND (q.confirmed_by IS NOT NULL OR q.inherited_job)
+              WHERE q.tenant_id=? AND o.legacy_cleanup_reserved AND q.phase<>'confirmed' AND (q.confirmed_by IS NOT NULL OR q.inherited_job)
               """,
                   tenant())) completeLegacyPurge(op);
           for (var op :
@@ -1201,7 +1226,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             store.jdbc.update(
                 """
                 UPDATE shared_dsh_operation o SET intent=? WHERE o.tenant_id=? AND o.placement_id=?
-                AND o.target_pool=? AND o.purpose='maintenance' AND o.state='succeeded'
+                AND o.target_pool=? AND o.legacy_cleanup_reserved AND o.purpose='maintenance' AND o.state='succeeded'
                 AND o.action='prepare-empty' AND EXISTS (SELECT 1 FROM shared_dsh_legacy_purge q
                   WHERE q.tenant_id=o.tenant_id AND q.operation_id=o.id AND q.phase<>'confirmed')
                 """,
@@ -1213,7 +1238,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                 """
                 UPDATE shared_dsh_legacy_purge q SET phase='preparing' FROM shared_dsh_operation o
                 WHERE q.tenant_id=? AND o.tenant_id=q.tenant_id AND q.operation_id=o.id
-                AND o.placement_id=? AND o.target_pool=? AND q.phase<>'confirmed'
+                AND o.placement_id=? AND o.target_pool=? AND o.legacy_cleanup_reserved AND q.phase<>'confirmed'
                 """,
                 tenant(),
                 placementId,
@@ -1574,7 +1599,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
               tenant(),
               row.get("id"));
           store.jdbc.update(
-              "UPDATE shared_dsh_operation SET intent=?,action='prepare-empty',state='succeeded',failure_code=NULL,action_started_at=? WHERE tenant_id=? AND id=?",
+              "UPDATE shared_dsh_operation SET intent=?,action='prepare-empty',state='succeeded',legacy_cleanup_reserved=true,failure_code=NULL,action_started_at=? WHERE tenant_id=? AND id=?",
               prepare.toByteArray(),
               now(),
               tenant(),
@@ -1618,10 +1643,13 @@ public final class SharedDshPlacements implements SharedDshAuthority {
           var target = binding(row);
           if (Objects.equals(approval.get("confirmed_epoch"), target.getEpoch())
               && Objects.equals(approval.get("confirmed_revision"), target.getRevision())
+              && Objects.equals(
+                  approval.get("confirmed_auth_generation"), number(row, "auth_generation"))
               && (jobs.isEmpty() || !Boolean.TRUE.equals(jobs.getFirst().get("failed"))))
             return null;
           conflict(
               "succeeded".equals(op.get("state"))
+                  && Boolean.TRUE.equals(op.get("legacy_cleanup_reserved"))
                   && Set.of("awaiting-entry", "failed", "queued").contains(approval.get("phase"))
                   && "ready".equals(row.get("state"))
                   && "ready".equals(pool((UUID) row.get("pool_id")).get("state"))
@@ -1636,13 +1664,14 @@ public final class SharedDshPlacements implements SharedDshAuthority {
               store.jdbc.queryForList(
                   """
               SELECT jti FROM shared_dsh_open WHERE tenant_id=? AND member_id=? AND binding=?
-                AND created_at>=? ORDER BY created_at DESC
+                AND created_at>=? AND auth_generation=? ORDER BY created_at DESC
               """,
                   UUID.class,
                   tenant(),
                   member,
                   target.toByteArray(),
-                  number(approval, "requested_at"));
+                  number(approval, "requested_at"),
+                  number(row, "auth_generation"));
           UUID ticket =
               tickets.stream()
                   .filter(entry::servedMemberPage)
@@ -1650,7 +1679,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   .orElseThrow(() -> new AurigaException(CommonErrors.CONFLICT));
           store.jdbc.update(
               """
-              UPDATE shared_dsh_legacy_purge SET phase='queued',confirmed_by=?,confirmed_at=?,entry_ticket_id=?,confirmed_epoch=?,confirmed_revision=?
+              UPDATE shared_dsh_legacy_purge SET phase='queued',confirmed_by=?,confirmed_at=?,entry_ticket_id=?,confirmed_epoch=?,confirmed_revision=?,confirmed_auth_generation=?
               WHERE tenant_id=? AND operation_id=?
               """,
               actor,
@@ -1658,6 +1687,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
               ticket,
               target.getEpoch(),
               target.getRevision(),
+              number(row, "auth_generation"),
               tenant(),
               id);
           if (jobs.isEmpty()) {
@@ -1698,6 +1728,10 @@ public final class SharedDshPlacements implements SharedDshAuthority {
         id);
     store.jdbc.update(
         "UPDATE shared_dsh_maintenance SET state='succeeded' WHERE tenant_id=? AND operation_id=?",
+        tenant(),
+        id);
+    store.jdbc.update(
+        "UPDATE shared_dsh_operation SET legacy_cleanup_reserved=false WHERE tenant_id=? AND id=?",
         tenant(),
         id);
     audit(op, "succeeded", null);

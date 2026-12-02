@@ -12,6 +12,19 @@ import java.util.*;
 
 /** Explicit export window and durable bulk rebuild. No implicit migration at first login. */
 public final class SharedDshMaintenance {
+  // Shared by the plan list, plan detail and member progress projections.
+  static final String PROGRESS_ROWS =
+      """
+      FROM shared_dsh_maintenance m
+      LEFT JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id
+      LEFT JOIN shared_dsh_legacy_purge q ON q.tenant_id=m.tenant_id AND q.operation_id=m.operation_id
+      """;
+  static final String OPERATION_STATE =
+      """
+      CASE WHEN o.state='failed' THEN 'failed' WHEN q.phase='confirmed' THEN 'succeeded'
+           WHEN q.phase IS NOT NULL THEN 'preparing' ELSE o.state END
+      """;
+
   public record Choice(UUID member, UUID legacyInstance, boolean continueDedicated) {}
 
   public record Progress(
@@ -272,7 +285,11 @@ public final class SharedDshMaintenance {
     return store
         .jdbc
         .queryForList(
-            "SELECT m.*,CASE WHEN q.operation_id IS NOT NULL AND q.phase<>'confirmed' THEN 'preparing' ELSE o.state END AS operation_state,o.action,o.archive_id,o.archive_expires_at,o.failure_code AS operation_failure FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id LEFT JOIN shared_dsh_legacy_purge q ON q.tenant_id=m.tenant_id AND q.operation_id=m.operation_id WHERE m.tenant_id=? AND m.batch_id=? ORDER BY m.member_id",
+            "SELECT m.*,"
+                + OPERATION_STATE
+                + " AS operation_state,q.phase AS cleanup_phase,o.action,o.archive_id,o.archive_expires_at,o.failure_code AS operation_failure "
+                + PROGRESS_ROWS
+                + " WHERE m.tenant_id=? AND m.batch_id=? ORDER BY m.member_id",
             store.tenant(),
             batch)
         .stream()
@@ -282,8 +299,9 @@ public final class SharedDshMaintenance {
                     (UUID) r.get("member_id"),
                     (UUID) r.get("legacy_instance_id"),
                     Boolean.TRUE.equals(r.get("continue_dedicated")),
-                    java.util.Set.of("blocked", "failed")
-                            .contains(java.util.Objects.toString(r.get("operation_state"), ""))
+                    "failed".equals(r.get("cleanup_phase"))
+                            || java.util.Set.of("blocked", "failed")
+                                .contains(java.util.Objects.toString(r.get("operation_state"), ""))
                         ? "blocked"
                         : r.get("state").toString(),
                     (UUID) r.get("operation_id"),

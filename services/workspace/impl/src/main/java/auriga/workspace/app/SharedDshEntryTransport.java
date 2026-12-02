@@ -155,9 +155,9 @@ public final class SharedDshEntryTransport
                           """
                            SELECT count(*) FROM shared_dsh_operation o
                            WHERE o.tenant_id=? AND o.placement_id=?
-                             AND NOT (o.state='succeeded' AND o.action='prepare-empty' AND EXISTS (
-                               SELECT 1 FROM shared_dsh_legacy_purge p WHERE p.tenant_id=o.tenant_id
-                                 AND p.operation_id=o.id))
+                             AND NOT EXISTS (SELECT 1 FROM shared_dsh_legacy_purge p WHERE p.tenant_id=o.tenant_id
+                               AND p.operation_id=o.id AND ((o.state='succeeded' AND o.action='prepare-empty')
+                                 OR (o.state='failed' AND p.phase='failed' AND NOT o.legacy_cleanup_reserved)))
                            """,
                           Long.class,
                           store.tenant(),

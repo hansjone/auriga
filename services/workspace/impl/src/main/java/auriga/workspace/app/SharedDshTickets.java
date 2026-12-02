@@ -92,6 +92,8 @@ public final class SharedDshTickets {
             var row = old.getFirst();
             conflict(
                 row.get("session_id").equals(session)
+                    && (row.get("auth_generation") == null
+                        || Objects.equals(row.get("auth_generation"), resolved.authGeneration()))
                     && Arrays.equals(
                         (byte[]) row.get("binding"), resolved.binding().toByteArray()));
             jti = (UUID) row.get("jti");
@@ -106,14 +108,15 @@ public final class SharedDshTickets {
             jti = UuidV7.next();
             issued = now;
             store.jdbc.update(
-                "INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at) VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO shared_dsh_open(tenant_id,member_id,idempotency_key,session_id,jti,binding,created_at,auth_generation) VALUES(?,?,?,?,?,?,?,?)",
                 store.tenant(),
                 member,
                 idempotencyKey,
                 session,
                 jti,
                 resolved.binding().toByteArray(),
-                issued);
+                issued,
+                resolved.authGeneration());
           }
           var b = resolved.binding();
           var binding = new TreeMap<String, Object>();
