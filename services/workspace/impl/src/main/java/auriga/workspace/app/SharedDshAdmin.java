@@ -949,24 +949,19 @@ public final class SharedDshAdmin {
         var purge =
             store.jdbc.queryForList(
                 """
-            SELECT CASE WHEN i.deleted AND i.purge_data AND i.phase='absent'
-                              AND i.observed_generation=i.generation AND i.deletion_event_sent
-                         THEN 'confirmed'
-                        WHEN j.failed OR o.state='failed' THEN 'failed'
-                        WHEN p.state='ready' AND (q.confirmed_epoch IS DISTINCT FROM p.epoch OR q.confirmed_revision IS DISTINCT FROM p.revision) THEN 'awaiting-entry'
-                        WHEN i.deleted AND q.confirmed_epoch=p.epoch AND q.confirmed_revision=p.revision THEN 'queued'
-                        ELSE 'authorized' END AS state
+            SELECT CASE q.phase WHEN 'preparing' THEN 'authorized' ELSE q.phase END AS state
             FROM shared_dsh_legacy_purge q
-            JOIN shared_dsh_operation o ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
-            JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id
-            JOIN instance i ON i.tenant_id=q.tenant_id AND i.id=q.legacy_instance_id
-            LEFT JOIN workspace_job j ON j.tenant_id=i.tenant_id AND j.instance_id=i.id
-              AND j.kind='legacy-purge' AND j.generation=q.stopped_generation+1
             WHERE q.tenant_id=? AND q.operation_id=?
             """,
                 store.tenant(),
                 op.get("id"));
-        if (!purge.isEmpty()) v.put("legacyPurgeState", purge.getFirst().get("state"));
+        if (!purge.isEmpty()) {
+          var phase = purge.getFirst().get("state");
+          v.put("legacyPurgeState", phase);
+          state = "confirmed".equals(phase) ? "succeeded" : "preparing";
+          v.put("state", state);
+          v.put("workspaceEmpty", state.equals("succeeded"));
+        }
       }
       if (Set.of("failed", "blocked").contains(state))
         v.put("failureCode", Objects.toString(op.get("failure_code"), "recovery-required"));

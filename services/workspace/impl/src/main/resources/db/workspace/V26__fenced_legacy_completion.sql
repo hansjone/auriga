@@ -2,6 +2,7 @@
 -- Existing queued deletions are reclassified and the accepted job/state values change.
 -- A successful target entry and a separate administrator confirmation precede irreversible cleanup.
 ALTER TABLE shared_dsh_legacy_purge
+    ADD COLUMN phase text NOT NULL DEFAULT 'preparing' CHECK (phase IN ('preparing','awaiting-entry','queued','confirmed','failed')),
     ADD COLUMN inherited_job boolean NOT NULL DEFAULT false,
     ADD COLUMN confirmed_by uuid,
     ADD COLUMN confirmed_at bigint,
@@ -21,14 +22,21 @@ WHERE j.tenant_id=q.tenant_id AND j.instance_id=q.legacy_instance_id
 UPDATE shared_dsh_legacy_purge q SET inherited_job=true
 WHERE EXISTS (SELECT 1 FROM workspace_job j WHERE j.tenant_id=q.tenant_id AND j.instance_id=q.legacy_instance_id
     AND j.generation=q.stopped_generation+1 AND j.kind='legacy-purge');
--- V24 could report success before the original node acknowledged deletion.
-UPDATE shared_dsh_operation o SET state='preparing',failure_code=NULL
-FROM shared_dsh_legacy_purge q JOIN instance i ON i.tenant_id=q.tenant_id AND i.id=q.legacy_instance_id
-WHERE q.tenant_id=o.tenant_id AND q.operation_id=o.id AND q.inherited_job AND o.state='succeeded'
-    AND NOT (i.phase='absent' AND i.deletion_event_sent AND i.observed_generation=q.stopped_generation+1);
-UPDATE shared_dsh_maintenance m SET state='accepted'
-FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o ON o.tenant_id=q.tenant_id AND o.id=q.operation_id
-WHERE m.tenant_id=q.tenant_id AND m.operation_id=q.operation_id AND q.inherited_job AND o.state='preparing';
+-- The old placement machine must see the completed placement switch, independently
+-- of the new maintenance finalizer. Only matching original-node ABSENT proves cleanup.
+UPDATE shared_dsh_legacy_purge q SET phase=CASE
+    WHEN i.deleted AND i.purge_data AND i.phase='absent' AND i.deletion_event_sent
+      AND i.observed_generation=i.generation AND i.generation=q.stopped_generation+1 THEN 'confirmed'
+    WHEN p.state='ready' THEN 'awaiting-entry' ELSE 'preparing' END
+FROM shared_dsh_operation o JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id,
+    instance i
+WHERE o.tenant_id=q.tenant_id AND o.id=q.operation_id AND i.tenant_id=q.tenant_id
+    AND i.id=q.legacy_instance_id AND i.node_id=q.node_id;
+UPDATE shared_dsh_operation o SET state='succeeded',failure_code=NULL
+FROM shared_dsh_legacy_purge q WHERE o.tenant_id=q.tenant_id AND o.id=q.operation_id
+    AND o.state='preparing' AND o.action='prepare-empty';
+UPDATE shared_dsh_maintenance m SET state=CASE WHEN q.phase='confirmed' THEN 'succeeded' ELSE 'accepted' END
+FROM shared_dsh_legacy_purge q WHERE m.tenant_id=q.tenant_id AND m.operation_id=q.operation_id;
 
 ALTER TABLE shared_dsh_empty_pool_recovery
     ADD COLUMN expires_at bigint NOT NULL DEFAULT 0,
