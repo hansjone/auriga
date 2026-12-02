@@ -9,6 +9,9 @@ type Schemas = WorkspaceComponents['schemas'];
 export type Plan = Schemas['DshRebuildPlan'];
 export type PlanRequest = Schemas['DshRebuildPlanRequest'];
 export type PlanProgress = Schemas['DshRebuildProgress'];
+export type LegacyArchiveStatus = Schemas['DshLegacyArchiveStatus'];
+export type LegacyAction =
+  'archive-copy' | 'fresh-shared' | 'confirm-legacy-purge';
 export type CapacityStatus = Schemas['DshPoolCapacityStatus'];
 export type MaintenanceImpacts = Schemas['DshMaintenanceImpacts'];
 export function intentKey() {
@@ -19,7 +22,7 @@ export function intentKey() {
 }
 export async function readTagged<T>(path: string, signal: AbortSignal) {
   signal.throwIfAborted();
-  const value = await readResource<T>(path);
+  const value = await readResource<T>(path, signal);
   signal.throwIfAborted();
   if (!value.etag || !/^"[^"]+"$/.test(value.etag))
     throw new Error('shared.missing_etag');
@@ -98,6 +101,8 @@ export const placementPort: PlacementPort = {
     }),
 };
 const plans = `${base}/placement-rebuild-plans`;
+const legacyOperation = (plan: string, operation: string) =>
+  `${plans}/${encodeURIComponent(plan)}/operations/${encodeURIComponent(operation)}`;
 const headers = (key: string, etag?: string) => ({
   'Idempotency-Key': key,
   ...(etag ? { 'If-Match': etag } : {}),
@@ -163,10 +168,37 @@ export const placementAdminApi = {
       { signal, headers: headers(key, etag) },
     ),
   progress: (id: string, signal: AbortSignal) =>
-    apiClient.get<PlanProgress>(`${plans}/${encodeURIComponent(id)}/progress`, {
+    readTagged<PlanProgress>(
+      `${plans}/${encodeURIComponent(id)}/progress`,
       signal,
-      cache: 'no-store',
-    }),
+    ),
+  archiveStatus: (plan: string, operation: string, signal: AbortSignal) =>
+    apiClient.get<LegacyArchiveStatus>(
+      legacyOperation(plan, operation) + '/archive-copy',
+      { signal, cache: 'no-store' },
+    ),
+  legacyAction: (
+    plan: string,
+    operation: string,
+    action: LegacyAction,
+    instance: string,
+    etag: string,
+    key: string,
+    signal: AbortSignal,
+  ) =>
+    apiClient.post<PlanProgress>(
+      legacyOperation(plan, operation) + '/' + action,
+      action === 'archive-copy'
+        ? undefined
+        : { purgeLegacyInstanceId: instance },
+      { signal, headers: headers(key, etag) },
+    ),
+  recoverPool: (pool: string, key: string, signal: AbortSignal) =>
+    apiClient.post<Schemas['DshEmptyPoolRecoveryAccepted']>(
+      `${base}/shared-pools/${encodeURIComponent(pool)}/recover-empty`,
+      undefined,
+      { signal, headers: headers(key) },
+    ),
   capacityStatus: (signal: AbortSignal) =>
     apiClient.get<CapacityStatus>(`${base}/placement-capacity-status`, {
       signal,

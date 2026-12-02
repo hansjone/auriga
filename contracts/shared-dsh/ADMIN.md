@@ -29,6 +29,15 @@ K3 七项追补结论见 [K3.md](K3.md)，优先于本文“其他线”中当�
 - `GET /admin/placement-capacity-status` 读取本租户未退役池的状态与实际登记/活跃计数（不包含在途预留，因此不是准入依据）。只有经过当前未撤销节点所有权、在线会话及有效期校验的字节样本才返回 `memory`；缺少或过期时省略该字段，不代入 0。此端点不提供准入判定，也不改变原全量容量快照入口。
 - `GET /admin/placement-maintenance-impacts` 不依赖容量样本。读取本租户工作区权威停池记录所发出的持久化 `GuardianImpact`（含未投递和已投递记录），按操作 ID 取最新观测；不以节点单方面报告替代工作区已确认停池。两个入口沿用管理员浏览器信任边界、`workspace.placements.read` 和 `Cache-Control: no-store`。
 
+## 旧独享实例处置与空共享池恢复
+
+维护计划的操作路径为 `/admin/placement-rebuild-plans/{planId}/operations/{operationId}`。先读取计划进度，保存响应的强 ETag。以下写入均要求管理员写权限、近期验证、原样回传的 `If-Match` 和 `Idempotency-Key`。响应丢失时重放原请求。
+
+- `GET archive-copy` 读取复制状态。向同一相对路径发送无请求体的 `POST` 可申请复制。请求过期或耗尽重试后，管理员可用新幂等键重新授权。副本经原节点验证后状态为 `verified`。
+- `POST fresh-shared` 使用 `purgeLegacyInstanceId` 指定旧实例，为成员准备空共享工作区，并保留旧数据。进度出现 `awaiting-entry` 时，请成员从门户正常进入新工作区。
+- `POST confirm-legacy-purge` 需要管理员独立确认，同样指定旧实例。仅在入口证据可用时受理。返回的进度包含 `legacyPurgeState`，其中 `queued` 表示等待原节点执行，`confirmed` 表示已收到匹配代际的清理确认。
+- 具有写权限的管理员可以无请求体的 `POST /admin/shared-pools/{poolId}/recover-empty` 申请恢复无会话历史的共享池。此请求需要幂等键，返回 202 和停机标识。实际就绪状态由池诊断接口提供。
+
 ## 兼容与交接
 
 无旧字段删除、枚举放宽、旧路径替换、NodeControl 字段重编号或 ready/封存/撤销语义变更，因此无迁移。部署顺序为 W/IAM 实现增量 API → U 消费生成 workspace 类型；服务端未实现新接口时 U 保持不可用提示。严格 schema 和 oracle 不是租户授权实现。全新非作者独审、精确 HEAD CI 和受保护 contracts 审查由主控安排。本批不部署 NAS、不占真实 PG/DSH 槽，也不宣称正常入口已交付。

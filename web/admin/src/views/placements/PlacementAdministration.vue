@@ -15,6 +15,7 @@ import { HintTrigger, isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import AdminStepper from '../../admin/ui/AdminStepper.vue';
+import LegacyWorkspaceActions from './LegacyWorkspaceActions.vue';
 import { resourceZh, resourceEn } from '../../admin/resourceMessages';
 import {
   placementAdminApi as api,
@@ -321,6 +322,10 @@ async function reviewTargets() {
 }
 const progress = ref<PlanProgress>(),
   capacitySnapshot = ref<CapacityStatus>();
+const progressTag = ref('');
+const poolRecovery = ref<
+  Record<string, { key: string; message: string; accepted: boolean }>
+>({});
 const impacts = ref<MaintenanceImpacts['impacts']>([]);
 const now = ref(Date.now() / 1000);
 function memorySample(pool: CapacityStatus['pools'][number]) {
@@ -368,6 +373,7 @@ async function access(write = false) {
     preflight.value = undefined;
     plan.value = undefined;
     capacitySnapshot.value = undefined;
+    poolRecovery.value = {};
     portal.value = '';
     impacts.value = [];
     impactsLoaded.value = false;
@@ -378,6 +384,44 @@ async function access(write = false) {
     return false;
   }
   return true;
+}
+async function recoverPool(pool: string) {
+  if (
+    !canWrite.value ||
+    capacityBusy.value ||
+    poolRecovery.value[pool]?.accepted
+  )
+    return;
+  capacityBusy.value = true;
+  try {
+    if (!(await access(true))) return;
+    const key = poolRecovery.value[pool]?.key || intentKey();
+    poolRecovery.value[pool] = { key, message: '', accepted: false };
+    const result = await api.recoverPool(pool, key, abort.signal);
+    if (result.poolId !== pool || result.state !== 'stopping')
+      throw new Error('shared.binding_mismatch');
+    poolRecovery.value[pool] = {
+      key,
+      message: t('recoveryAccepted'),
+      accepted: true,
+    };
+  } catch (e) {
+    if (alive) {
+      const state = poolRecovery.value[pool];
+      if (state) {
+        if (
+          isApiError(e) &&
+          e.status >= 400 &&
+          e.status < 500 &&
+          ![408, 429].includes(e.status)
+        )
+          state.key = '';
+        state.message = state.key ? t('uncertain') : fail(e);
+      } else capacityError.value = fail(e);
+    }
+  } finally {
+    if (alive) capacityBusy.value = false;
+  }
 }
 function number(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -396,6 +440,13 @@ async function capacity(authorized = false) {
     const value = await api.capacityStatus(abort.signal);
     if (!alive || !canRead.value) return;
     capacitySnapshot.value = value;
+    for (const id of Object.keys(poolRecovery.value)) {
+      if (
+        poolRecovery.value[id].accepted ||
+        !value.pools.some((pool) => pool.physicalInstanceId === id)
+      )
+        delete poolRecovery.value[id];
+    }
     now.value = Date.now() / 1000;
   } catch (e) {
     if (alive) {
@@ -475,6 +526,7 @@ async function readPlan(id: string) {
   plan.value = undefined;
   planId.value = id;
   progress.value = undefined;
+  progressTag.value = '';
   etag.value = '';
   preflight.value = undefined;
   try {
@@ -499,6 +551,7 @@ function reset() {
   if (busy.value || pending.value) return;
   plan.value = undefined;
   progress.value = undefined;
+  progressTag.value = '';
   etag.value = '';
   planId.value = '';
   reason.value = '';
@@ -511,6 +564,13 @@ function reset() {
   confirmed.value = false;
   notice.value = '';
   error.value = '';
+}
+function targetAvailable(member: PlanProgress['members'][number]) {
+  return (
+    member.state === 'succeeded' ||
+    member.legacyPurgeState === 'awaiting-entry' ||
+    member.legacyPurgeState === 'queued'
+  );
 }
 function checkProgress(value: PlanProgress, expected: Plan) {
   if (
@@ -610,7 +670,7 @@ async function write(kind: 'create' | 'update' | 'start') {
       if (!plan.value || value.planId !== intent.id) throw new Error('binding');
       checkProgress(value, plan.value);
       progress.value = value;
-      if (value.members.some((m) => m.state === 'succeeded')) void loadPortal();
+      if (value.members.some(targetAvailable)) void loadPortal();
       if (plan.value) plan.value = { ...plan.value, state: value.state };
       etag.value = '';
       notice.value = t('registeredOnly');
@@ -678,12 +738,16 @@ async function readProgress() {
       if (original.data.planId !== planId.value) throw new Error('binding');
       plan.value = original.data;
     }
-    const value = await api.progress(planId.value, abort.signal);
+    const { data: value, etag: tag } = await api.progress(
+      planId.value,
+      abort.signal,
+    );
     if (!alive) return;
     checkProgress(value, plan.value);
     if (!progress.value || value.revision >= progress.value.revision) {
       progress.value = value;
-      if (value.members.some((m) => m.state === 'succeeded')) void loadPortal();
+      progressTag.value = tag;
+      if (value.members.some(targetAvailable)) void loadPortal();
       if (plan.value) plan.value = { ...plan.value, state: value.state };
       etag.value = '';
       confirmed.value = false;
@@ -826,6 +890,26 @@ onBeforeUnmount(() => {
               {{ t('observed') }}: {{ time(memorySample(pool)!.observedAt) }}
             </p>
             <p v-else>{{ t('memoryUnavailable') }}</p>
+            <button
+              v-if="
+                canWrite && pool.mode === 'shared' && pool.state === 'blocked'
+              "
+              type="button"
+              :disabled="
+                busy ||
+                capacityBusy ||
+                poolRecovery[pool.physicalInstanceId]?.accepted
+              "
+              @click="recoverPool(pool.physicalInstanceId)"
+            >
+              {{ t('recoverEmpty') }}
+            </button>
+            <p
+              v-if="poolRecovery[pool.physicalInstanceId]?.message"
+              role="status"
+            >
+              {{ poolRecovery[pool.physicalInstanceId].message }}
+            </p>
           </article>
         </div>
       </template>
@@ -1347,12 +1431,17 @@ onBeforeUnmount(() => {
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="progress" role="status">
         <h4>{{ t(progress.state) }}</h4>
-        <article v-for="member in progress.members" :key="member.memberId">
+        <article
+          v-for="(member, index) in progress.members"
+          :key="member.memberId"
+        >
           <p>
             {{ member.displayName || memberName(member.memberId) }} ·
             {{ member.legacyInstanceName || '' }} ·
             {{
-              member.action === 'archive-reset' && member.state === 'preparing'
+              !member.legacyPurgeState &&
+              member.action === 'archive-reset' &&
+              member.state === 'preparing'
                 ? t('archiving')
                 : risk('states.' + member.state)
             }}
@@ -1360,6 +1449,17 @@ onBeforeUnmount(() => {
           <p v-if="member.failureCode">
             {{ risk('failures.' + member.failureCode) }} · {{ t('recovery') }}
           </p>
+          <LegacyWorkspaceActions
+            v-if="plan && member.operationId"
+            :key="plan.planId + '/' + member.operationId"
+            :plan-id="plan.planId"
+            :source="plan.members[index]"
+            :member="member"
+            :etag="progressTag"
+            :can-write="canWrite"
+            :authorize="access"
+            @refresh="readProgress"
+          />
           <p>
             {{ t('sessions') }}:
             {{ t(member.sessionsDiscarded ? 'yes' : 'no') }} ·
@@ -1372,7 +1472,7 @@ onBeforeUnmount(() => {
               {{ member.operationId || t('unknown') }}</code
             >
           </details>
-          <template v-if="member.state === 'succeeded'"
+          <template v-if="targetAvailable(member)"
             ><RouterLink :to="'/members/' + member.memberId">{{
               t('memberDetail')
             }}</RouterLink>

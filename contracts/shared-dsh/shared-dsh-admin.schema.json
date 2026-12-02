@@ -468,6 +468,44 @@
         }
       }
     },
+    "DshLegacyArchiveStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planId",
+        "operationId",
+        "state"
+      ],
+      "properties": {
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "not-requested",
+            "requested",
+            "unconfirmed",
+            "verified"
+          ]
+        }
+      }
+    },
+    "DshLegacyPurgeState": {
+      "type": "string",
+      "enum": [
+        "authorized",
+        "awaiting-entry",
+        "queued",
+        "confirmed",
+        "failed"
+      ]
+    },
     "DshEmptyPoolRecoveryAccepted": {
       "type": "object",
       "additionalProperties": false,
@@ -524,13 +562,16 @@
           "type": "boolean"
         },
         "legacyPurgeState": {
-          "type": "string",
-          "enum": [
-            "authorized",
-            "queued",
-            "confirmed",
-            "failed"
-          ]
+          "$ref": "#/$defs/DshLegacyPurgeState"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "legacyInstanceName": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
         },
         "state": {
           "type": "string",
