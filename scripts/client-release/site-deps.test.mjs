@@ -187,14 +187,46 @@ test('verifyInputs：基线放宽工具但不绕过非工具摘要', (t) => {
 
 // —— 以下为独审补充：缓存记录、套件独立信任、原子导入、files 编码、基线目录、参数 ——
 
-function sealedKit(dir, platform = 'win-x64') {
+function linuxSourceFixture(t) {
+  const root = temporary(t);
+  const nodePin = 'scripts/client-release/build-node.json';
+  for (const path of new Set([
+    ...Object.keys(lockIdentity(ROOT, 'linux-x64').locks),
+    ...Object.keys(lockIdentity(ROOT).locks),
+    nodePin,
+  ])) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    copyFileSync(join(ROOT, path), join(root, path));
+  }
+  const pinFile = join(root, 'clients/installer/locks/git-linux-x64.json');
+  const git = JSON.parse(readFileSync(pinFile));
+  for (const pin of [git, git.source]) {
+    pin.bytes = Buffer.byteLength(pin.filename);
+    pin.sha256 = digest(pin.filename);
+  }
+  writeFileSync(pinFile, JSON.stringify(git));
+  return root;
+}
+
+function writeLinuxGitFixture(dir, root) {
+  const git = JSON.parse(
+    readFileSync(join(root, 'clients/installer/locks/git-linux-x64.json')),
+  );
+  mkdirSync(join(dir, 'runtime'), { recursive: true });
+  for (const pin of [git, git.source])
+    writeFileSync(join(dir, 'runtime', pin.filename), pin.filename);
+  return git;
+}
+
+function sealedKit(dir, platform = 'win-x64', root = ROOT) {
   mkdirSync(join(dir, 'build-node'), { recursive: true });
   writeFileSync(join(dir, 'build-node', 'node.exe'), 'fake node');
   writeFileSync(join(dir, 'payload.bin'), 'client-kit-bytes');
+  if (platform === 'linux-x64') writeLinuxGitFixture(dir, root);
   return sealInputs(
     dir,
     [{ path: 'tool', sha256: 'a'.repeat(64) }],
-    ROOT,
+    root,
     platform,
   );
 }
@@ -523,12 +555,13 @@ test('build：--site-kit 必须带 --devkit-sha256；收据记录基线依据', 
 
 test('Linux 签名套件按自身锁发现和导入，与 Windows 缓存独立', (t) => {
   const target = 'linux-x64';
-  const options = { cacheDir: temporary(t), target, log() {} };
-  const { lockSha256 } = lockIdentity(ROOT, target);
+  const sourceRoot = linuxSourceFixture(t);
+  const options = { cacheDir: temporary(t), target, sourceRoot, log() {} };
+  const { lockSha256 } = lockIdentity(sourceRoot, target);
   const media = temporary(t);
   const dir = join(media, `auriga-client-linux-${lockSha256}`);
   mkdirSync(dir);
-  const kit = sealedKit(dir, target);
+  const kit = sealedKit(dir, target, sourceRoot);
   const fingerprint = signKit(dir, kit);
   const kits = [{ path: media, trustFingerprint: fingerprint }];
   assert.equal(resolveDevkit({ ...options, kits }).location, dir);
@@ -541,20 +574,35 @@ test('Linux 签名套件按自身锁发现和导入，与 Windows 缓存独立',
   assert.equal(parseArgs(['status', '--target', target]).target, target);
 });
 
-test('Linux 只更换构建 Node 的批准归档摘要时旧套件失效，Windows 身份兼容', (t) => {
-  const root = temporary(t);
+test('Linux 二进制与对应源码都必须与本站 SDK 的源锁匹配', (t) => {
+  const root = linuxSourceFixture(t);
   const kit = temporary(t);
-  const linux = lockIdentity(ROOT, 'linux-x64');
+  const git = writeLinuxGitFixture(kit, root);
+  const original = sealInputs(kit, [], root, 'linux-x64');
+  const fingerprint = signKit(kit, original);
+  const validate = () =>
+    verifyInputs(kit, undefined, root, {
+      checkTools: false,
+      target: 'linux-x64',
+      trustFingerprint: fingerprint,
+    });
+  validate();
+  const binary = join(kit, 'runtime', git.filename);
+  const source = join(kit, 'runtime', git.source.filename);
+  writeFileSync(binary, Buffer.alloc(git.bytes));
+  assert.throws(validate, /Git 离线输入/);
+  writeFileSync(binary, git.filename);
+  rmSync(source);
+  assert.throws(validate, /Git 离线输入/);
+});
+
+test('Linux 只更换构建 Node 的批准归档摘要时旧套件失效，Windows 身份兼容', (t) => {
+  const root = linuxSourceFixture(t);
+  const kit = temporary(t);
+  const linux = lockIdentity(root, 'linux-x64');
   const windows = lockIdentity(ROOT);
   const pin = 'scripts/client-release/build-node.json';
-  for (const path of new Set([
-    ...Object.keys(linux.locks),
-    ...Object.keys(windows.locks),
-    pin,
-  ])) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    copyFileSync(join(ROOT, path), join(root, path));
-  }
+  writeLinuxGitFixture(kit, root);
   writeFileSync(join(kit, 'dependency'), 'bytes');
   const sealed = sealInputs(kit, [], root, 'linux-x64');
   const trustFingerprint = signKit(kit, sealed);
@@ -591,6 +639,8 @@ test(
   (t) => {
     const target = 'linux-x64';
     const dir = temporary(t);
+    const sourceRoot = linuxSourceFixture(t);
+    writeLinuxGitFixture(dir, sourceRoot);
     const cacheDir = join(temporary(t), 'not-created');
     const tools = systemTools(target);
     assert.deepEqual(
@@ -602,10 +652,11 @@ test(
       assert.equal(tool.sha256, sha256File(tool.path));
     }
     writeFileSync(join(dir, 'dependency'), 'pinned bytes');
-    const sealed = sealInputs(dir, tools, ROOT, target);
+    const sealed = sealInputs(dir, tools, sourceRoot, target);
     const trustFingerprint = signKit(dir, sealed);
     const resolved = resolveDevkit({
       cacheDir,
+      sourceRoot,
       kits: [{ path: dir, trustFingerprint }],
       target,
       log() {},
@@ -613,23 +664,24 @@ test(
     const verified = verifyInputs(
       resolved.location,
       resolved.devkitSha256,
-      ROOT,
+      sourceRoot,
       { target, trustFingerprint, toolsBaseline: cacheDir },
     );
     assert.equal(verified.toolsMatch.source, 'manifest');
     assert.deepEqual(verified.verifiedTools, tools);
     assert.equal(existsSync(cacheDir), false);
     const staleDir = temporary(t);
+    writeLinuxGitFixture(staleDir, sourceRoot);
     writeFileSync(join(staleDir, 'dependency'), 'pinned bytes');
     const stale = sealInputs(
       staleDir,
       [tools[0], { ...tools[1], sha256: '0'.repeat(64) }],
-      ROOT,
+      sourceRoot,
       target,
     );
     assert.throws(
       () =>
-        verifyInputs(staleDir, stale.manifestSha256, ROOT, {
+        verifyInputs(staleDir, stale.manifestSha256, sourceRoot, {
           target,
           toolsBaseline: cacheDir,
         }),

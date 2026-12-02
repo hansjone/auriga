@@ -21,7 +21,11 @@ import { canonical } from '../../clients/installer/runtime/release.mjs';
 import { verifySignedInventory } from './trust.mjs';
 import { checkRequires, stampRequires } from './compat.mjs';
 import { assertToolsAllowed, readBaseline } from './baseline.mjs';
-import { GIT_LOCK } from '../../clients/installer/scripts/git-runtime.mjs';
+import {
+  GIT_LOCK,
+  LINUX_GIT_LOCK,
+  readGitLock,
+} from '../../clients/installer/scripts/git-runtime.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const HASH = /^[a-f0-9]{64}$/;
@@ -69,7 +73,7 @@ export function lockPathsForTarget(target = CLIENT_TARGET) {
   return [
     ...SHARED_LOCK_PATHS,
     clientPlatform(target).pythonLock,
-    ...(target === 'win-x64' ? [GIT_LOCK] : []),
+    target === 'win-x64' ? GIT_LOCK : LINUX_GIT_LOCK,
   ];
 }
 /** @deprecated Prefer lockPathsForTarget(target); default remains win-x64. */
@@ -158,6 +162,15 @@ export function inventory(root, prefix = '') {
   }
   return rows.sort((a, b) => a.path.localeCompare(b.path, 'en'));
 }
+function checkLinuxGitInputs(root, files) {
+  const git = readGitLock(root, 'linux-x64');
+  for (const pin of [git, git.source]) {
+    const row = files.find((f) => f.path === `runtime/${pin.filename}`);
+    if (!row || row.sha256 !== pin.sha256 || row.bytes !== pin.bytes)
+      throw new Error(`Linux Git 离线输入与源码锁不符：${pin.filename}`);
+  }
+}
+
 export function sealInputs(
   directory,
   tools,
@@ -167,6 +180,7 @@ export function sealInputs(
   const platform = clientPlatform(target);
   const identity = lockIdentity(root, target);
   const files = inventory(directory);
+  if (target === 'linux-x64') checkLinuxGitInputs(root, files);
   const manifest = stampRequires(platform.kitManifest, {
     schema: 1,
     platform: platform.target,
@@ -272,6 +286,13 @@ export function verifyInputs(
   if (!Array.isArray(manifest.files) || !manifest.files.length)
     throw new Error('客户端套件输入清单为空');
   const actual = inventory(directory);
+  // A signed historical base can be inspected before classifying lock changes.
+  // Only compare payloads with a source pin when it is the base's own pin.
+  if (
+    target === 'linux-x64' &&
+    manifest.locks[LINUX_GIT_LOCK] === identity.locks[LINUX_GIT_LOCK]
+  )
+    checkLinuxGitInputs(root, actual);
   const indexed = new Map(actual.map((f) => [f.path, f]));
   const seen = new Set();
   for (const row of manifest.files) {

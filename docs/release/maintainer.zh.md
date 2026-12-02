@@ -30,6 +30,8 @@ tar.exe -cf $archive -C $kitParent $kitName
 
 在同一源码提交的联网 Linux x64 维护机准备和签署桌面开发套件。维护机使用 `scripts/client-release/build-node.json` 固定的构建 Node。将命令中的版本、套件名、私钥路径替换为本次批准值。
 
+内置 Git 的版本使用独立的 Linux 锁 `clients/installer/locks/git-linux-x64.json`。请将锁中两个归档都放在离线文件源，或允许维护机从锁指定的 Forgejo Generic 地址获取。套件在 `runtime/` 保存可重定位的 Git 和对应源码，现场按文件名、长度和 SHA-256 验证。运行旧版 SDK 的站点保留与其配对的源码和 CLI，构建包含 Git 的新客户端须使用新签发的套件。
+
 ```sh
 KIT_PARENT=/exports/client-kits
 mkdir -p "$KIT_PARENT"

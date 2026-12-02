@@ -71,9 +71,7 @@ func desktopReleaseLocks(ctx context.Context, root, dshVersion string, platform 
 		"clients/installer/upstream.json", "clients/installer/locks/python-" + platform.Target + ".json",
 		"clients/installer/locks/dsh-" + dshVersion + ".package-lock.json",
 	}
-	if platform == windowsDesktopKit {
-		names = append(names, "clients/installer/locks/git-win-x64.json")
-	}
+	names = append(names, "clients/installer/locks/git-"+platform.Target+".json")
 	for _, base := range []string{"web", "clients"} {
 		entries, err := os.ReadDir(filepath.Join(root, base))
 		if err != nil {
@@ -251,6 +249,11 @@ func verifyDesktopKit(ctx context.Context, archive, expectedSHA, source, public,
 	if err := json.Unmarshal(manifestBytes, &m); err != nil {
 		return release, err
 	}
+	if platform == linuxDesktopKit {
+		if err := verifyLinuxGitPayload(source, payload); err != nil {
+			return release, err
+		}
+	}
 	return release, verifyDesktopKitManifest(ctx, source, release, m, payload, size, platform)
 }
 
@@ -323,6 +326,37 @@ func verifyDesktopKitManifest(ctx context.Context, source string, release deskto
 	}
 	if !maps.Equal(locks, m.Locks) || fmt.Sprintf("%x", sha256.Sum256(canonical)) != m.LockSHA {
 		return errors.New("桌面输入依赖锁与目标源码不匹配")
+	}
+	return nil
+}
+
+// Match both shipped archives to the approved source lock using hashes of actual tar members.
+func verifyLinuxGitPayload(source string, payload map[string]assetInfo) error {
+	type archive struct {
+		Filename string `json:"filename"`
+		Bytes    int64  `json:"bytes"`
+		SHA256   string `json:"sha256"`
+	}
+	var pin struct {
+		archive
+		Source archive `json:"source"`
+	}
+	raw, err := smallFile(filepath.Join(source, "clients/installer/locks/git-linux-x64.json"), 64<<10)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &pin); err != nil {
+		return err
+	}
+	if pin.Filename == pin.Source.Filename {
+		return errors.New("Linux Git 二进制与对应源码文件名重复")
+	}
+	for _, item := range []archive{pin.archive, pin.Source} {
+		got, ok := payload["runtime/"+item.Filename]
+		if !safeRelative(item.Filename) || strings.Contains(item.Filename, "/") || !hex64.MatchString(item.SHA256) ||
+			item.Bytes <= 0 || !ok || got.Size != item.Bytes || got.SHA256 != item.SHA256 {
+			return fmt.Errorf("Linux Git 套件输入与源码锁不符 %q", item.Filename)
+		}
 	}
 	return nil
 }

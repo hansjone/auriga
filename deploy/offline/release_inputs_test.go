@@ -83,6 +83,17 @@ func fixtureDesktopReleaseInput(t *testing.T, source, kitParent, key string, pla
 		"clients/installer/locks/python-" + platform.Target + ".json", "clients/installer/locks/git-win-x64.json"} {
 		writeReleaseFixture(t, filepath.Join(source, name), []byte("{}\n"))
 	}
+	gitParts := []struct{ name, body string }{{"git.tar.gz", "git binary"}, {"git-source.tar.gz", "git source"}}
+	if platform == linuxDesktopKit {
+		var pins []map[string]any
+		for _, part := range gitParts {
+			pins = append(pins, map[string]any{"filename": part.name, "bytes": len(part.body), "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(part.body)))})
+		}
+		pins[0]["source"] = pins[1]
+		if err := jsonFile(filepath.Join(source, "clients/installer/locks/git-linux-x64.json"), pins[0], 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	locks, err := desktopReleaseLocks(t.Context(), source, "0.2.1", platform)
 	if err != nil {
 		t.Fatal(err)
@@ -104,8 +115,17 @@ func fixtureDesktopReleaseInput(t *testing.T, source, kitParent, key string, pla
 	node := []byte("fixture " + platform.Target + " Node")
 	nodeSHA := fmt.Sprintf("%x", sha256.Sum256(node))
 	writeReleaseFixture(t, filepath.Join(kit, platform.Node), node)
-	manifest := fmt.Appendf(nil, `{"schema":1,"platform":%q,"buildNode":"22.19.0"%s%s,"lockSha256":%q,"locks":%s,"files":[{"path":%q,"bytes":%d,"sha256":%q}],"bytes":%d}`,
-		platform.Target, pinFragment, featureFragment, lockSHA, rawLocks, platform.Node, len(node), nodeSHA, len(node))
+	rows := fmt.Sprintf(`{"path":%q,"bytes":%d,"sha256":%q}`, platform.Node, len(node), nodeSHA)
+	total := len(node)
+	if platform == linuxDesktopKit {
+		for _, part := range gitParts {
+			writeReleaseFixture(t, filepath.Join(kit, "runtime", part.name), []byte(part.body))
+			rows += fmt.Sprintf(`,{"path":%q,"bytes":%d,"sha256":"%x"}`, "runtime/"+part.name, len(part.body), sha256.Sum256([]byte(part.body)))
+			total += len(part.body)
+		}
+	}
+	manifest := fmt.Appendf(nil, `{"schema":1,"platform":%q,"buildNode":"22.19.0"%s%s,"lockSha256":%q,"locks":%s,"files":[%s],"bytes":%d}`,
+		platform.Target, pinFragment, featureFragment, lockSHA, rawLocks, rows, total)
 	writeReleaseFixture(t, filepath.Join(kit, "windows-client.json"), manifest)
 	manifestSHA := fmt.Sprintf("%x", sha256.Sum256(manifest))
 	metaFile := filepath.Join(kit, "client-inputs-release.json")
@@ -252,6 +272,29 @@ func TestLinuxReleaseRejectsSameVersionWithChangedArchivePin(t *testing.T) {
 	writeReleaseFixture(t, filepath.Join(source, windowsBuildNodePin), []byte(`{"version":"22.19.0","linuxX64TarSha256":"`+strings.Repeat("b", 64)+`"}`))
 	if _, err := verifyDesktopKit(t.Context(), archive, sha, source, pub, t.TempDir(), linuxDesktopKit); err == nil {
 		t.Fatal("old Linux kit accepted with changed archive pin")
+	}
+}
+
+func TestLinuxGitPayloadMatchesBothSourcePins(t *testing.T) {
+	source := t.TempDir()
+	sha := strings.Repeat("a", 64)
+	writeReleaseFixture(t, filepath.Join(source, "clients/installer/locks/git-linux-x64.json"), []byte(fmt.Sprintf(
+		`{"filename":"binary.tar.gz","bytes":7,"sha256":%q,"source":{"filename":"source.tar.gz","bytes":7,"sha256":%q}}`, sha, sha)))
+	files := map[string]assetInfo{
+		"runtime/binary.tar.gz": {Size: 7, SHA256: sha},
+		"runtime/source.tar.gz": {Size: 7, SHA256: sha},
+	}
+	if err := verifyLinuxGitPayload(source, files); err != nil {
+		t.Fatal(err)
+	}
+	files["runtime/binary.tar.gz"] = assetInfo{Size: 7, SHA256: strings.Repeat("b", 64)}
+	if err := verifyLinuxGitPayload(source, files); err == nil {
+		t.Fatal("accepted different binary contents of identical size")
+	}
+	files["runtime/binary.tar.gz"] = files["runtime/source.tar.gz"]
+	delete(files, "runtime/source.tar.gz")
+	if err := verifyLinuxGitPayload(source, files); err == nil {
+		t.Fatal("accepted missing corresponding source")
 	}
 }
 

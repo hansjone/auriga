@@ -9,6 +9,8 @@ node scripts/client-release/sign-inputs.mjs --target linux-x64 --devkit /exports
 
 按站点独立批准的指纹验签后，用当前源码和 Linux 套件运行 `build --offline --target linux-x64 --channel beta`，其余构建参数见下文。产物为 `auriga-desktop-<版本>-linux-x64.tar.gz`。现场签名沿用 `sign --review-only` 和 `sign --confirm-sha256`，管理台上传这个归档和 `desktop-release.json`。
 
+Linux 套件的 `runtime/` 同时携带桌面自用 Git 归档和对应源码归档。两件的文件名、字节数及 SHA-256 固定在 `clients/installer/locks/git-linux-x64.json`，维护机准备、套件封存、验签导入和发行附件审核均核对这两件。变更 Git 需要重新签发 Linux 套件。此前发行的套件配套此前的源码和 CLI；Windows 继续使用 `git-win-x64.json`。
+
 ## 与 #373 发行附件的关系
 
 Linux 累积 devkit 保持原 devkit-catalog.json、blobs 和增量流程。Windows 选简单的独立附件 auriga-client-windows-<锁SHA256>.tar，与同版源码归档分发；依赖未变可复用原附件。client-inputs-release.json 绑定目标、锁摘要、windows-client.json 摘要及引导 node.exe 摘要；windows-client.json 列出全部输入长度和 SHA256。SHA256SUMS 绑定两份元数据，沿用 #373 同一发行私钥对原字节 Ed25519 签名，.sig 为标准 base64。release-public.pem 只是公开副本，现场须 --verify-key 或独立批准的 --trust-fingerprint 核身份，不能自带钥自行证明身份。
