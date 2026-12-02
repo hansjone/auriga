@@ -4,6 +4,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  existsSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -39,21 +41,27 @@ async function waitFor(check, description) {
   assert.fail(description);
 }
 
+function installation(t) {
+  const base = mkdtempSync(join(tmpdir(), 'auriga-tray-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const version = join(base, 'versions', 'test');
+  const runtime = join(version, 'auriga', 'runtime');
+  const bin = join(version, 'upstream', 'node', 'bin');
+  mkdirSync(runtime, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(process.execPath, join(bin, 'node'));
+  writeFileSync(join(base, 'current.txt'), 'test');
+  writeFileSync(join(base, 'install.json'), '{}');
+
+  return { base, runtime, bin };
+}
+
 for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
   test(
     'Linux 桌面快捷方式授权交接 ' + scenario,
     { skip: process.platform !== 'linux', timeout: 25000 },
     async (t) => {
-      const base = mkdtempSync(join(tmpdir(), 'auriga-tray-'));
-      t.after(() => rmSync(base, { recursive: true, force: true }));
-      const version = join(base, 'versions', 'test');
-      const runtime = join(version, 'auriga', 'runtime');
-      const bin = join(version, 'upstream', 'node', 'bin');
-      mkdirSync(runtime, { recursive: true });
-      mkdirSync(bin, { recursive: true });
-      symlinkSync(process.execPath, join(bin, 'node'));
-      writeFileSync(join(base, 'current.txt'), 'test');
-      writeFileSync(join(base, 'install.json'), '{}');
+      const { base, runtime, bin } = installation(t);
       const gate = join(base, 'continue');
       const journal = join(base, 'events');
       writeFileSync(journal, '');
@@ -99,7 +107,13 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
             process.execPath +
             '\n' +
             `const fs=require('node:fs');
-          const correct=JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(name === 'gio' ? ['open', expected] : [expected]))};
+          const args=process.argv.slice(2), uri=args.at(-1);
+          const path=require('node:url').fileURLToPath(uri), dir=require('node:path').dirname(path);
+          const html=fs.readFileSync(path, 'utf8');
+          const correct=!args.some(x=>x.includes('token=') || x.includes('synthetic')) &&
+            args.length === ${name === 'gio' ? 2 : 1} && (args.length === 1 || args[0] === 'open') &&
+            (fs.statSync(dir).mode & 0o777) === 0o700 && (fs.statSync(path).mode & 0o777) === 0o600 &&
+            html.includes('http-equiv="refresh" content="0;url=' + ${JSON.stringify(expected)} + '"');
           fs.appendFileSync(process.env.JOURNAL, correct ? 'opened\\n' : 'wrong\\n');
           console.error(process.argv.at(-1));`,
           { mode: 0o755 },
@@ -141,6 +155,10 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
           () => output.includes('配置桌面默认浏览器'),
           'missing browser diagnostic',
         );
+        const dir = readdirSync(base).find((s) => s.startsWith('auriga-tray-'));
+        assert.ok(
+          !readdirSync(join(base, dir)).some((s) => s.endsWith('.html')),
+        );
         installOpener('xdg-open');
         assert.deepEqual(await once(start(), 'close'), [0, null]);
       }
@@ -156,8 +174,168 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
       assert.equal(events(), 'launch\nwaiting\nopened\nopened\n');
       tray.kill('SIGTERM');
       assert.deepEqual(await closed, [0, null]);
+      const dir = readdirSync(base).find((s) => s.startsWith('auriga-tray-'));
+      assert.ok(!readdirSync(join(base, dir)).some((s) => s.endsWith('.html')));
       assert.match(output, /diagnostic/);
       assert.doesNotMatch(output, /synthetic/);
     },
   );
 }
+
+test(
+  '并发快捷方式只启动一个托盘，异常退出后可接管遗留状态',
+  { skip: process.platform !== 'linux', timeout: 20000 },
+  async (t) => {
+    const { base, runtime, bin } = installation(t);
+    const log = join(base, 'launches');
+    writeFileSync(log, '');
+    writeFileSync(
+      join(runtime, 'cli.mjs'),
+      `
+    import {appendFileSync} from 'node:fs';
+    appendFileSync(process.env.LOG, process.pid+'\\n');
+    process.stdin.on('data', () => process.exit(0));
+    process.stdin.on('end', () => process.exit(0));
+  `,
+    );
+    const children = [];
+    const start = () => {
+      const child = spawn(process.execPath, [trayJs, '--root', base], {
+        env: { ...process.env, XDG_RUNTIME_DIR: base, PATH: bin, LOG: log },
+      });
+      const done = once(child, 'close');
+      children.push({ child, done });
+      return { child, done };
+    };
+    t.after(async () => {
+      for (const { child } of children)
+        if (child.exitCode === null && child.signalCode === null)
+          child.kill('SIGTERM');
+      await Promise.all(children.map((item) => item.done));
+    });
+    for (let i = 0; i < 8; i++) start();
+    await waitFor(
+      () => children.filter(({ child }) => child.exitCode === 0).length === 7,
+      'seven activation requests were not acknowledged',
+    );
+    await waitFor(
+      () => readFileSync(log, 'utf8').includes('\n'),
+      'missing actual launcher',
+    );
+    assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
+    const owner = children.find(({ child }) => child.exitCode === null);
+    owner.child.kill('SIGSTOP');
+    try {
+      assert.equal(
+        (await start().done)[0],
+        1,
+        'no live acknowledgement while owner is paused',
+      );
+    } finally {
+      owner.child.kill('SIGCONT');
+    }
+    owner.child.kill('SIGKILL');
+    await owner.done;
+    const dir = join(
+      base,
+      readdirSync(base).find((s) => s.startsWith('auriga-tray-')),
+    );
+    assert.ok(
+      existsSync(join(dir, 'control.sock')),
+      'previous owner left a socket',
+    );
+    writeFileSync(join(dir, 'owner.lock'), String(process.pid)); // live unrelated PID in old metadata
+    const stale = join(
+      dir,
+      'handoff-00000000-0000-0000-0000-000000000001.html',
+    );
+    writeFileSync(stale, 'stale', { mode: 0o600 });
+    const next = start();
+    await waitFor(
+      () => readFileSync(log, 'utf8').trim().split('\n').length === 2,
+      'replacement launcher did not start',
+    );
+    assert.equal(existsSync(stale), false);
+    assert.deepEqual(await start().done, [0, null]);
+    next.child.kill('SIGTERM');
+    assert.deepEqual(await next.done, [0, null]);
+  },
+);
+
+test(
+  '托盘等待慢退出的进程树，停止确认发生在清理完成后',
+  { skip: process.platform !== 'linux', timeout: 25000 },
+  async (t) => {
+    const { base, runtime, bin } = installation(t);
+    const log = join(base, 'stages');
+    writeFileSync(log, '');
+    writeFileSync(
+      join(runtime, 'cli.mjs'),
+      `
+    import {appendFileSync} from 'node:fs';
+    import {spawn} from 'node:child_process';
+    const child=spawn(process.execPath,['-e',"process.on('message',()=>setTimeout(()=>process.exit(0),9000));process.send('ready')"],{stdio:['ignore','inherit','inherit','ipc']});
+    child.once('message',()=>appendFileSync(process.env.LOG,'ready\\n'));
+    child.once('exit',()=>{appendFileSync(process.env.LOG,'clean\\n');process.exit(0);});
+    process.stdin.on('data',()=>child.send('stop'));
+  `,
+    );
+    const env = { ...process.env, XDG_RUNTIME_DIR: base, PATH: bin, LOG: log };
+    const owner = spawn(process.execPath, [trayJs, '--root', base], { env });
+    const done = once(owner, 'close');
+    t.after(async () => {
+      if (owner.exitCode === null) owner.kill('SIGTERM');
+      await done;
+    });
+    await waitFor(
+      () => readFileSync(log, 'utf8').includes('ready'),
+      'child not ready',
+    );
+    const stop = spawn(process.execPath, [trayJs, '--stop', base], { env });
+    assert.deepEqual(await once(stop, 'close'), [0, null]);
+    assert.equal(readFileSync(log, 'utf8'), 'ready\nclean\n');
+    assert.deepEqual(await done, [0, null]);
+  },
+);
+
+test(
+  '启动器异常退出且子进程持有输出管道时托盘收回进程组',
+  { skip: process.platform !== 'linux', timeout: 20000 },
+  async (t) => {
+    const { base, runtime, bin } = installation(t);
+    const log = join(base, 'child');
+    writeFileSync(
+      join(runtime, 'cli.mjs'),
+      `
+    import {spawn} from 'node:child_process';
+    const code = "require('node:fs').writeFileSync(process.env.LOG,String(process.pid));setTimeout(()=>require('node:fs').writeFileSync(process.env.LOG,'still-running'),10000)";
+    spawn(process.execPath,['-e',code],{stdio:['ignore','inherit','inherit']});
+    process.stdin.once('data',()=>process.exit(17));
+  `,
+    );
+    const env = { ...process.env, LOG: log, PATH: bin, XDG_RUNTIME_DIR: base };
+    const owner = spawn(process.execPath, [trayJs, '--root', base], { env });
+    const done = once(owner, 'close');
+    t.after(async () => {
+      if (owner.exitCode === null) owner.kill('SIGTERM');
+      await done;
+    });
+    await waitFor(
+      () => existsSync(log) && readFileSync(log, 'utf8').length > 0,
+      'child did not start',
+    );
+    const pid = Number(readFileSync(log, 'utf8'));
+    assert.ok(pid > 1);
+    const stop = spawn(process.execPath, [trayJs, '--stop', base], { env });
+    assert.deepEqual(await once(stop, 'close'), [0, null]);
+    await done;
+    const stateFile = '/proc/' + pid + '/status';
+    await waitFor(
+      () =>
+        !existsSync(stateFile) ||
+        /^State:\s+Z/m.test(readFileSync(stateFile, 'utf8')),
+      'isolated descendant is still running',
+    );
+    assert.equal(readFileSync(log, 'utf8'), String(pid));
+  },
+);
