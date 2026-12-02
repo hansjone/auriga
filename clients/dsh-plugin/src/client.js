@@ -135,7 +135,7 @@ window.__ModuleLoader__.load({
       tab_inbox: '收件箱',
       tab_settings: '设置',
       tab_appearance: '外观',
-      tab_memwiki: '记忆库',
+      tab_memwiki: '记忆',
       appearanceUnavailable: '外观暂不可用。',
       nav_expand: '展开导航',
       nav_collapse: '收起导航',
@@ -927,8 +927,29 @@ window.__ModuleLoader__.load({
 .auriga-tabpanel>.auriga-settings{flex:1;min-height:0}
 .auriga-tabpanel:has(>.auriga-overview):not([hidden]){overflow:hidden;display:flex;flex-direction:column;padding:0}
 .auriga-tabpanel>.auriga-overview{flex:1;min-height:0}
-.auriga-appearance-page,.auriga-memory-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
+.auriga-appearance-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
 .auriga-appearance-page>:first-child{min-width:0}
+.auriga-memory-page{height:100%;min-height:0;overflow:auto;padding:clamp(12px,3vw,32px);box-sizing:border-box;container-type:inline-size}
+.auriga-memory-content{max-width:1024px;margin-inline:auto;font-size:14px;line-height:1.5}
+.auriga-memory-content .auriga-settings-card{margin-bottom:16px}
+.auriga-memory-content .auriga-settings-card-header{flex-wrap:wrap;align-items:center}
+.auriga-memory-content .auriga-settings-card-title{margin:0}
+.auriga-memory-content .auriga-setting-row{padding-block:8px}
+.auriga-memory-content .auriga-setting-row-control,.auriga-memory-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
+.auriga-memory-content .auriga-setting-input{min-width:0}
+.auriga-memory-content :is(.auriga-setting-action,.auriga-setting-input,.auriga-setting-switch):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,currentColor));outline-offset:2px}
+.auriga-memory-toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.auriga-memory-toggle .auriga-setting-switch:not([aria-checked=true]){background:var(--dsw-alias-bg-layer-3,GrayText)}
+.auriga-memory-toggle .auriga-setting-switch:disabled{opacity:.5;cursor:default}
+.auriga-memory-content .auriga-setting-action:not(:disabled):not(.is-primary):hover{background:var(--dsw-alias-interactive-bg-hover,transparent)}
+.auriga-memory-path,.auriga-memory-secret-value{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
+.auriga-memory-form{display:grid;gap:8px;margin-top:12px;min-width:0}
+.auriga-memory-form label{font-weight:500}
+.auriga-memory-list{margin:4px 0 0;padding-inline-start:20px;overflow-wrap:anywhere}
+.auriga-memory-diagnostic{margin-top:12px}
+.auriga-memory-summary{display:flex;align-items:baseline;gap:8px 20px;flex-wrap:wrap}
+.auriga-memory-summary strong{font-variant-numeric:tabular-nums}
+@container (max-width:560px){.auriga-memory-content .auriga-setting-row{flex-direction:column;align-items:stretch;gap:8px}.auriga-memory-content .auriga-setting-row-control{justify-content:flex-start}}
 
 .auriga-platform-login-dialog{width:min(320px,calc(100vw - 32px));max-width:calc(100vw - 32px);border-radius:12px}
 .auriga-login-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:2px}
@@ -5809,7 +5830,11 @@ window.__ModuleLoader__.load({
               panel(
                 'memwiki',
                 tab === 'memwiki' &&
-                  h('div', { className: 'auriga-memory-page' }, h(Memory)),
+                  h(
+                    'div',
+                    { className: 'auriga-memory-page' },
+                    h(Memory, { title: t('tab_memwiki') }),
+                  ),
               ),
             panel(
               'settings',

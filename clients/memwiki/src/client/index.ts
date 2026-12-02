@@ -4,6 +4,6 @@ import { MemwikiPage } from './MemwikiPage.tsx'
 
 const api = new MemwikiApi()
 
-export function Memory() {
-  return createElement(MemwikiPage, { api })
+export function Memory({ title }: { title: string }) {
+  return createElement(MemwikiPage, { api, title })
 }
