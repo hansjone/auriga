@@ -95,7 +95,7 @@ test('native inventory includes manual/market, disabled bundles and all third-pa
   );
   assert.equal(
     localObservation({ kind: 'plugin', name: 'cnms' }, snapshot).state,
-    'unknown',
+    'installed',
   );
 });
 test('incomplete native discovery never proves absence but preserves observed skills', async () => {
@@ -175,27 +175,27 @@ test('installations adds native resources even when cloud ledger is empty/offlin
     assert.equal(res.value.cloudUnavailable, offline ? true : undefined);
   }
 });
-test('catalog annotates installed CNMS by manifest identity, leaves unpublished packages alone', async (t) => {
+test('catalog annotates installed CNMS directly from list summary without extra version RPCs, leaves unpublished packages alone', async (t) => {
   const f = catalogFixture(t);
+  let versionCalls = 0;
   const route = catalogRoutes({
     ...f,
     ctx,
-    fetchImpl: async (url) =>
-      Response.json(
-        url.pathname.includes('/versions/')
-          ? { kind: 'plugin', manifest: { plugin: { packageName: 'cnms' } } }
-          : {
-              items: [
-                {
-                  id: f.packageId,
-                  kind: 'plugin',
-                  name: 'CNMS display name',
-                  defaultVersionId: f.versionId,
-                },
-                { kind: 'plugin', name: 'pending' },
-              ],
-            },
-      ),
+    fetchImpl: async (url) => {
+      if (url.pathname.includes('/versions/')) versionCalls++;
+      return Response.json({
+        items: [
+          {
+            id: f.packageId,
+            kind: 'plugin',
+            name: 'CNMS display name',
+            packageName: 'cnms',
+            defaultVersionId: f.versionId,
+          },
+          { kind: 'plugin', name: 'pending' },
+        ],
+      });
+    },
   });
   const res = response();
   await route(
@@ -203,6 +203,7 @@ test('catalog annotates installed CNMS by manifest identity, leaves unpublished 
     res,
   );
   assert.equal(res.status, 200);
+  assert.equal(versionCalls, 0);
   assert.equal(res.value.items[0].localObservation.state, 'installed');
   assert.equal(res.value.items[0].localObservation.version, '1.2.3');
   assert.equal(res.value.items[1].localObservation, undefined);

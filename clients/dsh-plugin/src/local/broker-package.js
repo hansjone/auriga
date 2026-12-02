@@ -29,9 +29,12 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   const manifestStat = await lstat(manifestPath);
   if (manifestStat.isSymbolicLink())
     throw new Error('broker linked manifest rejected');
+  const cacheable = target === 'desktop' || target === 'desktop-linux';
   const cacheKey = `${target}:${base}:${dirStat.mtimeMs}:${manifestStat.mtimeMs}:${manifestStat.size}`;
-  const cached = verifiedBrokerPackages.get(cacheKey);
-  if (cached) return cached;
+  if (cacheable) {
+    const cached = verifiedBrokerPackages.get(cacheKey);
+    if (cached) return cached;
+  }
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   const managedLinux = manifest.target === 'managed-linux';
   const desktopLinux = manifest.target === 'desktop-linux';
@@ -138,7 +141,7 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   for (const name of required)
     if (!seen.has(name)) throw new Error('broker incomplete');
   const verified = { base, manifest };
-  verifiedBrokerPackages.set(cacheKey, verified);
+  if (cacheable) verifiedBrokerPackages.set(cacheKey, verified);
   return verified;
 }
 

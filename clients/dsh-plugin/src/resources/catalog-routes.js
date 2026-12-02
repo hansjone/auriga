@@ -78,7 +78,7 @@ export function watchCatalogIdentity({
         running = false;
       });
   };
-  const timer = setInterval(tick, 5000);
+  const timer = setInterval(tick, 1000);
   timer.unref();
   tick();
   return () => {
@@ -270,6 +270,7 @@ export function catalogRoutes(options) {
           const rows = Array.isArray(value.items) ? value.items : [value];
           // Match against local inventory directly in memory (0 extra version RPCs).
           for (const row of rows) {
+            if (!row.manifest && !row.defaultVersionId) continue;
             row.localObservation = localObservation(row, snapshot);
           }
           api.check();
