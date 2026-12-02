@@ -5,6 +5,9 @@ import {
   lstatSync,
   readFileSync,
   readdirSync,
+  realpathSync,
+  accessSync,
+  constants,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -103,15 +106,22 @@ export function dependencyLocks(root = ROOT, target = CLIENT_TARGET) {
 export function lockIdentity(root = ROOT, target = CLIENT_TARGET) {
   const platform = clientPlatform(target).target;
   const locks = dependencyLocks(root, target);
-  const buildNode = readBuildNodePin(root, target).version;
+  const pin = readBuildNodePin(root, target);
+  const buildNode = pin.version;
+  const linuxPin =
+    platform === 'linux-x64'
+      ? { buildNodeArchiveSha256: pin.archiveSha256 }
+      : {};
   return {
     buildNode,
+    ...linuxPin,
     locks,
     lockSha256: digest(
       canonical({
         schema: 1,
         platform,
         buildNode,
+        ...linuxPin,
         locks,
       }),
     ),
@@ -233,11 +243,16 @@ export function verifyInputs(
         schema: 1,
         platform: platform.target,
         buildNode: manifest.buildNode,
+        ...(target === 'linux-x64'
+          ? { buildNodeArchiveSha256: manifest.buildNodeArchiveSha256 }
+          : {}),
         locks: manifest.locks,
       }),
     );
     if (
       typeof manifest.buildNode !== 'string' ||
+      (target === 'linux-x64' &&
+        !HASH.test(manifest.buildNodeArchiveSha256 ?? '')) ||
       !manifest.locks ||
       typeof manifest.locks !== 'object' ||
       manifest.lockSha256 !== own ||
@@ -249,6 +264,7 @@ export function verifyInputs(
     manifest.schema !== 1 ||
     manifest.platform !== platform.target ||
     manifest.buildNode !== identity.buildNode ||
+    manifest.buildNodeArchiveSha256 !== identity.buildNodeArchiveSha256 ||
     manifest.lockSha256 !== identity.lockSha256 ||
     canonical(manifest.locks) !== canonical(identity.locks)
   )
@@ -303,8 +319,9 @@ function resolveToolsBaseline(value, target = CLIENT_TARGET) {
   if (typeof value === 'string') {
     const path = resolve(value);
     // 可写缓存目录：未登记基线时为 null（只按发行清单核对），不能把目录当文件读。
-    if (existsSync(path) && lstatSync(path).isDirectory())
-      return readBaseline(path, target);
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) return null;
+    if (info.isDirectory()) return readBaseline(path, target);
     // 直接给基线文件路径
     const raw = JSON.parse(readFileSync(path, 'utf8'));
     if (
@@ -325,11 +342,17 @@ export function systemTools(target = CLIENT_TARGET) {
       `${platform.target} 构建机必需（${platform.os}/${platform.arch}）`,
     );
   if (platform.target === 'linux-x64') {
-    // Linux tray/runtime uses Node + notify-send/xdg-open; packaging needs tar.
-    return ['/bin/tar', '/usr/bin/tar']
-      .filter((path) => existsSync(path))
-      .slice(0, 1)
-      .map((path) => ({ path, sha256: sha256File(path) }));
+    return ['tar', 'cc'].map((name) => {
+      const systemPath = ['/usr/bin', '/bin']
+        .map((dir) => join(dir, name))
+        .find((path) => existsSync(path));
+      if (!systemPath) throw new Error(`Linux 构建机缺少系统工具 ${name}`);
+      const path = realpathSync(systemPath);
+      if (!statSync(path).isFile())
+        throw new Error(`系统工具不是普通文件：${path}`);
+      accessSync(path, constants.X_OK);
+      return { name, path, sha256: sha256File(path) };
+    });
   }
   const windows = process.env.SystemRoot ?? 'C:\\Windows';
   return [

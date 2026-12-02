@@ -107,7 +107,10 @@ export function classifyLockChanges(
   ].sort();
   const changed = paths.filter((p) => base.locks[p] !== current.locks[p]);
   const unsupported = changed.filter((p) => !lockChangeAllowed(p));
-  if (base.buildNode !== current.buildNode) {
+  if (
+    base.buildNode !== current.buildNode ||
+    base.buildNodeArchiveSha256 !== current.buildNodeArchiveSha256
+  ) {
     changed.push(BUILD_NODE_FILE);
     unsupported.push(BUILD_NODE_FILE);
   }
