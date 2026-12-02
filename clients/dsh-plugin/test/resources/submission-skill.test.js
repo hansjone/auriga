@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { installSubmissionSkill } from '../../src/resources/submission-skill.js';
+import { installBundledSkill } from '../../src/resources/bundled-skill.js';
 
 const name = 'auriga-resource-submit';
 const assertSkill = (skill) => {
@@ -35,7 +35,7 @@ test('desktop submission skill loads the actual packaged instructions through th
       callback({ skills: { register: assertSkill } });
     },
   };
-  installSubmissionSkill(ctx);
+  installBundledSkill(ctx, name);
 });
 
 const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
@@ -43,7 +43,7 @@ if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
 
 test(
-  'pinned DSH skill registry discovers, loads and removes the desktop instructions',
+  'pinned DSH skill registry discovers, loads and removes both Auriga bundled skills',
   {
     skip: !root && 'Plugin workflow supplies the public rc.3 SDK',
   },
@@ -59,8 +59,11 @@ test(
     t.after(() => ctx.fiber.dispose());
     await ctx.plugin(SkillRegistry, {});
     const fiber = await ctx.plugin({
-      name: 'auriga-resource-submission',
-      apply: installSubmissionSkill,
+      name: 'auriga-test-bundled-skills',
+      apply: (ctx) => {
+        installBundledSkill(ctx, name);
+        installBundledSkill(ctx, 'skill-creator');
+      },
     });
     assert.ok(
       (await ctx.skills.list()).some(
@@ -68,7 +71,19 @@ test(
       ),
     );
     assertSkill(await ctx.skills.get(name));
+    const creator = await ctx.skills.get('skill-creator');
+    assert.equal(creator.provider, 'auriga-dsh');
+    assert.equal(creator.source, 'bundled');
+    assert.deepEqual(creator.invocation, {
+      modelInvocable: true,
+      userInvocable: true,
+    });
+    assert.ok(creator.content.trim());
     await fiber.dispose();
-    assert.ok(!(await ctx.skills.list()).some((skill) => skill.name === name));
+    assert.ok(
+      !(await ctx.skills.list()).some((skill) =>
+        [name, 'skill-creator'].includes(skill.name),
+      ),
+    );
   },
 );

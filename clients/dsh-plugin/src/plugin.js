@@ -21,6 +21,7 @@ import { installShellUi } from './shell/host.js';
 import { installNetworkDiagnosticSink } from './network/diagnostics.js';
 import { installObservability, logEvent } from './observability/index.js';
 import { installResourceChannel } from './resources/channel.js';
+import { installBundledSkill } from './resources/bundled-skill.js';
 import { createMemberRoutes } from './resources/member-routes.js';
 import { createLocalUacIdentity } from './local/uac/session.js';
 import { createUacRoutes } from './local/uac/routes.js';
@@ -169,6 +170,7 @@ export async function apply(ctx, config) {
           }),
         'auriga: enterprise skill compatibility',
       );
+      installBundledSkill(ctx, 'skill-creator');
       installResourceChannel(ctx, {
         desktopSubmission: true,
         auth: admission.nativeAuth,
