@@ -545,11 +545,15 @@ public final class SharedDshPlacements implements SharedDshAuthority {
           if (!active.isEmpty()) for (var op : active) failLocked(op, "revoked");
           else if (revocation.getReason().equals("logout")
               && row.get("state").equals("ready")
-              && pool((UUID) row.get("pool_id")).get("state").equals("ready"))
-            store.jdbc.update(
-                "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=?",
-                tenant(),
-                row.get("id"));
+              && pool((UUID) row.get("pool_id")).get("state").equals("ready")) {
+            var current =
+                store.one(
+                    "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=? RETURNING *",
+                    tenant(),
+                    row.get("id"));
+            refreshLegacyEntry(
+                current, intent(current.get("id").toString(), binding(current), "prepare-empty"));
+          }
           return number(member(member), "revision");
         });
   }
