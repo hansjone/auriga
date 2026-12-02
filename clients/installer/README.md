@@ -17,7 +17,11 @@ node scripts/e2e.mjs --old <包目录或setup.exe> --sandbox <目录> --disposab
 
 ## Git 运行时
 
-Windows x64 安装包包含官方 MinGit 2.56.1.windows.2。构建和离线开发套件使用同一 SHA-256 锁定归档。安装后文件位于当前版本的 `runtime/git`。归档保留 HTTPS、SSH、CA、凭据助手、运行依赖和上游许可。Linux x64 构建配方使用系统 Git。
+Windows x64 安装包包含官方 MinGit 2.56.1.windows.2，保留 HTTPS、SSH、CA、凭据助手和上游许可。两个平台都把内置 Git 安装在当前版本的 `runtime/git`。
+
+Linux x64 使用 Git 2.56.1 的便携构建，包含本地 Git 命令、HTTP(S) 助手、仓库模板和 Mozilla CA。Git 和 HTTPS 助手静态链接 musl、zlib、libcurl 和 Mbed TLS 中各自用到的库。桌面子进程可直接在 PATH 中找到内置 Git。SSH 传输仍需可用的外部 SSH 客户端。
+
+Linux 的二进制包和对应源码包在 Forgejo 软件包 `auriga-git-linux-x64` 同一版本下发布，现场套件按 `locks/git-linux-x64.json` 验证两者的字节数和 SHA-256。用户也可从安装目录直接取得源码归档、组件许可和每项上游来源。解开源码包，运行 `bash build.sh materials output` 可离线重建。构建机需要 Linux x86_64、GCC、GNU make、binutils、tar、gzip、Python 3、Perl、OpenSSL 命令及常用 POSIX 工具。烟测仅使用回环地址验证 HTTPS 证书。
 
 公共执行接口位于 `runtime/git-runtime.mjs`。它先检查 `AURIGA_GIT_PATH` 指定的绝对路径，再检查内置 Git，最后查询 PATH 中的系统 Git。子进程使用明确的工作目录和参数数组。仓库定位变量和全局配置的隔离只应用于子进程。
 

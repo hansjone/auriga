@@ -995,6 +995,25 @@ test('launch environment: own data home, bundled Python, node and pnpm first on 
   assert.equal(env.Foo, '1');
 });
 
+test(
+  'Linux DSH shell resolves its packaged Git before system PATH',
+  { skip: process.platform !== 'linux' },
+  (t) => {
+    const dir = tempBase(t);
+    const bin = join(dir, 'runtime/git/bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'git'), '');
+    const env = launchEnv(
+      dir,
+      dir,
+      { PATH: '/usr/bin' },
+      { prepareUserPython: false },
+    );
+    assert.equal(env.AURIGA_GIT_RUNTIME, dirname(bin));
+    assert.equal(env.PATH.split(delimiter)[0], bin);
+  },
+);
+
 // ------------------------------------------------- launchers and data directory
 
 test('entry points exist at every moment of a launcher change (also after a crash in the middle)', (t) => {

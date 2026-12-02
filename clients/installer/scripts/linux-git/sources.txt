@@ -1,0 +1,8 @@
+f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f  git-2.56.1.tar.xz  https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz
+d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a  musl-1.2.6.tar.gz  https://musl.libc.org/releases/musl-1.2.6.tar.gz
+4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c  zlib-1.4.tar.xz  https://zlib.net/zlib-1.4.tar.xz
+bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b  mbedtls-3.6.8.tar.bz2  https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5  curl-8.23.0.tar.xz  https://curl.se/download/curl-8.23.0.tar.xz
+427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285  cacert-2026-11-05.pem  https://curl.se/ca/cacert-2026-11-05.pem
+3ec2b4d240dc12c747eaf450061db84af757c483bbda302f9e29ceb5d70be510  certdata.txt  https://raw.githubusercontent.com/mozilla-firefox/firefox/7ff62457dcf126523608e2f4b90d232d49d58185/security/nss/lib/ckfw/builtins/certdata.txt
+fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85  MPL-2.0.txt  https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt

@@ -1,0 +1,17 @@
+{
+  "version": "2.56.1",
+  "revision": 1,
+  "filename": "auriga-git-linux-x64-2.56.1-1.tar.gz",
+  "url": "https://git.hansjone.top/api/packages/hansjone/generic/auriga-git-linux-x64/2.56.1-1/auriga-git-linux-x64-2.56.1-1.tar.gz",
+  "bytes": 6131626,
+  "sha256": "94eb33a32e4c989c3d3ef5c1482372b2f007a5160dc9dedd4df677bf5040b6a1",
+  "source": {
+    "filename": "auriga-git-linux-x64-2.56.1-1-source.tar.gz",
+    "url": "https://git.hansjone.top/api/packages/hansjone/generic/auriga-git-linux-x64/2.56.1-1/auriga-git-linux-x64-2.56.1-1-source.tar.gz",
+    "bytes": 19794608,
+    "sha256": "4c92cef8e28eb2a8788e5abc274f88dc4a0b1e018520adf3416e2b55777bb34b"
+  },
+  "scanExceptions": {
+    "libexec/git-core/git-remote-https": "a621f1593eede14ddad674500558acdb85119ef1ce36f06c9e04d5852b1b2df0"
+  }
+}

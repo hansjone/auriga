@@ -19,7 +19,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { satisfiesMin } from '../runtime/semver-lite.mjs';
 import { computeId, isPinnedPath, verifyPackage } from '../runtime/verify.mjs';
 import { scanForSecrets } from '../scripts/build.mjs';
-import { gitRuntimeScanException } from '../scripts/git-runtime.mjs';
+import {
+  gitRuntimeScanException,
+  prepareGitArchive,
+  readGitLock,
+} from '../scripts/git-runtime.mjs';
 import { spawnSync } from 'node:child_process';
 import { findSecrets, listFiles, sha256File } from '../scripts/lib/files.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
@@ -295,6 +299,39 @@ test('MinGit scan exceptions require the official file at the locked path', (t) 
     'payload/runtime/git/ucrt64/etc/ssl/cert.pem: forbidden file name',
     'payload/runtime/git/ucrt64/etc/ssl/new.key: forbidden file name',
   ]);
+});
+
+test('Linux Git requires the exact corresponding source on offline and online preparation', async (t) => {
+  const base = tempBase(t);
+  const linux = readGitLock(resolve(installer, '../..'), 'linux-x64');
+  const bytes = new Map([
+    [linux.filename, 'binary'],
+    [linux.source.filename, 'source'],
+  ]);
+  function fixture(entry) {
+    const file = join(base, entry.filename);
+    writeFileSync(file, bytes.get(entry.filename));
+    const locked = {
+      ...entry,
+      bytes: bytes.get(entry.filename).length,
+      sha256: sha256File(file),
+    };
+    rmSync(file);
+    return locked;
+  }
+  const lock = { ...fixture(linux), source: fixture(linux.source) };
+  const downloaded = [];
+  await prepareGitArchive(lock, base, async (url, file) => {
+    downloaded.push(url);
+    writeFileSync(file, bytes.get(basename(file)));
+  });
+  assert.deepEqual(downloaded, [lock.url, lock.source.url]);
+  assert.equal(await prepareGitArchive(lock, base), join(base, lock.filename));
+  const source = join(base, lock.source.filename);
+  writeFileSync(source, 'edited');
+  await assert.rejects(prepareGitArchive(lock, base), /checksum mismatch/);
+  rmSync(source);
+  await assert.rejects(prepareGitArchive(lock, base), /Offline input missing/);
 });
 
 // ---------------------------------------------------------- scan policy
