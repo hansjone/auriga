@@ -38,7 +38,7 @@ const labels = {
   tab_mine_short: '资源',
   tab_team: 'Team 工具',
   tab_team_short: '团队',
-  tab_inbox: '收件箱',
+  tab_inbox: '邮件',
   tab_settings: '设置',
   nav_expand: '展开导航',
   nav_collapse: '收起导航',
@@ -1185,7 +1185,7 @@ function InboxPanel({ pending, onDecide }) {
   return h(
     'div',
     null,
-    h('h2', { style: { margin: '0 0 8px', fontSize: 20 } }, '收件箱'),
+    h('h2', { style: { margin: '0 0 8px', fontSize: 20 } }, '邮件'),
     h(
       'p',
       {

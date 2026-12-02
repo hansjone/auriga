@@ -331,7 +331,7 @@ export const OVERVIEW_CAPABILITIES = [
     id: 'inbox',
     route: 'inbox',
     icon: 'Inbox',
-    title: '收件箱',
+    title: '邮件',
     description: '查看成员消息与请求。',
   },
 ];
