@@ -23,8 +23,7 @@ const verifiedBrokerPackages = new Map();
  * @param {'desktop'|'managed'|'managed-linux'|'desktop-linux'} target */
 export async function verifyBrokerPackage(directory, target = 'desktop') {
   const dirStat = await lstat(directory);
-  if (dirStat.isSymbolicLink())
-    throw new Error('broker linked path rejected');
+  if (dirStat.isSymbolicLink()) throw new Error('broker linked path rejected');
   const base = await realpath(directory);
   const manifestPath = join(base, 'broker-manifest.json');
   const manifestStat = await lstat(manifestPath);

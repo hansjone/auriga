@@ -5186,7 +5186,11 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { className: 'auriga-overview-welcome-copy' },
-                    h('h1', { className: 'auriga-overview-welcome-title' }, title),
+                    h(
+                      'h1',
+                      { className: 'auriga-overview-welcome-title' },
+                      title,
+                    ),
                     h(
                       'p',
                       { className: 'auriga-overview-welcome-tagline' },
@@ -5194,11 +5198,7 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                 ),
-                h(
-                  'p',
-                  { className: 'auriga-muted' },
-                  t('loading'),
-                ),
+                h('p', { className: 'auriga-muted' }, t('loading')),
               ),
             );
           }

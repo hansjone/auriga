@@ -1065,7 +1065,9 @@ export class DesktopCatalog {
     await this.run(async (signal) => {
       if (query) this.lastQuery = query;
       const marketQuery =
-        query ?? (this.stale ? this.snapshot?.marketPage?.query : undefined) ?? this.lastQuery;
+        query ??
+        (this.stale ? this.snapshot?.marketPage?.query : undefined) ??
+        this.lastQuery;
       if (marketQuery) {
         const recheckInstallations = force || this.stale || !this.snapshot;
         const cached =
@@ -1363,10 +1365,7 @@ export class DesktopCatalog {
   }
 
   async act<T extends Action>(body: T, kind: Kind) {
-    if (
-      kind === 'plugin' &&
-      this.pendingPlugin?.packageId === body.packageId
-    )
+    if (kind === 'plugin' && this.pendingPlugin?.packageId === body.packageId)
       throw new Error('unavailable');
     return this.mutate(async (signal) => {
       const request =
