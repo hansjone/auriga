@@ -488,6 +488,8 @@ for (const kind of ['device-connection', 'legacy'])
         kind +
         JSON.stringify(error),
       async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const retryMs = 20;
         let attempts = 0,
           revoked = 0;
         const lifecycle = createNetworkLifecycle({
@@ -495,7 +497,7 @@ for (const kind of ['device-connection', 'legacy'])
           ctx: {},
           getAccess: async () => 'native',
           authorizeLocal: async () => false,
-          backoff: { baseMs: 20, maxMs: 20 },
+          backoff: { baseMs: retryMs, maxMs: retryMs },
           defaultProvider: {
             ...(kind === 'device-connection' ? { kind } : {}),
             async prepare() {
@@ -519,19 +521,18 @@ for (const kind of ['device-connection', 'legacy'])
         });
         t.after(() => lifecycle.close());
         lifecycle.login();
-        await until(() => lifecycle.status.state === 'unavailable');
+        await turn();
+        t.mock.timers.tick(retryMs - 1);
+        await turn();
+        assert.equal(attempts, 1);
+        assert.equal(lifecycle.status.state, 'unavailable');
         assert.throws(() => lifecycle.messagingUI({}), /unavailable/);
         assert.equal(revoked, 0);
-        await new Promise((resolve) => {
-          const timer = setInterval(() => {
-            if (lifecycle.status.connected) {
-              clearInterval(timer);
-              resolve();
-            }
-          }, 5);
-          t.after(() => clearInterval(timer));
-        });
+        t.mock.timers.tick(1);
+        await turn();
         assert.equal(attempts, 2);
+        assert.equal(revoked, 0);
+        assert.equal(lifecycle.status.connected, true);
         assert.equal(lifecycle.messagingUI({}), 'ready');
       },
     );
