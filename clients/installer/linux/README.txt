@@ -20,3 +20,7 @@ Based on the open-source DSH (MIT); see licenses/NOTICE.txt inside the package.
 Without arguments, auriga-desktop starts the Linux tray supervisor (notify-send +
 browser). Platform auth uses Unix-socket shell-auth. The package includes its
 own Node and Python runtimes.
+
+首次点击桌面入口后，等待默认浏览器打开本机 DSH 页面，再按页面提示登录平台。
+再次点击入口可重新打开页面。系统需有默认浏览器和 xdg-open 或 gio；
+修复浏览器配置后可再次点击入口。
