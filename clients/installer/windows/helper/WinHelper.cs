@@ -113,8 +113,8 @@ static class WinHelper
                     Console.WriteLine(Auriga.Windows.DesktopShortcut.GetTarget(args[1]));
                     return 0;
                 case "shortcut-save":
-                    if (args.Length < 6) return 2;
-                    Auriga.Windows.DesktopShortcut.Save(args[1], args[2], args[3], args[4], args[5]);
+                    if (args.Length < 5) return 2;
+                    Auriga.Windows.DesktopShortcut.Save(args[1], args[2], args[3], args[4], args.Length >= 6 ? args[5] : "");
                     return 0;
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);

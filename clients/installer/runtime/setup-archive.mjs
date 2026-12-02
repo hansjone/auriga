@@ -5,7 +5,7 @@ import {
   closeSync,
   readSync,
   writeSync,
-  statSync,
+  fstatSync,
   rmSync,
 } from 'node:fs';
 import { Buffer } from 'node:buffer';
@@ -15,8 +15,8 @@ function locateZipSlice(fd, size) {
   const trailer = Buffer.alloc(16),
     header = Buffer.alloc(2);
   if (size < 19) throw new Error('invalid setup archive');
-  readSync(fd, header, 0, 2, 0);
-  readSync(fd, trailer, 0, 16, size - 16);
+  readExact(fd, header, 0);
+  readExact(fd, trailer, size - 16);
   const magic = trailer.toString('ascii', 0, 8);
   const length = Number(trailer.readBigInt64LE(8));
   if (header.toString('ascii') !== 'MZ')
@@ -30,7 +30,7 @@ function locateZipSlice(fd, size) {
     )
       throw new Error('invalid setup archive');
     const sha256 = Buffer.alloc(32);
-    readSync(fd, sha256, 0, 32, size - 48);
+    readExact(fd, sha256, size - 48);
     return {
       start: size - 48 - length,
       length,
@@ -52,7 +52,7 @@ export function unpackSetup(file, output) {
   let destination;
   let verified = false;
   try {
-    const size = statSync(file).size;
+    const size = fstatSync(input).size;
     let { start: position, length, sha256 } = locateZipSlice(input, size);
     const hash = sha256 ? createHash('sha256') : null;
     destination = openSync(output, 'wx', 0o600);
@@ -111,7 +111,7 @@ function readExact(fd, buffer, position) {
 export function readSetupEntry(file, targetName, maxBytes = 8 * 1024 * 1024) {
   const fd = openSync(file, 'r');
   try {
-    const size = statSync(file).size;
+    const size = fstatSync(fd).size;
     const { start, length } = locateZipSlice(fd, size);
     const tailLen = Math.min(length, 65557);
     const tail = Buffer.alloc(tailLen);
@@ -260,7 +260,7 @@ export function readSetupEntry(file, targetName, maxBytes = 8 * 1024 * 1024) {
 export function isZipSetupArchive(file) {
   const fd = openSync(file, 'r');
   try {
-    const size = statSync(file).size;
+    const size = fstatSync(fd).size;
     const { start, length } = locateZipSlice(fd, size);
     if (length < 4) return false;
     const magic = Buffer.alloc(4);

@@ -57,11 +57,14 @@ function Resolve-DesktopWinHelper {
   return $null
 }
 
-function Initialize-DesktopShortcuts {
-  if (Resolve-DesktopWinHelper) { return }
+function Import-DesktopShortcutType {
   if (-not ('Auriga.Windows.DesktopShortcut' -as [type])) {
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'DesktopShortcut.cs')
   }
+}
+
+function Initialize-DesktopShortcuts {
+  Import-DesktopShortcutType
 }
 
 function Get-DesktopUninstallLabel([string]$Name) {
@@ -71,22 +74,36 @@ function Get-DesktopUninstallLabel([string]$Name) {
 function Get-DesktopShortcutTarget([string]$Path) {
   $helper = Resolve-DesktopWinHelper
   if ($helper) {
-    $out = & $helper 'shortcut-get' $Path 2>$null
-    if ($LASTEXITCODE -eq 0) {
-      return ([string]($out -join "`n")).Trim()
+    $prevEncoding = [Console]::OutputEncoding
+    try {
+      [Console]::OutputEncoding = [Text.Encoding]::UTF8
+      $out = & $helper 'shortcut-get' $Path 2>$null
+      if ($LASTEXITCODE -eq 0) {
+        return ([string]($out -join "`n")).Trim()
+      }
+    } catch {
+      # Fall through to Add-Type fallback below.
+    } finally {
+      [Console]::OutputEncoding = $prevEncoding
     }
   }
-  Initialize-DesktopShortcuts
+  Import-DesktopShortcutType
   return [Auriga.Windows.DesktopShortcut]::GetTarget($Path)
 }
 
 function Save-DesktopShortcut([string]$Path, [string]$Target, [string]$Directory, [string]$Description, [string]$Icon) {
   $helper = Resolve-DesktopWinHelper
   if ($helper) {
-    & $helper 'shortcut-save' $Path $Target $Directory $Description $Icon 2>$null
-    if ($LASTEXITCODE -eq 0) { return }
+    try {
+      $helperArgs = @('shortcut-save', $Path, $Target, $Directory, $Description)
+      if ($Icon) { $helperArgs += $Icon }
+      & $helper @helperArgs 2>$null
+      if ($LASTEXITCODE -eq 0) { return }
+    } catch {
+      # Fall through to Add-Type fallback below.
+    }
   }
-  Initialize-DesktopShortcuts
+  Import-DesktopShortcutType
   [Auriga.Windows.DesktopShortcut]::Save($Path, $Target, $Directory, $Description, $Icon)
 }
 

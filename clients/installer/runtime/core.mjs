@@ -955,7 +955,6 @@ function movePayloadToStaging(payload, staging, step) {
     } catch (error) {
       if (!['EXDEV', 'EPERM', 'EBUSY', 'EACCES'].includes(error.code))
         throw error;
-      if (rel === join('runtime', 'python')) createPythonDirectory(staging);
       copyTree(src, dst);
     }
   };
@@ -1004,8 +1003,7 @@ export function stageVersionDir({
   const target = versionDir(root, id);
   if (existsSync(target)) {
     try {
-      if (archiveVerified) verifyPackageManifest(target);
-      else verifyPackage(target);
+      verifyPackage(target);
       protectPythonDirectory(target);
       return target;
     } catch {

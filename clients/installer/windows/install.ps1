@@ -137,7 +137,7 @@ try {
   if (-not $NoShortcuts) {
     $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
     if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
-    Initialize-DesktopShortcuts
+    if (-not (Resolve-DesktopWinHelper)) { Initialize-DesktopShortcuts }
     $ico = Join-Path $InstallDir 'bin\auriga.ico'
     $shortcutDirs = @($StartMenuDir)
     if (-not $NoDesktopShortcut) { $shortcutDirs += $DesktopDir }

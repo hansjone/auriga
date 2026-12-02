@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { compileHelper, makeExe } from '../scripts/make-exe.mjs';
 import {
   verifyPackage,
@@ -23,7 +24,7 @@ import {
   readSetupManifest,
   unpackSetup,
 } from '../runtime/setup-archive.mjs';
-import { install, launchEnv } from '../runtime/core.mjs';
+import { install, launchEnv, stageVersionDir } from '../runtime/core.mjs';
 import { extractArchive } from '../runtime/update.mjs';
 import { createControl } from '../runtime/tray-control.mjs';
 import { superviseDsh } from '../runtime/desktop-supervision.mjs';
@@ -389,5 +390,111 @@ Write-Output ("count=$count move=$MovePayload verified=$ArchiveVerified")
         windowsHide: true,
       }),
     );
+  },
+);
+
+test('stageVersionDir still fully verifies an already-present target dir even when archiveVerified=true', (t) => {
+  const base = tempBase(t);
+  const root = join(base, 'root');
+  const dataHome = join(base, 'data');
+  const { dir: v1, manifest } = buildPayload(base, { name: 'v1' });
+  install({
+    payload: v1,
+    root,
+    dataHome,
+    smoke: () => {},
+  });
+  const target = join(root, 'versions', manifest.id);
+  const coreFile = join(target, 'auriga/runtime/core.mjs');
+  const expectedContent = readFileSync(coreFile, 'utf8');
+  // Corrupt a file inside the pre-existing target directory while keeping manifest.json intact.
+  writeFileSync(coreFile, 'corrupted-on-disk');
+
+  const { dir: freshPayload } = buildPayload(base, { name: 'v1-fresh' });
+  stageVersionDir({
+    root,
+    payload: freshPayload,
+    id: manifest.id,
+    archiveVerified: true,
+  });
+  assert.equal(readFileSync(coreFile, 'utf8'), expectedContent);
+});
+
+test(
+  'shell-integration.ps1 handles empty icon, UTF-8 Chinese paths via WinHelper, and Add-Type fallback on helper failure',
+  { skip: !windows, timeout: 60000 },
+  (t) => {
+    const base = tempBase(t);
+    const helper = compileHelper(join(base, 'auriga-win-helper.exe'));
+    const cnDir = join(base, '中文安装目录');
+    mkdirSync(cnDir, { recursive: true });
+    const targetPath = join(cnDir, 'auriga-desktop.cmd');
+    writeFileSync(targetPath, '@echo off\r\n');
+    const lnk1 = join(cnDir, '测试快捷方式.lnk');
+    const lnk2 = join(cnDir, '回退快捷方式.lnk');
+    const failHelper = join(base, 'fail-helper.cmd');
+    writeFileSync(failHelper, '@exit /b 9\r\n');
+
+    const shellScript = fileURLToPath(
+      new URL('../windows/launcher/shell-integration.ps1', import.meta.url),
+    );
+    const psExe = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'System32/WindowsPowerShell/v1.0/powershell.exe',
+    );
+
+    // 1. WinHelper path with empty $Icon and Chinese target path under default PS 5.1 encoding.
+    const psHelper = `
+$ErrorActionPreference = 'Stop'
+. $env:TEST_SHELL_SCRIPT
+Save-DesktopShortcut $env:TEST_LNK1 $env:TEST_TARGET $env:TEST_DIR 'Auriga DSH' ''
+$got = Get-DesktopShortcutTarget $env:TEST_LNK1
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Write-Output $got
+`;
+    const out1 = execFileSync(
+      psExe,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psHelper],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AURIGA_WIN_HELPER: helper,
+          TEST_SHELL_SCRIPT: shellScript,
+          TEST_LNK1: lnk1,
+          TEST_TARGET: targetPath,
+          TEST_DIR: cnDir,
+        },
+      },
+    ).trim();
+    assert.equal(out1.toLowerCase(), targetPath.toLowerCase());
+
+    // 2. Failing helper must cleanly fall back to Add-Type DesktopShortcut.cs.
+    const psFallback = `
+$ErrorActionPreference = 'Stop'
+. $env:TEST_SHELL_SCRIPT
+Save-DesktopShortcut $env:TEST_LNK2 $env:TEST_TARGET $env:TEST_DIR 'Auriga DSH' ''
+$got = Get-DesktopShortcutTarget $env:TEST_LNK2
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Write-Output $got
+`;
+    const out2 = execFileSync(
+      psExe,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psFallback],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AURIGA_WIN_HELPER: failHelper,
+          TEST_SHELL_SCRIPT: shellScript,
+          TEST_LNK2: lnk2,
+          TEST_TARGET: targetPath,
+          TEST_DIR: cnDir,
+        },
+      },
+    ).trim();
+    assert.equal(out2.toLowerCase(), targetPath.toLowerCase());
   },
 );

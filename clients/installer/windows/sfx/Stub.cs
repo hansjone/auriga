@@ -327,24 +327,33 @@ static class Setup
     {
         expectedSha256 = null;
         file = new FileStream(Assembly.GetExecutingAssembly().Location, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (file.Length < 19) throw new IOException("Setup payload not found.");
-        var trailer = new byte[16];
-        file.Seek(-16, SeekOrigin.End);
-        ReadExact(file, trailer, 0, 16);
-        string magic = Encoding.ASCII.GetString(trailer, 0, 8);
-        long length = BitConverter.ToInt64(trailer, 8);
-        if (magic == "AURZIP02")
+        try
         {
-            if (file.Length < 50 || length < 1 || length > file.Length - 48)
-                throw new IOException("Invalid setup payload length.");
-            expectedSha256 = new byte[32];
-            file.Seek(-48, SeekOrigin.End);
-            ReadExact(file, expectedSha256, 0, 32);
-            return new Slice(file, file.Length - 48 - length, length);
+            if (file.Length < 19) throw new IOException("Setup payload not found.");
+            var trailer = new byte[16];
+            file.Seek(-16, SeekOrigin.End);
+            ReadExact(file, trailer, 0, 16);
+            string magic = Encoding.ASCII.GetString(trailer, 0, 8);
+            long length = BitConverter.ToInt64(trailer, 8);
+            if (magic == "AURZIP02")
+            {
+                if (file.Length < 51 || length < 1 || length > file.Length - 50)
+                    throw new IOException("Invalid setup payload length.");
+                expectedSha256 = new byte[32];
+                file.Seek(-48, SeekOrigin.End);
+                ReadExact(file, expectedSha256, 0, 32);
+                return new Slice(file, file.Length - 48 - length, length);
+            }
+            if (magic != "AURZIP01") throw new IOException("Setup payload not found.");
+            if (length < 1 || length > file.Length - 18) throw new IOException("Invalid setup payload length.");
+            return new Slice(file, file.Length - 16 - length, length);
         }
-        if (magic != "AURZIP01") throw new IOException("Setup payload not found.");
-        if (length < 1 || length > file.Length - 16) throw new IOException("Invalid setup payload length.");
-        return new Slice(file, file.Length - 16 - length, length);
+        catch
+        {
+            file.Dispose();
+            file = null;
+            throw;
+        }
     }
 
     static void ReadExact(Stream stream, byte[] buffer, int offset, int count)
@@ -591,10 +600,16 @@ static class Setup
                     ExtractParallel(Assembly.GetExecutingAssembly().Location, payload.StartOffset, payload.PayloadLength, zip, package, () => false, (name, done) => { });
             }
             Console.WriteLine("Installing " + Brand + "...");
-            bool hasMovePayload = Array.Exists(args, a => a.Equals("-MovePayload", StringComparison.OrdinalIgnoreCase));
-            bool hasArchiveVerified = Array.Exists(args, a => a.Equals("-ArchiveVerified", StringComparison.OrdinalIgnoreCase));
+            Func<string, string, bool> isSwitch = (arg, name) =>
+                arg.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase);
+            string[] sanitizedArgs = archiveVerified
+                ? args
+                : Array.FindAll(args, a => !isSwitch(a, "-ArchiveVerified"));
+            bool hasMovePayload = Array.Exists(sanitizedArgs, a => isSwitch(a, "-MovePayload"));
+            bool hasArchiveVerified = Array.Exists(sanitizedArgs, a => isSwitch(a, "-ArchiveVerified"));
             string extraFlags = (hasMovePayload ? "" : " -MovePayload") + (archiveVerified && !hasArchiveVerified ? " -ArchiveVerified" : "");
-            string forwarded = string.Join(" ", Array.ConvertAll(args, Quote));
+            string forwarded = string.Join(" ", Array.ConvertAll(sanitizedArgs, Quote));
             return Run(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + extraFlags + " " + forwarded, null, temp);
         }
         catch (Exception e)
