@@ -211,15 +211,8 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// 系统工具基线在 deps.cache 根下：缓存目录已做 ACL 校验，这里再确认基线文件本身没有被
-	// 单独放宽权限（它能放宽构建时的系统工具比对）。
-	if runtime.GOOS == "windows" && mapped.ToolsBaseline != "" {
-		baseline := filepath.Join(mapped.ToolsBaseline, "client-tools-baseline.json")
-		if _, err := os.Lstat(baseline); err == nil {
-			if err := checkWindowsTrustedPath("系统工具基线 ", baseline); err != nil {
-				return err
-			}
-		}
+	if err := selectClientToolsBaseline(&mapped); err != nil {
+		return err
 	}
 	fmt.Fprintf(w, "现场客户端套件 %s（%s，来源 %s，清单 SHA-256 %s）\n发布序号 %d\n", mapped.Devkit, hostDesktopKit().Target, kit.Source, mapped.DevkitSHA256, mapped.Sequence)
 	fmt.Fprintln(w, "注意：已撤回的发行不在公开接口中，若发布时提示序号不大于平台最高序号，请用 --sequence 指定更大的值重建。")
@@ -228,6 +221,29 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "\n已产出待签目录 %s（收据 offline-evidence.json，系统工具依据见其 systemTools 字段）\n下一步请人工审阅签名：\n  auriga-client sign --dir %s --review-only\n核对 reviewSha256 后再：\n  auriga-client sign --dir %s --key-file <现场桌面私钥> --confirm-sha256 <审阅摘要>\n", mapped.Out, mapped.Out, mapped.Out)
 	return nil
+}
+
+// An absent local baseline leaves the signed kit's system-tool policy in force.
+func selectClientToolsBaseline(mapped *clientOfflineBuildArgs) error {
+	if mapped.ToolsBaseline == "" {
+		return nil
+	}
+	baseline := filepath.Join(mapped.ToolsBaseline, "client-tools-baseline.json")
+	info, err := os.Lstat(baseline)
+	if os.IsNotExist(err) {
+		mapped.ToolsBaseline = ""
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("系统工具基线必须是普通文件 %s", baseline)
+	}
+	if runtime.GOOS == "windows" {
+		return checkWindowsTrustedPath("系统工具基线 ", baseline)
+	}
+	return checkRootOwnedPath("系统工具基线 ", baseline)
 }
 
 func clientBuildSequence(ctx context.Context, origin string, requested int64, offline bool) (int64, error) {

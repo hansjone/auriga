@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -191,15 +193,57 @@ func resolveClientDevkit(ctx context.Context, cfg *siteConfig, source string) (c
 	return kit, nil
 }
 
+// Linux root runs Node entry points and their imports before the build worker verifies
+// source identity. Validate the whole explicit tree before starting the first child.
 func resolveClientSource(flagSource string, cfg *siteConfig, inv siteInvocation) (string, error) {
-	if flagSource != "" {
-		if inv.Sudo {
-			return "", errors.New("经 sudo 调用时不接受 --source")
-		}
-		return flagSource, nil
+	if flagSource != "" && inv.Sudo {
+		return "", errors.New("经 sudo 调用时不接受 --source")
 	}
-	if cfg.Source != nil && cfg.Source.Dir != nil && *cfg.Source.Dir != "" {
-		return *cfg.Source.Dir, nil
+	root := flagSource
+	if root == "" && cfg.Source != nil && cfg.Source.Dir != nil {
+		root = *cfg.Source.Dir
+	}
+	if runtime.GOOS == "linux" && (inv.Root || inv.Sudo) {
+		if root == "" {
+			return "", errors.New("特权客户端命令需要明确受信的 source.dir 或 --source，不能从当前目录取源码")
+		}
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return "", err
+		}
+		if err := noSymlinks(abs); err != nil {
+			return "", err
+		}
+		if err := checkRootOwnedDir("客户端源码目录 ", abs); err != nil {
+			return "", err
+		}
+		err = filepath.WalkDir(abs, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() && !info.Mode().IsRegular() {
+				return fmt.Errorf("客户端源码含链接或特殊文件 %s", path)
+			}
+			uid, err := siteOwnerOf(info)
+			if err != nil {
+				return err
+			}
+			if uid != 0 || info.Mode().Perm()&0022 != 0 {
+				return fmt.Errorf("客户端源码必须由 root 所有且不可由组或其他用户写入 %s", path)
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		return abs, nil
+	}
+	if root != "" {
+		return root, nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

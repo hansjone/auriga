@@ -91,15 +91,21 @@ func fixtureDesktopReleaseInput(t *testing.T, source, kitParent, key string, pla
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockKey := fmt.Sprintf(`{"buildNode":"22.19.0","locks":%s,"platform":%q,"schema":1}`, rawLocks, platform.Target)
+	pinFragment := ""
+	featureFragment := ""
+	if platform == linuxDesktopKit {
+		pinFragment = fmt.Sprintf(`,"buildNodeArchiveSha256":"%s"`, strings.Repeat("a", 64))
+		featureFragment = `,"requires":["linux-build-node-archive-sha256"]`
+	}
+	lockKey := fmt.Sprintf(`{"buildNode":"22.19.0"%s,"locks":%s,"platform":%q,"schema":1}`, pinFragment, rawLocks, platform.Target)
 	lockSHA := fmt.Sprintf("%x", sha256.Sum256([]byte(lockKey)))
 	stem := platform.Prefix + lockSHA
 	kit := filepath.Join(kitParent, stem)
 	node := []byte("fixture " + platform.Target + " Node")
 	nodeSHA := fmt.Sprintf("%x", sha256.Sum256(node))
 	writeReleaseFixture(t, filepath.Join(kit, platform.Node), node)
-	manifest := fmt.Appendf(nil, `{"schema":1,"platform":%q,"buildNode":"22.19.0","lockSha256":%q,"locks":%s,"files":[{"path":%q,"bytes":%d,"sha256":%q}],"bytes":%d}`,
-		platform.Target, lockSHA, rawLocks, platform.Node, len(node), nodeSHA, len(node))
+	manifest := fmt.Appendf(nil, `{"schema":1,"platform":%q,"buildNode":"22.19.0"%s%s,"lockSha256":%q,"locks":%s,"files":[{"path":%q,"bytes":%d,"sha256":%q}],"bytes":%d}`,
+		platform.Target, pinFragment, featureFragment, lockSHA, rawLocks, platform.Node, len(node), nodeSHA, len(node))
 	writeReleaseFixture(t, filepath.Join(kit, "windows-client.json"), manifest)
 	manifestSHA := fmt.Sprintf("%x", sha256.Sum256(manifest))
 	metaFile := filepath.Join(kit, "client-inputs-release.json")
@@ -235,6 +241,20 @@ func TestWindowsReleaseLocksMatchNode(t *testing.T) {
 	}
 }
 
+func TestLinuxReleaseRejectsSameVersionWithChangedArchivePin(t *testing.T) {
+	source := t.TempDir()
+	fixtureDSHReleaseInput(t, source)
+	key, pub := testSigningKeys(t)
+	archive, sha, _ := fixtureDesktopReleaseInput(t, source, t.TempDir(), key, linuxDesktopKit)
+	if _, err := verifyDesktopKit(t.Context(), archive, sha, source, pub, t.TempDir(), linuxDesktopKit); err != nil {
+		t.Fatal(err)
+	}
+	writeReleaseFixture(t, filepath.Join(source, windowsBuildNodePin), []byte(`{"version":"22.19.0","linuxX64TarSha256":"`+strings.Repeat("b", 64)+`"}`))
+	if _, err := verifyDesktopKit(t.Context(), archive, sha, source, pub, t.TempDir(), linuxDesktopKit); err == nil {
+		t.Fatal("old Linux kit accepted with changed archive pin")
+	}
+}
+
 func TestLinuxReleaseLocksMatchNode(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -255,6 +275,7 @@ func TestLinuxReleaseLocksMatchNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Schema, m.Platform = 1, linuxDesktopKit.Target
+	m.Requires = []string{"linux-build-node-archive-sha256"}
 	if err := verifyDesktopKitManifest(t.Context(), source, desktopReleaseInput{Platform: m.Platform, LockSHA: m.LockSHA}, m, nil, 0, linuxDesktopKit); err != nil {
 		t.Fatal(err)
 	}
