@@ -1,17 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 
-const name = 'auriga-resource-submit';
-const markdown = new URL(
-  '../../skills/auriga-resource-submit/SKILL.md',
-  import.meta.url,
-);
-
-/** Register the packaged instructions in the DSH skill registry. @param {any} ctx */
-export function installSubmissionSkill(ctx) {
+/** Register an Auriga-packaged skill using the DSH lifecycle.
+ * @param {any} ctx @param {'auriga-resource-submit'|'skill-creator'} name */
+export function installBundledSkill(ctx, name) {
   ctx.inject(['skills'], (/** @type {any} */ host) => {
     if (typeof host.skills?.register !== 'function') return;
-    const raw = readFileSync(markdown, 'utf8');
+    const raw = readFileSync(
+      new URL(`../../skills/${name}/SKILL.md`, import.meta.url),
+      'utf8',
+    );
     const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw);
     const metadata = frontmatter && parse(frontmatter[1]);
     const content = frontmatter && raw.slice(frontmatter[0].length).trim();
@@ -21,7 +19,7 @@ export function installSubmissionSkill(ctx) {
       !metadata.description.trim() ||
       !content
     )
-      throw new Error('auriga-dsh: invalid packaged submission skill');
+      throw new Error(`auriga-dsh: invalid packaged skill ${name}`);
     host.skills.register({
       name,
       description: metadata.description,
