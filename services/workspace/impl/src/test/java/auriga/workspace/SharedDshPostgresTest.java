@@ -1747,21 +1747,29 @@ class SharedDshPostgresTest {
 
   @Test
   void approvedEmptySharedWorkspaceQueuesOnlyExactLegacyPurgeAfterEntryProbe() throws Exception {
-    exerciseLegacyCleanup(false, false);
+    exerciseLegacyCleanup(false, false, false);
   }
 
   @Test
   void awaitingLegacyCleanupOccupiesOnlyOneOfTwentyPlaces() throws Exception {
-    exerciseLegacyCleanup(true, false);
+    exerciseLegacyCleanup(true, false, false);
   }
 
   @Test
   void emptyPoolRecoveryRequiresNewMemberPageBeforePendingLegacyPurge() throws Exception {
-    exerciseLegacyCleanup(false, true);
+    exerciseLegacyCleanup(false, true, false);
   }
 
-  private void exerciseLegacyCleanup(boolean fillPool, boolean recoverBeforeDispatch)
-      throws Exception {
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+      named = "AURIGA_COMPAT_WORKSPACE_CLASSES",
+      matches = ".+")
+  void oldWorkspaceTickPreservesMemberAndPendingLegacyCleanup() throws Exception {
+    exerciseLegacyCleanup(false, false, true);
+  }
+
+  private void exerciseLegacyCleanup(
+      boolean fillPool, boolean recoverBeforeDispatch, boolean runOldTick) throws Exception {
     UUID member = UUID.randomUUID(), id = legacy(member), unrelated = legacy(UUID.randomUUID());
     UUID original = UUID.randomUUID();
     run(
@@ -1801,6 +1809,17 @@ class SharedDshPostgresTest {
             ((List<Map<String, Object>>) started.body().get("members"))
                 .getFirst()
                 .get("operationId");
+    if (runOldTick) {
+      // Keep unrelated instance lifecycle outside this rollback fixture's tenant tick.
+      run(
+          () ->
+              store.tx(
+                  () ->
+                      store.jdbc.update(
+                          "UPDATE instance SET shared_rebuild_hold=true WHERE tenant_id=? AND id=?",
+                          tenant,
+                          unrelated)));
+    }
     var unrelatedBefore = instanceSnapshot(unrelated);
     var beforeStop = run(() -> admin.progress(batch));
     assertThrows(
@@ -1869,6 +1888,7 @@ class SharedDshPostgresTest {
     assertEquals("prepare-empty", prepare.getAction());
     assertEquals(target.toString(), prepare.getBinding().getPhysicalInstanceId());
     assertEquals(prepare.getBinding().getPlacementId(), prepare.getOperationId());
+    verifyLegacyRollbackState(runOldTick, member, original, operation, "preparing");
     var prepared = ack(prepare).setWorkspaceEmpty(true).build();
     probe = false;
     assertFalse(run(() -> service.confirmInitial(prepared)));
@@ -1884,6 +1904,7 @@ class SharedDshPostgresTest {
             target.toString(), allocate(UUID.randomUUID()).binding().getPhysicalInstanceId());
       assertThrows(auriga.common.error.AurigaException.class, () -> allocate(UUID.randomUUID()));
     }
+    verifyLegacyRollbackState(runOldTick, member, original, operation, "awaiting-entry");
     var awaiting = run(() -> admin.progress(batch));
     assertEquals(
         "awaiting-entry",
@@ -1921,6 +1942,7 @@ class SharedDshPostgresTest {
                     actor, session, batch, operation, id, "after-entry", awaiting.etag()))
             .etag());
     assertEquals("running", queued.body().get("state"));
+    verifyLegacyRollbackState(runOldTick, member, original, operation, "queued");
     var deliveries = new auriga.workspace.app.NodeDeliveries(store, clock);
     if (recoverBeforeDispatch) {
       var hello =
@@ -2073,6 +2095,45 @@ class SharedDshPostgresTest {
           return null;
         });
     assertEquals("completed", run(() -> admin.progress(batch)).body().get("state"));
+  }
+
+  private void verifyLegacyRollbackState(
+      boolean invokeBaseline, UUID member, UUID node, UUID operation, String phase)
+      throws Exception {
+    assertEquals("succeeded", op(operation).get("state"));
+    var snapshot =
+        (java.util.function.Supplier<Map<String, Object>>)
+            () ->
+                run(
+                    () ->
+                        store.tx(
+                            () ->
+                                store.one(
+                                    """
+        SELECT p.state,p.epoch,p.revision,p.auth_generation,q.phase,o.state AS placement_operation
+        FROM shared_dsh_legacy_purge q JOIN shared_dsh_operation o ON q.tenant_id=o.tenant_id AND q.operation_id=o.id
+        JOIN shared_dsh_placement p ON p.tenant_id=o.tenant_id AND p.id=o.placement_id
+        WHERE q.tenant_id=? AND q.operation_id=? AND p.member_id=?
+        """,
+                                    tenant,
+                                    operation,
+                                    member)));
+    var before = snapshot.get();
+    assertEquals(phase, before.get("phase"));
+    if (invokeBaseline) {
+      run(
+          () -> {
+            RollbackWorkspaceTick.run(
+                System.getenv("AURIGA_COMPAT_WORKSPACE_CLASSES"),
+                store,
+                inputs,
+                clock,
+                node,
+                session);
+            return null;
+          });
+      assertEquals(before, snapshot.get());
+    }
   }
 
   private UUID saveMemberOpen(UUID member, SharedDshBinding binding) {

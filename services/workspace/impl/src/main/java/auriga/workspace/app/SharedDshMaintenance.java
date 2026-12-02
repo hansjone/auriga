@@ -272,7 +272,7 @@ public final class SharedDshMaintenance {
     return store
         .jdbc
         .queryForList(
-            "SELECT m.*,o.state AS operation_state,o.action,o.archive_id,o.archive_expires_at,o.failure_code AS operation_failure FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id WHERE m.tenant_id=? AND m.batch_id=? ORDER BY m.member_id",
+            "SELECT m.*,CASE WHEN q.operation_id IS NOT NULL AND q.phase<>'confirmed' THEN 'preparing' ELSE o.state END AS operation_state,o.action,o.archive_id,o.archive_expires_at,o.failure_code AS operation_failure FROM shared_dsh_maintenance m LEFT JOIN shared_dsh_operation o ON o.tenant_id=m.tenant_id AND o.id=m.operation_id LEFT JOIN shared_dsh_legacy_purge q ON q.tenant_id=m.tenant_id AND q.operation_id=m.operation_id WHERE m.tenant_id=? AND m.batch_id=? ORDER BY m.member_id",
             store.tenant(),
             batch)
         .stream()
