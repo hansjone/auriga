@@ -79,10 +79,11 @@ async function select(
   wrapper: ReturnType<typeof view>,
   manifest = body,
   bytes: string | Uint8Array = 'zip',
+  filename = 'setup.exe',
 ) {
   for (const [index, value] of [
     file(JSON.stringify(manifest), 'release.json'),
-    file(bytes, 'setup.exe'),
+    file(bytes, filename),
   ].entries()) {
     const input = wrapper.findAll('input[type="file"]')[index]!;
     Object.defineProperty(input.element, 'files', {
@@ -373,6 +374,7 @@ it('按真实渠道上报统计已更新、未更新、失败和回退，旧登�
   const report = (version: string, channel: string, result?: string) => ({
     status: 'active',
     clientVersion: version,
+    platform: 'win32/x64',
     desktopReport: {
       clientVersion: version,
       channel,
@@ -401,5 +403,90 @@ it('按真实渠道上报统计已更新、未更新、失败和回退，旧登�
   expect(wrapper.find('[data-test="failed"]').text()).toContain('2');
   expect(wrapper.find('[data-test="rolled-back"]').text()).toContain('1');
   expect(wrapper.find('[data-test="unreported"]').text()).toContain('1');
+  wrapper.unmount();
+});
+
+it('Linux 公测的安装包通过预检并按同平台和渠道回查', async () => {
+  const linux = { ...body, platform: 'linux-x64' };
+  api.get.mockImplementation(async (path) =>
+    path === base ? ledger : path.includes('/latest') ? linux : { items: [] },
+  );
+  const wrapper = view();
+  await flushPromises();
+  await select(wrapper, linux, 'zip', 'auriga-linux-x64.tar.gz');
+  await confirm(wrapper);
+  expect(api.request).toHaveBeenCalledTimes(2);
+  const latest = api.get.mock.calls.find(([path]) =>
+    path.includes('/latest'),
+  )![0];
+  expect(
+    new globalThis.URL(latest, 'https://example.com').searchParams.get(
+      'platform',
+    ),
+  ).toBe('linux-x64');
+  expect(
+    new globalThis.URL(latest, 'https://example.com').searchParams.get(
+      'channel',
+    ),
+  ).toBe('beta');
+  expect(wrapper.text()).toContain('latest 自检通过');
+  wrapper.unmount();
+});
+it.each([
+  ['linux-x64', 'setup.exe'],
+  ['win-x64', 'archive.tar.gz'],
+  ['linux-x64', 'bad.gz'],
+])('拒绝 %s 清单与 %s 安装包组合', async (platform, name) => {
+  const wrapper = view();
+  await flushPromises();
+  await select(wrapper, { ...body, platform }, 'zip', name);
+  expect(api.request).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+
+it('台账区分 Linux 与 Windows 同渠道策略，忽略放错平台的最新记录', async () => {
+  const linux = {
+    ...body,
+    platform: 'linux-x64',
+    version: '4.5.6',
+    sequence: 8,
+  };
+  api.get.mockImplementation(async (path) =>
+    path === base
+      ? {
+          ...ledger,
+          platforms: {
+            'win-x64': { beta: body },
+            'linux-x64': {
+              beta: linux,
+              stable: { ...body, channel: 'stable' },
+            },
+          },
+          items: [{ manifest: linux, withdrawn: false }],
+        }
+      : { items: [] },
+  );
+  const wrapper = view();
+  await flushPromises();
+  const linuxChannels = wrapper
+    .findAll('.channel')
+    .filter((node) => node.text().includes('Linux x64'));
+  expect(linuxChannels).toHaveLength(2);
+  expect(linuxChannels[0]!.text()).toContain('暂无生效版本');
+  expect(linuxChannels[1]!.text()).toContain('4.5.6');
+  expect(linuxChannels[1]!.text()).toContain('25%');
+  expect(wrapper.get('.release h3').text()).toContain('Linux x64');
+  await wrapper.get('.release button').trigger('click');
+  expect(api.delete).toHaveBeenCalledWith(base + '/8');
+  wrapper.unmount();
+});
+it('Linux 发布后即使旧服务返回 Windows 同版同渠道清单也会提示回查失败', async () => {
+  const linux = { ...body, platform: 'linux-x64' };
+  const wrapper = view();
+  await flushPromises();
+  await select(wrapper, linux, 'zip', 'archive.tar.gz');
+  await confirm(wrapper);
+  expect(wrapper.text()).toContain('latest 自检未通过');
+  expect(wrapper.text()).toContain('发行已发布');
   wrapper.unmount();
 });

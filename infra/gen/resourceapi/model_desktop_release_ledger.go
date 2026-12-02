@@ -25,8 +25,10 @@ type DesktopReleaseLedger struct {
 	// SHA256 of registered Ed25519 SPKI DER. Public metadata only.
 	PublicKeyFingerprint *string `json:"publicKeyFingerprint,omitempty" validate:"regexp=^[a-f0-9]{64}$"`
 	// Base64 Ed25519 SPKI DER registered on the platform. No private key.
-	PublicKeySpki        *string                       `json:"publicKeySpki,omitempty"`
-	Channels             *DesktopReleaseLedgerChannels `json:"channels,omitempty"`
+	PublicKeySpki *string                       `json:"publicKeySpki,omitempty"`
+	Channels      *DesktopReleaseLedgerChannels `json:"channels,omitempty"`
+	// Latest downloadable release for each target platform and channel. Channels without a release are omitted.
+	Platforms            map[string]DesktopReleaseLedgerPlatformsValue `json:"platforms,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -241,6 +243,38 @@ func (o *DesktopReleaseLedger) SetChannels(v DesktopReleaseLedgerChannels) {
 	o.Channels = &v
 }
 
+// GetPlatforms returns the Platforms field value if set, zero value otherwise.
+func (o *DesktopReleaseLedger) GetPlatforms() map[string]DesktopReleaseLedgerPlatformsValue {
+	if o == nil || IsNil(o.Platforms) {
+		var ret map[string]DesktopReleaseLedgerPlatformsValue
+		return ret
+	}
+	return o.Platforms
+}
+
+// GetPlatformsOk returns a tuple with the Platforms field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *DesktopReleaseLedger) GetPlatformsOk() (map[string]DesktopReleaseLedgerPlatformsValue, bool) {
+	if o == nil || IsNil(o.Platforms) {
+		return map[string]DesktopReleaseLedgerPlatformsValue{}, false
+	}
+	return o.Platforms, true
+}
+
+// HasPlatforms returns a boolean if a field has been set.
+func (o *DesktopReleaseLedger) HasPlatforms() bool {
+	if o != nil && !IsNil(o.Platforms) {
+		return true
+	}
+
+	return false
+}
+
+// SetPlatforms gets a reference to the given map[string]DesktopReleaseLedgerPlatformsValue and assigns it to the Platforms field.
+func (o *DesktopReleaseLedger) SetPlatforms(v map[string]DesktopReleaseLedgerPlatformsValue) {
+	o.Platforms = v
+}
+
 func (o DesktopReleaseLedger) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -268,6 +302,9 @@ func (o DesktopReleaseLedger) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.Channels) {
 		toSerialize["channels"] = o.Channels
+	}
+	if !IsNil(o.Platforms) {
+		toSerialize["platforms"] = o.Platforms
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -297,6 +334,7 @@ func (o *DesktopReleaseLedger) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "publicKeyFingerprint")
 		delete(additionalProperties, "publicKeySpki")
 		delete(additionalProperties, "channels")
+		delete(additionalProperties, "platforms")
 		o.AdditionalProperties = additionalProperties
 	}
 

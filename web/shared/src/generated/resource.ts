@@ -540,7 +540,7 @@ export interface paths {
     /** @description Read release ledger, registered signing public key and actual channel latest with publisher-tenant admin permission. No recent step-up required. */
     get: operations['listDesktopReleases'];
     put?: never;
-    /** @description Admin session and recent step-up required. Upload EXE bytes and a base64url UTF-8 signed manifest in X-Desktop-Manifest. Signature and whole package digest verified before publication. Strictly increasing sequence and version. Signed bytes use integer canonical JSON; independent offline Ed25519 key. */
+    /** @description Admin session and recent step-up required. Upload installer bytes for the signed platform (.exe for win-x64, .tar.gz for linux-x64) and a base64url UTF-8 signed manifest in X-Desktop-Manifest. Signature and whole package digest verified before publication. The sequence increases globally across platforms and channels. Version policy is checked for the signed platform and channel. Signed bytes use integer canonical JSON; independent offline Ed25519 key. */
     post: operations['publishDesktopRelease'];
     delete?: never;
     options?: never;
@@ -991,7 +991,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Read-only signature and current sequence/channel policy validation. Does not publish, reserve a sequence, upload EXE bytes or require recent step-up. Publication rechecks under the ledger lock. Supports HTTP browsers without WebCrypto. */
+    /** @description Read-only signature and current sequence/channel policy validation. Does not publish, reserve a sequence, upload installer bytes or require recent step-up. Publication rechecks under the ledger lock. Supports HTTP browsers without WebCrypto. */
     post: operations['preflightDesktopRelease'];
     delete?: never;
     options?: never;
@@ -1500,8 +1500,8 @@ export interface components {
       packageId: string;
       /** @enum {string} */
       channel: 'stable' | 'beta';
-      /** @constant */
-      platform: 'win-x64';
+      /** @enum {string} */
+      platform: 'win-x64' | 'linux-x64';
       /** Format: int64 */
       sizeBytes: number;
       sha256: string;
@@ -1542,10 +1542,17 @@ export interface components {
       publicKeyFingerprint?: string;
       /** @description Base64 Ed25519 SPKI DER registered on the platform. No private key. */
       publicKeySpki?: string;
-      /** @description Actual public latest per channel, omitted when no downloadable release exists. Expired manifests remain visible, clients enforce notAfter. */
+      /** @description Windows latest release per channel. Expired manifests remain visible; clients enforce notAfter. */
       channels?: {
         stable?: components['schemas']['DesktopManifest'];
         beta?: components['schemas']['DesktopManifest'];
+      };
+      /** @description Latest downloadable release for each target platform and channel. Channels without a release are omitted. */
+      platforms?: {
+        [key: string]: {
+          stable?: components['schemas']['DesktopManifest'];
+          beta?: components['schemas']['DesktopManifest'];
+        };
       };
     };
     /** @description Unified plugin/skill/tool manifest; plugin uses npm tgz and v2 detached signatures. Tool delivery remains gated. */
@@ -6631,6 +6638,7 @@ export interface operations {
     parameters: {
       query?: {
         channel?: 'stable' | 'beta';
+        platform?: 'win-x64' | 'linux-x64';
       };
       header?: never;
       path?: never;
