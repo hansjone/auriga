@@ -12,6 +12,50 @@ import {
 import { createSettingsStore } from '../../src/settings/store.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
 
+test('desktop restart requires an admitted same-origin settings request and a ready tray', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-restart-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let rejected;
+  let ready = false;
+  let calls = 0;
+  const desktop = {
+    status: () => ({ restartRequired: ready, canRestart: true }),
+    restart: async () => {
+      calls++;
+      return ready;
+    },
+  };
+  const handler = createSettingsHandler({
+    store: await createSettingsStore(dir),
+    auth: { requestRejection: () => rejected },
+    activeOrigin: '',
+    desktop: () => desktop,
+  });
+  const restart = () =>
+    request('desktop', {
+      method: 'POST',
+      origin: 'http://localhost:3000',
+      body: { action: 'restart' },
+      headers: {
+        'content-type': 'application/json',
+        'x-auriga-settings': '1',
+      },
+    });
+  rejected = 401;
+  assert.equal((await send(handler, restart())).status, 401);
+  rejected = undefined;
+  const cross = restart();
+  cross.headers.origin = 'https://other.example.com';
+  assert.equal((await send(handler, cross)).status, 403);
+  assert.equal(calls, 0);
+  assert.equal((await send(handler, restart())).status, 409);
+  ready = true;
+  assert.equal((await send(handler, restart())).status, 202);
+  assert.equal(calls, 2);
+  const read = await send(handler, request('desktop'));
+  assert.deepEqual(JSON.parse(read.body), { desktop: desktop.status() });
+});
+
 for (const mode of ['connect', 'managed'])
   test(
     'native owner control import works offline with same-origin admission: ' +

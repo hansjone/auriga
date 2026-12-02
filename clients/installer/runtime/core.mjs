@@ -1995,6 +1995,16 @@ async function launchLocked({
       session,
       notify: notifySharedRestart,
       attach: async (child) => {
+        if (control?.requestUpdateRestart) {
+          child.on('message', (message) => {
+            if (
+              message?.aurigaDesktop === 'update-restart' &&
+              !control.requested &&
+              existsSync(join(root, 'desktop-pending', 'release.json'))
+            )
+              control.requestUpdateRestart();
+          });
+        }
         if (shellAuth) await attachShellAuth(shellAuth, child);
       },
       start: () =>
@@ -2028,6 +2038,9 @@ async function launchLocked({
                 ...env,
                 AURIGA_DESKTOP_ROOT: root,
                 AURIGA_DESKTOP_RUNTIME: join(dir, 'auriga/runtime/update.mjs'),
+                AURIGA_DESKTOP_TRAY_UPDATE: control?.requestUpdateRestart
+                  ? '1'
+                  : '',
                 AURIGA_DESKTOP_PROXY_RUNTIME: join(
                   dir,
                   'auriga/runtime/network-proxy.mjs',

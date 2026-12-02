@@ -129,11 +129,13 @@ try {
     if (result.partial) process.exitCode = 3;
   } else if (command === 'launch') {
     const tray = values['stdin-control'] === true;
+    const updateRestartKey = process.env.AURIGA_TRAY_UPDATE_RESTART_KEY;
+    delete process.env.AURIGA_TRAY_UPDATE_RESTART_KEY;
     try {
       process.exitCode = await launch({
         root: values.root,
         args: positional,
-        ...(tray ? { control: createControl() } : {}),
+        ...(tray ? { control: createControl({ updateRestartKey }) } : {}),
       });
     } finally {
       // DSH may also end on its own; an open control pipe must not keep us alive.

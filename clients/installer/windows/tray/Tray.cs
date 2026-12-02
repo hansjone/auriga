@@ -290,7 +290,7 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer checkTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer pendingTimer = new System.Windows.Forms.Timer();
     Process launcher;
-    string dshUrl, platformState, platformReason, availableVersion, pendingVersion, lastBalloonKind, logFile, updateStageText;
+    string dshUrl, platformState, platformReason, availableVersion, pendingVersion, logFile, updateStageText, updateRestartKey;
     readonly object updateLock = new object();
     readonly object logLock = new object();
     Process updateWorker;
@@ -338,12 +338,6 @@ sealed class TrayApp : ApplicationContext
         icon.ContextMenuStrip = menu;
         menu.Opening += delegate { SyncCurrentVersionIfChanged(); UpdateMenu(); };
         icon.MouseDoubleClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenAuriga(); };
-        icon.BalloonTipClicked += delegate
-        {
-            if (lastBalloonKind == "available" && availableVersion != null) DownloadUpdate();
-            else if (restartRequired) RestartForUpdate();
-            else if (availableVersion != null) DownloadUpdate();
-        };
         icon.Visible = true;
         checkTimer.Tick += delegate
         {
@@ -363,9 +357,6 @@ sealed class TrayApp : ApplicationContext
             {
                 restartRequired = true;
                 pendingVersion = nextPendingVersion;
-                string ver = string.IsNullOrEmpty(pendingVersion) ? "" : (" " + pendingVersion);
-                lastBalloonKind = "restart";
-                icon.ShowBalloonTip(10000, Desktop.Brand, "新版本" + ver + " 已准备就绪。点击此处重启 Auriga 完成更新。", ToolTipIcon.Info);
             }
             else if (queued && !busy && !updateApplying)
             {
@@ -639,6 +630,9 @@ sealed class TrayApp : ApplicationContext
         dshUrl = null; platformState = null; platformReason = null;
         var start = Desktop.NodeStart(root, "launch --root " + Desktop.Quote(root) + " --stdin-control -- --no-open --port 12721");
         start.RedirectStandardInput = true;
+        // DSH output also reaches stdout. Only accept the launcher-owned event.
+        updateRestartKey = Guid.NewGuid().ToString("N");
+        start.EnvironmentVariables["AURIGA_TRAY_UPDATE_RESTART_KEY"] = updateRestartKey;
         try
         {
             launcher = Process.Start(start);
@@ -760,6 +754,12 @@ sealed class TrayApp : ApplicationContext
     void OnEvent(Dictionary<string, object> e)
     {
         string kind = Desktop.Str(e, "event");
+        if (kind == "update-restart")
+        {
+            if (updateRestartKey != null && Desktop.Str(e, "key") == updateRestartKey)
+                RestartForUpdate();
+            return;
+        }
         if (kind == "dsh")
         {
             if (Desktop.Str(e, "state") == "stopped")
@@ -1029,11 +1029,6 @@ sealed class TrayApp : ApplicationContext
                         {
                             DownloadUpdate(false);
                         }
-                        else
-                        {
-                            lastBalloonKind = "available";
-                            icon.ShowBalloonTip(8000, Desktop.Brand, (required ? "必须更新：" : "发现新版本 ") + availableVersion + "。点击此处或托盘菜单“立即更新”。", required ? ToolTipIcon.Warning : ToolTipIcon.Info);
-                        }
                     }
                     else if (restartRequired && manual)
                     {
@@ -1054,7 +1049,6 @@ sealed class TrayApp : ApplicationContext
     void DownloadUpdate(bool background, bool manual = false)
     {
         if (busy) return;
-        bool wasRestartRequired = restartRequired;
         manualDownloadPending = manual || !background;
         downloadingUpdate = true;
         downloadDetail = "正在下载更新包…";
@@ -1131,13 +1125,6 @@ sealed class TrayApp : ApplicationContext
                     pendingVersion = Desktop.Str(last, "pendingVersion") ?? pendingVersion;
                     UpdateMenu();
                     if (notifyUser) ConfirmPreparedUpdate();
-                    else if (!wasRestartRequired)
-                    {
-                        // Avoid repeated notification spam when silently superseding an earlier pending version.
-                        string ver = string.IsNullOrEmpty(pendingVersion) ? "" : (" " + pendingVersion);
-                        lastBalloonKind = "restart";
-                        icon.ShowBalloonTip(10000, Desktop.Brand, "新版本" + ver + " 已准备就绪。点击此处重启 Auriga 完成更新。", ToolTipIcon.Info);
-                    }
                 }
                 else if (!cancelled)
                 {

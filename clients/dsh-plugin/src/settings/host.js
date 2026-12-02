@@ -205,6 +205,8 @@ export function createSettingsHandler({
       }
       if (req.method === 'GET' && path === '/auriga/settings/state')
         return json(200, snapshot());
+      if (req.method === 'GET' && path === '/auriga/settings/desktop')
+        return json(200, { desktop: desktop?.()?.status() ?? null });
       if (write && path === '/auriga/settings/network-control') {
         if (
           req.headers['content-type']?.split(';')[0].trim() !==
@@ -391,6 +393,11 @@ export function createSettingsHandler({
         if (input.action === 'check') return json(200, await updater.check());
         if (input.action === 'update') return json(202, updater.beginUpdate());
         if (input.action === 'cancel') return json(200, updater.cancel());
+        if (input.action === 'restart' && updater.restart) {
+          if (!(await updater.restart()))
+            return json(409, { reason: 'unavailable' });
+          return json(202, updater.status());
+        }
         return json(400, { reason: 'invalidSettings' });
       }
       if (path === '/auriga/settings/test') {

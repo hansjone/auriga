@@ -19,19 +19,22 @@ window.__ModuleLoader__.load({
     const IconSettingsOutlineMedium = probe('IconSettingsOutlineMedium');
     const IconUserOutlineMedium = probe('IconUserOutlineMedium');
     const IconEllipsisOutlineMedium = probe('IconEllipsisOutlineMedium');
+    const IconDownloadOutlineMedium = probe('IconDownloadOutlineMedium');
     const h = React.createElement;
     const NS = 'auriga.shell';
     const PANEL_ID = 'auriga-team';
     const ELEMENT = 'auriga-team-panel';
     const loadedPanels = new WeakMap();
     const zh = {
-      updateAvailable: '发现桌面新版',
-      updateRequired: '当前版本已停用，请更新并重启',
-      updateNow: '更新',
-      updateCancel: '取消下载',
-      updateDownloading: '正在下载',
-      updateRestart: '更新已准备好，请关闭并重新打开 Auriga DSH',
-      updateFailed: '更新失败，旧版和数据已保留，请重试',
+      updateAvailable: '新版本',
+      updateRequired: '需要更新',
+      updateDownloading: '下载中',
+      updatePreparing: '准备中',
+      updateRestart: '安装并重启',
+      updateReady: '待重启',
+      updateReopen: '关闭并重新打开 Auriga DSH 以安装更新',
+      updateFailed: '更新失败，点击重试',
+      updateRetry: '重试更新',
       loginOtherWindow:
         '\u5df2\u5728\u5176\u4ed6\u7a97\u53e3\u767b\u5f55\u4e2d',
       loginWindowUnsupported:
@@ -262,8 +265,6 @@ window.__ModuleLoader__.load({
       overviewNetworkOn: '就绪',
       overviewNetworkOff: '未就绪',
       overviewLocalOnly: '本地功能仍可用，部分云平台功能暂不可用。',
-      overviewUpdateTitle: '发现新版本',
-      overviewUpdateAction: '前往更新',
       overviewConsentTitle: '待处理授权请求',
       overviewConsentAction: '去处理',
       overviewConsentDetail: ' 项',
@@ -290,15 +291,15 @@ window.__ModuleLoader__.load({
       gotoOverview: '前往概览',
     };
     const en = {
-      updateAvailable: 'Desktop update available',
-      updateRequired:
-        'This version is no longer supported. Update and restart.',
-      updateNow: 'Update',
-      updateCancel: 'Cancel download',
+      updateAvailable: 'New version',
+      updateRequired: 'Update required',
       updateDownloading: 'Downloading',
-      updateRestart: 'Update ready. Close and reopen Auriga DSH.',
-      updateFailed:
-        'Update failed. Previous version and data preserved. Retry.',
+      updatePreparing: 'Preparing',
+      updateRestart: 'Install and restart',
+      updateReady: 'Restart pending',
+      updateReopen: 'Close and reopen Auriga DSH to install the update',
+      updateFailed: 'Update failed. Click to retry',
+      updateRetry: 'Retry update',
       loginOtherWindow: 'Sign-in is active in another window',
       loginWindowUnsupported:
         'This browser cannot coordinate sign-in windows. Use browser sign-in from the tray.',
@@ -549,8 +550,6 @@ window.__ModuleLoader__.load({
       overviewNetworkOff: 'Not ready',
       overviewLocalOnly:
         'Local features remain available; some cloud features are temporarily unavailable.',
-      overviewUpdateTitle: 'Update available',
-      overviewUpdateAction: 'Go to update',
       overviewConsentTitle: 'Pending authorization requests',
       overviewConsentAction: 'Review',
       overviewConsentDetail: ' items',
@@ -736,6 +735,18 @@ window.__ModuleLoader__.load({
 .auriga-account-card-refresh{flex:none;display:flex;align-items:center}
 .auriga-account-card-status{margin-top:14px;padding-top:4px;border-top:1px solid var(--auriga-line)}
 .auriga-account-card-status .auriga-setting-row.is-status:last-child{border-bottom:0}
+.auriga-sidebar-footer{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.auriga-sidebar-footer[data-collapsed]{flex-direction:column-reverse;gap:4px}
+.auriga-sidebar-update{--auriga-update-color:var(--dsw-alias-brand-primary,#6096f5);box-sizing:border-box;min-height:28px;max-width:60%;display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;padding:0 7px;border:1px solid color-mix(in srgb,var(--auriga-update-color) 32%,transparent);border-radius:6px;background:color-mix(in srgb,var(--auriga-update-color) 8%,transparent);color:var(--auriga-update-color);font:inherit;font-size:12px;line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums}
+button.auriga-sidebar-update{cursor:pointer}
+button.auriga-sidebar-update:hover{background:color-mix(in srgb,var(--auriga-update-color) 16%,transparent)}
+button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.auriga-sidebar-update[data-error]{--auriga-update-color:var(--dsw-alias-label-secondary,CanvasText)}
+.auriga-sidebar-update[data-collapsed]{width:36px;max-width:none;padding:0}
+.auriga-sidebar-update-label{overflow:hidden;text-overflow:ellipsis}
+.auriga-sidebar-update-spinner{box-sizing:border-box;width:12px;height:12px;flex:none;border:1px solid currentColor;border-right-color:transparent;border-radius:50%;animation:auriga-sidebar-update-spin 1s linear infinite}
+@keyframes auriga-sidebar-update-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.auriga-sidebar-update-spinner{animation:none}}
 .auriga-platform-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
 .auriga-platform-card-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 .auriga-platform-card-brand{display:flex;align-items:center;gap:10px;min-width:0}
@@ -2682,62 +2693,104 @@ window.__ModuleLoader__.load({
             emit();
           }, 4000);
         };
+        const desktopListeners = new Set();
+        let desktopSnapshot = null;
+        let desktopPolling;
+        let desktopActionPending = false;
+        const setDesktopSnapshot = (value) => {
+          desktopSnapshot = value;
+          for (const listener of desktopListeners) listener(value);
+        };
+        const readDesktopUpdate = async (action, signal) => {
+          const response = await fetch(localURL('auriga/settings/desktop'), {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            signal,
+            ...(action
+              ? {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Auriga-Settings': '1',
+                  },
+                  body: JSON.stringify({ action }),
+                }
+              : {}),
+          });
+          if (!response.ok) throw failure();
+          const result = await response.json();
+          return action ? result : result.desktop;
+        };
+        const desktopAction = async (action) => {
+          if (desktopActionPending || disposed) return;
+          desktopActionPending = true;
+          setDesktopSnapshot({ ...desktopSnapshot, action });
+          try {
+            const value = await readDesktopUpdate(action);
+            if (!disposed) setDesktopSnapshot(value);
+          } catch {
+            if (!disposed)
+              setDesktopSnapshot({
+                ...desktopSnapshot,
+                action: undefined,
+                error: 'updateFailed',
+              });
+          } finally {
+            desktopActionPending = false;
+          }
+        };
         function useDesktopUpdate() {
-          const [desktop, setDesktop] = React.useState(null);
-          const read = async (action, signal) => {
-            const response = await fetch(
-              localURL(
-                action ? 'auriga/settings/desktop' : 'auriga/settings/state',
-              ),
-              {
-                credentials: 'same-origin',
-                cache: 'no-store',
-                redirect: 'error',
-                signal,
-                ...(action
-                  ? {
-                      method: 'POST',
-                      headers: {
-                        'Content-Type': 'application/json',
-                        'X-Auriga-Settings': '1',
-                      },
-                      body: JSON.stringify({ action }),
-                    }
-                  : {}),
-              },
-            );
-            if (!response.ok) throw failure();
-            const result = await response.json();
-            return action ? result : result.desktop;
-          };
+          const [desktop, setDesktop] = React.useState(desktopSnapshot);
           React.useEffect(() => {
-            let live = true;
-            const controller = new AbortController();
-            const refresh = () =>
-              read(undefined, controller.signal)
-                .then((value) => {
-                  if (live && !disposed) setDesktop(value);
-                })
-                .catch(() => {});
-            void refresh();
-            const timer = setInterval(refresh, 5000);
+            if (
+              !['127.0.0.1', '[::1]', 'localhost'].includes(
+                window.location.hostname,
+              )
+            )
+              return;
+            desktopListeners.add(setDesktop);
+            setDesktop(desktopSnapshot);
+            if (!desktopPolling) {
+              const controller = new AbortController();
+              let updating = false;
+              const refresh = async () => {
+                if (updating || desktopActionPending || disposed) return;
+                const previous = desktopSnapshot;
+                updating = true;
+                try {
+                  const value = await readDesktopUpdate(
+                    undefined,
+                    controller.signal,
+                  );
+                  if (
+                    !controller.signal.aborted &&
+                    !disposed &&
+                    previous === desktopSnapshot
+                  )
+                    setDesktopSnapshot(value);
+                } catch {
+                  // Keep the last display on transient failures.
+                } finally {
+                  updating = false;
+                }
+              };
+              void refresh();
+              const timer = setInterval(refresh, 2000);
+              desktopPolling = () => {
+                controller.abort();
+                clearInterval(timer);
+              };
+            }
             return () => {
-              live = false;
-              controller.abort();
-              clearInterval(timer);
+              desktopListeners.delete(setDesktop);
+              if (!desktopListeners.size) {
+                desktopPolling?.();
+                desktopPolling = undefined;
+              }
             };
           }, []);
-          const action = async (value) => {
-            try {
-              setDesktop(await read(value));
-            } catch {
-              setDesktop((previous) => ({
-                ...previous,
-                error: 'updateFailed',
-              }));
-            }
-          };
-          return [desktop, action];
+          return desktop;
         }
         const identityListeners = new Set();
         const subscribeIdentity = (listener) => {
@@ -5165,7 +5218,6 @@ window.__ModuleLoader__.load({
         function OverviewHome({
           shell,
           uac,
-          desktop,
           pendingCount = 0,
           onNavigate,
           onLogin,
@@ -5328,21 +5380,6 @@ window.__ModuleLoader__.load({
             },
           ];
           const notices = [];
-          if (desktop?.available && !desktop.required) {
-            notices.push({
-              id: 'desktop-update',
-              title: t('overviewUpdateTitle'),
-              detail: desktop.available.version,
-              action: h(
-                Action,
-                {
-                  primary: true,
-                  onClick: () => onNavigate('settings'),
-                },
-                t('overviewUpdateAction'),
-              ),
-            });
-          }
           if (pendingCount > 0) {
             notices.push({
               id: 'pending-consent',
@@ -5443,7 +5480,7 @@ window.__ModuleLoader__.load({
           );
         }
         function Main({ renderSlot } = {}) {
-          const [desktop, desktopAction] = useDesktopUpdate();
+          const desktop = useDesktopUpdate();
           const host = useHostState();
           const [phase, retry] = useBootstrap(true);
           const [authRequired, setAuthRequired] = React.useState(false);
@@ -5646,52 +5683,6 @@ window.__ModuleLoader__.load({
             );
           const resourceTab = tab === 'market' || tab === 'mine';
           const banners = [
-            desktop &&
-              (desktop.required ||
-                desktop.restartRequired ||
-                desktop.error ||
-                desktop.downloading) &&
-              h(
-                'section',
-                {
-                  key: 'desktop-update',
-                  role: desktop.required ? 'alert' : 'status',
-                  className: 'auriga-shell-status auriga-banner',
-                },
-                h(
-                  'span',
-                  null,
-                  t(
-                    desktop.required
-                      ? 'updateRequired'
-                      : desktop.restartRequired
-                        ? 'updateRestart'
-                        : desktop.error
-                          ? 'updateFailed'
-                          : desktop.downloading
-                            ? 'updateDownloading'
-                            : 'updateAvailable',
-                  ),
-                  desktop.available && ' · ' + desktop.available.version,
-                ),
-                desktop.downloading &&
-                  h('progress', {
-                    max: desktop.totalBytes,
-                    value: desktop.downloadedBytes,
-                  }),
-                !desktop.restartRequired &&
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      onClick: () =>
-                        desktopAction(
-                          desktop.downloading ? 'cancel' : 'update',
-                        ),
-                    },
-                    t(desktop.downloading ? 'updateCancel' : 'updateNow'),
-                  ),
-              ),
             host.toast &&
               h(
                 'div',
@@ -5719,7 +5710,6 @@ window.__ModuleLoader__.load({
               h(OverviewHome, {
                 shell,
                 uac: local ? uac : undefined,
-                desktop,
                 pendingCount: inboxBadge,
                 phase,
                 retry,
@@ -5969,6 +5959,17 @@ window.__ModuleLoader__.load({
           const local = ['127.0.0.1', '[::1]', 'localhost'].includes(
             window.location.hostname,
           );
+          const desktop = useDesktopUpdate();
+          const footer = (account) =>
+            h(
+              'div',
+              {
+                className: 'auriga-sidebar-footer',
+                'data-collapsed': !wide || undefined,
+              },
+              account,
+              desktopUpdateControl(desktop, wide),
+            );
           const [open, setOpen] = React.useState(false);
           const [busy, setBusy] = React.useState(false);
           const trigger = React.useRef(null);
@@ -6115,33 +6116,35 @@ window.__ModuleLoader__.load({
               ),
           );
           if (signedOutClick)
-            return h(
-              'div',
-              {
-                className: 'auriga-launcher-root',
-                style: {
-                  display: 'flex',
-                  flexDirection: wide ? 'row' : 'column',
-                  alignItems: 'center',
-                },
-              },
-              triggerButton,
-              openSettings &&
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'auriga-launcher-trigger',
-                    'data-collapsed': 'true',
-                    'aria-label': t('launcherSettings'),
-                    title: t('launcherSettings'),
-                    style: { flexShrink: 0 },
-                    onClick: openSettings,
+            return footer(
+              h(
+                'div',
+                {
+                  className: 'auriga-launcher-root',
+                  style: {
+                    display: 'flex',
+                    flexDirection: wide ? 'row' : 'column',
+                    alignItems: 'center',
                   },
-                  IconSettingsOutlineMedium
-                    ? h(IconSettingsOutlineMedium, { size: 16 })
-                    : '⚙',
-                ),
+                },
+                triggerButton,
+                openSettings &&
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'auriga-launcher-trigger',
+                      'data-collapsed': 'true',
+                      'aria-label': t('launcherSettings'),
+                      title: t('launcherSettings'),
+                      style: { flexShrink: 0 },
+                      onClick: openSettings,
+                    },
+                    IconSettingsOutlineMedium
+                      ? h(IconSettingsOutlineMedium, { size: 16 })
+                      : '⚙',
+                  ),
+              ),
             );
           const items = [
             {
@@ -6174,49 +6177,152 @@ window.__ModuleLoader__.load({
             }
           };
           if (HostMenu)
-            return h(
-              'div',
-              { className: 'auriga-launcher-root' },
-              h(HostMenu, {
-                open,
-                side: 'top',
-                portal: true,
-                autoFocus: true,
-                className: 'auriga-launcher-anchor',
-                anchor: triggerButton,
-                items,
-                onClose: () => setOpen(false),
-                onSelect,
-              }),
-            );
-          return h(
-            'div',
-            { className: 'auriga-launcher-root' },
-            triggerButton,
-            open &&
+            return footer(
               h(
                 'div',
-                {
-                  className: 'auriga-launcher-fallback-menu',
-                  role: 'menu',
-                  'aria-label': t('launcherMenu'),
-                },
-                ...items.map((item) =>
-                  h(
-                    'button',
-                    {
-                      key: item.id,
-                      type: 'button',
-                      role: 'menuitem',
-                      className: 'auriga-launcher-fallback-item',
-                      disabled: !!item.disabled,
-                      onClick: () => onSelect(item.id),
-                    },
-                    item.label,
+                { className: 'auriga-launcher-root' },
+                h(HostMenu, {
+                  open,
+                  side: 'top',
+                  portal: true,
+                  autoFocus: true,
+                  className: 'auriga-launcher-anchor',
+                  anchor: triggerButton,
+                  items,
+                  onClose: () => setOpen(false),
+                  onSelect,
+                }),
+              ),
+            );
+          return footer(
+            h(
+              'div',
+              { className: 'auriga-launcher-root' },
+              triggerButton,
+              open &&
+                h(
+                  'div',
+                  {
+                    className: 'auriga-launcher-fallback-menu',
+                    role: 'menu',
+                    'aria-label': t('launcherMenu'),
+                  },
+                  ...items.map((item) =>
+                    h(
+                      'button',
+                      {
+                        key: item.id,
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'auriga-launcher-fallback-item',
+                        disabled: !!item.disabled,
+                        onClick: () => onSelect(item.id),
+                      },
+                      item.label,
+                    ),
                   ),
                 ),
-              ),
+            ),
           );
+        }
+        function desktopUpdateControl(desktop, wide) {
+          if (desktop && !desktop.confirmationRequired) {
+            const downloading =
+              desktop.downloading ||
+              (desktop.transferActive && desktop.phase === 'downloading');
+            const working =
+              downloading ||
+              desktop.transferActive ||
+              desktop.action ||
+              (desktop.busy && (desktop.available || desktop.required));
+            const ready = desktop.restartRequired;
+            const failed = !!desktop.error;
+            const label = t(
+              downloading
+                ? 'updateDownloading'
+                : working
+                  ? 'updatePreparing'
+                  : failed && (!ready || desktop.canRestart)
+                    ? 'updateRetry'
+                    : ready
+                      ? desktop.canRestart
+                        ? 'updateRestart'
+                        : 'updateReady'
+                      : desktop.required
+                        ? 'updateRequired'
+                        : 'updateAvailable',
+            );
+            if (
+              working ||
+              ready ||
+              failed ||
+              desktop.available ||
+              desktop.required
+            ) {
+              const percentage =
+                downloading &&
+                Number.isFinite(desktop.downloadedBytes) &&
+                desktop.totalBytes > 0
+                  ? Math.min(
+                      100,
+                      Math.max(
+                        0,
+                        Math.floor(
+                          (100 * desktop.downloadedBytes) / desktop.totalBytes,
+                        ),
+                      ),
+                    )
+                  : undefined;
+              const action = working
+                ? undefined
+                : ready
+                  ? desktop.canRestart && 'restart'
+                  : desktop.available
+                    ? 'update'
+                    : 'check';
+              const title = working
+                ? label
+                : ready && !desktop.canRestart
+                  ? t('updateReopen')
+                  : failed
+                    ? t('updateFailed')
+                    : label;
+              return h(
+                action ? 'button' : 'span',
+                {
+                  className: 'auriga-sidebar-update',
+                  'data-collapsed': !wide || undefined,
+                  'data-error': !working && failed ? true : undefined,
+                  title,
+                  'aria-label': label,
+                  ...(action
+                    ? { type: 'button', onClick: () => desktopAction(action) }
+                    : working
+                      ? { role: 'progressbar', 'aria-valuenow': percentage }
+                      : { role: 'status' }),
+                },
+                working
+                  ? (wide || percentage === undefined) &&
+                      h('span', {
+                        className: 'auriga-sidebar-update-spinner',
+                        'aria-hidden': true,
+                      })
+                  : IconDownloadOutlineMedium
+                    ? h(IconDownloadOutlineMedium, {
+                        size: 14,
+                        'aria-hidden': true,
+                      })
+                    : h('span', { 'aria-hidden': true }, '↓'),
+                (percentage !== undefined || wide) &&
+                  h(
+                    'span',
+                    { className: 'auriga-sidebar-update-label' },
+                    percentage === undefined ? label : percentage + '%',
+                  ),
+              );
+            }
+          }
+          return null;
         }
         effect(() => {
           try {

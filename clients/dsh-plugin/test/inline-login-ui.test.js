@@ -1069,6 +1069,67 @@ test('Auriga settings are accessible from its own panel without a native setting
   }
 });
 
+test('desktop updates stay in the sidebar as availability, byte progress, restart and retry', async () => {
+  let desktop = null;
+  let reads = 0;
+  const actions = [];
+  const f = await fixture(async (url, init = {}) => {
+    if (!String(url).endsWith('/auriga/settings/desktop'))
+      return { ok: false, status: 404 };
+    if (init.method === 'POST') {
+      actions.push(JSON.parse(init.body).action);
+      if (actions.at(-1) === 'update')
+        desktop = {
+          ...desktop,
+          transferActive: true,
+          phase: 'downloading',
+          downloadedBytes: 8,
+          totalBytes: 100,
+        };
+      return { ok: true, json: async () => desktop };
+    }
+    reads++;
+    return { ok: true, json: async () => ({ desktop }) };
+  });
+  const update = async (wide = true) =>
+    all(await f.renderLauncher({ wide })).find(
+      (node) => node.props.className === 'auriga-sidebar-update',
+    );
+  const refresh = async (value) => {
+    desktop = value;
+    await [...f.intervals.values()].find(({ ms }) => ms === 2000).fn();
+  };
+  try {
+    assert.equal(await update(), undefined);
+    const main = await f.renderMain();
+    assert.equal(reads, 1, 'the sidebar and Auriga panel share one poller');
+    assert.deepEqual(Array.from(main.props.banners), []);
+    await refresh({ available: { version: '2.0' } });
+    const available = await update();
+    assert.equal(available.props['aria-label'], '新版本');
+    await available.props.onClick();
+    const progress = await update();
+    assert.equal(progress.props.role, 'progressbar');
+    assert.equal(progress.props['aria-valuenow'], 8);
+    assert.match(text(progress), /8%/);
+    const collapsed = await update(false);
+    assert.equal(collapsed.props['data-collapsed'], true);
+    assert.equal(text(collapsed).trim(), '8%');
+    await refresh({ required: true, restartRequired: true, canRestart: true });
+    const ready = await update();
+    assert.equal(ready.props['aria-label'], '安装并重启');
+    await ready.props.onClick();
+    assert.deepEqual(actions, ['update', 'restart']);
+    assert.deepEqual(Array.from((await f.renderMain()).props.banners), []);
+    await refresh({ error: 'updateFailed', available: { version: '2.0' } });
+    assert.equal((await update()).props['aria-label'], '重试更新');
+    await refresh({ confirmationRequired: true });
+    assert.equal(await update(), undefined);
+  } finally {
+    f.close();
+  }
+});
+
 test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar, name, empNo and sign-in/out actions', async () => {
   const requests = [];
   let uacState = {
