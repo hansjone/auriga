@@ -60,6 +60,14 @@ export async function apply(ctx, config) {
     config,
     mode === 'managed' ? {} : { nativeAuth: localNativeAuth },
   );
+  if (mode !== 'managed' && process.env.AURIGA_MEMWIKI_HOME) {
+    try {
+      const { installMemory } = await import('../memwiki/lib/host.js');
+      await installMemory(ctx);
+    } catch (error) {
+      logEvent('WARN', 'desktop memory host install failed', {}, error);
+    }
+  }
   try {
     // If the user still has the standalone dream-skin plugin installed, skip
     // our host routes so the two persistence APIs / cleanups do not fight.

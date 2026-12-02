@@ -2,10 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { runInNewContext } from 'node:vm'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { parse } from 'yaml'
 import { initVault } from '../src/core/vault.ts'
 import { Store } from '../src/core/store.ts'
 import { appendLog } from '../src/core/log.ts'
@@ -13,6 +11,7 @@ import { SecretStore } from '../src/secrets/store.ts'
 import { plainProtector } from '../src/secrets/protector.ts'
 import { MemwikiSettingsService } from '../src/dsh/service.ts'
 import { API } from '../src/dsh/protocol.ts'
+import { memoryMcpConfig } from '../src/dsh/host.ts'
 import { allowedRequest, handleSettingsRequest, makeRoutes } from '../src/dsh/routes.ts'
 import { readDshConfig, writeDshConfig, dshConfigFile, vaultKey } from '../src/dsh/config-store.ts'
 import { temporary, config, code } from './helpers.ts'
@@ -177,24 +176,21 @@ test('settings request guard rejects cross-origin and non-loopback requests', ()
   assert.equal(allowedRequest('127.0.0.1', { origin: 'http://localhost' }), false)
 })
 
-test('DSH patch loads the host plugin by package name and passes only explicit location overrides to MCP', async t => {
+test('Auriga memory passes only explicit location and runtime overrides to its MCP bridge', async t => {
   const home = await temporary(t)
-  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }] }) as Array<{ insert: Array<{ id: string; name: string; config?: { env: string } }> }>
-  const host = patch[0].insert.find(row => row.id === 'memwiki-host')!
-  const mcp = patch[0].insert.find(row => row.id === 'memwiki')!
-  const env: Record<string, string> = {}
-  const fakeProcess = {
-    cwd: () => path.resolve('.'), env,
-    getBuiltinModule: (id: string) => id === 'node:os' ? { homedir: () => home } : process.getBuiltinModule(id),
-  }
-  // A computed file path as the row name broke DSH's plugin inventory; keep the package name.
-  assert.equal(host.name, 'dsh-memwiki')
-  const expression = mcp.config!.env
-  assert.equal(runInNewContext(expression, { process: fakeProcess }).MEMWIKI_DIR, undefined)
-  env.DSH_HOME = path.join(home, 'auriga-data')
-  env.AURIGA_MEMWIKI_HOME = env.DSH_HOME
-  env.MEMWIKI_DIR = path.join(home, 'env')
-  const forwarded = runInNewContext(expression, { process: fakeProcess })
-  assert.equal(forwarded.MEMWIKI_DIR, env.MEMWIKI_DIR)
-  assert.equal(forwarded.AURIGA_MEMWIKI_HOME, env.DSH_HOME)
+  assert.deepEqual(memoryMcpConfig({}).env, { MEMWIKI_AGENT: 'dsh' })
+  const data = path.join(home, 'auriga-data')
+  const external = path.join(home, '外部 Vault')
+  const runtime = path.join(home, 'runtime', 'git')
+  const mcp = memoryMcpConfig({
+    DSH_HOME: data, AURIGA_MEMWIKI_HOME: data, MEMWIKI_DIR: external,
+    AURIGA_GIT_RUNTIME: runtime, MEMWIKI_AGENT: 'other', UNRELATED: 'ignored',
+  })
+  assert.equal(mcp.command, process.execPath)
+  assert.equal(path.basename(mcp.args[0]), 'cli.js')
+  assert.equal(mcp.args[1], 'serve')
+  assert.deepEqual(mcp.env, {
+    DSH_HOME: data, AURIGA_MEMWIKI_HOME: data, MEMWIKI_DIR: external,
+    AURIGA_GIT_RUNTIME: runtime, MEMWIKI_AGENT: 'dsh',
+  })
 })

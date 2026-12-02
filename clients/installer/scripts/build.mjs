@@ -555,12 +555,9 @@ export async function build(args) {
   // The offline release entry imports this module before its isolated workspace
   // has dependencies. Resolve Memwiki's locked esbuild only at packaging time.
   const { packageMemwiki } = await import('../../memwiki/package.mjs');
-  await packageMemwiki(memwiki);
+  await packageMemwiki(memwiki, join(core, 'browser-entry.js'));
   const appPackage = JSON.parse(readFileSync(anchor, 'utf8'));
   appPackage.dependencies['auriga-dsh'] = pluginPkg.version;
-  appPackage.dependencies['dsh-memwiki'] = JSON.parse(
-    readFileSync(join(memwiki, 'package.json'), 'utf8'),
-  ).version;
   writeFileSync(anchor, JSON.stringify(appPackage, null, 2) + '\n');
   const coreManifest = join(core, 'package.json');
   const corePackage = JSON.parse(readFileSync(coreManifest, 'utf8'));

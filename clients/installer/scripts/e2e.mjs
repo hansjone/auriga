@@ -28,7 +28,11 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchEnv } from '../runtime/core.mjs';
-import { DESKTOP_CORE_DIR, treeDigest } from '../runtime/verify.mjs';
+import {
+  DESKTOP_CORE_DIR,
+  DESKTOP_MEMWIKI_DIR,
+  treeDigest,
+} from '../runtime/verify.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, v, i, all) => {
@@ -68,6 +72,9 @@ const env = {
 };
 delete env.DSH_HOME;
 delete env.AURIGA_PLATFORM_ORIGIN;
+for (const key of Object.keys(env)) {
+  if (key.startsWith('MEMWIKI_')) delete env[key];
+}
 for (const d of ['home', 'appdata', 'local', 'temp'])
   mkdirSync(join(sandbox, d), { recursive: true });
 
@@ -294,6 +301,24 @@ try {
   const profile = join(dataHome, 'profiles', 'auriga');
   const versionDir = join(root, 'versions', first.id);
   const scoped = manifestOld.plugin.scope === 'installation';
+  const nativeMemory = existsSync(join(versionDir, DESKTOP_MEMWIKI_DIR));
+  if (args['require-native-memory'] === 'true')
+    check(nativeMemory, 'desktop core contains the native memory runtime');
+  if (nativeMemory) {
+    const app = join(versionDir, 'upstream/app');
+    check(
+      !Object.hasOwn(
+        readJson(join(app, 'package.json')).dependencies,
+        'dsh-memwiki',
+      ) &&
+        !existsSync(join(app, 'node_modules/dsh-memwiki')) &&
+        readFileSync(
+          join(versionDir, DESKTOP_CORE_DIR, 'browser-entry.js'),
+          'utf8',
+        ).includes("id: 'auriga-dsh/memwiki'"),
+      'memory page ships inside the Auriga browser entry',
+    );
+  }
   const profileCore = join(
     profile,
     'node_modules',
@@ -538,6 +563,26 @@ try {
   const defaultOrigin = expectOrigin ?? '';
   await withDsh(async (dsh) => {
     await pluginChecks(dsh, defaultOrigin, 'old');
+    if (nativeMemory) {
+      const path = '/auriga/memwiki/api/status';
+      const anonymous = await globalThis.fetch(dsh.base + path, {
+        redirect: 'manual',
+      });
+      check(
+        anonymous.status === 401 || anonymous.status === 403,
+        'memory routes require native admission',
+      );
+      const response = await dsh.call(path);
+      const state = await response.json();
+      check(
+        response.ok &&
+          state.status?.valid &&
+          sameWindowsPath(state.status.dir, join(dataHome, 'memwiki')),
+        'admitted desktop opens the persistent default memory vault',
+      );
+      const old = await dsh.call('/api/dsh-memwiki/status');
+      check(old.status === 404, 'retired memory host route is absent');
+    }
     if (expectOrigin) {
       const probe = await dsh.call('/auriga/settings/test', {
         method: 'POST',

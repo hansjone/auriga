@@ -8,16 +8,17 @@ import { temporary } from './helpers.ts'
 import { config } from './helpers.ts'
 import { initVault } from '../src/core/vault.ts'
 import { Memwiki } from '../src/memwiki.ts'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { Memwiki as PublicMemwiki } from '../src/index.ts'
 
 const exec = promisify(execFile)
 const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/cli.ts')
 const node = process.execPath
 
-async function run(args: string[], opts: { cwd?: string } = {}) {
+async function run(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
   const { stdout, stderr } = await exec(node, [cli, ...args], {
     cwd: opts.cwd,
-    env: { ...process.env, MEMWIKI_AGENT: 'test' },
+    env: { ...process.env, MEMWIKI_AGENT: 'test', ...opts.env },
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,
   })
@@ -90,6 +91,31 @@ test('cli --help runs', async () => {
   assert.match(stdout, /dsh-memwiki/)
   assert.match(stdout, /init/)
   assert.match(stdout, /serve/)
+})
+
+test('the public entry exposes the memory engine', () => {
+  assert.equal(PublicMemwiki, Memwiki)
+})
+
+test('Claude setup replaces standalone and embedded memory hooks without deleting unrelated hooks', async t => {
+  const home = await temporary(t)
+  const settings = path.join(home, '.claude', 'settings.json')
+  await mkdir(path.dirname(settings))
+  const other = { type: 'command', command: 'launch-unrelated-hook' }
+  await writeFile(settings, JSON.stringify({ hooks: { SessionStart: [
+    { matcher: 'startup', hooks: [other, { type: 'command', command: '"node" "C:\\Old Version\\dsh-memwiki\\lib\\cli.js" context --dir "C:\\Old Vault" --agent claude' }] },
+    { hooks: [{ type: 'command', command: '"node" "/old/node_modules/auriga-dsh/memwiki/lib/cli.js" context --dir "/old vault" --agent claude' }] },
+  ] } }))
+  const vault = path.join(home, '最终 Vault')
+  for (const dir of [path.join(home, '中间 Vault'), vault]) {
+    await run(['setup', 'claude', '--write', '--dir', dir], { env: { HOME: home, USERPROFILE: home } })
+  }
+  const groups = JSON.parse(await readFile(settings, 'utf8')).hooks.SessionStart
+  assert.deepEqual(groups[0], { matcher: 'startup', hooks: [other] })
+  assert.equal(groups.length, 2)
+  assert.match(groups[1].hooks[0].command, /最终 Vault/)
+  const mcp = JSON.parse(await readFile(path.join(home, '.claude.json'), 'utf8'))
+  assert.equal(mcp.mcpServers.memwiki.env.MEMWIKI_DIR, vault)
 })
 
 test('CLI merge/verify/feedback/usage operate on an isolated vault', async t => {
