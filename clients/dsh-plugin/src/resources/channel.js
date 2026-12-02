@@ -2,7 +2,7 @@ import { diagnoseResource, resourceFailure } from './diagnostics.js';
 import { resourceRequest } from './broker-transport.js';
 /* global AbortSignal */
 import { catalogRoutes, watchCatalogIdentity } from './catalog-routes.js';
-import { installSubmissionSkill } from './submission-skill.js';
+import { installBundledSkill } from './bundled-skill.js';
 import { installSubmissionTools } from './submission-tools.js';
 const prefix = '/auriga/resources';
 const uuid =
@@ -263,7 +263,7 @@ export function installResourceChannel(ctx, options) {
     return false;
   const handler = createResourceHandler({ ...options, ctx });
   if (options.desktopSubmission) {
-    installSubmissionSkill(ctx);
+    installBundledSkill(ctx, 'auriga-resource-submit');
     installSubmissionTools(ctx, {
       current: options.current,
       service: handler.memberService,

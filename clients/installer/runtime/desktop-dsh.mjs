@@ -270,15 +270,17 @@ if (mode === 'plugin') {
         throw new Error(
           'desktop memory failed its installation activation check',
         );
-      const memorySkill = await runtime.ctx.get('skills')?.get('memwiki');
-      if (
-        memorySkill?.provider !== coreName ||
-        memorySkill.source !== 'bundled' ||
-        !memorySkill.invocation.modelInvocable ||
-        !memorySkill.invocation.userInvocable ||
-        !memorySkill.content
-      )
-        throw new Error('desktop memory skill failed its activation check');
+      for (const name of ['memwiki', 'skill-creator']) {
+        const skill = await runtime.ctx.get('skills')?.get(name);
+        if (
+          skill?.provider !== coreName ||
+          skill.source !== 'bundled' ||
+          !skill.invocation.modelInvocable ||
+          !skill.invocation.userInvocable ||
+          !skill.content
+        )
+          throw new Error(`desktop skill ${name} failed its activation check`);
+      }
       console.log('auriga-core-active');
     } catch (error) {
       process.exitCode = 1;
