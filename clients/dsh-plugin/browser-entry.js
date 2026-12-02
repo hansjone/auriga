@@ -13300,7 +13300,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-appearance-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
 .auriga-appearance-page>:first-child{min-width:0}
 .auriga-appearance-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0 12px;border:1px solid var(--auriga-line);border-radius:8px;font-size:14px}
-.auriga-appearance-toggle .auriga-setting-switch:not([aria-checked=true]){background:var(--dsw-alias-bg-layer-3,GrayText)}
+.auriga-appearance-toggle .auriga-setting-switch:not([aria-checked=true]){background:color-mix(in srgb,var(--dsw-alias-label-secondary,CanvasText) 30%,var(--dsw-alias-bg-layer-1,Canvas));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-secondary,CanvasText) 45%,transparent)}
 .auriga-appearance-toggle .auriga-setting-switch:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,currentColor);outline-offset:2px}
 .auriga-appearance-toggle .auriga-setting-switch:disabled{opacity:.5;cursor:default}
 .auriga-memory-page{height:100%;min-height:0;overflow:auto;padding:clamp(12px,3vw,32px);box-sizing:border-box;container-type:inline-size}
