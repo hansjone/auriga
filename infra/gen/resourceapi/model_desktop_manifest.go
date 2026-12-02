@@ -13,7 +13,6 @@ package resourceapi
 import (
 	"encoding/json"
 	"fmt"
-	"time"
 )
 
 // checks if the DesktopManifest type satisfies the MappedNullable interface at compile time
@@ -30,14 +29,14 @@ type DesktopManifest struct {
 	SizeBytes            int64                     `json:"sizeBytes"`
 	Sha256               string                    `json:"sha256" validate:"regexp=^[a-f0-9]{64}$"`
 	MinimumVersion       string                    `json:"minimumVersion"`
-	PublishedAt          time.Time                 `json:"publishedAt"`
-	NotAfter             time.Time                 `json:"notAfter"`
+	PublishedAt          string                    `json:"publishedAt"`
+	NotAfter             string                    `json:"notAfter"`
 	Sequence             int64                     `json:"sequence"`
 	Notes                string                    `json:"notes"`
 	Signature            DesktopManifestSignature  `json:"signature"`
 	Components           DesktopManifestComponents `json:"components"`
 	RolloutPercentage    *int32                    `json:"rolloutPercentage,omitempty"`
-	RollbackFrom         *string                   `json:"rollbackFrom,omitempty"`
+	RollbackFrom         NullableString            `json:"rollbackFrom,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -47,7 +46,7 @@ type _DesktopManifest DesktopManifest
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewDesktopManifest(schema int32, product string, version string, packageId string, channel string, platform string, sizeBytes int64, sha256 string, minimumVersion string, publishedAt time.Time, notAfter time.Time, sequence int64, notes string, signature DesktopManifestSignature, components DesktopManifestComponents) *DesktopManifest {
+func NewDesktopManifest(schema int32, product string, version string, packageId string, channel string, platform string, sizeBytes int64, sha256 string, minimumVersion string, publishedAt string, notAfter string, sequence int64, notes string, signature DesktopManifestSignature, components DesktopManifestComponents) *DesktopManifest {
 	this := DesktopManifest{}
 	this.Schema = schema
 	this.Product = product
@@ -292,9 +291,9 @@ func (o *DesktopManifest) SetMinimumVersion(v string) {
 }
 
 // GetPublishedAt returns the PublishedAt field value
-func (o *DesktopManifest) GetPublishedAt() time.Time {
+func (o *DesktopManifest) GetPublishedAt() string {
 	if o == nil {
-		var ret time.Time
+		var ret string
 		return ret
 	}
 
@@ -303,7 +302,7 @@ func (o *DesktopManifest) GetPublishedAt() time.Time {
 
 // GetPublishedAtOk returns a tuple with the PublishedAt field value
 // and a boolean to check if the value has been set.
-func (o *DesktopManifest) GetPublishedAtOk() (*time.Time, bool) {
+func (o *DesktopManifest) GetPublishedAtOk() (*string, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -311,14 +310,14 @@ func (o *DesktopManifest) GetPublishedAtOk() (*time.Time, bool) {
 }
 
 // SetPublishedAt sets field value
-func (o *DesktopManifest) SetPublishedAt(v time.Time) {
+func (o *DesktopManifest) SetPublishedAt(v string) {
 	o.PublishedAt = v
 }
 
 // GetNotAfter returns the NotAfter field value
-func (o *DesktopManifest) GetNotAfter() time.Time {
+func (o *DesktopManifest) GetNotAfter() string {
 	if o == nil {
-		var ret time.Time
+		var ret string
 		return ret
 	}
 
@@ -327,7 +326,7 @@ func (o *DesktopManifest) GetNotAfter() time.Time {
 
 // GetNotAfterOk returns a tuple with the NotAfter field value
 // and a boolean to check if the value has been set.
-func (o *DesktopManifest) GetNotAfterOk() (*time.Time, bool) {
+func (o *DesktopManifest) GetNotAfterOk() (*string, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -335,7 +334,7 @@ func (o *DesktopManifest) GetNotAfterOk() (*time.Time, bool) {
 }
 
 // SetNotAfter sets field value
-func (o *DesktopManifest) SetNotAfter(v time.Time) {
+func (o *DesktopManifest) SetNotAfter(v string) {
 	o.NotAfter = v
 }
 
@@ -467,36 +466,47 @@ func (o *DesktopManifest) SetRolloutPercentage(v int32) {
 	o.RolloutPercentage = &v
 }
 
-// GetRollbackFrom returns the RollbackFrom field value if set, zero value otherwise.
+// GetRollbackFrom returns the RollbackFrom field value if set, zero value otherwise (both if not set or set to explicit null).
 func (o *DesktopManifest) GetRollbackFrom() string {
-	if o == nil || IsNil(o.RollbackFrom) {
+	if o == nil || IsNil(o.RollbackFrom.Get()) {
 		var ret string
 		return ret
 	}
-	return *o.RollbackFrom
+	return *o.RollbackFrom.Get()
 }
 
 // GetRollbackFromOk returns a tuple with the RollbackFrom field value if set, nil otherwise
 // and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
 func (o *DesktopManifest) GetRollbackFromOk() (*string, bool) {
-	if o == nil || IsNil(o.RollbackFrom) {
+	if o == nil {
 		return nil, false
 	}
-	return o.RollbackFrom, true
+	return o.RollbackFrom.Get(), o.RollbackFrom.IsSet()
 }
 
 // HasRollbackFrom returns a boolean if a field has been set.
 func (o *DesktopManifest) HasRollbackFrom() bool {
-	if o != nil && !IsNil(o.RollbackFrom) {
+	if o != nil && o.RollbackFrom.IsSet() {
 		return true
 	}
 
 	return false
 }
 
-// SetRollbackFrom gets a reference to the given string and assigns it to the RollbackFrom field.
+// SetRollbackFrom gets a reference to the given NullableString and assigns it to the RollbackFrom field.
 func (o *DesktopManifest) SetRollbackFrom(v string) {
-	o.RollbackFrom = &v
+	o.RollbackFrom.Set(&v)
+}
+
+// SetRollbackFromNil sets the value for RollbackFrom to be an explicit nil
+func (o *DesktopManifest) SetRollbackFromNil() {
+	o.RollbackFrom.Set(nil)
+}
+
+// UnsetRollbackFrom ensures that no value is present for RollbackFrom, not even an explicit nil
+func (o *DesktopManifest) UnsetRollbackFrom() {
+	o.RollbackFrom.Unset()
 }
 
 func (o DesktopManifest) MarshalJSON() ([]byte, error) {
@@ -527,8 +537,8 @@ func (o DesktopManifest) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.RolloutPercentage) {
 		toSerialize["rolloutPercentage"] = o.RolloutPercentage
 	}
-	if !IsNil(o.RollbackFrom) {
-		toSerialize["rollbackFrom"] = o.RollbackFrom
+	if o.RollbackFrom.IsSet() {
+		toSerialize["rollbackFrom"] = o.RollbackFrom.Get()
 	}
 
 	for key, value := range o.AdditionalProperties {

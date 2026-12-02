@@ -89,7 +89,7 @@ describe('portal invitation flow', () => {
         json(transaction({ type: 'complete', redirectTo: '/' })),
       );
     vi.stubGlobal('fetch', (input: string, init: RequestInit) =>
-      input === '/api/resource/v1/desktop/latest'
+      input.startsWith('/api/resource/v1/desktop/latest?')
         ? Promise.resolve(new Response('{}', { status: 404 }))
         : fetch(input, init),
     );
@@ -148,7 +148,7 @@ describe('portal invitation flow', () => {
     async (reason) => {
       const fetch = vi.fn().mockResolvedValue(json({ valid: false, reason }));
       vi.stubGlobal('fetch', (input: string, init: RequestInit) =>
-        input === '/api/resource/v1/desktop/latest'
+        input.startsWith('/api/resource/v1/desktop/latest?')
           ? Promise.resolve(new Response('{}', { status: 404 }))
           : fetch(input, init),
       );

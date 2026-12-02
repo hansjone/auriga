@@ -5438,6 +5438,19 @@
               ],
               "default": "stable"
             }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "win-x64",
+                "linux-x64"
+              ],
+              "default": "win-x64"
+            }
           }
         ]
       }
@@ -5589,7 +5602,7 @@
             }
           }
         },
-        "description": "Admin session and recent step-up required. Upload EXE bytes and a base64url UTF-8 signed manifest in X-Desktop-Manifest. Signature and whole package digest verified before publication. Strictly increasing sequence and version. Signed bytes use integer canonical JSON; independent offline Ed25519 key.",
+        "description": "Admin session and recent step-up required. Upload installer bytes for the signed platform (.exe for win-x64, .tar.gz for linux-x64) and a base64url UTF-8 signed manifest in X-Desktop-Manifest. Signature and whole package digest verified before publication. The sequence increases globally across platforms and channels. Version policy is checked for the signed platform and channel. Signed bytes use integer canonical JSON; independent offline Ed25519 key.",
         "parameters": [
           {
             "name": "X-Desktop-Manifest",
@@ -11830,7 +11843,7 @@
           "common.unavailable"
         ],
         "x-events": [],
-        "description": "Read-only signature and current sequence/channel policy validation. Does not publish, reserve a sequence, upload EXE bytes or require recent step-up. Publication rechecks under the ledger lock. Supports HTTP browsers without WebCrypto.",
+        "description": "Read-only signature and current sequence/channel policy validation. Does not publish, reserve a sequence, upload installer bytes or require recent step-up. Publication rechecks under the ledger lock. Supports HTTP browsers without WebCrypto.",
         "requestBody": {
           "required": true,
           "content": {
@@ -14314,7 +14327,10 @@
           },
           "platform": {
             "type": "string",
-            "const": "win-x64"
+            "enum": [
+              "win-x64",
+              "linux-x64"
+            ]
           },
           "sizeBytes": {
             "type": "integer",
@@ -14331,11 +14347,13 @@
           },
           "publishedAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "$comment": "auriga-preserve-signature-text"
           },
           "notAfter": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "$comment": "auriga-preserve-signature-text"
           },
           "sequence": {
             "type": "integer",
@@ -14402,44 +14420,40 @@
             ]
           }
         },
-        "allOf": [
-          {
-            "if": {
-              "properties": {
-                "schema": {
-                  "const": 2
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "rolloutPercentage",
-                "rollbackFrom"
-              ]
-            },
-            "else": {
-              "properties": {
-                "channel": {
-                  "const": "stable"
-                }
-              },
-              "not": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "rolloutPercentage"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "rollbackFrom"
-                    ]
-                  }
-                ]
-              }
+        "if": {
+          "properties": {
+            "schema": {
+              "const": 2
             }
           }
-        ]
+        },
+        "then": {
+          "required": [
+            "rolloutPercentage",
+            "rollbackFrom"
+          ]
+        },
+        "else": {
+          "properties": {
+            "channel": {
+              "const": "stable"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "rolloutPercentage"
+                ]
+              },
+              {
+                "required": [
+                  "rollbackFrom"
+                ]
+              }
+            ]
+          }
+        }
       },
       "DesktopReleaseItem": {
         "type": "object",
@@ -14486,13 +14500,28 @@
           },
           "channels": {
             "type": "object",
-            "description": "Actual public latest per channel, omitted when no downloadable release exists. Expired manifests remain visible, clients enforce notAfter.",
+            "description": "Windows latest release per channel. Expired manifests remain visible; clients enforce notAfter.",
             "properties": {
               "stable": {
                 "$ref": "#/components/schemas/DesktopManifest"
               },
               "beta": {
                 "$ref": "#/components/schemas/DesktopManifest"
+              }
+            }
+          },
+          "platforms": {
+            "type": "object",
+            "description": "Latest downloadable release for each target platform and channel. Channels without a release are omitted.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "stable": {
+                  "$ref": "#/components/schemas/DesktopManifest"
+                },
+                "beta": {
+                  "$ref": "#/components/schemas/DesktopManifest"
+                }
               }
             }
           }
