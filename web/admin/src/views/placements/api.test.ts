@@ -97,13 +97,19 @@ it('wires plan creation, read, replacement, start, progress and capacity to froz
     { signal, headers: { 'Idempotency-Key': 'key', 'If-Match': '"tag"' } },
   );
   await api.progress(planId, signal);
-  await api.capacity(signal);
+  await api.capacityStatus(signal);
+  await api.maintenanceImpacts(signal);
   expect(client.get).toHaveBeenCalledWith(
     base + '/placement-rebuild-plans/' + planId + '/progress',
     { signal, cache: 'no-store' },
   );
-  expect(client.get).toHaveBeenCalledWith(base + '/placement-capacity', {
-    signal,
-    cache: 'no-store',
-  });
+  for (const endpoint of [
+    'placement-capacity-status',
+    'placement-maintenance-impacts',
+  ]) {
+    expect(client.get).toHaveBeenCalledWith(base + '/' + endpoint, {
+      signal,
+      cache: 'no-store',
+    });
+  }
 });

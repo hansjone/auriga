@@ -462,18 +462,51 @@ func (p *Preparing) ReleaseCoordinator() *ReleaseActivation {
 func (p *Preparing) Stop(ctx context.Context, id string, grace time.Duration) error {
 	return p.Inner.Stop(ctx, id, grace)
 }
+
+// ResourceProcessStopped preserves the engine's whole-tree proof through the
+// Preparing adapter. Ordinary Inspect or cached status cannot replace it.
+func (p *Preparing) ResourceProcessStopped(ctx context.Context, id string) (bool, error) {
+	if verifier, ok := p.Inner.(interface {
+		ResourceProcessStopped(context.Context, string) (bool, error)
+	}); ok {
+		return verifier.ResourceProcessStopped(ctx, id)
+	}
+	return false, fmt.Errorf("execution tree stop proof unavailable")
+}
+
+// RemoveKeepingData removes the execution but retains both the instance layout
+// and its UID reservation. Reusing that UID could expose the retained files.
+func (p *Preparing) RemoveKeepingData(ctx context.Context, id string) error {
+	if driver, ok := p.Inner.(interface {
+		RemoveKeepingData(context.Context, string) error
+	}); ok {
+		return driver.RemoveKeepingData(ctx, id)
+	}
+	return fmt.Errorf("non-purging removal unavailable")
+}
+
 func (p *Preparing) Remove(ctx context.Context, id string) error {
+	if p.Layout == nil {
+		return fmt.Errorf("purging removal requires an instance layout")
+	}
 	if err := p.Inner.Remove(ctx, id); err != nil {
 		return err
 	}
+	// Never release an instance's UID while its private files may still exist.
+	// Partial progress is safe to retry: removing absent data and releasing an
+	// already removed reservation are both idempotent.
+	if err := p.Layout.Remove(id); err != nil {
+		return fmt.Errorf("purge instance layout: %w", err)
+	}
 	if p.Artifacts != nil {
-		_ = p.Artifacts.ReleaseAll(id)
+		if err := p.Artifacts.ReleaseAll(id); err != nil {
+			return fmt.Errorf("release instance artifacts: %w", err)
+		}
 	}
 	if p.UIDs != nil {
-		_ = p.UIDs.Release(id)
-	}
-	if p.Layout != nil {
-		_ = p.Layout.Remove(id)
+		if err := p.UIDs.Release(id); err != nil {
+			return fmt.Errorf("release instance UID: %w", err)
+		}
 	}
 	return nil
 }

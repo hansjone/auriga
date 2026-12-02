@@ -161,6 +161,9 @@ func (l *Layout) Remove(instanceID string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkInstancePurgeMounts(p.Root); err != nil {
+		return err
+	}
 	return os.RemoveAll(p.Root)
 }
 

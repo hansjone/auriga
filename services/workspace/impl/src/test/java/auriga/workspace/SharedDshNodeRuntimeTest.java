@@ -207,6 +207,46 @@ class SharedDshNodeRuntimeTest {
     }
   }
 
+  @Test
+  void archiveReceiptOnlyReachesAuthorityFromCapableReceivingStream() throws Exception {
+    var runtime = mock(SharedDshNodeRuntime.class);
+    try (var f = new Fixture(runtime)) {
+      var intent =
+          LegacyWorkspaceArchiveIntent.newBuilder()
+              .setSchemaVersion(1)
+              .setNodeId(f.node.toString())
+              .setOperationId(UUID.randomUUID().toString())
+              .setStoppedGeneration(9)
+              .build();
+      var copied =
+          LegacyWorkspaceArchiveReceipt.newBuilder()
+              .setIntent(intent)
+              .setArchiveDigest("sha256:" + "a".repeat(64))
+              .build();
+      var frame = SessionRequest.newBuilder().setLegacyWorkspaceArchiveReceipt(copied).build();
+      when(runtime.pendingLegacyArchive(f.node)).thenReturn(Optional.of(intent));
+      when(runtime.pendingLegacyArchive(f.otherNode)).thenReturn(Optional.empty());
+      var notCapable = f.connect(f.node, false);
+      assertTrue(
+          notCapable.frames.stream().noneMatch(SessionResponse::hasLegacyWorkspaceArchiveIntent));
+      verify(runtime, never()).pendingLegacyArchive(f.node);
+      notCapable.input.onCompleted();
+      var other = f.connect(f.otherNode, false, true);
+      other.input.onNext(frame);
+      verify(runtime, never()).recordLegacyArchive(any(), any(), any());
+      var original = f.connect(f.node, false, true);
+      assertTrue(
+          original.frames.stream()
+              .anyMatch(
+                  r ->
+                      r.hasLegacyWorkspaceArchiveIntent()
+                          && r.getLegacyWorkspaceArchiveIntent().equals(intent)));
+      when(runtime.recordLegacyArchive(f.node, intent, copied)).thenReturn(true);
+      original.input.onNext(frame);
+      verify(runtime).recordLegacyArchive(f.node, intent, copied);
+    }
+  }
+
   static SessionRequest receipt(SharedDshRuntimeIntent command, Clock clock) {
     return SessionRequest.newBuilder()
         .setSharedDshRuntimeReceipt(
@@ -401,6 +441,10 @@ class SharedDshNodeRuntimeTest {
     }
 
     Peer connect(UUID id, boolean capable) {
+      return connect(id, capable, false);
+    }
+
+    Peer connect(UUID id, boolean capable, boolean archiveCapable) {
       var peer = new Peer();
       var context =
           Context.current()
@@ -422,6 +466,8 @@ class SharedDshNodeRuntimeTest {
         hello
             .putLabels(SharedDshNodeRuntime.CAPABILITY, SharedDshNodeRuntime.PREPARATION)
             .putLabels(SharedDshNodeRuntime.PROCESS_CAPABILITY, SharedDshNodeRuntime.PROCESS);
+      if (archiveCapable)
+        hello.putLabels(SharedDshNodeRuntime.LEGACY_ARCHIVE_CAPABILITY, "copy-v1");
       peer.input.onNext(SessionRequest.newBuilder().setHello(hello).build());
       peer.input.onNext(
           SessionRequest.newBuilder().setInventory(Inventory.getDefaultInstance()).build());

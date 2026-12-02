@@ -71,6 +71,8 @@ const defs = {
     sessionPolicy: enumeration('discard'),
     filePolicy: enumeration('archive-and-reset'),
   }),
+  DshFreshSharedRequest: object({ purgeLegacyInstanceId: id }),
+  DshEmptyPoolRecoveryAccepted: object({ poolId: id, stopId: id, state: enumeration('stopping') }),
   DshRebuildMemberProgress: object(
     {
       memberId: id,
@@ -78,6 +80,7 @@ const defs = {
       revision: integer(1),
       sessionsDiscarded: { type: 'boolean' },
       workspaceEmpty: { type: 'boolean' },
+      legacyPurgeState: enumeration('authorized', 'queued', 'confirmed', 'failed'),
       state: enumeration(
         'accepted',
         'fencing',
@@ -96,7 +99,7 @@ const defs = {
         'recovery-required',
       ),
     },
-    ['operationId', 'failureCode'],
+    ['operationId', 'failureCode', 'legacyPurgeState'],
   ),
   DshRebuildProgress: object({
     planId: id,
@@ -118,6 +121,27 @@ const defs = {
     workspaceInodesPerMember: { type: 'integer', const: 100000 },
     accepting: { type: 'boolean' },
   }),
+  DshPoolCapacityStatus: object({
+    pools: array('DshPoolObservation'),
+  }),
+  DshPoolObservation: object(
+    {
+      physicalInstanceId: id,
+      mode: ref('DshInstanceMode'),
+      state: enumeration('pending', 'ready', 'blocked'),
+      registered: integer(),
+      active: integer(),
+      memory: ref('DshPoolMemoryObservation'),
+    },
+    ['memory'],
+  ),
+  DshPoolMemoryObservation: object({
+    observedAt: integer(),
+    validUntil: integer(),
+    usedBytes: integer(),
+    limitBytes: integer(1),
+  }),
+  DshMaintenanceImpacts: object({ impacts: array('GuardianImpact') }),
   DshCapacitySnapshot: object({
     observedAt: integer(),
     validUntil: integer(),
@@ -319,12 +343,44 @@ const paths = {
       true,
     ),
   },
+  '/admin/shared-pools/{poolId}/recover-empty': {
+    post: (() => {
+      const recovery = operation(
+        'requestDshEmptyPoolRecovery', '请求节点重新验证并恢复无会话历史的共享池',
+        'DshEmptyPoolRecoveryAccepted', [parameter('poolId'), parameter('Idempotency-Key', 'header')],
+        'DshEmptyPoolRecoveryAccepted', true,
+      );
+      delete recovery.requestBody; // Authorization refers to the exact pool in the URL.
+      return recovery;
+    })(),
+  },
+  '/admin/placement-rebuild-plans/{planId}/operations/{operationId}/fresh-shared': {
+    post: operation(
+      'requestDshFreshSharedWorkspace', '授权新建空共享工作区并在入口就绪后清理指定旧独享实例',
+      'DshRebuildProgress', [parameter('planId'), parameter('operationId'), ...writes],
+      'DshFreshSharedRequest', true,
+    ),
+  },
   '/admin/placement-rebuild-plans/{planId}/progress': {
     get: operation(
       'getDshRebuildProgress',
       '读取逐成员持久化进度',
       'DshRebuildProgress',
       [parameter('planId')],
+    ),
+  },
+  '/admin/placement-capacity-status': {
+    get: operation(
+      'getDshPlacementCapacityStatus',
+      '读取池状态及可用的逐池权威内存观测',
+      'DshPoolCapacityStatus',
+    ),
+  },
+  '/admin/placement-maintenance-impacts': {
+    get: operation(
+      'getDshPlacementMaintenanceImpacts',
+      '独立于内存观测读取持久化全池影响',
+      'DshMaintenanceImpacts',
     ),
   },
   '/admin/placement-capacity': {

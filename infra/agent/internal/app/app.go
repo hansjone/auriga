@@ -233,7 +233,12 @@ func runAgent(args []string, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
+	archive, err := legacyArchive(cfg, driverName, rec)
+	if err != nil {
+		return err
+	}
 	sess := conn.New(conn.Config{
+		LegacyArchive: archive,
 		AgentDir:      cfg.AgentDir(),
 		AgentVersion:  cfg.AgentVersion,
 		ControlURL:    cfg.ControlEndpoint,

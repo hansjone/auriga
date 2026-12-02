@@ -360,6 +360,12 @@ public final class NodeSessions implements AutoCloseable {
     final Map<String, Long> memoryCommittedUntil = new HashMap<>();
     final Set<MemoryWaiter> memoryWaiters = ConcurrentHashMap.newKeySet();
     boolean sharedPreparation;
+    boolean legacyArchive;
+    boolean emptyPoolRecovery;
+    EmptySharedPoolRecoveryIntent poolRecoveryInFlight;
+    long poolRecoveryWaitUntil;
+    LegacyWorkspaceArchiveIntent legacyArchiveInFlight;
+    long legacyArchiveWaitUntil;
     final LinkedHashMap<UUID, SharedDshNodeRuntime.Delivery> sharedInFlight = new LinkedHashMap<>();
     UUID sharedCursor;
     UUID sharedViewCursor;
@@ -453,6 +459,14 @@ public final class NodeSessions implements AutoCloseable {
                             node));
                 hello = true;
                 sharedPreparation = SharedDshNodeRuntime.supports(h);
+                emptyPoolRecovery = SharedDshNodeRuntime.supportsEmptyRecovery(h);
+                legacyArchive =
+                    h.getOs().equals("linux")
+                        && h.getDriversList().contains(RuntimeKind.RUNTIME_KIND_DOCKER)
+                        && "copy-v1"
+                            .equals(
+                                h.getLabelsOrDefault(
+                                    SharedDshNodeRuntime.LEGACY_ARCHIVE_CAPABILITY, ""));
                 responses.add(
                     SessionResponse.newBuilder()
                         .setWelcome(
@@ -532,6 +546,26 @@ public final class NodeSessions implements AutoCloseable {
                       sharedInFlight.remove(sent.id());
                       break;
                     }
+                  }
+                } else if (request.hasEmptySharedPoolRecoveryReceipt()
+                    && sharedRuntime != null
+                    && emptyPoolRecovery
+                    && poolRecoveryInFlight != null) {
+                  if (sharedRuntime.acceptEmptyPoolRecovery(
+                      node, poolRecoveryInFlight, request.getEmptySharedPoolRecoveryReceipt())) {
+                    poolRecoveryInFlight = null;
+                    poolRecoveryWaitUntil = 0;
+                  }
+                } else if (request.hasLegacyWorkspaceArchiveReceipt()
+                    && sharedRuntime != null
+                    && legacyArchive) {
+                  if (legacyArchiveInFlight != null
+                      && sharedRuntime.recordLegacyArchive(
+                          node,
+                          legacyArchiveInFlight,
+                          request.getLegacyWorkspaceArchiveReceipt())) {
+                    legacyArchiveInFlight = null;
+                    legacyArchiveWaitUntil = 0;
                   }
                 } else if (request.hasSharedDshResourceReport()
                     && sharedRuntime != null
@@ -624,6 +658,33 @@ public final class NodeSessions implements AutoCloseable {
                   for (var delivery : deliveries.claim(node, holder, inFlight.keySet())) {
                     inFlight.put(delivery.id(), delivery);
                     frames.add(delivery.message());
+                  }
+                  long now = workspace.clock.instant().getEpochSecond();
+                  if (sharedRuntime != null && emptyPoolRecovery && now >= poolRecoveryWaitUntil) {
+                    try {
+                      poolRecoveryInFlight =
+                          sharedRuntime.pendingEmptyPoolRecovery(node).orElse(null);
+                    } catch (AurigaException unavailable) {
+                      poolRecoveryInFlight = null;
+                    }
+                    if (poolRecoveryInFlight != null) {
+                      poolRecoveryWaitUntil = now + 130;
+                      frames.add(
+                          SessionResponse.newBuilder()
+                              .setEmptySharedPoolRecoveryIntent(poolRecoveryInFlight)
+                              .build());
+                    }
+                  }
+                  if (sharedRuntime != null && legacyArchive && now >= legacyArchiveWaitUntil) {
+                    legacyArchiveInFlight = sharedRuntime.pendingLegacyArchive(node).orElse(null);
+                    if (legacyArchiveInFlight != null) {
+                      legacyArchiveWaitUntil =
+                          now + SharedDshNodeRuntime.LEGACY_ARCHIVE_ATTEMPT_SECONDS;
+                      frames.add(
+                          SessionResponse.newBuilder()
+                              .setLegacyWorkspaceArchiveIntent(legacyArchiveInFlight)
+                              .build());
+                    }
                   }
                   if (sharedRuntime != null && sharedPreparation) {
                     var batch = sharedRuntime.pending(node, sharedCursor);

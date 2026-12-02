@@ -294,6 +294,32 @@ func (s *Store) DeleteDesired(instanceID string) error {
 	})
 }
 
+// DeleteDesiredThrough removes local state only if desired was not superseded
+// while the worker cleaned up the older execution.
+func (s *Store) DeleteDesiredThrough(instanceID string, generation int64) (bool, error) {
+	removed := false
+	err := s.db.Update(func(tx *bbolt.Tx) error {
+		key := []byte(instanceID)
+		if raw := tx.Bucket(bucketDesired).Get(key); raw != nil {
+			var desired nodev1.InstanceSpec
+			if err := proto.Unmarshal(raw, &desired); err != nil {
+				return err
+			}
+			if desired.GetGeneration() > generation {
+				return nil
+			}
+		}
+		for _, bucket := range [][]byte{bucketDesired, bucketActual, bucketStartup} {
+			if err := tx.Bucket(bucket).Delete(key); err != nil {
+				return err
+			}
+		}
+		removed = true
+		return nil
+	})
+	return removed, err
+}
+
 // ListDesiredIDs returns all instance ids with a desired spec.
 func (s *Store) ListDesiredIDs() ([]string, error) {
 	var ids []string

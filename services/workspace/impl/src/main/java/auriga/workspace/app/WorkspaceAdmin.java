@@ -128,6 +128,44 @@ public final class WorkspaceAdmin {
         });
   }
 
+  // Caller must hold the tenant lock and persist the stopped generation in the same transaction.
+  static void queueDeletion(
+      auriga.workspace.persistence.WorkspaceStore store,
+      Map<String, Object> row,
+      long generation,
+      boolean purge,
+      UUID actor,
+      java.time.Clock clock) {
+    UUID id = (UUID) row.get("id");
+    store.jdbc.update(
+        "UPDATE workspace_job SET done=true WHERE tenant_id=? AND instance_id=? AND NOT done",
+        store.tenant(),
+        id);
+    store.jdbc.update(
+        "UPDATE instance SET deleted=true,purge_data=?,ready=false,phase=CASE WHEN node_id IS NULL THEN 'absent' ELSE 'deleting' END,deletion_actor=?,deletion_event_sent=(node_id IS NULL),updated_at=? WHERE tenant_id=? AND id=?",
+        purge,
+        actor,
+        time(clock.instant()),
+        store.tenant(),
+        id);
+    if (row.get("node_id") != null) {
+      var command =
+          DeleteInstance.newBuilder()
+              .setInstanceId(id.toString())
+              .setGeneration(generation)
+              .setPurgeData(purge)
+              .build();
+      store.jdbc.update(
+          "INSERT INTO workspace_job(id,tenant_id,instance_id,kind,due_at,command,generation) VALUES(?,?,?,'delete',?,?,?)",
+          UuidV7.next(clock),
+          store.tenant(),
+          id,
+          time(clock.instant()),
+          command.toByteArray(),
+          generation);
+    }
+  }
+
   public void delete(UUID id, boolean purge, UUID actor) {
     store.tx(
         () -> {
@@ -142,34 +180,7 @@ public final class WorkspaceAdmin {
                   .setGeneration(previous.getGeneration() + 1)
                   .setDesired(DesiredState.DESIRED_STATE_STOPPED)
                   .build());
-          store.jdbc.update(
-              "UPDATE workspace_job SET done=true WHERE tenant_id=? AND instance_id=? AND NOT done",
-              store.tenant(),
-              id);
-          store.jdbc.update(
-              "UPDATE instance SET deleted=true,purge_data=?,ready=false,phase=CASE WHEN node_id IS NULL THEN 'absent' ELSE 'deleting' END,deletion_actor=?,deletion_event_sent=(node_id IS NULL),updated_at=? WHERE tenant_id=? AND id=?",
-              purge,
-              actor,
-              time(service.clock.instant()),
-              store.tenant(),
-              id);
-          if (row.get("node_id") != null) {
-            long generation = previous.getGeneration() + 1;
-            var command =
-                DeleteInstance.newBuilder()
-                    .setInstanceId(id.toString())
-                    .setGeneration(generation)
-                    .setPurgeData(purge)
-                    .build();
-            store.jdbc.update(
-                "INSERT INTO workspace_job(id,tenant_id,instance_id,kind,due_at,command,generation) VALUES(?,?,?,'delete',?,?,?)",
-                UuidV7.next(service.clock),
-                store.tenant(),
-                id,
-                time(service.clock.instant()),
-                command.toByteArray(),
-                generation);
-          }
+          queueDeletion(store, row, previous.getGeneration() + 1, purge, actor, service.clock);
           if (row.get("node_id") == null)
             service.publish(
                 "instance.deleted",

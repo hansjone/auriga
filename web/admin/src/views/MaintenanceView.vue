@@ -71,7 +71,7 @@ watch(
         {{ t(item.label) }}
       </button>
     </div>
-    <PlacementAdministration :panel="panel" :wizard="wizard" />
+    <PlacementAdministration :key="panel" :panel="panel" :wizard="wizard" />
   </RuntimeModuleShell>
 </template>
 

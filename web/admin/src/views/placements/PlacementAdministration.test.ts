@@ -8,7 +8,8 @@ const mock = vi.hoisted(() => ({
   candidates: vi.fn(),
   preflight: vi.fn(),
   membership: vi.fn(),
-  capacity: vi.fn(),
+  capacityStatus: vi.fn(),
+  maintenanceImpacts: vi.fn(),
   create: vi.fn(),
   plan: vi.fn(),
   update: vi.fn(),
@@ -107,12 +108,8 @@ beforeEach(() => {
   mock.membership.mockResolvedValue({
     permissions: ['workspace.placements.read', 'workspace.placements.write'],
   });
-  mock.capacity.mockResolvedValue({
-    observedAt: Math.floor(Date.now() / 1000),
-    validUntil: Math.floor(Date.now() / 1000) + 60,
-    pools: [],
-    impacts: [],
-  });
+  mock.capacityStatus.mockResolvedValue({ pools: [] });
+  mock.maintenanceImpacts.mockResolvedValue({ impacts: [] });
   mock.plan.mockResolvedValue({ data: plan, etag: '"opaque-plan"' });
   mock.create.mockResolvedValue(plan);
   mock.update.mockResolvedValue(plan);
@@ -135,7 +132,8 @@ it('does not read capacity without permission', async () => {
   mock.membership.mockResolvedValue({ permissions: [] });
   const w = await view();
   await flushPromises();
-  expect(mock.capacity).not.toHaveBeenCalled();
+  expect(mock.capacityStatus).not.toHaveBeenCalled();
+  expect(mock.maintenanceImpacts).not.toHaveBeenCalled();
   expect(w.find('[role=alert]').exists()).toBe(false);
   expect(w.find('fieldset').exists()).toBe(false);
   expect(mock.candidates).not.toHaveBeenCalled();
@@ -159,7 +157,7 @@ it('shows migration history alone and opens the wizard without stacking both', a
   wizard.unmount();
 });
 it('keeps capacity error codes in technical details only', async () => {
-  mock.capacity.mockRejectedValue(
+  mock.capacityStatus.mockRejectedValue(
     new ApiError({
       status: 404,
       title: 'missing',
@@ -170,7 +168,7 @@ it('keeps capacity error codes in technical details only', async () => {
   await flushPromises();
   const alert = w.get('[role=alert]');
   expect(alert.text()).toContain('无法加载池容量');
-  expect(alert.text()).toContain('请求未完成');
+  expect(alert.text()).toContain('容量未知');
   expect(alert.find('.admin-async-state__title').text()).not.toContain(
     'common.not_found',
   );
@@ -178,27 +176,28 @@ it('keeps capacity error codes in technical details only', async () => {
   w.unmount();
 });
 it('renders normal capacity pools when the API returns a fresh snapshot', async () => {
-  mock.capacity.mockResolvedValue({
-    observedAt: Math.floor(Date.now() / 1000),
-    validUntil: Math.floor(Date.now() / 1000) + 120,
+  const now = Math.floor(Date.now() / 1000);
+  mock.capacityStatus.mockResolvedValue({
     pools: [
       {
         physicalInstanceId: planId,
+        mode: 'shared',
+        state: 'ready',
         registered: 2,
         active: 1,
-        registeredLimit: 10,
-        activeLimit: 4,
-        memoryUsedBytes: 1024,
-        memoryLimitBytes: 4096,
-        accepting: true,
+        memory: {
+          usedBytes: 1024,
+          limitBytes: 4096,
+          observedAt: now,
+          validUntil: now + 30,
+        },
       },
     ],
-    impacts: [],
   });
   const w = await view({}, { panel: 'capacity' });
   await flushPromises();
   expect(w.text()).toContain('登记');
-  expect(w.text()).toContain('2 / 10');
+  expect(w.text()).toContain('已就绪');
   expect(w.text()).toContain('1024 / 4096');
   expect(w.find('[role=alert]').exists()).toBe(false);
   w.unmount();
@@ -351,17 +350,55 @@ it('clears stale ETag on 412 and requires reread before a new write', async () =
   ).toBeDefined();
   w.unmount();
 });
-it('renders unknown telemetry, expired admission and retained blocked pool impacts', async () => {
+it('shows only fresh byte observations and marks stale or missing memory as unknown', async () => {
+  const now = Math.floor(Date.now() / 1000);
   const pool = {
     physicalInstanceId: planId,
     registered: 3,
     active: 1,
-    registeredLimit: 20,
-    activeLimit: 4,
-    memoryUsedBytes: null,
-    memoryLimitBytes: undefined,
-    accepting: true,
+    mode: 'shared',
+    state: 'ready',
   };
+  mock.capacityStatus.mockResolvedValueOnce({
+    pools: [
+      {
+        ...pool,
+        memory: {
+          usedBytes: 0,
+          limitBytes: 128,
+          observedAt: now,
+          validUntil: now + 30,
+        },
+      },
+      {
+        ...pool,
+        physicalInstanceId: memberId,
+        memory: {
+          usedBytes: 41,
+          limitBytes: 64,
+          observedAt: now - 30,
+          validUntil: now,
+        },
+      },
+      {
+        ...pool,
+        physicalInstanceId: members[0].legacyInstanceId,
+        mode: 'dedicated',
+        state: 'blocked',
+      },
+    ],
+  });
+  const w = await view({}, { panel: 'capacity' });
+  await flushPromises();
+  expect(w.text()).toContain('0 / 128');
+  expect(w.text()).not.toContain('41 / 64');
+  expect(w.text()).toContain('未知 / 未知');
+  expect(w.text()).toContain('暂无可信的最新内存观测');
+  expect(w.text()).toContain('已阻塞');
+  expect(mock.maintenanceImpacts).not.toHaveBeenCalled();
+  w.unmount();
+});
+it('retains blocked impacts even when capacity fails, and does not couple retries', async () => {
   const impact = {
     operationId: 'op',
     physicalInstanceId: planId,
@@ -370,18 +407,20 @@ it('renders unknown telemetry, expired admission and retained blocked pool impac
     observedAt: 1,
     affected: [{ memberId }],
   };
-  mock.capacity.mockResolvedValueOnce({
-    observedAt: 1,
-    validUntil: 2,
-    pools: [pool],
-    impacts: [impact],
-  });
+  mock.capacityStatus.mockRejectedValueOnce(new Error('unavailable'));
+  mock.maintenanceImpacts.mockResolvedValueOnce({ impacts: [impact] });
   const w = await view();
   await flushPromises();
-  expect(w.text()).toContain('未知 / 未知');
-  expect(w.text()).toContain('快照已过期');
+  expect(w.text()).toContain('无法读取池状态，容量未知');
   expect(w.text()).toContain('停止未确认');
-  await click(w, '刷新');
+  await w
+    .get('[aria-label=rebuild]')
+    .findAll('button')
+    .find((button) => button.text() === '刷新')!
+    .trigger('click');
+  await flushPromises();
+  expect(mock.capacityStatus).toHaveBeenCalledTimes(1);
+  expect(mock.maintenanceImpacts).toHaveBeenCalledTimes(2);
   expect(w.text()).toContain('停止未确认');
   expect(w.text()).toContain(memberId);
   w.unmount();
@@ -407,10 +446,7 @@ it('rejects a completed response that omitted the planned member', async () => {
   w.unmount();
 });
 it('uses unknown text for an unrecognized impact reason and state', async () => {
-  mock.capacity.mockResolvedValue({
-    observedAt: 1,
-    validUntil: 2,
-    pools: [],
+  mock.maintenanceImpacts.mockResolvedValue({
     impacts: [
       {
         operationId: 'op',

@@ -318,6 +318,68 @@ public class SharedDshController {
     return response(admin.start(UUID.fromString(p.subject()), session(p), planId, key, etag), true);
   }
 
+  @PostMapping("/admin/shared-pools/{poolId}/recover-empty")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.write")
+  public ResponseEntity<java.util.Map<String, Object>> recoverEmptyPool(
+      @PathVariable UUID poolId,
+      @RequestHeader("Idempotency-Key") String key,
+      HttpServletRequest request) {
+    var p = administrator(request, true);
+    return response(
+        admin.recoverEmptyPool(UUID.fromString(p.subject()), session(p), poolId, key), true);
+  }
+
+  public record FreshSharedRequest(UUID purgeLegacyInstanceId) {}
+
+  @PostMapping("/admin/placement-rebuild-plans/{planId}/operations/{operationId}/fresh-shared")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.write")
+  public ResponseEntity<java.util.Map<String, Object>> freshShared(
+      @PathVariable UUID planId,
+      @PathVariable UUID operationId,
+      @RequestHeader("Idempotency-Key") String key,
+      @RequestHeader(value = "If-Match", required = false) String etag,
+      @RequestBody FreshSharedRequest body,
+      HttpServletRequest request) {
+    var p = administrator(request, true);
+    return response(
+        admin.proceedWithoutLegacyData(
+            UUID.fromString(p.subject()),
+            session(p),
+            planId,
+            operationId,
+            body.purgeLegacyInstanceId(),
+            key,
+            etag),
+        true);
+  }
+
+  @PostMapping("/admin/placement-rebuild-plans/{planId}/operations/{operationId}/archive-copy")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.write")
+  public ResponseEntity<java.util.Map<String, Object>> archiveLegacy(
+      @PathVariable UUID planId,
+      @PathVariable UUID operationId,
+      @RequestHeader("Idempotency-Key") String key,
+      @RequestHeader(value = "If-Match", required = false) String etag,
+      HttpServletRequest request) {
+    var p = administrator(request, true);
+    return response(
+        admin.requestLegacyArchive(
+            UUID.fromString(p.subject()), session(p), planId, operationId, key, etag),
+        true);
+  }
+
+  @GetMapping("/admin/placement-rebuild-plans/{planId}/operations/{operationId}/archive-copy")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.read")
+  public ResponseEntity<java.util.Map<String, Object>> legacyArchiveStatus(
+      @PathVariable UUID planId, @PathVariable UUID operationId, HttpServletRequest request) {
+    administrator(request, false);
+    return response(admin.legacyArchiveStatus(planId, operationId), false);
+  }
+
   @GetMapping("/admin/placement-rebuild-plans/{planId}/progress")
   @AdminOnly
   @RequiresPermission("workspace.placements.read")
@@ -325,6 +387,23 @@ public class SharedDshController {
       @PathVariable UUID planId, HttpServletRequest request) {
     administrator(request, false);
     return response(admin.progress(planId), false);
+  }
+
+  @GetMapping("/admin/placement-capacity-status")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.read")
+  public ResponseEntity<java.util.Map<String, Object>> capacityStatus(HttpServletRequest request) {
+    administrator(request, false);
+    return response(admin.capacityStatus(), false);
+  }
+
+  @GetMapping("/admin/placement-maintenance-impacts")
+  @AdminOnly
+  @RequiresPermission("workspace.placements.read")
+  public ResponseEntity<java.util.Map<String, Object>> maintenanceImpacts(
+      HttpServletRequest request) {
+    administrator(request, false);
+    return response(admin.maintenanceImpacts(), false);
   }
 
   @GetMapping("/admin/placement-capacity")

@@ -9,7 +9,8 @@ type Schemas = WorkspaceComponents['schemas'];
 export type Plan = Schemas['DshRebuildPlan'];
 export type PlanRequest = Schemas['DshRebuildPlanRequest'];
 export type PlanProgress = Schemas['DshRebuildProgress'];
-export type Capacity = Schemas['DshCapacitySnapshot'];
+export type CapacityStatus = Schemas['DshPoolCapacityStatus'];
+export type MaintenanceImpacts = Schemas['DshMaintenanceImpacts'];
 export function intentKey() {
   return Array.from(
     globalThis.crypto.getRandomValues(new Uint8Array(16)),
@@ -166,8 +167,13 @@ export const placementAdminApi = {
       signal,
       cache: 'no-store',
     }),
-  capacity: (signal: AbortSignal) =>
-    apiClient.get<Capacity>(`${base}/placement-capacity`, {
+  capacityStatus: (signal: AbortSignal) =>
+    apiClient.get<CapacityStatus>(`${base}/placement-capacity-status`, {
+      signal,
+      cache: 'no-store',
+    }),
+  maintenanceImpacts: (signal: AbortSignal) =>
+    apiClient.get<MaintenanceImpacts>(`${base}/placement-maintenance-impacts`, {
       signal,
       cache: 'no-store',
     }),

@@ -36,6 +36,8 @@ type Config struct {
 	// Runtime profile, process lifecycle and member-session adapters are separate dependencies.
 	SharedDshPreparation *SharedDshPreparation `json:"sharedDshPreparation,omitempty"`
 	SharedDshRuntime     *SharedDshRuntime     `json:"sharedDshRuntime,omitempty"`
+	// LegacyWorkspaceArchive opts in to copy-only requests from the control stream.
+	LegacyWorkspaceArchive bool `json:"legacyWorkspaceArchive,omitempty"`
 }
 
 type SharedDshPreparation struct {
@@ -100,6 +102,16 @@ func Load(path string) (Config, error) {
 		}
 	}
 	applyEnv(&cfg)
+	if raw, ok := os.LookupEnv("AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE"); ok {
+		switch raw {
+		case "true":
+			cfg.LegacyWorkspaceArchive = true
+		case "false":
+			cfg.LegacyWorkspaceArchive = false
+		default:
+			return Config{}, fmt.Errorf("AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE must be true or false")
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}

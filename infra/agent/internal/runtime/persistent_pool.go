@@ -70,9 +70,10 @@ type PersistentPools struct {
 }
 
 type poolProcess struct {
-	Container string
-	PID       int64
-	StartedAt time.Time
+	Container       string
+	PID             int64
+	StartedAt       time.Time
+	RecoveryRequest string `json:",omitempty"`
 }
 
 func (m *PersistentPools) ResetViews() {
@@ -363,6 +364,17 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 		return err
 	}
 	initial := record == nil || record.Phase == "created"
+	recoveryRequest, err := m.Pools.currentCommittedRecovery(pool)
+	if err != nil {
+		return err
+	}
+	var priorProcess poolProcess
+	if recoveryRequest != "" && record != nil && record.Phase == "started" {
+		if err = unifiedRead(processFile, &priorProcess); err != nil || priorProcess.Container != record.ContainerID {
+			return fmt.Errorf("missing verified prior shared process record")
+		}
+	}
+	newRecoveryLifetime := recoveryRequest != "" && priorProcess.RecoveryRequest != recoveryRequest
 	if record == nil {
 		err = m.Driver.Activation.Activate(ctx, full, func(ctx context.Context) error {
 			spec := &Spec{Full: full, InstanceID: pool, Generation: full.Generation, Image: full.Dsh.Image,
@@ -387,19 +399,33 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 		}
 		live, _ := actual["State"].(map[string]any)
 		if live["Running"] != true && record.Phase != "created" {
-			return fmt.Errorf("pool stopped; explicit recovery required")
+			if !newRecoveryLifetime || !m.Pools.stopped(ctx, pool) {
+				return fmt.Errorf("pool stopped; explicit recovery required")
+			}
 		}
-		if record.Phase == "started" {
-			var saved poolProcess
-			if err := unifiedRead(processFile, &saved); err != nil {
+		if record.Phase == "started" && live["Running"] == true && !newRecoveryLifetime {
+			process, err := containerProcess(actual)
+			if err != nil {
 				return err
 			}
-			process, err := containerProcess(actual)
-			if err != nil || saved.Container != record.ContainerID || saved.PID != process.pid || !saved.StartedAt.Equal(process.startedAt) {
-				return fmt.Errorf("pool process lifetime changed")
+			if err := verifyRecordedPoolProcess(processFile, record.ContainerID, process); err != nil {
+				return err
 			}
 		}
-		err = m.Driver.Activation.Recover(ctx, pool, record.Generation, func(ctx context.Context) error { return m.Driver.Start(ctx, pool) })
+		err = m.Driver.Activation.Recover(ctx, pool, record.Generation, func(ctx context.Context) error {
+			if newRecoveryLifetime {
+				ctx = context.WithValue(ctx, poolStartProofKey{}, func(startCtx context.Context, container string, process processLifetime) error {
+					if !process.startedAt.After(priorProcess.StartedAt) || container != record.ContainerID {
+						return fmt.Errorf("shared recovery did not create a new process lifetime")
+					}
+					if err := m.Pools.AuthorizePoolStart(startCtx, pool, views, m.Resources); err != nil {
+						return err
+					}
+					return unifiedAtomic(processFile, poolProcess{Container: container, PID: process.pid, StartedAt: process.startedAt, RecoveryRequest: recoveryRequest})
+				})
+			}
+			return m.Driver.Start(ctx, pool)
+		})
 	}
 	if err != nil {
 		return err
@@ -416,14 +442,51 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 	if err != nil {
 		return err
 	}
-	if initial {
-		if err := unifiedAtomic(processFile, poolProcess{Container: record.ContainerID, PID: process.pid, StartedAt: process.startedAt}); err != nil {
+	if newRecoveryLifetime && !priorProcess.StartedAt.IsZero() && !process.startedAt.After(priorProcess.StartedAt) {
+		return fmt.Errorf("shared recovery did not create a new process lifetime")
+	}
+	if initial || newRecoveryLifetime {
+		if err := unifiedAtomic(processFile, poolProcess{Container: record.ContainerID, PID: process.pid, StartedAt: process.startedAt, RecoveryRequest: recoveryRequest}); err != nil {
 			return err
 		}
+	} else if err := verifyRecordedPoolProcess(processFile, record.ContainerID, process); err != nil {
+		return err
 	}
-	endpoint, err := m.Driver.Endpoint(pool)
+	// Activation can outlast a lease. Recheck authority after the Engine work,
+	// before making this lifetime reachable through ingress.
+	if err := m.Pools.AuthorizePoolStart(ctx, pool, views, m.Resources); err != nil {
+		return err
+	}
+	proof := m.Driver.endpointProof(pool)
+	endpoint, err := m.Driver.endpointForProof(ctx, pool, proof)
 	if err != nil {
 		return err
+	}
+	return m.publishSharedReady(ctx, pool, bindings, process, proof, endpoint)
+}
+
+// Final publication is ordered with guardian fencing and endpoint withdrawal.
+// Network and disk-heavy verification runs before taking either admission lock.
+func (m *PersistentPools) publishSharedReady(ctx context.Context, pool string, bindings []*nodev1.SharedDshBinding, process processLifetime, proof dockerEndpoint, endpoint Endpoint) error {
+	m.Pools.mu.Lock()
+	defer m.Pools.mu.Unlock()
+	s, _, err := m.Pools.load(pool)
+	if err != nil {
+		return err
+	}
+	if len(bindings) == 0 || len(bindings) != len(s.Bindings) {
+		return fmt.Errorf("shared ready member set changed")
+	}
+	for _, b := range bindings {
+		if !m.Pools.taskBindingAvailable(s, b) {
+			return fmt.Errorf("shared ready admission fence changed")
+		}
+	}
+	m.Driver.mu.Lock()
+	defer m.Driver.mu.Unlock()
+	current := m.Driver.endpoints[pool]
+	if ctx.Err() != nil || current.record == nil || current.record != proof.record || current.pending != nil || current.url != endpoint.URL || current.process != process || current.leaseError() != nil {
+		return fmt.Errorf("shared ready process proof withdrawn")
 	}
 	if m.Publish != nil {
 		m.Publish(pool, endpoint)
@@ -432,6 +495,17 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 		m.active = map[string]bool{}
 	}
 	m.active[pool] = true
+	return nil
+}
+
+func verifyRecordedPoolProcess(path, container string, observed processLifetime) error {
+	var saved poolProcess
+	if err := unifiedRead(path, &saved); err != nil {
+		return err
+	}
+	if saved.Container != container || saved.PID != observed.pid || !saved.StartedAt.Equal(observed.startedAt) {
+		return fmt.Errorf("pool process lifetime changed")
+	}
 	return nil
 }
 
@@ -510,8 +584,21 @@ func (m *PersistentPools) Watch(ctx context.Context) {
 				m.Unpublish(pool)
 			}
 			if err == nil && !actual.Running {
-				impact, err := m.Pools.Trip(ctx, pool, operation, "crash")
-				if err == nil {
+				request, requestErr := m.Pools.currentCommittedRecovery(pool)
+				if requestErr != nil {
+					continue
+				}
+				if request != "" {
+					path, pathErr := m.Pools.Layout.Path(pool, "control", "process-state")
+					var saved poolProcess
+					if pathErr != nil || unifiedRead(path, &saved) != nil || saved.RecoveryRequest != request {
+						// A committed recovery deliberately starts from a stopped old lifetime.
+						// The prepare worker, not the health observer, attempts the signed start.
+						continue
+					}
+				}
+				impact, err := m.Pools.observeCrash(ctx, pool, operation)
+				if err == nil && impact != nil {
 					m.report(&nodev1.SessionRequest{Body: &nodev1.SessionRequest_SharedDshGuardianImpact{SharedDshGuardianImpact: impact}})
 				}
 			}

@@ -124,8 +124,8 @@ public final class SharedDshEntryTransport
 
   @Override
   public boolean ready(SharedDshBinding binding) {
-    // This adapter is intentionally initial-only. Mode switches/recovery retain
-    // K's separate challenge, normal HTML page and host-signed receipt protocol.
+    // This profile probe is only for initial empty workspaces, including an explicitly
+    // approved legacy purge. Ordinary switches still need their separate challenge.
     boolean initial =
         store.tx(
             () -> {
@@ -138,7 +138,13 @@ public final class SharedDshEntryTransport
               return rows.size() == 1
                   && SharedDshPlacements.binding(rows.getFirst()).equals(binding)
                   && store.jdbc.queryForObject(
-                          "SELECT count(*) FROM shared_dsh_operation WHERE tenant_id=? AND placement_id=?",
+                          """
+                           SELECT count(*) FROM shared_dsh_operation o
+                           WHERE o.tenant_id=? AND o.placement_id=?
+                             AND NOT (o.state='preparing' AND o.action='prepare-empty' AND EXISTS (
+                               SELECT 1 FROM shared_dsh_legacy_purge p WHERE p.tenant_id=o.tenant_id
+                                 AND p.operation_id=o.id))
+                           """,
                           Long.class,
                           store.tenant(),
                           UUID.fromString(binding.getPlacementId()))

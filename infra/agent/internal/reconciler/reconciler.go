@@ -39,6 +39,9 @@ type Reconciler struct {
 	writeActual    func(state.ActualRecord) error
 	writeRestart   func(string, state.RestartRecord) error
 
+	// Serializes desired writes with final removal without holding the worker
+	// registry lock during Engine/filesystem I/O. Stripes bound memory use.
+	desiredRemoval [64]sync.Mutex
 	mu             sync.Mutex
 	workers        map[string]chan workItem
 	sem            chan struct{}
@@ -64,6 +67,7 @@ type workItem struct {
 	parent        string
 	healthContext context.Context
 	healthEpoch   uint64
+	stoppedWork   func()
 }
 
 // New creates a reconciler. maxConcurrentPrepare defaults to 4.
@@ -132,11 +136,23 @@ func (r *Reconciler) Apply(spec *nodev1.InstanceSpec) error {
 	return r.apply(spec, "")
 }
 
+func (r *Reconciler) lockDesiredRemoval(id string) func() {
+	var hash uint32 = 2166136261
+	for i := 0; i < len(id); i++ {
+		hash = (hash ^ uint32(id[i])) * 16777619
+	}
+	gate := &r.desiredRemoval[hash%uint32(len(r.desiredRemoval))]
+	gate.Lock()
+	return gate.Unlock
+}
+
 func (r *Reconciler) apply(spec *nodev1.InstanceSpec, parent string) error {
 	if spec == nil || spec.InstanceId == "" {
 		return fmt.Errorf("missing instance_id")
 	}
 	spec = proto.Clone(spec).(*nodev1.InstanceSpec)
+	unlock := r.lockDesiredRemoval(spec.InstanceId)
+	defer unlock()
 	r.mu.Lock()
 	err := r.Store.PutDesiredWithTrace(spec, parent)
 	if err == nil {
@@ -247,13 +263,7 @@ func (r *Reconciler) enqueue(id string, item workItem) {
 	if item.kind == "apply" || item.kind == "delete" {
 		r.cancelHealthLocked(id)
 	}
-	ch, ok := r.workers[id]
-	if !ok {
-		ch = make(chan workItem, 8)
-		r.workers[id] = ch
-		r.wg.Add(1)
-		go r.loop(id, ch)
-	}
+	ch := r.workerLocked(id)
 	select {
 	case ch <- item:
 	default:
@@ -262,9 +272,25 @@ func (r *Reconciler) enqueue(id string, item workItem) {
 	}
 }
 
+// workerLocked returns the per-instance serial executor. Caller holds r.mu.
+func (r *Reconciler) workerLocked(id string) chan workItem {
+	if ch := r.workers[id]; ch != nil {
+		return ch
+	}
+	ch := make(chan workItem, 8)
+	r.workers[id] = ch
+	r.wg.Add(1)
+	go r.loop(id, ch)
+	return ch
+}
+
 func (r *Reconciler) loop(id string, ch chan workItem) {
 	defer r.wg.Done()
 	for item := range ch {
+		if item.stoppedWork != nil {
+			item.stoppedWork()
+			continue
+		}
 		ctx := context.Background()
 		generation := int64(0)
 		if item.spec != nil {
@@ -602,7 +628,37 @@ func (r *Reconciler) failRecovery(ctx context.Context, rec state.ActualRecord, m
 }
 
 func (r *Reconciler) handleDelete(ctx context.Context, id string, del *nodev1.DeleteInstance) {
-	rec, _ := r.Store.GetActual(id)
+	generation := del.GetGeneration()
+	if generation < 1 || del.GetInstanceId() != id {
+		return
+	}
+	checkGeneration := func() error {
+		desired, err := r.Store.GetDesired(id)
+		if err != nil {
+			return err
+		}
+		actual, err := r.Store.GetActual(id)
+		if err != nil {
+			return err
+		}
+		execution, err := r.Store.GetExecution(id)
+		if err != nil {
+			return err
+		}
+		if desired.GetGeneration() > generation || actual.Status.GetObservedGeneration() > generation ||
+			(execution != nil && execution.Generation > generation) {
+			return fmt.Errorf("delete superseded by a newer generation")
+		}
+		return nil
+	}
+	if err := checkGeneration(); err != nil {
+		r.Log.Warn("skipping instance delete", "instance_id", id, "error", err)
+		return
+	}
+	rec, err := r.Store.GetActual(id)
+	if err != nil {
+		return
+	}
 	st := &nodev1.InstanceStatus{
 		InstanceId: id,
 		Phase:      nodev1.InstancePhase_INSTANCE_PHASE_DELETING,
@@ -616,19 +672,43 @@ func (r *Reconciler) handleDelete(ctx context.Context, id string, del *nodev1.De
 		r.fail(id, st.ObservedGeneration, rec.Attempts, "agent.start_failed", err.Error(), true)
 		return
 	}
-	if err := r.Driver.Remove(ctx, id); err != nil {
+	// Apply may have persisted a new desired generation while Stop ran. Once
+	// checked, keep the desired write ordered after removal and state cleanup.
+	unlock := r.lockDesiredRemoval(id)
+	if err := checkGeneration(); err != nil {
+		unlock()
+		r.Log.Warn("skipping instance removal", "instance_id", id, "error", err)
+		return
+	}
+	var removeErr error
+	if del.GetPurgeData() {
+		removeErr = r.Driver.Remove(ctx, id)
+	} else if driver, ok := r.Driver.(interface {
+		RemoveKeepingData(context.Context, string) error
+	}); ok {
+		removeErr = driver.RemoveKeepingData(ctx, id)
+	} else {
+		removeErr = fmt.Errorf("non-purging removal unavailable")
+	}
+	if removeErr != nil {
+		unlock()
+		r.fail(id, st.ObservedGeneration, rec.Attempts, "agent.ensure_failed", removeErr.Error(), true)
+		return
+	}
+	removed, err := r.Store.DeleteDesiredThrough(id, generation)
+	unlock()
+	if err != nil {
 		r.fail(id, st.ObservedGeneration, rec.Attempts, "agent.ensure_failed", err.Error(), true)
 		return
 	}
-	if err := r.Store.DeleteDesired(id); err != nil {
-		r.fail(id, st.ObservedGeneration, rec.Attempts, "agent.ensure_failed", err.Error(), true)
+	if !removed {
 		return
 	}
-	_ = del
 	st = &nodev1.InstanceStatus{
-		InstanceId: id,
-		Phase:      nodev1.InstancePhase_INSTANCE_PHASE_ABSENT,
-		UpdatedAt:  timestamppb.Now(),
+		InstanceId:         id,
+		Phase:              nodev1.InstancePhase_INSTANCE_PHASE_ABSENT,
+		ObservedGeneration: generation,
+		UpdatedAt:          timestamppb.Now(),
 	}
 	r.emit(st)
 }

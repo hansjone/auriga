@@ -279,7 +279,11 @@ func (c *EngineClient) ContainerStop(ctx context.Context, id string, timeoutSec 
 }
 
 func (c *EngineClient) ContainerRemove(ctx context.Context, id string, force bool) error {
-	path := "/containers/" + id + "?v=true"
+	return c.containerRemove(ctx, id, force, true)
+}
+
+func (c *EngineClient) containerRemove(ctx context.Context, id string, force, removeVolumes bool) error {
+	path := fmt.Sprintf("/containers/%s?v=%t", id, removeVolumes)
 	if force {
 		path += "&force=true"
 	}

@@ -393,6 +393,8 @@ func (d *Docker) Ensure(ctx context.Context, s *Spec, r *Rendered) error {
 	return nil
 }
 
+type poolStartProofKey struct{}
+
 func (d *Docker) Start(ctx context.Context, id string) error {
 	return d.start(ctx, id, nil)
 }
@@ -489,6 +491,11 @@ func (d *Docker) start(ctx context.Context, id string, resources *UnifiedManager
 	// release_intent_v1 behind and permanently lock the runtime partition.
 	if err := scope.execution.Settle(); err != nil {
 		return err
+	}
+	if bind, ok := ctx.Value(poolStartProofKey{}).(func(context.Context, string, processLifetime) error); ok {
+		if err := bind(ctx, record.ContainerID, process); err != nil {
+			return err
+		}
 	}
 	if err := waitInstanceHealth(ctx, endpoint); err != nil {
 		return fmt.Errorf("docker: %s health not ready: %w", name, err)
@@ -671,7 +678,16 @@ func (d *Docker) stopMain(ctx context.Context, id string, grace time.Duration) e
 	return d.Client.ContainerStop(ctx, name, sec)
 }
 
+// RemoveKeepingData removes engine objects only. Host bind-mounted data is not removed.
+func (d *Docker) RemoveKeepingData(ctx context.Context, id string) error {
+	return d.remove(ctx, id, false)
+}
+
 func (d *Docker) Remove(ctx context.Context, id string) error {
+	return d.remove(ctx, id, true)
+}
+
+func (d *Docker) remove(ctx context.Context, id string, purge bool) error {
 	if err := storage.ValidateInstanceID(id); err != nil {
 		return err
 	}
@@ -684,10 +700,10 @@ func (d *Docker) Remove(ctx context.Context, id string) error {
 	if err = d.stopDedicatedHelper(ctx, id); err != nil {
 		return err
 	}
-	return d.removeMain(ctx, id)
+	return d.removeMain(ctx, id, purge)
 }
 
-func (d *Docker) removeMain(ctx context.Context, id string) error {
+func (d *Docker) removeMain(ctx context.Context, id string, purge bool) error {
 	if err := storage.ValidateInstanceID(id); err != nil {
 		return err
 	}
@@ -710,7 +726,7 @@ func (d *Docker) removeMain(ctx context.Context, id string) error {
 		if err := d.Client.ContainerStop(ctx, name, 5); err != nil {
 			return err
 		}
-		if err := d.Client.ContainerRemove(ctx, name, true); err != nil {
+		if err := d.Client.containerRemove(ctx, name, true, purge); err != nil {
 			return err
 		}
 		if insp, err := d.Client.ContainerInspect(ctx, name); err != nil || insp != nil {
