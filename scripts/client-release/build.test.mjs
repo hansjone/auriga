@@ -68,6 +68,8 @@ test('launchOfflineBuild sets worker TEMP/TMP to <out>/tmp and cleans it up by d
   assert.equal(tempExistedDuringBuild, true);
   assert.equal(capturedEnv.TEMP, join(outDir, 'tmp'));
   assert.equal(capturedEnv.TMP, join(outDir, 'tmp'));
+  if (process.platform === 'linux')
+    assert.equal(capturedEnv.TMPDIR, join(outDir, 'tmp'));
   const tempKeys = Object.keys(capturedEnv).filter((k) =>
     /^(temp|tmp)$/i.test(k),
   );

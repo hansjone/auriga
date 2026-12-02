@@ -313,6 +313,7 @@ export function launchOfflineBuild(options, kit, hooks = {}) {
     AURIGA_CLIENT_NETWORK_LOG: join(out, 'network-denials.log'),
     TEMP: tempDir,
     TMP: tempDir,
+    ...(process.platform === 'linux' ? { TMPDIR: tempDir } : {}),
     npm_config_offline: 'true',
     npm_config_ignore_scripts: 'true',
     npm_config_audit: 'false',
