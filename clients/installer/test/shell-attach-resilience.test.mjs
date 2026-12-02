@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import {
   attachShellAuth,
   bindControlDescriptorRenegotiation,
@@ -87,19 +88,57 @@ test('attachShellAuth destroys fd3 after exhausting retries and allows control I
   assert.equal(child.stdio[3].destroyed, true);
   assert.ok(logs.some((line) => line.includes('channel_write_failed')));
 
+  const replyReceived = new Promise((resolve) => {
+    const origSend = child.send;
+    child.send = (message, cb) => {
+      origSend(message, cb);
+      resolve(message);
+    };
+  });
   child.emit('message', {
     aurigaDesktop: 'shell-descriptor-request',
     requestId: 'req-1',
   });
-  await new Promise((r) => setTimeout(r, 10));
+  const reply = await replyReceived;
   assert.equal(issued, 1);
-  assert.deepEqual(child.sent[0], {
+  assert.deepEqual(reply, {
     aurigaDesktop: 'shell-descriptor',
     requestId: 'req-1',
     descriptor,
   });
 
   child.emit('exit');
+});
+
+test('dsh-shutdown.mjs still delivers SIGTERM after receiving unrelated control IPC messages', async () => {
+  const shutdownUrl = new URL('../runtime/dsh-shutdown.mjs', import.meta.url)
+    .href;
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      shutdownUrl,
+      '-e',
+      "process.on('SIGTERM', () => { process.send({ gotSigterm: true }); process.exit(0); }); process.send({ ready: true }); setInterval(() => {}, 1000);",
+    ],
+    { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
+  );
+  const events = [];
+  const exited = new Promise((resolve) =>
+    child.once('exit', (code) => resolve(code)),
+  );
+  await new Promise((resolve) => {
+    child.on('message', (msg) => {
+      events.push(msg);
+      if (msg?.ready) resolve();
+    });
+  });
+  // Unrelated control IPC message must not consume the shutdown listener.
+  child.send({ aurigaDesktop: 'shell-descriptor', requestId: 'r1' });
+  child.send({ aurigaDesktop: 'stop' });
+  const code = await exited;
+  assert.equal(code, 0);
+  assert.ok(events.some((e) => e?.gotSigterm === true));
 });
 
 test('shellAttachFailureReason classifies errors without leaking details', () => {

@@ -1,4 +1,8 @@
-import { listenForStream, trackStream } from './ipc-stream.mjs';
+import {
+  listenForStream,
+  trackStream,
+  writeDescriptorChannel,
+} from './ipc-stream.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { requireValid } from './schema.mjs';
@@ -60,8 +64,9 @@ export async function startIpc({ helper, broker, business, directory }) {
     readyReject(new Error('shell IPC helper unavailable'));
     for (const stop of subscriptions.values()) stop();
     subscriptions.clear();
-    for (const { reject } of waiters.values())
-      reject(new Error('shell IPC unavailable'));
+    for (const group of waiters.values())
+      for (const { reject } of group)
+        reject(new Error('shell IPC unavailable'));
     waiters.clear();
   };
   child.on('error', cleanup);
@@ -100,8 +105,11 @@ export async function startIpc({ helper, broker, business, directory }) {
         return;
       }
       if (message.registered) {
-        waiters.get(message.registered)?.resolve();
-        waiters.delete(message.registered);
+        const group = waiters.get(message.registered);
+        if (group) {
+          waiters.delete(message.registered);
+          for (const { resolve } of group) resolve();
+        }
         return;
       }
       if (message.closed) {
@@ -205,10 +213,18 @@ export async function startIpc({ helper, broker, business, directory }) {
     if (closed) throw new Error('shell IPC unavailable');
     if (typeof dsh?.pid !== 'number' || dsh.pid <= 0)
       throw new Error('controlled child pid required');
+    let waiter;
     const registered = new Promise((resolve, reject) => {
-      waiters.set(dsh.pid, { resolve, reject });
+      waiter = { resolve, reject };
     });
-    send({ register: dsh.pid });
+    let group = waiters.get(dsh.pid);
+    const shouldSend = !group;
+    if (!group) {
+      group = new Set();
+      waiters.set(dsh.pid, group);
+    }
+    group.add(waiter);
+    if (shouldSend) send({ register: dsh.pid });
     try {
       await Promise.race([
         registered,
@@ -217,7 +233,11 @@ export async function startIpc({ helper, broker, business, directory }) {
         }),
       ]);
     } finally {
-      waiters.delete(dsh.pid);
+      const current = waiters.get(dsh.pid);
+      if (current) {
+        current.delete(waiter);
+        if (current.size === 0) waiters.delete(dsh.pid);
+      }
     }
     return {
       protocolVersion: 1,
@@ -247,49 +267,6 @@ export async function startIpc({ helper, broker, business, directory }) {
       lines.close();
     },
   };
-}
-
-function writeDescriptorChannel(channel, descriptor) {
-  const payload = JSON.stringify(descriptor) + '\n';
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      channel.off?.('error', onError);
-      channel.off?.('close', onClose);
-      if (error) reject(error);
-      else resolve();
-    };
-    const onError = (error) =>
-      finish(
-        error instanceof Error
-          ? error
-          : new Error('shell channel write failed'),
-      );
-    const onClose = () => {
-      if (channel.writableFinished) finish();
-      else finish(new Error('shell channel closed before write completed'));
-    };
-    const timer = setTimeout(() => {
-      finish(new Error('shell channel write timeout'));
-    }, 5000);
-    timer.unref?.();
-    channel.once?.('error', onError);
-    channel.once?.('close', onClose);
-    try {
-      if (channel.end.length >= 2) channel.end(payload, () => finish());
-      else {
-        channel.end(payload);
-        // Plain test doubles may expose a 1-arg end(chunk) without EventEmitter.
-        if (typeof channel.once !== 'function') finish();
-        else channel.once('finish', () => finish());
-      }
-    } catch (error) {
-      onError(error);
-    }
-  });
 }
 
 /** D calls this from the DSH backend, using descriptor read from inherited fd 3.

@@ -5487,7 +5487,7 @@ window.__ModuleLoader__.load({
                   catalogSuspended = true;
                   verifiedPanel()?.suspendCatalog?.(desktopCatalog);
                 }
-                const currentGeneration = desktopCatalog.generation ?? '';
+                const currentGeneration = `${desktopCatalog.ownerId ?? ''}:${desktopCatalog.generation ?? ''}`;
                 if (lastAuthReloadGeneration !== currentGeneration) {
                   lastAuthReloadGeneration = currentGeneration;
                   reloadShell();

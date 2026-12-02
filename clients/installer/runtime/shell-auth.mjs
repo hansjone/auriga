@@ -168,7 +168,13 @@ export function bindControlDescriptorRenegotiation(
         return;
       } catch (error) {
         lastError = error;
-        if (attempt < 2 && child.exitCode === null && child.connected)
+        if (
+          attempt < 2 &&
+          !disposed &&
+          child.exitCode === null &&
+          child.signalCode === null &&
+          child.connected
+        )
           await sleep(250);
       }
     }

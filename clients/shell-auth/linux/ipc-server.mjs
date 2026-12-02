@@ -1,6 +1,7 @@
 import { listenForStream, trackStream } from '../ipc-stream.mjs';
 /** In-process Unix domain socket IPC for Desktop shell-auth (linux-x64). */
 import { createServer, createConnection } from 'node:net';
+import { writeDescriptorChannel } from '../ipc-stream.mjs';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -399,34 +400,7 @@ export async function startUnixIpc({ broker, business, directory }) {
       const channel = dsh.stdio?.[3];
       if (!channel || channel.destroyed || channel.writableEnded)
         throw new Error('private inherited shell channel required');
-      await new Promise((resolve, reject) => {
-        let settled = false;
-        const done = (error) => {
-          if (settled) return;
-          settled = true;
-          channel.off?.('error', onError);
-          if (error) reject(error);
-          else resolve();
-        };
-        const onError = (error) =>
-          done(
-            error instanceof Error
-              ? error
-              : new Error('shell channel write failed'),
-          );
-        channel.once?.('error', onError);
-        try {
-          if (channel.end.length >= 2)
-            channel.end(JSON.stringify(descriptor) + '\n', () => done());
-          else {
-            channel.end(JSON.stringify(descriptor) + '\n');
-            if (typeof channel.once !== 'function') done();
-            else channel.once('finish', () => done());
-          }
-        } catch (error) {
-          onError(error);
-        }
-      });
+      await writeDescriptorChannel(channel, descriptor);
     },
     async close() {
       cleanup();

@@ -135,8 +135,6 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   return { base, manifest };
 }
 
-/** Only the inherited private descriptor is accepted. No environment, argv,
- * setting, HTTP header or page may choose a helper or connection capability. */
 /** Only the inherited private descriptor (fd3 or parent control IPC) is accepted.
  * No environment, argv, setting, HTTP header or page may choose a helper or
  * connection capability. */
@@ -174,6 +172,7 @@ async function readFd3Descriptor(timeoutMs = 8000) {
       /** @type {Buffer[]} */ const parts = [];
       let size = 0;
       const timer = setTimeout(() => {
+        if (size > 0) fd3Exhausted = true;
         input.destroy();
         reject(
           Object.assign(new Error('broker descriptor timeout'), {
@@ -184,8 +183,10 @@ async function readFd3Descriptor(timeoutMs = 8000) {
       timer.unref?.();
       input.on('data', (bytes) => {
         size += bytes.length;
-        if (size > 65536) input.destroy(new Error('broker descriptor limit'));
-        else parts.push(Buffer.from(bytes));
+        if (size > 65536) {
+          fd3Exhausted = true;
+          input.destroy(new Error('broker descriptor limit'));
+        } else parts.push(Buffer.from(bytes));
       });
       input.once('error', (error) => {
         clearTimeout(timer);
@@ -240,8 +241,10 @@ export async function requestControlDescriptor(options = {}) {
         settled = true;
         clearTimeout(timer);
         channel.off?.('message', onMessage);
+        channel.off?.('disconnect', onDisconnect);
         resolve(value);
       };
+      const onDisconnect = () => finish(undefined);
       /** @param {any} message */
       const onMessage = (message) => {
         if (
@@ -259,6 +262,7 @@ export async function requestControlDescriptor(options = {}) {
       const timer = setTimeout(() => finish(undefined), timeoutMs);
       timer.unref?.();
       channel.on?.('message', onMessage);
+      channel.on?.('disconnect', onDisconnect);
       try {
         channel.send?.(
           { aurigaDesktop: 'shell-descriptor-request', requestId },
@@ -311,9 +315,10 @@ async function inheritedDescriptor() {
 /** Safely read an installation-level desktop-origin.json for binding metadata.
  * @param {string|undefined} root */
 async function readVerifiedBinding(root) {
-  if (!root) return undefined;
+  if (!root || !isAbsolute(root)) return undefined;
   try {
-    if ((await lstat(root)).isSymbolicLink()) return undefined;
+    const rootStat = await lstat(root);
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return undefined;
     const file = join(root, 'desktop-origin.json');
     const stat = await lstat(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536)
@@ -364,22 +369,23 @@ export async function writeBrokerInstallation(root, config, options = {}) {
       : undefined;
   const matchingPrevious =
     previous?.origin === config.platformOrigin ? previous : undefined;
-  const accessMode =
-    typeof config.accessMode === 'string'
-      ? config.accessMode
-      : typeof matchingDesktop?.accessMode === 'string'
-        ? matchingDesktop.accessMode
-        : typeof matchingPrevious?.accessMode === 'string'
-          ? matchingPrevious.accessMode
-          : undefined;
-  const confirmedOrigin =
+  const bindingSource =
+    typeof config.accessMode === 'string' ||
     typeof config.confirmedOrigin === 'string'
-      ? config.confirmedOrigin
-      : typeof matchingDesktop?.confirmedOrigin === 'string'
-        ? matchingDesktop.confirmedOrigin
-        : typeof matchingPrevious?.confirmedOrigin === 'string'
-          ? matchingPrevious.confirmedOrigin
-          : undefined;
+      ? config
+      : matchingDesktop &&
+          (typeof matchingDesktop.accessMode === 'string' ||
+            typeof matchingDesktop.confirmedOrigin === 'string')
+        ? matchingDesktop
+        : matchingPrevious;
+  const accessMode =
+    typeof bindingSource?.accessMode === 'string'
+      ? bindingSource.accessMode
+      : undefined;
+  const confirmedOrigin =
+    typeof bindingSource?.confirmedOrigin === 'string'
+      ? bindingSource.confirmedOrigin
+      : undefined;
   try {
     await writeFile(
       temp,
