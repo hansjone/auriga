@@ -20,7 +20,7 @@ Tray="$Ver/auriga/tray/auriga-desktop-tray"
 
 if [[ -x "$Tray" ]]; then
   export AURIGA_INSTALL_DIR="$Root"
-  "$Tray" --stop "$Root" || true
+  "$Tray" --stop "$Root"
 fi
 
 Args=("$Cli" uninstall --root "$Root")

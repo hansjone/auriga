@@ -5,7 +5,7 @@
  * login-fallback, and exit cleanly. Uses notify-send instead of a system tray
  * icon until a native indicator is added.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -19,12 +19,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { once } from 'node:events';
-import { Buffer } from 'node:buffer';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
-import { stripVTControlCharacters } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { createConnection, createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -90,39 +91,118 @@ function authorizationUrl(line) {
   return null;
 }
 
-async function openUi(dir, url) {
-  // The validated URL alphabet contains no HTML attribute delimiters. External
-  // opener and browser processes see only the name of this private local file.
-  const file = join(dir, 'handoff-' + randomUUID() + '.html');
-  writeFileSync(
-    file,
-    '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
-      url.href +
-      '">',
-    { flag: 'wx', mode: 0o600 },
-  );
-  const clean = () => rmSync(file, { force: true });
-  const timer = setTimeout(clean, 60000);
-  timer.unref();
-  const target = pathToFileURL(file).href;
-  for (const [command, args] of [
-    ['xdg-open', [target]],
-    ['gio', ['open', target]],
+const query = promisify(execFile);
+
+async function defaultBrowser() {
+  // GIO and xdg-mime explicitly distinguish the HTTP handler from text/html.
+  for (const [tool, args] of [
+    ['xdg-mime', ['query', 'default', 'x-scheme-handler/http']],
+    ['gio', ['mime', 'x-scheme-handler/http']],
+    ['xdg-settings', ['get', 'default-web-browser']],
   ]) {
-    const browser = spawn(command, args, { detached: true, stdio: 'ignore' });
-    browser.unref();
     try {
-      const [code] = await once(browser, 'exit');
-      if (code === 0) return;
+      const { stdout } = await query(tool, args, {
+        timeout: 2000,
+        maxBuffer: 65536,
+        env: { ...process.env, LC_ALL: 'C' },
+      });
+      const id =
+        tool === 'gio'
+          ? /^Default application for [^\n]+?: (.+)$/m.exec(stdout)?.[1]
+          : stdout.trim();
+      if (id && /^[A-Za-z0-9_][A-Za-z0-9_.+-]*\.desktop$/.test(id)) return id;
     } catch {
-      // The desktop may provide only one of these launchers.
+      /* Try the other desktop resolver. */
     }
   }
-  clearTimeout(timer);
-  clean();
-  notify(
-    '无法打开默认浏览器。请配置桌面默认浏览器并安装 xdg-utils 或 gio，然后再次点击 Auriga DSH。',
+}
+
+async function launchBrowser(target) {
+  const id = await defaultBrowser();
+  if (!id) return false;
+  const dirs = [
+    process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'),
+    ...(process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':'),
+  ];
+  const desktopFile = dirs
+    .filter(isAbsolute)
+    .map((dir) => join(dir, 'applications', id))
+    .find(existsSync);
+  const launchers = [['gtk-launch', [id, target]]];
+  if (desktopFile) launchers.push(['gio', ['launch', desktopFile, target]]);
+  for (const [tool, args] of launchers) {
+    const child = spawn(tool, args, { detached: true, stdio: 'ignore' });
+    child.unref();
+    try {
+      const [code] = await once(child, 'exit');
+      if (code === 0) return true;
+    } catch {
+      /* The display may provide only one launch utility. */
+    }
+  }
+  return false;
+}
+
+function redirectDocument(url) {
+  // Both destinations are constructed from loopback hosts and URL-safe tokens.
+  return (
+    '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
+    url.href +
+    '">'
   );
+}
+
+async function openUi(dir, url, handoffs) {
+  const file = join(dir, 'handoff-' + randomUUID() + '.html');
+  const route = '/' + randomUUID();
+  const landing = new URL(route, url);
+  let used = false;
+  // A real same-site document initiates the exchange so the browser can send
+  // DSH's SameSite=Strict cookie on its redirect back to the application.
+  const bridge = createHttpServer((req, res) => {
+    const accepted =
+      !used &&
+      req.method === 'GET' &&
+      req.url === route &&
+      req.headers.host === landing.host;
+    res.writeHead(accepted ? 200 : 404, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+      Connection: 'close',
+    });
+    if (!accepted) return res.end();
+    used = true;
+    res.end(redirectDocument(url), close);
+  });
+  function close() {
+    clearTimeout(timer);
+    handoffs.delete(close);
+    bridge.close();
+    bridge.closeAllConnections();
+    rmSync(file, { force: true });
+  }
+  const timer = setTimeout(close, 60000);
+  timer.unref();
+  handoffs.add(close);
+  try {
+    // IPv6 URLs include square brackets; localhost keeps its browser hostname
+    // while the server itself binds only an IP loopback interface.
+    bridge.listen(0, url.hostname === '[::1]' ? '::1' : '127.0.0.1');
+    await once(bridge, 'listening');
+    if (!handoffs.has(close)) return;
+    landing.port = String(bridge.address().port);
+    writeFileSync(file, redirectDocument(landing), { flag: 'wx', mode: 0o600 });
+    if ((await launchBrowser(pathToFileURL(file).href)) || used) return;
+    notify(
+      '无法打开默认浏览器。请配置桌面默认浏览器，并安装 GIO 或 GTK 桌面启动工具，然后再次点击 Auriga DSH。',
+    );
+  } catch (error) {
+    close();
+    throw error;
+  }
+  close();
 }
 
 function currentVersion(root) {
@@ -159,15 +239,8 @@ function sessionDirectory(root) {
     .digest('hex')
     .slice(0, 24);
   const name = 'auriga-tray-' + uid + '-' + digest;
-  const runtime = process.env.XDG_RUNTIME_DIR;
-  const parent = runtime && lstatSync(runtime, { throwIfNoEntry: false });
-  const privateRuntime =
-    parent?.isDirectory() &&
-    parent.uid === uid &&
-    (parent.mode & 0o777) === 0o700 &&
-    resolve(runtime) === runtime &&
-    Buffer.byteLength(join(runtime, name, 'control.sock')) < 108;
-  const dir = join(privateRuntime ? runtime : '/tmp', name);
+  // Desktop clicks and uninstall commands may have different XDG environments.
+  const dir = join('/tmp', name);
   try {
     mkdirSync(dir, { mode: 0o700 });
   } catch (error) {
@@ -208,7 +281,7 @@ async function desktop(root, stop) {
   const socketPath = join(dir, 'control.sock');
   const fd = openSync(join(dir, 'owner.lock'), 'a', 0o600);
   try {
-    const deadline = Date.now() + 4000;
+    const deadline = Date.now() + 35000;
     for (;;) {
       // flock locks this open file description, shared with fd 3 in the helper.
       // The kernel releases it when the tray exits, even after SIGKILL.
@@ -235,19 +308,20 @@ async function desktop(root, stop) {
     // Only the lock owner can retire files left by a crashed launcher.
     rmSync(socketPath, { force: true });
     clearHandoffs(dir);
-    if (!stop) await runTray(root, dir, socketPath);
+    if (!stop) await runTray(root, dir, socketPath, fd);
   } finally {
     closeSync(fd);
   }
 }
 
-async function runTray(root, dir, socketPath) {
+async function runTray(root, dir, socketPath, ownerFd) {
   if (!existsSync(join(root, 'install.json')))
     throw new Error('desktop installation missing');
   let launcher;
   let stopping = false;
   let killTimer;
   const stopClients = new Set();
+  const handoffs = new Set();
   function killGroup() {
     if (!launcher?.pid) return;
     try {
@@ -274,7 +348,7 @@ async function runTray(root, dir, socketPath) {
     openRequested = false;
     const url = new URL(dshUrl);
     if (platformState !== 'authenticated') url.hash = 'auriga=platform-login';
-    void openUi(dir, url).catch(() =>
+    void openUi(dir, url, handoffs).catch(() =>
       notify('无法创建私有浏览器入口，请检查桌面运行目录。'),
     );
   };
@@ -312,7 +386,9 @@ async function runTray(root, dir, socketPath) {
         '--port',
         String(PORT),
       ],
-      { detached: true, stdio: ['pipe', 'pipe', 'pipe'] },
+      // A crashed tray closes stdin. The launcher retains the same flock until
+      // its finally blocks release both installation and data-directory locks.
+      { detached: true, stdio: ['pipe', 'pipe', 'pipe', ownerFd] },
     );
     launcher.stdin.on('error', () => {}); // EPIPE if the runtime already exited.
     const lines = createInterface({
@@ -368,7 +444,7 @@ async function runTray(root, dir, socketPath) {
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
     const closed = new Promise((resolve) => server.close(resolve));
-    clearHandoffs(dir);
+    for (const close of handoffs) close();
     for (const socket of stopClients) socket.end('1');
     await closed;
   }

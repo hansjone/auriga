@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +12,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -25,7 +28,7 @@ test('linux tray supervisor sources exist and pin the desktop port', () => {
   const source = readFileSync(trayJs, 'utf8');
   assert.match(source, /12721/);
   assert.match(source, /stdin-control/);
-  assert.match(source, /xdg-open/);
+  assert.match(source, /x-scheme-handler\/http/);
   assert.match(source, /notify-send/);
   const wrapper = readFileSync(traySh, 'utf8');
   assert.match(wrapper, /auriga-desktop-tray\.mjs/);
@@ -53,7 +56,13 @@ function installation(t) {
   writeFileSync(join(base, 'current.txt'), 'test');
   writeFileSync(join(base, 'install.json'), '{}');
 
-  return { base, runtime, bin };
+  const digest = createHash('sha256').update(base).digest('hex').slice(0, 24);
+  const sessionDir = join(
+    '/tmp',
+    'auriga-tray-' + process.getuid() + '-' + digest,
+  );
+  t.after(() => rmSync(sessionDir, { recursive: true, force: true }));
+  return { base, runtime, bin, sessionDir };
 }
 
 for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
@@ -61,7 +70,9 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
     'Linux 桌面快捷方式授权交接 ' + scenario,
     { skip: process.platform !== 'linux', timeout: 25000 },
     async (t) => {
-      const { base, runtime, bin } = installation(t);
+      if (scenario === 'authenticated' && !existsSync('/usr/bin/gio'))
+        return t.skip('GIO unavailable');
+      const { base, runtime, bin, sessionDir } = installation(t);
       const gate = join(base, 'continue');
       const journal = join(base, 'events');
       writeFileSync(journal, '');
@@ -69,7 +80,11 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
       const first = scenario === 'first-login';
       const url =
         'http://' +
-        (first ? '127.0.0.1' : '[::1]') +
+        (first
+          ? '127.0.0.1'
+          : scenario === 'no-browser'
+            ? 'localhost'
+            : '[::1]') +
         ':12721/?token=synthetic-test';
       const state = first ? 'signed_out' : 'authenticated';
       const platform =
@@ -100,36 +115,115 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
     `,
       );
       const expected = url + (first ? '#auriga=platform-login' : '');
-      function installOpener(name) {
-        writeFileSync(
-          join(bin, name),
-          '#!' +
-            process.execPath +
-            '\n' +
-            `const fs=require('node:fs');
-          const args=process.argv.slice(2), uri=args.at(-1);
-          const path=require('node:url').fileURLToPath(uri), dir=require('node:path').dirname(path);
-          const html=fs.readFileSync(path, 'utf8');
-          const correct=!args.some(x=>x.includes('token=') || x.includes('synthetic')) &&
-            args.length === ${name === 'gio' ? 2 : 1} && (args.length === 1 || args[0] === 'open') &&
-            (fs.statSync(dir).mode & 0o777) === 0o700 && (fs.statSync(path).mode & 0o777) === 0o600 &&
-            html.includes('http-equiv="refresh" content="0;url=' + ${JSON.stringify(expected)} + '"');
-          fs.appendFileSync(process.env.JOURNAL, correct ? 'opened\\n' : 'wrong\\n');
-          console.error(process.argv.at(-1));`,
-          { mode: 0o755 },
-        );
-      }
-      if (first) installOpener('xdg-open');
-      if (scenario === 'authenticated') installOpener('gio');
       const env = {
         ...process.env,
         PATH: bin,
         XDG_RUNTIME_DIR: base,
         JOURNAL: journal,
         GATE: gate,
+        XDG_CONFIG_HOME: join(base, 'config'),
+        XDG_DATA_HOME: join(base, 'share'),
+        XDG_DATA_DIRS: join(base, 'system-share'),
       };
-      const start = () =>
-        spawn(process.execPath, [trayJs, '--root', base], { env });
+      function executable(name, body) {
+        const file = join(bin, name);
+        writeFileSync(file, '#!' + process.execPath + '\n' + body, {
+          mode: 0o755,
+        });
+        return file;
+      }
+      function installBrowser(resolver) {
+        const apps = join(env.XDG_DATA_HOME, 'applications');
+        mkdirSync(apps, { recursive: true });
+        mkdirSync(env.XDG_CONFIG_HOME, { recursive: true });
+        const browser = executable(
+          'test-browser',
+          `const fs=require('node:fs');
+          async function open() {
+            const args=process.argv.slice(2), target=args.at(-1);
+            const path=target.startsWith('file:') ? require('node:url').fileURLToPath(target) : target;
+            const dir=require('node:path').dirname(path);
+            const expected = new URL(${JSON.stringify(expected)});
+            const html = fs.readFileSync(path,'utf8');
+            const landing = new URL(/content="0;url=([^"]+)"/.exec(html)[1]);
+            if (args.length !== 1 || args.some(x=>x.includes('token=') || x.includes('synthetic')) ||
+              html.includes('token=') || landing.protocol!==expected.protocol || landing.hostname!==expected.hostname ||
+              landing.port===expected.port || (fs.statSync(dir).mode & 0o777)!==0o700 ||
+              (fs.statSync(path).mode & 0o777)!==0o600) return false;
+            const page = await fetch(landing, {redirect:'manual'});
+            const content = await page.text();
+            const replay = await fetch(landing).then(r=>r.status,()=>0);
+            return page.status===200 && page.headers.get('cache-control')==='no-store' &&
+              page.headers.get('referrer-policy')==='no-referrer' && replay!==200 &&
+              content.includes('http-equiv="refresh" content="0;url=' + expected.href + '"');
+          }
+          open().catch(()=>false).then(ok=>fs.appendFileSync(process.env.JOURNAL,ok?'opened\\n':'wrong\\n'));`,
+        );
+        const editor = executable(
+          'test-editor',
+          "require('node:fs').appendFileSync(process.env.JOURNAL,'editor\\n')",
+        );
+        for (const [name, program, mime] of [
+          ['browser', browser, 'x-scheme-handler/http'],
+          ['editor', editor, 'text/html'],
+        ]) {
+          writeFileSync(
+            join(apps, name + '.desktop'),
+            '[Desktop Entry]\nType=Application\nName=' +
+              name +
+              '\nExec="' +
+              program +
+              '" %U\nMimeType=' +
+              mime +
+              ';\n',
+          );
+        }
+        writeFileSync(
+          join(env.XDG_CONFIG_HOME, 'mimeapps.list'),
+          '[Default Applications]\nx-scheme-handler/http=browser.desktop;\ntext/html=editor.desktop;\n',
+        );
+        if (resolver === 'real-gio') {
+          symlinkSync('/usr/bin/gio', join(bin, 'gio'));
+          for (const [mime, name] of [
+            ['text/html', 'editor'],
+            ['x-scheme-handler/http', 'browser'],
+          ]) {
+            const query = spawnSync('/usr/bin/gio', ['mime', mime], {
+              env: { ...env, LC_ALL: 'C' },
+              encoding: 'utf8',
+            });
+            assert.equal(query.status, 0);
+            assert.match(
+              query.stdout,
+              new RegExp(
+                '^Default application for [^\\n]+: ' + name + '\\.desktop$',
+                'm',
+              ),
+            );
+          }
+        } else {
+          const queryArgs =
+            resolver === 'xdg-mime'
+              ? ['query', 'default', 'x-scheme-handler/http']
+              : ['get', 'default-web-browser'];
+          executable(
+            resolver,
+            'if (JSON.stringify(process.argv.slice(2)) === ' +
+              JSON.stringify(JSON.stringify(queryArgs)) +
+              ") console.log('browser.desktop'); else process.exit(1);",
+          );
+          executable(
+            'gtk-launch',
+            "const [id,target]=process.argv.slice(2); if(id!=='browser.desktop') process.exit(1); process.exit(require('node:child_process').spawnSync(" +
+              JSON.stringify(browser) +
+              ',[target]).status);',
+          );
+        }
+      }
+      if (first) installBrowser('xdg-mime');
+      if (scenario === 'authenticated') installBrowser('real-gio');
+      const start = (launchEnv = env) =>
+        spawn(process.execPath, [trayJs, '--root', base], { env: launchEnv });
       const tray = start();
       const closed = once(tray, 'close');
       t.after(async () => {
@@ -155,18 +249,18 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
           () => output.includes('配置桌面默认浏览器'),
           'missing browser diagnostic',
         );
-        const dir = readdirSync(base).find((s) => s.startsWith('auriga-tray-'));
-        assert.ok(
-          !readdirSync(join(base, dir)).some((s) => s.endsWith('.html')),
-        );
-        installOpener('xdg-open');
+        const dir = sessionDir;
+        assert.ok(!readdirSync(dir).some((s) => s.endsWith('.html')));
+        installBrowser('xdg-settings');
         assert.deepEqual(await once(start(), 'close'), [0, null]);
       }
       await waitFor(
         () => events().includes('opened'),
         'authorized URL did not reach browser',
       );
-      assert.deepEqual(await once(start(), 'close'), [0, null]);
+      const terminalEnv = { ...env };
+      delete terminalEnv.XDG_RUNTIME_DIR;
+      assert.deepEqual(await once(start(terminalEnv), 'close'), [0, null]);
       await waitFor(
         () => events().endsWith('opened\nopened\n'),
         'second desktop click did not reopen',
@@ -174,8 +268,8 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
       assert.equal(events(), 'launch\nwaiting\nopened\nopened\n');
       tray.kill('SIGTERM');
       assert.deepEqual(await closed, [0, null]);
-      const dir = readdirSync(base).find((s) => s.startsWith('auriga-tray-'));
-      assert.ok(!readdirSync(join(base, dir)).some((s) => s.endsWith('.html')));
+      const dir = sessionDir;
+      assert.ok(!readdirSync(dir).some((s) => s.endsWith('.html')));
       assert.match(output, /diagnostic/);
       assert.doesNotMatch(output, /synthetic/);
     },
@@ -186,16 +280,18 @@ test(
   '并发快捷方式只启动一个托盘，异常退出后可接管遗留状态',
   { skip: process.platform !== 'linux', timeout: 20000 },
   async (t) => {
-    const { base, runtime, bin } = installation(t);
+    const { base, runtime, bin, sessionDir } = installation(t);
     const log = join(base, 'launches');
     writeFileSync(log, '');
     writeFileSync(
       join(runtime, 'cli.mjs'),
       `
     import {appendFileSync} from 'node:fs';
+    import {pathOperationLock} from '${new URL('../runtime/operation-lock.mjs', import.meta.url).href}';
+    const release=pathOperationLock(process.argv[process.argv.indexOf('--root')+1]);
     appendFileSync(process.env.LOG, process.pid+'\\n');
-    process.stdin.on('data', () => process.exit(0));
-    process.stdin.on('end', () => process.exit(0));
+    process.stdin.on('data', () => {release();process.exit(0);});
+    process.stdin.on('end', () => setTimeout(()=>{release();process.exit(0);}, 5100));
   `,
     );
     const children = [];
@@ -236,10 +332,7 @@ test(
     }
     owner.child.kill('SIGKILL');
     await owner.done;
-    const dir = join(
-      base,
-      readdirSync(base).find((s) => s.startsWith('auriga-tray-')),
-    );
+    const dir = sessionDir;
     assert.ok(
       existsSync(join(dir, 'control.sock')),
       'previous owner left a socket',
@@ -269,11 +362,21 @@ test(
     const { base, runtime, bin } = installation(t);
     const log = join(base, 'stages');
     writeFileSync(log, '');
+    const trayDir = join(base, 'versions', 'test', 'auriga', 'tray');
+    const installBin = join(base, 'bin');
+    mkdirSync(trayDir, { recursive: true });
+    mkdirSync(installBin);
+    copyFileSync(traySh, join(trayDir, 'auriga-desktop-tray'));
+    chmodSync(join(trayDir, 'auriga-desktop-tray'), 0o755);
+    symlinkSync(trayJs, join(trayDir, 'auriga-desktop-tray.mjs'));
+    const uninstall = join(installBin, 'uninstall.sh');
+    copyFileSync(join(here, '../linux/launcher/uninstall.sh'), uninstall);
     writeFileSync(
       join(runtime, 'cli.mjs'),
       `
     import {appendFileSync} from 'node:fs';
     import {spawn} from 'node:child_process';
+    if (process.argv[2]==='uninstall') {appendFileSync(process.env.LOG,'uninstall\\n');process.exit(0);}
     const child=spawn(process.execPath,['-e',"process.on('message',()=>setTimeout(()=>process.exit(0),9000));process.send('ready')"],{stdio:['ignore','inherit','inherit','ipc']});
     child.once('message',()=>appendFileSync(process.env.LOG,'ready\\n'));
     child.once('exit',()=>{appendFileSync(process.env.LOG,'clean\\n');process.exit(0);});
@@ -291,9 +394,11 @@ test(
       () => readFileSync(log, 'utf8').includes('ready'),
       'child not ready',
     );
-    const stop = spawn(process.execPath, [trayJs, '--stop', base], { env });
+    const stopEnv = { ...env, PATH: '/usr/bin:/bin' };
+    delete stopEnv.XDG_RUNTIME_DIR;
+    const stop = spawn('/bin/bash', [uninstall, '--quiet'], { env: stopEnv });
     assert.deepEqual(await once(stop, 'close'), [0, null]);
-    assert.equal(readFileSync(log, 'utf8'), 'ready\nclean\n');
+    assert.equal(readFileSync(log, 'utf8'), 'ready\nclean\nuninstall\n');
     assert.deepEqual(await done, [0, null]);
   },
 );
