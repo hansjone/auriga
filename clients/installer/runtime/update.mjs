@@ -45,6 +45,7 @@ import {
 import {
   changeUpdateState,
   cleanupDownloads,
+  downloadActive,
   downloadLock,
   readUpdateState,
   transferLock,
@@ -496,6 +497,9 @@ export function createUpdater({
       required: !!body && compare(current().version, body.minimumVersion) < 0,
       phase: state.phase ?? 'idle',
       busy,
+      transferActive:
+        ['downloading', 'verifying'].includes(state.phase) &&
+        downloadActive(root),
       downloading: busy && state.phase === 'downloading',
       downloadedBytes: state.downloadedBytes ?? 0,
       totalBytes: state.totalBytes ?? 0,
@@ -795,11 +799,14 @@ export function createUpdater({
             throw new Error('cannot secure update staging');
         }
         const archive = stagedPackagePath(temporary);
+        const savedBytes =
+          statSync(archive, { throwIfNoEntry: false })?.size ?? 0;
         installStage = 'download';
         progress('downloading', {
           error: null,
           failure: null,
           totalBytes: body.sizeBytes,
+          downloadedBytes: savedBytes > body.sizeBytes ? 0 : savedBytes,
           stage: 'download',
         });
         let lastProgress = 0,

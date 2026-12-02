@@ -27,6 +27,19 @@ export const transferLock = (root) =>
 export const holdsTransfer = (root, handle) =>
   transfers.get(handle) === resolve(root);
 
+export function downloadActive(root) {
+  try {
+    const { pid } = JSON.parse(
+      readFileSync(join(root, '.desktop-update-lock'), 'utf8'),
+    );
+    if (!Number.isSafeInteger(pid) || pid < 1) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function readUpdateState(root) {
   const file = join(root, 'desktop-update.json');
   try {

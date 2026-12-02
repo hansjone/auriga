@@ -206,8 +206,30 @@ export async function desktopUpdater({ origin, proxyController }) {
     },
   });
   const stop = updater.start();
+  const canRestart =
+    process.env.AURIGA_DESKTOP_TRAY_UPDATE === '1' &&
+    process.connected &&
+    typeof process.send === 'function';
   return {
     ...updater,
+    ...(canRestart
+      ? {
+          status: () => ({ ...updater.status(), canRestart: true }),
+          async restart() {
+            const status = updater.status();
+            if (!status.pendingVersion || status.busy || status.transferActive)
+              return false;
+            return new Promise((resolve) => {
+              process.send?.(
+                { aurigaDesktop: 'update-restart' },
+                undefined,
+                undefined,
+                (error) => resolve(!error),
+              );
+            });
+          },
+        }
+      : {}),
     close() {
       stop();
       lifetime.abort();

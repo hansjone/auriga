@@ -42,14 +42,15 @@ test('the local sign-in launch fragment selects the existing Auriga overview', a
   }
 });
 
-test('desktop update polling refreshes the native banner and releases its interval on unmount', async () => {
+test('the native sidebar and panel share desktop update polling until both unmount', async () => {
   let desktop = null;
   let reads = 0;
   let pollingSignal;
   const actions = [];
   const host = surfaceHost(async () => response(), {
+    accountLauncher: true,
     settingsFetch: async (url, init) => {
-      if (new URL(url).pathname.endsWith('/state')) {
+      if (init.method !== 'POST') {
         reads++;
         pollingSignal = init.signal;
         return response(200, { desktop });
@@ -58,18 +59,20 @@ test('desktop update polling refreshes the native banner and releases its interv
       return response(200, desktop);
     },
   });
-  let main;
+  let main, sidebar;
   try {
     main = host.mount('main');
+    sidebar = host.mount('settings.launcher');
     await flush();
     assert.equal(reads, 1);
     desktop = { available: { version: '2.0.0' }, required: true };
-    host.expire(5000);
+    host.expire(2000);
     await flush();
     assert.equal(reads, 2);
-    assert.match(main.root.textContent, /当前版本已停用.*2\.0\.0/);
+    assert.ok(button(sidebar.root, '需要更新'));
+    assert.equal(main.root.querySelector('.auriga-banner'), null);
     assert.equal(main.root.querySelector('auriga-team-panel').hidden, true);
-    await button(main.root, '更新').onclick();
+    await button(sidebar.root, '需要更新').onclick();
     assert.deepEqual(actions, ['update']);
     desktop = {
       available: { version: '2.0.0' },
@@ -77,20 +80,26 @@ test('desktop update polling refreshes the native banner and releases its interv
       totalBytes: 100,
       downloadedBytes: 40,
     };
-    host.expire(5000);
+    host.expire(2000);
     await flush();
     assert.equal(reads, 3);
-    assert.equal(main.root.querySelector('progress').value, 40);
-    await button(main.root, '取消下载').onclick();
-    assert.deepEqual(actions, ['update', 'cancel']);
+    assert.equal(
+      sidebar.root
+        .querySelector('[role="progressbar"]')
+        .getAttribute('aria-valuenow'),
+      '40',
+    );
     main.close();
+    assert.equal(pollingSignal.aborted, false);
+    sidebar.close();
     assert.equal(pollingSignal.aborted, true);
     assert.equal(host.counts.timers.size, 0);
-    host.expire(5000);
+    host.expire(2000);
     await flush();
     assert.equal(reads, 3);
   } finally {
     if (main?.alive) main.close();
+    if (sidebar?.alive) sidebar.close();
     host.dispose();
     host.close();
   }
@@ -920,11 +929,7 @@ test('review M1: an import that finishes after timeout cannot claim its construc
     assert.equal(main.root.querySelector('auriga-team-panel'), null);
     assert.ok(main.root.querySelector('[role="alert"]'));
     assert.equal(host.moduleImports.length, 2);
-    // Shell status / badge polls may coexist with the bootstrap retry timer.
-    const poll = [...host.counts.timers.values()].find(
-      (timer) => timer.delay === 5000 && timer.repeat === true,
-    );
-    assert.ok(poll, 'bootstrap retry poll');
+    assert.ok(button(main.root, '重试'), 'bootstrap can be retried');
     main.close();
     host.dispose();
   } finally {
