@@ -16,18 +16,24 @@ import { isatty } from 'node:tty';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
+const verifiedBrokerPackages = new Map();
+
 /** Verify all artifact bytes before importing executable code or starting helper.
  * @param {string} directory
  * @param {'desktop'|'managed'|'managed-linux'|'desktop-linux'} target */
 export async function verifyBrokerPackage(directory, target = 'desktop') {
-  if ((await lstat(directory)).isSymbolicLink())
+  const dirStat = await lstat(directory);
+  if (dirStat.isSymbolicLink())
     throw new Error('broker linked path rejected');
   const base = await realpath(directory);
-  if ((await lstat(join(base, 'broker-manifest.json'))).isSymbolicLink())
+  const manifestPath = join(base, 'broker-manifest.json');
+  const manifestStat = await lstat(manifestPath);
+  if (manifestStat.isSymbolicLink())
     throw new Error('broker linked manifest rejected');
-  const manifest = JSON.parse(
-    await readFile(join(base, 'broker-manifest.json'), 'utf8'),
-  );
+  const cacheKey = `${target}:${base}:${dirStat.mtimeMs}:${manifestStat.mtimeMs}:${manifestStat.size}`;
+  const cached = verifiedBrokerPackages.get(cacheKey);
+  if (cached) return cached;
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   const managedLinux = manifest.target === 'managed-linux';
   const desktopLinux = manifest.target === 'desktop-linux';
   if (
@@ -132,7 +138,9 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
     );
   for (const name of required)
     if (!seen.has(name)) throw new Error('broker incomplete');
-  return { base, manifest };
+  const verified = { base, manifest };
+  verifiedBrokerPackages.set(cacheKey, verified);
+  return verified;
 }
 
 /** Only the inherited private descriptor (fd3 or parent control IPC) is accepted.
@@ -293,13 +301,20 @@ export function resetDescriptorState() {
   descriptorCache = undefined;
   descriptorPending = undefined;
   fd3Exhausted = false;
+  verifiedBrokerPackages.clear();
 }
 
 async function inheritedDescriptor() {
   if (descriptorCache) return descriptorCache;
   if (descriptorPending) return descriptorPending;
   descriptorPending = (async () => {
-    const fromFd3 = await readFd3Descriptor();
+    // Prefer the live parent Node control IPC when available to avoid waiting
+    // on Windows anonymous-pipe fd3 timing races (5-8s timeouts).
+    if (process.connected && typeof process.send === 'function') {
+      const fromControl = await requestControlDescriptor();
+      if (fromControl) return fromControl;
+    }
+    const fromFd3 = await readFd3Descriptor(3000);
     if (fromFd3) return fromFd3;
     const fromControl = await requestControlDescriptor();
     if (fromControl) return fromControl;

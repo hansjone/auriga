@@ -296,7 +296,8 @@ async function readInstallationsWithMarket<I, M>(
       marketPage: marketResult.value,
     };
   }
-  if (isHardCatalogFailure(marketResult.reason))
+  // Never discard local inventory when only the market request fails (including 401/403/timeout).
+  if (marketResult.reason instanceof CatalogIdentityMismatch)
     throw preferredCatalogFailure([marketResult.reason]);
   return {
     installations: installationsResult.value,
@@ -450,6 +451,7 @@ export class DesktopCatalog {
   }
 
   private started = false;
+  private lastQuery?: MarketListQuery;
   private marketPages = new Map<string, { page: MarketPage; at: number }>();
 
   private cachedPage(query: MarketListQuery) {
@@ -565,7 +567,7 @@ export class DesktopCatalog {
       this.suspended = false;
       this.session = new AbortController();
     }
-    return this.refresh();
+    return this.refresh(undefined, this.lastQuery);
   }
 
   rejectAccess(error: unknown) {
@@ -828,12 +830,16 @@ export class DesktopCatalog {
       await this.get('installations', signal),
     );
     if (signal.aborted) throw new Error('unavailable');
-    if (
-      installations.identity?.ownerId !== this.scope.ownerId ||
-      (this.tenantId && installations.identity.tenantId !== this.tenantId)
-    )
+    if (installations.identity) {
+      if (
+        installations.identity.ownerId !== this.scope.ownerId ||
+        (this.tenantId && installations.identity.tenantId !== this.tenantId)
+      )
+        throw new CatalogIdentityMismatch();
+      this.tenantId ??= installations.identity.tenantId;
+    } else if (!installations.cloudUnavailable) {
       throw new CatalogIdentityMismatch();
-    this.tenantId ??= installations.identity.tenantId;
+    }
     // A reconciliation-in-progress response is not a complete new snapshot.
     // Preserve the last complete result for display only; run() fences writes.
     if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
@@ -1057,8 +1063,9 @@ export class DesktopCatalog {
       }
     }
     await this.run(async (signal) => {
+      if (query) this.lastQuery = query;
       const marketQuery =
-        query ?? (this.stale ? this.snapshot?.marketPage?.query : undefined);
+        query ?? (this.stale ? this.snapshot?.marketPage?.query : undefined) ?? this.lastQuery;
       if (marketQuery) {
         const recheckInstallations = force || this.stale || !this.snapshot;
         const cached =
@@ -1356,7 +1363,11 @@ export class DesktopCatalog {
   }
 
   async act<T extends Action>(body: T, kind: Kind) {
-    if (kind === 'plugin' && this.pendingPlugin) throw new Error('unavailable');
+    if (
+      kind === 'plugin' &&
+      this.pendingPlugin?.packageId === body.packageId
+    )
+      throw new Error('unavailable');
     return this.mutate(async (signal) => {
       const request =
         kind === 'plugin'
@@ -1443,17 +1454,7 @@ export class DesktopCatalog {
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    if (
-      !this.snapshot ||
-      this.suspended ||
-      this.loading ||
-      !!this.readOperation ||
-      this.mutating ||
-      this.stale ||
-      this.snapshot.installations.hostBusy ||
-      this.snapshot.installations.cloudUnavailable ||
-      signal.aborted
-    )
+    if (this.suspended || this.mutating || signal.aborted)
       throw new Error('unavailable');
     this.mutating = true;
     this.error = undefined;

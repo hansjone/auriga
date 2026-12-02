@@ -15143,57 +15143,8 @@ window.__ModuleLoader__.load({
           desktopCatalog = Object.freeze({ ownerId, generation });
           catalogSuspended = false;
           emit();
-          if (
-            !desktopCatalog ||
-            !['127.0.0.1', '[::1]', 'localhost'].includes(
-              window.location.hostname,
-            )
-          )
-            return;
-          const scope = desktopCatalog;
-          const controller = new AbortController();
-          controllers.add(controller);
-          void (async () => {
-            let panel = verifiedPanel();
-            if (!panel) {
-              const boot = await requestBootstrap(controller.signal);
-              if (boot.mode !== 'connect' || desktopCatalog !== scope) return;
-              const sharedLoad = !!panelPending;
-              try {
-                await ensurePanel(boot, controller.signal);
-              } catch (error) {
-                // A main-panel unmount can cancel the shared script attempt.
-                if (
-                  !sharedLoad ||
-                  error?.reason !== 'unavailable' ||
-                  controller.signal.aborted ||
-                  desktopCatalog !== scope
-                )
-                  throw error;
-                await ensurePanel(boot, controller.signal);
-              }
-              panel = verifiedPanel();
-            }
-            if (
-              disposed ||
-              desktopCatalog !== scope ||
-              catalogSuspended ||
-              shellSignOutFence
-            )
-              return;
-            panel?.prefetchCatalog?.({
-              mode: 'connect',
-              protocol: 1,
-              fetch: makeFetch({
-                fetchBase: localURL('auriga/resources/').href,
-              }),
-              catalogSession: scope,
-            });
-          })()
-            .catch(() => {
-              // The mounted panel can prefetch once its verified bundle is ready.
-            })
-            .finally(() => controllers.delete(controller));
+          // Defer resource panel loading and market fetch until the user opens
+          // the resources page, keeping overview cold-start fast and quiet.
         };
         // A failed local poll is not a sign-out. Keep the last presentation
         // read-only on temporary failure; explicit admission failures clear it.
@@ -17571,7 +17522,38 @@ window.__ModuleLoader__.load({
                 ),
               ),
             );
-          if (!View) return h('p', { className: 'auriga-muted' }, t('loading'));
+          if (!View) {
+            const title = signedIn
+              ? t('overviewWelcomeBack') + (displayName || t('member'))
+              : t('overviewWelcome');
+            return h(
+              'div',
+              { className: 'auriga-overview' },
+              h(
+                'div',
+                { className: 'auriga-overview-inner' },
+                h(
+                  'section',
+                  { className: 'auriga-overview-welcome' },
+                  h(
+                    'div',
+                    { className: 'auriga-overview-welcome-copy' },
+                    h('h1', { className: 'auriga-overview-welcome-title' }, title),
+                    h(
+                      'p',
+                      { className: 'auriga-overview-welcome-tagline' },
+                      t('overviewTagline'),
+                    ),
+                  ),
+                ),
+                h(
+                  'p',
+                  { className: 'auriga-muted' },
+                  t('loading'),
+                ),
+              ),
+            );
+          }
           const {
             OverviewPage,
             OverviewWelcome,

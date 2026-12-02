@@ -5,6 +5,8 @@ const ASSETS = new Map([
   ['/auriga/shell-ui/overview.js', './overview.js'],
   ['/auriga/shell-ui/icons.js', './icons.js'],
 ]);
+/** @type {Map<string, Buffer>} */
+const ASSET_CACHE = new Map();
 
 /** @param {string|undefined} value */
 function trustedOrigin(value) {
@@ -101,10 +103,14 @@ export function createShellUiHandler({ auth, uiOrigin }) {
     const path = req.url?.split('?')[0] ?? '';
     const file = ASSETS.get(path);
     if (!file) return reject(404, 'missing');
-    const body = await readFile(new URL(file, import.meta.url));
+    let body = ASSET_CACHE.get(path);
+    if (!body) {
+      body = await readFile(new URL(file, import.meta.url));
+      ASSET_CACHE.set(path, body);
+    }
     res.writeHead(200, {
       'content-type': 'text/javascript; charset=utf-8',
-      'cache-control': 'no-store',
+      'cache-control': 'private, max-age=300',
       'x-content-type-options': 'nosniff',
       'content-length': body.length,
     });

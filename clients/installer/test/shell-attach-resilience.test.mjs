@@ -52,6 +52,7 @@ test('attachShellAuth retries transient registration timeout and succeeds', asyn
     retryDelayMs: 1,
     wait: async () => {},
     log: (line) => logs.push(line),
+    preferControlIpc: false,
   });
   assert.equal(ok, true);
   assert.equal(calls, 2);
@@ -83,6 +84,7 @@ test('attachShellAuth destroys fd3 after exhausting retries and allows control I
     retryDelayMs: 1,
     wait: async () => {},
     log: (line) => logs.push(line),
+    preferControlIpc: false,
   });
   assert.equal(ok, false);
   assert.equal(child.stdio[3].destroyed, true);

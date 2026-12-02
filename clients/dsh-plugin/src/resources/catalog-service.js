@@ -810,7 +810,9 @@ export function catalogService(options) {
         api.check();
         return cloneListing(result);
       }
-      const pending = serial(async () => {
+      // Run read-only list/reconcile outside the mutation serial queue so
+      // slow background refreshes never starve explicit install/apply actions.
+      const pending = (async () => {
         api.check();
         let pendingRestart = false;
         // Apply the persisted restriction before any potentially failing refresh.
@@ -938,7 +940,7 @@ export function catalogService(options) {
           personalPluginPolicyPendingRestart: personal.restartRequired === true,
           ...synchronized,
         };
-      }, false);
+      })();
       listing = pending;
       try {
         const result = await pending;
@@ -968,8 +970,8 @@ export function catalogService(options) {
         throw error;
       }
     },
-    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string}} input @param {boolean} [_deferPlugin] */
-    apply(input, _deferPlugin = false) {
+    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string}} input @param {boolean} [deferPlugin] */
+    apply(input, deferPlugin = false) {
       return serial(async () => {
         fastFollow = true;
         nextRefresh = now() + 1000;
@@ -1103,6 +1105,27 @@ export function catalogService(options) {
         retryAfter = 0;
         if (cloud) return { installation: row, accepted: true, cloud: true }; // D alone downloads and materializes cloud files.
         if (identity.kind === 'plugin') {
+          if (deferPlugin) {
+            // Return 202 immediately after platform selection; download & install
+            // run asynchronously with progress reported via /plugin-progress.
+            void (async () => {
+              try {
+                await installPlugin(row);
+                await syncPlugins([row]);
+              } catch (error) {
+                try {
+                  await recordPluginFailure(
+                    row,
+                    'host',
+                    diagnoseResource(error, 'host').body,
+                  );
+                } catch {
+                  diagnoseResource(error, 'host');
+                }
+              }
+            })();
+            return { installation: row, accepted: true, cloud: false };
+          }
           await installPlugin(row);
           const rows = [row];
           await syncPlugins(rows);

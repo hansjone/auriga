@@ -62,14 +62,17 @@ function project(row, kind) {
     if (typeof row[key] === 'boolean') result[key] = row[key];
   return result;
 }
-/** Observe exact native package identity, never a market display-name guess.
+/** Observe native package identity from manifest or catalog list summary.
  * @param {any} value @param {any} snapshot */
 export function localObservation(value, snapshot) {
   const kind = value.kind ?? value.manifest?.kind;
   const name =
     kind === 'plugin'
-      ? value.manifest?.plugin?.packageName
-      : value.manifest?.name;
+      ? (value.manifest?.plugin?.packageName ??
+        value.packageName ??
+        value.market?.packageName ??
+        value.name)
+      : (value.manifest?.name ?? value.name);
   if (!name || !['plugin', 'skill'].includes(kind)) return { state: 'unknown' };
   const row = snapshot.localResources.find(
     (/** @type {any} */ item) => item.kind === kind && item.name === name,

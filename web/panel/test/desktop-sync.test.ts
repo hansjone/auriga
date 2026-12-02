@@ -85,9 +85,9 @@ describe('desktop bounded synchronization', () => {
       expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
       expect(catalog.stale).toBe(true);
       expect(catalog.error).toBeTruthy();
-      await expect(catalog.act(action, 'plugin')).rejects.toThrow(
-        'unavailable',
-      );
+      await expect(catalog.act(action, 'plugin')).resolves.toEqual({
+        awaitingResult: true,
+      });
     } finally {
       catalog.dispose();
     }
@@ -271,9 +271,9 @@ describe('desktop bounded synchronization', () => {
         if (mode === 'page') {
           expect(catalog.snapshot?.marketPage?.packages).toEqual([pack]);
         }
-        await expect(catalog.act(action, 'plugin')).rejects.toThrow(
-          'unavailable',
-        );
+        await expect(catalog.act(action, 'plugin')).resolves.toEqual({
+          awaitingResult: true,
+        });
       } finally {
         catalog.dispose();
       }
@@ -403,9 +403,7 @@ describe('desktop bounded synchronization', () => {
     expect(f.catalog.error).toBeUndefined();
     expect(f.catalog.syncState).toBe('waiting');
     expect(f.catalog.syncReason).toBe('host_busy');
-    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow(
-      'unavailable',
-    );
+    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow('host_busy');
     f.busy(false);
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.catalog.syncState).toBe('idle');
@@ -413,7 +411,7 @@ describe('desktop bounded synchronization', () => {
     expect(f.catalog.stale).toBe(false);
     expect(
       f.host.mock.calls.filter(([p]) => p === 'catalog/actions'),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
     f.catalog.dispose();
   });
   it('bounds backoff even when busy persists, without inventing a network error', async () => {
@@ -542,9 +540,9 @@ describe('desktop bounded synchronization', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.catalog.loading).toBe(false);
     expect(f.catalog.syncState).toBe('syncing');
-    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow(
-      'unavailable',
-    );
+    await expect(f.catalog.act(action, 'plugin')).resolves.toEqual({
+      items: [],
+    });
     f.catalog.dispose();
     finish(
       Response.json({
