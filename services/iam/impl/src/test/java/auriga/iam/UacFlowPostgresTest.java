@@ -2669,6 +2669,53 @@ class UacFlowPostgresTest {
   }
 
   @Test
+  void expiredRevalidationCommitsThroughRealOutboxAndDoesNotBlockNewScans() throws Exception {
+    try (var f = new Fixture("token-verify", 1)) {
+      var publisher =
+          new OutboxEventPublisher(
+              store.networkJdbc(), "iam", "iam", new EventSchemas(), Json.MAPPER, f.time, null);
+      doAnswer(i -> publisher.publish(i.getArgument(0), i.getArgument(1), i.getArgument(2)))
+          .when(f.events)
+          .publish(eq("identity.session_revoked"), anyString(), any());
+      String sid = f.login().session().session().path("sessionId").asString();
+      f.run();
+      f.verifyStatus.set(503);
+      f.time.advance(7231);
+      f.run();
+      assertFalse(f.session(sid).path("revoked").asBoolean());
+
+      // Skip the retry window so runOnce hits the expiration sweep before claiming the QR job.
+      f.time.advance(10);
+      f.verifyStatus.set(200);
+      var next = f.begin();
+      int scans = f.scans.get();
+      f.run();
+      assertEquals(scans + 1, f.scans.get());
+      assertTrue(f.session(sid).path("revoked").asBoolean());
+      assertNotEquals(sid, f.complete(next).session().session().path("sessionId").asString());
+      assertEquals(
+          List.of("expired"),
+          f.call(
+              () ->
+                  store.tx(
+                      () ->
+                          store
+                              .networkJdbc()
+                              .queryForList(
+                                  "SELECT envelope::jsonb->'data'->>'reason' FROM iam.outbox_event WHERE tenant_id=? AND event_type='identity.session_revoked'",
+                                  String.class,
+                                  f.tenant))));
+      assertTrue(
+          stageEvents(f).stream()
+              .anyMatch(
+                  e ->
+                      "session_revoke".equals(e.path("stage").asString())
+                          && "committed".equals(e.path("revocationPhase").asString())
+                          && "revalidation_unreachable".equals(e.path("faultReason").asString())));
+    }
+  }
+
+  @Test
   void upstreamFaultUsesPersistedBudgetAndNeverAdvancesDeadline() throws Exception {
     try (var f = new Fixture("token-verify", 1)) {
       String sid = f.login().session().session().path("sessionId").asString();

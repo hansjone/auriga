@@ -378,7 +378,14 @@ public final class SessionManager implements Sessions {
       Map<String, Object> data = new LinkedHashMap<>();
       data.put("accountId", row.path("accountId").asString());
       data.put("sessionIds", List.of(row.path("sessionId").asString()));
-      data.put("reason", reason);
+      // The public event has a stable reason enum; audit and UAC telemetry keep the exact cause.
+      data.put(
+          "reason",
+          switch (reason) {
+            case "revalidation_unreachable" -> "expired";
+            case "revalidation_rejected", "provider_disabled" -> "security";
+            default -> reason;
+          });
       data.put(
           "actorId",
           RequestContext.currentPrincipal()
