@@ -91,14 +91,14 @@ function registeredTarget(platform: string) {
       return 'linux-x64';
   }
 }
-// Include withdrawn releases: a device can still have one installed.
+// Switching channels does not replace the installed version. Search both
+// channels, including withdrawn releases a device may still have installed.
 const releaseTargets = computed(() => {
   const index = new Map<string, Set<Platform>>();
   function remember(release: Manifest) {
-    const key = `${release.channel}/${release.version}`;
-    const targets = index.get(key) ?? new Set<Platform>();
+    const targets = index.get(release.version) ?? new Set<Platform>();
     targets.add(release.platform);
-    index.set(key, targets);
+    index.set(release.version, targets);
   }
   for (const item of items.value) remember(item.manifest);
   for (const { release } of channelList.value) if (release) remember(release);
@@ -114,11 +114,10 @@ function updateStatus(report: Report, platform?: string) {
     const target = registeredTarget(platform);
     return target ? compare(target) : 'unknown';
   }
-  // Older reports have no platform. A known version/channel narrows the
+  // Older reports have no platform. A known installed version narrows the
   // possible targets. Otherwise a conclusion must hold for both platforms.
   const candidates =
-    releaseTargets.value.get(`${report.channel}/${report.clientVersion}`) ??
-    desktopTargets;
+    releaseTargets.value.get(report.clientVersion) ?? desktopTargets;
   const outcomes = new Set(Array.from(candidates, compare));
   const [status] = outcomes;
   return outcomes.size === 1 && status ? status : 'unknown';

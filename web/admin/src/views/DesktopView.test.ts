@@ -494,15 +494,10 @@ it('Linux 发布后即使旧服务返回 Windows 同版同渠道清单也会提�
   wrapper.unmount();
 });
 
-it('缺少平台的真实上报按同渠道已发行版本推断，双平台结论冲突时保持未知', async () => {
+it('缺少平台的真实上报按已发行版本推断，双平台结论冲突时保持未知', async () => {
   const win = { ...body, version: '3.0.0', platform: 'win-x64' };
   const linux = { ...body, version: '4.0.0', platform: 'linux-x64' };
-  const history = [
-    win,
-    linux,
-    { ...linux, version: '3.0.0' },
-    { ...win, version: '4.0.0', channel: 'stable' },
-  ];
+  const history = [win, linux, { ...linux, version: '3.0.0' }];
   const report = (version: string, platform?: string) => ({
     status: 'active',
     platform,
@@ -546,5 +541,56 @@ it('英文界面报告安装包摘要错误', async () => {
   expect(wrapper.get('[data-test=validation-error]').text()).toBe(
     'The package SHA256 differs from the manifest. Publication blocked.',
   );
+  wrapper.unmount();
+});
+
+it('已装 Windows 稳定版切换公测，安装版本未变时不取同版 Linux 公测作为设备平台', async () => {
+  const installed = {
+    ...body,
+    platform: 'win-x64',
+    version: '4.0.0',
+    channel: 'stable',
+  };
+  const winBeta = { ...installed, version: '3.0.0', channel: 'beta' };
+  const linuxBeta = { ...installed, platform: 'linux-x64', channel: 'beta' };
+  let reportChannel = 'stable';
+  let sequence = 1;
+  api.get.mockImplementation(async (path) =>
+    path === base
+      ? {
+          ...ledger,
+          platforms: {
+            'win-x64': { stable: installed, beta: winBeta },
+            'linux-x64': { beta: linuxBeta },
+          },
+          items: [installed, winBeta, linuxBeta].map((manifest) => ({
+            manifest,
+            withdrawn: false,
+          })),
+        }
+      : {
+          items: [undefined, 'windows/amd64'].map((platform, index) => ({
+            status: 'active',
+            platform,
+            desktopReport: {
+              clientVersion: installed.version,
+              channel: reportChannel,
+              installationId: `00000000-0000-4000-8000-00000000000${index}`,
+              sequence,
+            },
+          })),
+        },
+  );
+  const wrapper = view();
+  await flushPromises();
+  expect(wrapper.get('[data-test=updated]').text()).toContain('1');
+  expect(wrapper.get('[data-test=unknown]').text()).toContain('1');
+  reportChannel = 'beta';
+  sequence++;
+  await wrapper.get('.page-head button').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('[data-test=updated]').text()).toContain('0');
+  expect(wrapper.get('[data-test=pending]').text()).toContain('1');
+  expect(wrapper.get('[data-test=unknown]').text()).toContain('1');
   wrapper.unmount();
 });
