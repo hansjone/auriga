@@ -320,12 +320,47 @@ function assertOwned(root) {
 
 // --------------------------------------------------------------- profile --
 
+function configureSharedSkills(dataHome, target, patch, marker) {
+  // Use the locked upstream parser, preserving !!js as inert scalar text.
+  // Invalid or conflicting patches are left untouched.
+  try {
+    if (marker) {
+      assertLocalPath(marker);
+      if (!existsSync(marker)) return;
+      const info = lstatSync(marker);
+      const expected = 'Auriga Desktop profile\n';
+      if (
+        !info.isFile() ||
+        info.size !== Buffer.byteLength(expected) ||
+        readFileSync(marker, 'utf8') !== expected
+      )
+        return;
+    }
+    assertLocalPath(patch);
+    const yaml = createRequire(join(target, 'upstream', 'app', 'package.json'))(
+      'yaml',
+    );
+    upgradeSkillPatch(patch, yamlParser(yaml), dataHome, {
+      polling: process.platform === 'win32',
+      existingOnly: Boolean(marker),
+    });
+  } catch (error) {
+    console.error(`${BRAND_NAME} 共享技能配置未启用：${error.message}`);
+  }
+}
+
 /** Seed profile manifest and (only when absent) the patch with the platform address. */
-function seedProfile(dataHome, { platformOrigin, target, isolated = false }) {
+function seedProfile(
+  dataHome,
+  { platformOrigin, target, isolated = false, upgradeWatch = false },
+) {
   const dir = profileDir(dataHome);
-  // Existing DSH profiles (including damaged manifests) belong to the user.
-  // Only a genuinely new profile may receive the baseline initialization.
+  const patch = join(dir, 'cordis.patch.yml');
+  // Only a genuinely new profile may receive the baseline. During a Windows
+  // upgrade, touch at most the known stock block in an Auriga-owned profile.
   if (existsSync(dir)) {
+    if (process.platform === 'win32' && upgradeWatch)
+      configureSharedSkills(dataHome, target, patch, join(dir, DATA_MARKER));
     syncBundledUacConfig(dir, target);
     return;
   }
@@ -355,7 +390,6 @@ function seedProfile(dataHome, { platformOrigin, target, isolated = false }) {
       2,
     ) + '\n',
   );
-  const patch = join(dir, 'cordis.patch.yml');
   if (!existsSync(patch)) {
     const rows = ['- id: auriga-dsh', '  disabled: false'];
     if (platformOrigin) {
@@ -371,16 +405,7 @@ function seedProfile(dataHome, { platformOrigin, target, isolated = false }) {
     }
     writeFileSync(patch, rows.join('\n') + '\n');
   }
-  // Use the locked upstream parser, preserving !!js as inert scalar text.
-  // Invalid/conflicting patches keep their original bytes and cannot enable sharing.
-  try {
-    const yaml = createRequire(join(target, 'upstream', 'app', 'package.json'))(
-      'yaml',
-    );
-    upgradeSkillPatch(patch, yamlParser(yaml), dataHome);
-  } catch (error) {
-    console.error(`${BRAND_NAME} 共享技能配置未启用：${error.message}`);
-  }
+  configureSharedSkills(dataHome, target, patch);
   syncBundledUacConfig(dir, target);
 }
 
@@ -1479,7 +1504,12 @@ function installStopped({
         progress('profile', 0);
         created.profile = !existsSync(profileDir(dataHome));
         const isolated = scopedCore(target);
-        seedProfile(dataHome, { platformOrigin, target, isolated });
+        seedProfile(dataHome, {
+          platformOrigin,
+          target,
+          isolated,
+          upgradeWatch: true,
+        });
         if (!isolated && created.profile) syncPlugin(target, dataHome);
         checkpoint();
         if (!(skipPreverifiedSmoke && smoke === defaultSmoke && isolated)) {

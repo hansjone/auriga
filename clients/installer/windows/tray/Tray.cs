@@ -296,7 +296,7 @@ sealed class TrayApp : ApplicationContext
     Process updateWorker;
     ProgressForm updateForm;
     ProgressForm downloadForm;
-    bool checkingUpdate, downloadingUpdate, manualCheckPending;
+    bool checkingUpdate, downloadingUpdate, manualCheckPending, manualDownloadPending;
     int updateRetryFailures;
     string downloadDetail = "正在下载更新包…";
     int downloadPercent = -1;
@@ -624,7 +624,7 @@ sealed class TrayApp : ApplicationContext
         autoCheckItem.Checked = updateEnabled;
         autoDownloadItem.Checked = AutoDownload;
         fallbackLoginItem.Enabled = launcher != null && !launcher.HasExited && platformState != "authenticated" && !exiting;
-        checkItem.Text = downloadingUpdate ? "查看更新下载进度" : checkingUpdate ? "正在检查更新…" : "检查更新";
+        checkItem.Text = downloadingUpdate ? "查看更新进度" : checkingUpdate ? "正在检查更新…" : "检查更新";
         checkItem.Enabled = (!busy || downloadingUpdate || checkingUpdate) && !updateApplying && !restarting && !exiting && Desktop.Flag(info, "updatesConfigured");
         pythonResetItem.Enabled = !busy && !restarting && !updateApplying && !exiting;
         exitItem.Enabled = !exiting;
@@ -717,7 +717,8 @@ sealed class TrayApp : ApplicationContext
             case "extract": return "正在解压更新包…";
             case "verify-package":
             case "verify": return "正在校验包内文件清单…";
-            case "prepare": return "正在后台预备新版本…";
+            case "prepare": return "正在预备新版本…";
+            case "queue": return "正在写入待重启更新…";
             case "install": return "正在准备写入新版本…";
             case "copy": return "正在复制程序文件…";
             case "verify-copy": return "正在校验已复制的文件…";
@@ -958,7 +959,7 @@ sealed class TrayApp : ApplicationContext
         {
             // Observing an automatic download must not turn it into a cancellable
             // foreground job or change its failure/approval policy.
-            downloadForm = new ProgressForm("正在下载更新 " + availableVersion, downloadDetail, false);
+            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, false);
             downloadForm.ControlBox = true; // Closing this observer never cancels the worker.
             downloadForm.Show();
         }
@@ -969,7 +970,15 @@ sealed class TrayApp : ApplicationContext
     void CheckUpdate(bool manual)
     {
         if (exiting || restarting || updateApplying) return;
-        if (downloadingUpdate) { if (manual) ShowDownloadProgress(); return; }
+        if (downloadingUpdate)
+        {
+            if (manual)
+            {
+                manualDownloadPending = true;
+                ShowDownloadProgress();
+            }
+            return;
+        }
         if (checkingUpdate) { manualCheckPending |= manual; return; }
         if (busy) return;
         if (!Desktop.Flag(info, "updatesConfigured")) return;
@@ -1012,8 +1021,8 @@ sealed class TrayApp : ApplicationContext
                         bool required = Desktop.Flag(result, "required");
                         if (AutoDownload || required)
                         {
-                            // A manual check observes automatic delivery without changing its policy.
-                            DownloadUpdate(true);
+                            // Keep automatic delivery policy, but report the outcome of a user click.
+                            DownloadUpdate(true, manual);
                             if (manual) ShowDownloadProgress();
                         }
                         else if (manual)
@@ -1028,7 +1037,7 @@ sealed class TrayApp : ApplicationContext
                     }
                     else if (restartRequired && manual)
                     {
-                        RestartForUpdate();
+                        ConfirmPreparedUpdate();
                     }
                     else if (manual)
                     {
@@ -1042,17 +1051,18 @@ sealed class TrayApp : ApplicationContext
 
     void DownloadUpdate() { DownloadUpdate(false); }
 
-    void DownloadUpdate(bool background)
+    void DownloadUpdate(bool background, bool manual = false)
     {
         if (busy) return;
         bool wasRestartRequired = restartRequired;
+        manualDownloadPending = manual || !background;
         downloadingUpdate = true;
         downloadDetail = "正在下载更新包…";
         downloadPercent = -1;
         busy = true; UpdateMenu();
         if (!background)
         {
-            downloadForm = new ProgressForm("正在下载更新 " + availableVersion, downloadDetail, true);
+            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, true);
             downloadForm.Cancelled += delegate { StopUpdateWorker(); };
             downloadForm.Show();
         }
@@ -1060,6 +1070,8 @@ sealed class TrayApp : ApplicationContext
         ThreadPool.QueueUserWorkItem(delegate
         {
             Dictionary<string, object> last = null;
+            Dictionary<string, object> failure = null;
+            bool workerSucceeded = false;
             string error = null;
             try
             {
@@ -1076,6 +1088,7 @@ sealed class TrayApp : ApplicationContext
                     {
                         Dictionary<string, object> value;
                         try { value = Desktop.Json.Deserialize<Dictionary<string, object>>(line); } catch (Exception) { continue; }
+                        if (Desktop.Flag(value, "updateFailure")) { failure = value; continue; }
                         last = value;
                         long done = Convert.ToInt64(value.ContainsKey("downloadedBytes") ? value["downloadedBytes"] : 0);
                         long total = Convert.ToInt64(value.ContainsKey("totalBytes") ? value["totalBytes"] : 0);
@@ -1091,7 +1104,7 @@ sealed class TrayApp : ApplicationContext
                         });
                     }
                     child.WaitForExit();
-                    if (child.ExitCode != 0) last = null;
+                    workerSucceeded = child.ExitCode == 0;
                 }
             }
             catch (Exception e) { error = e.Message; last = null; }
@@ -1099,6 +1112,8 @@ sealed class TrayApp : ApplicationContext
             {
                 busy = false;
                 downloadingUpdate = false;
+                bool notifyUser = manualDownloadPending;
+                manualDownloadPending = false;
                 bool cancelled = downloadForm != null && downloadForm.WasCancelled;
                 if (downloadForm != null)
                 {
@@ -1107,7 +1122,7 @@ sealed class TrayApp : ApplicationContext
                     downloadForm = null;
                 }
                 if (exiting) return;
-                if (last != null && Desktop.Flag(last, "queued"))
+                if (workerSucceeded && Desktop.Flag(last, "queued"))
                 {
                     updateRetryFailures = 0;
                     checkTimer.Interval = 6 * 3600 * 1000;
@@ -1115,28 +1130,54 @@ sealed class TrayApp : ApplicationContext
                     availableVersion = null;
                     pendingVersion = Desktop.Str(last, "pendingVersion") ?? pendingVersion;
                     UpdateMenu();
-                    string ver = string.IsNullOrEmpty(pendingVersion) ? "" : (" " + pendingVersion);
-                    if (background)
+                    if (notifyUser) ConfirmPreparedUpdate();
+                    else if (!wasRestartRequired)
                     {
                         // Avoid repeated notification spam when silently superseding an earlier pending version.
-                        if (!wasRestartRequired)
-                        {
-                            lastBalloonKind = "restart";
-                            icon.ShowBalloonTip(10000, Desktop.Brand, "新版本" + ver + " 已准备就绪。点击此处重启 Auriga 完成更新。", ToolTipIcon.Info);
-                        }
+                        string ver = string.IsNullOrEmpty(pendingVersion) ? "" : (" " + pendingVersion);
+                        lastBalloonKind = "restart";
+                        icon.ShowBalloonTip(10000, Desktop.Brand, "新版本" + ver + " 已准备就绪。点击此处重启 Auriga 完成更新。", ToolTipIcon.Info);
                     }
-                    else if (MessageBox.Show("新版本" + ver + " 已下载并准备就绪。现在重启 Auriga 完成更新吗？\n重启只需数秒，会话与数据会保留。", Desktop.Brand, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                        RestartForUpdate();
                 }
                 else if (!cancelled)
                 {
-                    Log("update download failed: " + error);
+                    string stage = Desktop.Str(failure, "stage") ?? Desktop.Str(last, "stage");
+                    string code = Desktop.Str(failure, "code") ?? "updateFailed";
+                    Log("update preparation failed stage=" + (stage ?? "unknown") + " code=" + code + ": " + error);
                     if (background) ScheduleUpdateRetry();
-                    if (!background) MessageBox.Show("下载更新失败，已下载的部分会保留以便续传。请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (notifyUser) ShowPreparationFailure(stage, code);
                 }
                 UpdateMenu();
             });
         });
+    }
+
+    void ConfirmPreparedUpdate()
+    {
+        string ver = string.IsNullOrEmpty(pendingVersion) ? "" : (" " + pendingVersion);
+        if (MessageBox.Show("新版本" + ver + " 已准备就绪。现在重启 Auriga 完成更新吗？\n选择“否”可稍后从托盘菜单重启。", Desktop.Brand, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            RestartForUpdate();
+    }
+
+    void ShowPreparationFailure(string stage, string code)
+    {
+        string detail;
+        switch (stage)
+        {
+            case "staging": detail = "准备本地更新暂存目录失败。"; break;
+            case "download": detail = "获取更新包失败。"; break;
+            case "verify-archive": detail = "校验安装包完整性失败。"; break;
+            case "extract": detail = "解压更新包失败。"; break;
+            case "verify-package": detail = "校验包内文件清单失败。"; break;
+            case "prepare": detail = "预备新版本文件失败。"; break;
+            case "smoke": detail = "新版本启动检查失败。"; break;
+            case "check-release": detail = "重新确认发行信息失败。"; break;
+            case "queue": detail = "写入待重启更新失败。"; break;
+            default: detail = "准备更新失败。"; break;
+        }
+        if (code == "EPERM" || code == "EACCES" || code == "EBUSY")
+            detail += " 本地文件访问被拒绝或文件正被占用。";
+        MessageBox.Show(detail + "\n当前版本仍可继续使用，请稍后重试。\n错误：" + code + " / " + (stage ?? "unknown") + "。详情见安装目录 desktop-update.log。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     void RestartForUpdate()

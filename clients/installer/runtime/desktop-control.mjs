@@ -199,6 +199,12 @@ export async function updateCommand(
     print(summary(updater.status()));
     return;
   }
-  const result = await updater.update({ background });
-  print({ ...summary(updater.status()), queued: Boolean(result.queued) });
+  try {
+    const result = await updater.update({ background });
+    print({ ...summary(updater.status()), queued: Boolean(result.queued) });
+  } catch (error) {
+    if (error.updateFailure)
+      print({ updateFailure: true, ...error.updateFailure });
+    throw error;
+  }
 }

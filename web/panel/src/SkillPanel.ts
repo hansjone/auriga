@@ -79,6 +79,7 @@ export class SkillPanel {
     token: string;
     kind: 'plugin' | 'skill';
   };
+  private skillInstallRequest?: string;
   private notice = '';
   private failed = false;
   private source = new Map<string, string>();
@@ -301,7 +302,7 @@ export class SkillPanel {
       applying: '正在应用',
       applied: '已生效',
       failed: '失败',
-      pending_restart: this.kind === 'plugin' ? '待重启 DSH' : '待重启或确认',
+      pending_restart: this.kind === 'plugin' ? '待重启 DSH' : '待确认生效',
       superseded: '已被新选择替代',
       overridden: '被同名技能覆盖',
       expired: '已过期',
@@ -316,6 +317,8 @@ export class SkillPanel {
       deprecated: '已下架',
       withdrawn: '已撤回',
     };
+    if (value === 'pending_restart' && this.kind === 'skill')
+      return this.text('待确认生效', 'Activation unconfirmed');
     return this.zh
       ? (zh[value] ?? '未知状态')
       : value === 'published'
@@ -346,6 +349,7 @@ export class SkillPanel {
     for (const slot of this.root.querySelectorAll<HTMLElement>(
       '.resource-install-progress',
     )) {
+      if (slot.dataset.skillProgress !== undefined) continue;
       const packageId = slot.dataset.packageId;
       const operation = this.desktop?.pluginOperation;
       const row = packageId ? this.installation(packageId) : undefined;
@@ -391,6 +395,23 @@ export class SkillPanel {
       const label = slot.querySelector('span')!;
       if (label.textContent !== text) label.textContent = text;
     }
+  }
+
+  private skillProgress(pack: Package, row?: Installation) {
+    if (
+      this.resourceKind(pack) !== 'skill' ||
+      (this.skillInstallRequest !== pack.id && row?.state !== 'applying')
+    )
+      return undefined;
+    const slot = element('div', undefined, 'resource-install-progress');
+    slot.dataset.skillProgress = '';
+    slot.setAttribute('role', 'status');
+    slot.setAttribute('aria-live', 'polite');
+    const bar = document.createElement('progress');
+    const label = this.text('正在安装技能…', 'Installing skill…');
+    bar.setAttribute('aria-label', label);
+    slot.append(bar, element('span', label));
+    return slot;
   }
 
   private progressSlot(packageId?: string) {
@@ -673,6 +694,9 @@ export class SkillPanel {
       (kind === 'plugin' && this.desktop?.isTrackingPlugin(packageId))
     )
       return;
+    if (this.pending) return;
+    const trackSkill = kind === 'skill' && action === 'install';
+    if (trackSkill) this.skillInstallRequest = packageId;
     void this.run(async () => {
       this.confirmation = undefined;
       const old = this.rows.find(
@@ -724,6 +748,11 @@ export class SkillPanel {
           (row) => row.resource.identity.packageId !== packageId,
         );
         this.rows.push(result.installation);
+      }
+    }).finally(() => {
+      if (trackSkill && this.skillInstallRequest === packageId) {
+        this.skillInstallRequest = undefined;
+        if (!this.controller?.signal.aborted) this.render();
       }
     });
   }
@@ -1296,7 +1325,11 @@ export class SkillPanel {
       return button;
     }
     const observed = version?.localObservation ?? pack.localObservation;
-    if (observed?.state === 'installed') {
+    // A managed skill is keyed by package id, while native discovery only
+    // matches a name. The latter must not hide the managed release or state.
+    const managedSkill =
+      kind === 'skill' && row && !['removed', 'superseded'].includes(row.state);
+    if (observed?.state === 'installed' && !managedSkill) {
       const label = !observed.version
         ? this.text('已安装 · 版本待确认', 'Installed · Version unconfirmed')
         : observed.version !== (version?.version ?? pack.market?.version)
@@ -1333,7 +1366,6 @@ export class SkillPanel {
       button.className = 'secondary resource-card-action';
       return button;
     }
-    const retry = this.retryPluginInstall(row, defaultId, kind);
     // A selection/transaction row is not proof of a successful installation.
     const installed =
       !!row && ['applied', 'disabled', 'overridden'].includes(row.state);
@@ -1342,42 +1374,46 @@ export class SkillPanel {
     const upgrade =
       installed &&
       this.newerVersion(defaultVersion, row.resource.identity.version);
-    const inProgress = this.pluginInProgress(pack.id, row, defaultId, kind);
-    const restartRequired = row?.state === 'pending_restart';
-    const label = restartRequired
-      ? row.resource.desiredState === 'ENABLED'
-        ? this.text('已安装，待重启', 'Installed · restart required')
-        : this.text('待重启生效', 'Restart required')
-      : inProgress
-        ? this.text('等待安装结果', 'Awaiting installation')
-        : retry
-          ? this.text('重试', 'Retry')
-          : sameVersion
-            ? row.state === 'disabled'
-              ? this.text('已停用', 'Disabled')
-              : row.state === 'overridden'
-                ? this.text('已覆盖', 'Overridden')
-                : this.text('已安装', 'Installed')
-            : installed
-              ? upgrade
-                ? this.text('更新', 'Update')
-                : this.text('切换版本', 'Switch version')
-              : this.text('安装', 'Install');
+    const inProgress =
+      this.skillInstallRequest === pack.id || row?.state === 'applying';
+    const awaitingObservation = row?.state === 'pending_restart';
+    const label = inProgress
+      ? this.text('正在安装…', 'Installing…')
+      : awaitingObservation
+        ? this.hostBusy || this.pendingRestart
+          ? this.text(
+              '共享目录占用，等待刷新',
+              'Shared directory busy · awaiting refresh',
+            )
+          : this.text('待确认生效 · ', 'Activation unconfirmed · ') +
+            row.resource.identity.version
+        : sameVersion
+          ? row.state === 'disabled'
+            ? this.text('已停用', 'Disabled')
+            : row.state === 'overridden'
+              ? this.text('被同名技能覆盖', 'Overridden by a same-name skill')
+              : this.text('已安装 · ', 'Installed · ') +
+                row.resource.identity.version
+          : installed
+            ? upgrade
+              ? this.text('更新', 'Update')
+              : this.text('切换版本', 'Switch version')
+            : this.text('安装', 'Install');
     const button = this.button(
       label,
       () =>
         this.action(pack.id, defaultId, 'install', undefined, undefined, kind),
       sameVersion ||
-        restartRequired ||
+        awaitingObservation ||
+        inProgress ||
         this.actionsBlocked ||
         !this.sharedAvailable ||
-        this.pluginInProgress(pack.id, row, defaultId, kind) ||
         (version && version.state !== 'published'),
     );
     if (options?.emphasize) {
       button.className = 'primary resource-detail-action';
     } else {
-      button.className = installed || retry ? 'primary' : 'secondary';
+      button.className = installed ? 'primary' : 'secondary';
       button.classList.add('resource-card-action');
     }
     return button;
@@ -1703,6 +1739,8 @@ export class SkillPanel {
     if (primary) actions.append(primary);
     if (pack.market) actions.append(this.starButton(pack));
     hero.append(main, actions);
+    const progress = this.skillProgress(pack, installed);
+    if (progress) hero.append(progress);
     return hero;
   }
 
@@ -1886,9 +1924,13 @@ export class SkillPanel {
         const install = this.button(
           this.retryPluginInstall(installed, version.id, kind)
             ? this.text('重试', 'Retry')
-            : currentVersion
+            : currentVersion && installed?.state === 'applied'
               ? this.text('已安装', 'Installed')
-              : this.text('安装此精确版本', 'Install this exact version'),
+              : currentVersion && installed
+                ? kind === 'skill' && installed.state === 'pending_restart'
+                  ? this.text('待确认生效', 'Activation unconfirmed')
+                  : this.status(installed.state)
+                : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
               pack.id,
@@ -2382,6 +2424,8 @@ export class SkillPanel {
             );
           if (this.resourceKind(pack) === 'plugin')
             card.append(this.progressSlot(pack.id));
+          const skillProgress = this.skillProgress(pack, row);
+          if (skillProgress) card.append(skillProgress);
           card.append(this.marketCardFooter(pack, row, version));
           cards.append(card);
           if (pack.id === focusPackageId) card.focus({ preventScroll: true });

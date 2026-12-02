@@ -22,6 +22,7 @@ import {
   readUpdateState,
 } from '../runtime/update-state.mjs';
 import { downloadPackage } from '../runtime/update.mjs';
+import { updateCommand } from '../runtime/desktop-control.mjs';
 import {
   canonical,
   verifyRelease,
@@ -664,8 +665,10 @@ test('下载完成后按阶段上报校验进度，而不是笼统 verifying', a
     'extract',
     'verify-package',
     'check-release',
+    'queue',
   ]);
   assert.equal(updater.status().restartRequired, true);
+  assert.equal(updater.status().stage, null);
 });
 
 test('强制最低版本绕过零灰度及检查偏好，不能关闭或切渠道逃避', async (t) => {
@@ -1527,6 +1530,100 @@ test('defer queue rename retries transient EPERM and keeps resume if publish sti
     'zip',
   );
   assert.equal(existsSync(join(f.root, 'desktop-pending')), false);
+});
+
+test('local extract failure reports its stage and retries without redownloading verified bytes', async (t) => {
+  const f = fixture(t);
+  const manifest = signed({ packageId: f.next.id });
+  let downloads = 0;
+  let extractions = 0;
+  const updater = resumedUpdater(
+    f,
+    async (url) => {
+      if (/\/latest(?:\?|$)/.test(url))
+        return new Response(JSON.stringify(manifest));
+      downloads++;
+      return new Response('zip');
+    },
+    {
+      defer: true,
+      extract: () => {
+        if (++extractions === 1)
+          throw Object.assign(new Error('staging file busy'), {
+            code: 'EPERM',
+          });
+        return f.next.dir;
+      },
+    },
+  );
+  await updater.check();
+  const failure = { stage: 'extract', code: 'EPERM' };
+  await assert.rejects(updater.update(), { updateFailure: failure });
+  assert.deepEqual(updater.status().failure, failure);
+  assert.equal(updater.status().phase, 'failed');
+  assert.equal(readState(f.root).current, f.old.id);
+  assert.equal((await updater.update()).queued, true);
+  assert.equal(downloads, 1);
+  assert.equal(updater.status().failure, null);
+});
+
+test('resume cleanup failure preserves original error and releases the transfer lock', async (t) => {
+  const f = fixture(t);
+  const manifest = signed({ packageId: f.next.id });
+  const resume = join(f.root, '.desktop-resume');
+  const updater = resumedUpdater(
+    f,
+    async (url) =>
+      /\/latest(?:\?|$)/.test(url)
+        ? new Response(JSON.stringify(manifest))
+        : new Response('bad'),
+    {
+      removeResume: (dir, options) => {
+        if (dir === resume)
+          throw Object.assign(new Error('cannot clean resume'), {
+            code: 'EPERM',
+          });
+        rmSync(dir, options);
+      },
+    },
+  );
+  await updater.check();
+  await assert.rejects(updater.update(), {
+    code: 'desktop.archive_invalid',
+    updateFailure: { stage: 'verify-archive', code: 'desktop.archive_invalid' },
+  });
+  const unlock = downloadLock(f.root);
+  unlock();
+  assert.equal(updater.status().busy, false);
+  assert.match(
+    readFileSync(join(f.root, 'desktop-update.log'), 'utf8'),
+    /"phase":"cleanup-failed".*"code":"EPERM"/,
+  );
+});
+
+test('tray download command emits a structured failure and still rejects', async (t) => {
+  const f = fixture(t);
+  const manifest = signed({
+    packageId: f.next.id,
+    notAfter: '2099-12-31T00:00:00Z',
+  });
+  const output = [];
+  await assert.rejects(
+    updateCommand(f.root, 'download', {
+      publicKey: keys.publicKey,
+      request: async (url) =>
+        /\/latest(?:\?|$)/.test(url)
+          ? new Response(JSON.stringify(manifest))
+          : new Response('bad'),
+      print: (value) => output.push(value),
+    }),
+    { code: 'desktop.archive_invalid' },
+  );
+  assert.deepEqual(output.at(-1), {
+    updateFailure: true,
+    stage: 'verify-archive',
+    code: 'desktop.archive_invalid',
+  });
 });
 
 test('writeAtomic retries transient EPERM/EBUSY renames and cleans temp files on failure', (t) => {

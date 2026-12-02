@@ -1,5 +1,8 @@
 import { createRequire } from 'node:module';
-import { checkProductionCordis } from './cordis-production.mjs';
+import {
+  checkProductionCordis,
+  checkProductionSkillWatcher,
+} from './cordis-production.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { satisfiesMin } from '../runtime/semver-lite.mjs';
 import { computeId, isPinnedPath, verifyPackage } from '../runtime/verify.mjs';
 import { scanForSecrets } from '../scripts/build.mjs';
@@ -123,6 +126,22 @@ test('secret scanner flags keys, tokens and credential files', () => {
 
 // Built package checks run when INSTALLER_STAGE (a built package directory) is set.
 const stage = process.env.INSTALLER_STAGE;
+test(
+  'built package: Windows shared skill watcher allows the active view to be replaced',
+  { skip: !stage || process.platform !== 'win32' },
+  async (t) => {
+    const upstream = createRequire(
+      join(resolve(stage), 'payload/upstream/app/package.json'),
+    );
+    const entry = upstream.resolve('@deepseek-ai/dsh-skill-filesystem');
+    const { FileSystemSkillProvider } = await import(pathToFileURL(entry).href);
+    await checkProductionSkillWatcher(
+      FileSystemSkillProvider,
+      upstream('yaml'),
+      tempBase(t),
+    );
+  },
+);
 test(
   'built package: manifest, checksums, version lock and contents',
   { skip: !stage },
