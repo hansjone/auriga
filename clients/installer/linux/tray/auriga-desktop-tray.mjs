@@ -12,6 +12,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  rmdirSync,
   realpathSync,
   openSync,
   readFileSync,
@@ -19,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { once } from 'node:events';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { createInterface } from 'node:readline';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { createConnection, createServer } from 'node:net';
@@ -153,7 +154,7 @@ function redirectDocument(url) {
 }
 
 async function openUi(dir, url, handoffs) {
-  const file = join(dir, 'handoff-' + randomUUID() + '.html');
+  let file;
   const route = '/' + randomUUID();
   const landing = new URL(route, url);
   let used = false;
@@ -181,7 +182,10 @@ async function openUi(dir, url, handoffs) {
     handoffs.delete(close);
     bridge.close();
     bridge.closeAllConnections();
-    rmSync(file, { force: true });
+    if (file) {
+      rmSync(file, { force: true });
+      removeEmptyDirectory(dir);
+    }
   }
   const timer = setTimeout(close, 60000);
   timer.unref();
@@ -193,6 +197,7 @@ async function openUi(dir, url, handoffs) {
     await once(bridge, 'listening');
     if (!handoffs.has(close)) return;
     landing.port = String(bridge.address().port);
+    file = join(privateDirectory(dir), 'handoff-' + randomUUID() + '.html');
     writeFileSync(file, redirectDocument(landing), { flag: 'wx', mode: 0o600 });
     if ((await launchBrowser(pathToFileURL(file).href)) || used) return;
     notify(
@@ -232,31 +237,78 @@ function cliPath(root) {
   );
 }
 
-function sessionDirectory(root) {
-  const uid = process.getuid();
-  const digest = createHash('sha256')
-    .update(realpathSync(root))
-    .digest('hex')
-    .slice(0, 24);
-  const name = 'auriga-tray-' + uid + '-' + digest;
-  // Desktop clicks and uninstall commands may have different XDG environments.
-  const dir = join('/tmp', name);
+function protectedParent(path) {
+  if (!path || !isAbsolute(path) || !existsSync(path)) return;
+  const real = realpathSync(path);
+  const stat = lstatSync(real);
+  if (
+    stat.isDirectory() &&
+    stat.uid === process.getuid() &&
+    !(stat.mode & 0o022)
+  )
+    return real;
+}
+
+function privateDirectory(dir) {
+  if (!dir) throw new Error('需要当前用户拥有且其他用户不可写入的本地主目录。');
   try {
     mkdirSync(dir, { mode: 0o700 });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
   const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700)
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid() ||
+    (stat.mode & 0o777) !== 0o700
+  )
     throw new Error('桌面运行目录必须仅供当前用户访问。');
   return dir;
 }
 
+function trayDirectories(root) {
+  const digest = createHash('sha256')
+    .update(realpathSync(root))
+    .digest('hex')
+    .slice(0, 24);
+  const state = JSON.parse(readFileSync(join(root, 'install.json'), 'utf8'));
+  const accountHome = protectedParent(userInfo().homedir);
+  const controlParent = protectedParent(state.dataHome) ?? accountHome;
+  if (!controlParent)
+    throw new Error(
+      '桌面控制目录需要当前用户拥有的受保护数据目录或登录主目录。',
+    );
+  const home = accountHome ?? protectedParent(homedir());
+  return {
+    control: privateDirectory(join(controlParent, '.auriga-tray-' + digest)),
+    // Confined browsers share non-hidden files in the login home. XDG user
+    // directories may be redirected to a hidden folder or outside the home.
+    browser: home && join(home, 'Auriga DSH Login-' + digest),
+  };
+}
+
+function removeEmptyDirectory(dir) {
+  try {
+    rmdirSync(dir);
+  } catch (error) {
+    if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error;
+  }
+}
+
 function clearHandoffs(dir) {
+  if (!dir || !existsSync(dir)) return;
+  const stat = lstatSync(dir);
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid() ||
+    (stat.mode & 0o777) !== 0o700
+  )
+    return;
   for (const name of readdirSync(dir)) {
     if (/^handoff-[a-f0-9-]+\.html$/.test(name))
       rmSync(join(dir, name), { force: true });
   }
+  removeEmptyDirectory(dir);
 }
 
 async function request(socketPath, command) {
@@ -277,10 +329,14 @@ async function request(socketPath, command) {
 }
 
 async function desktop(root, stop) {
-  const dir = sessionDirectory(root);
-  const socketPath = join(dir, 'control.sock');
-  const fd = openSync(join(dir, 'owner.lock'), 'a', 0o600);
+  const dirs = trayDirectories(root);
+  // An fd-relative pathname also works for home and data paths exceeding
+  // Linux's 108-byte sockaddr_un limit. Every caller opens the same directory.
+  const dirFd = openSync(dirs.control, 'r');
+  const socketPath = '/proc/self/fd/' + dirFd + '/control.sock';
+  let fd;
   try {
+    fd = openSync(join(dirs.control, 'owner.lock'), 'a', 0o600);
     const deadline = Date.now() + 35000;
     for (;;) {
       // flock locks this open file description, shared with fd 3 in the helper.
@@ -307,10 +363,11 @@ async function desktop(root, stop) {
     }
     // Only the lock owner can retire files left by a crashed launcher.
     rmSync(socketPath, { force: true });
-    clearHandoffs(dir);
-    if (!stop) await runTray(root, dir, socketPath, fd);
+    clearHandoffs(dirs.browser);
+    if (!stop) await runTray(root, dirs.browser, socketPath, fd);
   } finally {
-    closeSync(fd);
+    if (fd !== undefined) closeSync(fd);
+    closeSync(dirFd);
   }
 }
 

@@ -6,8 +6,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   existsSync,
+  lstatSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -15,7 +15,7 @@ import {
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -54,15 +54,24 @@ function installation(t) {
   mkdirSync(bin, { recursive: true });
   symlinkSync(process.execPath, join(bin, 'node'));
   writeFileSync(join(base, 'current.txt'), 'test');
-  writeFileSync(join(base, 'install.json'), '{}');
-
+  const dataHome = join(base, 'data-home-' + 'a'.repeat(100));
+  const fallbackHome = join(base, 'User Home');
+  mkdirSync(dataHome, { mode: 0o700 });
+  mkdirSync(fallbackHome, { mode: 0o700 });
+  writeFileSync(join(base, 'install.json'), JSON.stringify({ dataHome }));
   const digest = createHash('sha256').update(base).digest('hex').slice(0, 24);
-  const sessionDir = join(
-    '/tmp',
-    'auriga-tray-' + process.getuid() + '-' + digest,
-  );
-  t.after(() => rmSync(sessionDir, { recursive: true, force: true }));
-  return { base, runtime, bin, sessionDir };
+  const accountHome = userInfo().homedir;
+  const accountStat = lstatSync(accountHome, { throwIfNoEntry: false });
+  const home =
+    accountStat?.isDirectory() &&
+    accountStat.uid === process.getuid() &&
+    !(accountStat.mode & 0o022)
+      ? accountHome
+      : fallbackHome;
+  const browserDir = join(home, 'Auriga DSH Login-' + digest);
+  t.after(() => rmSync(browserDir, { recursive: true, force: true }));
+  const sessionDir = join(dataHome, '.auriga-tray-' + digest);
+  return { base, runtime, bin, sessionDir, browserDir, home, fallbackHome };
 }
 
 for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
@@ -72,7 +81,8 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
     async (t) => {
       if (scenario === 'authenticated' && !existsSync('/usr/bin/gio'))
         return t.skip('GIO unavailable');
-      const { base, runtime, bin, sessionDir } = installation(t);
+      const { base, runtime, bin, browserDir, home, fallbackHome } =
+        installation(t);
       const gate = join(base, 'continue');
       const journal = join(base, 'events');
       writeFileSync(journal, '');
@@ -118,6 +128,8 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
       const env = {
         ...process.env,
         PATH: bin,
+        HOME: fallbackHome,
+        TEST_LOGIN_HOME: home,
         XDG_RUNTIME_DIR: base,
         JOURNAL: journal,
         GATE: gate,
@@ -136,6 +148,10 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
         const apps = join(env.XDG_DATA_HOME, 'applications');
         mkdirSync(apps, { recursive: true });
         mkdirSync(env.XDG_CONFIG_HOME, { recursive: true });
+        writeFileSync(
+          join(env.XDG_CONFIG_HOME, 'user-dirs.dirs'),
+          'XDG_DOWNLOAD_DIR="$HOME/.hidden-downloads"\nXDG_DESKTOP_DIR="/unavailable/user-desktop"\n',
+        );
         const browser = executable(
           'test-browser',
           `const fs=require('node:fs');
@@ -146,6 +162,8 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
             const expected = new URL(${JSON.stringify(expected)});
             const html = fs.readFileSync(path,'utf8');
             const landing = new URL(/content="0;url=([^"]+)"/.exec(html)[1]);
+            const rel=require('node:path').relative(process.env.TEST_LOGIN_HOME,path);
+            if (!rel || rel.split('/').some(part=>part.startsWith('.')) || require('node:path').isAbsolute(rel)) return false;
             if (args.length !== 1 || args.some(x=>x.includes('token=') || x.includes('synthetic')) ||
               html.includes('token=') || landing.protocol!==expected.protocol || landing.hostname!==expected.hostname ||
               landing.port===expected.port || (fs.statSync(dir).mode & 0o777)!==0o700 ||
@@ -249,8 +267,7 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
           () => output.includes('配置桌面默认浏览器'),
           'missing browser diagnostic',
         );
-        const dir = sessionDir;
-        assert.ok(!readdirSync(dir).some((s) => s.endsWith('.html')));
+        assert.equal(existsSync(browserDir), false);
         installBrowser('xdg-settings');
         assert.deepEqual(await once(start(), 'close'), [0, null]);
       }
@@ -268,8 +285,7 @@ for (const scenario of ['first-login', 'authenticated', 'no-browser']) {
       assert.equal(events(), 'launch\nwaiting\nopened\nopened\n');
       tray.kill('SIGTERM');
       assert.deepEqual(await closed, [0, null]);
-      const dir = sessionDir;
-      assert.ok(!readdirSync(dir).some((s) => s.endsWith('.html')));
+      assert.equal(existsSync(browserDir), false);
       assert.match(output, /diagnostic/);
       assert.doesNotMatch(output, /synthetic/);
     },
@@ -280,7 +296,8 @@ test(
   '并发快捷方式只启动一个托盘，异常退出后可接管遗留状态',
   { skip: process.platform !== 'linux', timeout: 20000 },
   async (t) => {
-    const { base, runtime, bin, sessionDir } = installation(t);
+    const { base, runtime, bin, sessionDir, browserDir, fallbackHome } =
+      installation(t);
     const log = join(base, 'launches');
     writeFileSync(log, '');
     writeFileSync(
@@ -297,7 +314,13 @@ test(
     const children = [];
     const start = () => {
       const child = spawn(process.execPath, [trayJs, '--root', base], {
-        env: { ...process.env, XDG_RUNTIME_DIR: base, PATH: bin, LOG: log },
+        env: {
+          ...process.env,
+          HOME: fallbackHome,
+          XDG_RUNTIME_DIR: base,
+          PATH: bin,
+          LOG: log,
+        },
       });
       const done = once(child, 'close');
       children.push({ child, done });
@@ -338,8 +361,9 @@ test(
       'previous owner left a socket',
     );
     writeFileSync(join(dir, 'owner.lock'), String(process.pid)); // live unrelated PID in old metadata
+    mkdirSync(browserDir, { mode: 0o700 });
     const stale = join(
-      dir,
+      browserDir,
       'handoff-00000000-0000-0000-0000-000000000001.html',
     );
     writeFileSync(stale, 'stale', { mode: 0o600 });
@@ -360,6 +384,15 @@ test(
   { skip: process.platform !== 'linux', timeout: 25000 },
   async (t) => {
     const { base, runtime, bin } = installation(t);
+    // A pre-existing name in the shared temporary directory is irrelevant to
+    // both desktop startup and uninstall. Never modify an occupied fixture.
+    const digest = createHash('sha256').update(base).digest('hex').slice(0, 24);
+    const legacy = join(
+      '/tmp',
+      'auriga-tray-' + process.getuid() + '-' + digest,
+    );
+    writeFileSync(legacy, 'untouched', { flag: 'wx', mode: 0o600 });
+    t.after(() => rmSync(legacy, { force: true }));
     const log = join(base, 'stages');
     writeFileSync(log, '');
     const trayDir = join(base, 'versions', 'test', 'auriga', 'tray');
@@ -399,6 +432,7 @@ test(
     const stop = spawn('/bin/bash', [uninstall, '--quiet'], { env: stopEnv });
     assert.deepEqual(await once(stop, 'close'), [0, null]);
     assert.equal(readFileSync(log, 'utf8'), 'ready\nclean\nuninstall\n');
+    assert.equal(readFileSync(legacy, 'utf8'), 'untouched');
     assert.deepEqual(await done, [0, null]);
   },
 );
