@@ -12487,6 +12487,7 @@ window.__ModuleLoader__.load({
       tab_inbox: '收件箱',
       tab_settings: '设置',
       tab_appearance: '外观',
+      tab_memwiki: '记忆库',
       appearanceUnavailable: '外观暂不可用。',
       nav_expand: '展开导航',
       nav_collapse: '收起导航',
@@ -12758,6 +12759,7 @@ window.__ModuleLoader__.load({
       tab_inbox: 'Inbox',
       tab_settings: 'Settings',
       tab_appearance: 'Appearance',
+      tab_memwiki: 'Memory',
       appearanceUnavailable: 'Appearance settings are unavailable.',
       nav_expand: 'Expand navigation',
       nav_collapse: 'Collapse navigation',
@@ -13277,7 +13279,7 @@ window.__ModuleLoader__.load({
 .auriga-tabpanel>.auriga-settings{flex:1;min-height:0}
 .auriga-tabpanel:has(>.auriga-overview):not([hidden]){overflow:hidden;display:flex;flex-direction:column;padding:0}
 .auriga-tabpanel>.auriga-overview{flex:1;min-height:0}
-.auriga-appearance-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
+.auriga-appearance-page,.auriga-memory-page{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
 .auriga-appearance-page>:first-child{min-width:0}
 
 .auriga-platform-login-dialog{width:min(320px,calc(100vw - 32px));max-width:calc(100vw - 32px);border-radius:12px}
@@ -15440,6 +15442,23 @@ window.__ModuleLoader__.load({
           };
         }
         const aurigaNavRegistry = createAurigaNavigationRegistry();
+        let Memory;
+        try {
+          ({ Memory } = require('auriga-dsh/memwiki'));
+        } catch {
+          /* The local memory module ships with Auriga Desktop. */
+        }
+        if (Memory) {
+          aurigaNavRegistry.register({
+            id: 'memwiki',
+            labelKey: 'tab_memwiki',
+            icon: 'Notebook',
+            route: 'memwiki',
+            group: 'system',
+            order: 17,
+            placement: 'bottom',
+          });
+        }
         function lucideIcon(children, props = {}) {
           return h(
             'svg',
@@ -15461,6 +15480,22 @@ window.__ModuleLoader__.load({
           );
         }
         const AurigaIcons = {
+          Notebook: (props) =>
+            lucideIcon(
+              [
+                h('rect', {
+                  key: 'cover',
+                  x: 5,
+                  y: 3,
+                  width: 15,
+                  height: 18,
+                  rx: 2,
+                }),
+                h('path', { key: 'binding', d: 'M3 7h4m-4 5h4m-4 5h4' }),
+                h('path', { key: 'label', d: 'M11 8h5m-5 4h5' }),
+              ],
+              props,
+            ),
           ScanQrCode: (props) =>
             lucideIcon(
               [
@@ -18122,6 +18157,12 @@ window.__ModuleLoader__.load({
                       ),
                 ),
             ),
+            Memory &&
+              panel(
+                'memwiki',
+                tab === 'memwiki' &&
+                  h('div', { className: 'auriga-memory-page' }, h(Memory)),
+              ),
             panel(
               'settings',
               tab === 'settings' &&

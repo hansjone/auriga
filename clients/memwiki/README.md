@@ -4,9 +4,9 @@
 
 在「记忆库 → 版本管理」查看本地提交和运行时信息、开关自动提交，或配置远程同步。首次配置远程前请确认它允许存放这些记忆，建议使用私有仓库。新配置的远程需要单独启用自动推送。
 
-记忆库、MCP 工具和模板来自 MIT 许可的 `hansjone/dsh-memwiki` `58ca6a4430f24bf955bd1151648de657396d568d`。引擎随 Auriga 源码离线构建。桌面发行包从已锁定的依赖生成宿主、浏览器和 MCP 入口。
+记忆库、MCP 工具和模板来自 MIT 许可的 `hansjone/dsh-memwiki` `58ca6a4430f24bf955bd1151648de657396d568d`。宿主、页面和 MCP 入口随 Auriga 桌面核心离线构建，开箱可用。
 
-在 Auriga 桌面的「设置 → 记忆库」查看当前目录、选择已有 Markdown 或 Obsidian 目录，或恢复 Auriga 默认目录。现有 `MEMWIKI_DIR`、旧版 JSON 设置和 DSH 个人 MCP 配置继续生效。默认 Vault 位于安装记录指定的数据目录下的 `memwiki`。凭据和访问日志位于同一数据根下单独的 `memwiki-private`，Windows 继续使用绑定当前用户的 DPAPI。首次使用凭据库时导入现有凭据文件和访问记录，保留旧文件供旧客户端使用。
+在 Auriga 桌面选择「外观」旁的「记忆库」，右侧可以查看当前目录、选择已有 Markdown 或 Obsidian 目录，或恢复 Auriga 默认目录。现有 `MEMWIKI_DIR`、旧版 JSON 设置和 DSH 个人 MCP 配置继续生效。默认 Vault 位于安装记录指定的数据目录下的 `memwiki`。凭据和访问日志位于同一数据根下单独的 `memwiki-private`，Windows 继续使用绑定当前用户的 DPAPI。首次使用凭据库时导入现有凭据文件和访问记录，保留旧文件供旧客户端使用。
 
 Git 不影响 Markdown、全文搜索、MCP、月度日志和回收站。可以在「版本管理」启用本地提交，再按需添加远程仓库。自动推送默认关闭，各记忆库独立保存选项。合并操作将源页备份到回收站。
 

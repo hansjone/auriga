@@ -169,7 +169,7 @@ jobs:
           }
           $sandbox = Join-Path $base ("auriga-e2e-" + [guid]::NewGuid().ToString('N'))
           "sandbox=$sandbox" >> $env:GITHUB_OUTPUT
-          node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox $sandbox --disposable-windows-user true
+          node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox $sandbox --disposable-windows-user true --require-native-memory true
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: failure() && steps.desktop_e2e.outputs.sandbox != ''

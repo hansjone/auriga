@@ -4,10 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const root = fileURLToPath(new URL('./', import.meta.url));
-const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const name = 'dsh-memwiki';
-
-export async function packageMemwiki(destination) {
+export async function packageMemwiki(destination, browserEntry) {
   const output = join(destination, 'lib');
   const nodeBuild = (source, filename) =>
     build({
@@ -16,6 +13,7 @@ export async function packageMemwiki(destination) {
       outfile: join(output, filename),
       bundle: true,
       platform: 'node',
+      external: ['@deepseek-ai/dsh-mcp-client'],
       format: 'esm',
       target: 'node22',
       legalComments: 'linked',
@@ -58,40 +56,14 @@ export async function packageMemwiki(destination) {
       cp(join(root, file), join(destination, file), { recursive: true }),
     ),
   ]);
-  await writeFile(
-    join(output, 'client.js'),
-    `window.__ModuleLoader__.load({
-  id: '${name}/client',
+  const browserModule = `window.__ModuleLoader__.load({
+  id: 'auriga-dsh/memwiki',
   factory(require) {
     const module = { exports: {} };
     const exports = module.exports;
     ${client.outputFiles[0].text}
     return module.exports;
   }
-});\n`,
-  );
-  await writeFile(
-    join(destination, 'package.json'),
-    JSON.stringify(
-      {
-        name,
-        version: pkg.version,
-        type: 'module',
-        license: 'MIT',
-        main: './lib/host.js',
-        exports: {
-          '.': './lib/host.js',
-          './client': './lib/client.js',
-          './package.json': './package.json',
-        },
-        dsh: {
-          bundle: { patch: './desktop-bundle.yml' },
-          client: { platform: 'web', immediately: true },
-        },
-      },
-      null,
-      2,
-    ) + '\n',
-  );
-  await writeFile(join(destination, 'desktop-bundle.yml'), '[]\n');
+});\n`;
+  await writeFile(browserEntry, browserModule + (await readFile(browserEntry, 'utf8')));
 }

@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { MemwikiSettingsCardProps } from './context.ts'
+import type { MemwikiApi } from './api.ts'
 import type { ConfigView, VaultStatus } from '../dsh/protocol.ts'
 import type { LintIssue } from '../types.ts'
 import type { SecretAccess, SecretMeta } from '../secrets/store.ts'
 import { SecretRevealController, copySecretTemporarily, type RevealState } from './secret-reveal.ts'
 import { zh } from './locales.ts'
 
-export type { MemwikiSettingsFace, MemwikiSettingsCardProps } from './context.ts'
 const field: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 8, padding: '14px 0', borderTop: '1px solid var(--dsw-alias-border-l2)' }
 const input: CSSProperties = { height: 34, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-label-primary)', padding: '0 12px', fontSize: 13 }
 const button: CSSProperties = { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, padding: '6px 16px', background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-label-primary)', cursor: 'pointer', fontSize: 13 }
@@ -19,8 +18,8 @@ const versionLabels = {
 const operationLabels = { init: '初始化', commit: '提交', push: '自动推送', sync: '同步' }
 const outcomeLabels = { ok: '成功', failed: '失败，请检查 Git 配置和远程地址', conflict: '遇到冲突', denied: '认证或访问被拒绝', timeout: '超时，请检查网络', offline: '失败，无法连接远程', sensitive: '已阻止，页面含疑似凭据', 'private-files': '已停止，Git 索引或历史含有本机私有文件' }
 
-/** Desktop settings section; password inputs are write-only and cleared on every attempt. */
-export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
+/** Local memory page. Password inputs are write-only and cleared on every attempt. */
+export function MemwikiPage({ api }: { api: MemwikiApi }) {
   const [config, setConfig] = useState<ConfigView>()
   const [status, setStatus] = useState<VaultStatus>()
   const [dirInput, setDirInput] = useState<string>()
@@ -47,7 +46,7 @@ export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
     window.addEventListener('pagehide', hide)
     document.addEventListener('visibilitychange', visibility)
     document.addEventListener('pointerdown', outside, true)
-    // Clear on section teardown, including keyboard/programmatic settings navigation.
+    // Clear when leaving the memory page, including keyboard navigation.
     return () => {
       controller.dispose(); revealController.current = undefined
       window.removeEventListener('blur', hide)
@@ -61,7 +60,7 @@ export function MemwikiSettingsCard({ api }: MemwikiSettingsCardProps) {
     Promise.all([api.config(), api.status()]).then(([c, s]) => {
       if (!active) return
       setConfig(c); setStatus(s)
-    }).catch(() => { if (active) setError('读取失败，请检查插件配置后重试') })
+    }).catch(() => { if (active) setError('无法读取记忆库，请检查本机服务或刷新状态。') })
     api.secrets().then(secrets => { if (active) { setEntries(secrets.entries); setProtection(secrets.protection) } })
       .catch(() => { if (active) setProtection('error') })
     return () => { active = false }
