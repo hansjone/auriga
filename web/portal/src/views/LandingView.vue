@@ -56,7 +56,8 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
     radial-gradient(72% 48% at 50% -8%, #12314a 0%, rgba(18, 49, 74, 0) 70%),
     linear-gradient(180deg, #071421 0%, #040b13 100%);
   color: #e8f0f7;
-  overflow: clip;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .landing-nav {
   box-sizing: border-box;

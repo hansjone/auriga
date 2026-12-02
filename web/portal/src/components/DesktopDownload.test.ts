@@ -1,11 +1,13 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, it, expect, vi } from 'vitest';
-import { createAurigaI18n } from '@auriga/shared';
+import { ApiError, createAurigaI18n } from '@auriga/shared';
 import DesktopDownload from './DesktopDownload.vue';
 const api = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../api', () => ({ apiClient: api }));
 afterEach(() => vi.unstubAllGlobals());
 const manifest = {
+  platform: 'win-x64',
+  channel: 'stable',
   sequence: 4,
   version: '2.1.0',
   sizeBytes: 1048576,
@@ -14,6 +16,7 @@ const manifest = {
 };
 it('显示平台版本、摘要并链接到固定下载接口', async () => {
   api.get.mockResolvedValue({
+    ...manifest,
     sequence: 4,
     version: '2.1.0',
     sizeBytes: 1048576,
@@ -106,4 +109,81 @@ it('服务失败时不给虚假下载按钮', async () => {
   expect(view.find('a').exists()).toBe(false);
   expect(view.find('[role=status]').exists()).toBe(true);
   view.unmount();
+});
+
+it('Linux 稳定版空缺时提供明确标注的公测版，Windows 独立下载', async () => {
+  const missing = new ApiError({
+    title: 'Missing',
+    status: 404,
+    code: 'common.not_found',
+  });
+  api.get.mockImplementation(async (path: string) => {
+    if (!path.includes('linux-x64')) return manifest;
+    if (!path.includes('beta')) throw missing;
+    return { ...manifest, platform: 'linux-x64', channel: 'beta', sequence: 7 };
+  });
+  const wrapper = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  await flushPromises();
+  const links = wrapper.findAll('a');
+  expect(links.map((a) => a.attributes('href'))).toEqual([
+    '/api/resource/v1/desktop/packages/4',
+    '/api/resource/v1/desktop/packages/7',
+  ]);
+  expect(links[1]!.text()).toContain('Linux x64 公测版');
+  wrapper.unmount();
+});
+it.each(['wrong-platform', 'failure', 'stable'])(
+  'Linux 查询 %s 不误发 Windows 包也不自动转公测',
+  async (scenario) => {
+    api.get.mockClear();
+    api.get.mockImplementation(async (path: string) => {
+      if (!path.includes('linux-x64')) return manifest;
+      if (scenario === 'failure') throw new Error('offline');
+      return {
+        ...manifest,
+        platform: scenario === 'stable' ? 'linux-x64' : 'win-x64',
+        sequence: 9,
+      };
+    });
+    const wrapper = mount(DesktopDownload, {
+      global: { plugins: [createAurigaI18n('zh-CN')] },
+    });
+    await flushPromises();
+    expect(wrapper.findAll('a')).toHaveLength(scenario === 'stable' ? 2 : 1);
+    expect(api.get.mock.calls.some(([path]) => path.includes('beta'))).toBe(
+      false,
+    );
+    wrapper.unmount();
+  },
+);
+
+it('Linux 两个渠道均未发布时支持单独重试，不改变 Windows 链接', async () => {
+  let available = false;
+  api.get.mockClear();
+  api.get.mockImplementation(async (path: string) => {
+    if (!path.includes('linux-x64')) return manifest;
+    if (!available)
+      throw new ApiError({
+        title: 'Missing',
+        status: 404,
+        code: 'common.not_found',
+      });
+    return { ...manifest, platform: 'linux-x64', sequence: 11 };
+  });
+  const wrapper = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  await flushPromises();
+  const linux = wrapper.get('[data-platform="linux-x64"]');
+  expect(linux.text()).toContain('暂无可用版本');
+  available = true;
+  await linux.get('button').trigger('click');
+  await flushPromises();
+  expect(linux.get('a').attributes('href')).toContain('/packages/11');
+  expect(
+    api.get.mock.calls.filter(([path]) => path.includes('win-x64')),
+  ).toHaveLength(1);
+  wrapper.unmount();
 });

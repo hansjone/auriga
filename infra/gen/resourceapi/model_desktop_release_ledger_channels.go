@@ -17,7 +17,7 @@ import (
 // checks if the DesktopReleaseLedgerChannels type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &DesktopReleaseLedgerChannels{}
 
-// DesktopReleaseLedgerChannels Actual public latest per channel, omitted when no downloadable release exists. Expired manifests remain visible, clients enforce notAfter.
+// DesktopReleaseLedgerChannels Windows latest release per channel. Expired manifests remain visible; clients enforce notAfter.
 type DesktopReleaseLedgerChannels struct {
 	Stable               *DesktopManifest `json:"stable,omitempty"`
 	Beta                 *DesktopManifest `json:"beta,omitempty"`

@@ -12,6 +12,8 @@ vi.mock('../api', () => ({
 it('公共产品首页显示公开版本与下载入口', async () => {
   api.listLoginProviders.mockResolvedValue({ items: [] });
   api.get.mockResolvedValue({
+    platform: 'win-x64',
+    channel: 'stable',
     version: '0.1.0',
     sequence: 4,
     sizeBytes: 1048576,
@@ -39,9 +41,12 @@ it('公共产品首页显示公开版本与下载入口', async () => {
   expect(view.get('.download-button').attributes('href')).toBe(
     '/api/resource/v1/desktop/packages/4',
   );
-  expect(api.get).toHaveBeenCalledWith('/api/resource/v1/desktop/latest', {
-    credentials: 'omit',
-  });
+  expect(api.get).toHaveBeenCalledWith(
+    '/api/resource/v1/desktop/latest?platform=win-x64&channel=stable',
+    {
+      credentials: 'omit',
+    },
+  );
   view.unmount();
 });
 
