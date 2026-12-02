@@ -5476,14 +5476,21 @@ window.__ModuleLoader__.load({
             if (!el || !boot) return;
             const onNav = (ev) => navigate(ev.detail?.to);
             const onNotify = (ev) => notify(ev.detail);
+            let lastAuthReloadGeneration;
             const onAuth = () => {
               if (local && desktopCatalog) {
-                // The market already presents the failed read. Fence writes now,
-                // then let the regular shell poll check for recovery. An immediate
-                // poll can repeatedly resume a market that is still returning 401.
+                // Fence writes now. If the desktop runtime restarted with a new
+                // catalogGeneration, trigger a single immediate shell status
+                // refresh per generation so the page self-heals without F5,
+                // while still preventing repeated resume loops on real 401s.
                 if (!catalogSuspended) {
                   catalogSuspended = true;
                   verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+                }
+                const currentGeneration = desktopCatalog.generation ?? '';
+                if (lastAuthReloadGeneration !== currentGeneration) {
+                  lastAuthReloadGeneration = currentGeneration;
+                  reloadShell();
                 }
                 return;
               }

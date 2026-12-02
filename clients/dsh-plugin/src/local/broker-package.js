@@ -137,11 +137,21 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
 
 /** Only the inherited private descriptor is accepted. No environment, argv,
  * setting, HTTP header or page may choose a helper or connection capability. */
+/** Only the inherited private descriptor (fd3 or parent control IPC) is accepted.
+ * No environment, argv, setting, HTTP header or page may choose a helper or
+ * connection capability. */
 /** @type {any} */ let descriptorCache;
-let descriptorRead = false;
-async function inheritedDescriptor() {
-  if (descriptorRead) return descriptorCache;
-  descriptorRead = true;
+/** @type {Promise<any>|undefined} */ let descriptorPending;
+let fd3Exhausted = false;
+
+/** @param {any} value */
+function isDescriptorObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+/** @param {number} [timeoutMs] */
+async function readFd3Descriptor(timeoutMs = 8000) {
+  if (fd3Exhausted) return undefined;
   try {
     const stat = fstatSync(3);
     // Windows inherited anonymous pipes have no POSIX FIFO type. A regular
@@ -151,18 +161,27 @@ async function inheritedDescriptor() {
       stat.isDirectory() ||
       isatty(3) ||
       /** @type {any} */ (process.channel)?.fd === 3
-    )
+    ) {
+      fd3Exhausted = true;
       return undefined;
-    if (process.platform !== 'win32' && !stat.isFIFO() && !stat.isSocket())
+    }
+    if (process.platform !== 'win32' && !stat.isFIFO() && !stat.isSocket()) {
+      fd3Exhausted = true;
       return undefined;
-    descriptorCache = new Promise((resolve, reject) => {
+    }
+    const parsed = await new Promise((resolve, reject) => {
       const input = createReadStream('', { fd: 3, autoClose: false });
       /** @type {Buffer[]} */ const parts = [];
       let size = 0;
       const timer = setTimeout(() => {
         input.destroy();
-        reject(new Error('broker descriptor timeout'));
-      }, 5000);
+        reject(
+          Object.assign(new Error('broker descriptor timeout'), {
+            code: 'ETIMEDOUT',
+          }),
+        );
+      }, timeoutMs);
+      timer.unref?.();
       input.on('data', (bytes) => {
         size += bytes.length;
         if (size > 65536) input.destroy(new Error('broker descriptor limit'));
@@ -174,6 +193,7 @@ async function inheritedDescriptor() {
       });
       input.once('end', () => {
         clearTimeout(timer);
+        fd3Exhausted = true;
         try {
           resolve(JSON.parse(Buffer.concat(parts).toString('utf8')));
         } catch (error) {
@@ -181,18 +201,138 @@ async function inheritedDescriptor() {
         }
       });
     });
-    return await descriptorCache;
-  } catch {
-    descriptorCache = undefined;
+    if (isDescriptorObject(parsed)) {
+      descriptorCache = parsed;
+      return parsed;
+    }
+    return undefined;
+  } catch (error) {
+    const code = /** @type {any} */ (error)?.code;
+    if (code === 'EBADF' || code === 'ENOENT' || code === 'EINVAL')
+      fd3Exhausted = true;
     return undefined;
   }
 }
 
-/** Preserve installation-owned raw-credential policy across plugin restarts.
- * Invalid or linked prior configuration fails closed rather than resetting a
- * previously disabled policy to its permissive default.
- * @param {string} root @param {any} config */
-export async function writeBrokerInstallation(root, config) {
+/**
+ * Renegotiate the shell-auth descriptor over the private parent Node IPC
+ * channel when the one-shot fd3 handoff did not arrive or the plugin reloaded.
+ * @param {{channel?:{connected?:boolean,send?:Function,on?:Function,off?:Function},timeoutMs?:number,attempts?:number}} [options]
+ */
+export async function requestControlDescriptor(options = {}) {
+  const channel = options.channel ?? process;
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const attempts = options.attempts ?? 2;
+  if (
+    typeof channel.send !== 'function' ||
+    typeof channel.on !== 'function' ||
+    !channel.connected
+  )
+    return undefined;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (!channel.connected) return undefined;
+    const requestId = randomUUID();
+    const descriptor = await new Promise((resolve) => {
+      let settled = false;
+      /** @param {any} value */
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        channel.off?.('message', onMessage);
+        resolve(value);
+      };
+      /** @param {any} message */
+      const onMessage = (message) => {
+        if (
+          !message ||
+          message.aurigaDesktop !== 'shell-descriptor' ||
+          message.requestId !== requestId
+        )
+          return;
+        finish(
+          isDescriptorObject(message.descriptor)
+            ? message.descriptor
+            : undefined,
+        );
+      };
+      const timer = setTimeout(() => finish(undefined), timeoutMs);
+      timer.unref?.();
+      channel.on?.('message', onMessage);
+      try {
+        channel.send?.(
+          { aurigaDesktop: 'shell-descriptor-request', requestId },
+          (/** @type {any} */ error) => {
+            if (error) finish(undefined);
+          },
+        );
+      } catch {
+        finish(undefined);
+      }
+    });
+    if (isDescriptorObject(descriptor)) {
+      descriptorCache = descriptor;
+      return descriptor;
+    }
+    if (attempt < attempts && channel.connected) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 300);
+        timer.unref?.();
+      });
+    }
+  }
+  return undefined;
+}
+
+/** @internal */
+export function resetDescriptorState() {
+  descriptorCache = undefined;
+  descriptorPending = undefined;
+  fd3Exhausted = false;
+}
+
+async function inheritedDescriptor() {
+  if (descriptorCache) return descriptorCache;
+  if (descriptorPending) return descriptorPending;
+  descriptorPending = (async () => {
+    const fromFd3 = await readFd3Descriptor();
+    if (fromFd3) return fromFd3;
+    const fromControl = await requestControlDescriptor();
+    if (fromControl) return fromControl;
+    return undefined;
+  })();
+  try {
+    return await descriptorPending;
+  } finally {
+    descriptorPending = undefined;
+  }
+}
+
+/** Safely read an installation-level desktop-origin.json for binding metadata.
+ * @param {string|undefined} root */
+async function readVerifiedBinding(root) {
+  if (!root) return undefined;
+  try {
+    if ((await lstat(root)).isSymbolicLink()) return undefined;
+    const file = join(root, 'desktop-origin.json');
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536)
+      return undefined;
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Preserve installation-owned raw-credential policy and confirmed IP/HTTP
+ * binding across plugin restarts. Invalid or linked prior configuration fails
+ * closed rather than resetting a previously disabled policy to its permissive
+ * default.
+ * @param {string} root @param {any} config @param {{desktopRoot?:string}} [options] */
+export async function writeBrokerInstallation(root, config, options = {}) {
   await mkdir(root, { recursive: true, mode: 0o700 });
   if ((await lstat(root)).isSymbolicLink())
     throw new Error('broker linked installation rejected');
@@ -215,6 +355,31 @@ export async function writeBrokerInstallation(root, config) {
   } catch (error) {
     if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
   }
+  const desktopBinding = await readVerifiedBinding(
+    options.desktopRoot ?? process.env.AURIGA_DESKTOP_ROOT,
+  );
+  const matchingDesktop =
+    desktopBinding?.origin === config.platformOrigin
+      ? desktopBinding
+      : undefined;
+  const matchingPrevious =
+    previous?.origin === config.platformOrigin ? previous : undefined;
+  const accessMode =
+    typeof config.accessMode === 'string'
+      ? config.accessMode
+      : typeof matchingDesktop?.accessMode === 'string'
+        ? matchingDesktop.accessMode
+        : typeof matchingPrevious?.accessMode === 'string'
+          ? matchingPrevious.accessMode
+          : undefined;
+  const confirmedOrigin =
+    typeof config.confirmedOrigin === 'string'
+      ? config.confirmedOrigin
+      : typeof matchingDesktop?.confirmedOrigin === 'string'
+        ? matchingDesktop.confirmedOrigin
+        : typeof matchingPrevious?.confirmedOrigin === 'string'
+          ? matchingPrevious.confirmedOrigin
+          : undefined;
   try {
     await writeFile(
       temp,
@@ -222,6 +387,8 @@ export async function writeBrokerInstallation(root, config) {
         origin: config.platformOrigin,
         issuer: config.issuer ?? config.platformOrigin,
         clientId: config.clientId ?? 'auriga-dsh',
+        ...(accessMode ? { accessMode } : {}),
+        ...(confirmedOrigin ? { confirmedOrigin } : {}),
         ...(config.network ? { network: config.network } : {}),
         ...(previous?.allowRawAgentToken !== undefined
           ? { allowRawAgentToken: previous.allowRawAgentToken }

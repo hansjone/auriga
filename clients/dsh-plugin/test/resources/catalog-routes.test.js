@@ -249,3 +249,46 @@ test('a live desktop runtime creates installation services for each owner and na
   assert.equal(created, 3);
   assert.equal((await list(firstOwner, firstGeneration)).status, 401);
 });
+
+test('catalog packages list defaults to page=1 when search or sort is given without page, and rejects cursor with search/sort', async (t) => {
+  const f = catalogFixture(t);
+  const seen = [];
+  const route = catalogRoutes({
+    ...f,
+    fetchImpl: async (url) => {
+      seen.push(String(url));
+      return Response.json({ items: [] });
+    },
+  });
+  const get = async (url) => {
+    const res = response();
+    await route(
+      {
+        method: 'GET',
+        url,
+        headers: { host: 'localhost:7777', 'sec-fetch-site': 'same-origin' },
+      },
+      res,
+    );
+    return res;
+  };
+  assert.equal(
+    (await get('/auriga/resources/catalog/packages?limit=5&sort=publishedAt'))
+      .status,
+    200,
+  );
+  assert.match(seen.at(-1), /limit=5&sort=publishedAt&page=1$/);
+
+  assert.equal(
+    (await get('/auriga/resources/catalog/packages?search=netx&limit=5'))
+      .status,
+    200,
+  );
+  assert.match(seen.at(-1), /search=netx&limit=5&page=1$/);
+
+  assert.equal(
+    (await get('/auriga/resources/catalog/packages?cursor=abc&sort=name'))
+      .status,
+    400,
+  );
+});

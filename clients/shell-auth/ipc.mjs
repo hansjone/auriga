@@ -201,29 +201,39 @@ export async function startIpc({ helper, broker, business, directory }) {
     child.kill();
     throw error;
   }
-  return {
-    async attach(dsh) {
-      if (closed) throw new Error('shell IPC unavailable');
-      const registered = new Promise((resolve, reject) => {
-        waiters.set(dsh.pid, { resolve, reject });
-      });
-      send({ register: dsh.pid });
+  async function issueDescriptor(dsh) {
+    if (closed) throw new Error('shell IPC unavailable');
+    if (typeof dsh?.pid !== 'number' || dsh.pid <= 0)
+      throw new Error('controlled child pid required');
+    const registered = new Promise((resolve, reject) => {
+      waiters.set(dsh.pid, { resolve, reject });
+    });
+    send({ register: dsh.pid });
+    try {
       await Promise.race([
         registered,
         delay(5000).then(() => {
           throw new Error('controlled child registration timeout');
         }),
       ]);
-      if (!dsh.stdio[3])
+    } finally {
+      waiters.delete(dsh.pid);
+    }
+    return {
+      protocolVersion: 1,
+      pipe,
+      capability,
+      helperPath: helper,
+    };
+  }
+  return {
+    issueDescriptor,
+    async attach(dsh) {
+      const descriptor = await issueDescriptor(dsh);
+      const channel = dsh.stdio?.[3];
+      if (!channel || channel.destroyed || channel.writableEnded)
         throw new Error('private inherited shell channel required');
-      dsh.stdio[3].end(
-        JSON.stringify({
-          protocolVersion: 1,
-          pipe,
-          capability,
-          helperPath: helper,
-        }) + '\n',
-      );
+      await writeDescriptorChannel(channel, descriptor);
     },
     async close() {
       cleanup();
@@ -237,6 +247,49 @@ export async function startIpc({ helper, broker, business, directory }) {
       lines.close();
     },
   };
+}
+
+function writeDescriptorChannel(channel, descriptor) {
+  const payload = JSON.stringify(descriptor) + '\n';
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      channel.off?.('error', onError);
+      channel.off?.('close', onClose);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onError = (error) =>
+      finish(
+        error instanceof Error
+          ? error
+          : new Error('shell channel write failed'),
+      );
+    const onClose = () => {
+      if (channel.writableFinished) finish();
+      else finish(new Error('shell channel closed before write completed'));
+    };
+    const timer = setTimeout(() => {
+      finish(new Error('shell channel write timeout'));
+    }, 5000);
+    timer.unref?.();
+    channel.once?.('error', onError);
+    channel.once?.('close', onClose);
+    try {
+      if (channel.end.length >= 2) channel.end(payload, () => finish());
+      else {
+        channel.end(payload);
+        // Plain test doubles may expose a 1-arg end(chunk) without EventEmitter.
+        if (typeof channel.once !== 'function') finish();
+        else channel.once('finish', () => finish());
+      }
+    } catch (error) {
+      onError(error);
+    }
+  });
 }
 
 /** D calls this from the DSH backend, using descriptor read from inherited fd 3.

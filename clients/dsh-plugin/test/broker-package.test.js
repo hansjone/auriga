@@ -4,7 +4,10 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import {
+  requestControlDescriptor,
+  resetDescriptorState,
   verifyBrokerPackage,
   writeBrokerInstallation,
 } from '../src/local/broker-package.js';
@@ -93,4 +96,91 @@ test('invalid stored raw-token policy is not replaced with an enabled default', 
     /installation invalid/,
   );
   assert.equal(await readFile(file, 'utf8'), prior);
+});
+test('fallback installation preserves confirmed HTTP/IP binding from desktop root or config', async (t) => {
+  const { root } = await artifact(t),
+    installation = join(root, 'installation'),
+    desktopRoot = join(root, 'desktop-root');
+  await mkdir(desktopRoot);
+  const origin = 'http://192.168.10.20:8080';
+  await writeFile(
+    join(desktopRoot, 'desktop-origin.json'),
+    JSON.stringify({ origin, accessMode: 'ip', confirmedOrigin: origin }),
+  );
+  await writeBrokerInstallation(
+    installation,
+    { platformOrigin: origin },
+    { desktopRoot },
+  );
+  const written = JSON.parse(
+    await readFile(join(installation, 'desktop-origin.json'), 'utf8'),
+  );
+  assert.equal(written.origin, origin);
+  assert.equal(written.accessMode, 'ip');
+  assert.equal(written.confirmedOrigin, origin);
+
+  // A different origin must not inherit another origin's IP confirmation.
+  const otherOrigin = 'http://192.168.10.99:8080';
+  await writeBrokerInstallation(
+    installation,
+    { platformOrigin: otherOrigin },
+    { desktopRoot },
+  );
+  const otherWritten = JSON.parse(
+    await readFile(join(installation, 'desktop-origin.json'), 'utf8'),
+  );
+  assert.equal(otherWritten.accessMode, undefined);
+  assert.equal(otherWritten.confirmedOrigin, undefined);
+});
+test('control IPC descriptor renegotiation retries and does not permanently cache failure', async (t) => {
+  t.after(() => resetDescriptorState());
+  resetDescriptorState();
+  const bus = new EventEmitter();
+  const channel = {
+    connected: true,
+    on: bus.on.bind(bus),
+    off: bus.off.bind(bus),
+    send(message, cb) {
+      cb?.();
+      if (message?.aurigaDesktop === 'shell-descriptor-request') {
+        if (this.fail) {
+          Promise.resolve().then(() =>
+            bus.emit('message', {
+              aurigaDesktop: 'shell-descriptor',
+              requestId: message.requestId,
+              error: 'registration_timeout',
+            }),
+          );
+          return;
+        }
+        Promise.resolve().then(() =>
+          bus.emit('message', {
+            aurigaDesktop: 'shell-descriptor',
+            requestId: message.requestId,
+            descriptor: {
+              protocolVersion: 1,
+              pipe: 'auriga-shell-' + 'a'.repeat(32),
+              capability: 'A'.repeat(43),
+              helperPath: 'C:\\auriga\\shell-helper.exe',
+            },
+          }),
+        );
+      }
+    },
+    fail: true,
+  };
+  const first = await requestControlDescriptor({
+    channel,
+    attempts: 1,
+    timeoutMs: 200,
+  });
+  assert.equal(first, undefined);
+
+  channel.fail = false;
+  const second = await requestControlDescriptor({
+    channel,
+    attempts: 2,
+    timeoutMs: 200,
+  });
+  assert.equal(second?.pipe, 'auriga-shell-' + 'a'.repeat(32));
 });

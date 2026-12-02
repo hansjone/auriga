@@ -376,25 +376,57 @@ export async function startUnixIpc({ broker, business, directory }) {
     });
   });
 
+  async function issueDescriptor(dsh) {
+    if (closed) throw new Error('shell IPC unavailable');
+    try {
+      children.set(dsh.pid, startTicks(dsh.pid));
+    } catch {
+      throw new Error('controlled child registration failed');
+    }
+    return {
+      protocolVersion: 1,
+      pipe,
+      capability,
+      helperPath: null,
+      transport: 'unix',
+    };
+  }
+
   return {
+    issueDescriptor,
     async attach(dsh) {
-      if (closed) throw new Error('shell IPC unavailable');
-      try {
-        children.set(dsh.pid, startTicks(dsh.pid));
-      } catch {
-        throw new Error('controlled child registration failed');
-      }
-      if (!dsh.stdio[3])
+      const descriptor = await issueDescriptor(dsh);
+      const channel = dsh.stdio?.[3];
+      if (!channel || channel.destroyed || channel.writableEnded)
         throw new Error('private inherited shell channel required');
-      dsh.stdio[3].end(
-        JSON.stringify({
-          protocolVersion: 1,
-          pipe,
-          capability,
-          helperPath: null,
-          transport: 'unix',
-        }) + '\n',
-      );
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (error) => {
+          if (settled) return;
+          settled = true;
+          channel.off?.('error', onError);
+          if (error) reject(error);
+          else resolve();
+        };
+        const onError = (error) =>
+          done(
+            error instanceof Error
+              ? error
+              : new Error('shell channel write failed'),
+          );
+        channel.once?.('error', onError);
+        try {
+          if (channel.end.length >= 2)
+            channel.end(JSON.stringify(descriptor) + '\n', () => done());
+          else {
+            channel.end(JSON.stringify(descriptor) + '\n');
+            if (typeof channel.once !== 'function') done();
+            else channel.once('finish', () => done());
+          }
+        } catch (error) {
+          onError(error);
+        }
+      });
     },
     async close() {
       cleanup();

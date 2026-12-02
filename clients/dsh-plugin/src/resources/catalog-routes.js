@@ -214,6 +214,17 @@ export function catalogRoutes(options) {
             refuse('common.validation_failed');
         }
         if (params.get('sort') === '') params.delete('sort');
+        const hasSearchOrSort =
+          (params.get('search')?.trim().length ?? 0) > 0 || params.has('sort');
+        if (hasSearchOrSort && params.has('cursor'))
+          refuse('common.validation_failed');
+        if (
+          pathname === 'packages' &&
+          hasSearchOrSort &&
+          !params.has('page') &&
+          !params.has('cursor')
+        )
+          params.set('page', '1');
         const { value } = await api.request(
           '/api/resource/v1/catalog/' +
             pathname +

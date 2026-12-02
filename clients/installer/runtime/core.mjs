@@ -22,7 +22,11 @@ const {
 } = processTreeModule;
 import { Supervisor, packagedTrust } from './supervisor.mjs';
 import { superviseDsh } from './desktop-supervision.mjs';
-import { startShellAuth, registerFallbackLogin } from './shell-auth.mjs';
+import {
+  attachShellAuth,
+  startShellAuth,
+  registerFallbackLogin,
+} from './shell-auth.mjs';
 import { createDesktopReporter } from './desktop-report.mjs';
 import { assertLocalPath } from './host-lock.mjs';
 import { pathOperationLock, processAlive } from './operation-lock.mjs';
@@ -1960,14 +1964,7 @@ async function launchLocked({
       session,
       notify: notifySharedRestart,
       attach: async (child) => {
-        if (shellAuth) {
-          try {
-            await shellAuth.attach(child);
-          } catch {
-            child.stdio[3]?.destroy();
-            console.error('Auriga 平台通道不可用，本地 DSH 继续运行。');
-          }
-        }
+        if (shellAuth) await attachShellAuth(shellAuth, child);
       },
       start: () =>
         spawn(
