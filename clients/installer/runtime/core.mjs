@@ -92,6 +92,7 @@ import {
   computeId,
   verifyPackage,
   verifyPackageAsync,
+  verifyPackageManifest,
 } from './verify.mjs';
 import {
   createPythonDirectory,
@@ -516,7 +517,7 @@ export function launchEnv(
   dir,
   dataHome,
   base = process.env,
-  { localProxy } = {},
+  { localProxy, prepareUserPython = true } = {},
 ) {
   const pathKey =
     Object.keys(base).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
@@ -524,12 +525,14 @@ export function launchEnv(
   const pythonPath =
     process.platform === 'win32' ? python : join(python, 'bin');
   let personal;
-  try {
-    personal = preparePythonUser(dir, dataHome, base);
-  } catch (error) {
-    console.error(
-      `个人 Python 环境不可用，已使用内置 Python。请在托盘设置中重置个人 Python 环境。[${pythonUserFailureReason(error)}][python_user.stage_${pythonUserFailureStage(error)}]`,
-    );
+  if (prepareUserPython) {
+    try {
+      personal = preparePythonUser(dir, dataHome, base);
+    } catch (error) {
+      console.error(
+        `个人 Python 环境不可用，已使用内置 Python。请在托盘设置中重置个人 Python 环境。[${pythonUserFailureReason(error)}][python_user.stage_${pythonUserFailureStage(error)}]`,
+      );
+    }
   }
   const extra = [
     personal?.bin,
@@ -615,7 +618,9 @@ export function defaultSmoke(dir, dataHome) {
         ? dshArgs(dir, [], 'check')
         : [dshBin(dir), '--profile', PROFILE, '--dump-config'],
       {
-        env: launchEnv(dir, smokeHome ?? dataHome),
+        env: launchEnv(dir, smokeHome ?? dataHome, process.env, {
+          prepareUserPython: !isolated,
+        }),
         ...(smokeHome ? { cwd: smokeHome } : {}),
         encoding: 'utf8',
         timeout: 120000,
@@ -924,23 +929,22 @@ function copyTreeSteps(from, to, step) {
  * process (e.g. `upstream/node/node.exe` or `auriga/launcher`).
  */
 function movePayloadToStaging(payload, staging, step) {
-  const hasProtectedPython = existsSync(join(payload, 'runtime/python'));
   // Fast path: whole-directory rename succeeds when the running Node is outside
-  // `payload` and no protected Python directory needs createPythonDirectory() setup.
-  if (!hasProtectedPython) {
-    try {
-      renameWithRetry(payload, staging, { retries: 2 });
-      step(1);
-      return 'whole';
-    } catch (error) {
-      if (!['EXDEV', 'EPERM', 'EBUSY', 'EACCES'].includes(error.code))
-        throw error;
-      if (error.code === 'EXDEV') return false;
-    }
+  // `payload` (e.g. in-app update prestage). `protectPythonDirectory(staging)`
+  // subsequently sets the current-user Owner and protected read-only DACL on
+  // `runtime/python` in place without copying thousands of files.
+  try {
+    renameWithRetry(payload, staging, { retries: 2 });
+    step(1);
+    return 'whole';
+  } catch (error) {
+    if (!['EXDEV', 'EPERM', 'EBUSY', 'EACCES'].includes(error.code))
+      throw error;
+    if (error.code === 'EXDEV') return false;
   }
-  // Move heavy subtrees with zero-copy rename; copy small active entries and
-  // materialize Windows runtime/python via createPythonDirectory() so its
-  // explicit current-user Owner + protected DACL contract is always preserved.
+  // Move heavy subtrees (including runtime/python) with zero-copy rename; copy
+  // only tiny directories that may still be open by the running installer
+  // Node/PowerShell process (`upstream/node`, `auriga/launcher`, `auriga/runtime`).
   mkdirSync(staging, { recursive: true });
   const moveEntry = (rel) => {
     const src = join(payload, rel);
@@ -958,19 +962,7 @@ function movePayloadToStaging(payload, staging, step) {
   let done = 0;
   for (const entry of topEntries) {
     const name = entry.name;
-    if (name === 'runtime' && entry.isDirectory() && hasProtectedPython) {
-      for (const sub of readdirSync(join(payload, 'runtime'))) {
-        if (sub === 'python') {
-          createPythonDirectory(staging);
-          copyTree(
-            join(payload, 'runtime', 'python'),
-            join(staging, 'runtime', 'python'),
-          );
-        } else {
-          moveEntry(join('runtime', sub));
-        }
-      }
-    } else if (name === 'upstream' && entry.isDirectory()) {
+    if (name === 'upstream' && entry.isDirectory()) {
       for (const sub of readdirSync(join(payload, 'upstream'))) {
         if (sub === 'node')
           copyTree(
@@ -1003,6 +995,7 @@ export function stageVersionDir({
   payload,
   id,
   preverifiedManifest = null,
+  archiveVerified = false,
 }) {
   root = resolve(root);
   assertOwned(root);
@@ -1027,7 +1020,9 @@ export function stageVersionDir({
         createPythonDirectory(staging);
       copyTreeSteps(payload, staging, () => {});
     }
-    if (!preverifiedManifest || !moved) {
+    if (archiveVerified) {
+      verifyPackageManifest(staging);
+    } else if (!preverifiedManifest || !moved) {
       verifyPackage(staging);
     } else if (moved === 'partial') {
       verifyPackage(staging, { trees: false });
@@ -1297,6 +1292,7 @@ function installStopped({
   cancelled = () => false,
   beginCommit = () => {},
   movePayload = false,
+  archiveVerified = false,
   preverifiedManifest = null,
   prestaged = false,
   skipPreverifiedSmoke = false,
@@ -1344,6 +1340,8 @@ function installStopped({
   let manifest;
   if (preverifiedManifest) {
     manifest = preverifiedManifest;
+  } else if (archiveVerified) {
+    manifest = verifyPackageManifest(payload);
   } else if (movePayload) {
     const manifestFile = join(payload, 'manifest.json');
     if (!existsSync(manifestFile)) throw new Error('manifest.json missing');
@@ -1435,12 +1433,15 @@ function installStopped({
             checkpoint();
           });
         }
-        if (!preverifiedManifest || !moved) {
+        if (archiveVerified) {
+          progress('verify-copy', 0);
+          verifyPackageManifest(staging);
+        } else if (!preverifiedManifest || !moved) {
           progress('verify-copy', 0);
           verifyPackage(staging);
         } else if (moved === 'partial') {
-          // Partial move copies runtime/python and active entries while renaming
-          // already-verified pinned trees; verify all listed files in staging.
+          // Partial move copies active entries while renaming already-verified
+          // pinned trees; verify all listed files in staging.
           progress('verify-copy', 0);
           verifyPackage(staging, { trees: false });
         }

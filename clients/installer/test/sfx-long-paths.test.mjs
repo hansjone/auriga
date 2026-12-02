@@ -95,8 +95,17 @@ exit $ExitCode
     assert.equal(compile.status, 0, compile.stdout + compile.stderr);
     // Same payload and trailer, alternate entry point for exercising the real Wizard.
     const packed = readFileSync(exe);
+    const magic = packed.toString(
+      'ascii',
+      packed.length - 16,
+      packed.length - 8,
+    );
+    const trailerSize = magic === 'AURZIP02' ? 48 : 16;
     const size = Number(packed.readBigInt64LE(packed.length - 8));
-    appendFileSync(harness, packed.subarray(packed.length - 16 - size));
+    appendFileSync(
+      harness,
+      packed.subarray(packed.length - trailerSize - size),
+    );
     const target = () =>
       join(longTemp, 'auriga-desktop-setup-' + 'a'.repeat(32), 'pkg');
     const legacy = run(harness, ['legacy', exe, target()]);

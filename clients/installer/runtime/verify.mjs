@@ -420,3 +420,84 @@ export async function verifyPackageAsync(
     throw new Error('pnpm version differs from manifest');
   return manifest;
 }
+
+/**
+ * Lightweight structural & metadata verification for packages whose enclosing
+ * archive was already verified as a whole by SHA-256 (e.g. AURZIP02 setup EXE
+ * or Ed25519-signed release archive). Validates manifest schema, component
+ * digest id, path safety, and core entrypoint metadata without re-hashing
+ * tens of thousands of unpacked files.
+ */
+export function verifyPackageManifest(payload) {
+  const manifestFile = join(payload, 'manifest.json');
+  if (!existsSync(manifestFile)) throw new Error('manifest.json missing');
+  let manifest;
+  try {
+    manifest = readJson(manifestFile);
+  } catch {
+    throw new Error('manifest.json is not valid JSON');
+  }
+  if (
+    manifest.schema !== 1 ||
+    manifest.product !== PRODUCT ||
+    typeof manifest.id !== 'string' ||
+    !Array.isArray(manifest.files) ||
+    !manifest.upstream ||
+    !manifest.plugin ||
+    !manifest.pnpm ||
+    !Array.isArray(manifest.trees) ||
+    PINNED_TREES.some(
+      (p) => !manifest.trees.some((t) => t.root === p.slice(0, -1)),
+    )
+  )
+    throw new Error('manifest is malformed');
+  if (computeId(manifest) !== manifest.id)
+    throw new Error('manifest id does not match its component digest');
+
+  const listed = new Set();
+  for (const f of manifest.files) {
+    if (unsafe(f.path)) throw new Error(`unsafe manifest path: ${f.path}`);
+    if (listed.has(f.path))
+      throw new Error(`duplicate manifest path: ${f.path}`);
+    listed.add(f.path);
+  }
+  for (const t of manifest.trees) {
+    if (!PINNED_TREES.includes(t.root + '/'))
+      throw new Error(`unexpected tree in manifest: ${t.root}`);
+  }
+
+  const dshPkg = join(
+    payload,
+    'upstream/app/node_modules/@deepseek-ai/dsh/package.json',
+  );
+  if (!existsSync(dshPkg)) throw new Error('upstream dsh package missing');
+  const dsh = readJson(dshPkg);
+  if (dsh.version !== manifest.upstream.version)
+    throw new Error(
+      `upstream dsh is ${dsh.version}, manifest says ${manifest.upstream.version}`,
+    );
+  const lock = readJson(join(payload, 'upstream/app/package-lock.json'));
+  if (
+    lock.packages?.['node_modules/@deepseek-ai/dsh']?.integrity !==
+    manifest.upstream.integrity
+  )
+    throw new Error('upstream lock integrity differs from manifest');
+
+  const pluginPkg = readPackagedPlugin(payload, manifest);
+  if (pluginPkg.version !== manifest.plugin.version)
+    throw new Error('plugin version differs from manifest');
+  if (!satisfiesMin(manifest.upstream.version, pluginPkg.engines?.dsh))
+    throw new Error(
+      `plugin requires dsh ${pluginPkg.engines?.dsh}, package has ${manifest.upstream.version}`,
+    );
+  const tgzPath = join(payload, 'auriga/plugin/auriga-dsh.tgz');
+  if (!existsSync(tgzPath))
+    throw new Error('plugin tarball missing from package');
+  const pnpmPkg = join(payload, 'tools/pnpm/node_modules/pnpm/package.json');
+  if (
+    !existsSync(pnpmPkg) ||
+    readJson(pnpmPkg).version !== manifest.pnpm.version
+  )
+    throw new Error('pnpm version differs from manifest');
+  return manifest;
+}

@@ -1,4 +1,4 @@
-# Installs or upgrades Auriga Desktop from this package.
+﻿# Installs or upgrades Auriga Desktop from this package.
 # Setup normally runs as the signed-in user. Managed installs may explicitly
 # supply a different writable root with -InstallDir or AURIGA_INSTALL_DIR.
 param(
@@ -17,6 +17,7 @@ param(
   # Setup wizard: machine-readable steps on stdout, and cancellation by creating this file.
   [switch]$Progress,
   [switch]$MovePayload,
+  [switch]$ArchiveVerified,
   [switch]$RecoverPluginProfile,
   [string]$CancelFile
 )
@@ -81,6 +82,7 @@ if ($oldShell -and -not $installArgs.ContainsKey('NoDesktopShortcut')) {
 $argList = @($cli, 'install', '--payload', $payload, '--root', $InstallDir, '--data-home', $DataHome)
 if ($Progress) { $argList += '--progress' }
 if ($MovePayload) { $argList += '--move-payload' }
+if ($ArchiveVerified) { $argList += '--archive-verified' }
 if ($RecoverPluginProfile) { $argList += '--recover-plugin-profile' }
 if ($CancelFile) { $argList += @('--cancel-file', $CancelFile) }
 if ($PlatformOrigin) { $argList += @('--platform-origin', $PlatformOrigin) }
@@ -133,14 +135,16 @@ try {
     })
   }
   if (-not $NoShortcuts) {
-    Initialize-DesktopShortcuts
+    $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
+    if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
+    if (-not (Resolve-DesktopWinHelper)) { Initialize-DesktopShortcuts }
     $ico = Join-Path $InstallDir 'bin\auriga.ico'
     $shortcutDirs = @($StartMenuDir)
     if (-not $NoDesktopShortcut) { $shortcutDirs += $DesktopDir }
     foreach ($dir in $shortcutDirs) {
       New-Item -ItemType Directory -Force -Path $dir | Out-Null
       $path = Find-DesktopShortcutPath $dir $BrandName $launcher $suffix
-      [Auriga.Windows.DesktopShortcut]::Save($path, $launcher, $InstallDir, $BrandName, $ico)
+      Save-DesktopShortcut $path $launcher $InstallDir $BrandName $ico
       $oldPath = Join-Path $dir 'Auriga Desktop.lnk'
       if (Test-Path -LiteralPath $oldPath) {
         if (Test-DesktopPath (Get-DesktopShortcutTarget $oldPath) $launcher) { Remove-Item -LiteralPath $oldPath -Force }
@@ -148,9 +152,9 @@ try {
       if ($links -notcontains $path) { $links += $path }
     }
     # Start menu uninstall entry (the Apps & features entry and bin\uninstall.cmd open the same uninstaller).
-    $removeLabel = [Auriga.Windows.DesktopShortcut]::UninstallLabel($BrandName)
+    $removeLabel = Get-DesktopUninstallLabel $BrandName
     $removeLink = Find-DesktopShortcutPath $StartMenuDir $removeLabel $removeTarget $suffix
-    [Auriga.Windows.DesktopShortcut]::Save($removeLink, $removeTarget, [Environment]::SystemDirectory, $removeLabel, $ico)
+    Save-DesktopShortcut $removeLink $removeTarget ([Environment]::SystemDirectory) $removeLabel $ico
     if ($links -notcontains $removeLink) { $links += $removeLink }
   }
   try {

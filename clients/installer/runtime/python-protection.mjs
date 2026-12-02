@@ -34,11 +34,14 @@ if ($env:AURIGA_PYTHON_RUNTIME_MODE -eq 'create') {
   $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $inherit, $propagate, $allow)))
   (New-Object IO.DirectoryInfo($path)).Create($acl)
 } else {
+  $dirInfo = New-Object IO.DirectoryInfo($path)
+  $existingOwner = $dirInfo.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier])
+  if (-not $existingOwner.Equals($sid)) { $acl.SetOwner($sid) }
   $rights = [Security.AccessControl.FileSystemRights]'ReadAndExecute, Delete, ChangePermissions, WriteAttributes'
   $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $rights, $inherit, $propagate, $allow)))
   $denyWrite = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes'
   $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $denyWrite, $inherit, $propagate, 'Deny')))
-  (New-Object IO.DirectoryInfo($path)).SetAccessControl($acl)
+  $dirInfo.SetAccessControl($acl)
 }
 `;
 

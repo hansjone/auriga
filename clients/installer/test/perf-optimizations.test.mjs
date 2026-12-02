@@ -12,13 +12,19 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { compileHelper, makeExe } from '../scripts/make-exe.mjs';
-import { verifyPackage, verifyPackageAsync } from '../runtime/verify.mjs';
+import {
+  verifyPackage,
+  verifyPackageAsync,
+  verifyPackageManifest,
+} from '../runtime/verify.mjs';
 import {
   readSetupEntry,
   readSetupManifest,
+  unpackSetup,
 } from '../runtime/setup-archive.mjs';
-import { install } from '../runtime/core.mjs';
+import { install, launchEnv, stageVersionDir } from '../runtime/core.mjs';
 import { extractArchive } from '../runtime/update.mjs';
 import { createControl } from '../runtime/tray-control.mjs';
 import { superviseDsh } from '../runtime/desktop-supervision.mjs';
@@ -207,6 +213,21 @@ test(
     const dataDir = join(base, 'data-grant');
     mkdirSync(dataDir, { recursive: true });
     execFileSync(helper, ['grant-modify', dataDir], { windowsHide: true });
+
+    const lnkPath = join(base, 'Auriga Test.lnk');
+    const targetPath = join(base, 'auriga-desktop.cmd');
+    writeFileSync(targetPath, '@echo off\r\n');
+    execFileSync(
+      helper,
+      ['shortcut-save', lnkPath, targetPath, base, 'Auriga DSH', ''],
+      { windowsHide: true },
+    );
+    assert.ok(existsSync(lnkPath));
+    const readTarget = execFileSync(helper, ['shortcut-get', lnkPath], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim();
+    assert.equal(readTarget.toLowerCase(), targetPath.toLowerCase());
   },
 );
 
@@ -262,3 +283,218 @@ test('readSetupEntry rejects malformed or out-of-bounds ZIP payloads', (t) => {
     /invalid setup zip directory bounds/,
   );
 });
+
+test('verifyPackageManifest validates manifest metadata and archiveVerified install skips full rehash', (t) => {
+  const base = tempBase(t);
+  const { dir: payload, manifest } = buildPayload(base, {
+    name: 'fast',
+    pythonContent: 'py-bin',
+  });
+  const checked = verifyPackageManifest(payload);
+  assert.equal(checked.id, manifest.id);
+
+  // Tampering manifest.id must fail closed even in lightweight mode.
+  const badDir = join(base, 'bad-manifest');
+  const { dir: badPayload } = buildPayload(badDir, { name: 'bad-id' });
+  const raw = JSON.parse(
+    readFileSync(join(badPayload, 'manifest.json'), 'utf8'),
+  );
+  raw.id = '0.0.0-dsh0.0.0-000000000000';
+  writeFileSync(join(badPayload, 'manifest.json'), JSON.stringify(raw));
+  assert.throws(() => verifyPackageManifest(badPayload), /component digest/);
+
+  // archiveVerified + movePayload with runtime/python installs cleanly.
+  const root = join(base, 'root');
+  const dataHome = join(base, 'data');
+  const res = install({
+    payload,
+    root,
+    dataHome,
+    movePayload: true,
+    archiveVerified: true,
+    smoke: () => {},
+  });
+  assert.equal(res.id, manifest.id);
+  assert.ok(
+    existsSync(
+      join(root, 'versions', manifest.id, 'runtime/python/python.exe'),
+    ),
+  );
+});
+
+test('launchEnv with prepareUserPython=false skips creating temporary python-user venv', (t) => {
+  const base = tempBase(t);
+  const { dir: payload } = buildPayload(base, { pythonContent: 'py-bin' });
+  const smokeHome = join(base, 'smoke-home');
+  mkdirSync(smokeHome, { recursive: true });
+  const env = launchEnv(payload, smokeHome, process.env, {
+    prepareUserPython: false,
+  });
+  assert.equal(env.DSH_HOME, smokeHome);
+  assert.equal(env.PIP_CONFIG_FILE, undefined);
+  assert.equal(existsSync(join(smokeHome, 'python-user')), false);
+});
+
+test(
+  'AURZIP02 whole-archive SHA-256 verifies clean parallel extract and rejects tampered exe',
+  { skip: !windows, timeout: 60000 },
+  (t) => {
+    const base = tempBase(t);
+    const stage = join(base, 'stage');
+    mkdirSync(join(stage, 'files'), { recursive: true });
+    // Create >64 files to exercise Stub.cs ExtractParallel worker threads.
+    for (let i = 0; i < 80; i++) {
+      writeFileSync(join(stage, 'files', `f-${i}.txt`), `payload-${i}\n`);
+    }
+    writeFileSync(
+      join(stage, 'install.ps1'),
+      `param([switch]$MovePayload, [switch]$ArchiveVerified)
+$count = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'files') -File).Count
+Write-Output ("count=$count move=$MovePayload verified=$ArchiveVerified")
+`,
+    );
+    const exe = makeExe({ stage, out: join(base, 'setup.exe') });
+    const rawExe = readFileSync(exe);
+    assert.equal(
+      rawExe.toString('ascii', rawExe.length - 16, rawExe.length - 8),
+      'AURZIP02',
+    );
+
+    // Clean silent run verifies whole-archive SHA-256, extracts in parallel and passes flags.
+    const ok = execFileSync(exe, ['/VERYSILENT'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.match(ok, /count=80 move=True verified=True/);
+
+    // Unpack verifies SHA-256 cleanly.
+    const outZip = join(base, 'ok.zip');
+    unpackSetup(exe, outZip);
+    assert.ok(existsSync(outZip));
+
+    // Flip 1 byte in the embedded ZIP payload; both unpackSetup and exe must reject it.
+    const tampered = Buffer.from(rawExe);
+    const zipLen = Number(tampered.readBigInt64LE(tampered.length - 8));
+    const zipStart = tampered.length - 48 - zipLen;
+    tampered[zipStart + Math.floor(zipLen / 2)] ^= 0xff;
+    const badExe = join(base, 'tampered.exe');
+    writeFileSync(badExe, tampered);
+
+    assert.throws(
+      () => unpackSetup(badExe, join(base, 'bad.zip')),
+      /SHA-256 mismatch/,
+    );
+    assert.throws(() =>
+      execFileSync(badExe, ['/VERYSILENT'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      }),
+    );
+  },
+);
+
+test('stageVersionDir still fully verifies an already-present target dir even when archiveVerified=true', (t) => {
+  const base = tempBase(t);
+  const root = join(base, 'root');
+  const dataHome = join(base, 'data');
+  const { dir: v1, manifest } = buildPayload(base, { name: 'v1' });
+  install({
+    payload: v1,
+    root,
+    dataHome,
+    smoke: () => {},
+  });
+  const target = join(root, 'versions', manifest.id);
+  const coreFile = join(target, 'auriga/runtime/core.mjs');
+  const expectedContent = readFileSync(coreFile, 'utf8');
+  // Corrupt a file inside the pre-existing target directory while keeping manifest.json intact.
+  writeFileSync(coreFile, 'corrupted-on-disk');
+
+  const { dir: freshPayload } = buildPayload(base, { name: 'v1-fresh' });
+  stageVersionDir({
+    root,
+    payload: freshPayload,
+    id: manifest.id,
+    archiveVerified: true,
+  });
+  assert.equal(readFileSync(coreFile, 'utf8'), expectedContent);
+});
+
+test(
+  'shell-integration.ps1 handles empty icon, UTF-8 Chinese paths via WinHelper, and Add-Type fallback on helper failure',
+  { skip: !windows, timeout: 60000 },
+  (t) => {
+    const base = tempBase(t);
+    const helper = compileHelper(join(base, 'auriga-win-helper.exe'));
+    const cnDir = join(base, '中文安装目录');
+    mkdirSync(cnDir, { recursive: true });
+    const targetPath = join(cnDir, 'auriga-desktop.cmd');
+    writeFileSync(targetPath, '@echo off\r\n');
+    const lnk1 = join(cnDir, '测试快捷方式.lnk');
+    const lnk2 = join(cnDir, '回退快捷方式.lnk');
+    const failHelper = join(base, 'fail-helper.cmd');
+    writeFileSync(failHelper, '@exit /b 9\r\n');
+
+    const shellScript = fileURLToPath(
+      new URL('../windows/launcher/shell-integration.ps1', import.meta.url),
+    );
+    const psExe = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'System32/WindowsPowerShell/v1.0/powershell.exe',
+    );
+
+    // 1. WinHelper path with empty $Icon and Chinese target path under default PS 5.1 encoding.
+    const psHelper = `
+$ErrorActionPreference = 'Stop'
+. $env:TEST_SHELL_SCRIPT
+Save-DesktopShortcut $env:TEST_LNK1 $env:TEST_TARGET $env:TEST_DIR 'Auriga DSH' ''
+$got = Get-DesktopShortcutTarget $env:TEST_LNK1
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Write-Output $got
+`;
+    const out1 = execFileSync(
+      psExe,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psHelper],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AURIGA_WIN_HELPER: helper,
+          TEST_SHELL_SCRIPT: shellScript,
+          TEST_LNK1: lnk1,
+          TEST_TARGET: targetPath,
+          TEST_DIR: cnDir,
+        },
+      },
+    ).trim();
+    assert.equal(out1.toLowerCase(), targetPath.toLowerCase());
+
+    // 2. Failing helper must cleanly fall back to Add-Type DesktopShortcut.cs.
+    const psFallback = `
+$ErrorActionPreference = 'Stop'
+. $env:TEST_SHELL_SCRIPT
+Save-DesktopShortcut $env:TEST_LNK2 $env:TEST_TARGET $env:TEST_DIR 'Auriga DSH' ''
+$got = Get-DesktopShortcutTarget $env:TEST_LNK2
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Write-Output $got
+`;
+    const out2 = execFileSync(
+      psExe,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psFallback],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AURIGA_WIN_HELPER: failHelper,
+          TEST_SHELL_SCRIPT: shellScript,
+          TEST_LNK2: lnk2,
+          TEST_TARGET: targetPath,
+          TEST_DIR: cnDir,
+        },
+      },
+    ).trim();
+    assert.equal(out2.toLowerCase(), targetPath.toLowerCase());
+  },
+);

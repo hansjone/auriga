@@ -82,6 +82,7 @@ try {
       root: values.root,
       dataHome: values['data-home'],
       movePayload: values['move-payload'] === true,
+      archiveVerified: values['archive-verified'] === true,
       recoverPlugins: values['recover-plugin-profile'] === true,
       platformBinding:
         typeof values['platform-origin'] === 'string'

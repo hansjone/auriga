@@ -28,6 +28,8 @@ sealed class Slice : Stream
 {
     readonly Stream inner; readonly long start, length; long position;
     public Slice(Stream inner, long start, long length) { this.inner = inner; this.start = start; this.length = length; }
+    public long StartOffset { get { return start; } }
+    public long PayloadLength { get { return length; } }
     public override bool CanRead { get { return true; } }
     public override bool CanSeek { get { return true; } }
     public override bool CanWrite { get { return false; } }
@@ -317,14 +319,159 @@ static class Setup
 
     public static Slice OpenPayload(out FileStream file)
     {
+        byte[] ignored;
+        return OpenPayload(out file, out ignored);
+    }
+
+    public static Slice OpenPayload(out FileStream file, out byte[] expectedSha256)
+    {
+        expectedSha256 = null;
         file = new FileStream(Assembly.GetExecutingAssembly().Location, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var trailer = new byte[16];
-        file.Seek(-16, SeekOrigin.End);
-        file.Read(trailer, 0, 16);
-        if (Encoding.ASCII.GetString(trailer, 0, 8) != "AURZIP01") throw new IOException("Setup payload not found.");
-        long length = BitConverter.ToInt64(trailer, 8);
-        if (length < 1 || length > file.Length - 16) throw new IOException("Invalid setup payload length.");
-        return new Slice(file, file.Length - 16 - length, length);
+        try
+        {
+            if (file.Length < 19) throw new IOException("Setup payload not found.");
+            var trailer = new byte[16];
+            file.Seek(-16, SeekOrigin.End);
+            ReadExact(file, trailer, 0, 16);
+            string magic = Encoding.ASCII.GetString(trailer, 0, 8);
+            long length = BitConverter.ToInt64(trailer, 8);
+            if (magic == "AURZIP02")
+            {
+                if (file.Length < 51 || length < 1 || length > file.Length - 50)
+                    throw new IOException("Invalid setup payload length.");
+                expectedSha256 = new byte[32];
+                file.Seek(-48, SeekOrigin.End);
+                ReadExact(file, expectedSha256, 0, 32);
+                return new Slice(file, file.Length - 48 - length, length);
+            }
+            if (magic != "AURZIP01") throw new IOException("Setup payload not found.");
+            if (length < 1 || length > file.Length - 18) throw new IOException("Invalid setup payload length.");
+            return new Slice(file, file.Length - 16 - length, length);
+        }
+        catch
+        {
+            file.Dispose();
+            file = null;
+            throw;
+        }
+    }
+
+    static void ReadExact(Stream stream, byte[] buffer, int offset, int count)
+    {
+        int total = 0;
+        while (total < count)
+        {
+            int n = stream.Read(buffer, offset + total, count - total);
+            if (n <= 0) throw new EndOfStreamException("Unexpected end of setup archive.");
+            total += n;
+        }
+    }
+
+    public static void VerifyPayloadHash(Slice payload, byte[] expectedSha256, Func<bool> cancelled)
+    {
+        if (expectedSha256 == null) return;
+        payload.Seek(0, SeekOrigin.Begin);
+        byte[] actual;
+        using (var sha = SHA256.Create())
+        {
+            var buffer = new byte[1024 * 1024];
+            int read;
+            while ((read = payload.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (cancelled()) throw new OperationCanceledException();
+                sha.TransformBlock(buffer, 0, read, null, 0);
+            }
+            sha.TransformFinalBlock(new byte[0], 0, 0);
+            actual = sha.Hash;
+        }
+        payload.Seek(0, SeekOrigin.Begin);
+        if (actual == null || actual.Length != expectedSha256.Length)
+            throw new IOException("安装包完整性校验失败，文件可能已损坏或下载不完整。");
+        int diff = 0;
+        for (int i = 0; i < actual.Length; i++) diff |= actual[i] ^ expectedSha256[i];
+        if (diff != 0)
+            throw new IOException("安装包完整性校验失败，文件可能已损坏或下载不完整。");
+    }
+
+    struct ExtractItem
+    {
+        public int Index;
+        public string Name;
+        public string TargetFsPath;
+        public long Length;
+    }
+
+    public static void ExtractParallel(string exePath, long zipStart, long zipLength, ZipArchive zip, string package, Func<bool> cancelled, Action<string, long> progress)
+    {
+        string packageRoot = Path.GetFullPath(package).TrimEnd('\\') + "\\";
+        var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var items = new List<ExtractItem>(zip.Entries.Count);
+        for (int i = 0; i < zip.Entries.Count; i++)
+        {
+            var entry = zip.Entries[i];
+            string name = EntryPath(entry);
+            if (name == null) continue;
+            string target = Path.GetFullPath(Path.Combine(package, name.Replace('/', '\\')));
+            if (!target.StartsWith(packageRoot, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("unsafe package entry");
+            string dir = Path.GetDirectoryName(target);
+            if (createdDirs.Add(dir)) Directory.CreateDirectory(FileSystemPath(dir));
+            items.Add(new ExtractItem { Index = i, Name = name, TargetFsPath = FileSystemPath(target), Length = entry.Length });
+        }
+
+        int workerCount = Math.Min(Math.Max(1, Environment.ProcessorCount), 6);
+        if (items.Count <= 64 || workerCount <= 1 || string.IsNullOrEmpty(exePath))
+        {
+            long seqDone = 0;
+            foreach (var item in items)
+            {
+                if (cancelled()) throw new OperationCanceledException();
+                ExtractEntry(zip.Entries[item.Index], item.TargetFsPath, cancelled);
+                seqDone += item.Length;
+                progress(item.Name, seqDone);
+            }
+            return;
+        }
+
+        int cursor = -1;
+        long done = 0;
+        Exception firstError = null;
+        int failed = 0;
+        Func<bool> stopRequested = () => Volatile.Read(ref failed) != 0 || cancelled();
+        var threads = new Thread[workerCount];
+        for (int w = 0; w < workerCount; w++)
+        {
+            threads[w] = new Thread(() =>
+            {
+                try
+                {
+                    using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (var slice = new Slice(fs, zipStart, zipLength))
+                    using (var localZip = new ZipArchive(slice, ZipArchiveMode.Read))
+                    {
+                        for (;;)
+                        {
+                            if (stopRequested()) return;
+                            int next = Interlocked.Increment(ref cursor);
+                            if (next >= items.Count) return;
+                            var item = items[next];
+                            ExtractEntry(localZip.Entries[item.Index], item.TargetFsPath, stopRequested);
+                            long total = Interlocked.Add(ref done, item.Length);
+                            progress(item.Name, total);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.CompareExchange(ref firstError, ex, null);
+                    Volatile.Write(ref failed, 1);
+                }
+            }) { IsBackground = true };
+            threads[w].Start();
+        }
+        foreach (var t in threads) t.Join();
+        if (firstError != null) throw firstError;
+        if (cancelled()) throw new OperationCanceledException();
     }
 
     /// Entry name inside the package, or null for directories and unsafe names.
@@ -439,13 +586,31 @@ static class Setup
             Directory.CreateDirectory(FileSystemPath(package));
             Console.WriteLine("Unpacking " + Brand + " setup...");
             FileStream file;
-            using (var payload = OpenPayload(out file))
+            byte[] expectedSha256;
+            bool archiveVerified = false;
+            using (var payload = OpenPayload(out file, out expectedSha256))
             using (file)
-            using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
-                Extract(zip, package, () => false, (name, done) => { });
+            {
+                if (expectedSha256 != null)
+                {
+                    VerifyPayloadHash(payload, expectedSha256, () => false);
+                    archiveVerified = true;
+                }
+                using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
+                    ExtractParallel(Assembly.GetExecutingAssembly().Location, payload.StartOffset, payload.PayloadLength, zip, package, () => false, (name, done) => { });
+            }
             Console.WriteLine("Installing " + Brand + "...");
-            string forwarded = string.Join(" ", Array.ConvertAll(args, Quote));
-            return Run(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + " " + forwarded, null, temp);
+            Func<string, string, bool> isSwitch = (arg, name) =>
+                arg.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase);
+            string[] sanitizedArgs = archiveVerified
+                ? args
+                : Array.FindAll(args, a => !isSwitch(a, "-ArchiveVerified"));
+            bool hasMovePayload = Array.Exists(sanitizedArgs, a => isSwitch(a, "-MovePayload"));
+            bool hasArchiveVerified = Array.Exists(sanitizedArgs, a => isSwitch(a, "-ArchiveVerified"));
+            string extraFlags = (hasMovePayload ? "" : " -MovePayload") + (archiveVerified && !hasArchiveVerified ? " -ArchiveVerified" : "");
+            string forwarded = string.Join(" ", Array.ConvertAll(sanitizedArgs, Quote));
+            return Run(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + extraFlags + " " + forwarded, null, temp);
         }
         catch (Exception e)
         {
@@ -1553,26 +1718,40 @@ sealed class Wizard : Form
                 string package = Path.Combine(temp, "pkg");
                 Directory.CreateDirectory(Setup.FileSystemPath(package));
                 Log("setup " + version + " -> " + root + (upgrade ? " (upgrade)" : ""));
-                AppendDetail("正在解包安装文件…");
+                AppendDetail("正在校验安装包完整性…");
                 FileStream file;
-                using (var payload = Setup.OpenPayload(out file))
+                byte[] expectedSha256;
+                bool archiveVerified = false;
+                using (var payload = Setup.OpenPayload(out file, out expectedSha256))
                 using (file)
-                using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
                 {
-                    long lastReportTicks = 0;
-                    const long ReportIntervalTicks = 80 * TimeSpan.TicksPerMillisecond;
-                    Setup.Extract(zip, package, () => cancelRequested, (name, done) =>
+                    if (expectedSha256 != null)
                     {
-                        long now = DateTime.UtcNow.Ticks;
-                        if (done < unpackedBytes && now - lastReportTicks < ReportIntervalTicks) return;
-                        lastReportTicks = now;
-                        Report("正在解包安装文件… " + Path.GetFileName(name), 0.35 * done / Math.Max(1, unpackedBytes));
-                    });
+                        Report("正在校验安装包完整性…", 0.02);
+                        Setup.VerifyPayloadHash(payload, expectedSha256, () => cancelRequested);
+                        archiveVerified = true;
+                    }
+                    AppendDetail("正在解包安装文件…");
+                    using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
+                    {
+                        long lastReportTicks = 0;
+                        const long ReportIntervalTicks = 80 * TimeSpan.TicksPerMillisecond;
+                        Setup.ExtractParallel(Assembly.GetExecutingAssembly().Location, payload.StartOffset, payload.PayloadLength, zip, package, () => cancelRequested, (name, done) =>
+                        {
+                            long now = DateTime.UtcNow.Ticks;
+                            long prev = Interlocked.Read(ref lastReportTicks);
+                            if (done < unpackedBytes && now - prev < ReportIntervalTicks) return;
+                            if (Interlocked.CompareExchange(ref lastReportTicks, now, prev) != prev && done < unpackedBytes) return;
+                            Report("正在解包安装文件… " + Path.GetFileName(name), 0.03 + 0.32 * done / Math.Max(1, unpackedBytes));
+                        });
+                    }
                 }
                 if (cancelRequested) throw new OperationCanceledException();
                 string arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Setup.Quote(Path.Combine(package, "install.ps1"))
                     + " -InstallDir " + Setup.Quote(root)
-                    + " -Progress -MovePayload -CancelFile " + Setup.Quote(cancelFile)
+                    + " -Progress -MovePayload"
+                    + (archiveVerified ? " -ArchiveVerified" : "")
+                    + " -CancelFile " + Setup.Quote(cancelFile)
                     + (recoverPlugins ? " -RecoverPluginProfile" : "")
                     + (desktop || upgrade ? "" : " -NoDesktopShortcut")
                     + (autostart ? " -Autostart" : " -NoAutostart");

@@ -9,6 +9,7 @@
  *   node scripts/make-exe.mjs --stage <package dir> --out <exe path>
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -32,7 +33,7 @@ const CSC = join(
   'v4.0.30319',
   'csc.exe',
 );
-const MAGIC = 'AURZIP01';
+const MAGIC_V2 = 'AURZIP02';
 
 export function compileStub(output, icon, options = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
@@ -104,6 +105,7 @@ export function compileHelper(output) {
       '/r:System.Management.dll',
       `/out:${output}`,
       join(here, '..', 'windows', 'helper', 'WinHelper.cs'),
+      join(here, '..', 'windows', 'launcher', 'DesktopShortcut.cs'),
     ],
     { encoding: 'utf8' },
   );
@@ -128,21 +130,26 @@ export function makeExe({ stage, out, icon, archive, manifest }) {
   rmSync(out, { force: true });
   compileStub(out, icon, { manifest });
   const trailer = Buffer.alloc(16);
-  trailer.write(MAGIC, 0, 'ascii');
+  trailer.write(MAGIC_V2, 0, 'ascii');
   trailer.writeBigInt64LE(BigInt(statSync(zip).size), 8);
   // Keep packaging usable on 16 GiB field machines even for large DSH archives.
+  // Hash the embedded ZIP while streaming it so setup can verify whole-archive
+  // integrity in one sequential pass instead of hashing tens of thousands of files.
+  const zipHash = createHash('sha256');
   const input = openSync(zip, 'r');
   try {
     const buffer = Buffer.allocUnsafe(1024 * 1024);
     for (;;) {
       const count = readSync(input, buffer, 0, buffer.length, null);
       if (!count) break;
-      appendFileSync(out, buffer.subarray(0, count));
+      const chunk = buffer.subarray(0, count);
+      zipHash.update(chunk);
+      appendFileSync(out, chunk);
     }
   } finally {
     closeSync(input);
   }
-  appendFileSync(out, trailer);
+  appendFileSync(out, Buffer.concat([zipHash.digest(), trailer]));
   rmSync(work, { recursive: true, force: true });
   return out;
 }
