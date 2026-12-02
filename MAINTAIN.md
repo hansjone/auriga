@@ -196,6 +196,8 @@ sudo ./auriga trust add-site-key /media/site-public.pem --confirm-fingerprint "$
 
 现场准备同一发行的源码包 `auriga-source-<版本>.tar`、桌面套件 `auriga-client-linux-<锁摘要>.tar` 和 Linux x64 引导程序 `auriga`。从独立批准的渠道核对发行公钥指纹、两份归档与引导程序的 SHA256，再解包到 Linux 本地文件系统并保留文件执行位。桌面套件与服务端累积套件 `auriga-devkit-*` 分开下载。
 
+隔离网络前，在现场 Linux x64 构建机准备系统 tar、C 编译器 `cc` 和 glibc 开发头文件。构建过程会为本机认证组件编译 Unix 套接字对端识别程序。公测成员安装成品包时无需编译器。
+
 在现场 Linux x64 构建机配置 `/etc/auriga/site.json`。以下示例使用已独立核准的发行公钥、已登记的站点桌面公钥和资源信任根。路径替换成实际绝对路径，套件目录填解包后的顶层目录，输出目录每次使用新路径。
 
 ```json
