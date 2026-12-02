@@ -67,11 +67,16 @@ test('only explicit install downloads and installs; list and restart never repai
   );
   const result = await f.service.apply(f.input, true);
   assert.equal(result.accepted, true);
-  for (let i = 0; i < 50 && f.calls.length === 0; i++)
+  let afterInstall;
+  for (let i = 0; i < 100; i++) {
+    if (f.calls.length > 0 && f.service.pluginOperation() === null) {
+      afterInstall = await f.service.list();
+      if (afterInstall.items[0]?.state === 'applied') break;
+    }
     await new Promise((r) => setTimeout(r, 10));
+  }
   assert.deepEqual(f.calls, ['install']);
-  const afterInstall = await f.service.list();
-  assert.equal(afterInstall.items[0].state, 'applied');
+  assert.equal(afterInstall?.items[0]?.state, 'applied');
   f.setActual({ state: 'not_installed', installed: false });
   const listed = await f.service.list();
   assert.equal(listed.items[0].pluginObservation.state, 'not_installed');
