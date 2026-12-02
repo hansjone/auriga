@@ -1,6 +1,7 @@
 import { listenForStream, trackStream } from '../ipc-stream.mjs';
 /** In-process Unix domain socket IPC for Desktop shell-auth (linux-x64). */
 import { createServer, createConnection } from 'node:net';
+import { writeDescriptorChannel } from '../ipc-stream.mjs';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -376,25 +377,30 @@ export async function startUnixIpc({ broker, business, directory }) {
     });
   });
 
+  async function issueDescriptor(dsh) {
+    if (closed) throw new Error('shell IPC unavailable');
+    try {
+      children.set(dsh.pid, startTicks(dsh.pid));
+    } catch {
+      throw new Error('controlled child registration failed');
+    }
+    return {
+      protocolVersion: 1,
+      pipe,
+      capability,
+      helperPath: null,
+      transport: 'unix',
+    };
+  }
+
   return {
+    issueDescriptor,
     async attach(dsh) {
-      if (closed) throw new Error('shell IPC unavailable');
-      try {
-        children.set(dsh.pid, startTicks(dsh.pid));
-      } catch {
-        throw new Error('controlled child registration failed');
-      }
-      if (!dsh.stdio[3])
+      const descriptor = await issueDescriptor(dsh);
+      const channel = dsh.stdio?.[3];
+      if (!channel || channel.destroyed || channel.writableEnded)
         throw new Error('private inherited shell channel required');
-      dsh.stdio[3].end(
-        JSON.stringify({
-          protocolVersion: 1,
-          pipe,
-          capability,
-          helperPath: null,
-          transport: 'unix',
-        }) + '\n',
-      );
+      await writeDescriptorChannel(channel, descriptor);
     },
     async close() {
       cleanup();

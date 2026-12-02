@@ -1,4 +1,8 @@
-import { listenForStream, trackStream } from './ipc-stream.mjs';
+import {
+  listenForStream,
+  trackStream,
+  writeDescriptorChannel,
+} from './ipc-stream.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { requireValid } from './schema.mjs';
@@ -60,8 +64,9 @@ export async function startIpc({ helper, broker, business, directory }) {
     readyReject(new Error('shell IPC helper unavailable'));
     for (const stop of subscriptions.values()) stop();
     subscriptions.clear();
-    for (const { reject } of waiters.values())
-      reject(new Error('shell IPC unavailable'));
+    for (const group of waiters.values())
+      for (const { reject } of group)
+        reject(new Error('shell IPC unavailable'));
     waiters.clear();
   };
   child.on('error', cleanup);
@@ -100,8 +105,11 @@ export async function startIpc({ helper, broker, business, directory }) {
         return;
       }
       if (message.registered) {
-        waiters.get(message.registered)?.resolve();
-        waiters.delete(message.registered);
+        const group = waiters.get(message.registered);
+        if (group) {
+          waiters.delete(message.registered);
+          for (const { resolve } of group) resolve();
+        }
         return;
       }
       if (message.closed) {
@@ -201,29 +209,51 @@ export async function startIpc({ helper, broker, business, directory }) {
     child.kill();
     throw error;
   }
-  return {
-    async attach(dsh) {
-      if (closed) throw new Error('shell IPC unavailable');
-      const registered = new Promise((resolve, reject) => {
-        waiters.set(dsh.pid, { resolve, reject });
-      });
-      send({ register: dsh.pid });
+  async function issueDescriptor(dsh) {
+    if (closed) throw new Error('shell IPC unavailable');
+    if (typeof dsh?.pid !== 'number' || dsh.pid <= 0)
+      throw new Error('controlled child pid required');
+    let waiter;
+    const registered = new Promise((resolve, reject) => {
+      waiter = { resolve, reject };
+    });
+    let group = waiters.get(dsh.pid);
+    const shouldSend = !group;
+    if (!group) {
+      group = new Set();
+      waiters.set(dsh.pid, group);
+    }
+    group.add(waiter);
+    if (shouldSend) send({ register: dsh.pid });
+    try {
       await Promise.race([
         registered,
         delay(5000).then(() => {
           throw new Error('controlled child registration timeout');
         }),
       ]);
-      if (!dsh.stdio[3])
+    } finally {
+      const current = waiters.get(dsh.pid);
+      if (current) {
+        current.delete(waiter);
+        if (current.size === 0) waiters.delete(dsh.pid);
+      }
+    }
+    return {
+      protocolVersion: 1,
+      pipe,
+      capability,
+      helperPath: helper,
+    };
+  }
+  return {
+    issueDescriptor,
+    async attach(dsh) {
+      const descriptor = await issueDescriptor(dsh);
+      const channel = dsh.stdio?.[3];
+      if (!channel || channel.destroyed || channel.writableEnded)
         throw new Error('private inherited shell channel required');
-      dsh.stdio[3].end(
-        JSON.stringify({
-          protocolVersion: 1,
-          pipe,
-          capability,
-          helperPath: helper,
-        }) + '\n',
-      );
+      await writeDescriptorChannel(channel, descriptor);
     },
     async close() {
       cleanup();

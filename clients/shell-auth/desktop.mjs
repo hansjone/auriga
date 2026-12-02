@@ -137,6 +137,7 @@ export async function startDesktopAuth({
       // Explicit recovery only; startup and tray use the DSH modal.
       openLoginFallback: () => openBrowser(loopback.issue()),
       attach: (child) => ipc.attach(child),
+      issueDescriptor: (child) => ipc.issueDescriptor(child),
       async close() {
         clearInterval(timer);
         await ipc.close();

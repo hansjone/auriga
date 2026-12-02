@@ -612,6 +612,11 @@ public final class CatalogWorkflow {
     if (limit < 1
         || limit > 200
         || kind != null && !Set.of("plugin", "skill", "tool").contains(kind)) throw invalid();
+    boolean hasSearchOrSort =
+        (search != null && !search.isBlank()) || (sort != null && !sort.isBlank());
+    if (page == null && hasSearchOrSort && cursor == null && p == null && phase == null) {
+      page = 1;
+    }
     if (page != null) {
       if (cursor != null || p != null || phase != null) throw invalid();
       if (page < 1
@@ -620,16 +625,17 @@ public final class CatalogWorkflow {
               && !sort.isBlank()
               && !Set.of("publishedAt", "installationCount", "starCount", "name").contains(sort)))
         throw invalid();
-    } else if ((search != null && !search.isBlank()) || (sort != null && !sort.isBlank()))
-      throw invalid();
+    } else if (hasSearchOrSort) throw invalid();
+    final Integer effectivePage = page;
     var r =
         phase == null
             ? access.member(actor)
             : access.administrator(
                 actor,
                 phase.equals("review") ? "resource.versions.review" : "resource.versions.publish");
-    if (page != null)
-      return tx.write(() -> listPage(r, actor, kind, limit, page, search, sort, includeArchived));
+    if (effectivePage != null)
+      return tx.write(
+          () -> listPage(r, actor, kind, limit, effectivePage, search, sort, includeArchived));
     return tx.write(
         () -> {
           if (p != null) pkg(r, p, false);
