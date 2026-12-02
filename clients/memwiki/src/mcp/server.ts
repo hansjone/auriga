@@ -8,7 +8,7 @@ import type { MetaPatch, PageType, WriteOp } from '../types.ts'
 import { MemwikiError, PAGE_TYPES } from '../types.ts'
 import { SecretStore } from '../secrets/store.ts'
 
-const INSTRUCTIONS = `共享记忆 wiki 规则：
+const INSTRUCTIONS = `记忆库使用规则：
 1. 任务开始调用 memwiki_context；写入前先 memwiki_search。
 2. 一个事实一个归属；纠正优先于补充，只写当前正确说法。
 3. 页面不写凭据值，只写 secret:<名字>；写入时用 verify 参数顺带核实，旧页仅核实时用 memwiki_verify。
@@ -127,7 +127,7 @@ export function createMemwikiServer(wiki: Memwiki | undefined, secrets?: SecretS
   }
 
   registerTool('memwiki_context', {
-    description: '返回共享记忆库的精简目录（每页一行摘要，置顶页、规则、用户偏好和当前项目的页面在前）。任务开始时先调用一次，了解已有哪些知识；会话开始已注入过目录就不用再调。',
+    description: '返回当前记忆库的精简目录（每页一行摘要，置顶页、规则、用户偏好和当前项目的页面在前）。需要回忆时先查询，会话已取得目录时可复用。',
     inputSchema: {
       project: z.string().optional().describe('当前项目名，等于项目 git 根目录的目录名（如 netx）；该项目的页面会排在前面'),
     },
