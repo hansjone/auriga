@@ -935,6 +935,7 @@ window.__ModuleLoader__.load({
 .auriga-memory-content .auriga-settings-card-header{flex-wrap:wrap;align-items:center}
 .auriga-memory-content .auriga-settings-card-title{margin:0}
 .auriga-memory-content .auriga-setting-row{padding-block:8px}
+.auriga-memory-content .auriga-setting-row-label{overflow-wrap:anywhere}
 .auriga-memory-content .auriga-setting-row-control,.auriga-memory-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
 .auriga-memory-content .auriga-setting-input{min-width:0}
 .auriga-memory-content :is(.auriga-setting-action,.auriga-setting-input,.auriga-setting-switch):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,currentColor));outline-offset:2px}
