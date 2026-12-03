@@ -4,6 +4,7 @@ import static auriga.resource.web.ResourceBody.JSON;
 import static auriga.resource.web.ResourceBody.uuid;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import auriga.common.context.TenantContext;
 import auriga.common.error.*;
@@ -14,6 +15,7 @@ import auriga.contracts.org.v1.*;
 import auriga.resource.api.*;
 import auriga.resource.objectstore.*;
 import auriga.resource.persistence.*;
+import auriga.resource.web.CatalogController;
 import auriga.testsupport.PostgresExtension;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +32,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -1534,6 +1540,224 @@ class CatalogWorkflowTest {
 
   record Upload(UUID pkg, UUID version, JsonNode value, byte[] manifest, byte[] payload) {}
 
+  @Test
+  void marketPaginationSearchAndCounters() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var first = upload(false, "plugin");
+          var second = upload(false, "plugin");
+          approvePublish(first);
+          approvePublish(second);
+          String search = "资源\\市场%" + key();
+          tx.write(
+              () ->
+                  jdbc.update(
+                      """
+                      UPDATE resource.catalog_version
+                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段'))
+                      WHERE tenant_id=? AND id IN (?,?)
+                      """,
+                      search,
+                      TENANT,
+                      first.version,
+                      second.version));
+          var d = delivery(null);
+          var client = UUID.randomUUID();
+          var otherClient = UUID.randomUUID();
+          var installed =
+              d.select(actor(GENERAL), memberSelection(first, client, "install"), key(), "\"0\"");
+          var installedElsewhere =
+              d.select(
+                  actor(GENERAL), memberSelection(first, otherClient, "install"), key(), "\"0\"");
+          d.report(actor(GENERAL), memberReport(installed, "applied"), key(), "\"1\"");
+          d.report(actor(GENERAL), memberReport(installed, "disabled"), key(), "\"1\"");
+          d.report(actor(GENERAL), memberReport(installedElsewhere, "applied"), key(), "\"1\"");
+          assertEquals(2L, installationCount(first.pkg));
+
+          var star = JSON.createObjectNode().put("starred", true);
+          assertEquals(
+              1, catalog.star(actor(GENERAL), second.pkg, star, key()).path("starCount").asInt());
+          assertEquals(
+              1, catalog.star(actor(GENERAL), second.pkg, star, key()).path("starCount").asInt());
+
+          for (String sort : List.of("installationCount", "starCount", "publishedAt", "name")) {
+            var all = catalog.list(actor(GENERAL), null, "plugin", 2, null, null, 1, search, sort);
+            assertEquals(2, all.path("total").asInt());
+            var firstPage =
+                catalog.list(actor(GENERAL), null, "plugin", 1, null, null, 1, search, sort);
+            var nextPage =
+                catalog.list(actor(GENERAL), null, "plugin", 1, null, null, 2, search, sort);
+            var empty =
+                catalog.list(
+                    actor(GENERAL), null, "plugin", 1, null, null, Integer.MAX_VALUE, search, sort);
+            assertEquals(all.path("items").get(0), firstPage.path("items").get(0));
+            assertEquals(all.path("items").get(1), nextPage.path("items").get(0));
+            assertTrue(empty.path("items").isEmpty());
+            assertEquals(2, empty.path("total").asInt());
+            if (sort.equals("installationCount"))
+              assertEquals(first.pkg, uuid(firstPage.path("items").get(0), "id"));
+            if (sort.equals("starCount"))
+              assertEquals(second.pkg, uuid(firstPage.path("items").get(0), "id"));
+          }
+          var escaped =
+              catalog.list(
+                  actor(GENERAL), null, "plugin", 2, null, null, 1, search.replace("%", "_"), null);
+          assertEquals(0, escaped.path("total").asInt());
+          assertTrue(escaped.path("items").isEmpty());
+          for (var unmatched : List.of(search.replace("\\", ""), "字段末尾起始字段")) {
+            var result =
+                catalog.list(actor(GENERAL), null, "plugin", 2, null, null, 1, unmatched, null);
+            assertEquals(0, result.path("total").asInt());
+            assertTrue(result.path("items").isEmpty());
+          }
+
+          assertEquals(
+              0,
+              catalog
+                  .star(actor(GENERAL), second.pkg, star.put("starred", false), key())
+                  .path("starCount")
+                  .asInt());
+          d.report(actor(GENERAL), memberReport(installed, "removed"), key(), "\"1\"");
+          assertEquals(1L, installationCount(first.pkg));
+          d.report(actor(GENERAL), memberReport(installedElsewhere, "removed"), key(), "\"1\"");
+          assertEquals(0L, installationCount(first.pkg));
+          return null;
+        });
+  }
+
+  private long installationCount(UUID pkg) {
+    return tx.read(
+        () ->
+            jdbc.queryForObject(
+                "SELECT installation_count FROM resource.catalog_market_count WHERE tenant_id=? AND package_id=?",
+                Long.class,
+                TENANT,
+                pkg));
+  }
+
+  @Test
+  void marketHttpValidatorsFollowTheAuthenticatedRepresentation() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          String search = u.value.path("manifest").path("name").asString();
+          var mvc = MockMvcBuilders.standaloneSetup(new CatalogController(catalog)).build();
+          var context = SecurityContextHolder.getContext();
+          context.setAuthentication(new AurigaAuthentication(actor(GENERAL)));
+          try {
+            var empty = marketRequest(mvc, search, null, 200);
+            assertEquals(empty, marketRequest(mvc, search, "*", 304));
+            assertEquals(empty, marketRequest(mvc, search, "\"*\"", 200));
+            approvePublish(u);
+            var visible = marketRequest(mvc, search, empty, 200);
+            assertNotEquals(empty, visible);
+            assertEquals(
+                visible, marketRequest(mvc, search, "\"unrelated\", " + visible.substring(2), 304));
+
+            catalog.star(
+                actor(GENERAL), u.pkg, JSON.createObjectNode().put("starred", true), key());
+            var starred = marketRequest(mvc, search, visible, 200);
+            assertNotEquals(visible, starred);
+            context.setAuthentication(new AurigaAuthentication(actor(SECURITY)));
+            var otherMember = marketRequest(mvc, search, starred, 200);
+            assertNotEquals(starred, otherMember);
+
+            var d = delivery(null);
+            var installed =
+                d.select(
+                    actor(SECURITY),
+                    memberSelection(u, UUID.randomUUID(), "install"),
+                    key(),
+                    "\"0\"");
+            d.report(actor(SECURITY), memberReport(installed, "applied"), key(), "\"1\"");
+            assertNotEquals(otherMember, marketRequest(mvc, search, otherMember, 200));
+
+            approvePublish(upload(false, "plugin"));
+            var firstCursorPage =
+                mvc.perform(
+                        get("/api/resource/v1/catalog/packages")
+                            .param("kind", "plugin")
+                            .param("limit", "1"))
+                    .andReturn()
+                    .getResponse();
+            assertEquals(200, firstCursorPage.getStatus());
+            assertTrue(JSON.readTree(firstCursorPage.getContentAsByteArray()).has("nextCursor"));
+            advance(10);
+            var unchangedCursorPage =
+                mvc.perform(
+                        get("/api/resource/v1/catalog/packages")
+                            .param("kind", "plugin")
+                            .param("limit", "1")
+                            .header(
+                                HttpHeaders.IF_NONE_MATCH,
+                                firstCursorPage.getHeader(HttpHeaders.ETAG)))
+                    .andReturn()
+                    .getResponse();
+            assertEquals(304, unchangedCursorPage.getStatus());
+
+            advance(50);
+            var nextMinute =
+                mvc.perform(
+                        get("/api/resource/v1/catalog/packages")
+                            .param("kind", "plugin")
+                            .param("limit", "1")
+                            .header(
+                                HttpHeaders.IF_NONE_MATCH,
+                                firstCursorPage.getHeader(HttpHeaders.ETAG)))
+                    .andReturn()
+                    .getResponse();
+            assertEquals(200, nextMinute.getStatus());
+            assertNotEquals(
+                firstCursorPage.getHeader(HttpHeaders.ETAG),
+                nextMinute.getHeader(HttpHeaders.ETAG));
+            String cursor =
+                JSON.readTree(firstCursorPage.getContentAsByteArray())
+                    .path("nextCursor")
+                    .asString();
+            advance(839);
+            assertFalse(
+                catalog
+                    .list(actor(SECURITY), null, "plugin", 1, cursor, null, null, null, null)
+                    .path("items")
+                    .isEmpty());
+            advance(1);
+            var expired =
+                assertThrows(
+                    AurigaException.class,
+                    () ->
+                        catalog.list(
+                            actor(SECURITY), null, "plugin", 1, cursor, null, null, null, null));
+            assertEquals(CommonErrors.VALIDATION_FAILED, expired.errorCode());
+
+            UUID otherTenant = UUID.randomUUID();
+            context.setAuthentication(new AurigaAuthentication(actor(GENERAL, otherTenant)));
+            assertNotEquals(
+                empty,
+                TenantContext.call(otherTenant, () -> marketRequest(mvc, search, empty, 200)));
+          } finally {
+            SecurityContextHolder.clearContext();
+          }
+          return null;
+        });
+  }
+
+  private String marketRequest(MockMvc mvc, String search, String validator, int status)
+      throws Exception {
+    var request =
+        get("/api/resource/v1/catalog/packages").param("page", "1").param("search", search);
+    if (validator != null) request.header(HttpHeaders.IF_NONE_MATCH, validator);
+    var response = mvc.perform(request).andReturn().getResponse();
+    assertEquals(status, response.getStatus());
+    assertEquals("no-store", response.getHeader(HttpHeaders.CACHE_CONTROL));
+    var etag = response.getHeader(HttpHeaders.ETAG);
+    assertNotNull(etag);
+    assertTrue(etag.startsWith("W/\""));
+    if (status == 304) assertEquals(0, response.getContentAsByteArray().length);
+    return etag;
+  }
+
   Upload upload(boolean command) throws Exception {
     return upload(command, "skill");
   }
@@ -2904,6 +3128,7 @@ class CatalogWorkflowTest {
                         "UPDATE resource.catalog_instance_installation SET market_installed=true"
                             + " WHERE tenant_id=:tenant AND instance_id=:instance AND package_id=:packageId",
                         installationKey));
+            assertEquals(1L, installationCount(u.pkg));
             current.set(acknowledged);
             when(workspace.refresh(eq(TENANT), eq(instance), eq(GENERAL), eq(3L), any()))
                 .thenAnswer(
@@ -2937,6 +3162,7 @@ class CatalogWorkflowTest {
                                     + " WHERE tenant_id=:tenant AND instance_id=:instance AND package_id=:packageId",
                                 installationKey)
                             .get("market_installed")));
+            assertEquals(0L, installationCount(u.pkg));
             assertEquals(4, acknowledged.generation());
             assertEquals(
                 0,

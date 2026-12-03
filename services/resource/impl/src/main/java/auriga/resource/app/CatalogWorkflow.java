@@ -210,78 +210,57 @@ public final class CatalogWorkflow {
   }
 
   private Map<Object, Map<String, Object>> marketReleases(
-      ResourceAccess.Reader reader, List<Map<String, Object>> visiblePackages) {
-    var versions =
-        visiblePackages.stream()
-            .filter(
-                pack ->
-                    "plugin".equals(pack.get("kind"))
-                        && Boolean.TRUE.equals(pack.get("enabled"))
-                        && !Boolean.TRUE.equals(pack.get("archived")))
-            .map(pack -> pack.get("default_version_id"))
-            .filter(Objects::nonNull)
-            .toList();
+      ResourceAccess.Reader reader, List<Map<String, Object>> packages, boolean includeLatest) {
     var byPackage = new HashMap<Object, Map<String, Object>>();
-    if (versions.isEmpty()) return byPackage;
-    for (var release :
-        db.rows(
-            """
-        SELECT v.*,
-         (SELECT COUNT(DISTINCT client_id) FROM resource.catalog_installation
-           WHERE tenant_id=:tenant AND package_id=v.package_id
-             AND COALESCE(market_installed, document->'report'->>'state' IN ('applied','disabled')))
-         + (SELECT COUNT(*) FROM resource.catalog_instance_installation
-           WHERE tenant_id=:tenant AND package_id=v.package_id AND market_installed) AS installs,
-         (SELECT COUNT(*) FROM resource.catalog_plugin_star
-           WHERE tenant_id=:tenant AND package_id=v.package_id) AS stars,
-         EXISTS (SELECT 1 FROM resource.catalog_plugin_star
-           WHERE tenant_id=:tenant AND package_id=v.package_id AND account_id=:account) AS starred
-        FROM resource.catalog_version v
-        WHERE v.tenant_id=:tenant AND v.id IN (:versions) AND v.state='published'
-        """,
-            db.args("versions", versions, "account", reader.account())))
-      byPackage.put(release.get("package_id"), release);
-    return byPackage;
-  }
-
-  private Map<Object, Map<String, Object>> latestVersions(
-      ResourceAccess.Reader reader, List<Map<String, Object>> visiblePackages) {
-    var ids = visiblePackages.stream().map(pack -> pack.get("id")).toList();
-    var byPackage = new HashMap<Object, Map<String, Object>>();
-    if (ids.isEmpty()) return byPackage;
+    if (packages.isEmpty()) return byPackage;
     for (var row :
         db.rows(
             """
-        SELECT DISTINCT ON (v.package_id) v.*
-        FROM resource.catalog_version v
-        WHERE v.tenant_id=:tenant AND v.package_id IN (:packages)
-          AND (v.author_id=:account OR v.state IN ('published','deprecated')
-               OR (v.state='withdrawn' AND v.release_sequence IS NOT NULL))
-        ORDER BY v.package_id, v.id DESC
-        """,
-            db.args("packages", ids, "account", reader.account())))
+            WITH latest AS (
+              SELECT DISTINCT ON (v.package_id)
+                     v.package_id, v.id, v.version, v.state, v.created_at, v.manifest, v.author_id,
+                     v.market_author_name, v.market_author_department
+              FROM resource.catalog_version v
+              WHERE :includeLatest AND v.tenant_id=:tenant AND v.package_id IN (:packages)
+                AND (v.author_id=:account OR v.state IN ('published','deprecated')
+                     OR (v.state='withdrawn' AND v.release_sequence IS NOT NULL))
+              ORDER BY v.package_id, v.id DESC
+            )
+            SELECT p.id AS package_id,
+                   dv.version AS published_version,
+                   dv.manifest AS release_manifest, dv.author_id AS release_author_id,
+                   dv.market_author_name AS release_author_name,
+                   dv.market_author_department AS release_author_department,
+                   dv.market_published_at AS release_published_at,
+                   CASE WHEN jsonb_typeof(dv.envelope#>'{statement,issuedAt}') = 'string'
+                     THEN dv.envelope#>>'{statement,issuedAt}' END AS release_issued_at,
+                   s.account_id IS NOT NULL AS starred,
+                   mc.installation_count, mc.star_count,
+                   latest.id AS latest_id, latest.version AS latest_version,
+                   latest.state AS latest_state, latest.created_at AS latest_created_at,
+                   latest.manifest AS latest_manifest, latest.author_id AS latest_author_id,
+                   latest.market_author_name AS latest_author_name,
+                   latest.market_author_department AS latest_author_department
+            FROM resource.catalog_package p
+            LEFT JOIN resource.catalog_version dv
+              ON p.enabled AND dv.tenant_id=p.tenant_id AND dv.package_id=p.id
+              AND dv.id=p.default_version_id AND dv.state='published'
+            LEFT JOIN resource.catalog_plugin_star s
+              ON p.kind='plugin' AND NOT p.archived AND dv.id IS NOT NULL
+              AND s.tenant_id=p.tenant_id AND s.package_id=p.id AND s.account_id=:account
+            JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id
+            LEFT JOIN latest ON latest.package_id=p.id
+            WHERE p.tenant_id=:tenant AND p.id IN (:packages)
+            """,
+            db.args(
+                "packages",
+                packages.stream().map(pack -> pack.get("id")).toList(),
+                "account",
+                reader.account(),
+                "includeLatest",
+                includeLatest))) {
       byPackage.put(row.get("package_id"), row);
-    return byPackage;
-  }
-
-  private Map<Object, String> publishedVersions(List<Map<String, Object>> visiblePackages) {
-    var versionIds =
-        visiblePackages.stream()
-            .filter(pack -> Boolean.TRUE.equals(pack.get("enabled")))
-            .map(pack -> pack.get("default_version_id"))
-            .filter(Objects::nonNull)
-            .toList();
-    var byPackage = new HashMap<Object, String>();
-    if (versionIds.isEmpty()) return byPackage;
-    for (var row :
-        db.rows(
-            """
-        SELECT package_id, version
-        FROM resource.catalog_version
-        WHERE tenant_id=:tenant AND id IN (:versions) AND state='published'
-        """,
-            db.args("versions", versionIds)))
-      byPackage.put(row.get("package_id"), row.get("version").toString());
+    }
     return byPackage;
   }
 
@@ -317,34 +296,31 @@ public final class CatalogWorkflow {
   }
 
   private ObjectNode marketPackage(
-      ResourceAccess.Reader reader,
-      Map<String, Object> pack,
-      Map<String, Object> release,
-      Map<String, Object> latest,
-      String publishedVersion) {
+      ResourceAccess.Reader reader, Map<String, Object> pack, Map<String, Object> data) {
     var result = packageJson(pack);
-    if (latest != null) {
-      var manifest = json(latest, "manifest");
+    if (data.get("latest_id") != null) {
+      var manifest = json(data, "latest_manifest");
       var summary =
           result
               .putObject("latestVersion")
-              .put("versionId", latest.get("id").toString())
-              .put("version", latest.get("version").toString())
-              .put("state", latest.get("state").toString())
-              .put("createdAt", instant(latest.get("created_at")).toString());
+              .put("versionId", data.get("latest_id").toString())
+              .put("version", data.get("latest_version").toString())
+              .put("state", data.get("latest_state").toString())
+              .put("createdAt", instant(data.get("latest_created_at")).toString());
       putBilingual(
           summary, "displayName", manifest.path("displayName"), manifest.path("name").asString());
       putBilingual(
           summary, "description", manifest.path("description"), manifest.path("name").asString());
       String authorName =
-          resolveDisplayName(reader, latest.get("market_author_name"), latest.get("author_id"));
+          resolveDisplayName(reader, data.get("latest_author_name"), data.get("latest_author_id"));
       if (authorName != null) summary.put("authorName", authorName);
-      if (latest.get("market_author_department") instanceof String department
+      if (data.get("latest_author_department") instanceof String department
           && !department.isBlank()) summary.put("authorDepartment", department);
-      if (publishedVersion != null) summary.put("publishedVersion", publishedVersion);
+      if (data.get("published_version") instanceof String version)
+        summary.put("publishedVersion", version);
     }
-    if (release == null) return result;
-    var manifest = json(release, "manifest");
+    if (!hasMarketRelease(pack, data)) return result;
+    var manifest = json(data, "release_manifest");
     String range =
         manifest.path("kind").asString().equals("plugin")
             ? manifest.path("plugin").path("dshVersionRange").asString()
@@ -352,29 +328,33 @@ public final class CatalogWorkflow {
     var market =
         result
             .putObject("market")
-            .put("authorId", release.get("author_id").toString())
-            .put("version", release.get("version").toString())
+            .put("authorId", data.get("release_author_id").toString())
+            .put("version", data.get("published_version").toString())
             .put("dshVersionRange", range)
-            .put("installationCount", number(release, "installs"))
-            .put("starCount", number(release, "stars"))
-            .put("starred", Boolean.TRUE.equals(release.get("starred")));
+            .put("installationCount", number(data, "installation_count"))
+            .put("starCount", number(data, "star_count"))
+            .put("starred", Boolean.TRUE.equals(data.get("starred")));
     putBilingual(
         market, "displayName", manifest.path("displayName"), manifest.path("name").asString());
     putBilingual(
         market, "description", manifest.path("description"), manifest.path("name").asString());
     var tags = market.putArray("tags");
     manifest.path("plugin").path("tags").forEach(tags::add);
-    if (release.get("market_author_name") instanceof String name && !name.isBlank())
+    if (data.get("release_author_name") instanceof String name && !name.isBlank())
       market.put("authorName", name);
-    if (release.get("market_author_department") instanceof String department
-        && !department.isBlank()) market.put("authorDepartment", department);
-    if (release.get("market_published_at") != null)
-      market.put("publishedAt", instant(release.get("market_published_at")).toString());
-    else {
-      var issuedAt = json(release, "envelope").path("statement").path("issuedAt");
-      if (issuedAt.isString()) market.put("publishedAt", issuedAt.asString());
-    }
+    if (data.get("release_author_department") instanceof String department && !department.isBlank())
+      market.put("authorDepartment", department);
+    if (data.get("release_published_at") != null)
+      market.put("publishedAt", instant(data.get("release_published_at")).toString());
+    else if (data.get("release_issued_at") instanceof String issuedAt)
+      market.put("publishedAt", issuedAt);
     return result;
+  }
+
+  private static boolean hasMarketRelease(Map<String, Object> pack, Map<String, Object> data) {
+    return "plugin".equals(pack.get("kind"))
+        && !Boolean.TRUE.equals(pack.get("archived"))
+        && data.get("published_version") != null;
   }
 
   public JsonNode star(AurigaPrincipal actor, UUID id, ObjectNode body, String key) {
@@ -391,7 +371,8 @@ public final class CatalogWorkflow {
         null,
         reader -> {
           var pack = pkg(reader, id, false);
-          if (!marketReleases(reader, List.of(pack)).containsKey(id)) throw missing();
+          if (!hasMarketRelease(pack, marketReleases(reader, List.of(pack), false).get(id)))
+            throw missing();
         },
         reader -> {
           var args = db.args("pkg", id, "account", reader.account());
@@ -412,13 +393,13 @@ public final class CatalogWorkflow {
           var count =
               db.row(
                   """
-          SELECT COUNT(*) AS total FROM resource.catalog_plugin_star
+          SELECT star_count FROM resource.catalog_market_count
           WHERE tenant_id=:tenant AND package_id=:pkg
           """,
                   args);
           return JSON.createObjectNode()
               .put("starred", starred)
-              .put("starCount", number(count, "total"));
+              .put("starCount", number(count, "star_count"));
         });
   }
 
@@ -571,13 +552,8 @@ public final class CatalogWorkflow {
                     + discoverable(),
                 args(reader, "p", id, "account", reader.account()))
             .isEmpty()) throw missing();
-    var single = List.of(pack);
     return marketPackage(
-        reader,
-        pack,
-        marketReleases(reader, single).get(id),
-        includeLatest ? latestVersions(reader, single).get(id) : null,
-        includeLatest ? publishedVersions(single).get(id) : null);
+        reader, pack, marketReleases(reader, List.of(pack), includeLatest).get(id));
   }
 
   public JsonNode list(
@@ -634,9 +610,8 @@ public final class CatalogWorkflow {
                 actor,
                 phase.equals("review") ? "resource.versions.review" : "resource.versions.publish");
     if (effectivePage != null)
-      return tx.write(
-          () -> listPage(r, actor, kind, limit, effectivePage, search, sort, includeArchived));
-    return tx.write(
+      return tx.read(() -> listPage(r, kind, limit, effectivePage, search, sort, includeArchived));
+    Supplier<JsonNode> keyset =
         () -> {
           if (p != null) pkg(r, p, false);
           String scope =
@@ -677,8 +652,11 @@ public final class CatalogWorkflow {
                         + id
                         + " DESC LIMIT 1",
                     a);
+            var ceiling = ceil.isEmpty() ? new UUID(0, 0) : (UUID) ceil.getFirst().get("id");
             pos =
-                cursors.initial(ceil.isEmpty() ? new UUID(0, 0) : (UUID) ceil.getFirst().get("id"));
+                p == null && phase == null
+                    ? cursors.marketInitial(ceiling)
+                    : cursors.initial(ceiling);
           }
           a.put("after", pos.after());
           a.put("ceiling", pos.ceiling());
@@ -701,25 +679,15 @@ public final class CatalogWorkflow {
           var items = result.putArray("items");
           var window = rows.subList(0, Math.min(limit, rows.size()));
           boolean packagePage = p == null && phase == null;
-          boolean extended = true;
           Map<Object, Map<String, Object>> releases =
-              packagePage ? marketReleases(r, window) : Map.of();
-          Map<Object, Map<String, Object>> latest =
-              packagePage && extended ? latestVersions(r, window) : Map.of();
-          Map<Object, String> published =
-              packagePage && extended ? publishedVersions(window) : Map.of();
+              packagePage ? marketReleases(r, window, true) : Map.of();
           for (var row : window)
             items.add(
                 packagePage
-                    ? marketPackage(
-                        r,
-                        row,
-                        releases.get(row.get("id")),
-                        latest.get(row.get("id")),
-                        published.get(row.get("id")))
+                    ? marketPackage(r, row, releases.get(row.get("id")))
                     : phase != null && phase.equals("review")
-                        ? reviewJson(r, (UUID) row.get("review_id"), extended)
-                        : versionJson(r, row, extended));
+                        ? reviewJson(r, (UUID) row.get("review_id"), true)
+                        : versionJson(r, row, true));
           if (rows.size() > limit)
             result.put(
                 "nextCursor",
@@ -730,12 +698,12 @@ public final class CatalogWorkflow {
                     new ResourceCursor.Position(
                         (UUID) rows.get(limit - 1).get("id"), pos.ceiling(), pos.expires())));
           return result;
-        });
+        };
+    return p == null && phase == null ? tx.read(keyset) : tx.write(keyset);
   }
 
   private JsonNode listPage(
       ResourceAccess.Reader r,
-      AurigaPrincipal actor,
       String kind,
       int limit,
       int page,
@@ -743,12 +711,13 @@ public final class CatalogWorkflow {
       String sort,
       boolean includeArchived) {
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
-    String from =
+    String from = "resource.catalog_package p";
+    String versionJoin =
         """
-        resource.catalog_package p
-        LEFT JOIN resource.catalog_version dv
-          ON dv.tenant_id=p.tenant_id AND dv.id=p.default_version_id AND dv.state='published'
+         LEFT JOIN resource.catalog_version dv
+           ON dv.tenant_id=p.tenant_id AND dv.id=p.default_version_id AND dv.state='published'
         """;
+    if (!query.isEmpty()) from += versionJoin;
     String where =
         " WHERE p.tenant_id=:tenant"
             + visible(r)
@@ -758,25 +727,14 @@ public final class CatalogWorkflow {
     if (!query.isEmpty())
       where +=
           """
-           AND (
-             lower(p.name) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.manifest#>>'{description,en}','')) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.manifest#>>'{description,zh-CN}','')) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.manifest#>>'{displayName,en}','')) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.manifest#>>'{displayName,zh-CN}','')) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.manifest->>'description','')) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.market_author_name,'')) LIKE :q ESCAPE '\\'
-             OR lower(coalesce(dv.market_author_department,'')) LIKE :q ESCAPE '\\'
-             OR EXISTS (
-               SELECT 1 FROM jsonb_array_elements_text(
-                 coalesce(dv.manifest->'plugin'->'tags','[]'::jsonb)) AS tag
-               WHERE lower(tag) LIKE :q ESCAPE '\\')
-             OR EXISTS (
-               SELECT 1 FROM jsonb_array_elements_text(
-                 coalesce(dv.manifest->'skill'->'tags','[]'::jsonb)) AS tag
-               WHERE lower(tag) LIKE :q ESCAPE '\\')
-           )
+           AND (p.name LIKE :q ESCAPE '\\'
+             OR EXISTS (SELECT 1 FROM unnest(dv.market_search_fields) AS field
+                        WHERE field LIKE :q ESCAPE '\\'))
           """;
+    String countJoin =
+        "installationCount".equals(sort) || "starCount".equals(sort)
+            ? " JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id"
+            : "";
     String order =
         switch (sort == null || sort.isBlank() ? "" : sort) {
           case "name" -> "p.name ASC, p.id ASC";
@@ -791,22 +749,8 @@ public final class CatalogWorkflow {
                 END
               ) DESC NULLS LAST, p.id DESC
               """;
-          case "installationCount" ->
-              """
-              (
-                (SELECT COUNT(DISTINCT client_id) FROM resource.catalog_installation
-                  WHERE tenant_id=p.tenant_id AND package_id=p.id
-                    AND COALESCE(market_installed,
-                      document->'report'->>'state' IN ('applied','disabled')))
-                + (SELECT COUNT(*) FROM resource.catalog_instance_installation
-                  WHERE tenant_id=p.tenant_id AND package_id=p.id AND market_installed)
-              ) DESC, p.id DESC
-              """;
-          case "starCount" ->
-              """
-              (SELECT COUNT(*) FROM resource.catalog_plugin_star
-                WHERE tenant_id=p.tenant_id AND package_id=p.id) DESC, p.id DESC
-              """;
+          case "installationCount" -> "mc.installation_count DESC, p.id DESC";
+          case "starCount" -> "mc.star_count DESC, p.id DESC";
           default -> "p.id DESC";
         };
     var a =
@@ -822,13 +766,12 @@ public final class CatalogWorkflow {
             (long) (page - 1) * limit);
     if (!query.isEmpty())
       a.put("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
-    int total =
-        ((Number) db.row("SELECT COUNT(*)::bigint AS total FROM " + from + where, a).get("total"))
-            .intValue();
     var rows =
         db.rows(
-            "SELECT p.* FROM "
+            "SELECT p.*, COUNT(*) OVER () AS total FROM "
                 + from
+                + (query.isEmpty() && "publishedAt".equals(sort) ? versionJoin : "")
+                + countJoin
                 + where
                 + " ORDER BY "
                 + order
@@ -836,19 +779,18 @@ public final class CatalogWorkflow {
             a);
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
-    boolean extended = true;
-    Map<Object, Map<String, Object>> releases = marketReleases(r, rows);
-    Map<Object, Map<String, Object>> latest = extended ? latestVersions(r, rows) : Map.of();
-    Map<Object, String> published = extended ? publishedVersions(rows) : Map.of();
-    for (var row : rows)
-      items.add(
-          marketPackage(
-              r,
-              row,
-              releases.get(row.get("id")),
-              latest.get(row.get("id")),
-              published.get(row.get("id"))));
-    result.put("total", total);
+    if (rows.isEmpty()) {
+      // A window count has no carrier row on an out-of-range page. The read transaction
+      // keeps this fallback count on the same snapshot as the page query.
+      long total =
+          page == 1
+              ? 0
+              : number(db.row("SELECT COUNT(*) AS total FROM " + from + where, a), "total");
+      return result.put("total", total);
+    }
+    var releases = marketReleases(r, rows, true);
+    for (var row : rows) items.add(marketPackage(r, row, releases.get(row.get("id"))));
+    result.put("total", number(rows.getFirst(), "total"));
     return result;
   }
 
