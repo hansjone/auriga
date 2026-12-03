@@ -450,6 +450,7 @@ type Snapshot = {
 type RefreshOptions = {
   installationsOnly?: boolean;
   nativeChecked?: boolean;
+  view?: AbortSignal;
 };
 
 export class DesktopCatalog {
@@ -1150,6 +1151,7 @@ export class DesktopCatalog {
     await this.refresh(selected, undefined, true, {
       installationsOnly: mine || !this.lastQuery,
       nativeChecked: true,
+      view,
     });
   }
 
@@ -1265,6 +1267,7 @@ export class DesktopCatalog {
   private queuedWork?: {
     work: (signal: AbortSignal) => Promise<void>;
     silent: boolean;
+    view?: AbortSignal;
   };
 
   private readOperation?: AbortController;
@@ -1273,10 +1276,11 @@ export class DesktopCatalog {
     work: (signal: AbortSignal) => Promise<void>,
     background = false,
     silent = false,
+    view?: AbortSignal,
   ) {
-    if (this.lifetime.signal.aborted || this.suspended) return;
+    if (this.lifetime.signal.aborted || this.suspended || view?.aborted) return;
     if (this.readOperation || this.loading || this.mutating) {
-      this.queuedWork = { work, silent };
+      this.queuedWork = { work, silent, view };
       return;
     }
     if (!background) {
@@ -1320,9 +1324,8 @@ export class DesktopCatalog {
       this.scheduleSkillPoll();
       const next = this.queuedWork;
       this.queuedWork = undefined;
-      if (!next || this.error) this.emit();
-      if (next && !lifetime.aborted)
-        void this.run(next.work, false, next.silent);
+      if (!next || next.view?.aborted || this.error) this.emit();
+      if (next) void this.run(next.work, false, next.silent, next.view);
     }
   }
 
@@ -1762,7 +1765,7 @@ export class DesktopCatalog {
       this.readPluginSelection(installations);
       if (this.waitingForPlugin) this.observePlugin();
     };
-    await this.run(work, false, silent);
+    await this.run(work, false, silent, options.view);
   }
 
   /** Keep identity-checked local inventory when only the market side is down. */
@@ -2027,8 +2030,7 @@ export class DesktopCatalog {
       const next = this.queuedWork;
       this.queuedWork = undefined;
       this.emit();
-      if (next && !this.lifetime.signal.aborted)
-        void this.run(next.work, false, next.silent);
+      if (next) void this.run(next.work, false, next.silent, next.view);
     }
   }
 

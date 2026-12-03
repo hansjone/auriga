@@ -454,6 +454,70 @@ it('drops market follow-up when focus inventory resolves after switching to My r
   }
 });
 
+it('skips the queued market follow-up after switching to My resources', async () => {
+  const f = desktopFixture();
+  let now = Date.now();
+  let holdMarket = false;
+  let finishMarket: (() => void) | undefined;
+  let marketReads = 0;
+  let installationReads = 0;
+  let forcedScans = 0;
+  const inventory = {
+    inventoryRevision: 1,
+    localInventory: availableInventory,
+    localResources: [],
+  };
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (path === 'catalog/local-inventory') {
+          if (
+            holdMarket &&
+            new Headers(init?.headers).has('x-auriga-inventory-refresh')
+          )
+            forcedScans++;
+          return json(inventory);
+        }
+        if (path === 'catalog/installations') {
+          if (holdMarket) installationReads++;
+          return json({ ...inventory, identity: desktopOwner, items: [f.row] });
+        }
+        if (holdMarket && path.startsWith('catalog/packages?')) {
+          marketReads++;
+          return new Promise<Response>((resolve) => {
+            if (marketReads === 1)
+              finishMarket = () => void f.fetch(path, init).then(resolve);
+          });
+        }
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    holdMarket = true;
+    await w.get('input[type="search"]').setValue('uncached');
+    await flushSearch();
+    expect(finishMarket).toBeTypeOf('function');
+    now += 1500;
+    inventory.inventoryRevision++;
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    expect(forcedScans).toBe(1);
+    expect(marketReads).toBe(1);
+
+    await click(w, 'My resources');
+    finishMarket!();
+    await flushPromises();
+    expect(marketReads).toBe(1);
+    await click(w, 'Refresh');
+    expect(installationReads).toBe(1);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 it('keeps a profile plugin residue off My resources and fences installation from the market summary', async () => {
   const f = desktopFixture();
   Object.assign(f.pack, { packageName: '@example/npm-original' });
