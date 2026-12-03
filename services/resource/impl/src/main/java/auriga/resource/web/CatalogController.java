@@ -5,6 +5,12 @@ import static auriga.resource.web.ResourceBody.*;
 import auriga.common.security.*;
 import auriga.resource.app.*;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.io.InputStreamResource;
@@ -41,10 +47,30 @@ public class CatalogController {
       @RequestParam(required = false) String search,
       @RequestParam(required = false) String sort,
       @RequestParam(defaultValue = "false") boolean includeArchived) {
-    return response(
+    var current = actor();
+    var body =
         workflow.list(
-            actor(), null, kind, limit, cursor, null, page, search, sort, includeArchived),
-        200);
+            current, null, kind, limit, cursor, null, page, search, sort, includeArchived);
+    // Spring MVC applies weak If-None-Match comparison after authorization and preserves headers
+    // on the resulting 304, including no-store for these member-specific representations.
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag(marketEtag(current, body))
+        .body(body);
+  }
+
+  private static String marketEtag(AurigaPrincipal current, JsonNode body) {
+    try {
+      var digest = MessageDigest.getInstance("SHA-256");
+      digest.update(
+          (current.tenantId() + "/" + current.subject() + "\n").getBytes(StandardCharsets.UTF_8));
+      try (var out = new DigestOutputStream(OutputStream.nullOutputStream(), digest)) {
+        JSON.writeValue(out, body);
+      }
+      return "W/\"" + HexFormat.of().formatHex(digest.digest()) + "\"";
+    } catch (NoSuchAlgorithmException | IOException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @PostMapping("/catalog/packages")

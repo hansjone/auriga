@@ -5,6 +5,7 @@ import auriga.common.error.CommonErrors;
 import java.io.*;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.UUID;
 import javax.crypto.Mac;
@@ -28,6 +29,14 @@ public final class ResourceCursor {
 
   public Position initial(UUID ceiling) {
     return new Position(new UUID(0, 0), ceiling, clock.instant().plusSeconds(900).getEpochSecond());
+  }
+
+  Position marketInitial(UUID ceiling) {
+    // Keep the initial page stable for revalidation without extending the cursor lifetime.
+    return new Position(
+        new UUID(0, 0),
+        ceiling,
+        clock.instant().truncatedTo(ChronoUnit.MINUTES).plusSeconds(900).getEpochSecond());
   }
 
   public String encode(ResourceAccess.Reader reader, String scope, int limit, Position position) {
