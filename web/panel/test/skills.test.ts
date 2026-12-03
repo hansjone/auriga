@@ -427,6 +427,75 @@ it('can defer and later request a restart from the English resource panel', asyn
   }
 });
 
+it('shows the restart action after enabling a shared skill without reloading or repeating the write', async () => {
+  const { SkillPanel } = await import('../src/SkillPanel');
+  const { DesktopCatalog } = await import('../src/desktop-catalog');
+  vi.useFakeTimers();
+  let accepted = false;
+  let noticeReady = false;
+  const scope = { ownerId: 'member' };
+  const root = document.createElement('div');
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/actions') {
+      accepted = true;
+      return Response.json({ installation: row }, { status: 202 });
+    }
+    if (path === 'catalog/installations') {
+      const installation = accepted
+        ? noticeReady
+          ? {
+              ...row,
+              activationRestart: 'pending',
+              activationRestartRequestId: packageId,
+            }
+          : row
+        : { ...row, state: 'disabled' };
+      return Response.json({
+        identity: { ownerId: 'member', tenantId: 'tenant' },
+        items: [installation],
+      });
+    }
+    return Response.json({ items: [], total: 0 });
+  });
+  const desktop = new DesktopCatalog(fetch, scope);
+  const panel = new SkillPanel(
+    root,
+    { mode: 'connect', locale: 'zh-CN', fetch, catalogSession: scope },
+    true,
+    'skill',
+    desktop,
+  );
+  try {
+    await desktop.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    const enable = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent === '启用',
+    );
+    expect(enable?.disabled, root.textContent ?? '').toBe(false);
+    enable!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(accepted).toBe(true);
+    expect(root.textContent).not.toContain('立即重启 DSH');
+    noticeReady = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(root.textContent).toContain('立即重启 DSH');
+    const reads = fetch.mock.calls.filter(
+      ([path]) => path === 'catalog/installations',
+    ).length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(
+      fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
+    ).toHaveLength(reads);
+    expect(
+      fetch.mock.calls.filter(([path]) => path === 'catalog/actions'),
+    ).toHaveLength(1);
+  } finally {
+    panel.dispose();
+    desktop.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it('discards an old identity response after the panel context changes', async () => {
   let resolveOld: (v: Response) => void = () => {};
   const oldFetch = vi.fn(async (path: string) =>

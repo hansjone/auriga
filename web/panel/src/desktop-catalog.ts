@@ -732,6 +732,7 @@ export class DesktopCatalog {
     this.refreshes.clear();
     this.stopSync();
     this.readOperation?.abort();
+    this.stopSkillPoll();
     const pending = [...this.pendingPlugins.entries()];
     this.stopPluginPoll();
     for (const [id, action] of pending) this.pendingPlugins.set(id, action);
@@ -753,6 +754,12 @@ export class DesktopCatalog {
     this.readOperation?.abort();
     this.recordFailure(error);
     this.emit();
+  }
+
+  private stopSkillPoll() {
+    clearTimeout(this.skillPollTimer);
+    this.skillPollTimer = undefined;
+    this.skillPollUntil = 0;
   }
 
   private stopPluginPoll() {
@@ -785,6 +792,7 @@ export class DesktopCatalog {
     }
     this.stale = !!this.snapshot;
     if (isCatalogAccessError(error)) {
+      this.stopSkillPoll();
       const pending = [...this.pendingPlugins.entries()];
       this.stopPluginPoll();
       // A lost write response remains unresolved, even across an auth failure.
@@ -794,6 +802,7 @@ export class DesktopCatalog {
 
   private dropSnapshot() {
     this.busyNative = undefined;
+    this.stopSkillPoll();
     this.stopPluginPoll();
     this.snapshot = undefined;
     this.clearPreview();
@@ -858,6 +867,31 @@ export class DesktopCatalog {
       this.releasedPluginRequest = undefined;
   }
 
+  private skillPollUntil = 0;
+  private skillPollTimer?: ReturnType<typeof setTimeout>;
+
+  private scheduleSkillPoll() {
+    if (this.skillPollTimer || !this.skillPollUntil) return;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const waiting = this.snapshot?.installations.items.some(
+      (row) =>
+        row.resource.identity.kind === 'skill' &&
+        row.state === 'applying' &&
+        !row.activationRestart,
+    );
+    if (signal.aborted || !waiting || Date.now() >= this.skillPollUntil) {
+      this.stopSkillPoll();
+      return;
+    }
+    this.skillPollTimer = setTimeout(async () => {
+      await this.reconcileInstallations(signal);
+      if (!signal.aborted) {
+        this.skillPollTimer = undefined;
+        this.scheduleSkillPoll();
+      }
+    }, 1000);
+  }
+
   private schedulePluginPoll() {
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     if (
@@ -910,7 +944,7 @@ export class DesktopCatalog {
         }
       }
     } catch (error) {
-      if (!signal.aborted && this.pollUntil) {
+      if (!signal.aborted && (this.pollUntil || this.skillPollUntil)) {
         if (
           isCatalogAccessError(error) ||
           error instanceof CatalogIdentityMismatch
@@ -1712,6 +1746,13 @@ export class DesktopCatalog {
               throw new Error('invalid');
             this.updateInstallation(result.installation);
             this.readPluginSelection({ items: [result.installation] });
+            if (
+              kind === 'skill' &&
+              ['install', 'enable'].includes(body.action ?? '') &&
+              result.installation.state === 'applying' &&
+              !result.installation.activationRestart
+            )
+              this.skillPollUntil = Date.now() + 30000;
           }
           if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugins.delete(body.packageId);
@@ -1774,6 +1815,7 @@ export class DesktopCatalog {
     } finally {
       this.mutating = false;
       this.scheduleSync();
+      this.scheduleSkillPoll();
       if (!this.pendingPlugin && !this.waitingForPlugin)
         this.pluginOperation = undefined;
       this.schedulePluginPoll();
