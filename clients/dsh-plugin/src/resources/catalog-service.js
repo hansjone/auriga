@@ -10,8 +10,10 @@ import { pluginState } from './plugin-state.js';
 import {
   openPluginReleaseGate,
   readPluginReleaseReceipt,
+  readPendingPluginRelease,
   readLegacyPluginReceipt,
   currentPluginOutcome,
+  matchesPluginRelease,
 } from './plugin-release-gate.js';
 import { marketTarballSource } from './host.js';
 import { higherPluginVersion, marketPluginName } from './plugin-version.js';
@@ -504,9 +506,7 @@ export function catalogService(options) {
       try {
         const receipt =
           options.home &&
-          readPluginReleaseReceipt(
-            receiptOptions(row.resource.identity.packageId),
-          );
+          (await reconcilePluginRelease(row.resource.identity.packageId));
         const outcome = currentPluginOutcome(receipt, row);
         if (outcome?.origin === options.runtime.config.platformOrigin)
           nativeOutcome = outcome;
@@ -654,8 +654,14 @@ export function catalogService(options) {
   /** Bind prior admitted market provenance to fresh native inventory. Cloud
    * selections/observational reports alone do not prove an Auriga install.
    * @param {string} packageId @param {string} name @param {string} version
-   * @param {any} receipt */
-  async function upgradePrior(packageId, name, version, receipt) {
+   * @param {any} receipt @param {boolean} [readHistoricalManifest] */
+  async function upgradePrior(
+    packageId,
+    name,
+    version,
+    receipt,
+    readHistoricalManifest = true,
+  ) {
     if (!receipt || !marketPluginName(name) || !options.pluginHost)
       refuse('resource.state_conflict');
     const { market, watermark, legacy } = receipt;
@@ -683,6 +689,7 @@ export function catalogService(options) {
       if (legacy.name !== name || legacy.version !== actual.version)
         refuse('resource.state_conflict');
     } else {
+      if (!readHistoricalManifest) refuse('resource.state_conflict');
       // Older native installs already left a committed admitted release and a
       // distinctive file dependency. Resolve its immutable catalog identity;
       // do not substitute current selection, display name or a filename alone.
@@ -718,6 +725,33 @@ export function catalogService(options) {
   const upgradeReceipt = (packageId) =>
     readPluginReleaseReceipt(receiptOptions(packageId)) ??
     readLegacyPluginReceipt(receiptOptions(packageId));
+  /** @param {string} packageId */
+  async function reconcilePluginRelease(packageId) {
+    const scope = receiptOptions(packageId);
+    const origin = options.runtime.config.platformOrigin;
+    const intent = readPendingPluginRelease(scope);
+    if (intent?.market.origin === origin && options.pluginHost) {
+      const actual = await options.pluginHost.observe(intent.market.name, true);
+      if (matchesPluginRelease(intent.market, actual)) {
+        api.check();
+        const gate = await openPluginReleaseGate(scope);
+        try {
+          const pending = gate.pending();
+          if (pending?.market.origin === origin) {
+            const fresh = await options.pluginHost.observe(
+              pending.market.name,
+              true,
+            );
+            api.check();
+            await gate.settle(fresh, origin);
+          }
+        } finally {
+          await gate.close();
+        }
+      }
+    }
+    return readPluginReleaseReceipt(scope);
+  }
   /** @param {any} row @param {{name:string,version:string,prior:any}} [upgrade] */
   async function installPlugin(row, upgrade) {
     const gate = await openPluginReleaseGate({
@@ -786,7 +820,20 @@ export function catalogService(options) {
           )
             refuse('resource.state_conflict');
         }
+        const source = marketTarballSource('file:' + file);
+        if (!source) refuse('resource.storage_unavailable');
+        const market = {
+          name,
+          version: manifest.version,
+          source,
+          origin: options.runtime.config.platformOrigin,
+        };
         api.check();
+        await gate.stage({
+          ...market,
+          // An interrupted upgrade may still be running the old code.
+          restartRequired: upgrade?.prior.enabled !== false,
+        });
         const outcome = await pluginProgress(
           row,
           'installing_dependencies',
@@ -801,18 +848,10 @@ export function catalogService(options) {
               },
             }),
         );
-        const source = marketTarballSource('file:' + file);
-        await gate.admit(
-          source
-            ? {
-                name,
-                version: manifest.version,
-                source,
-                origin: options.runtime.config.platformOrigin,
-                restartRequired: outcome.restartRequired === true,
-              }
-            : undefined,
-        );
+        await gate.admit({
+          ...market,
+          restartRequired: outcome.restartRequired === true,
+        });
         row.nativeRestartRequired = outcome.restartRequired === true;
         row.state = outcome.restartRequired ? 'pending_restart' : row.state;
         if (upgrade && outcome.restartRequired) {
@@ -1075,9 +1114,6 @@ export function catalogService(options) {
           return;
         }
       }
-      // Bound optional enrichment so paged market previews cannot fan out into
-      // unbounded network reads. Existing installations remain visible separately.
-      let networkCandidates = 0;
       for (const row of rows) {
         try {
           const pack = versions ? versionPack : row;
@@ -1090,30 +1126,24 @@ export function catalogService(options) {
             installingPlugins.has(packageId)
           )
             continue;
-          // Explicit npm identity can be observed without a version fetch or receipt.
-          const nativeName =
-            row.manifest?.plugin?.packageName ??
+          const receipt = upgradeReceipt(packageId);
+          const detail =
+            versions || pathname !== 'packages'
+              ? versions
+                ? row
+                : (await api.request(versionPath(packageId, versionId))).value
+              : undefined;
+          if (detail && !openMarketVersion(detail, packageId, versionId))
+            continue;
+          const declaredName =
+            detail?.manifest?.plugin?.packageName ??
             row.packageName ??
             row.market?.packageName;
-          if (marketPluginName(nativeName)) {
-            const actual = await options.pluginHost.observe(nativeName);
-            if (actual) {
-              const { state, installed, version, enabled, active } = actual;
-              row.localObservation = {
-                state,
-                installed,
-                version,
-                enabled,
-                active,
-              };
-            }
-          }
-          if (!versions && networkCandidates++ >= 12) continue;
-          const version = versions
-            ? row
-            : (await api.request(versionPath(packageId, versionId))).value;
-          if (!openMarketVersion(version, packageId, versionId)) continue;
-          const name = version.manifest.plugin.packageName;
+          // Legacy list responses omit the npm name. The previous receipt can
+          // identify the installed copy, but the target is checked in details.
+          const name =
+            declaredName ?? receipt?.market?.name ?? receipt?.legacy?.name;
+          if (!marketPluginName(name)) continue;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
           const actual = await options.pluginHost.observe(name);
@@ -1133,13 +1163,16 @@ export function catalogService(options) {
               active,
             };
           }
-          const receipt = upgradeReceipt(packageId);
-          if (!receipt) continue;
+          const version =
+            detail?.version ??
+            (marketPluginName(declaredName) ? row.market?.version : undefined);
+          if (!receipt || typeof version !== 'string') continue;
           const old = await upgradePrior(
             packageId,
             name,
-            version.version,
+            version,
             receipt,
+            pathname !== 'packages' && !Array.isArray(value.items),
           );
           row.packageName = name;
           row.upgradeAvailable = true;
@@ -1467,6 +1500,29 @@ export function catalogService(options) {
           const name = targetVersion?.manifest?.plugin?.packageName;
           if (!marketPluginName(name) || !options.pluginHost)
             refuse('resource.state_conflict');
+          const receipt = await reconcilePluginRelease(input.packageId);
+          const exact = currentPluginOutcome(receipt, {
+            resource: { identity },
+          });
+          if (
+            exact?.name === name &&
+            exact.version === identity.version &&
+            exact.origin === options.runtime.config.platformOrigin &&
+            matchesPluginRelease(
+              exact,
+              await options.pluginHost.observe(name, true),
+            )
+          ) {
+            const row = (await api.list()).find(
+              (r) =>
+                desiredState(r.resource) === 'ENABLED' &&
+                canonicalize(r.resource.identity) === canonicalize(identity),
+            );
+            if (!row) refuse('resource.state_conflict');
+            await syncPlugins([row]);
+            api.check();
+            return { installation: row, accepted: true, cloud: false };
+          }
           if (input.upgrade === true) {
             const { value: pack } = await api.request(
               catalogBase + input.packageId,
@@ -1484,7 +1540,8 @@ export function catalogService(options) {
               input.packageId,
               name,
               identity.version,
-              upgradeReceipt(input.packageId),
+              receipt ??
+                readLegacyPluginReceipt(receiptOptions(input.packageId)),
             );
             upgrade = { name, version: identity.version, prior };
           } else {

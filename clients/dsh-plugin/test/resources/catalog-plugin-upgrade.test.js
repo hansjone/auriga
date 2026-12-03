@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { resourceHost } from '../../src/resources/host.js';
@@ -18,6 +18,10 @@ const local = (path, data) => {
 };
 
 function setup(t, opts = {}) {
+  const keys = {
+    release: generateKeyPairSync('ed25519'),
+    revocation: generateKeyPairSync('ed25519'),
+  };
   const a = catalogFixture(t, undefined, {
     kind: 'plugin',
     version: '1.2.0',
@@ -26,6 +30,7 @@ function setup(t, opts = {}) {
     watermarkSequence: 1,
   });
   const f = catalogFixture(t, undefined, {
+    ...keys,
     home: a.home,
     kind: 'plugin',
     version: '1.3.0',
@@ -73,10 +78,12 @@ function setup(t, opts = {}) {
     ...opts.inventory,
   };
   const calls = [];
+  let afterInstall;
+  let chosen = f;
   let fetchHook;
   const fetchImpl = (url, options) => {
     fetchHook?.(url, options);
-    return f.fetchImpl(url, options);
+    return chosen.fetchImpl(url, options);
   };
   // Retain real native adapter guards, model only the manager and its live inventory.
   const host = resourceHost({
@@ -85,16 +92,17 @@ function setup(t, opts = {}) {
       listPlugins: async () => opts.manualRows ?? [],
       installBundle: async (spec, native) => {
         calls.push({ spec, native });
-        assert.deepEqual(readFileSync(spec.slice(5)), f.archive);
+        assert.deepEqual(readFileSync(spec.slice(5)), chosen.archive);
         if (opts.nativeFailure)
           return {
             error: { code: 'incompatible-version' },
             application: 'failed',
           };
-        target = { ...target, source: spec, version: f.manifest.version };
+        target = { ...target, source: spec, version: chosen.manifest.version };
+        afterInstall?.();
         return {
           target: n,
-          version: opts.wrongNativeVersion ?? f.manifest.version,
+          version: chosen.manifest.version,
           application: opts.restart ? 'restart-required' : 'applied',
         };
       },
@@ -102,14 +110,15 @@ function setup(t, opts = {}) {
       setBundle: () => assert.fail('must not toggle configuration'),
     }),
   });
-  const service = catalogService({
-    ...f,
-    fetchImpl,
-    privateSkills: {},
-    host: {},
-    pluginHost: host,
-    desktop: { awaitingGuardian: () => false, read: () => undefined },
-  });
+  const openService = () =>
+    catalogService({
+      ...chosen,
+      fetchImpl,
+      privateSkills: {},
+      host: {},
+      pluginHost: host,
+      desktop: { awaitingGuardian: () => false, read: () => undefined },
+    });
   const input = {
     packageId: f.packageId,
     versionId: f.versionId,
@@ -128,10 +137,26 @@ function setup(t, opts = {}) {
   };
   return {
     ...f,
-    service,
+    service: openService(),
     input,
     pack,
     calls,
+    openService,
+    nextRelease: () => {
+      chosen = catalogFixture(t, undefined, {
+        ...keys,
+        home: f.home,
+        kind: 'plugin',
+        version: '1.4.0',
+        versionId: randomUUID(),
+        releaseSequence: 3,
+        revocationRevision: 2,
+      });
+      return chosen;
+    },
+    setAfterInstall: (hook) => {
+      afterInstall = hook;
+    },
     setTarget: (value) => {
       target = value;
     },
@@ -149,7 +174,7 @@ for (const opts of [
 ])
   test(`native installation stays visible without update eligibility ${JSON.stringify(opts)}`, async (t) => {
     const f = setup(t, opts);
-    await f.service.annotatePluginUpgrades({ items: [f.pack] }, 'packages');
+    await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
     assert.equal(f.pack.localObservation.installed, true);
     assert.equal(f.pack.localObservation.version, opts.liveVersion ?? '1.2.0');
     assert.equal(f.pack.packageName, f.manifest.plugin.packageName);
@@ -160,8 +185,7 @@ for (const opts of [
 for (const enabled of [true, false])
   test(`upgrades signed 1.2.0 -> 1.3.0 in place; preserves enabled=${enabled}`, async (t) => {
     const f = setup(t, { enabled });
-    const cards = { items: [f.pack] };
-    await f.service.annotatePluginUpgrades(cards, 'packages');
+    await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
     assert.equal(f.pack.upgradeAvailable, true);
     assert.equal(f.pack.upgradeFromVersion, '1.2.0');
     assert.equal(f.pack.packageName, f.manifest.plugin.packageName);
@@ -184,10 +208,6 @@ for (const enabled of [true, false])
     assert.equal(result.installation.pluginObservation.version, '1.3.0');
     assert.equal(result.installation.pluginObservation.enabled, enabled);
     assert.equal(result.installation.nativeRestartRequired, false);
-    assert.deepEqual(f.calls[0].native.expected, {
-      name: f.manifest.plugin.packageName,
-      version: '1.3.0',
-    });
     assert.equal(f.calls[0].native.enabled, false);
     assert.deepEqual(f.calls[0].native.approvedBuilds, []);
     const write = f.requests.find(
@@ -302,6 +322,67 @@ test('native failure does not advance release proof or remove prior installation
   assert.deepEqual(ledger.watermarks.entries, []);
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
   assert.equal(f.pack.upgradeFromVersion, '1.2.0');
+});
+
+for (const retryCurrent of [true, false])
+  test(`native upgrade recovers a failed ledger commit before ${retryCurrent ? 'the same version' : 'a newer release'}`, async (t) => {
+    const f = setup(t);
+    const ledger = join(
+      f.home,
+      'auriga/resources',
+      f.who.tenantId,
+      f.who.ownerId,
+      f.who.hostId,
+      'plugin-release',
+      f.packageId,
+      'ledger.json',
+    );
+    const blocked = ledger + '.tmp';
+    f.setAfterInstall(() => mkdirSync(blocked));
+    await assert.rejects(f.service.apply(f.input));
+    const state = JSON.parse(readFileSync(ledger, 'utf8'));
+    assert.equal(state.pending.market.version, '1.3.0');
+    assert.deepEqual(state.watermarks.entries, []);
+    rmdirSync(blocked);
+    f.setAfterInstall(undefined);
+    const next = retryCurrent ? f : f.nextRelease();
+    const result = await f.openService().apply({
+      ...f.input,
+      versionId: next.versionId,
+      key: 'after-interruption',
+    });
+    assert.equal(result.accepted, true);
+    assert.equal(
+      result.installation.pluginObservation.version,
+      next.manifest.version,
+    );
+    assert.equal(f.calls.length, retryCurrent ? 1 : 2);
+    const recovered = JSON.parse(readFileSync(ledger, 'utf8'));
+    assert.equal(recovered.pending, undefined);
+    assert.equal(recovered.watermarks.entries[0].versionId, next.versionId);
+  });
+
+test('an interrupted upgrade cannot adopt a different installation of the same version', async (t) => {
+  const f = setup(t);
+  f.setAfterInstall(() => {
+    throw new Error('native result interrupted');
+  });
+  await assert.rejects(f.service.apply(f.input));
+  f.setTarget({
+    name: f.manifest.plugin.packageName,
+    version: f.manifest.version,
+    source: oldSpec,
+    installed: true,
+    availability: 'profile',
+    official: false,
+    removable: true,
+    enabled: true,
+    rows: [],
+  });
+  await assert.rejects(f.openService().apply(f.input), {
+    code: 'resource.state_conflict',
+  });
+  assert.equal(f.calls.length, 1);
 });
 
 test('strict SemVer comparisons (build metadata has no precedence)', () => {

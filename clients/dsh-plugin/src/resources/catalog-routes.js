@@ -346,6 +346,7 @@ export function catalogRoutes(options) {
             value,
             pathname,
           );
+        api.check();
         return send(200, value);
       }
       const s = service(runtime, api.who);

@@ -31,20 +31,33 @@ function releaseDirectory({ home, who, packageId }) {
 
 /** @param {any} state */
 function validateState(state) {
+  const keys = ['schemaVersion', 'watermarks', 'revocation'];
+  if (state?.market !== undefined) keys.push('market');
+  if (state?.pending !== undefined) keys.push('pending');
   if (
-    !(
-      exact(state, ['schemaVersion', 'watermarks', 'revocation']) ||
-      exact(state, ['schemaVersion', 'watermarks', 'revocation', 'market'])
-    ) ||
+    !exact(state, keys) ||
     state.schemaVersion !== 1 ||
     (state.revocation !== null &&
       !schemaValid('signatures', 'RevocationList', state.revocation))
   )
     refuse('resource.storage_unavailable');
   requireSchema('UnifiedHighWatermarksFile', state.watermarks);
+  if (state.market !== undefined) validateMarket(state.market);
+  if (state.pending !== undefined) {
+    if (!exact(state.pending, ['watermark', 'market']))
+      refuse('resource.storage_unavailable');
+    requireSchema('UnifiedHighWatermarksFile', {
+      ...state.watermarks,
+      entries: [state.pending.watermark],
+    });
+    validateMarket(state.pending.market);
+  }
+}
+
+/** @param {any} market */
+function validateMarket(market) {
   if (
-    state.market !== undefined &&
-    (!exact(state.market, [
+    !exact(market, [
       'name',
       'version',
       'source',
@@ -52,17 +65,30 @@ function validateState(state) {
       'instance',
       'restartRequired',
     ]) ||
-      !marketPluginName(state.market.name) ||
-      typeof state.market.version !== 'string' ||
-      typeof state.market.source !== 'string' ||
-      typeof state.market.origin !== 'string' ||
-      !uuid(state.market.instance) ||
-      typeof state.market.restartRequired !== 'boolean')
+    !marketPluginName(market.name) ||
+    typeof market.version !== 'string' ||
+    typeof market.source !== 'string' ||
+    typeof market.origin !== 'string' ||
+    !uuid(market.instance) ||
+    typeof market.restartRequired !== 'boolean'
   )
     refuse('resource.storage_unavailable');
 }
 
 /** @param {any} state @param {string} tenantId @param {string} packageId */
+function pending(state, tenantId, packageId) {
+  const intent = state.pending;
+  if (
+    intent &&
+    (intent.watermark.tenantId !== tenantId ||
+      intent.watermark.packageId !== packageId)
+  )
+    refuse('resource.storage_unavailable');
+  return intent;
+}
+
+/** @param {any} state @param {string} tenantId @param {string} packageId
+ * @returns {{watermark:any,market:any,legacy?:{name:string,version:string}}|undefined} */
 function previous(state, tenantId, packageId) {
   const entries = state.watermarks.entries;
   if (!entries.length) return;
@@ -77,7 +103,7 @@ function previous(state, tenantId, packageId) {
 
 /** Read committed local evidence only; reads never acquire a writer or create state.
  * @param {{home?:string,who:any,packageId:string}} options */
-export function readPluginReleaseReceipt(options) {
+function readLedger(options) {
   const file = join(releaseDirectory(options), 'ledger.json');
   assertLocalPath(file);
   if (!existsSync(file)) return;
@@ -86,7 +112,19 @@ export function readPluginReleaseReceipt(options) {
     refuse('resource.storage_unavailable');
   const state = parseStrictJson(readFileSync(file), true);
   validateState(state);
-  return previous(state, options.who.tenantId, options.packageId);
+  return state;
+}
+
+/** @param {{home?:string,who:any,packageId:string}} options */
+export function readPluginReleaseReceipt(options) {
+  const state = readLedger(options);
+  if (state) return previous(state, options.who.tenantId, options.packageId);
+}
+
+/** @param {{home?:string,who:any,packageId:string}} options */
+export function readPendingPluginRelease(options) {
+  const state = readLedger(options);
+  if (state) return pending(state, options.who.tenantId, options.packageId);
 }
 
 /** Previous Desktop clients published a per-owner installation receipt and
@@ -187,6 +225,19 @@ export function currentPluginOutcome(receipt, row) {
     : undefined;
 }
 
+/** @param {any} market @param {any} actual */
+export function matchesPluginRelease(market, actual) {
+  return (
+    actual?.state === 'installed' &&
+    actual.installed === true &&
+    actual.owned === true &&
+    actual.name === market.name &&
+    typeof actual.enabled === 'boolean' &&
+    actual.version === market.version &&
+    actual.source === market.source
+  );
+}
+
 /** One explicit installation holds the ledger lock through native installation.
  * Guardian watermarks are read-only; this gate never controls native lifecycle.
  * @param {{home?:string,who:any,packageId:string}} options */
@@ -228,6 +279,8 @@ export async function openPluginReleaseLedger(
       revocation: null,
     };
     validateState(state);
+    previous(state, tenantId, packageId);
+    pending(state, tenantId, packageId);
     /** @type {any} */ let admitted;
     /** @param {any} release @param {any} trust */
     function checkWatermarks(release, trust) {
@@ -240,6 +293,23 @@ export async function openPluginReleaseLedger(
         );
         if (watermark) verifyTrust('watermark', { release, watermark }, trust);
       }
+    }
+    /** @param {any} watermark @param {any} [market] */
+    async function commitRelease(watermark, market) {
+      const next = {
+        ...state,
+        watermarks: {
+          ...state.watermarks,
+          revision: state.watermarks.revision + 1,
+          entries: [watermark],
+        },
+      };
+      if (market) next.market = market;
+      else delete next.market;
+      delete next.pending;
+      validateState(next);
+      await store.commit(next);
+      state = next;
     }
     return {
       /** @param {any} release @param {any} list @param {any} trust */
@@ -271,22 +341,41 @@ export async function openPluginReleaseLedger(
         };
       },
       previous: () => previous(state, tenantId, packageId),
+      pending: () => pending(state, tenantId, packageId),
+      /** Persist verified intent before letting the native manager change the profile.
+       * @param {{name:string,version:string,source:string,origin:string,restartRequired:boolean}} market */
+      async stage(market) {
+        if (!admitted) refuse('resource.signature_invalid');
+        const next = {
+          ...state,
+          pending: {
+            watermark: admitted,
+            market: { ...market, instance },
+          },
+        };
+        validateState(next);
+        await store.commit(next);
+        state = next;
+      },
+      /** Recover historical evidence from the exact native installation. This
+       * does not authorize a download, install, or a launch.
+       * @param {any} actual @param {string} origin */
+      async settle(actual, origin) {
+        const intent = pending(state, tenantId, packageId);
+        if (
+          !intent ||
+          intent.market.origin !== origin ||
+          !matchesPluginRelease(intent.market, actual)
+        )
+          return;
+        await commitRelease(intent.watermark, intent.market);
+        return previous(state, tenantId, packageId);
+      },
       /** Commit the already verified release only after native success.
        * @param {{name:string,version:string,source:string,origin:string,restartRequired:boolean}} [market] */
       async admit(market) {
         if (!admitted) refuse('resource.signature_invalid');
-        const watermarks = {
-          ...state.watermarks,
-          revision: state.watermarks.revision + 1,
-          entries: [admitted],
-        };
-        requireSchema('UnifiedHighWatermarksFile', watermarks);
-        const next = { ...state, watermarks };
-        if (market) next.market = { ...market, instance };
-        else delete next.market;
-        validateState(next);
-        await store.commit(next);
-        state = next;
+        await commitRelease(admitted, market && { ...market, instance });
         admitted = undefined;
       },
       close: () => store.close(),

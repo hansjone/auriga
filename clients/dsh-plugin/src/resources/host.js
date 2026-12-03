@@ -256,7 +256,6 @@ export function resourceHost(ctx) {
           approvedBuilds: [],
           requestId,
           ...(prior && { enabled: false }),
-          ...(selection && { expected: { name, version: selection.version } }),
         });
         if (
           !result ||
