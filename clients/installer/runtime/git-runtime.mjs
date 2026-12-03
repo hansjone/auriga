@@ -79,11 +79,14 @@ function childEnvironment(env, runtime, network) {
       if (value && path.isAbsolute(value))
         result[key.replace(/^AURIGA_/, '')] = value;
     }
-    if (runtime.source === 'bundled' && windows) {
-      result.GIT_SSH ??= path.join(runtime.root, 'usr/bin/ssh.exe');
+    if (runtime.source === 'bundled') {
+      if (windows)
+        result.GIT_SSH ??= path.join(runtime.root, 'usr/bin/ssh.exe');
       result.GIT_SSL_CAINFO ??= path.join(
         runtime.root,
-        'ucrt64/etc/ssl/certs/ca-bundle.crt',
+        windows
+          ? 'ucrt64/etc/ssl/certs/ca-bundle.crt'
+          : 'ssl/certs/ca-bundle.crt',
       );
     }
   }

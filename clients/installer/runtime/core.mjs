@@ -1,5 +1,5 @@
 import { BRAND_NAME } from './brand.mjs';
-import { GIT_RUNTIME_DIR } from './git-runtime.mjs';
+import { GIT_RUNTIME_DIR, gitRuntimeEntry } from './git-runtime.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
 import {
   cleanupDownloads,
@@ -556,7 +556,10 @@ export function launchEnv(
       );
     }
   }
+  const gitRoot = join(dir, GIT_RUNTIME_DIR);
+  const git = gitRuntimeEntry(gitRoot);
   const extra = [
+    process.platform === 'linux' && existsSync(git) ? dirname(git) : null,
     personal?.bin,
     existsSync(python) ? pythonPath : null,
     join(dir, 'tools', 'bin'),
@@ -595,7 +598,7 @@ export function launchEnv(
       : {}),
     DSH_HOME: dataHome,
     AURIGA_MEMWIKI_HOME: dataHome,
-    AURIGA_GIT_RUNTIME: join(dir, GIT_RUNTIME_DIR),
+    AURIGA_GIT_RUNTIME: gitRoot,
     // Keep the pnpm package store (plugin manager) with the user data, not the system.
     npm_config_store_dir: join(dataHome, 'pnpm-store'),
     [pathKey]: [...extra, base[pathKey]].filter(Boolean).join(delimiter),

@@ -52,9 +52,13 @@ test('host target matches this machine when supported', () => {
   }
 });
 
-test('linux and windows kit lock identities diverge on python pin', () => {
+test('linux and windows kit lock identities use their own Python and Git pins', () => {
   const winPaths = lockPathsForTarget('win-x64');
   const linuxPaths = lockPathsForTarget('linux-x64');
+  assert.ok(winPaths.includes('clients/installer/locks/git-win-x64.json'));
+  assert.ok(linuxPaths.includes('clients/installer/locks/git-linux-x64.json'));
+  assert.ok(!winPaths.includes('clients/installer/locks/git-linux-x64.json'));
+  assert.ok(!linuxPaths.includes('clients/installer/locks/git-win-x64.json'));
   assert.ok(winPaths.includes('clients/installer/locks/python-win-x64.json'));
   assert.ok(
     linuxPaths.includes('clients/installer/locks/python-linux-x64.json'),
