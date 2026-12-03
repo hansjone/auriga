@@ -108,7 +108,11 @@ export class SkillPanel {
   private paused = false;
   private checkNativeChanges = () => {
     if (!this.paused && document.visibilityState === 'visible')
-      void this.desktop?.checkNativeChanges(this.selected, this.mine);
+      void this.desktop?.checkNativeChanges(
+        this.selected,
+        this.mine,
+        this.controller?.signal,
+      );
   };
   private scrollPosition?: { key: string; top: number };
   private get scrollKey() {

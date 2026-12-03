@@ -27,7 +27,7 @@ function sourceEntry(path) {
 export function marketTarballSource(value) {
   if (typeof value !== 'string' || !value.startsWith('file:')) return;
   const path = value.slice(5);
-  if (!isAbsolute(path)) return;
+  if (!isAbsolute(path) || /(^|[\\/])\.{1,2}([\\/]|$)/.test(path)) return;
   const normalized = resolve(path);
   const directory = dirname(normalized);
   const folder = sourceCasing(basename(directory));

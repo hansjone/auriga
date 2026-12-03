@@ -397,6 +397,63 @@ it('refreshes My resources independently after visiting the market and can retur
   expect(w.find('.resource-card-action').exists()).toBe(true);
 });
 
+it('drops market follow-up when focus inventory resolves after switching to My resources', async () => {
+  const f = desktopFixture();
+  let now = Date.now();
+  let focused = false;
+  let finishInventory: ((response: Response) => void) | undefined;
+  let marketReads = 0;
+  let installationReads = 0;
+  const inventory = {
+    inventoryRevision: 1,
+    localInventory: availableInventory,
+    localResources: [],
+  };
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (path === 'catalog/local-inventory') {
+          if (
+            focused &&
+            new Headers(init?.headers).has('x-auriga-inventory-refresh')
+          )
+            return new Promise<Response>((resolve) => {
+              finishInventory = resolve;
+            });
+          return json(inventory);
+        }
+        if (path === 'catalog/installations') {
+          if (focused) installationReads++;
+          return json({ ...inventory, identity: desktopOwner, items: [f.row] });
+        }
+        if (focused && path.startsWith('catalog/packages')) {
+          marketReads++;
+          return new Promise<Response>(() => {});
+        }
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    now += 1500;
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    expect(finishInventory).toBeTypeOf('function');
+    await click(w, 'My resources');
+    inventory.inventoryRevision++;
+    finishInventory!(json(inventory));
+    await flushPromises();
+    await click(w, 'Refresh');
+    expect(marketReads).toBe(0);
+    expect(installationReads).toBe(1);
+    expect(w.text()).toContain(f.pack.name);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 it('keeps a profile plugin residue off My resources and fences installation from the market summary', async () => {
   const f = desktopFixture();
   Object.assign(f.pack, { packageName: '@example/npm-original' });

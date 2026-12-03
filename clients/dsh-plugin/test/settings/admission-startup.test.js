@@ -46,8 +46,14 @@ async function installation(t, preferences) {
       },
     },
     on(name, callback) {
-      if (name !== 'plugin-manager/changed')
-        assert.equal(name, 'connection/request');
+      assert.ok(
+        [
+          'connection/request',
+          'plugin-manager/changed',
+          'auriga/private-skills/changed',
+        ].includes(name),
+        name,
+      );
       hostEvents.on(name, callback);
       return () => hostEvents.off(name, callback);
     },

@@ -1114,14 +1114,23 @@ export class DesktopCatalog {
   private nativeCheckTimer?: ReturnType<typeof setTimeout>;
   private nativeRead = 0;
 
-  async checkNativeChanges(selected?: SkillPackage, mine = false) {
-    if (!this.snapshot || this.suspended || this.lifetime.signal.aborted)
+  async checkNativeChanges(
+    selected?: SkillPackage,
+    mine = false,
+    view?: AbortSignal,
+  ) {
+    if (
+      !this.snapshot ||
+      this.suspended ||
+      this.lifetime.signal.aborted ||
+      view?.aborted
+    )
       return;
     clearTimeout(this.nativeCheckTimer);
     const delay = this.nativeCheckedAt + 1500 - Date.now();
     if (delay > 0) {
       this.nativeCheckTimer = setTimeout(
-        () => void this.checkNativeChanges(selected, mine),
+        () => void this.checkNativeChanges(selected, mine, view),
         delay,
       );
       return;
@@ -1132,6 +1141,7 @@ export class DesktopCatalog {
     if (
       signal.aborted ||
       this.lifetime.signal.aborted ||
+      view?.aborted ||
       !this.nativeChangesPending
     )
       return;

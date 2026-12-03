@@ -7,7 +7,7 @@ import {
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   marketTarballRoot,
@@ -202,6 +202,11 @@ test('market sources accept temporary-root aliases without treating arbitrary lo
   const from = (root, folder = 'auriga-plugin-AbCd03', ...tail) =>
     'file:' + join(root, folder, 'payload.tgz', ...tail);
   const canonical = marketTarballSource(from(marketTarballRoot()));
+  const filename = join('auriga-plugin-AbCd03', 'payload.tgz');
+  // Keep the raw segments so path.join cannot erase the test input.
+  const traversal =
+    'file:' + [alias, 'auriga-plugin-escape', '..', filename].join(sep);
+  const dot = 'file:' + [alias, '.', filename].join(sep);
   assert.ok(canonical);
   assert.equal(marketTarballSource(from(alias)), canonical);
   assert.equal(marketTarballSource(from(real)), canonical);
@@ -211,6 +216,8 @@ test('market sources accept temporary-root aliases without treating arbitrary lo
       canonical,
     );
   for (const invalid of [
+    traversal,
+    dot,
     from(outside),
     from(real, 'auriga-plugin-short'),
     from(real, 'auriga-plugin-escape'),
@@ -234,6 +241,10 @@ test('market sources accept temporary-root aliases without treating arbitrary lo
     source: from(real),
   };
   assert.equal(matchesPluginRelease(release, actual), true);
+  assert.equal(
+    matchesPluginRelease({ ...release, source: traversal }, actual),
+    false,
+  );
   assert.equal(
     matchesPluginRelease(
       { ...release, source: from(real, 'auriga-plugin-dangle') },
