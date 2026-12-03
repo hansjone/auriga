@@ -1,6 +1,11 @@
-ALTER TABLE catalog_package
-    ADD COLUMN installation_count integer NOT NULL DEFAULT 0 CHECK (installation_count >= 0),
-    ADD COLUMN star_count integer NOT NULL DEFAULT 0 CHECK (star_count >= 0);
+CREATE TABLE catalog_market_total (
+    tenant_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    installation_count integer NOT NULL DEFAULT 0 CHECK (installation_count >= 0),
+    star_count integer NOT NULL DEFAULT 0 CHECK (star_count >= 0),
+    PRIMARY KEY (tenant_id, package_id),
+    FOREIGN KEY (tenant_id, package_id) REFERENCES catalog_package(tenant_id, id) ON DELETE CASCADE
+);
 
 -- One entry for an active desktop client, even if several owners reported that client.
 CREATE TABLE catalog_market_desktop_client (
@@ -9,8 +14,19 @@ CREATE TABLE catalog_market_desktop_client (
     client_id uuid NOT NULL,
     active_reports integer NOT NULL CHECK (active_reports >= 0),
     PRIMARY KEY (tenant_id, package_id, client_id),
-    FOREIGN KEY (tenant_id, package_id) REFERENCES catalog_package(tenant_id, id)
+    FOREIGN KEY (tenant_id, package_id) REFERENCES catalog_market_total(tenant_id, package_id)
 );
+
+CREATE TABLE catalog_market_delta (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    installation_delta integer NOT NULL,
+    star_delta integer NOT NULL,
+    FOREIGN KEY (tenant_id, package_id) REFERENCES catalog_market_total(tenant_id, package_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX catalog_market_delta_by_package ON catalog_market_delta (tenant_id, package_id);
 
 -- Flyway runs this once, in one transaction, as the schema owner without BYPASSRLS.
 -- Follow the existing backfill pattern: hold the DDL locks until RLS is restored.
@@ -19,16 +35,12 @@ ALTER TABLE catalog_installation DISABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_instance_installation DISABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_plugin_star DISABLE ROW LEVEL SECURITY;
 
-DELETE FROM catalog_market_desktop_client;
-INSERT INTO catalog_market_desktop_client (tenant_id, package_id, client_id, active_reports)
-SELECT tenant_id, package_id, client_id, count(*)
-FROM catalog_installation
-WHERE COALESCE(market_installed, document->'report'->>'state' IN ('applied','disabled'))
-GROUP BY tenant_id, package_id, client_id;
-
+DELETE FROM catalog_market_delta;
 WITH contributions AS (
-    SELECT tenant_id, package_id, count(*) AS installs, 0 AS stars
-    FROM catalog_market_desktop_client GROUP BY tenant_id, package_id
+    SELECT tenant_id, package_id, count(DISTINCT client_id) AS installs, 0 AS stars
+    FROM catalog_installation
+    WHERE COALESCE(market_installed, document->'report'->>'state' IN ('applied','disabled'))
+    GROUP BY tenant_id, package_id
     UNION ALL
     SELECT tenant_id, package_id, count(*), 0
     FROM catalog_instance_installation WHERE market_installed GROUP BY tenant_id, package_id
@@ -38,27 +50,81 @@ WITH contributions AS (
 ), totals AS (
     SELECT tenant_id, package_id, sum(installs) AS installs, sum(stars) AS stars
     FROM contributions GROUP BY tenant_id, package_id
-), backfill AS (
-    SELECT p.tenant_id, p.id, coalesce(t.installs, 0) AS installs, coalesce(t.stars, 0) AS stars
-    FROM catalog_package p LEFT JOIN totals t ON t.tenant_id = p.tenant_id AND t.package_id = p.id
 )
-UPDATE catalog_package p SET installation_count = b.installs, star_count = b.stars
-FROM backfill b
-WHERE b.tenant_id = p.tenant_id AND b.id = p.id
-  AND (p.installation_count, p.star_count) IS DISTINCT FROM (b.installs, b.stars);
+INSERT INTO catalog_market_total (tenant_id, package_id, installation_count, star_count)
+SELECT p.tenant_id, p.id, coalesce(t.installs, 0), coalesce(t.stars, 0)
+FROM catalog_package p LEFT JOIN totals t ON t.tenant_id = p.tenant_id AND t.package_id = p.id
+ON CONFLICT (tenant_id, package_id) DO UPDATE
+SET installation_count = EXCLUDED.installation_count, star_count = EXCLUDED.star_count;
 
+DELETE FROM catalog_market_desktop_client;
+INSERT INTO catalog_market_desktop_client (tenant_id, package_id, client_id, active_reports)
+SELECT tenant_id, package_id, client_id, count(*)
+FROM catalog_installation
+WHERE COALESCE(market_installed, document->'report'->>'state' IN ('applied','disabled'))
+GROUP BY tenant_id, package_id, client_id;
+
+SELECT auriga_enable_tenant_rls('catalog_market_total');
+SELECT auriga_enable_tenant_rls('catalog_market_delta');
 SELECT auriga_enable_tenant_rls('catalog_market_desktop_client');
 ALTER TABLE catalog_plugin_star ENABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_instance_installation ENABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_installation ENABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_package ENABLE ROW LEVEL SECURITY;
 
+CREATE VIEW catalog_market_count WITH (security_invoker = true) AS
+SELECT t.tenant_id, t.package_id,
+       t.installation_count + coalesce(d.installs, 0) AS installation_count,
+       t.star_count + coalesce(d.stars, 0) AS star_count
+FROM catalog_market_total t
+LEFT JOIN (
+    SELECT tenant_id, package_id, sum(installation_delta) AS installs, sum(star_delta) AS stars
+    FROM catalog_market_delta GROUP BY tenant_id, package_id
+) d USING (tenant_id, package_id);
+
+CREATE FUNCTION catalog_market_package_created()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    INSERT INTO resource.catalog_market_total (tenant_id, package_id)
+    VALUES (NEW.tenant_id, NEW.id);
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER catalog_market_package_created
+    AFTER INSERT ON catalog_package FOR EACH ROW EXECUTE FUNCTION catalog_market_package_created();
+
+CREATE FUNCTION catalog_market_record_delta(tid uuid, pkg uuid, installs integer, stars integer)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    INSERT INTO resource.catalog_market_delta (tenant_id, package_id, installation_delta, star_delta)
+    VALUES (tid, pkg, installs, stars);
+
+    -- Different sources can write the same packages in opposite orders. Never wait for
+    -- a rollup lock. Its NO KEY UPDATE mode also leaves the delta's foreign key checks free.
+    PERFORM 1 FROM resource.catalog_market_total
+    WHERE tenant_id = tid AND package_id = pkg FOR NO KEY UPDATE SKIP LOCKED;
+    IF NOT FOUND THEN RETURN; END IF;
+
+    -- Only the owner of the rollup lock deletes deltas. The exact read view also includes
+    -- deltas which were invisible to this writer or whose writer skipped the rollup.
+    WITH applied AS (
+        DELETE FROM resource.catalog_market_delta
+        WHERE tenant_id = tid AND package_id = pkg
+        RETURNING installation_delta, star_delta
+    ), sum_applied AS (
+        SELECT sum(installation_delta) AS installs, sum(star_delta) AS stars FROM applied
+    )
+    UPDATE resource.catalog_market_total t
+    SET installation_count = t.installation_count + s.installs,
+        star_count = t.star_count + s.stars
+    FROM sum_applied s
+    WHERE t.tenant_id = tid AND t.package_id = pkg;
+END;
+$$;
+
 CREATE INDEX catalog_market_by_id ON catalog_package (tenant_id, archived, id DESC);
 CREATE INDEX catalog_market_by_kind ON catalog_package (tenant_id, archived, kind, id DESC);
-CREATE INDEX catalog_market_by_installs ON catalog_package
-    (tenant_id, archived, installation_count DESC, id DESC);
-CREATE INDEX catalog_market_by_stars ON catalog_package
-    (tenant_id, archived, star_count DESC, id DESC);
 CREATE INDEX catalog_market_released ON catalog_version (tenant_id, package_id)
     WHERE state IN ('published','deprecated') OR (state = 'withdrawn' AND release_sequence IS NOT NULL);
 
@@ -87,8 +153,7 @@ BEGIN
             WHERE tenant_id = tid AND package_id = pkg AND client_id = client;
         END IF;
     END IF;
-    UPDATE resource.catalog_package SET installation_count = installation_count + delta
-    WHERE tenant_id = tid AND id = pkg;
+    PERFORM resource.catalog_market_record_delta(tid, pkg, delta, 0);
 END;
 $$;
 
@@ -144,12 +209,10 @@ BEGIN
         RETURN NULL;
     END IF;
     IF TG_OP <> 'INSERT' THEN
-        UPDATE resource.catalog_package SET star_count = star_count - 1
-        WHERE tenant_id = OLD.tenant_id AND id = OLD.package_id;
+        PERFORM resource.catalog_market_record_delta(OLD.tenant_id, OLD.package_id, 0, -1);
     END IF;
     IF TG_OP <> 'DELETE' THEN
-        UPDATE resource.catalog_package SET star_count = star_count + 1
-        WHERE tenant_id = NEW.tenant_id AND id = NEW.package_id;
+        PERFORM resource.catalog_market_record_delta(NEW.tenant_id, NEW.package_id, 0, 1);
     END IF;
     RETURN NULL;
 END;

@@ -1549,13 +1549,13 @@ class CatalogWorkflowTest {
           var second = upload(false, "plugin");
           approvePublish(first);
           approvePublish(second);
-          String search = "market%" + key();
+          String search = "资源\\市场%" + key();
           tx.write(
               () ->
                   jdbc.update(
                       """
                       UPDATE resource.catalog_version
-                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text))
+                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段'))
                       WHERE tenant_id=? AND id IN (?,?)
                       """,
                       search,
@@ -1605,6 +1605,12 @@ class CatalogWorkflowTest {
                   actor(GENERAL), null, "plugin", 2, null, null, 1, search.replace("%", "_"), null);
           assertEquals(0, escaped.path("total").asInt());
           assertTrue(escaped.path("items").isEmpty());
+          for (var unmatched : List.of(search.replace("\\", ""), "字段末尾起始字段")) {
+            var result =
+                catalog.list(actor(GENERAL), null, "plugin", 2, null, null, 1, unmatched, null);
+            assertEquals(0, result.path("total").asInt());
+            assertTrue(result.path("items").isEmpty());
+          }
 
           assertEquals(
               0,
@@ -1624,7 +1630,7 @@ class CatalogWorkflowTest {
     return tx.read(
         () ->
             jdbc.queryForObject(
-                "SELECT installation_count FROM resource.catalog_package WHERE tenant_id=? AND id=?",
+                "SELECT installation_count FROM resource.catalog_market_count WHERE tenant_id=? AND package_id=?",
                 Long.class,
                 TENANT,
                 pkg));
@@ -1642,6 +1648,8 @@ class CatalogWorkflowTest {
           context.setAuthentication(new AurigaAuthentication(actor(GENERAL)));
           try {
             var empty = marketRequest(mvc, search, null, 200);
+            assertEquals(empty, marketRequest(mvc, search, "*", 304));
+            assertEquals(empty, marketRequest(mvc, search, "\"*\"", 200));
             approvePublish(u);
             var visible = marketRequest(mvc, search, empty, 200);
             assertNotEquals(empty, visible);
@@ -1688,6 +1696,40 @@ class CatalogWorkflowTest {
                     .andReturn()
                     .getResponse();
             assertEquals(304, unchangedCursorPage.getStatus());
+
+            advance(50);
+            var nextMinute =
+                mvc.perform(
+                        get("/api/resource/v1/catalog/packages")
+                            .param("kind", "plugin")
+                            .param("limit", "1")
+                            .header(
+                                HttpHeaders.IF_NONE_MATCH,
+                                firstCursorPage.getHeader(HttpHeaders.ETAG)))
+                    .andReturn()
+                    .getResponse();
+            assertEquals(200, nextMinute.getStatus());
+            assertNotEquals(
+                firstCursorPage.getHeader(HttpHeaders.ETAG),
+                nextMinute.getHeader(HttpHeaders.ETAG));
+            String cursor =
+                JSON.readTree(firstCursorPage.getContentAsByteArray())
+                    .path("nextCursor")
+                    .asString();
+            advance(839);
+            assertFalse(
+                catalog
+                    .list(actor(SECURITY), null, "plugin", 1, cursor, null, null, null, null)
+                    .path("items")
+                    .isEmpty());
+            advance(1);
+            var expired =
+                assertThrows(
+                    AurigaException.class,
+                    () ->
+                        catalog.list(
+                            actor(SECURITY), null, "plugin", 1, cursor, null, null, null, null));
+            assertEquals(CommonErrors.VALIDATION_FAILED, expired.errorCode());
 
             UUID otherTenant = UUID.randomUUID();
             context.setAuthentication(new AurigaAuthentication(actor(GENERAL, otherTenant)));

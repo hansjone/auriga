@@ -235,6 +235,7 @@ public final class CatalogWorkflow {
                    CASE WHEN jsonb_typeof(dv.envelope#>'{statement,issuedAt}') = 'string'
                      THEN dv.envelope#>>'{statement,issuedAt}' END AS release_issued_at,
                    s.account_id IS NOT NULL AS starred,
+                   mc.installation_count, mc.star_count,
                    latest.id AS latest_id, latest.version AS latest_version,
                    latest.state AS latest_state, latest.created_at AS latest_created_at,
                    latest.manifest AS latest_manifest, latest.author_id AS latest_author_id,
@@ -247,6 +248,7 @@ public final class CatalogWorkflow {
             LEFT JOIN resource.catalog_plugin_star s
               ON p.kind='plugin' AND NOT p.archived AND dv.id IS NOT NULL
               AND s.tenant_id=p.tenant_id AND s.package_id=p.id AND s.account_id=:account
+            JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id
             LEFT JOIN latest ON latest.package_id=p.id
             WHERE p.tenant_id=:tenant AND p.id IN (:packages)
             """,
@@ -329,8 +331,8 @@ public final class CatalogWorkflow {
             .put("authorId", data.get("release_author_id").toString())
             .put("version", data.get("published_version").toString())
             .put("dshVersionRange", range)
-            .put("installationCount", number(pack, "installation_count"))
-            .put("starCount", number(pack, "star_count"))
+            .put("installationCount", number(data, "installation_count"))
+            .put("starCount", number(data, "star_count"))
             .put("starred", Boolean.TRUE.equals(data.get("starred")));
     putBilingual(
         market, "displayName", manifest.path("displayName"), manifest.path("name").asString());
@@ -391,8 +393,8 @@ public final class CatalogWorkflow {
           var count =
               db.row(
                   """
-          SELECT star_count FROM resource.catalog_package
-          WHERE tenant_id=:tenant AND id=:pkg
+          SELECT star_count FROM resource.catalog_market_count
+          WHERE tenant_id=:tenant AND package_id=:pkg
           """,
                   args);
           return JSON.createObjectNode()
@@ -729,6 +731,10 @@ public final class CatalogWorkflow {
              OR EXISTS (SELECT 1 FROM unnest(dv.market_search_fields) AS field
                         WHERE field LIKE :q ESCAPE '\\'))
           """;
+    String countJoin =
+        "installationCount".equals(sort) || "starCount".equals(sort)
+            ? " JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id"
+            : "";
     String order =
         switch (sort == null || sort.isBlank() ? "" : sort) {
           case "name" -> "p.name ASC, p.id ASC";
@@ -743,8 +749,8 @@ public final class CatalogWorkflow {
                 END
               ) DESC NULLS LAST, p.id DESC
               """;
-          case "installationCount" -> "p.installation_count DESC, p.id DESC";
-          case "starCount" -> "p.star_count DESC, p.id DESC";
+          case "installationCount" -> "mc.installation_count DESC, p.id DESC";
+          case "starCount" -> "mc.star_count DESC, p.id DESC";
           default -> "p.id DESC";
         };
     var a =
@@ -765,6 +771,7 @@ public final class CatalogWorkflow {
             "SELECT p.*, COUNT(*) OVER () AS total FROM "
                 + from
                 + (query.isEmpty() && "publishedAt".equals(sort) ? versionJoin : "")
+                + countJoin
                 + where
                 + " ORDER BY "
                 + order

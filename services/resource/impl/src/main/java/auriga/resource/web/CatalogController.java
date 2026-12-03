@@ -46,17 +46,24 @@ public class CatalogController {
       @RequestParam(required = false) Integer page,
       @RequestParam(required = false) String search,
       @RequestParam(required = false) String sort,
-      @RequestParam(defaultValue = "false") boolean includeArchived) {
+      @RequestParam(defaultValue = "false") boolean includeArchived,
+      HttpServletRequest request) {
     var current = actor();
     var body =
         workflow.list(
             current, null, kind, limit, cursor, null, page, search, sort, includeArchived);
-    // Spring MVC applies weak If-None-Match comparison after authorization and preserves headers
-    // on the resulting 304, including no-store for these member-specific representations.
-    return ResponseEntity.ok()
-        .cacheControl(CacheControl.noStore())
-        .eTag(marketEtag(current, body))
-        .body(body);
+    var validators = request.getHeaders(HttpHeaders.IF_NONE_MATCH);
+    // Spring MVC handles the ordinary weak tag comparison. A lone wildcard matches any
+    // authorized representation, including an empty list.
+    boolean wildcard =
+        validators.hasMoreElements()
+            && validators.nextElement().matches("[ \t]*\\*[ \t]*")
+            && !validators.hasMoreElements();
+    var response =
+        ResponseEntity.status(wildcard ? HttpStatus.NOT_MODIFIED : HttpStatus.OK)
+            .cacheControl(CacheControl.noStore())
+            .eTag(marketEtag(current, body));
+    return wildcard ? response.build() : response.body(body);
   }
 
   private static String marketEtag(AurigaPrincipal current, JsonNode body) {
