@@ -1,28 +1,59 @@
-import { isAbsolute, join, resolve, sep } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { parseStrictJson } from './json.js';
 import { tmpdir } from 'node:os';
 import { higherPluginVersion, marketPluginName } from './plugin-version.js';
+
+/** @param {string} path */
+const sourceCasing = (path) =>
+  process.platform === 'win32' ? path.toLowerCase() : path;
+
+export function marketTarballRoot() {
+  return resolve(realpathSync.native(tmpdir()));
+}
+
+/** @param {string} path */
+function sourceEntry(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes(/** @type {any} */ (error).code))
+      throw error;
+  }
+}
 
 /** The native adapter resolves saved file specs to absolute local paths.
  * @param {unknown} value */
 export function marketTarballSource(value) {
   if (typeof value !== 'string' || !value.startsWith('file:')) return;
   const path = value.slice(5);
-  if (!isAbsolute(path)) return;
+  if (!isAbsolute(path) || /(^|[\\/])\.{1,2}([\\/]|$)/.test(path)) return;
   const normalized = resolve(path);
-  const root = resolve(tmpdir()) + sep;
-  const casing = (/** @type {string} */ text) =>
-    process.platform === 'win32' ? text.toLowerCase() : text;
-  if (!casing(normalized).startsWith(casing(root))) return;
-  const [folder, file, extra] = normalized.slice(root.length).split(sep);
-  if (
-    !/^auriga-plugin-[a-zA-Z0-9]{6}$/.test(folder) ||
-    file !== 'payload.tgz' ||
-    extra !== undefined
-  )
+  const directory = dirname(normalized);
+  const folder = sourceCasing(basename(directory));
+  const file = sourceCasing(basename(normalized));
+  if (!/^auriga-plugin-[a-zA-Z0-9]{6}$/.test(folder) || file !== 'payload.tgz')
     return;
-  return 'file:' + casing(normalized);
+  try {
+    const root = marketTarballRoot();
+    const candidateRoot = realpathSync.native(dirname(directory));
+    if (sourceCasing(candidateRoot) !== sourceCasing(root)) return;
+    // lstat recognizes dangling links. Only missing download components
+    // are compatible with a receipt whose staging directory was cleaned up.
+    const entry = sourceEntry(directory);
+    if (entry && !entry.isDirectory()) return;
+    const payload = entry && sourceEntry(normalized);
+    if (payload && !payload.isFile()) return;
+    return 'file:' + sourceCasing(join(root, folder, file));
+  } catch {
+    return undefined;
+  }
+}
+
+/** @param {unknown} a @param {unknown} b */
+export function sameMarketTarballSource(a, b) {
+  const source = marketTarballSource(a);
+  return source !== undefined && source === marketTarballSource(b);
 }
 import { randomUUID } from 'node:crypto';
 import { refuse } from './trust.js';
@@ -155,8 +186,7 @@ export function resourceHost(ctx) {
           typeof row.name === 'string' &&
           personal(row.name) &&
           row.official !== true &&
-          (row.installed === true ||
-            ['installation', 'profile'].includes(row.availability)),
+          (row.installed === true || row.availability === 'installation'),
       )
       .map((row) => ({
         name: row.name,
@@ -168,7 +198,13 @@ export function resourceHost(ctx) {
       }));
     const names = new Set(resources.map((row) => row.name));
     for (const [name, modules] of entriesByName) {
-      if (!personal(name) || names.has(name)) continue;
+      const bundle = byName.get(name);
+      if (
+        !personal(name) ||
+        names.has(name) ||
+        (bundle?.installed === false && bundle.availability === 'profile')
+      )
+        continue;
       const entry = modules.find(
         (/** @type {any} */ module) => !covered.has(module.entryId),
       );
@@ -186,6 +222,10 @@ export function resourceHost(ctx) {
     }
     return {
       resources,
+      unknownPlugins: [...native]
+        .filter(([name, value]) => personal(name) && value.state === 'unknown')
+        .map(([name]) => name)
+        .sort(),
       byName,
       /** @param {string} name @param {boolean} [authority] */
       lookup(name, authority = false) {

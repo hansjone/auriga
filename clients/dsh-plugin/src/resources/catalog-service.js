@@ -1,7 +1,6 @@
 import { desiredState } from './selection-state.js';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 /* global FormData, Blob */
 import { join, resolve } from 'node:path';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
@@ -15,7 +14,11 @@ import {
   currentPluginOutcome,
   matchesPluginRelease,
 } from './plugin-release-gate.js';
-import { marketTarballSource } from './host.js';
+import {
+  marketTarballRoot,
+  marketTarballSource,
+  sameMarketTarballSource,
+} from './host.js';
 import { inventoryTtl } from './local-inventory.js';
 import { higherPluginVersion, marketPluginName } from './plugin-version.js';
 import { performance } from 'node:perf_hooks';
@@ -573,7 +576,7 @@ export function catalogService(options) {
         (actual.state === 'unknown' ||
           (actual.installed === true &&
             owned === true &&
-            source === nativeOutcome.source &&
+            sameMarketTarballSource(source, nativeOutcome.source) &&
             actual.version === nativeOutcome.version))
       ) {
         row.nativeRestartRequired = true;
@@ -585,7 +588,7 @@ export function catalogService(options) {
         nativeOutcome.sameProcess &&
         nativeOutcome.restartRequired === false &&
         owned === true &&
-        source === nativeOutcome.source &&
+        sameMarketTarballSource(source, nativeOutcome.source) &&
         actual.version === nativeOutcome.version;
       if (
         nativeOutcome?.sameProcess &&
@@ -853,7 +856,10 @@ export function catalogService(options) {
     )
       refuse('resource.state_conflict');
     if (market) {
-      if (market.source !== source || market.version !== actual.version)
+      if (
+        marketTarballSource(market.source) !== source ||
+        market.version !== actual.version
+      )
         refuse('resource.state_conflict');
     } else if (legacy) {
       if (legacy.name !== name || legacy.version !== actual.version)
@@ -945,7 +951,9 @@ export function catalogService(options) {
         row.resource.identity.packageId,
         manifest.plugin.packageName,
       );
-      const directory = await mkdtemp(join(tmpdir(), 'auriga-plugin-'));
+      const directory = await mkdtemp(
+        join(marketTarballRoot(), 'auriga-plugin-'),
+      );
       try {
         const file = join(directory, 'payload.tgz');
         await writeFile(file, download.artifacts[0], { mode: 0o600 });
@@ -1861,6 +1869,8 @@ export function catalogService(options) {
             accepted: true,
             cloud: false,
           };
+        } finally {
+          if (identity.kind !== 'plugin') options.invalidateInventory?.();
         }
         const latest = await api.list();
         await enforcePersonalPolicy();

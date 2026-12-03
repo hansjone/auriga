@@ -18,6 +18,8 @@ import type {
 type HostFetch = NonNullable<PanelContext['fetch']>;
 type CatalogScope = NonNullable<PanelContext['catalogSession']>;
 type Kind = 'plugin' | 'skill';
+const skillFastPollMs = 30_000;
+const skillPollBudgetMs = 300_000;
 type Action = {
   packageId: string;
   versionId: string;
@@ -44,6 +46,10 @@ export interface InstallationSnapshot {
   items: SkillInstallation[];
   cloudUnavailable?: boolean;
   localResources?: LocalResource[];
+  inventoryRevision?: number;
+  inventoryEpoch?: string;
+  inventoryScan?: number;
+  unknownPlugins?: string[];
   localInventory?: {
     plugins: 'available' | 'unknown';
     skills: 'available' | 'unknown';
@@ -74,6 +80,11 @@ export function validateInstallations(value: InstallationSnapshot) {
         key in value &&
         typeof value[key as keyof InstallationSnapshot] !== 'boolean',
     ) ||
+    [value.inventoryRevision, value.inventoryScan].some(
+      (n) => n !== undefined && (!Number.isSafeInteger(n) || n < 1),
+    ) ||
+    (value.inventoryEpoch !== undefined &&
+      typeof value.inventoryEpoch !== 'string') ||
     !Array.isArray(value.items) ||
     value.items.length > 10000 ||
     value.items.some(
@@ -139,10 +150,14 @@ export function validateInstallations(value: InstallationSnapshot) {
   )
     throw new Error('invalid');
   const blocked = value.blockedPersonalPlugins ?? [];
+  const unknown = value.unknownPlugins ?? [];
   if (
-    !Array.isArray(blocked) ||
-    blocked.length > 10000 ||
-    blocked.some((name) => typeof name !== 'string' || name.length > 214)
+    [blocked, unknown].some(
+      (names) =>
+        !Array.isArray(names) ||
+        names.length > 10000 ||
+        names.some((name) => typeof name !== 'string' || name.length > 214),
+    )
   )
     throw new Error('invalid');
   return value;
@@ -155,6 +170,7 @@ export async function catalogRequest(
   body?: unknown,
   scope?: CatalogScope,
   summaryList = false,
+  inventoryRefresh = false,
 ) {
   const controller = new AbortController();
   let cancel: (() => void) | undefined;
@@ -183,6 +199,9 @@ export async function catalogRequest(
             headers: {
               accept: 'application/json',
               ...(summaryList ? { 'x-auriga-catalog-view': 'summary' } : {}),
+              ...(inventoryRefresh
+                ? { 'x-auriga-inventory-refresh': '1' }
+                : {}),
               ...(scope ? { 'x-auriga-catalog-owner': scope.ownerId } : {}),
               ...(scope?.generation
                 ? { 'x-auriga-catalog-generation': scope.generation }
@@ -228,18 +247,10 @@ export function isCatalogAccessError(error: unknown) {
   return status === 401 || status === 403;
 }
 
-// The ledger is not reconciled, but the independently observed native rows
-// in the same authenticated response can still be presented read-only.
-class BusyInventory extends ResourceDiagnosticError {
-  constructor(
-    readonly native: Pick<
-      InstallationSnapshot,
-      'localInventory' | 'localResources'
-    >,
-  ) {
-    super('host_busy');
-  }
-}
+type NativeInventory = Pick<
+  InstallationSnapshot,
+  'localInventory' | 'localResources' | 'unknownPlugins'
+>;
 
 function isHostBusy(error: unknown) {
   return (
@@ -394,12 +405,15 @@ export function nativeIndex(
 // A matching basename prompts a manifest read; it never proves identity.
 export function needsNativeIdentity(
   pack: SkillPackage,
-  inventory?: Pick<InstallationSnapshot, 'localResources'>,
+  inventory?: NativeInventory,
 ) {
   if (pack.kind !== 'plugin' || pack.packageName || pack.market?.packageName)
     return false;
   // Even an identical display name is not a native npm identity.
-  return !!nativeIndex(inventory)?.byName.plugin.size;
+  return !!(
+    nativeIndex(inventory)?.byName.plugin.size ||
+    inventory?.unknownPlugins?.length
+  );
 }
 
 export function marketQueryKey(query: MarketListQuery) {
@@ -433,6 +447,12 @@ type Snapshot = {
   installations: InstallationSnapshot;
 };
 
+type RefreshOptions = {
+  installationsOnly?: boolean;
+  nativeChecked?: boolean;
+  view?: AbortSignal;
+};
+
 export class DesktopCatalog {
   readonly listeners = new Set<() => void>();
   readonly versions = new Map<string, VersionPage>();
@@ -455,19 +475,10 @@ export class DesktopCatalog {
     this.versionCachedAt.clear();
   }
   snapshot?: Snapshot;
-  private busyNative?: BusyInventory['native'];
-  private observedNative?: BusyInventory['native'];
+  private busyNative = false;
+  private observedNative?: NativeInventory;
   get nativeInventory() {
-    return (
-      this.busyNative ?? this.observedNative ?? this.snapshot?.installations
-    );
-  }
-  private acceptBusy(error: unknown) {
-    if (
-      error instanceof BusyInventory &&
-      !sameCatalogValue(this.busyNative, error.native)
-    )
-      this.busyNative = error.native;
+    return this.observedNative ?? this.snapshot?.installations;
   }
   error?: unknown;
   // Keep a successful same-session snapshot visible, but do not use it to
@@ -717,18 +728,20 @@ export class DesktopCatalog {
     private scope: CatalogScope,
   ) {}
 
-  prefetch() {
+  prefetch(mine = false) {
     if (!this.started)
-      return this.refresh(
-        undefined,
-        {
-          page: 1,
-          pageSize: 12,
-          search: '',
-          sort: '',
-        },
-        false,
-      );
+      return mine
+        ? this.refreshMine()
+        : this.refresh(
+            undefined,
+            {
+              page: 1,
+              pageSize: 12,
+              search: '',
+              sort: '',
+            },
+            false,
+          );
   }
 
   dispose() {
@@ -738,7 +751,8 @@ export class DesktopCatalog {
   }
 
   suspend() {
-    this.busyNative = undefined;
+    this.busyNative = false;
+    clearTimeout(this.nativeCheckTimer);
     this.clearPreview();
     this.suspended = true;
     this.session.abort();
@@ -759,8 +773,9 @@ export class DesktopCatalog {
     if (this.suspended) {
       this.suspended = false;
       this.session = new AbortController();
+      if (this.waitingForSkill) this.startSkillPoll();
     }
-    return this.refresh(undefined, this.lastQuery);
+    return this.refreshMine();
   }
 
   rejectAccess(error: unknown) {
@@ -774,6 +789,7 @@ export class DesktopCatalog {
     clearTimeout(this.skillPollTimer);
     this.skillPollTimer = undefined;
     this.skillPollUntil = 0;
+    this.slowSkillPolls = 0;
   }
 
   private stopPluginPoll() {
@@ -814,9 +830,14 @@ export class DesktopCatalog {
   }
 
   private dropSnapshot() {
-    this.nativeRead++;
-    this.busyNative = undefined;
+    this.nativeFloor = ++this.nativeRead;
+    this.busyNative = false;
     this.observedNative = undefined;
+    this.inventoryRevision = undefined;
+    this.inventoryScan = 0;
+    this.inventoryEpoch = undefined;
+    this.nativeChangesPending = false;
+    clearTimeout(this.nativeCheckTimer);
     this.stopSkillPoll();
     this.stopPluginPoll();
     this.snapshot = undefined;
@@ -883,6 +904,7 @@ export class DesktopCatalog {
   }
 
   private skillPollUntil = 0;
+  private slowSkillPolls = 0;
   private skillPollTimer?: ReturnType<typeof setTimeout>;
 
   private get waitingForSkill() {
@@ -894,21 +916,41 @@ export class DesktopCatalog {
     );
   }
 
+  private startSkillPoll() {
+    this.stopSkillPoll();
+    this.skillPollUntil = Date.now() + skillPollBudgetMs;
+  }
+
   private scheduleSkillPoll() {
-    if (this.skillPollTimer || !this.skillPollUntil) return;
+    if (!this.skillPollUntil) return;
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    const waiting = this.waitingForSkill;
-    if (signal.aborted || !waiting || Date.now() >= this.skillPollUntil) {
+    const remaining = this.skillPollUntil - Date.now();
+    if (signal.aborted || !this.waitingForSkill || remaining <= 0) {
       this.stopSkillPoll();
       return;
     }
-    this.skillPollTimer = setTimeout(async () => {
-      await this.reconcileInstallations(signal);
-      if (!signal.aborted) {
-        this.skillPollTimer = undefined;
-        this.scheduleSkillPoll();
-      }
-    }, 1000);
+    if (this.skillPollTimer) return;
+    const fastRemaining = remaining - (skillPollBudgetMs - skillFastPollMs);
+    const interval =
+      fastRemaining > 0
+        ? Math.min(1000, fastRemaining)
+        : Math.min(15000, 5000 * (this.slowSkillPolls + 1));
+    const timer = setTimeout(
+      async () => {
+        if (Date.now() >= this.skillPollUntil) {
+          this.stopSkillPoll();
+          return;
+        }
+        if (interval >= 5000) this.slowSkillPolls++;
+        await this.reconcileInstallations(signal);
+        if (!signal.aborted && this.skillPollTimer === timer) {
+          this.skillPollTimer = undefined;
+          this.scheduleSkillPoll();
+        }
+      },
+      Math.min(interval, remaining),
+    );
+    this.skillPollTimer = timer;
   }
 
   private schedulePluginPoll() {
@@ -959,6 +1001,7 @@ export class DesktopCatalog {
           JSON.stringify(before.installations) !== JSON.stringify(installations)
         ) {
           this.snapshot = { ...before, installations };
+          if (!this.waitingForSkill) this.stopSkillPoll();
           this.emit();
         }
       }
@@ -970,7 +1013,6 @@ export class DesktopCatalog {
         )
           this.rejectAccess(error);
         else if (isHostBusy(error) && !this.syncReason) {
-          this.acceptBusy(error);
           this.busy();
           this.emit();
         }
@@ -1050,7 +1092,6 @@ export class DesktopCatalog {
         )
           this.rejectAccess(error);
         else if (isHostBusy(error) && !this.syncReason) {
-          this.acceptBusy(error);
           this.busy();
           this.emit();
         }
@@ -1064,53 +1105,141 @@ export class DesktopCatalog {
 
   private tenantId?: string;
 
+  private inventoryRevision?: number;
+  private inventoryEpoch?: string;
+  private inventoryScan = 0;
+  private nativeAcceptedAt = 0;
+  private nativeFloor = 0;
+  private nativeChangesPending = false;
+  private nativeCheckedAt = -Infinity;
+  private nativeCheckTimer?: ReturnType<typeof setTimeout>;
   private nativeRead = 0;
-  private async readNativeInventory() {
+
+  async checkNativeChanges(
+    selected?: SkillPackage,
+    mine = false,
+    view?: AbortSignal,
+  ) {
+    if (
+      !this.snapshot ||
+      this.suspended ||
+      this.lifetime.signal.aborted ||
+      view?.aborted
+    )
+      return;
+    clearTimeout(this.nativeCheckTimer);
+    const delay = this.nativeCheckedAt + 1500 - Date.now();
+    if (delay > 0) {
+      this.nativeCheckTimer = setTimeout(
+        () => void this.checkNativeChanges(selected, mine, view),
+        delay,
+      );
+      return;
+    }
+    this.nativeCheckedAt = Date.now();
+    const signal = this.session.signal;
+    await this.readNativeInventory(true);
+    if (
+      signal.aborted ||
+      this.lifetime.signal.aborted ||
+      view?.aborted ||
+      !this.nativeChangesPending
+    )
+      return;
+    this.nativeChangesPending = false;
+    this.marketPages.clear();
+    await this.refresh(selected, undefined, true, {
+      installationsOnly: mine || !this.lastQuery,
+      nativeChecked: true,
+      view,
+    });
+  }
+
+  private async readNativeInventory(force = false) {
     // Native discovery outlives an individual cloud read, but never its session.
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     const read = ++this.nativeRead;
+    const epoch = this.inventoryEpoch;
     try {
-      const value = await this.get('local-inventory', signal);
-      const native = validateInstallations({ ...value, items: [] });
-      if (
-        signal.aborted ||
-        read !== this.nativeRead ||
-        !native.localInventory ||
-        !native.localResources
-      )
-        return;
-      const previous = this.nativeInventory;
-      const rows = new Map(native.localResources.map((row) => [row.id, row]));
-      for (const row of previous?.localResources ?? []) {
-        if (
-          native.localInventory[
-            row.kind === 'plugin' ? 'plugins' : 'skills'
-          ] === 'unknown' &&
-          !rows.has(row.id)
-        )
-          rows.set(row.id, { ...row, lastKnown: true });
-      }
-      const observation = {
-        localInventory: native.localInventory,
-        localResources: [...rows.values()],
-      };
-      if (
-        !sameCatalogValue(observation, {
-          localInventory: previous?.localInventory,
-          localResources: previous?.localResources,
-        })
-      ) {
-        this.observedNative = observation;
-        // Fresh native facts replace an older busy snapshot, not its write fence.
-        this.busyNative = undefined;
-        this.emit();
-      }
+      const value = await catalogRequest(
+        this.fetch,
+        'local-inventory',
+        signal,
+        undefined,
+        this.scope,
+        false,
+        force,
+      );
+      if (!signal.aborted)
+        this.mergeNative(
+          validateInstallations({ ...value, items: [] }),
+          read,
+          epoch,
+        );
     } catch {
       // Local discovery failure is not an uninstall and cannot invalidate cloud identity.
     }
   }
 
+  private mergeNative(
+    value: InstallationSnapshot,
+    read: number,
+    epoch?: string,
+  ) {
+    const {
+      localInventory,
+      localResources,
+      unknownPlugins,
+      inventoryEpoch,
+      inventoryRevision,
+    } = value;
+    if (!localInventory || !localResources) return;
+    const scan = value.inventoryScan ?? value.inventoryRevision ?? 0;
+    const sameEpoch = inventoryEpoch === this.inventoryEpoch;
+    // Both routes can return an older scan after an independent native read.
+    if (
+      read < this.nativeFloor ||
+      (sameEpoch
+        ? scan < this.inventoryScan ||
+          (scan === this.inventoryScan && read < this.nativeAcceptedAt)
+        : epoch !== this.inventoryEpoch)
+    )
+      return this.observedNative;
+    const rows = new Map(localResources.map((row) => [row.id, row]));
+    for (const row of this.nativeInventory?.localResources ?? []) {
+      if (
+        localInventory[row.kind === 'plugin' ? 'plugins' : 'skills'] ===
+          'unknown' &&
+        !rows.has(row.id)
+      )
+        rows.set(row.id, { ...row, lastKnown: true });
+    }
+    const native = {
+      localInventory,
+      localResources: [...rows.values()],
+      unknownPlugins,
+    };
+    const changed = !sameCatalogValue(this.observedNative, native);
+    if (
+      this.snapshot &&
+      (changed || inventoryRevision !== this.inventoryRevision || !sameEpoch)
+    )
+      this.nativeChangesPending = true;
+    this.inventoryRevision = inventoryRevision;
+    this.inventoryEpoch = inventoryEpoch;
+    this.inventoryScan = scan;
+    this.nativeAcceptedAt = read;
+    this.busyNative = value.hostBusy === true;
+    if (changed) {
+      this.observedNative = native;
+      this.emit();
+    }
+    return this.observedNative;
+  }
+
   private async readInstallations(signal: AbortSignal) {
+    const read = ++this.nativeRead;
+    const epoch = this.inventoryEpoch;
     const installations = validateInstallations(
       await this.get('installations', signal),
     );
@@ -1130,58 +1259,15 @@ export class DesktopCatalog {
     const previous = this.snapshot?.installations;
     if (installations.cloudUnavailable && previous)
       installations.items = previous.items;
-    // A failed native provider is not an uninstall. Keep that provider's last
-    // observation while exposing the unknown inventory state to the UI.
-    const previousNative = this.nativeInventory;
-    if (previousNative?.localResources && installations.localInventory) {
-      const rows = new Map(
-        (installations.localResources ?? []).map((row) => [row.id, row]),
-      );
-      for (const row of previousNative.localResources) {
-        const provider = row.kind === 'plugin' ? 'plugins' : 'skills';
-        if (
-          installations.localInventory[provider] === 'unknown' &&
-          !rows.has(row.id)
-        )
-          rows.set(row.id, { ...row, lastKnown: true });
-      }
-      installations.localResources = [...rows.values()];
-    }
-    if (installations.hostBusy) {
-      if (
-        installations.identity &&
-        installations.localInventory &&
-        installations.localResources
-      )
-        throw new BusyInventory({
-          localInventory: installations.localInventory,
-          localResources: installations.localResources,
-        });
-      throw new ResourceDiagnosticError('host_busy');
-    }
-    // Publish native facts independently: market reads may never settle.
-    const native = {
-      localInventory: installations.localInventory,
-      localResources: installations.localResources,
-    };
-    const previousObservation = this.nativeInventory;
-    if (
-      native.localInventory &&
-      native.localResources &&
-      !sameCatalogValue(native, {
-        localInventory: previousObservation?.localInventory,
-        localResources: previousObservation?.localResources,
-      })
-    ) {
-      this.observedNative = native;
-      this.emit();
-    }
+    Object.assign(installations, this.mergeNative(installations, read, epoch));
+    if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
     return installations;
   }
 
   private queuedWork?: {
     work: (signal: AbortSignal) => Promise<void>;
     silent: boolean;
+    view?: AbortSignal;
   };
 
   private readOperation?: AbortController;
@@ -1190,10 +1276,11 @@ export class DesktopCatalog {
     work: (signal: AbortSignal) => Promise<void>,
     background = false,
     silent = false,
+    view?: AbortSignal,
   ) {
-    if (this.lifetime.signal.aborted || this.suspended) return;
+    if (this.lifetime.signal.aborted || this.suspended || view?.aborted) return;
     if (this.readOperation || this.loading || this.mutating) {
-      this.queuedWork = { work, silent };
+      this.queuedWork = { work, silent, view };
       return;
     }
     if (!background) {
@@ -1213,14 +1300,13 @@ export class DesktopCatalog {
     try {
       await work(signal);
       if (!signal.aborted && !this.stale) {
-        this.busyNative = undefined;
+        this.busyNative = false;
         this.error = undefined;
         this.stopSync();
       }
     } catch (error) {
       if (!signal.aborted) {
         if (isHostBusy(error)) {
-          this.acceptBusy(error);
           this.busy(work);
         } else this.recordFailure(error);
       }
@@ -1234,13 +1320,12 @@ export class DesktopCatalog {
       // A fresh page after DSH restarts has no in-memory install request.
       // An in-flight snapshot still needs the same bounded follow-up.
       if (!wasWaitingForSkill && this.waitingForSkill && !this.skillPollUntil)
-        this.skillPollUntil = Date.now() + 30000;
+        this.startSkillPoll();
       this.scheduleSkillPoll();
       const next = this.queuedWork;
       this.queuedWork = undefined;
-      if (!next || this.error) this.emit();
-      if (next && !lifetime.aborted)
-        void this.run(next.work, false, next.silent);
+      if (!next || next.view?.aborted || this.error) this.emit();
+      if (next) void this.run(next.work, false, next.silent, next.view);
     }
   }
 
@@ -1369,11 +1454,22 @@ export class DesktopCatalog {
   private navigationKey?: string;
   private listRead?: AbortSignal;
 
-  refresh(selected?: SkillPackage, query?: MarketListQuery, force = true) {
+  refreshMine(selected?: SkillPackage) {
+    return this.refresh(selected, undefined, true, { installationsOnly: true });
+  }
+
+  refresh(
+    selected?: SkillPackage,
+    query?: MarketListQuery,
+    force = true,
+    options: RefreshOptions = {},
+  ) {
     const key = JSON.stringify([
       selected?.id,
       query && marketQueryKey(query),
       force,
+      options.installationsOnly,
+      options.nativeChecked,
     ]);
     if (!force && query && !selected) this.navigatePreview(query);
     if (!force && query && !selected && this.navigationKey !== key) {
@@ -1385,21 +1481,24 @@ export class DesktopCatalog {
     }
     const existing = this.refreshes.get(key);
     if (existing) return existing;
-    const task = this.performRefresh(selected, query, force).finally(() => {
-      if (this.refreshes.get(key) === task) this.refreshes.delete(key);
-    });
+    const task = this.performRefresh(selected, query, force, options).finally(
+      () => {
+        if (this.refreshes.get(key) === task) this.refreshes.delete(key);
+      },
+    );
     this.refreshes.set(key, task);
     return task;
   }
 
   private async performRefresh(
-    selected?: SkillPackage,
-    query?: MarketListQuery,
-    force = true,
+    selected: SkillPackage | undefined,
+    query: MarketListQuery | undefined,
+    force: boolean,
+    options: RefreshOptions,
   ) {
     if (this.lifetime.signal.aborted || this.suspended) return;
     this.started = true;
-    let silent = false;
+    let silent = options.nativeChecked ?? false;
     // A list navigation does not change installed resources. Initial and
     // explicit refreshes still load both snapshots atomically.
     if (
@@ -1431,15 +1530,17 @@ export class DesktopCatalog {
         : undefined;
     const work = async (signal: AbortSignal) => {
       // Independent host route: neither market nor cloud ledger can block native facts.
-      if (force || this.stale || !this.snapshot)
+      if (!options.nativeChecked && (force || this.stale || !this.snapshot))
         void this.readNativeInventory();
       const startMutationVersion = this.mutationVersion;
       if (query) this.lastQuery = query;
       const marketQuery =
-        query ??
-        (this.stale ? this.snapshot?.marketPage?.query : undefined) ??
-        this.lastQuery;
+        !options.installationsOnly &&
+        (query ??
+          (this.stale ? this.snapshot?.marketPage?.query : undefined) ??
+          this.lastQuery);
       if (marketQuery) {
+        this.nativeChangesPending = false;
         const recheckInstallations = force || this.stale || !this.snapshot;
         if (!recheckInstallations && !selected && query) this.listRead = signal;
         const cached =
@@ -1561,6 +1662,25 @@ export class DesktopCatalog {
         if (versionError !== undefined) this.recordFailure(versionError);
         return;
       }
+      if (options.installationsOnly) {
+        const installations = await this.readInstallations(signal);
+        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+          return;
+        const next = {
+          ...(this.snapshot ?? {
+            market: {
+              plugin: { packages: [], summaries: new Map() },
+              skill: { packages: [], summaries: new Map() },
+            },
+          }),
+          installations,
+        };
+        this.stale = false;
+        if (!sameCatalogValue(this.snapshot, next)) this.snapshot = next;
+        this.readPluginSelection(installations);
+        if (this.waitingForPlugin) this.observePlugin();
+        return;
+      }
       const marketReads = await Promise.allSettled([
         allPluginPackages((cursor) => this.packages('plugin', signal, cursor)),
         this.packages('skill', signal),
@@ -1645,7 +1765,7 @@ export class DesktopCatalog {
       this.readPluginSelection(installations);
       if (this.waitingForPlugin) this.observePlugin();
     };
-    await this.run(work, false, silent);
+    await this.run(work, false, silent, options.view);
   }
 
   /** Keep identity-checked local inventory when only the market side is down. */
@@ -1835,13 +1955,14 @@ export class DesktopCatalog {
               throw new Error('invalid');
             this.updateInstallation(result.installation);
             this.readPluginSelection({ items: [result.installation] });
+            if (kind === 'skill') void this.readNativeInventory(true);
             if (
               kind === 'skill' &&
               ['install', 'enable'].includes(body.action ?? '') &&
               result.installation.state === 'applying' &&
               !result.installation.activationRestart
             )
-              this.skillPollUntil = Date.now() + 30000;
+              this.startSkillPoll();
           }
           if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugins.delete(body.packageId);
@@ -1909,8 +2030,7 @@ export class DesktopCatalog {
       const next = this.queuedWork;
       this.queuedWork = undefined;
       this.emit();
-      if (next && !this.lifetime.signal.aborted)
-        void this.run(next.work, false, next.silent);
+      if (next) void this.run(next.work, false, next.silent, next.view);
     }
   }
 

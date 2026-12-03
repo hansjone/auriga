@@ -77,6 +77,8 @@ export function installSettings(
             privateSkills: createPrivateSkills({
               home: process.env.DSH_HOME || join(homedir(), '.dsh'),
             }),
+            onPrivateSkillsChanged: () =>
+              ctx.emit?.('auriga/private-skills/changed'),
             auth: nativeAuth ?? scoped.connection,
             uiOrigin: expectedOrigin,
             activeOrigin:
@@ -92,7 +94,7 @@ export function installSettings(
   return { getStore };
 }
 
-/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>}} options */
+/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void}} options */
 export function createSettingsHandler({
   store,
   desktop,
@@ -103,6 +105,7 @@ export function createSettingsHandler({
   uiOrigin,
   mode = 'connect',
   privateSkills,
+  onPrivateSkillsChanged,
   networkControl,
   broker,
 }) {
@@ -285,8 +288,11 @@ export function createSettingsHandler({
           return json(400, { reason: 'invalidSettings' });
         const keys = Object.keys(input).sort().join(',');
         try {
-          if (input.action === 'create' && keys === 'action,source')
-            return json(200, await privateSkills.create(input.source));
+          if (input.action === 'create' && keys === 'action,source') {
+            const result = await privateSkills.create(input.source);
+            onPrivateSkillsChanged?.();
+            return json(200, result);
+          }
           if (input.action === 'preview' && keys === 'action,snapshotId')
             return json(200, await privateSkills.frozen(input.snapshotId));
           if (
@@ -303,8 +309,11 @@ export function createSettingsHandler({
               keys === 'action,enabled,name,revision,source') ||
             (['enable', 'disable', 'remove', 'freeze'].includes(input.action) &&
               keys === 'action,enabled,name,revision')
-          )
-            return json(200, await privateSkills.change(input));
+          ) {
+            const result = await privateSkills.change(input);
+            if (input.action !== 'freeze') onPrivateSkillsChanged?.();
+            return json(200, result);
+          }
           return json(400, { reason: 'invalidSettings' });
         } catch (error) {
           return json(

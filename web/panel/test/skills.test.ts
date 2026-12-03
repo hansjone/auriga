@@ -526,6 +526,57 @@ it('reconciles an applying skill from a fresh post-restart snapshot', async () =
   }
 });
 
+it.each(['applied', 'disposed', 'timeout'])(
+  'backs off after 30 seconds and stops polling an applying skill on %s',
+  async (outcome) => {
+    const { DesktopCatalog } = await import('../src/desktop-catalog');
+    vi.useFakeTimers();
+    let reads = 0;
+    let applied = false;
+    const desktop = new DesktopCatalog(
+      async (path) => {
+        if (path !== 'catalog/installations') return Response.json({});
+        reads++;
+        return Response.json({
+          identity: { ownerId: 'member', tenantId: 'tenant' },
+          items: [{ ...row, state: applied ? 'applied' : 'applying' }],
+        });
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await desktop.refreshMine();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(reads).toBe(31);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(reads).toBe(31);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toBe(32);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(reads).toBe(32);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toBe(33);
+      if (outcome === 'applied') {
+        applied = true;
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(desktop.snapshot?.installations.items[0].state).toBe('applied');
+        expect(reads).toBe(34);
+      } else if (outcome === 'disposed') {
+        desktop.dispose();
+      } else {
+        await vi.advanceTimersByTimeAsync(255000);
+        expect(reads).toBeGreaterThan(33);
+      }
+      const afterStop = reads;
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(reads).toBe(afterStop);
+    } finally {
+      desktop.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
+
 it('discards an old identity response after the panel context changes', async () => {
   let resolveOld: (v: Response) => void = () => {};
   const oldFetch = vi.fn(async (path: string) =>

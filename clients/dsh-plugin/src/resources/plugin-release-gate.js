@@ -9,6 +9,7 @@ import { requireSchema, schemaValid } from './schema.js';
 import { exact, refuse, uuid } from './trust.js';
 import { verifyTrust } from './unified-trust.js';
 import { marketPluginName } from './plugin-version.js';
+import { sameMarketTarballSource } from './host.js';
 
 const instanceKey = Symbol.for('auriga.catalog.plugin-process-instance');
 const processState = /** @type {any} */ (process);
@@ -239,7 +240,7 @@ export function matchesPluginRelease(market, actual) {
     actual.name === market.name &&
     typeof actual.enabled === 'boolean' &&
     actual.version === market.version &&
-    actual.source === market.source
+    sameMarketTarballSource(actual.source, market.source)
   );
 }
 

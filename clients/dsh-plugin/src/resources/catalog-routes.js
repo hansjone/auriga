@@ -139,9 +139,14 @@ export function catalogRoutes(options) {
   const services = new WeakMap();
   const host = catalogHost(options.ctx);
   const pluginHost = resourceHost(options.ctx);
+  let inventoryRevision = 1;
+  let inventoryScan = 0;
+  const inventoryEpoch = randomUUID();
   const reader = inventoryReader(
-    (refresh) =>
-      localInventory({
+    async (refresh) => {
+      const revision = inventoryRevision;
+      const scan = ++inventoryScan;
+      const snapshot = await localInventory({
         refresh,
         pluginHost,
         host,
@@ -150,15 +155,24 @@ export function catalogRoutes(options) {
             home: process.env.DSH_HOME || join(homedir(), '.dsh'),
           }).inventory,
         },
-      }),
+      });
+      return {
+        ...snapshot,
+        inventoryRevision: revision,
+        inventoryEpoch,
+        inventoryScan: scan,
+      };
+    },
     Date.now,
     inventoryComplete,
   );
   const invalidateInventory = () => {
+    inventoryRevision++;
     reader.invalidate();
     pluginHost.invalidate();
   };
   /** @type {string|undefined} */ let inventoryIdentity;
+  let inventoryIdentityChecked = false;
   /** @param {any} runtime */
   const checkInventoryIdentity = (runtime) => {
     let identity;
@@ -173,8 +187,9 @@ export function catalogRoutes(options) {
     }
     if (identity !== inventoryIdentity) {
       inventoryIdentity = identity;
-      invalidateInventory();
+      if (inventoryIdentityChecked) invalidateInventory();
     }
+    inventoryIdentityChecked = true;
   };
   const inventory = (refresh = false) => {
     checkInventoryIdentity(options.current());
@@ -184,6 +199,7 @@ export function catalogRoutes(options) {
     invalidateInventory();
     services.get(options.current())?.value.invalidatePluginSync?.();
   });
+  options.ctx?.on?.('auriga/private-skills/changed', invalidateInventory);
   /** @param {any} runtime @param {ReturnType<typeof catalogIdentity>} who */
   function service(runtime, who) {
     checkInventoryIdentity(runtime);
@@ -419,6 +435,7 @@ export function catalogRoutes(options) {
         return send(200, {
           ...result,
           ...(result.offline === true ? { cloudUnavailable: true } : {}),
+          inventoryRevision,
           ...snapshot,
         });
       }

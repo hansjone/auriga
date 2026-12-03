@@ -22,6 +22,7 @@ import { createInterface } from 'node:readline';
 import { catalogFixture } from './catalog-fixture.js';
 import { waitForHostAvailability } from '../../src/resources/catalog-service.js';
 import { setTimeout as delay } from 'node:timers/promises';
+import { inventoryReader } from '../../src/resources/local-inventory.js';
 const action = (f) => ({
   packageId: f.packageId,
   versionId: f.versionId,
@@ -395,6 +396,49 @@ test('disable and remove clear the actual view before terminal reports and need 
     f.requests.filter((r) => /download/.test(r.path)).length,
     downloads,
   );
+});
+
+test('each applied skill mutation invalidates the local inventory before returning', async (t) => {
+  const f = catalogFixture(t);
+  const inventory = inventoryReader(async () => ({
+    present: existsSync(join(f.active, 'example/SKILL.md')),
+  }));
+  let invalidations = 0;
+  const s = service(f, {
+    async fetchImpl(url, options) {
+      const response = await f.fetchImpl(url, options);
+      if (
+        options.method === 'POST' &&
+        url.pathname.endsWith('/member/installations') &&
+        JSON.parse(options.body).selection.action === 'enable'
+      )
+        f.allow();
+      return response;
+    },
+    invalidateInventory() {
+      invalidations++;
+      inventory.invalidate();
+    },
+  });
+  f.allow();
+  assert.equal((await inventory.read()).present, false);
+  for (const [operation, revision, present] of [
+    ['install', 0, true],
+    ['disable', 1, false],
+    ['enable', 2, true],
+    ['remove', 3, false],
+  ]) {
+    const before = invalidations;
+    const result = await s.apply({
+      ...action(f),
+      action: operation,
+      revision,
+      key: 'inventory-' + operation,
+    });
+    assert.equal(result.accepted, true);
+    assert.ok(invalidations > before, operation);
+    assert.equal((await inventory.read()).present, present, operation);
+  }
 });
 test('recovers a crash after current rename and before the switched transaction was persisted', async (t) => {
   const f = catalogFixture(t),

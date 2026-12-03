@@ -11,6 +11,7 @@ import { resourceHost } from '../../src/resources/host.js';
 import { catalogHost } from '../../src/resources/catalog-host.js';
 import { catalogRoutes } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
+import { createSettingsHandler } from '../../src/settings/host.js';
 
 test('host inventory coalesces scans, expires, and never caches incomplete or invalidated reads', async () => {
   let clock = 0,
@@ -67,6 +68,7 @@ const ctx = {
       { name: 'other-plugin', installed: true, enabled: true },
       { name: '@deepseek-ai/core', installed: true },
       { name: 'offered', installed: false, availability: 'missing' },
+      { name: 'residue', installed: false, availability: 'profile' },
     ],
   },
   skills: {
@@ -132,6 +134,15 @@ test('native inventory includes manual/market, disabled bundles and all third-pa
     localObservation({ kind: 'plugin', name: 'cnms' }, snapshot).state,
     'unknown',
   );
+  assert.deepEqual(snapshot.unknownPlugins, ['residue']);
+  for (const [packageName, state] of [
+    ['residue', 'unknown'],
+    ['offered', 'not_installed'],
+  ])
+    assert.equal(
+      localObservation({ kind: 'plugin', packageName }, snapshot).state,
+      state,
+    );
 });
 test('legacy CNMS slug is not evidence of absence; exact manifest identity resolves the native version', () => {
   const snapshot = {
@@ -233,7 +244,7 @@ const response = () => ({
   },
 });
 test('startup scan feeds offline inventory and authenticated installations without a second discovery', async (t) => {
-  const f = catalogFixture(t);
+  const f = catalogFixture(t, undefined, { desktop: false });
   let scans = 0;
   const route = catalogRoutes({
     ...f,
@@ -249,7 +260,7 @@ test('startup scan feeds offline inventory and authenticated installations witho
     },
     service: () => ({ list: async () => ({ items: [] }) }),
   });
-  await route.warmInventory();
+  const warm = await route.warmInventory();
   for (const path of ['local-inventory', 'installations']) {
     const res = response();
     await route(
@@ -257,22 +268,29 @@ test('startup scan feeds offline inventory and authenticated installations witho
       res,
     );
     assert.equal(res.status, 200);
+    assert.equal(res.value.inventoryRevision, 1);
+    assert.equal(res.value.inventoryScan, 1);
+    assert.equal(res.value.inventoryEpoch, warm.inventoryEpoch);
     assert.ok(res.value.localResources.some((row) => row.name === 'handmade'));
   }
   assert.equal(scans, 1);
+  const fresh = response();
   await route(
     {
       method: 'GET',
       url: '/auriga/resources/catalog/local-inventory',
       headers: { 'x-auriga-inventory-refresh': '1' },
     },
-    response(),
+    fresh,
   );
   assert.equal(scans, 2);
+  assert.equal(fresh.value.inventoryRevision, 1);
+  assert.equal(fresh.value.inventoryScan, 2);
+  assert.equal(fresh.value.inventoryEpoch, warm.inventoryEpoch);
 });
 
 test('independent native route returns while the cloud ledger never settles and without login', async (t) => {
-  const f = catalogFixture(t);
+  const f = catalogFixture(t, undefined, { desktop: false });
   let ledgerStarted = false;
   const route = catalogRoutes({
     ...f,
@@ -316,11 +334,12 @@ test('independent native route returns while the cloud ledger never settles and 
     offlineRes,
   );
   assert.equal(offlineRes.status, 200);
+  assert.notEqual(offlineRes.value.inventoryEpoch, res.value.inventoryEpoch);
   assert.ok(offlineRes.value.localResources.some((row) => row.name === 'cnms'));
 });
 
 test('installations adds native resources even when cloud ledger is empty/offline', async (t) => {
-  const f = catalogFixture(t);
+  const f = catalogFixture(t, undefined, { desktop: false });
   for (const offline of [false, true]) {
     const route = catalogRoutes({
       ...f,
@@ -351,7 +370,7 @@ test('installations adds native resources even when cloud ledger is empty/offlin
   }
 });
 test('catalog annotates installed CNMS directly from list summary without extra version RPCs, leaves unpublished packages alone', async (t) => {
-  const f = catalogFixture(t);
+  const f = catalogFixture(t, undefined, { desktop: false });
   let versionCalls = 0;
   const route = catalogRoutes({
     ...f,
@@ -385,7 +404,7 @@ test('catalog annotates installed CNMS directly from list summary without extra 
 });
 
 test('upgrade intent is a protected desktop-only action; upstream market flags cannot grant eligibility', async (t) => {
-  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const f = catalogFixture(t, undefined, { kind: 'plugin', desktop: false });
   const calls = [];
   const service = () => ({
     apply: async (input, defer) => {
@@ -473,27 +492,97 @@ test('native writes and identity generation changes invalidate the shared batch'
         },
       },
     },
+    service: () => ({ list: async () => ({ items: [] }) }),
   });
-  const read = async () => {
+  const read = async (path = 'local-inventory') => {
     const res = response();
     await route(
       {
         method: 'GET',
-        url: '/auriga/resources/catalog/local-inventory',
+        url: '/auriga/resources/catalog/' + path,
         headers: {},
       },
       res,
     );
     assert.equal(res.status, 200);
     assert.ok(res.value.localResources.some((row) => row.name === 'cnms'));
+    return res.value.inventoryRevision;
   };
-  await Promise.all([read(), read(), read()]);
-  await read();
+  assert.deepEqual(await Promise.all([read(), read(), read()]), [1, 1, 1]);
+  assert.equal(await read(), 1);
   assert.equal(batches, 1);
   changed();
-  await read();
+  assert.equal(await read(), 2);
+  assert.equal(await read('installations'), 2);
   assert.equal(batches, 2);
   generation = 'b';
-  await read();
+  assert.equal(await read(), 3);
   assert.equal(batches, 3);
+});
+
+test('successful private skill settings writes invalidate the shared inventory immediately', async () => {
+  const handlers = new Map();
+  let skills = [];
+  const route = catalogRoutes({
+    current: () => undefined,
+    ctx: {
+      ...ctx,
+      on: (event, listener) => handlers.set(event, listener),
+      skills: { list: async () => skills },
+    },
+  });
+  const created = { name: 'private-example', enabled: true };
+  const settings = createSettingsHandler({
+    store: { snapshot: () => ({}) },
+    activeOrigin: '',
+    auth: { requestRejection: () => undefined },
+    privateSkills: {
+      async create() {
+        skills = [created];
+        return created;
+      },
+      async change({ action }) {
+        if (action === 'disable') skills = [{ ...created, enabled: false }];
+        if (action === 'remove') skills = [];
+        return {};
+      },
+    },
+    onPrivateSkillsChanged: () =>
+      handlers.get('auriga/private-skills/changed')(),
+  });
+  const write = async (input) => {
+    const res = response();
+    await settings(
+      {
+        method: 'POST',
+        url: '/auriga/settings/skills',
+        headers: {
+          'content-type': 'application/json',
+          'x-auriga-settings': '1',
+        },
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(JSON.stringify(input));
+        },
+      },
+      res,
+    );
+    assert.equal(res.status, 200);
+    return route.warmInventory();
+  };
+  assert.equal((await route.warmInventory()).inventoryRevision, 1);
+  const first = await write({ action: 'create', source: 'private body' });
+  const input = { name: created.name, enabled: true, revision: 'r1' };
+  const second = await write({ ...input, action: 'disable' });
+  const last = await write({ ...input, action: 'remove' });
+  assert.deepEqual(
+    [first, second, last].map((value) => value.inventoryRevision),
+    [2, 3, 4],
+  );
+  assert.deepEqual(
+    [first, second, last].map(
+      (value) =>
+        value.localResources.find((row) => row.name === created.name)?.enabled,
+    ),
+    [true, false, undefined],
+  );
 });
