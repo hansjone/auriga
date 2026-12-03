@@ -105,6 +105,26 @@ test(
 );
 
 test(
+  'linux unix IPC client reports missing endpoint without crashing',
+  { skip: process.platform !== 'linux', timeout: 15000 },
+  async () => {
+    const { connectIpc } = await import('../ipc.mjs');
+    const client = connectIpc({
+      protocolVersion: 1,
+      transport: 'unix',
+      pipe:
+        '/tmp/auriga-shell-auth-missing/auriga-shell-' +
+        'a'.repeat(32) +
+        '.sock',
+      capability: 'A'.repeat(43),
+      helperPath: null,
+    });
+    await assert.rejects(() => client.whenReady(), /shell IPC disconnected/);
+    client.close();
+  },
+);
+
+test(
   'linux unix IPC accepts a distinct controlled child process',
   { skip: process.platform !== 'linux', timeout: 20000 },
   async (t) => {

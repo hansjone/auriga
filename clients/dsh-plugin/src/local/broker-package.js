@@ -66,7 +66,8 @@ export function reportBrokerConnect(reason) {
 /** Wait for the IPC handshake so lazy launcher connects surface fixed reasons.
  * @param {any} client */
 export async function awaitBrokerHandshake(client) {
-  if (client && typeof client.whenReady === 'function') await client.whenReady();
+  if (client && typeof client.whenReady === 'function')
+    await client.whenReady();
   return client;
 }
 

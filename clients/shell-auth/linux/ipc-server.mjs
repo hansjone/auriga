@@ -498,6 +498,11 @@ export function connectUnixIpc(descriptor) {
     const error = new Error('shell IPC disconnected');
     closed = true;
     clearTimeout(handshakeTimer);
+    try {
+      lines.close();
+    } catch {
+      /* best effort */
+    }
     socket.destroy();
     readyReject(error);
     const entries = [...pending.values()];
@@ -506,6 +511,9 @@ export function connectUnixIpc(descriptor) {
   };
   socket.on('error', disconnect);
   socket.on('close', () => disconnect(new Error('shell IPC disconnected')));
+  // Without a listener, readline rethrows stream errors and can exit the process
+  // before whenReady/brokerConnect diagnosis runs on a missing socket endpoint.
+  lines.on('error', () => disconnect(new Error('shell IPC disconnected')));
   lines.on('line', (line) => {
     let event;
     try {

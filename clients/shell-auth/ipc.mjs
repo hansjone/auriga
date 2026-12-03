@@ -347,6 +347,7 @@ function openIpc(descriptor) {
   child.on('error', disconnect);
   child.stdin.on('error', disconnect);
   child.on('exit', () => disconnect(new Error('shell IPC disconnected')));
+  lines.on('error', () => disconnect(new Error('shell IPC disconnected')));
   lines.on('line', (line) => {
     let event;
     try {
