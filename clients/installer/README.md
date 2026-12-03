@@ -27,6 +27,10 @@ Linux 的二进制包和对应源码包在 Forgejo 软件包 `auriga-git-linux-x
 
 Windows 内置 Git 可使用 Git Credential Manager。可信启动配置可用 `AURIGA_GIT_CREDENTIAL_HELPER`、`AURIGA_GIT_SSH`、`AURIGA_GIT_ASKPASS` 指定认证方式，也可用 `GIT_SSL_CAINFO` 提供 CA。TLS 校验保持开启。安装包内 `runtime/git/SOURCE.txt` 记录上游源码入口，`etc/package-versions.txt` 记录组件版本。发行方需要确认对应源码与二进制一同可取得。
 
+## 安装共享技能时的重启提示
+
+市场显示「已接受请求」只表示安装已开始。启用共享技能若需重启 DSH，资源页面会显示重启选项。选「稍后重启」可继续当前会话；准备好后先保存工作，再回到技能市场或「我的资源」选择「立即重启 DSH」。Auriga 会在当前桌面启动器内重启 DSH，技能是否生效以实际安装状态为准。权限撤销、身份变更等必须立即隔离的情况不等待此确认。
+
 ## 插件故障恢复与升级回归
 
 启动分两阶段：`prepareForUpdate()` 只恢复可信写锁并确认受管进程全部停止；在持有版本/数据锁与桌面会话的前提下应用待更新包，再执行 `prepare()` 的共享技能资源对账。切换版本后先核对新包，再加载新版本的 Supervisor 和信任读取器。共享技能未完成隔离仍禁止业务启动，不可删除相关 `pendingIsolation` 或忽略异常绕过。

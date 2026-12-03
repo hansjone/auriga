@@ -1,3 +1,40 @@
+/** Short-lived, host-local display snapshot. Never cache an authorization decision,
+ * cloud receipt or a failed/partial discovery. Invalidated reads cannot repopulate it.
+ * @param {()=>ReturnType<typeof localInventory>} load @param {()=>number} [now] */
+export function inventoryReader(load, now = Date.now) {
+  /** @type {ReturnType<typeof localInventory> | undefined} */ let pending;
+  /** @type {Awaited<ReturnType<typeof localInventory>> | undefined} */ let value;
+  let expires = 0;
+  return {
+    read(refresh = false) {
+      if (pending) return pending;
+      if (!refresh && value && now() < expires) return Promise.resolve(value);
+      value = undefined;
+      const read = Promise.resolve()
+        .then(load)
+        .then((snapshot) => {
+          if (
+            pending === read &&
+            snapshot.localInventory.plugins === 'available' &&
+            snapshot.localInventory.skills === 'available'
+          ) {
+            value = snapshot;
+            expires = now() + 30000;
+          }
+          return snapshot;
+        })
+        .finally(() => {
+          if (pending === read) pending = undefined;
+        });
+      pending = read;
+      return read;
+    },
+    invalidate() {
+      value = pending = undefined;
+    },
+  };
+}
+
 // Native inventory is read-only and independent of cloud installation receipts.
 // Never publish source URLs, filesystem roots, skill bodies or credentials.
 /** @param {{pluginHost?:any,host?:any,privateSkills?:any}} options */

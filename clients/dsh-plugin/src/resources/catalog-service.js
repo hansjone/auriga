@@ -26,6 +26,12 @@ import {
   resourceFailure,
 } from './diagnostics.js';
 import { validateArchive } from './archive.js';
+
+export const desktopSkillRestartAvailable = () =>
+  process.env.AURIGA_DESKTOP_SKILL_RESTART === '1' &&
+  process.connected === true &&
+  typeof process.send === 'function';
+
 /** Retry only a read-only availability probe before any selection write.
  * The finite attempts also bound fake/frozen clocks. Never recover/delete a lock here.
  * @param {()=>any} available @param {()=>void} check
@@ -856,8 +862,9 @@ export function catalogService(options) {
         }
         await syncPlugins(items);
         let hostBusy = false;
-        let waiting = false,
-          waitExpired = false,
+        /** @type {ReturnType<ReturnType<typeof desktopSkills>['awaitingGuardian']> | undefined} */
+        let waiting;
+        let waitExpired = false,
           localApplying = false,
           personal,
           synchronized;
@@ -866,7 +873,7 @@ export function catalogService(options) {
             items.filter((r) => r.resource.identity.kind !== 'plugin'),
           );
           try {
-            waiting = !!(!cloud && desktop?.awaitingGuardian(who, candidates));
+            waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
           } catch (error) {
             if (!(/** @type {any} */ (error).guardianWaitExpired)) throw error;
             desktop?.failGuardianWait(who, candidates);
@@ -890,7 +897,7 @@ export function catalogService(options) {
               pendingRestart = false;
               if (candidates.length || !items.length) await finish();
             }
-            waiting = !!(!cloud && desktop?.awaitingGuardian(who, candidates));
+            waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
           }
           personal = await enforcePersonalPolicy();
           if (!waiting) synchronized = await syncReports(items);
@@ -915,17 +922,38 @@ export function catalogService(options) {
           synchronized = undefined;
         }
         personal ??= await enforcePersonalPolicy();
+        const intent = typeof waiting === 'object' ? waiting : undefined;
+        const restartIds = new Set(intent?.packageIds);
+        const restartAvailable = desktopSkillRestartAvailable();
         synchronized ??= {
           items: items.map((r) =>
             r.resource.identity.kind !== 'plugin' &&
             desiredState(r.resource) === 'ENABLED' &&
             !r.pluginFailure
-              ? { ...r, state: 'applying' }
+              ? {
+                  ...r,
+                  state: 'applying',
+                  ...(intent && restartIds.has(r.resource.identity.packageId)
+                    ? {
+                        activationRestart:
+                          intent.activationRestartRequestId && !restartAvailable
+                            ? 'unavailable'
+                            : intent.activationRestart,
+                        ...(restartAvailable
+                          ? {
+                              activationRestartRequestId:
+                                intent.activationRestartRequestId,
+                            }
+                          : {}),
+                      }
+                    : {}),
+                }
               : r,
           ),
           reportPending: hostBusy,
         };
-        fastFollow = hostBusy || waiting || localApplying;
+        // User-controlled waiting can last hours; explicit reads still refresh immediately.
+        fastFollow = hostBusy || waiting === true || localApplying;
         // A contended writer is not progress: avoid hammering the guardian and
         // platform every second indefinitely. Explicit reads remain available.
         busyRefreshes = hostBusy ? busyRefreshes + 1 : 0;

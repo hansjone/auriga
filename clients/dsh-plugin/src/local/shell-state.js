@@ -69,7 +69,8 @@ export function createShellState(options) {
   /** @type {string|undefined} */ let epoch;
   let lastRevision = -1,
     lastExpiry = 0,
-    connection = 0;
+    connection = 0,
+    readyConnection = -1;
   /** @type {string|null} */ let authorizationKey = null;
   let authorizationIdentity = '';
   /** @type {string|undefined} */ let lastState;
@@ -79,6 +80,7 @@ export function createShellState(options) {
   /** @type {Set<()=>void>} */ const invalidations = new Set();
   /** @type {Map<string,{revision:number,interrupted:boolean,owner?:string}>} */
   const loginCommands = new Map();
+  /** @type {Set<()=>void>} */ const readyListeners = new Set();
   const notifyInvalidation = (/** @type {any} */ event) => {
     for (const callback of invalidations) callback();
     options.onInvalidate?.(event);
@@ -240,7 +242,10 @@ export function createShellState(options) {
       snapshot.identity.uacSessionBinding = JSON.parse(
         JSON.stringify(value.identity.uacSessionBinding),
       );
-    if (value.state === 'authenticating' && value.localUacProof === true)
+    if (
+      ['authenticating', 'unreachable'].includes(value.state) &&
+      value.localUacProof === true
+    )
       snapshot.localUacProof = true;
     if (reasons.has(value.reason)) snapshot.reason = value.reason;
     if (
@@ -418,6 +423,10 @@ export function createShellState(options) {
       );
       await receive(subscribe);
       failures = 0;
+      if (!closed && c === connection && current()) {
+        readyConnection = c;
+        for (const listener of readyListeners) listener();
+      }
     } catch {
       if (c === connection && !closed) {
         invalidate();
@@ -441,6 +450,11 @@ export function createShellState(options) {
   }
   return {
     current,
+    ipcReady: () => readyConnection === connection && !!current(),
+    subscribeReady(/** @type {()=>void} */ listener) {
+      readyListeners.add(listener);
+      return () => readyListeners.delete(listener);
+    },
     authorization: () => authorizationKey,
     subscribeInvalidation(/** @type {()=>void} */ callback) {
       invalidations.add(callback);

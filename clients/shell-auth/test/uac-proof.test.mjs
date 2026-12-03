@@ -90,6 +90,14 @@ test('local proof silently establishes one PKCE device and repeated checks reuse
   await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'authenticated');
   assert.equal(f.exchanges(), 1);
+  const started = f.logs.find(
+    (r) => r.stage === 'device_authorization' && r.phase === 'start',
+  );
+  const completed = f.logs.find(
+    (r) => r.result === 'success' && r.correlationId === started?.correlationId,
+  );
+  assert.equal(started.attempt, 1);
+  assert.ok(completed.durationMs >= 0);
   const creation = f.requests.find((r) => r.path.endsWith('/challenges'));
   assert.equal(creation.body.uacProof.empNo, '001Ab');
   assert.equal(creation.body.uacProof.token, f.credential.token);
@@ -105,6 +113,26 @@ test('local proof silently establishes one PKCE device and repeated checks reuse
   await f.broker.close();
 });
 
+test('explicit proof retry revalidates a resident session without admitting another device', async (t) => {
+  const f = setup();
+  t.after(() => f.broker.close());
+  await f.publish();
+  await f.broker.check();
+  f.broker.transition('unreachable', 'offline');
+  let refreshes = 0;
+  f.platform.refresh = async () => {
+    refreshes++;
+    return f.tokens;
+  };
+  const reply = await f.broker.command(
+    command(f.broker, 'retry_local_uac'),
+    OWNER,
+  );
+  assert.equal(reply.snapshot.state, 'authenticated');
+  assert.equal(refreshes, 1);
+  assert.equal(f.exchanges(), 1);
+});
+
 test('MFA remains an explicit shared inline step and background checks cannot bypass it', async () => {
   const f = setup();
   f.mfa();
@@ -115,6 +143,15 @@ test('MFA remains an explicit shared inline step and background checks cannot by
     'platform_totp',
   );
   assert.equal(f.broker.snapshot(OWNER).localUacProof, true);
+  await assert.rejects(
+    f.broker.command(command(f.broker, 'retry_local_uac'), OTHER),
+    /common.conflict/,
+  );
+  const joined = await f.broker.command(
+    command(f.broker, 'retry_local_uac'),
+    OWNER,
+  );
+  assert.equal(joined.snapshot.inlineLogin.step.formId, 'platform_totp');
   for (let i = 0; i < 4; i++) {
     await f.publish();
     await f.broker.check();
@@ -157,7 +194,9 @@ test('offline and rate-limited attempts back off, single-flight and recover with
       f.broker.snapshot().reason,
       status ? 'rate_limited' : 'offline',
     );
+    assert.equal(f.broker.snapshot(OWNER).localUacProof, true);
     const before = f.requests.length;
+    await f.broker.command(command(f.broker, 'retry_local_uac'), OWNER);
     await Promise.all(Array.from({ length: 8 }, () => f.broker.check()));
     assert.equal(f.requests.length, before);
     assert.equal(f.broker.localSource.credential.empNo, '001Ab');

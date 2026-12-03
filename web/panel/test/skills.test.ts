@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AurigaTeamPanel } from '../src/TeamPanel';
 import {
   ResourceDiagnosticError,
@@ -327,6 +327,8 @@ it('separates Skill reads from legacy plugin APIs, installs the selected exact v
   await vi.waitFor(() =>
     expect(panel.shadowRoot!.textContent).toContain('已接受请求'),
   );
+  expect(panel.shadowRoot!.textContent).toContain('可以选择稍后重启');
+  expect(panel.shadowRoot!.textContent).not.toContain('关闭或卸载后');
   expect(panel.shadowRoot!.textContent).not.toContain('applied');
   click(panel, '我的资源');
   await vi.waitFor(() =>
@@ -336,6 +338,164 @@ it('separates Skill reads from legacy plugin APIs, installs the selected exact v
     legacyCount,
   );
 });
+it.each([
+  ['pending', '等待确认重启', '重启会断开当前会话'],
+  ['deferred', '待重启生效', '重启会断开当前会话'],
+])(
+  'shows the %s restart choice without claiming activation',
+  async (activationRestart, badge, hint) => {
+    const { SkillPanel } = await import('../src/SkillPanel');
+    const root = document.createElement('div');
+    const panel = new SkillPanel(
+      root,
+      {
+        locale: 'zh-CN',
+        fetch: async () =>
+          Response.json({
+            items: [
+              {
+                ...row,
+                activationRestart,
+                activationRestartRequestId: packageId,
+              },
+            ],
+          }),
+      },
+      true,
+    );
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain(badge));
+      expect(root.textContent).toContain(hint);
+      expect(root.textContent).toContain('立即重启 DSH');
+      expect(root.textContent?.includes('稍后重启')).toBe(
+        activationRestart === 'pending',
+      );
+      expect(root.textContent).not.toContain('已生效');
+      expect(root.textContent).not.toContain('共享目录正在被占用');
+    } finally {
+      panel.dispose();
+    }
+  },
+);
+it('can defer and later request a restart from the English resource panel', async () => {
+  const { SkillPanel } = await import('../src/SkillPanel');
+  const root = document.createElement('div');
+  let activationRestart = 'pending';
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/skill-restart') {
+      if (JSON.parse(String(init?.body)).decision === 'later')
+        activationRestart = 'deferred';
+      return Response.json({ accepted: true }, { status: 202 });
+    }
+    return Response.json({
+      items: [
+        { ...row, activationRestart, activationRestartRequestId: packageId },
+      ],
+    });
+  });
+  const panel = new SkillPanel(root, { locale: 'en', fetch }, true);
+  const clickChoice = (label: string) => {
+    root.querySelectorAll('button').forEach((button) => {
+      if (button.textContent === label) button.click();
+    });
+  };
+  try {
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('Awaiting restart confirmation'),
+    );
+    expect(
+      fetch.mock.calls.every(([path]) => path !== 'catalog/skill-restart'),
+    ).toBe(true);
+    clickChoice('Restart later');
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('Restart deferred'),
+    );
+    clickChoice('Restart DSH now');
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('DSH restart requested.'),
+    );
+    expect(
+      fetch.mock.calls
+        .filter(([path]) => path === 'catalog/skill-restart')
+        .map(([, init]) => JSON.parse(String(init?.body))),
+    ).toEqual([
+      { decision: 'later', requestId: packageId },
+      { decision: 'restart', requestId: packageId },
+    ]);
+  } finally {
+    panel.dispose();
+  }
+});
+
+it('shows the restart action after enabling a shared skill without reloading or repeating the write', async () => {
+  const { SkillPanel } = await import('../src/SkillPanel');
+  const { DesktopCatalog } = await import('../src/desktop-catalog');
+  vi.useFakeTimers();
+  let accepted = false;
+  let noticeReady = false;
+  const scope = { ownerId: 'member' };
+  const root = document.createElement('div');
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/actions') {
+      accepted = true;
+      return Response.json({ installation: row }, { status: 202 });
+    }
+    if (path === 'catalog/installations') {
+      const installation = accepted
+        ? noticeReady
+          ? {
+              ...row,
+              activationRestart: 'pending',
+              activationRestartRequestId: packageId,
+            }
+          : row
+        : { ...row, state: 'disabled' };
+      return Response.json({
+        identity: { ownerId: 'member', tenantId: 'tenant' },
+        items: [installation],
+      });
+    }
+    return Response.json({ items: [], total: 0 });
+  });
+  const desktop = new DesktopCatalog(fetch, scope);
+  const panel = new SkillPanel(
+    root,
+    { mode: 'connect', locale: 'zh-CN', fetch, catalogSession: scope },
+    true,
+    'skill',
+    desktop,
+  );
+  try {
+    await desktop.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    const enable = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent === '启用',
+    );
+    expect(enable?.disabled, root.textContent ?? '').toBe(false);
+    enable!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(accepted).toBe(true);
+    expect(root.textContent).not.toContain('立即重启 DSH');
+    noticeReady = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(root.textContent).toContain('立即重启 DSH');
+    const reads = fetch.mock.calls.filter(
+      ([path]) => path === 'catalog/installations',
+    ).length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(
+      fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
+    ).toHaveLength(reads);
+    expect(
+      fetch.mock.calls.filter(([path]) => path === 'catalog/actions'),
+    ).toHaveLength(1);
+  } finally {
+    panel.dispose();
+    desktop.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it('discards an old identity response after the panel context changes', async () => {
   let resolveOld: (v: Response) => void = () => {};
   const oldFetch = vi.fn(async (path: string) =>

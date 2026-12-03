@@ -37,15 +37,16 @@ export function resourcePath(path) {
 
 /** Native authentication gates fixed reads and renderer-bound distribution writes.
  * Browser credentials never cross this boundary.
- * @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any, memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>, fetchImpl?: typeof fetch,ctx?:any}} options */
+ * @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any, memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>, fetchImpl?: typeof fetch,ctx?:any,managed?:boolean}} options */
 export function createResourceHandler({
   auth,
   current,
   memberHandler,
   fetchImpl: _fetchImpl,
   ctx,
+  managed = false,
 }) {
-  const catalog = catalogRoutes({ current, ctx });
+  const catalog = catalogRoutes({ current, ctx, managed });
   /** @param {any} req @param {any} res */
   const handle = async (req, res) => {
     /** @param {number} status @param {unknown} [body] */
@@ -249,12 +250,13 @@ export function createResourceHandler({
     }
   };
   return Object.assign(handle, {
+    warmInventory: catalog.warmInventory,
     reconcileCatalog: catalog.reconcile,
     memberService: catalog.memberService,
   });
 }
 
-/** @param {any} ctx @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any,memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>,desktopSubmission?:boolean}} options */
+/** @param {any} ctx @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any,memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>,desktopSubmission?:boolean,managed?:boolean}} options */
 export function installResourceChannel(ctx, options) {
   if (
     typeof ctx.effect !== 'function' ||
@@ -264,6 +266,8 @@ export function installResourceChannel(ctx, options) {
   const handler = createResourceHandler({ ...options, ctx });
   if (options.desktopSubmission) {
     installBundledSkill(ctx, 'auriga-resource-submit');
+    // Desktop only. Start discovery without delaying host activation or cloud login.
+    void handler.warmInventory().catch(() => {});
     installSubmissionTools(ctx, {
       current: options.current,
       service: handler.memberService,

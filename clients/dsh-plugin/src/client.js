@@ -133,6 +133,19 @@ window.__ModuleLoader__.load({
       tab_market_short: '市场',
       tab_mine: '我的资源',
       tab_mine_short: '资源',
+      nativeInventory: '本机资源',
+      nativePlugins: '插件',
+      nativeSkills: '技能',
+      nativeRefresh: '刷新',
+      nativeEnabled: '已启用',
+      nativeDisabled: '已停用',
+      nativeLoading: '正在读取本机资源…',
+      nativeUnavailable: '未能读取本机资源，请重试。',
+      nativeStale: '刷新失败，仍显示上次读取的本机资源。',
+      nativePartial: '部分本机资源状态暂时无法确认。',
+      nativeEmpty: '未发现已安装的资源。',
+      platformManagement: '平台资源管理',
+      platformManagementOffline: '连接并登录平台后，可管理平台资源。',
       tab_team: 'Team 工具',
       tab_team_short: '团队',
       tab_inbox: '邮件',
@@ -218,6 +231,7 @@ window.__ModuleLoader__.load({
       platformLogout: '退出平台',
       reference: '关联编号',
       cancel: '取消',
+      connectionCommandFailed: '未能确认连接请求结果，请刷新状态后再试。',
       platformCard: '平台连接',
       platform_managed: '系统托管',
       platform_unconfigured: '未配置平台',
@@ -243,7 +257,8 @@ window.__ModuleLoader__.load({
         '平台已停用此登录来源或成员。请联系团队管理员。',
       loginBrowserHint: '请在系统浏览器完成本站登录，并核对当前设备的用户码。',
       loginLinking: '正在连接平台，请稍候。',
-      loginRateLimited: '平台请求过于频繁，稍后会自动重试。',
+      loginRateLimited: '平台请求过于频繁，请稍后再试。',
+      loginProofBackoff: '平台暂不可达，稍后将自动重试身份验证。',
       loginProofRequired:
         '平台无法验证本机身份。可以重试，或请管理员核对平台配置。',
       loginPlatformFailed: '平台连接需要重试',
@@ -404,6 +419,20 @@ window.__ModuleLoader__.load({
       tab_market_short: 'Market',
       tab_mine: 'My resources',
       tab_mine_short: 'Library',
+      nativeInventory: 'Local resources',
+      nativePlugins: 'Plugins',
+      nativeSkills: 'Skills',
+      nativeRefresh: 'Refresh',
+      nativeEnabled: 'Enabled',
+      nativeDisabled: 'Disabled',
+      nativeLoading: 'Reading local resources…',
+      nativeUnavailable: 'Could not read local resources. Try again.',
+      nativeStale: 'Refresh failed. Showing the last local inventory.',
+      nativePartial: 'Some local resource states could not be confirmed.',
+      nativeEmpty: 'No installed resources found.',
+      platformManagement: 'Platform resource management',
+      platformManagementOffline:
+        'Connect and sign in to manage platform resources.',
       tab_team: 'Team tools',
       tab_team_short: 'Team',
       tab_inbox: 'Mail',
@@ -497,6 +526,8 @@ window.__ModuleLoader__.load({
       platformLogout: 'Sign out of the platform',
       reference: 'Reference',
       cancel: 'Cancel',
+      connectionCommandFailed:
+        'Could not confirm the result. Refresh the status before trying again.',
       platformCard: 'Platform connection',
       platform_managed: 'System managed',
       platform_unconfigured: 'Platform not configured',
@@ -528,7 +559,9 @@ window.__ModuleLoader__.load({
       platformHint_accessDisabled:
         'The platform disabled this member or sign-in method. Contact your team administrator.',
       loginLinking: 'Connecting to the platform. Please wait.',
-      loginRateLimited: 'Too many platform requests. Retrying shortly.',
+      loginRateLimited: 'Too many platform requests. Please try later.',
+      loginProofBackoff:
+        'Platform verification will retry automatically after a delay.',
       loginProofRequired:
         'The platform could not verify your local identity. Try again or ask your administrator to check the platform configuration.',
       loginPlatformFailed: 'Platform connection needs attention',
@@ -1708,6 +1741,110 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           clearTimeout(timer);
           timers.delete(timer);
         };
+        // Profile-local presentation only. No receipts, platform identity or
+        // mutation capability is stored or inferred from these native rows.
+        let nativeSnapshot;
+        let nativePending;
+        let nativeFailed = false;
+        let nativeReadAt = 0;
+        const readNativeInventory = (refresh = false) => {
+          if (disposed || nativePending) return nativePending;
+          const complete =
+            !nativeFailed &&
+            nativeSnapshot?.availability.plugins === 'available' &&
+            nativeSnapshot?.availability.skills === 'available';
+          if (
+            !refresh &&
+            nativeReadAt &&
+            Date.now() - nativeReadAt < (complete ? 30_000 : 2_000)
+          )
+            return;
+          const controller = new AbortController();
+          controllers.add(controller);
+          const timeout = later(() => controller.abort(), 10_000);
+          nativePending = Promise.resolve()
+            .then(async () => {
+              const response = await fetch(
+                localURL('auriga/resources/catalog/local-inventory'),
+                {
+                  credentials: 'same-origin',
+                  redirect: 'error',
+                  cache: 'no-store',
+                  signal: controller.signal,
+                  ...(refresh
+                    ? { headers: { 'X-Auriga-Inventory-Refresh': '1' } }
+                    : {}),
+                },
+              );
+              if (!response.ok) {
+                if ([401, 403].includes(response.status))
+                  nativeSnapshot = undefined;
+                throw failure();
+              }
+              const value = await response.json();
+              if (
+                !Array.isArray(value?.localResources) ||
+                value.localResources.length > 10000 ||
+                !['plugins', 'skills'].every((kind) =>
+                  ['available', 'unknown'].includes(
+                    value.localInventory?.[kind],
+                  ),
+                )
+              )
+                throw failure();
+              const rows = new Map();
+              for (const row of value.localResources) {
+                if (
+                  !['skill', 'plugin'].includes(row?.kind) ||
+                  typeof row.name !== 'string' ||
+                  !row.name ||
+                  row.name.length > 1024
+                )
+                  throw failure();
+                const id = row.kind + ':' + row.name;
+                rows.set(id, {
+                  id,
+                  kind: row.kind,
+                  name: row.name,
+                  enabled:
+                    typeof row.enabled === 'boolean' ? row.enabled : undefined,
+                  version:
+                    typeof row.version === 'string'
+                      ? row.version.slice(0, 128)
+                      : '',
+                });
+              }
+              // A partial observation does not prove a previous row was removed.
+              for (const row of nativeSnapshot?.rows ?? []) {
+                if (
+                  !rows.has(row.id) &&
+                  value.localInventory[
+                    row.kind === 'plugin' ? 'plugins' : 'skills'
+                  ] === 'unknown'
+                )
+                  rows.set(row.id, row);
+              }
+              if (!disposed && !controller.signal.aborted) {
+                nativeSnapshot = {
+                  rows: [...rows.values()],
+                  availability: value.localInventory,
+                };
+                nativeFailed = false;
+              }
+            })
+            .catch(() => {
+              nativeFailed = true;
+            })
+            .finally(() => {
+              nativeReadAt = Date.now();
+              nativePending = undefined;
+              clearTimer(timeout);
+              controllers.delete(controller);
+              emit();
+            });
+          emit();
+          return nativePending;
+        };
         const requestBootstrap = async (signal) => {
           const controller = new AbortController();
           controllers.add(controller);
@@ -2635,7 +2772,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     module.createSettingsView(React, {
                       localURL,
                       fetcher: fetch,
-                      openLogin: () => openPlatformLogin(),
+                      openLogin: (mode) => openPlatformLogin(mode),
                       subscribeIdentity,
                       identityChanged,
                       navigate: (url) => window.location.assign(url),
@@ -2704,7 +2841,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         let desktopPolling;
         let desktopActionPending = false;
         const setDesktopSnapshot = (value) => {
+          // The launcher observes this local-only updater even when Main has
+          // never mounted. Warm native reads once, never the cloud catalogue.
+          const firstDesktop = !desktopSnapshot && value;
           desktopSnapshot = value;
+          if (firstDesktop && !value.required) void readNativeInventory();
           for (const listener of desktopListeners) listener(value);
         };
         const readDesktopUpdate = async (action, signal) => {
@@ -2954,7 +3095,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   // Keep resident account fields across poll failures, but mark
                   // soft-offline so Team/actions do not stay falsely ready.
                   if (path === 'auriga/shell/status' && previous) {
-                    if (!previous.loggedIn) return previous;
+                    if (!previous.loggedIn)
+                      return { ...previous, statusStale: true };
                     return {
                       ...previous,
                       connected: false,
@@ -4465,6 +4607,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 : ownsLogin || !platformAvailable
                   ? h(PlatformCard, {
                       boot: { mode: 'connect' },
+                      localSignedIn: uacSignedIn,
                       shell,
                       reloadShell,
                       setShell,
@@ -4552,6 +4695,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           reloadShell,
           setShell,
           gotoSettings,
+          localSignedIn = false,
           modal = false,
         }) {
           const [busy, setBusy] = React.useState(false);
@@ -4568,7 +4712,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             };
           }, []);
           const view = platformView(boot, shell);
-          const canRetryLocal = shell?.canRetryLocalUac === true;
+          const resident = shell?.loggedIn || shell?.resumeAvailable === true;
+          const proofBackoff =
+            shell?.localUacProof && shell.platform === 'unreachable';
+          const canRetryLocal =
+            !proofBackoff &&
+            (shell?.canRetryLocalUac === true ||
+              (view.kind === 'unreachable' && !resident && localSignedIn));
           const proofFailed = canRetryLocal && !!shell?.loginError;
           const previous = React.useRef(view.kind);
           React.useEffect(() => {
@@ -4924,6 +5074,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 ' ',
                 h('strong', null, shell.deviceAttempt.userCode),
               ),
+            proofBackoff && h('p', { role: 'status' }, t('loginProofBackoff')),
             shell?.reason === 'rate_limited' &&
               view.kind === 'unreachable' &&
               h(
@@ -5037,19 +5188,28 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     { disabled: busy, onClick: () => command('cancel_login') },
                     t('cancel'),
                   ),
-                ['unreachable', 'recovering', 'degraded', 'connected'].includes(
-                  view.kind,
-                ) &&
+                !proofBackoff &&
+                  !canRetryLocal &&
+                  [
+                    'unreachable',
+                    'recovering',
+                    'degraded',
+                    'connected',
+                  ].includes(view.kind) &&
                   h(
                     Action,
                     {
                       disabled: busy,
                       onClick:
-                        view.kind !== 'connected' && shell?.csrf
+                        resident && view.kind !== 'connected' && shell?.csrf
                           ? () => command('reconnect')
                           : reloadShell,
                     },
-                    t(view.kind === 'connected' ? 'refresh' : 'reconnect'),
+                    t(
+                      view.kind === 'connected' || !resident || !shell?.csrf
+                        ? 'refresh'
+                        : 'reconnect',
+                    ),
                   ),
                 shell?.loggedIn &&
                   h(
@@ -5227,6 +5387,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         function OverviewHome({
           shell,
           uac,
+          reloadShell,
           pendingCount = 0,
           onNavigate,
           onLogin,
@@ -5235,6 +5396,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }) {
           const [View, setView] = React.useState(null);
           const [loadFailed, setLoadFailed] = React.useState(false);
+          const [connecting, setConnecting] = React.useState(false);
           const local = localProfile(uac, shell);
           const account = shell?.loggedIn === true ? shell.account : undefined;
           const profile = local ?? account;
@@ -5329,11 +5491,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             OverviewActivity,
           } = View;
           const localSignedIn = !!local;
-          const cloudConnected =
-            shell?.loggedIn === true && shell?.connected === true;
-          const cloudRecovering = shell?.recovering === true;
-          const cloudReauth = ['revoked', 'reauth_required'].includes(
-            shell?.platform,
+          const cloud = View.platformConnectionView(shell, localSignedIn);
+          const cloudLabel = View.platformConnectionLabel(
+            cloud.label,
+            ctx.locale.getLocale().active,
           );
           const localRechecking =
             localSignedIn &&
@@ -5357,21 +5518,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             },
             {
               id: 'cloud',
-              tone: cloudConnected
-                ? 'success'
-                : cloudRecovering || cloudReauth || shell?.loggedIn
-                  ? 'warn'
-                  : 'idle',
+              tone:
+                cloud.label === 'platformConnected'
+                  ? 'success'
+                  : cloud.label === 'platformDisconnected'
+                    ? 'idle'
+                    : 'warn',
               label: t('overviewCloud'),
-              detail: cloudConnected
-                ? t('overviewCloudOn')
-                : cloudRecovering
-                  ? t('platform_recovering')
-                  : cloudReauth && !localSignedIn
-                    ? t('platform_reauth')
-                    : shell?.loggedIn
-                      ? t('overviewCloudAuth')
-                      : t('overviewCloudOff'),
+              detail: cloudLabel,
             },
             {
               id: 'team',
@@ -5402,33 +5556,55 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             });
           }
           const actions = [];
-          const pendingPlatformForm =
-            localSignedIn &&
-            shell?.platform === 'authenticating' &&
-            shell.localUacProof &&
-            shell.inlineLogin?.step?.type === 'form';
-          if (
-            (!signedIn || companyRejected || pendingPlatformForm) &&
-            typeof onLogin === 'function'
-          ) {
-            actions.push(
-              h(
-                Action,
-                {
-                  key: 'login',
-                  primary: true,
-                  onClick: () =>
-                    onLogin(pendingPlatformForm ? 'platform' : undefined),
-                },
-                t(
-                  pendingPlatformForm
-                    ? 'completePlatformStep'
-                    : companyRejected
+          if (typeof onLogin === 'function') {
+            const action = companyRejected ? 'login' : cloud.action;
+            const command =
+              action === 'retry_local_uac' || action === 'reconnect';
+            if (action)
+              actions.push(
+                h(
+                  Action,
+                  {
+                    key: 'cloud-action',
+                    primary: true,
+                    disabled: connecting || (command && !shell?.csrf),
+                    onClick: async () => {
+                      if (action === 'configure') return onNavigate('settings');
+                      if (action === 'refresh') return reloadShell();
+                      if (!command)
+                        return onLogin(
+                          action === 'verify' ? 'platform' : undefined,
+                        );
+                      setConnecting(true);
+                      try {
+                        await postLocal('auriga/shell/command', shell.csrf, {
+                          action,
+                        });
+                      } catch {
+                        notify({
+                          level: 'warning',
+                          message: t('connectionCommandFailed'),
+                        });
+                      } finally {
+                        setConnecting(false);
+                        reloadShell();
+                      }
+                    },
+                  },
+                  t(
+                    companyRejected
                       ? 'uacTab'
-                      : 'platformLogin',
+                      : {
+                          verify: 'completePlatformStep',
+                          configure: 'configurePlatform',
+                          retry_local_uac: 'retryLocalUac',
+                          reconnect: 'reconnect',
+                          refresh: 'refresh',
+                          login: 'platformLogin',
+                        }[action],
+                  ),
                 ),
-              ),
-            );
+              );
           }
           const capabilities = [
             {
@@ -5593,6 +5769,85 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               renderSlot('auriga.appearance.body', {}),
           );
         }
+        function NativeInventory() {
+          const rows = nativeSnapshot?.rows ?? [];
+          return h(
+            'section',
+            {
+              className: 'auriga-card auriga-local-inventory',
+              'aria-label': t('nativeInventory'),
+            },
+            h(
+              'div',
+              { className: 'auriga-row' },
+              h('h3', null, t('nativeInventory')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !!nativePending,
+                  onClick: () => void readNativeInventory(true),
+                },
+                t('nativeRefresh'),
+              ),
+            ),
+            (nativeFailed || !nativeSnapshot) &&
+              h(
+                'p',
+                { role: 'status' },
+                t(
+                  nativeFailed
+                    ? nativeSnapshot
+                      ? 'nativeStale'
+                      : 'nativeUnavailable'
+                    : 'nativeLoading',
+                ),
+              ),
+            nativeSnapshot &&
+              ['plugin', 'skill'].map((kind) => {
+                const list = rows.filter((row) => row.kind === kind);
+                const partial =
+                  nativeSnapshot.availability[
+                    kind === 'plugin' ? 'plugins' : 'skills'
+                  ] !== 'available';
+                return h(
+                  'div',
+                  { key: kind },
+                  h(
+                    'h4',
+                    null,
+                    t(kind === 'plugin' ? 'nativePlugins' : 'nativeSkills'),
+                  ),
+                  list.length > 0 &&
+                    h(
+                      'ul',
+                      null,
+                      ...list.map((row) =>
+                        h(
+                          'li',
+                          { key: row.id },
+                          row.name,
+                          row.version && ' · ' + row.version,
+                          typeof row.enabled === 'boolean' &&
+                            ' · ' +
+                              t(
+                                row.enabled
+                                  ? 'nativeEnabled'
+                                  : 'nativeDisabled',
+                              ),
+                        ),
+                      ),
+                    ),
+                  (partial || !list.length) &&
+                    h(
+                      'p',
+                      { className: 'auriga-muted' },
+                      t(partial ? 'nativePartial' : 'nativeEmpty'),
+                    ),
+                );
+              }),
+          );
+        }
         function Main({ renderSlot } = {}) {
           const desktop = useDesktopUpdate();
           const host = useHostState();
@@ -5617,6 +5872,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             local || phase.boot?.mode === 'managed',
           );
           const [uac] = useLocalStatus('auriga/uac/status', 15000, local, true);
+          const nativeDesktop = phase.boot
+            ? phase.boot.mode !== 'managed'
+            : !!desktop;
+          const nativeMine = nativeDesktop && tab === 'mine';
+          React.useEffect(() => {
+            if (nativeDesktop && !desktop?.required) void readNativeInventory();
+          }, [nativeDesktop, !!desktop?.required, nativeMine]);
+          const [managementScope, setManagementScope] = React.useState(null);
           const platform = platformView(phase.boot, local ? shell : undefined);
           const teamReady = local
             ? shell?.loggedIn === true &&
@@ -5637,11 +5900,35 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             (boot.mode === 'managed' ||
               (boot.mode === 'connect' &&
                 (!!catalogSession || shell?.loggedIn === true)));
+          const managementReady =
+            boot?.mode === 'connect' &&
+            !desktop?.required &&
+            shell?.loggedIn === true &&
+            !shell.statusStale &&
+            !shell.recovering &&
+            !catalogSuspended &&
+            !authRequired &&
+            !shellSignOutFence &&
+            (shell.platform === undefined ||
+              shell.platform === 'authenticated');
+          // A change of authenticated catalogue scope closes management. Older
+          // brokers with no catalogue scope use this bootstrap as a fallback.
+          const currentManagementScope = managementReady
+            ? (catalogSession ?? boot)
+            : null;
+          const showManagement =
+            !!currentManagementScope &&
+            managementScope === currentManagementScope;
+          React.useEffect(() => {
+            if (!nativeMine || !currentManagementScope)
+              setManagementScope(null);
+          }, [nativeMine, currentManagementScope]);
           React.useEffect(() => {
             const el = ref.current;
             if (!el || !boot) return;
             el.context =
-              boot.mode === 'connect' && !resourcesReady
+              boot.mode === 'connect' &&
+              (!resourcesReady || (nativeMine && !showManagement))
                 ? undefined
                 : {
                     mode: boot.mode,
@@ -5660,7 +5947,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       boot.resourceDistributionAvailable,
                     catalogSession,
                   };
-          }, [boot, resourcesReady, catalogSession, host.locale, host.theme]);
+          }, [
+            boot,
+            resourcesReady,
+            catalogSession,
+            host.locale,
+            host.theme,
+            nativeMine,
+            showManagement,
+          ]);
           React.useEffect(() => {
             const el = ref.current;
             if (!el || !boot) return;
@@ -5674,6 +5969,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 if (!catalogSuspended) {
                   catalogSuspended = true;
                   verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+                  emit();
                 }
                 return;
               }
@@ -5822,6 +6118,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(
               'overview',
               h(OverviewHome, {
+                reloadShell,
                 shell,
                 uac: local ? uac : undefined,
                 pendingCount: inboxBadge,
@@ -5842,9 +6139,36 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(tab === 'mine' ? 'market' : 'mine'),
             panel(
               tab === 'mine' ? 'mine' : 'market',
+              nativeMine && !desktop?.required && h(NativeInventory),
+              nativeMine &&
+                !desktop?.required &&
+                (managementReady
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        'aria-expanded': showManagement,
+                        onClick: () =>
+                          setManagementScope(
+                            showManagement ? null : currentManagementScope,
+                          ),
+                      },
+                      t('platformManagement'),
+                    )
+                  : phase.status === 'ready' &&
+                    h(
+                      'p',
+                      { className: 'auriga-muted' },
+                      t('platformManagementOffline'),
+                    )),
               phase.status !== 'ready'
-                ? resourceTab && notice(phase, retry)
-                : !resourcesReady && resourceTab && platformBlocked(),
+                ? resourceTab &&
+                    (!nativeMine || phase.status === 'error') &&
+                    notice(phase, retry)
+                : !nativeMine &&
+                    !resourcesReady &&
+                    resourceTab &&
+                    platformBlocked(),
               authRequired &&
                 h(
                   'div',
@@ -5863,7 +6187,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   tabs: 'host',
                   // React 18 serializes false on custom elements as hidden="false".
                   // Null removes the boolean HTML attribute so the panel is visible.
-                  hidden: desktop?.required || !resourcesReady ? true : null,
+                  hidden:
+                    desktop?.required ||
+                    !resourcesReady ||
+                    (nativeMine && !showManagement)
+                      ? true
+                      : null,
                 }),
             ),
             panel(

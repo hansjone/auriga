@@ -165,6 +165,7 @@ export class SkillPanel {
     // need not serialize every resource and every previously opened detail.
     const view = [
       snapshot,
+      desktop.nativeInventory,
       !this.mine && !snapshot && desktop.pageFor(this.marketQuery()),
       this.selected && desktop.versions.get(this.selected.id),
       desktop.pendingPluginResult,
@@ -418,6 +419,71 @@ export class SkillPanel {
     }
   }
 
+  private installationStatus(row: Installation) {
+    if (row.activationRestart === 'pending')
+      return this.text('等待确认重启', 'Awaiting restart confirmation');
+    if (row.activationRestart === 'deferred')
+      return this.text('待重启生效', 'Restart deferred');
+    if (row.activationRestart === 'unavailable')
+      return this.text('重启确认暂不可用', 'Restart confirmation unavailable');
+    return this.status(row.state);
+  }
+  private restartPrompt(row: Installation) {
+    const prompt = element('div');
+    const requestId = row.activationRestartRequestId;
+    prompt.append(
+      element(
+        'p',
+        requestId
+          ? this.text(
+              '启用此技能需要重启 DSH。请保存工作，重启会断开当前会话。',
+              'Enabling this skill requires restarting DSH. Save your work before restarting, which disconnects the current session.',
+            )
+          : row.activationRestart === 'unavailable'
+            ? this.text(
+                '请保存工作，退出并重新打开更新后的 Auriga，再重试启用技能。',
+                'Save your work, quit and reopen the updated Auriga, then retry enabling the skill.',
+              )
+            : this.text(
+                '请在 Auriga 桌面提示中查看重启选项。',
+                'See the Auriga Desktop prompt for restart options.',
+              ),
+        'notice',
+      ),
+    );
+    if (!requestId) return prompt;
+    const actions = element('div', undefined, 'resource-actions');
+    actions.append(
+      this.button(
+        this.text('立即重启 DSH', 'Restart DSH now'),
+        () => this.chooseSkillRestart(requestId, 'restart'),
+        this.actionsBlocked,
+      ),
+    );
+    if (row.activationRestart === 'pending')
+      actions.append(
+        this.button(
+          this.text('稍后重启', 'Restart later'),
+          () => this.chooseSkillRestart(requestId, 'later'),
+          this.actionsBlocked,
+        ),
+      );
+    prompt.append(actions);
+    return prompt;
+  }
+  private chooseSkillRestart(requestId: string, decision: 'restart' | 'later') {
+    if (this.actionsBlocked) return;
+    void this.run(async () => {
+      await this.request('skill-restart', { requestId, decision });
+      if (this.controller?.signal.aborted) return;
+      if (decision === 'later') {
+        if (this.desktop) await this.desktop.refresh(this.selected);
+        else this.installationSnapshot(await this.request('installations'));
+      } else {
+        this.notice = this.text('已请求重启 DSH。', 'DSH restart requested.');
+      }
+    });
+  }
   private skillProgress(pack: Package, row?: Installation) {
     if (
       this.resourceKind(pack) !== 'skill' ||
@@ -428,6 +494,10 @@ export class SkillPanel {
     slot.dataset.skillProgress = '';
     slot.setAttribute('role', 'status');
     slot.setAttribute('aria-live', 'polite');
+    if (row?.activationRestart) {
+      slot.append(this.restartPrompt(row));
+      return slot;
+    }
     const bar = document.createElement('progress');
     const label = this.text('正在安装技能…', 'Installing skill…');
     bar.setAttribute('aria-label', label);
@@ -781,10 +851,15 @@ export class SkillPanel {
       this.notice =
         kind === 'plugin' && this.desktop
           ? ''
-          : this.text(
-              '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
-              'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
-            );
+          : kind === 'skill' && ['install', 'enable'].includes(action)
+            ? this.text(
+                '已接受请求，正在等待安装结果。如需重启以启用技能，资源页面会先询问；可以选择稍后重启。',
+                'Request accepted; waiting for the installation result. If activation requires a restart, the Resources page will ask first. You can choose to restart later.',
+              )
+            : this.text(
+                '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
+                'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
+              );
       if (!this.desktop && result.installation) {
         this.replaceRows([
           ...this.rows.filter(
@@ -1352,7 +1427,7 @@ export class SkillPanel {
 
   private nativeObservation(pack: Package, version?: Version) {
     const kind = this.resourceKind(pack);
-    const inventory = this.desktop?.snapshot?.installations;
+    const inventory = this.desktop?.nativeInventory;
     const manifestName =
       version?.manifest?.kind === 'plugin'
         ? version.manifest.plugin?.packageName
@@ -1452,8 +1527,12 @@ export class SkillPanel {
     }
     const observed =
       kind === 'skill' ? this.nativeObservation(pack, version) : undefined;
+    const localMatch =
+      kind === 'skill' ? observed : this.nativeObservation(pack, version);
     const blockedLabel =
-      (this.desktop && !this.desktop.snapshot) ||
+      (this.desktop &&
+        !this.desktop.snapshot &&
+        localMatch?.state !== 'installed') ||
       (!row && observed?.state === 'unknown')
         ? this.text('状态待确认', 'Status unconfirmed')
         : kind === 'plugin'
@@ -1515,7 +1594,9 @@ export class SkillPanel {
       this.skillInstallRequest === pack.id || row?.state === 'applying';
     const awaitingObservation = row?.state === 'pending_restart';
     const label = inProgress
-      ? this.text('正在安装…', 'Installing…')
+      ? row?.activationRestart
+        ? this.installationStatus(row)
+        : this.text('正在安装…', 'Installing…')
       : awaitingObservation
         ? this.hostBusy || this.pendingRestart
           ? this.text(
@@ -1630,7 +1711,11 @@ export class SkillPanel {
     const busyError =
       this.desktopError instanceof ResourceDiagnosticError &&
       this.desktopError.reason === 'host_busy';
+    const nativeWhileBusy =
+      this.desktop?.syncReason === 'host_busy' &&
+      !!this.desktop.nativeInventory?.localInventory;
     const showingStale =
+      !nativeWhileBusy &&
       this.actionsBlocked &&
       (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
     const cloudOffline =
@@ -1677,6 +1762,7 @@ export class SkillPanel {
       this.failed,
       this.desktop?.stale,
       showingStale,
+      nativeWhileBusy,
       this.mine ? 'mine' : marketQueryKey(this.marketQuery()),
       this.zh,
     ]);
@@ -1697,7 +1783,13 @@ export class SkillPanel {
               '平台暂不可用，联网后请刷新。',
               'Platform unavailable. Refresh when the connection returns.',
             )
-          : this.notice;
+          : this.notice ||
+            (nativeWhileBusy
+              ? this.text(
+                  '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
+                  'Local inventory is visible. Resource changes are unavailable until shared resource synchronization completes.',
+                )
+              : undefined);
     if (message) {
       const notice = element(
         'div',
@@ -2008,7 +2100,7 @@ export class SkillPanel {
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
       if (installed?.resource.identity.versionId === version.id)
-        identity.append(this.badge(this.status(installed.state)));
+        identity.append(this.badge(this.installationStatus(installed)));
       const time = this.formatTime(version.createdAt);
       if (time) identity.append(element('span', time, 'resource-version-time'));
       const actions = element('div', undefined, 'resource-version-row-actions');
@@ -2039,7 +2131,7 @@ export class SkillPanel {
               : currentVersion && installed
                 ? kind === 'skill' && installed.state === 'pending_restart'
                   ? this.text('待确认生效', 'Activation unconfirmed')
-                  : this.status(installed.state)
+                  : this.installationStatus(installed)
                 : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
@@ -2293,7 +2385,7 @@ export class SkillPanel {
       this.root.append(cards);
       if (this.mine) {
         const local =
-          this.desktop?.snapshot?.installations.localResources?.filter(
+          this.desktop?.nativeInventory?.localResources?.filter(
             (item) => item.kind === this.kind,
           ) ?? [];
         if (local.length) {
@@ -2331,7 +2423,7 @@ export class SkillPanel {
           }
         }
         if (
-          this.desktop?.snapshot?.installations.localInventory?.[
+          this.desktop?.nativeInventory?.localInventory?.[
             this.kind === 'plugin' ? 'plugins' : 'skills'
           ] === 'unknown'
         )
@@ -2372,9 +2464,10 @@ export class SkillPanel {
             this.badge(
               this.kind === 'plugin'
                 ? this.pluginStatus(row)
-                : this.status(row.state),
+                : this.installationStatus(row),
             ),
           );
+          if (row.activationRestart) card.append(this.restartPrompt(row));
           const actions = element('div', undefined, 'resource-actions');
           this.pluginFailure(card, row);
           for (const [action, zh, en] of this.kind === 'plugin'
@@ -2390,6 +2483,7 @@ export class SkillPanel {
                 () => this.action(id.packageId, id.versionId, action),
                 this.actionsBlocked ||
                   !this.sharedAvailable ||
+                  (action === 'enable' && !!row.activationRestart) ||
                   this.pluginInProgress(
                     id.packageId,
                     row,
@@ -2548,7 +2642,7 @@ export class SkillPanel {
         !(this.mine ? this.rows : this.packages).length &&
         !(
           this.mine &&
-          this.desktop?.snapshot?.installations.localResources?.some(
+          this.desktop?.nativeInventory?.localResources?.some(
             (item) => item.kind === this.kind,
           )
         ) &&

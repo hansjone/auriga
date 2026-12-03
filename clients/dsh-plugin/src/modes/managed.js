@@ -368,6 +368,7 @@ export async function createManaged(options = {}) {
         door.isAuthenticated(req) && browserFenceOk(req, browserOrigin);
       let resourceSource, resourceRuntime;
       installResourceChannel(ctx, {
+        managed: true,
         auth: {
           requestRejection: (req) =>
             resourceAuthorized(req) ? undefined : 401,
