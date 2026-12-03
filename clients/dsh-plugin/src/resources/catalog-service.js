@@ -492,8 +492,7 @@ export function catalogService(options) {
   }
   /** Native observations are facts; cloud selection and old ledgers never repair them. */
   const pluginNames = new Map();
-  /** @param {any[]} rows @param {{allowInstalling?:boolean}} [optionsOverride] */
-  /** @param {any[]} rows @param {{allowInstalling?:boolean,check?:()=>void,batch?:any}} [optionsOverride] */
+  /** @param {any[]} rows @param {{allowInstalling?:boolean,check?:()=>void,checkReport?:()=>void,batch?:any}} [optionsOverride] */
   async function syncPlugins(rows, optionsOverride = {}) {
     if (cloud) return;
     const guard = optionsOverride.check ?? api.check;
@@ -634,8 +633,13 @@ export function catalogService(options) {
         : 'removed';
       if (row.state !== state) {
         try {
-          await api.report(pluginReport(row, state));
+          guard();
+          await api.report(
+            pluginReport(row, state),
+            optionsOverride.checkReport,
+          );
         } catch {
+          guard();
           row.reportPending = true;
         }
       }
@@ -646,7 +650,7 @@ export function catalogService(options) {
   /** @type {Promise<void>|undefined} */ let pluginSyncTask;
   /** @type {{key:string,rows:any[],epoch:number}|undefined} */ let pluginSyncNext;
   /** @type {{rows:Map<string,any>,expires:number}|undefined} */ let pluginSyncResult;
-  /** @type {{key:string,epoch:number}|undefined} */ let pluginSyncWork;
+  /** @type {{key?:string,epoch:number}|undefined} */ let pluginSyncWork;
   const invalidatePluginSync = () => {
     pluginSyncEpoch++;
     pluginSyncNext = pluginSyncResult = undefined;
@@ -660,19 +664,43 @@ export function catalogService(options) {
       row.generation,
       row.resource.desiredState ?? null,
     ]);
-  /** @param {{key:string,rows:any[],epoch:number}} work */
+  /** @param {any[]} items */
+  const pluginRows = (items) =>
+    items.filter(
+      (row) =>
+        row.resource.identity.kind === 'plugin' &&
+        !installingPlugins.has(row.resource.identity.packageId),
+    );
+  /** @param {{key?:string,rows?:any[],epoch:number}} work */
   function queuePluginSync({ key, rows, epoch }) {
+    let reportDispatched = false;
     const check = () => {
       api.check();
       if (epoch !== pluginSyncEpoch) refuse('common.conflict');
     };
+    const checkReport = () => {
+      check();
+      reportDispatched = true;
+    };
     pluginSyncWork = { key, epoch };
     pluginSyncTask = Promise.resolve()
       .then(async () => {
+        // A report from the previous job may have committed. Read the current
+        // ledger after it settles so the corrective report uses fresh revisions.
+        if (!rows) {
+          await tail;
+          api.check();
+          const allowed = api.personalPluginsAllowed();
+          rows = pluginRows(await api.list());
+          if (allowed !== api.personalPluginsAllowed())
+            options.invalidateInventory?.();
+          epoch = pluginSyncEpoch;
+        }
         check();
+        if (!rows.length) return;
         const batch = await options.pluginHost?.snapshot?.().catch(() => null);
         const synchronized = cloneListing(rows);
-        await syncPlugins(synchronized, { check, batch });
+        await syncPlugins(synchronized, { check, checkReport, batch });
         check();
         pluginSyncResult = {
           rows: new Map(
@@ -708,17 +736,19 @@ export function catalogService(options) {
         pluginSyncWork = undefined;
         const next = pluginSyncNext;
         pluginSyncNext = undefined;
-        if (next && next.epoch === pluginSyncEpoch) queuePluginSync(next);
+        if (reportDispatched && epoch !== pluginSyncEpoch) {
+          // Coalesce invalidations during the outbound report into one serial
+          // follow-up. Identity checks also fence this fresh ledger read.
+          queuePluginSync({ epoch: pluginSyncEpoch });
+        } else if (next && next.epoch === pluginSyncEpoch)
+          queuePluginSync(next);
       });
   }
   /** @param {any[]} items */
   function pluginSnapshot(items) {
-    const rows = items.filter(
-      (row) =>
-        row.resource.identity.kind === 'plugin' &&
-        !installingPlugins.has(row.resource.identity.packageId),
-    );
-    if (cloud || !rows.length) return items;
+    if (cloud) return items;
+    const rows = pluginRows(items);
+    if (!rows.length) return items;
     const cached = pluginSyncResult;
     if (
       !cached ||

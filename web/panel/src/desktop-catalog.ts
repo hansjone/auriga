@@ -1746,10 +1746,10 @@ export class DesktopCatalog {
     return result;
   }
 
-  async star(pack: SkillPackage) {
+  async star(pack: SkillPackage, selected?: SkillPackage) {
     const market = pack.market;
     if (!market) return;
-    await this.mutate(async (signal) => {
+    const changed = await this.mutate(async (signal) => {
       const result = validateStar(
         await catalogRequest(
           this.fetch,
@@ -1767,6 +1767,7 @@ export class DesktopCatalog {
       const listing = this.snapshot.market.plugin;
       const marketPage = this.snapshot.marketPage;
       this.marketPages.clear();
+      this.refreshes.clear();
       this.snapshot = {
         ...this.snapshot,
         market: {
@@ -1783,7 +1784,9 @@ export class DesktopCatalog {
             }
           : marketPage,
       };
+      return true;
     });
+    if (changed && this.lastQuery) await this.refresh(selected);
   }
 
   async act<T extends Action>(body: T, kind: Kind) {

@@ -1,3 +1,6 @@
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -1494,6 +1497,159 @@ test('authenticated sidebar warms market after four idle seconds without opening
     host.dispose();
     assert.equal(host.counts.timers.size, 0);
   } finally {
+    host.close();
+  }
+});
+
+test('cancelled prefetch leaves the market module loading for the foreground', async () => {
+  let generation = 'a'.repeat(64);
+  const host = surfaceHost(
+    async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/shell/status'))
+        return response(200, {
+          loggedIn: true,
+          platform: 'authenticated',
+          account: { subject: 'fixture-member', catalogGeneration: generation },
+        });
+      if (path.endsWith('/uac/status'))
+        return response(200, { available: false });
+      return response(200, localBoot(true));
+    },
+    { defined: false, accountLauncher: true, url: 'http://127.0.0.1:12345/' },
+  );
+  try {
+    const sidebar = host.mount('settings.launcher');
+    await flush();
+    host.expire(4000);
+    await flush();
+    const script = host.document.querySelector('script[data-auriga-panel]');
+    assert.ok(script);
+    const main = host.mount('main');
+    await clickTab(main, 'market');
+    assert.equal(
+      host.document.querySelectorAll('script[data-auriga-panel]').length,
+      1,
+    );
+    generation = 'b'.repeat(64);
+    host.expire(4000);
+    await flush();
+    assert.equal(script.isConnected, true);
+    host.completeScript(script);
+    await flush();
+    const panel = main.root.querySelector('auriga-team-panel');
+    assert.equal(panel?.context.catalogSession.generation, generation);
+    assert.equal(main.root.querySelector('[role="alert"]'), null);
+    main.close();
+    sidebar.close();
+  } finally {
+    host.dispose();
+    host.close();
+  }
+});
+
+test('built market reloads the active tab after a switch and a sign-out/sign-in', async () => {
+  const output = await build({
+    configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+    logLevel: 'silent',
+    build: { write: false },
+  });
+  const source = output.output.find((entry) => entry.type === 'chunk').code;
+  let owner = 'first-member';
+  let generation = 'a'.repeat(64);
+  const marketRequests = [];
+  const host = surfaceHost(
+    async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/shell/status'))
+        return response(200, {
+          loggedIn: !!owner,
+          platform: owner ? 'authenticated' : 'signed_out',
+          account: owner && { subject: owner, catalogGeneration: generation },
+        });
+      if (path.endsWith('/uac/status'))
+        return response(200, { available: false });
+      if (path.endsWith('/bootstrap')) return response(200, localBoot(true));
+      if (path.endsWith('/catalog/installations'))
+        return Response.json({ items: [], identity: { ownerId: owner } });
+      if (path.endsWith('/catalog/local-inventory'))
+        return Response.json({ localResources: [] });
+      if (path.endsWith('/catalog/packages')) {
+        const scope = new globalThis.Headers(init.headers);
+        marketRequests.push([
+          scope.get('x-auriga-catalog-owner'),
+          scope.get('x-auriga-catalog-generation'),
+        ]);
+        return Response.json({
+          total: 1,
+          items: [
+            {
+              id: '01900000-0000-7000-8000-000000000001',
+              name: 'Market ' + generation[0],
+              kind: 'plugin',
+              tenantId: '01900000-0000-7000-8000-000000000002',
+              ownerId: '01900000-0000-7000-8000-000000000003',
+              revision: 1,
+              enabled: true,
+            },
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    },
+    { defined: false, url: 'http://127.0.0.1:12345/' },
+  );
+  try {
+    const main = host.mount('main');
+    await flush();
+    const script = host.document.querySelector('script[data-auriga-panel]');
+    assert.ok(script);
+    vm.runInNewContext(source.replace(/export\s*\{[^}]*\};?\s*$/, ''), {
+      HTMLElement: host.window.HTMLElement,
+      customElements: host.window.customElements,
+      document: host.document,
+      CustomEvent: host.window.CustomEvent,
+      ShadowRoot: host.window.ShadowRoot,
+      AbortController: globalThis.AbortController,
+      AbortSignal: globalThis.AbortSignal,
+      URLSearchParams: globalThis.URLSearchParams,
+      setTimeout,
+      clearTimeout,
+    });
+    host.completeScript(
+      script,
+      host.window.customElements.get('auriga-team-panel'),
+    );
+    await clickTab(main, 'market');
+    const panel = main.root.querySelector('auriga-team-panel');
+    const update = async (nextOwner, nextGeneration) => {
+      owner = nextOwner;
+      generation = nextGeneration;
+      host.expire(4000);
+      await flush();
+    };
+    const expectMarket = () => {
+      assert.equal(main.root.querySelector('auriga-team-panel'), panel);
+      assert.equal(
+        main.root.querySelector('#auriga-panel-market').hidden,
+        false,
+      );
+      assert.equal(
+        panel.shadowRoot.querySelector('.resource-heading h3')?.textContent,
+        'Market ' + generation[0],
+      );
+      assert.deepEqual(marketRequests.at(-1), [owner, generation]);
+    };
+    expectMarket();
+    await update('second-member', 'b'.repeat(64));
+    expectMarket();
+    await update(null, generation);
+    assert.equal(panel.shadowRoot.querySelector('.resource-card'), null);
+    await update('second-member', 'c'.repeat(64));
+    expectMarket();
+    main.close();
+  } finally {
+    host.dispose();
     host.close();
   }
 });

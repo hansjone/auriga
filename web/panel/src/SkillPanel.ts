@@ -1442,7 +1442,7 @@ export class SkillPanel {
     );
     button.onclick = () => {
       if (this.desktop) {
-        void this.desktop.star(pack).catch(() => undefined);
+        void this.desktop.star(pack, this.selected).catch(() => undefined);
         return;
       }
       void this.run(async () => {
@@ -1459,6 +1459,7 @@ export class SkillPanel {
           item.id === pack.id ? updated : item,
         );
         if (this.selected?.id === pack.id) this.selected = updated;
+        await this.load({ force: true });
       });
     };
     return button;

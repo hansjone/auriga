@@ -1882,52 +1882,52 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         };
         let panelPending;
         const ensurePanel = (boot, signal) => {
+          if (disposed || signal.aborted) return Promise.reject(failure());
           const identity = `${boot.source}:${boot.entry}:${boot.integrity}`;
-          if (panelPending)
-            return panelPending.identity === identity
-              ? panelPending.promise
-              : Promise.reject(failure('verification'));
-          const existing = customElements.get(ELEMENT);
-          if (existing)
-            return loadedPanels.get(existing) === identity
-              ? Promise.resolve()
-              : Promise.reject(failure('verification'));
-          // A fresh URL fragment isolates this attempt in the browser module map.
-          // The network resource and its manifest SRI remain unchanged.
-          const moduleURL = new URL(boot.entry);
-          moduleURL.hash =
-            'auriga-' +
-            Array.from(window.crypto.getRandomValues(new Uint32Array(4)), (n) =>
-              n.toString(16),
-            ).join('-');
-          const pending = { identity, promise: undefined };
-          panelPending = pending;
-          pending.promise = new Promise((resolve, reject) => {
+          let pending = panelPending;
+          if (pending && pending.identity !== identity)
+            return Promise.reject(failure('verification'));
+          let script;
+          if (!pending) {
+            const existing = customElements.get(ELEMENT);
+            if (existing)
+              return loadedPanels.get(existing) === identity
+                ? Promise.resolve()
+                : Promise.reject(failure('verification'));
+            // A fresh URL fragment isolates this attempt in the browser module map.
+            // The network resource and its manifest SRI remain unchanged.
+            const moduleURL = new URL(boot.entry);
+            moduleURL.hash =
+              'auriga-' +
+              Array.from(
+                window.crypto.getRandomValues(new Uint32Array(4)),
+                (n) => n.toString(16),
+              ).join('-');
             const el = document.createElement('script');
             el.type = 'module';
             el.src = moduleURL.href;
             el.integrity = boot.integrity;
             el.crossOrigin = 'anonymous';
             el.dataset.aurigaPanel = '';
+            const waiters = new Set();
             const finish = (error) => {
-              if (!scripts.has(el)) return;
-              scripts.delete(el);
+              if (!scripts.delete(el)) return;
+              panelPending = undefined;
               clearTimer(timer);
               el.onload = null;
               el.onerror = null;
               el.remove();
-              signal.removeEventListener('abort', el.cancel);
-              if (error) reject(error);
-              else resolve();
+              for (const settle of waiters) settle(error);
             };
-            const timer = later(() => finish(failure()), 10_000);
+            const cancel = () => finish(failure());
+            const timer = later(cancel, 10_000);
             scripts.add(el);
             el.onload = async () => {
               try {
                 // onload proves this exact URL passed browser SRI. Import the same
                 // cached module namespace, never a second unverified module URL.
                 const module = await import(moduleURL.href);
-                if (!scripts.has(el) || disposed || signal.aborted) return;
+                if (!scripts.has(el) || disposed) return;
                 const Constructor = module.AurigaTeamPanel;
                 if (
                   typeof Constructor !== 'function' ||
@@ -1941,14 +1941,26 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 finish(failure('verification'));
               }
             };
-            el.onerror = () => finish(failure());
-            el.cancel = () => finish(failure());
-            signal.addEventListener('abort', el.cancel, { once: true });
-            document.head.append(el);
-          }).finally(() => {
-            if (panelPending === pending) panelPending = undefined;
+            el.onerror = cancel;
+            el.cancel = cancel;
+            panelPending = pending = { identity, waiters, cancel };
+            script = el;
+          }
+          return new Promise((resolve, reject) => {
+            const settle = (error) => {
+              signal.removeEventListener('abort', abort);
+              pending.waiters.delete(settle);
+              if (error) reject(error);
+              else resolve();
+            };
+            const abort = () => {
+              settle(failure());
+              if (pending.waiters.size === 0) pending.cancel();
+            };
+            pending.waiters.add(settle);
+            signal.addEventListener('abort', abort, { once: true });
+            if (script) document.head.append(script);
           });
-          return pending.promise;
         };
 
         const useHostState = () => {
@@ -6200,9 +6212,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               setAuthRequired(false);
           }, [shell]);
           React.useEffect(() => {
-            if (tab === 'market' || tab === 'mine')
-              panelElement?.showTab?.(tab);
-          }, [tab, boot]);
+            if (
+              resourcesReady &&
+              panelElement?.context &&
+              !panelElement.hidden &&
+              (tab === 'market' || tab === 'mine')
+            )
+              panelElement.showTab?.(tab);
+          }, [
+            tab,
+            boot,
+            catalogSession,
+            resourcesReady,
+            showMinePanel,
+            !!desktop?.required,
+          ]);
           React.useEffect(() => {
             let cancelled = false;
             const refreshBadge = () => {

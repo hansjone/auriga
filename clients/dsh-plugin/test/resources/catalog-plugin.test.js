@@ -148,7 +148,13 @@ test('native adapter exposes inventory/observe/install and lets native installat
       },
     }),
   });
-  assert.deepEqual(Object.keys(host).sort(), ['install', 'list', 'observe']);
+  assert.deepEqual(Object.keys(host).sort(), [
+    'install',
+    'invalidate',
+    'list',
+    'observe',
+    'snapshot',
+  ]);
   await host.install(join(tmpdir(), 'example.tgz'), 'example');
   assert.equal(calls.length, 1);
   assert.equal(Object.hasOwn(calls[0].options, 'enabled'), false);
@@ -427,3 +433,86 @@ test('plugin ledger list returns while native reconciliation is still pending', 
     await service.reconcile({ changed: true });
   }
 });
+
+for (const keepIdentity of [true, false])
+  test(
+    keepIdentity
+      ? 'background reporting converges after native removal overtakes an in-flight report'
+      : 'an invalidated background report cannot reconcile after identity closes',
+    async (t) => {
+      const f = catalogFixture(t, undefined, {
+        kind: 'plugin',
+        desktop: false,
+      });
+      // The pre-dispatch ledger already said removed. Reusing that snapshot
+      // would suppress the correction after the delayed applied report lands.
+      f.setRow({ ...f.getRow(), state: 'removed' });
+      const outbound = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const reconciled = Promise.withResolvers();
+      const reports = [];
+      let installed = true;
+      let ledgerReads = 0;
+      const service = catalogService({
+        ...f,
+        home: undefined,
+        privateSkills: {},
+        host: {},
+        pluginHost: {
+          observe: async () =>
+            installed
+              ? {
+                  state: 'installed',
+                  installed: true,
+                  enabled: true,
+                  active: true,
+                  version: f.manifest.version,
+                }
+              : { state: 'not_installed', installed: false },
+        },
+        fetchImpl: async (url, init) => {
+          if (url.pathname.endsWith('/member/installations')) ledgerReads++;
+          if (!url.pathname.endsWith('/installation-reports'))
+            return f.fetchImpl(url, init);
+          const { state } = JSON.parse(init.body);
+          reports.push(state);
+          if (state === 'applied') {
+            outbound.resolve();
+            await release.promise;
+          }
+          const response = await f.fetchImpl(url, init);
+          if (state === 'removed') reconciled.resolve();
+          return response;
+        },
+      });
+      try {
+        await service.list();
+        assert.equal(
+          await Promise.race([
+            outbound.promise.then(() => true),
+            setImmediate(false),
+          ]),
+          true,
+        );
+        installed = false;
+        service.invalidatePluginSync();
+        if (!keepIdentity) f.setCurrent(undefined);
+        release.resolve();
+        assert.equal(
+          await Promise.race([
+            reconciled.promise.then(() => true),
+            setImmediate(false),
+          ]),
+          keepIdentity,
+        );
+        assert.deepEqual(
+          reports,
+          keepIdentity ? ['applied', 'removed'] : ['applied'],
+        );
+        assert.equal(f.getRow().state, keepIdentity ? 'removed' : 'applied');
+        assert.equal(ledgerReads, keepIdentity ? 2 : 1);
+      } finally {
+        release.resolve();
+      }
+    },
+  );
