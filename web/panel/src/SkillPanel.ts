@@ -105,6 +105,19 @@ export class SkillPanel {
   private source = new Map<string, string>();
   private searchTimer?: ReturnType<typeof setTimeout>;
   private searchSeq = 0;
+  private paused = false;
+  private scrollPosition?: { key: string; top: number };
+  private get scrollKey() {
+    return this.selected?.id ?? this.renderedMarketKey ?? 'mine';
+  }
+  private trackScroll = (event: Event) => {
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      target.matches('.cards, .resource-detail')
+    )
+      this.scrollPosition = { key: this.scrollKey, top: target.scrollTop };
+  };
   constructor(
     private root: HTMLElement,
     private context: PanelContext,
@@ -114,14 +127,33 @@ export class SkillPanel {
     private actionsHost?: HTMLElement,
     private onMarketKind?: (kind: 'all' | 'plugin' | 'skill') => void,
   ) {
+    this.root.addEventListener('scroll', this.trackScroll, true);
     if (desktop) {
       this.controller = new AbortController();
       desktop.listeners.add(this.syncDesktop);
-      desktop.prefetch();
+      this.revalidate();
       this.syncDesktop();
     } else void this.load();
   }
+  pause() {
+    this.paused = true;
+    if (this.sortMenuOpen) this.closeSortMenu();
+  }
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.desktop) this.syncDesktop();
+    const scroll = this.root.querySelector('.cards, .resource-detail');
+    if (scroll && this.scrollPosition?.key === this.scrollKey)
+      scroll.scrollTop = this.scrollPosition.top;
+    this.revalidate();
+  }
+  revalidate() {
+    if (this.mine) void this.desktop?.prefetch();
+    else void this.desktop?.refresh(undefined, this.marketQuery(), false);
+  }
   dispose() {
+    this.root.removeEventListener('scroll', this.trackScroll, true);
     this.desktop?.listeners.delete(this.syncDesktop);
     this.closeSortMenu(false);
     if (this.searchTimer) clearTimeout(this.searchTimer);
@@ -166,6 +198,7 @@ export class SkillPanel {
   private refreshDisabled = new Map<HTMLButtonElement, boolean>();
 
   private syncDesktop = () => {
+    if (this.paused) return;
     const desktop = this.desktop!;
     const snapshot = desktop.snapshot;
     // Snapshots and version pages are replaced, not mutated. A progress tick
@@ -2577,6 +2610,8 @@ export class SkillPanel {
       this.desktop?.loading || this.desktop?.stale
     );
     const marketList = !this.mine && !this.selected;
+    const detailScroll =
+      this.root.querySelector('.resource-detail')?.scrollTop ?? 0;
     const rootNode = this.root.getRootNode();
     const active =
       typeof ShadowRoot !== 'undefined' && rootNode instanceof ShadowRoot
@@ -2703,6 +2738,8 @@ export class SkillPanel {
     }
     if (this.selected && !this.mine) {
       this.renderMarketDetail(this.selected);
+      const detail = this.root.querySelector('.resource-detail');
+      if (detail) detail.scrollTop = detailScroll;
       this.syncPluginProgress();
     } else {
       const cards = element('div', undefined, 'cards');

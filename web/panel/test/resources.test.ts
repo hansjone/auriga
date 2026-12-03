@@ -12,7 +12,10 @@ const id = (n: number) =>
   `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const wrappers: NativeWrapper[] = [];
 afterEach(() => {
-  wrappers.splice(0).forEach((w) => w.unmount());
+  wrappers.splice(0).forEach((w) => {
+    w.element.destroy();
+    w.unmount();
+  });
   AurigaTeamPanel.clearCatalog({ ownerId: desktopOwner.ownerId });
   AurigaTeamPanel.clearCatalog({
     ownerId: desktopOwner.ownerId,
@@ -1488,7 +1491,10 @@ it('offers a working retry after background busy recovery is exhausted', async (
       false,
     );
   } finally {
-    wrappers.splice(0).forEach((w) => w.unmount());
+    wrappers.splice(0).forEach((w) => {
+      w.element.destroy();
+      w.unmount();
+    });
     AurigaTeamPanel.clearCatalog({ ownerId: desktopOwner.ownerId });
     vi.useRealTimers();
   }
@@ -2262,13 +2268,15 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).toContain(f.pack.name);
       expect(w.text()).not.toContain(other.pack.name);
     });
-    it('cancels a read when the native view disconnects', async () => {
+    it('retains in-flight work on detachment and aborts it on destroy', async () => {
       let signal: AbortSignal | undefined;
       const w = await render(kind, async (_p, i) => {
         signal = i?.signal ?? undefined;
         return new Promise<Response>(() => {});
       });
       w.unmount();
+      expect(signal?.aborted).toBe(false);
+      w.element.destroy();
       expect(signal?.aborted).toBe(true);
     });
     it('rejects malformed policy notices', async () => {
@@ -2430,3 +2438,50 @@ it.each([
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
   },
 );
+
+it('reattaching the same market panel keeps search, scroll and the open detail', async () => {
+  const f = desktopFixture();
+  const w = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    catalogSession: { ownerId: desktopOwner.ownerId },
+    fetch: f.fetch,
+  });
+  try {
+    await flushPromises();
+    const search = w.get('input[type="search"]');
+    await search.setValue('Example');
+    await flushSearch();
+    const cards = w.get('.cards').element;
+    cards.scrollTop = 71;
+    cards.dispatchEvent(new Event('scroll'));
+    const requests = f.requests.length;
+    w.unmount();
+    document.body.append(w.element);
+    await flushPromises();
+    expect(w.get('input[type="search"]').element).toBe(search.element);
+    expect(search.element.value).toBe('Example');
+    expect(w.get('.cards').element).toBe(cards);
+    expect(cards.scrollTop).toBe(71);
+    expect(f.requests).toHaveLength(requests);
+
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    const detail = w.get('.resource-detail').element;
+    const detailText = detail.textContent;
+    detail.scrollTop = 42;
+    detail.dispatchEvent(new Event('scroll'));
+    w.unmount();
+    document.body.append(w.element);
+    await flushPromises();
+    expect(w.get('.resource-detail').text()).toBe(detailText);
+    expect(w.get('.resource-detail').element.scrollTop).toBe(42);
+    w.element.destroy();
+    expect(w.find('.resource-detail').exists()).toBe(false);
+    expect(w.element.context).toBeUndefined();
+  } finally {
+    w.element.destroy();
+    w.unmount();
+  }
+});

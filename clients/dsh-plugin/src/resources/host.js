@@ -27,6 +27,7 @@ export function marketTarballSource(value) {
 import { randomUUID } from 'node:crypto';
 import { refuse } from './trust.js';
 import { nativePluginFailure } from './diagnostics.js';
+import { inventoryReader } from './local-inventory.js';
 
 /**
  * Infer a package name from a module specifier. Path-like or traversal
@@ -57,150 +58,182 @@ export function resourceHost(ctx) {
       refuse('resource.apply_failed');
     return host;
   }
-  return {
-    /** Read native third-party bundles, including disabled/manual installations. */
-    async list() {
-      const rows = await manager().listBundles();
-      if (!Array.isArray(rows)) refuse('resource.apply_failed');
-      const bundles = rows
-        .filter(
-          (row) =>
-            row &&
-            typeof row.name === 'string' &&
-            row.name !== 'auriga-dsh' &&
-            row.official !== true &&
-            !row.name.startsWith('@deepseek-ai/') &&
-            (row.installed === true ||
-              row.availability === 'installation' ||
-              row.availability === 'profile'),
-        )
-        .map((row) => ({
-          name: row.name,
-          ...(typeof row.version === 'string' ? { version: row.version } : {}),
-          ...(typeof row.description === 'string'
-            ? { description: row.description }
-            : {}),
-          ...(typeof row.enabled === 'boolean' ? { enabled: row.enabled } : {}),
-        }));
-      // Hand-written profile patches can load third-party modules without a bundle.
-      const host = manager();
-      if (typeof host.listPlugins === 'function') {
-        const entries = await host.listPlugins();
-        if (!Array.isArray(entries)) refuse('resource.apply_failed');
-        const covered = new Set(
-          rows.flatMap((row) =>
-            (row.rows ?? []).map((/** @type {any} */ item) => item.entryId),
-          ),
+  async function readSnapshot() {
+    const host = manager();
+    const hasEntries = typeof host.listPlugins === 'function';
+    const [rows, entries] = await Promise.all([
+      host.listBundles(),
+      hasEntries ? host.listPlugins() : [],
+    ]);
+    if (!Array.isArray(rows) || !Array.isArray(entries))
+      refuse('resource.apply_failed');
+
+    const byName = new Map();
+    const covered = new Set();
+    for (const row of rows) {
+      if (!row || typeof row.name !== 'string') continue;
+      byName.set(row.name, byName.has(row.name) ? null : row);
+      for (const member of row.rows ?? []) covered.add(member.entryId);
+    }
+    const entriesById = new Map();
+    const entriesByName = new Map();
+    for (const entry of entries) {
+      entriesById.set(
+        entry.entryId,
+        entriesById.has(entry.entryId) ? null : entry,
+      );
+      const name =
+        typeof entry.moduleName === 'string' &&
+        packageNameFromModule(entry.moduleName);
+      if (!name) continue;
+      if (!entriesByName.has(name)) entriesByName.set(name, []);
+      entriesByName.get(name).push(entry);
+    }
+    /** @param {string} name @param {boolean} [authority]
+     * @returns {{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string}} */
+    function observation(name, authority = false) {
+      const row = byName.get(name);
+      if (row === null) return { state: 'unknown' };
+      const members = row?.rows ?? [];
+      if (authority && entriesByName.has(name)) {
+        const owned = new Set(
+          members
+            .map((/** @type {any} */ entry) => entry.entryId)
+            .filter(Boolean),
         );
-        const names = new Set(bundles.map((row) => row.name));
-        for (const entry of entries) {
-          if (
-            covered.has(entry.entryId) ||
-            typeof entry.moduleName !== 'string'
-          )
-            continue;
-          const name = packageNameFromModule(entry.moduleName);
-          if (
-            !name ||
-            name === 'auriga-dsh' ||
-            name.startsWith('@deepseek-ai/') ||
-            names.has(name)
-          )
-            continue;
-          names.add(name);
-          bundles.push({ name, enabled: entry.enabled === true });
-        }
+        if (
+          entriesByName
+            .get(name)
+            .some((/** @type {any} */ entry) => !owned.has(entry.entryId))
+        )
+          return { state: 'unknown' };
       }
-      return bundles;
+      if (!row) return { state: 'not_installed', installed: false };
+      if (typeof row.installed !== 'boolean') return { state: 'unknown' };
+      if (!row.installed && row.availability !== 'installation')
+        return row.enabled || row.error || row.availability !== 'missing'
+          ? { state: 'unknown' }
+          : { state: 'not_installed', installed: false };
+      if (row.enabled && !row.error && members.length && !hasEntries)
+        return { state: 'unknown' };
+      const running =
+        row.enabled && !row.error
+          ? members.map((/** @type {any} */ member) =>
+              entriesById.get(member.entryId),
+            )
+          : [];
+      return {
+        state: 'installed',
+        name,
+        installed: true,
+        version: row.version,
+        enabled: row.enabled,
+        active:
+          running.some((/** @type {any} */ entry) => entry?.enabled === true) &&
+          running.every(
+            (/** @type {any} */ entry) =>
+              entry && (!entry.enabled || entry.fiberPhase === 'active'),
+          ),
+        ...(authority && {
+          owned:
+            row.installed === true &&
+            row.availability === 'profile' &&
+            row.official === false &&
+            row.removable === true &&
+            !row.error,
+          source: marketTarballSource(row.source),
+        }),
+      };
+    }
+    /** @param {string} name */
+    const personal = (name) =>
+      name !== 'auriga-dsh' && !name.startsWith('@deepseek-ai/');
+    const resources = rows
+      .filter(
+        (row) =>
+          row &&
+          typeof row.name === 'string' &&
+          personal(row.name) &&
+          row.official !== true &&
+          (row.installed === true ||
+            ['installation', 'profile'].includes(row.availability)),
+      )
+      .map((row) => ({
+        name: row.name,
+        ...(typeof row.version === 'string' && { version: row.version }),
+        ...(typeof row.description === 'string' && {
+          description: row.description,
+        }),
+        ...(typeof row.enabled === 'boolean' && { enabled: row.enabled }),
+      }));
+    const names = new Set(resources.map((row) => row.name));
+    for (const [name, modules] of entriesByName) {
+      if (!personal(name) || names.has(name)) continue;
+      const entry = modules.find(
+        (/** @type {any} */ module) => !covered.has(module.entryId),
+      );
+      if (entry)
+        resources.push({
+          name,
+          enabled: entry.enabled === true,
+        });
+    }
+    const native = new Map();
+    const eligible = new Map();
+    for (const name of byName.keys()) {
+      native.set(name, observation(name));
+      eligible.set(name, observation(name, true));
+    }
+    return {
+      resources,
+      byName,
+      /** @param {string} name @param {boolean} [authority] */
+      lookup(name, authority = false) {
+        if (authority && !byName.has(name) && entriesByName.has(name))
+          return { state: 'unknown' };
+        return (
+          (authority ? eligible : native).get(name) ?? {
+            state: 'not_installed',
+            installed: false,
+          }
+        );
+      },
+    };
+  }
+  const reader = inventoryReader(readSnapshot);
+  return {
+    snapshot: reader.read,
+    invalidate: reader.invalidate,
+    /** Read native third-party bundles, including disabled/manual installations. */
+    async list(refresh = false) {
+      return (await reader.read(refresh)).resources;
     },
     /** @param {string} name @param {boolean} [authority]
      * @returns {Promise<{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string}>} */
     async observe(name, authority = false) {
       try {
-        const host = manager();
-        const rows = await host.listBundles();
-        if (!Array.isArray(rows)) throw new Error('invalid inventory');
-        const matches = rows.filter((row) => row.name === name);
-        if (matches.length > 1) throw new Error('ambiguous inventory');
-        const row = matches[0];
-        // The bundle API can omit unselected direct dependencies without a
-        // readable bundle declaration. Read the trusted profile manifest only
-        // to veto first install; never use it to grant upgrade authority.
+        const { byName, lookup } = await readSnapshot();
         const profile = process.env.DSH_PROFILE_DIR;
-        if (authority && !row?.installed && profile && isAbsolute(profile)) {
+        // Direct dependencies absent from the public bundle listing can only
+        // veto first install. Upgrade authority always uses a fresh native read.
+        if (
+          authority &&
+          !byName.get(name)?.installed &&
+          profile &&
+          isAbsolute(profile)
+        ) {
           const manifest = parseStrictJson(
             readFileSync(join(profile, 'package.json')),
           );
           if (
             !manifest ||
             typeof manifest !== 'object' ||
-            Array.isArray(manifest)
+            Array.isArray(manifest) ||
+            Object.hasOwn(manifest.dependencies ?? {}, name)
           )
-            throw new Error('invalid profile manifest');
-          if (Object.hasOwn(manifest.dependencies ?? {}, name))
             return { state: 'unknown' };
         }
-        const uncovered = async () => {
-          if (typeof host.listPlugins !== 'function') return false;
-          const entries = await host.listPlugins();
-          if (!Array.isArray(entries)) throw new Error('invalid inventory');
-          const owned = new Set(
-            (row?.rows ?? [])
-              .map((/** @type {any} */ member) => member.entryId)
-              .filter(Boolean),
-          );
-          return entries.some(
-            (entry) =>
-              typeof entry.moduleName === 'string' &&
-              packageNameFromModule(entry.moduleName) === name &&
-              !owned.has(entry.entryId),
-          );
-        };
-        if (authority && (await uncovered())) return { state: 'unknown' };
-        if (!row) return { state: 'not_installed', installed: false };
-        if (typeof row.installed !== 'boolean')
-          throw new Error('invalid inventory');
-        if (!row.installed && row.availability !== 'installation') {
-          if (row.enabled || row.error || row.availability !== 'missing')
-            return { state: 'unknown' };
-          return { state: 'not_installed', installed: false };
-        }
-        let active = false;
-        if (row.enabled && !row.error && row.rows?.length) {
-          const inventory = await host.listPlugins();
-          if (!Array.isArray(inventory)) throw new Error('invalid inventory');
-          /** @type {any[][]} */ const entries = row.rows.map(
-            (/** @type {any} */ member) =>
-              inventory.filter((p) => p.entryId === member.entryId),
-          );
-          active =
-            entries.some(([entry]) => entry?.enabled === true) &&
-            entries.every(
-              ([entry, duplicate]) =>
-                entry &&
-                !duplicate &&
-                (!entry.enabled || entry.fiberPhase === 'active'),
-            );
-        }
-        return {
-          state: 'installed',
-          name: row.name,
-          installed: true,
-          version: row.version,
-          enabled: row.enabled,
-          active,
-          ...(authority
-            ? {
-                owned:
-                  row.installed === true &&
-                  row.availability === 'profile' &&
-                  row.official === false &&
-                  row.removable === true &&
-                  !row.error,
-                source: marketTarballSource(row.source),
-              }
-            : {}),
-        };
+        return lookup(name, authority);
       } catch {
         return { state: 'unknown' };
       }
@@ -270,6 +303,7 @@ export function resourceHost(ctx) {
         if (/** @type {any} */ (error)?.nativePluginOperation) throw error;
         throw nativePluginFailure(undefined, 'install', requestId);
       } finally {
+        reader.invalidate();
         dispose?.();
       }
     },

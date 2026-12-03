@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setImmediate } from 'node:timers/promises';
 import { resourceHost } from '../../src/resources/host.js';
 import { catalogFixture } from './catalog-fixture.js';
 import { catalogService } from './broker-fixture.js';
@@ -78,6 +79,7 @@ test('only explicit install downloads and installs; list and restart never repai
   assert.deepEqual(f.calls, ['install']);
   assert.equal(afterInstall?.items[0]?.state, 'applied');
   f.setActual({ state: 'not_installed', installed: false });
+  await f.service.reconcile({ changed: true });
   const listed = await f.service.list();
   assert.equal(listed.items[0].pluginObservation.state, 'not_installed');
   assert.equal(listed.items[0].state, 'removed');
@@ -95,6 +97,7 @@ test('unknown inventory does not report removed or trust an old installation cla
   const f = setup(t);
   f.setRow({ ...f.getRow(), state: 'applied' });
   f.setActual({ state: 'unknown' });
+  await f.service.reconcile({ changed: true });
   const value = await f.service.list();
   assert.equal(value.items[0].pluginObservation.state, 'unknown');
   assert.equal(value.items[0].state, 'applied');
@@ -115,6 +118,7 @@ test('cloud policy and revoked selection never disable or remove native plugins'
   });
   f.resource.desiredState = 'REMOVED';
   f.resource.enabled = false;
+  await f.service.reconcile({ changed: true });
   const value = await f.service.list();
   assert.equal(value.items[0].state, 'disabled');
   assert.deepEqual(value.blockedPersonalPlugins, []);
@@ -211,7 +215,7 @@ for (const observation of [
     async (t) => {
       const f = setup(t);
       f.setActual(observation);
-      await f.service.list();
+      await f.service.reconcile({ changed: true });
       assert.equal(
         f.requests.some((r) => r.path.endsWith('installation-reports')),
         false,
@@ -314,6 +318,7 @@ test('plugin observation works without storage but explicit install fails closed
     host: {},
     pluginHost: f.pluginHost,
   });
+  await service.reconcile({ changed: true });
   assert.equal(
     (await service.list()).items[0].pluginObservation.state,
     'not_installed',
@@ -384,4 +389,41 @@ test('native restart-required is retained even when native inventory has not app
   assert.equal(result.installation.state, 'pending_restart');
   assert.equal(result.installation.nativeRestartRequired, true);
   assert.equal(result.installation.pluginObservation.state, 'not_installed');
+});
+
+test('plugin ledger list returns while native reconciliation is still pending', async (t) => {
+  const f = catalogFixture(t, undefined, { kind: 'plugin', desktop: false });
+  let release;
+  let entered;
+  const waiting = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const service = catalogService({
+    ...f,
+    home: undefined,
+    privateSkills: {},
+    host: {},
+    pluginHost: {
+      observe: async () => {
+        if (release) return { state: 'unknown' };
+        entered();
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      },
+    },
+  });
+  const listing = service.list();
+  try {
+    await waiting;
+    const winner = await Promise.race([
+      listing.then(() => 'list'),
+      setImmediate('native-blocked'),
+    ]);
+    assert.equal(winner, 'list');
+  } finally {
+    release?.({ state: 'unknown' });
+    await listing;
+    await service.reconcile({ changed: true });
+  }
 });

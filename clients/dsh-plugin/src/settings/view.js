@@ -402,7 +402,7 @@ const messages = {
   },
 };
 
-/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void}} ports */
+/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined]}} ports */
 export function createSettingsView(
   React,
   {
@@ -412,8 +412,11 @@ export function createSettingsView(
     openLogin,
     subscribeIdentity,
     identityChanged,
+    beginShellSignOut,
+    useLocalStatus,
   },
 ) {
+  const useStatus = useLocalStatus ?? (() => []);
   const h = React.createElement;
   const ui = createSettingsUI(React);
   const {
@@ -1356,11 +1359,11 @@ export function createSettingsView(
   ) {
     const t = messages[locale?.startsWith('zh') ? 'zh' : 'en'];
     const [state, setState] = React.useState(null),
-      [account, setAccount] = React.useState(null);
-    const [localUac, setLocalUac] = React.useState(null);
+      [fallbackAccount, setAccount] = React.useState(null);
+    const [fallbackUac, setLocalUac] = React.useState(null);
     const [address, setAddress] = React.useState(''),
       [notice, setNotice] = React.useState(''),
-      [statusError, setStatusError] = React.useState('');
+      [fallbackStatusError, setStatusError] = React.useState('');
     const [settingsReadError, setSettingsReadError] = React.useState('');
     const [controlText, setControlText] = React.useState('');
     const [controlFile, setControlFile] = React.useState(
@@ -1368,7 +1371,7 @@ export function createSettingsView(
     );
     const [controlReceipt, setControlReceipt] = React.useState(null);
     const [busy, setBusy] = React.useState(false);
-    const [revision, reload] = React.useReducer(
+    const [revision, reloadSettings] = React.useReducer(
       (/** @type {number} */ n) => n + 1,
       0,
     );
@@ -1388,7 +1391,7 @@ export function createSettingsView(
             accountLoggedInRef.current = false;
             setAccount(null);
           }
-          reload();
+          reloadSettings();
         }),
       [],
     );
@@ -1404,6 +1407,28 @@ export function createSettingsView(
     const isAdmissionDenial = (/** @type {any} */ error) =>
       ['auth', 'forbidden'].includes(error?.message);
     const managed = state?.mode === 'managed' || boot?.mode === 'managed';
+    const [sharedAccount, refreshShell, , sharedError] = useStatus(
+      'auriga/shell/status',
+      5000,
+      true,
+    );
+    const [sharedUac, refreshUac] = useStatus(
+      'auriga/uac/status',
+      15000,
+      !managed,
+    );
+    const account = useLocalStatus ? sharedAccount : fallbackAccount;
+    const localUac = managed ? null : useLocalStatus ? sharedUac : fallbackUac;
+    const reload = () => {
+      reloadSettings();
+      void refreshShell?.();
+      if (!managed) void refreshUac?.();
+    };
+    const statusError = useLocalStatus
+      ? sharedError
+        ? explain(new Error(sharedError))
+        : ''
+      : fallbackStatusError;
     const readState = async (setInitialAddress = true, isLive = () => true) => {
       const seq = ++stateSeqRef.current;
       const current = () => isLive() && seq === stateSeqRef.current;
@@ -1421,6 +1446,7 @@ export function createSettingsView(
           if (current()) setSettingsReadError(explain(error));
           throw error;
         });
+      if (useLocalStatus) return settingsRead;
       const accountRead = (async () => {
         try {
           const identity = await call('auriga/shell/status', undefined, {
@@ -1495,7 +1521,7 @@ export function createSettingsView(
       };
     }, [revision, locale, managed]);
     React.useEffect(() => {
-      if (managed) return;
+      if (managed || useLocalStatus) return;
       let live = true;
       let reading = false;
       const update = async () => {
@@ -1675,14 +1701,16 @@ export function createSettingsView(
         const tasks = [];
         if (localSignedIn)
           tasks.push(call('auriga/uac/logout', {}, { csrf: localUac.csrf }));
-        if (loggedIn)
+        if (loggedIn) {
+          const release = beginShellSignOut?.();
           tasks.push(
             call(
               'auriga/shell/command',
               { action: 'logout' },
               { csrf: account.csrf },
-            ),
+            ).finally(release),
           );
+        }
         const results = await Promise.allSettled(tasks);
         reload();
         const failed = results.find((result) => result.status === 'rejected');

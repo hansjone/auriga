@@ -1,4 +1,4 @@
-﻿import { readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
@@ -24,6 +24,7 @@ export function surfaceHost(
 ) {
   const dom = new JSDOM('<html><head></head><body></body></html>', {
     url,
+    pretendToBeVisual: true,
   });
   const { window } = dom;
   const { document } = window;
@@ -340,6 +341,7 @@ export function surfaceHost(
     }
     // Reconcile by index, but reuse function-component instances when a
     // preceding sibling is inserted/removed (index-only patch would remount).
+    if (props.className === 'auriga-panel-mount') return node;
     const previous = [...node.childNodes];
     const claimed = new Set();
     const takeMatch = (child, preferred) => {
@@ -754,7 +756,7 @@ export function surfaceHost(
       },
     },
   };
-  const dispose = plugin.apply(ctx);
+  let dispose = plugin.apply(ctx);
   const host = {
     document,
     window,
@@ -795,6 +797,11 @@ export function surfaceHost(
           if (!timer.repeat) counts.timers.delete(id);
           timer.fn();
         }
+    },
+    reapply() {
+      host.dispose();
+      disposals.length = 0;
+      dispose = plugin.apply(ctx);
     },
     dispose() {
       dispose();

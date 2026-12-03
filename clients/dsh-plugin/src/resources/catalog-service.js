@@ -16,6 +16,7 @@ import {
   matchesPluginRelease,
 } from './plugin-release-gate.js';
 import { marketTarballSource } from './host.js';
+import { inventoryTtl } from './local-inventory.js';
 import { higherPluginVersion, marketPluginName } from './plugin-version.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -67,7 +68,7 @@ export async function waitForHostAvailability(available, check, timing = {}) {
     }
   }
 }
-/** @param {{runtime:any,current:()=>any,home?:string,privateSkills:any,host:any,pluginHost?:any,trustFile?:string,roots?:()=>Promise<any>,fetchImpl?:typeof fetch,desktop?:ReturnType<typeof desktopSkills>,now?:()=>number}} options */
+/** @param {{runtime:any,current:()=>any,home?:string,privateSkills:any,host:any,pluginHost?:any,invalidateInventory?:()=>void,trustFile?:string,roots?:()=>Promise<any>,fetchImpl?:typeof fetch,desktop?:ReturnType<typeof desktopSkills>,now?:()=>number}} options */
 export function catalogService(options) {
   const who = catalogIdentity(options.runtime),
     cloud = !!options.runtime.resourceIdentity;
@@ -154,7 +155,10 @@ export function catalogService(options) {
   /** @type {Promise<any>|undefined} */ let listing;
   /** @template T @param {()=>Promise<T>} work @param {boolean} [mutation] */
   function serial(work, mutation = true) {
-    if (mutation) listing = undefined;
+    if (mutation) {
+      listing = undefined;
+      invalidatePluginSync();
+    }
     const result = tail.then(work);
     tail = result.catch(() => {});
     return result;
@@ -489,12 +493,16 @@ export function catalogService(options) {
   /** Native observations are facts; cloud selection and old ledgers never repair them. */
   const pluginNames = new Map();
   /** @param {any[]} rows @param {{allowInstalling?:boolean}} [optionsOverride] */
+  /** @param {any[]} rows @param {{allowInstalling?:boolean,check?:()=>void,batch?:any}} [optionsOverride] */
   async function syncPlugins(rows, optionsOverride = {}) {
     if (cloud) return;
+    const guard = optionsOverride.check ?? api.check;
+    const batch = optionsOverride.batch;
     const allowInstalling = optionsOverride.allowInstalling === true;
     for (const row of rows.filter(
       (r) => r.resource.identity.kind === 'plugin',
     )) {
+      guard();
       delete row.nativeResourceId;
       if (
         !allowInstalling &&
@@ -506,7 +514,10 @@ export function catalogService(options) {
       try {
         const receipt =
           options.home &&
-          (await reconcilePluginRelease(row.resource.identity.packageId));
+          (await reconcilePluginRelease(
+            row.resource.identity.packageId,
+            guard,
+          ));
         const outcome = currentPluginOutcome(receipt, row);
         if (outcome?.origin === options.runtime.config.platformOrigin)
           nativeOutcome = outcome;
@@ -536,12 +547,9 @@ export function catalogService(options) {
           pluginNames.set(packageId, name);
           // Exact manifest/native package identity, not a display-name claim.
           row.nativeResourceId = 'plugin:' + name;
-          actual = (await options.pluginHost.observe(
-            name,
-            !!nativeOutcome,
-          )) ?? {
-            state: 'unknown',
-          };
+          actual = (batch === undefined
+            ? await options.pluginHost.observe(name, !!nativeOutcome)
+            : batch?.lookup(name, !!nativeOutcome)) ?? { state: 'unknown' };
           actual = {
             ...actual,
             state:
@@ -556,6 +564,7 @@ export function catalogService(options) {
       } catch {
         /* Unknown is not proof of absence, including lost cloud access. */
       }
+      guard();
       const { source, owned, ...observation } = actual;
       row.pluginObservation = observation;
       if (row.pluginFailure || row.nativeRestartRequired) continue;
@@ -633,6 +642,124 @@ export function catalogService(options) {
       row.state = state;
     }
   }
+  let pluginSyncEpoch = 0;
+  /** @type {Promise<void>|undefined} */ let pluginSyncTask;
+  /** @type {{key:string,rows:any[],epoch:number}|undefined} */ let pluginSyncNext;
+  /** @type {{rows:Map<string,any>,expires:number}|undefined} */ let pluginSyncResult;
+  /** @type {{key:string,epoch:number}|undefined} */ let pluginSyncWork;
+  const invalidatePluginSync = () => {
+    pluginSyncEpoch++;
+    pluginSyncNext = pluginSyncResult = undefined;
+  };
+  /** @param {any} row */
+  const pluginRowKey = (row) =>
+    canonicalize([
+      row.resource.identity,
+      row.installationRevision,
+      row.selectionRevision,
+      row.generation,
+      row.resource.desiredState ?? null,
+    ]);
+  /** @param {{key:string,rows:any[],epoch:number}} work */
+  function queuePluginSync({ key, rows, epoch }) {
+    const check = () => {
+      api.check();
+      if (epoch !== pluginSyncEpoch) refuse('common.conflict');
+    };
+    pluginSyncWork = { key, epoch };
+    pluginSyncTask = Promise.resolve()
+      .then(async () => {
+        check();
+        const batch = await options.pluginHost?.snapshot?.().catch(() => null);
+        const synchronized = cloneListing(rows);
+        await syncPlugins(synchronized, { check, batch });
+        check();
+        pluginSyncResult = {
+          rows: new Map(
+            rows.map((row, index) => {
+              const {
+                state,
+                nativeResourceId,
+                pluginObservation,
+                reportPending,
+                nativeRestartRequired,
+              } = synchronized[index];
+              return [
+                pluginRowKey(row),
+                {
+                  fromState: row.state,
+                  state,
+                  nativeResourceId,
+                  pluginObservation,
+                  reportPending,
+                  nativeRestartRequired,
+                },
+              ];
+            }),
+          ),
+          expires: now() + inventoryTtl,
+        };
+      })
+      .catch((error) => {
+        diagnoseResource(error, 'catalog');
+      })
+      .finally(() => {
+        pluginSyncTask = undefined;
+        pluginSyncWork = undefined;
+        const next = pluginSyncNext;
+        pluginSyncNext = undefined;
+        if (next && next.epoch === pluginSyncEpoch) queuePluginSync(next);
+      });
+  }
+  /** @param {any[]} items */
+  function pluginSnapshot(items) {
+    const rows = items.filter(
+      (row) =>
+        row.resource.identity.kind === 'plugin' &&
+        !installingPlugins.has(row.resource.identity.packageId),
+    );
+    if (cloud || !rows.length) return items;
+    const cached = pluginSyncResult;
+    if (
+      !cached ||
+      now() >= cached.expires ||
+      rows.some((row) => {
+        const observation = cached.rows.get(pluginRowKey(row));
+        return (
+          !observation ||
+          (row.state !== observation.fromState &&
+            row.state !== observation.state)
+        );
+      })
+    ) {
+      const key = rows
+        .map((row) => pluginRowKey(row) + ':' + row.state)
+        .sort()
+        .join('\n');
+      const work = { key, rows: cloneListing(rows), epoch: pluginSyncEpoch };
+      if (!pluginSyncTask) queuePluginSync(work);
+      else
+        pluginSyncNext =
+          pluginSyncWork?.key === key && pluginSyncWork.epoch === work.epoch
+            ? undefined
+            : work;
+    }
+    return items.map((row) => {
+      if (
+        row.resource.identity.kind !== 'plugin' ||
+        installingPlugins.has(row.resource.identity.packageId)
+      )
+        return row;
+      const cachedRow = cached?.rows.get(pluginRowKey(row));
+      if (!cachedRow) return row;
+      const { fromState, state, ...observed } = cachedRow;
+      return {
+        ...row,
+        ...observed,
+        state: row.state === fromState ? state : row.state,
+      };
+    });
+  }
   async function enforcePersonalPolicy() {
     // Cloud policy controls downloads/uploads, never the user's DSH profile.
     return { blocked: [], restartRequired: false };
@@ -666,13 +793,14 @@ export function catalogService(options) {
   /** Bind prior admitted market provenance to fresh native inventory. Cloud
    * selections/observational reports alone do not prove an Auriga install.
    * @param {string} packageId @param {string} name @param {string} version
-   * @param {any} receipt @param {boolean} [readHistoricalManifest] */
+   * @param {any} receipt @param {boolean} [readHistoricalManifest] @param {any} [observed] */
   async function upgradePrior(
     packageId,
     name,
     version,
     receipt,
     readHistoricalManifest = true,
+    observed,
   ) {
     if (!receipt || !marketPluginName(name) || !options.pluginHost)
       refuse('resource.state_conflict');
@@ -683,7 +811,7 @@ export function catalogService(options) {
         market.name !== name)
     )
       refuse('resource.state_conflict');
-    const actual = await options.pluginHost.observe(name, true);
+    const actual = observed ?? (await options.pluginHost.observe(name, true));
     const source = marketTarballSource(actual?.source);
     if (
       actual?.state !== 'installed' ||
@@ -737,15 +865,15 @@ export function catalogService(options) {
   const upgradeReceipt = (packageId) =>
     readPluginReleaseReceipt(receiptOptions(packageId)) ??
     readLegacyPluginReceipt(receiptOptions(packageId));
-  /** @param {string} packageId */
-  async function reconcilePluginRelease(packageId) {
+  /** @param {string} packageId @param {()=>void} [check] */
+  async function reconcilePluginRelease(packageId, check = api.check) {
     const scope = receiptOptions(packageId);
     const origin = options.runtime.config.platformOrigin;
     const intent = readPendingPluginRelease(scope);
     if (intent?.market.origin === origin && options.pluginHost) {
       const actual = await options.pluginHost.observe(intent.market.name, true);
       if (matchesPluginRelease(intent.market, actual)) {
-        api.check();
+        check();
         const gate = await openPluginReleaseGate(scope);
         try {
           const pending = gate.pending();
@@ -754,7 +882,7 @@ export function catalogService(options) {
               pending.market.name,
               true,
             );
-            api.check();
+            check();
             await gate.settle(fresh, origin);
           }
         } finally {
@@ -1093,6 +1221,7 @@ export function catalogService(options) {
   return {
     who,
     cloud,
+    invalidatePluginSync,
     pluginOperation() {
       api.check();
       if (activePlugin) return activePlugin;
@@ -1111,7 +1240,7 @@ export function catalogService(options) {
     async annotatePluginUpgrades(value, pathname) {
       const [, routePackageId, versions] = pathname.split('/');
       const rows = Array.isArray(value.items) ? value.items : [value];
-      if (cloud || !options.home || !options.pluginHost) return;
+      if (cloud || !options.pluginHost) return;
       let versionPack;
       if (versions === 'versions' && uuid(routePackageId)) {
         try {
@@ -1122,6 +1251,16 @@ export function catalogService(options) {
           return;
         }
       }
+      if (
+        !versionPack &&
+        !rows.some((/** @type {any} */ row) => row?.kind === 'plugin')
+      )
+        return;
+      const snapshot = await options.pluginHost
+        .snapshot?.()
+        .catch(() => undefined);
+      api.check();
+      if (!snapshot) return;
       for (const row of rows) {
         try {
           const pack = versions ? versionPack : row;
@@ -1134,7 +1273,7 @@ export function catalogService(options) {
             installingPlugins.has(packageId)
           )
             continue;
-          const receipt = upgradeReceipt(packageId);
+          const receipt = options.home ? upgradeReceipt(packageId) : undefined;
           const detail =
             versions || pathname !== 'packages'
               ? versions
@@ -1154,7 +1293,7 @@ export function catalogService(options) {
           if (!marketPluginName(name)) continue;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
-          const actual = await options.pluginHost.observe(name);
+          const actual = snapshot.lookup(name);
           if (actual) {
             const {
               state,
@@ -1181,6 +1320,7 @@ export function catalogService(options) {
             version,
             receipt,
             pathname !== 'packages' && !Array.isArray(value.items),
+            snapshot.lookup(name, true) ?? { state: 'unknown' },
           );
           row.packageName = name;
           row.upgradeAvailable = true;
@@ -1213,6 +1353,7 @@ export function catalogService(options) {
         // Apply the persisted restriction before any potentially failing refresh.
         const cachedPersonal = await enforcePersonalPolicy();
         let items;
+        const personalPluginsAllowed = api.personalPluginsAllowed();
         try {
           items = await api.list();
         } catch (error) {
@@ -1237,7 +1378,11 @@ export function catalogService(options) {
           }
           throw error;
         }
-        await syncPlugins(items);
+        if (personalPluginsAllowed !== api.personalPluginsAllowed()) {
+          invalidatePluginSync();
+          options.invalidateInventory?.();
+        }
+        items = pluginSnapshot(items);
         let hostBusy = false;
         /** @type {ReturnType<ReturnType<typeof desktopSkills>['awaitingGuardian']> | undefined} */
         let waiting;
@@ -1375,8 +1520,14 @@ export function catalogService(options) {
         backoffBypassed = true;
       } else backoffBypassed = false;
       if (!changed && now() < nextRefresh) return;
+      if (changed) {
+        invalidatePluginSync();
+        options.pluginHost?.invalidate?.();
+      }
       try {
         const result = await this.list();
+        while (pluginSyncTask) await pluginSyncTask;
+        api.check();
         if (result.offline)
           throw Object.assign(new Error('offline'), {
             code: 'common.unavailable',
@@ -1613,6 +1764,8 @@ export function catalogService(options) {
                   }
                 } finally {
                   installingPlugins.delete(pkgId);
+                  invalidatePluginSync();
+                  options.invalidateInventory?.();
                   if (activePlugin?.packageId === pkgId)
                     activePlugin = undefined;
                 }
