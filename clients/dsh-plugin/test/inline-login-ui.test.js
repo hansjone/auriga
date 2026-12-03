@@ -87,16 +87,15 @@ async function fixture(http, options = {}) {
       URL,
       AbortController,
       customElements: dom.window.customElements,
-      setTimeout: options.controlTimeouts
-        ? (fn, ms) => {
-            const id = ++timeoutId;
-            timeouts.set(id, { fn, ms });
-            return id;
-          }
-        : setTimeout,
-      clearTimeout: options.controlTimeouts
-        ? (id) => timeouts.delete(id)
-        : clearTimeout,
+      setTimeout(fn, ms) {
+        if (!options.controlTimeouts && ms !== 15000) return setTimeout(fn, ms);
+        const id = ++timeoutId;
+        timeouts.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeout(id) {
+        if (!timeouts.delete(id) && !options.controlTimeouts) clearTimeout(id);
+      },
       setInterval: (fn, ms) => {
         const id = ++intervalId;
         intervals.set(id, { fn, ms });
@@ -275,6 +274,12 @@ async function fixture(http, options = {}) {
     },
     intervals,
     timeouts,
+    pollStatus() {
+      for (const [id, timer] of [...timeouts]) {
+        if (timer.ms !== 15000) continue;
+        this.fireTimeout(id);
+      }
+    },
     fireTimeout(id) {
       const timer = timeouts.get(id);
       assert.ok(timer, 'the component must have scheduled this timeout');
@@ -1279,7 +1284,7 @@ test('account launcher retries a failed image and reuses only the current verifi
       loginAt: '2026-11-29T05:00:00.000Z',
       avatarUrl: 'https://profile.example.com/alice.png',
     };
-    for (const timer of f.intervals.values()) timer.fn();
+    f.pollStatus();
     await new Promise((resolve) => setImmediate(resolve));
     const signed = await f.renderLauncher();
     assert.match(text(signed), /Alice Example/);
@@ -1337,7 +1342,7 @@ test('launcher retains verified UAC presentation on status failure but drops it 
   });
   try {
     const poll = async () => {
-      for (const timer of f.intervals.values()) timer.fn();
+      f.pollStatus();
       await new Promise((resolve) => setImmediate(resolve));
       return f.renderLauncher();
     };
@@ -1571,7 +1576,7 @@ for (const change of ['account', 'generation'])
             profileBinding: nextBinding,
           },
         };
-        for (const timer of f.intervals.values()) timer.fn();
+        f.pollStatus();
         await new Promise((resolve) => setImmediate(resolve));
         let current = await f.renderLauncher();
         assert.doesNotMatch(text(current), /New Identity/);
@@ -1592,7 +1597,7 @@ for (const change of ['account', 'generation'])
           platformBinding: nextBinding,
           empNo: change === 'account' ? 'B2002' : 'A1001',
         };
-        for (const timer of f.intervals.values()) timer.fn();
+        f.pollStatus();
         await new Promise((resolve) => setImmediate(resolve));
         current = await f.renderLauncher();
         assert.match(text(current), /New Identity/);

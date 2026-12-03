@@ -2046,8 +2046,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           {
             const channel = statusChannels[shellStatusPath];
             let state = channel.get().value;
-            if (write || state === undefined) state = await channel.read();
-            if (!state) return write ? Promise.reject(failure('auth')) : null;
+            if (write || !state) state = await channel.read();
+            if (!state) throw failure();
             if (state.capabilities?.consent !== true) {
               if (!write) return null;
               throw failure('auth');
@@ -3141,6 +3141,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           let request;
           let pending;
           let cadence;
+          let paused = false;
           const publish = (value, error) => {
             snapshot = { value, error };
             for (const listener of subscribers.keys()) listener();
@@ -3287,8 +3288,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               if (
                 !wasPolling &&
                 Number.isFinite(delay()) &&
-                snapshot.value === undefined
+                (paused || snapshot.value === undefined)
               ) {
+                paused = false;
                 if (request?.signal.aborted) refreshAgain = true;
                 void read();
               } else if (cadence !== delay() || !timer) schedule();
@@ -3296,13 +3298,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 subscribers.delete(listener);
                 const nextDelay = delay();
                 if (cadence === nextDelay && Number.isFinite(nextDelay)) return;
-                if (
-                  !Number.isFinite(nextDelay) &&
-                  Number.isFinite(interval) &&
-                  request
-                ) {
-                  revision++;
-                  request.abort();
+                if (!Number.isFinite(nextDelay) && Number.isFinite(interval)) {
+                  paused = true;
+                  if (request) {
+                    revision++;
+                    request.abort();
+                  }
                 }
                 schedule();
               };
