@@ -6,6 +6,45 @@ import { requireValid } from './schema.mjs';
 import { InlineLogin } from './inline-login.mjs';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
+const KEEPALIVE_MS = 180000;
+const KEEPALIVE_TOKEN_MARGIN_MS = 120000;
+const WAKE_SETTLE_MS = 2000;
+const DEGRADED_RETRY_MS = 15000;
+const transportFailureCodes = new Set([
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+function transientHealthFailure(error) {
+  // Fetch can wrap a transport error, and JWKS lookup can wrap the fetch error.
+  for (const failure of [error, error?.cause, error?.cause?.cause]) {
+    if (Number.isInteger(failure?.status)) {
+      const { status } = failure;
+      return (
+        status === 408 || status === 429 || (status >= 500 && status < 600)
+      );
+    }
+    if (
+      failure?.name === 'AbortError' ||
+      failure?.name === 'TimeoutError' ||
+      transportFailureCodes.has(failure?.code)
+    )
+      return true;
+  }
+  return false;
+}
 const conflict = () =>
   Object.assign(new Error('common.conflict'), {
     status: 409,
@@ -131,12 +170,12 @@ export class Broker extends EventEmitter {
     this.mono = mono;
     this.wait = wait;
     this.keepaliveGraceMs = Math.max(0, keepaliveGraceMs);
-    this.transientFailures = 0;
-    this.firstTransientFailureMono = undefined;
+    this.linkHealth = { state: 'healthy' };
+    this.linkGraceVersion = 0;
     this.lastHealthSuccessMono = undefined;
     this.epoch = randomUUID();
     this.revision = 0;
-    this.state = 'signed_out';
+    this.authState = 'signed_out';
     this.generation = 0;
     this.cache = new Map();
     this.inflight = new Set();
@@ -185,7 +224,7 @@ export class Broker extends EventEmitter {
     for (const token of this.record.revocations)
       this.committedRevocations.add(token);
     if (this.record.tokens && !this.record.manualLoginRequired) {
-      this.state = 'unreachable';
+      this.linkHealth = { state: 'unreachable' };
       this.reason = 'shell_restarted';
       await this.check();
     }
@@ -216,19 +255,36 @@ export class Broker extends EventEmitter {
       !this.record.manualLoginRequired,
     );
   }
+  // The wire contract has one state. A degraded link still projects the
+  // verified authority, while an unreachable link fences all platform work.
+  get state() {
+    return this.linkHealth.state === 'unreachable'
+      ? 'unreachable'
+      : this.authState;
+  }
+  advanceGeneration() {
+    const generation = ++this.generation;
+    this.wakeController?.abort();
+    this.wakeController = undefined;
+    return generation;
+  }
   transition(state, reason, projection) {
+    clearTimeout(this.linkGraceTimer);
     const previousIdentityKey =
       this.identityKey(this.projection) || this.lastAuthenticatedIdentityKey;
     const nextIdentityKey = this.identityKey(projection);
     const identity = projection?.identity ?? this.projection?.identity;
     if (state === 'authenticating' || !reason) this.loginError = undefined;
-    this.state = state;
+    if (state === 'unreachable') {
+      this.linkHealth = { state: 'unreachable' };
+    } else {
+      this.authState = state;
+      this.linkHealth = { state: 'healthy' };
+      this.lastHealthSuccessMono =
+        state === 'authenticated' ? this.mono() : undefined;
+    }
     this.reason = reason;
     this.projection = projection;
-    if (['authenticated', 'signed_out', 'revoked'].includes(state)) {
-      this.transientFailures = 0;
-      this.firstTransientFailureMono = undefined;
-    }
     this.revision++;
     const generationChanged =
       this.lastAuthenticatedGeneration !== undefined &&
@@ -286,6 +342,7 @@ export class Broker extends EventEmitter {
     this.emit('changed', snapshot);
   }
   snapshot(pageOwner) {
+    this.expireLinkGrace();
     if (
       this.state === 'authenticated' &&
       (this.now() >= this.tokenUntil || this.mono() >= this.tokenMonoUntil)
@@ -427,7 +484,7 @@ export class Broker extends EventEmitter {
         if (this.state === 'authenticated' || this.attempt) throw conflict();
         this.attempt = {
           owner,
-          generation: ++this.generation,
+          generation: this.advanceGeneration(),
           controller: new AbortController(),
           correlationId: randomUUID(),
         };
@@ -514,7 +571,7 @@ export class Broker extends EventEmitter {
   begin(owner) {
     const attempt = {
       owner,
-      generation: ++this.generation,
+      generation: this.advanceGeneration(),
       controller: new AbortController(),
       correlationId: randomUUID(),
     };
@@ -539,7 +596,7 @@ export class Broker extends EventEmitter {
     if (changed && this.attempt?.proof) {
       const attempt = this.attempt;
       this.attempt = undefined;
-      this.generation++;
+      this.advanceGeneration();
       attempt.controller.abort();
       this.track(attempt.inline.cancel());
       this.loginError = undefined;
@@ -588,7 +645,7 @@ export class Broker extends EventEmitter {
         owner: source.owner,
         proof: source.credential,
         startedMono: this.mono(),
-        generation: ++this.generation,
+        generation: this.advanceGeneration(),
         controller: new AbortController(),
         correlationId: randomUUID(),
       };
@@ -782,7 +839,7 @@ export class Broker extends EventEmitter {
   cancel() {
     const attempt = this.attempt;
     this.attempt = undefined;
-    this.generation++;
+    this.advanceGeneration();
     if (attempt?.proof) {
       this.record.manualLoginRequired = true;
       delete this.record.rejectedProofGeneration;
@@ -1131,6 +1188,123 @@ export class Broker extends EventEmitter {
     this.tokenMonoUntil = verified.tokenMonoUntil;
     this.tokenLifetimeMs = Math.max(0, verified.tokenUntil - this.now());
   }
+  notePlatformAlive(context) {
+    // A response from a superseded identity or an expired session cannot
+    // suppress its successor's health check or restore authority.
+    try {
+      this.assert(context, { allowRevisionAdvance: true });
+    } catch {
+      return;
+    }
+    this.markLinkHealthy();
+  }
+  markLinkHealthy() {
+    clearTimeout(this.linkGraceTimer);
+    this.linkHealth = { state: 'healthy' };
+    this.lastHealthSuccessMono = this.mono();
+  }
+  expireLinkGrace() {
+    const link = this.linkHealth;
+    if (
+      !this.closed &&
+      link.state === 'degraded' &&
+      this.mono() >= link.since + this.keepaliveGraceMs
+    ) {
+      this.linkGraceVersion++;
+      this.transition('unreachable', 'offline');
+      return true;
+    }
+    return false;
+  }
+  refreshMargin() {
+    return Math.max(
+      60000,
+      Math.min(300000, Math.floor((this.tokenLifetimeMs ?? 0) * 0.2)),
+    );
+  }
+  async pollHealth(wakeJump = false) {
+    if (this.closed || this.expireLinkGrace()) return;
+    if (wakeJump) {
+      const generation = this.generation;
+      const { signal } = (this.wakeController ??= new AbortController());
+      // A resume may precede interface and route restoration. Revalidate
+      // normally after a brief settle, retaining the existing network grace.
+      try {
+        await this.wait(WAKE_SETTLE_MS, undefined, { ref: false, signal });
+      } catch (error) {
+        if (!signal.aborted) throw error;
+        return;
+      }
+      if (generation !== this.generation || this.closed) return;
+      return this.check();
+    }
+    const nowMono = this.mono();
+    const link = this.linkHealth;
+    const tokenRemaining = Math.min(
+      this.tokenUntil - this.now(),
+      this.tokenMonoUntil - nowMono,
+    );
+    const localSourceExpired = this.localSource?.until <= nowMono;
+    if (
+      link.state === 'degraded' &&
+      nowMono < link.retryAt &&
+      tokenRemaining > 5000 &&
+      !localSourceExpired
+    )
+      return;
+    const margin = Math.max(KEEPALIVE_TOKEN_MARGIN_MS, this.refreshMargin());
+    if (
+      link.state === 'healthy' &&
+      this.authState === 'authenticated' &&
+      nowMono - this.lastHealthSuccessMono < KEEPALIVE_MS &&
+      tokenRemaining > margin &&
+      !localSourceExpired &&
+      !this.persistencePending &&
+      !this.uncommittedRotation &&
+      !this.record.revocations.length
+    )
+      return;
+    return this.check();
+  }
+  degradeLink() {
+    const nowMono = this.mono();
+    const link = this.linkHealth;
+    const since = link.since ?? nowMono;
+    const graceDeadline = since + this.keepaliveGraceMs;
+    if (nowMono >= graceDeadline) return false;
+    const failures = (link.failures ?? 0) + 1;
+    this.linkHealth = {
+      state: 'degraded',
+      since,
+      failures,
+      retryAt: Math.min(
+        graceDeadline,
+        nowMono + DEGRADED_RETRY_MS * 2 ** Math.min(failures - 1, 2),
+      ),
+    };
+    if (link.state !== 'degraded') {
+      const expire = () => {
+        this.expireLinkGrace();
+        if (!this.closed && this.linkHealth.state === 'degraded') {
+          this.linkGraceTimer = setTimeout(
+            expire,
+            Math.max(1, graceDeadline - this.mono()),
+          );
+          this.linkGraceTimer.unref();
+        }
+      };
+      this.linkGraceTimer = setTimeout(expire, this.keepaliveGraceMs);
+      this.linkGraceTimer.unref();
+    }
+    this.log({
+      stage: 'shell_identity_keepalive',
+      phase: 'end',
+      result: 'degraded',
+      failures,
+      correlationId: randomUUID(),
+    });
+    return true;
+  }
   check(forceRefresh = false) {
     if (this.checking) {
       if (forceRefresh && !this.checkingForce) {
@@ -1193,6 +1367,7 @@ export class Broker extends EventEmitter {
     expectedIdentityKey,
     rejectedAccessToken,
   } = {}) {
+    this.expireLinkGrace();
     if (this.closed)
       throw Object.assign(new Error('common.unauthenticated'), {
         code: 'common.unauthenticated',
@@ -1363,6 +1538,7 @@ export class Broker extends EventEmitter {
     this.tokenRefreshingGeneration = targetGeneration;
     let toRevoke;
     const run = this.withTokenLock(async () => {
+      this.expireLinkGrace();
       if (
         this.closed ||
         !this.record.tokens ||
@@ -1372,6 +1548,12 @@ export class Broker extends EventEmitter {
         return { rotated: false, generation: this.generation };
       const generation = this.generation,
         old = this.record.tokens;
+      const linkGraceVersion = this.linkGraceVersion;
+      const staleLinkProbe = () => {
+        this.expireLinkGrace();
+        return linkGraceVersion !== this.linkGraceVersion;
+      };
+      const linkAtStart = this.linkHealth;
       let next;
       let saveAttempted = false;
       try {
@@ -1380,11 +1562,9 @@ export class Broker extends EventEmitter {
           await this.flushRotation();
           if (generation !== this.generation || this.closed)
             return { rotated: false, generation };
+          if (staleLinkProbe()) return { rotated: false, generation };
         }
-        const refreshMargin = Math.max(
-          60000,
-          Math.min(300000, Math.floor((this.tokenLifetimeMs ?? 0) * 0.2)),
-        );
+        const refreshMargin = this.refreshMargin();
         const refresh =
           forceRefresh ||
           !this.claims ||
@@ -1409,12 +1589,23 @@ export class Broker extends EventEmitter {
             toRevoke = next;
           return { rotated: false, generation };
         }
+        // A consumed refresh grant still needs its checkpoint even when the
+        // result can no longer restore authority across a grace boundary.
+        if (staleLinkProbe()) return { rotated: false, generation };
         const verified = await this.validateTokens(next, this.claims);
+        // An unchanged credential deadline must not gain monotonic lifetime
+        // when a no-rotation probe follows a backward wall-clock jump.
+        if (!refresh && verified.tokenUntil <= this.tokenUntil)
+          verified.tokenMonoUntil = Math.min(
+            verified.tokenMonoUntil,
+            this.tokenMonoUntil,
+          );
         if (generation !== this.generation || this.closed) {
           if (next !== old && (!this.closed || !this.record.tokens))
             toRevoke = next;
           return { rotated: false, generation };
         }
+        if (staleLinkProbe()) return { rotated: false, generation };
         const issuer = this.issuer();
         // Validation above is mandatory even for a no-op health check. Only
         // skip persistence when no refresh or outstanding write needs durability.
@@ -1435,16 +1626,17 @@ export class Broker extends EventEmitter {
             toRevoke = next;
           return { rotated: false, generation };
         }
+        if (staleLinkProbe()) return { rotated: false, generation };
         this.acceptVerified(verified);
-        this.transientFailures = 0;
-        this.firstTransientFailureMono = undefined;
-        this.lastHealthSuccessMono = this.mono();
         if (
           this.state !== 'authenticated' ||
           JSON.stringify(verified.projection) !==
             JSON.stringify(this.projection)
-        )
+        ) {
           this.transition('authenticated', undefined, verified.projection);
+        } else {
+          this.markLinkHealthy();
+        }
         const info = { rotated: refresh, generation };
         this.emit('auth_refreshed', info);
         return info;
@@ -1452,7 +1644,7 @@ export class Broker extends EventEmitter {
         if (generation !== this.generation || this.closed)
           return { rotated: false, generation };
         if (credentialRejected(error)) {
-          this.generation++;
+          this.advanceGeneration();
           delete this.record.tokens;
           this.record.manualLoginRequired = true;
           delete this.record.rejectedProofGeneration;
@@ -1460,37 +1652,25 @@ export class Broker extends EventEmitter {
           await this.save();
           toRevoke = next ?? old;
         } else {
+          if (staleLinkProbe()) return { rotated: false, generation };
           const rotated = next !== undefined && next !== old;
           const tokenHealthy =
             Number.isFinite(this.tokenUntil) &&
             Number.isFinite(this.tokenMonoUntil) &&
             this.tokenUntil - this.now() > 5000 &&
             this.tokenMonoUntil - this.mono() > 5000;
-          const nowMono = this.mono();
           if (
             this.state === 'authenticated' &&
             !forceRefresh &&
             !rotated &&
             !saveAttempted &&
-            tokenHealthy
-          ) {
-            this.transientFailures++;
-            this.firstTransientFailureMono ??= nowMono;
-            // Failure count drives the desktop's 15-second recovery probes,
-            // not disconnection. Only elapsed monotonic time bounds this grace.
-            const withinGrace =
-              nowMono - this.firstTransientFailureMono < this.keepaliveGraceMs;
-            if (withinGrace) {
-              this.log({
-                stage: 'shell_identity_keepalive',
-                phase: 'end',
-                result: 'degraded',
-                failures: this.transientFailures,
-                correlationId: randomUUID(),
-              });
-              return { rotated: false, generation };
-            }
-          }
+            tokenHealthy &&
+            transientHealthFailure(error) &&
+            ((this.linkHealth !== linkAtStart &&
+              this.linkHealth.state === 'healthy') ||
+              this.degradeLink())
+          )
+            return { rotated: false, generation };
           this.transition('unreachable', 'offline');
         }
         return { rotated: false, generation };
@@ -1508,6 +1688,9 @@ export class Broker extends EventEmitter {
   }
   async checkOnce(forceRefresh = false) {
     if (this.closed) return;
+    // Let the next background check start recovery when this tick discovered
+    // the expiry. Explicit refresh requests can still revalidate immediately.
+    if (this.expireLinkGrace() && !forceRefresh) return;
     if (this.localSource && this.localSource.until <= this.mono())
       await this.clearLocalUac(this.localSource.owner);
     if (!this.record.tokens || this.attempt) {
@@ -1521,7 +1704,7 @@ export class Broker extends EventEmitter {
   async logout() {
     const tokens = this.record.tokens,
       identity = this.projection?.identity;
-    this.generation++;
+    this.advanceGeneration();
     this.attempt?.controller.abort();
     if (this.attempt?.inline) this.track(this.attempt.inline.cancel());
     this.attempt = undefined;
@@ -1636,9 +1819,10 @@ export class Broker extends EventEmitter {
   }
   async close() {
     this.closed = true;
+    clearTimeout(this.linkGraceTimer);
     this.modelKeyCache = undefined;
     this.localSource = undefined;
-    this.generation++;
+    this.advanceGeneration();
     this.attempt?.controller.abort();
     this.attempt = undefined;
     await Promise.allSettled([
