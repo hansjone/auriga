@@ -15,7 +15,10 @@ import { desktopUpdater, desktopStartupFailure } from './desktop.js';
 import { createVault } from './vault.js';
 import { revokeLegacyCredentials } from './legacy-revocation.js';
 import { createBroker } from './broker.js';
-import { connectPackagedBroker } from './broker-package.js';
+import {
+  brokerConnectFailureReason,
+  connectPackagedBroker,
+} from './broker-package.js';
 import { createEnterpriseAuth } from './enterprise.js';
 import { createEnterpriseEnvironment } from './enterprise-environment.js';
 import {
@@ -116,7 +119,22 @@ export async function createConnectRuntime({
   const installed =
     connection ??
     (await connectPackagedBroker({ config, dataHome: directory }).catch(
-      () => undefined,
+      (error) => {
+        console.error(
+          JSON.stringify({
+            service: 'dsh-plugin',
+            level: 'WARN',
+            stage: 'shell_identity',
+            phase: 'end',
+            result: 'failure',
+            state: 'unreachable',
+            reason: 'shell_restarted',
+            brokerConnect: brokerConnectFailureReason(error),
+            timestamp: new Date().toISOString(),
+          }),
+        );
+        return undefined;
+      },
     ));
   const desktop = config.platformOrigin
     ? await desktopUpdater({

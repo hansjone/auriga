@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createConnection } from 'node:net';
+import { once } from 'node:events';
 import { startIpc, connectIpc } from '../ipc.mjs';
 import { fixture, command } from './fixtures.mjs';
 
@@ -63,5 +66,93 @@ test(
       requestId: randomUUID(),
     });
     assert.equal(result.snapshot.state, 'signed_out');
+  },
+);
+
+test(
+  'linux unix IPC reports capability mismatch instead of silent close',
+  { skip: process.platform !== 'linux', timeout: 15000 },
+  async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'auriga-unix-reject-'));
+    const rejects = [];
+    const f = fixture();
+    const ipc = await startIpc({
+      broker: f.broker,
+      business: {},
+      directory,
+      onReject: (reason) => rejects.push(reason),
+    });
+    t.after(async () => {
+      await ipc.close();
+      await f.broker.close();
+      rmSync(directory, { recursive: true, force: true });
+    });
+    const descriptor = await ipc.issueDescriptor({ pid: process.pid });
+    const socket = createConnection({ path: descriptor.pipe });
+    t.after(() => {
+      socket.destroy();
+    });
+    await once(socket, 'connect');
+    socket.write(
+      JSON.stringify({
+        capability: 'A'.repeat(43),
+        pid: process.pid,
+      }) + '\n',
+    );
+    await once(socket, 'close');
+    assert.deepEqual(rejects, ['capability_mismatch']);
+  },
+);
+
+test(
+  'linux unix IPC accepts a distinct controlled child process',
+  { skip: process.platform !== 'linux', timeout: 20000 },
+  async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'auriga-unix-child-'));
+    const f = fixture();
+    const ipc = await startIpc({
+      broker: f.broker,
+      business: {},
+      directory,
+    });
+    t.after(async () => {
+      await ipc.close();
+      await f.broker.close();
+      rmSync(directory, { recursive: true, force: true });
+    });
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        `
+          const { createConnection } = require('node:net');
+          const { createInterface } = require('node:readline');
+          process.on('message', (descriptor) => {
+            const socket = createConnection({ path: descriptor.pipe });
+            const lines = createInterface({ input: socket });
+            lines.once('line', (line) => {
+              const event = JSON.parse(line);
+              process.send(event.ready === true ? 'ready' : 'failed');
+              socket.end();
+            });
+            socket.write(JSON.stringify({
+              capability: descriptor.capability,
+              pid: process.pid,
+            }) + '\\n');
+          });
+          process.send('waiting');
+        `,
+      ],
+      { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
+    );
+    t.after(() => {
+      if (child.exitCode === null && child.signalCode == null) child.kill();
+    });
+    const [boot] = await once(child, 'message');
+    assert.equal(boot, 'waiting');
+    const descriptor = await ipc.issueDescriptor(child);
+    child.send(descriptor);
+    const [result] = await once(child, 'message');
+    assert.equal(result, 'ready');
   },
 );

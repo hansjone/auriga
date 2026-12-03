@@ -24,6 +24,25 @@ const PEERCRED_HELPER = join(
   'peercred',
 );
 
+const PEERCRED_PYTHON = [
+  '-c',
+  'import os,socket,struct\n' +
+    's=socket.fromfd(3,socket.AF_UNIX,socket.SOCK_STREAM)\n' +
+    'c=s.getsockopt(1,17,struct.calcsize("3i"))\n' +
+    'pid,uid,gid=struct.unpack("3i",c)\n' +
+    'print(pid,uid,gid)\n' +
+    'os.close(s.fileno())\n',
+];
+
+const HANDSHAKE_REASONS = new Set([
+  'peercred_unavailable',
+  'capability_mismatch',
+  'uid_mismatch',
+  'pid_not_controlled',
+  'pid_mismatch',
+  'invalid_handshake',
+]);
+
 function runtimeDir() {
   const base = process.env.XDG_RUNTIME_DIR || tmpdir();
   const dir = join(base, 'auriga-shell-auth');
@@ -59,8 +78,35 @@ function controlled(children, pid) {
   }
 }
 
+function parsePeercred(stdout) {
+  const [pidText, uidText, gidText] = String(stdout || '')
+    .trim()
+    .split(/\s+/);
+  const pid = Number(pidText),
+    uid = Number(uidText),
+    gid = Number(gidText);
+  if (
+    !Number.isSafeInteger(pid) ||
+    pid < 1 ||
+    !Number.isSafeInteger(uid) ||
+    !Number.isSafeInteger(gid)
+  )
+    return null;
+  return { pid, uid, gid };
+}
+
+function readPeercredVia(command, args, fd) {
+  const result = spawnSync(command, args, {
+    encoding: 'utf8',
+    timeout: 3000,
+    stdio: ['ignore', 'pipe', 'pipe', fd],
+  });
+  if (result.status !== 0) return null;
+  return parsePeercred(result.stdout);
+}
+
 /** Kernel SO_PEERCRED identity for an accepted Unix-domain connection. */
-function peerCredentials(socket) {
+export function peerCredentials(socket) {
   if (typeof socket?.getPeerCredentials === 'function') {
     const creds = socket.getPeerCredentials();
     if (
@@ -84,47 +130,65 @@ function peerCredentials(socket) {
   }
   const fd = handle?.fd;
   if (!Number.isInteger(fd) || fd < 0)
-    throw new Error('peer credentials unavailable');
-  const stdio = ['ignore', 'pipe', 'pipe', fd];
-  let result;
-  if (existsSync(PEERCRED_HELPER))
-    result = spawnSync(PEERCRED_HELPER, [], {
-      encoding: 'utf8',
-      timeout: 3000,
-      stdio,
+    throw Object.assign(new Error('peer credentials unavailable'), {
+      code: 'peercred_unavailable',
     });
-  else {
-    // Source-tree / test fallback when the packaged helper is not built yet.
-    result = spawnSync(
-      'python3',
-      [
-        '-c',
-        'import os,socket,struct\n' +
-          's=socket.fromfd(3,socket.AF_UNIX,socket.SOCK_STREAM)\n' +
-          'c=s.getsockopt(1,17,struct.calcsize("3i"))\n' +
-          'pid,uid,gid=struct.unpack("3i",c)\n' +
-          'print(pid,uid,gid)\n' +
-          'os.close(s.fileno())\n',
-      ],
-      { encoding: 'utf8', timeout: 3000, stdio },
-    );
+  // Prefer the packaged helper, but fall back to python3 when the binary is
+  // missing, not executable, or returns a non-zero status on this host.
+  if (existsSync(PEERCRED_HELPER)) {
+    const fromHelper = readPeercredVia(PEERCRED_HELPER, [], fd);
+    if (fromHelper) return fromHelper;
   }
-  if (result.status !== 0) throw new Error('peer credentials unavailable');
-  const [pidText, uidText, gidText] = (result.stdout || '').trim().split(/\s+/);
-  const pid = Number(pidText),
-    uid = Number(uidText),
-    gid = Number(gidText);
-  if (
-    !Number.isSafeInteger(pid) ||
-    pid < 1 ||
-    !Number.isSafeInteger(uid) ||
-    !Number.isSafeInteger(gid)
-  )
-    throw new Error('peer credentials unavailable');
-  return { pid, uid, gid };
+  const fromPython = readPeercredVia('python3', PEERCRED_PYTHON, fd);
+  if (fromPython) return fromPython;
+  throw Object.assign(new Error('peer credentials unavailable'), {
+    code: 'peercred_unavailable',
+  });
 }
 
-export async function startUnixIpc({ broker, business, directory }) {
+/** @returns {string|null} fixed reject reason, or null when the handshake may proceed */
+function handshakeRejectReason(message, creds, capability, children) {
+  if (!creds) return 'peercred_unavailable';
+  if (
+    typeof message?.capability !== 'string' ||
+    message.capability !== capability
+  )
+    return 'capability_mismatch';
+  if (creds.uid !== process.getuid()) return 'uid_mismatch';
+  if (Number.isSafeInteger(message.pid) && message.pid !== creds.pid)
+    return 'pid_mismatch';
+  if (!controlled(children, creds.pid)) return 'pid_not_controlled';
+  return null;
+}
+
+function reportHandshakeReject(reason, onReject) {
+  const code = HANDSHAKE_REASONS.has(reason) ? reason : 'invalid_handshake';
+  try {
+    onReject?.(code);
+  } catch {
+    /* Diagnosis must not break the accept loop. */
+  }
+  console.error(
+    JSON.stringify({
+      service: 'shell-auth',
+      level: 'WARN',
+      stage: 'shell_identity',
+      phase: 'end',
+      result: 'failure',
+      state: 'unreachable',
+      reason: 'shell_restarted',
+      handshakeReject: code,
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
+export async function startUnixIpc({
+  broker,
+  business,
+  directory,
+  onReject,
+} = {}) {
   const capability = randomBytes(32).toString('base64url');
   const dir = directory ?? runtimeDir();
   const pipe = join(
@@ -280,6 +344,7 @@ export async function startUnixIpc({ broker, business, directory }) {
     const lines = createInterface({ input: socket });
     const lease = setInterval(() => {
       if (peerPid == null || controlled(children, peerPid)) return;
+      reportHandshakeReject('pid_not_controlled', onReject);
       socket.destroy();
     }, 500);
     lease.unref?.();
@@ -297,6 +362,7 @@ export async function startUnixIpc({ broker, business, directory }) {
     socket.on('error', () => {});
     lines.on('line', async (line) => {
       if (line.length > 4194304) {
+        reportHandshakeReject('invalid_handshake', onReject);
         socket.destroy();
         return;
       }
@@ -304,6 +370,7 @@ export async function startUnixIpc({ broker, business, directory }) {
       try {
         message = JSON.parse(line);
       } catch {
+        reportHandshakeReject('invalid_handshake', onReject);
         socket.destroy();
         return;
       }
@@ -313,16 +380,18 @@ export async function startUnixIpc({ broker, business, directory }) {
           try {
             creds = peerCredentials(socket);
           } catch {
+            reportHandshakeReject('peercred_unavailable', onReject);
             socket.destroy();
             return;
           }
-          if (
-            typeof message.capability !== 'string' ||
-            message.capability !== capability ||
-            creds.uid !== process.getuid() ||
-            !controlled(children, creds.pid) ||
-            (Number.isSafeInteger(message.pid) && message.pid !== creds.pid)
-          ) {
+          const reject = handshakeRejectReason(
+            message,
+            creds,
+            capability,
+            children,
+          );
+          if (reject) {
+            reportHandshakeReject(reject, onReject);
             socket.destroy();
             return;
           }
@@ -342,6 +411,7 @@ export async function startUnixIpc({ broker, business, directory }) {
           return;
         }
         if (!controlled(children, peerPid)) {
+          reportHandshakeReject('pid_not_controlled', onReject);
           socket.destroy();
           return;
         }

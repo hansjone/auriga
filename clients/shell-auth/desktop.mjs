@@ -119,7 +119,21 @@ export async function startDesktopAuth({
       },
     );
     stage = 'ipc';
-    ipc = await startIpc({ helper, broker, business });
+    ipc = await startIpc({
+      helper,
+      broker,
+      business,
+      onReject: (handshakeReject) => {
+        log({
+          stage: 'shell_identity',
+          phase: 'end',
+          result: 'failure',
+          state: 'unreachable',
+          reason: 'shell_restarted',
+          handshakeReject,
+        });
+      },
+    });
     let lastWall = Date.now();
     const timer = setInterval(() => {
       const nowWall = Date.now();

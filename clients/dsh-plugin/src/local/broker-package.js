@@ -19,6 +19,30 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const verifiedBrokerPackages = new Map();
 
+/** Fixed, secret-free reason for a packaged broker attach failure. */
+export function brokerConnectFailureReason(error) {
+  const message = String(error?.message ?? '');
+  if (
+    /broker incomplete|broker manifest invalid|broker digest|broker unlisted|broker linked|broker path escaped|incomplete broker artifact/i.test(
+      message,
+    )
+  )
+    return 'broker_package_invalid';
+  if (/broker descriptor invalid/i.test(message)) return 'descriptor_invalid';
+  if (/broker helper version mismatch/i.test(message)) return 'helper_mismatch';
+  if (/broker startup/i.test(message)) return 'broker_startup_failed';
+  if (
+    /ERR_MODULE_NOT_FOUND|Cannot find module|component_missing/i.test(
+      message,
+    ) ||
+    error?.code === 'ERR_MODULE_NOT_FOUND'
+  )
+    return 'component_missing';
+  if (/shell IPC unavailable|shell IPC disconnected/i.test(message))
+    return 'ipc_unavailable';
+  return 'broker_connect_failed';
+}
+
 /** Verify all artifact bytes before importing executable code or starting helper.
  * @param {string} directory
  * @param {'desktop'|'managed'|'managed-linux'|'desktop-linux'} target */
@@ -552,7 +576,9 @@ export async function connectPackagedBroker(options = {}) {
     const ipc = launcherOwned
       ? createShellClientTransport(
           (manualRetry) =>
-            requestControlDescriptor({ attempts: 1, manualRetry }),
+            // Two short attempts absorb the small window between DSH spawn and
+            // the launcher binding control-descriptor renegotiation.
+            requestControlDescriptor({ attempts: 2, manualRetry }),
           openDescriptor,
         )
       : await openDescriptor(descriptor);

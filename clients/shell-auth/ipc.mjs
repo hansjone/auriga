@@ -14,9 +14,15 @@ import { startUnixIpc, connectUnixIpc } from './linux/ipc-server.mjs';
 
 /** Windows helper authenticates SID, local pipe, process ancestry and capability.
  * Linux uses an in-process Unix socket with capability + controlled-pid checks. */
-export async function startIpc({ helper, broker, business, directory }) {
+export async function startIpc({
+  helper,
+  broker,
+  business,
+  directory,
+  onReject,
+}) {
   if (process.platform === 'linux')
-    return startUnixIpc({ broker, business, directory });
+    return startUnixIpc({ broker, business, directory, onReject });
   if (process.platform !== 'win32')
     throw new Error('OS peer verifier unavailable');
   const capability = randomBytes(32).toString('base64url');

@@ -6,12 +6,40 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
+  brokerConnectFailureReason,
   requestControlDescriptor,
   resetDescriptorState,
   verifyBrokerPackage,
   writeBrokerInstallation,
 } from '../src/local/broker-package.js';
 import { packageBroker } from '../scripts/package-broker.mjs';
+
+test('broker connect failures collapse to fixed secret-free reasons', () => {
+  assert.equal(
+    brokerConnectFailureReason(new Error('broker digest mismatch')),
+    'broker_package_invalid',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('broker descriptor invalid')),
+    'descriptor_invalid',
+  );
+  assert.equal(
+    brokerConnectFailureReason(
+      Object.assign(new Error('Cannot find module'), {
+        code: 'ERR_MODULE_NOT_FOUND',
+      }),
+    ),
+    'component_missing',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('shell IPC unavailable')),
+    'ipc_unavailable',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('something unexpected with paths')),
+    'broker_connect_failed',
+  );
+});
 
 async function artifact(t) {
   const root = await mkdtemp(join(tmpdir(), 'auriga-broker-package-'));
