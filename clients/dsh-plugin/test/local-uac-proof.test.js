@@ -265,10 +265,10 @@ test('proof ticks skip an acknowledged credential only on the current authentica
     await nextTurn();
     assert.equal(sent.length, 6);
     assert.deepEqual(sent.at(-1), credential);
-    now = 10_000;
+    now = 10_050;
     tick();
-    assert.equal(sent.length, 6, 'the first stable tick is skipped');
-    now = 20_000;
+    assert.equal(sent.length, 6, 'a slightly late first tick is skipped');
+    now = 20_100;
     tick();
     await nextTurn();
     assert.equal(

@@ -25,6 +25,7 @@ export function bindLocalUacProof({
     });
   let closed = false;
   const proofTick = 10_000;
+  const renewAfter = 15_000;
   /** @type {{credential:{generation:string,empNo:string,token:string}|null,sentAt:number}|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
   function deliver(newPeer = false) {
@@ -100,8 +101,8 @@ export function bindLocalUacProof({
       same(delivered.credential, identity.proofCredentials()) &&
       broker.state?.ipcReady() &&
       broker.state.current()?.state === 'authenticated' &&
-      // A successful send can skip one tick. Renew well before the peer's 30s lease.
-      (!delivered.credential || monotonic() - delivered.sentAt <= proofTick)
+      // Allow jitter on the first tick and renew before the peer's 30s lease expires.
+      (!delivered.credential || monotonic() - delivered.sentAt < renewAfter)
     )
       return;
     publish();
