@@ -89,10 +89,10 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
     if (cached) return cached;
   }
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  const managedLinux = manifest.target === 'managed-linux';
-  const desktopLinux = manifest.target === 'desktop-linux';
+  const managedLinux = manifest?.target === 'managed-linux';
+  const desktopLinux = manifest?.target === 'desktop-linux';
   if (
-    manifest.version !== 1 ||
+    manifest?.version !== 1 ||
     (manifest.target !== undefined && !managedLinux && !desktopLinux) ||
     (target === 'desktop' && managedLinux) ||
     (target === 'managed-linux' && !managedLinux) ||
@@ -104,17 +104,21 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   const seen = new Set();
   for (const entry of manifest.files) {
     if (
-      typeof entry.path !== 'string' ||
+      typeof entry?.path !== 'string' ||
       entry.path.includes('\\') ||
       isAbsolute(entry.path) ||
       entry.path
         .split('/')
         .some((/** @type {string} */ p) => !p || p === '.' || p === '..') ||
       seen.has(entry.path) ||
+      typeof entry.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(entry.sha256)
     )
       throw new Error('broker manifest invalid');
     seen.add(entry.path);
+  }
+  /** @param {{path:string,sha256:string}} entry */
+  async function verifyFile(entry) {
     let current = base;
     for (const part of entry.path.split('/')) {
       current = join(current, part);
@@ -141,7 +145,30 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
         throw new Error('broker unlisted file rejected');
     }
   }
-  await walk(base);
+  // Workers keep I/O bounded. Drain all started work and report file failures
+  // in manifest order before reporting a directory walk failure.
+  let nextFile = 0;
+  /** @type {{index:number,error:unknown}|undefined} */ let failure;
+  const claimFile = () => (failure ? manifest.files.length : nextFile++);
+  async function verifyFiles() {
+    for (
+      let index = claimFile();
+      index < manifest.files.length;
+      index = claimFile()
+    ) {
+      try {
+        await verifyFile(manifest.files[index]);
+      } catch (error) {
+        if (!failure || index < failure.index) failure = { index, error };
+      }
+    }
+  }
+  const [listing] = await Promise.allSettled([
+    walk(base),
+    ...Array.from({ length: Math.min(8, manifest.files.length) }, verifyFiles),
+  ]);
+  if (failure) throw failure.error;
+  if (listing.status === 'rejected') throw listing.reason;
   const required = ['schema.mjs'];
   if (desktopLinux)
     required.push('ipc.mjs', 'linux/ipc-server.mjs', 'linux/peercred');

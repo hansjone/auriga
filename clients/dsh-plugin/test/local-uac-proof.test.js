@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createBroker } from '../src/local/broker.js';
 import { bindLocalUacProof } from '../src/local/uac/platform-proof.js';
 
@@ -181,6 +182,80 @@ const proof = () => ({
   generation: randomUUID(),
   empNo: '001Ab',
   token: 'synthetic',
+});
+
+test('proof ticks skip an acknowledged credential only on the current authenticated peer', async () => {
+  let credential = proof();
+  let listener, peerReady, tick;
+  let state = 'authenticated';
+  let reject = false;
+  const sent = [];
+  const stop = bindLocalUacProof({
+    identity: {
+      proofCredentials: () => ({ ...credential }),
+      subscribe(fn) {
+        listener = fn;
+        return () => {};
+      },
+    },
+    broker: {
+      state: {
+        ipcReady: () => true,
+        current: () => ({ state }),
+        subscribeReady(fn) {
+          peerReady = fn;
+          return () => {};
+        },
+      },
+      async localUac(value) {
+        sent.push(value);
+        if (reject) throw new Error('delivery failed');
+      },
+    },
+    setTimer(fn) {
+      tick = fn;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  try {
+    await nextTurn();
+    tick();
+    assert.deepEqual(sent, [credential]);
+    reject = true;
+    peerReady();
+    await nextTurn();
+    assert.deepEqual(sent, [credential, credential]);
+    reject = false;
+    tick();
+    await nextTurn();
+    assert.equal(sent.length, 3, 'new peer must acknowledge its own delivery');
+    tick();
+    assert.equal(sent.length, 3);
+    await stop.flush();
+    assert.equal(sent.length, 4, 'explicit flush still delivers immediately');
+    listener();
+    await nextTurn();
+    assert.equal(
+      sent.length,
+      5,
+      'identity notification still delivers immediately',
+    );
+    credential = { ...credential, token: 'rotated-synthetic' };
+    tick();
+    await nextTurn();
+    assert.equal(sent.length, 6);
+    assert.deepEqual(sent.at(-1), credential);
+    state = 'signed_out';
+    tick();
+    assert.equal(
+      sent.length,
+      7,
+      'proof is renewed when authentication is needed again',
+    );
+  } finally {
+    stop();
+  }
 });
 
 test('scan expedites discovery, shares one send with retry/ticks, and renews on a new peer', async (t) => {

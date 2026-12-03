@@ -256,6 +256,7 @@ window.__ModuleLoader__.load({
         '平台已停用此登录来源或成员。请联系团队管理员。',
       loginBrowserHint: '请在系统浏览器完成本站登录，并核对当前设备的用户码。',
       loginLinking: '正在连接平台，请稍候。',
+      automaticPlatformLink: '正在自动连接平台…',
       loginRateLimited: '平台请求过于频繁，请稍后再试。',
       loginProofBackoff: '平台暂不可达，稍后将自动重试身份验证。',
       loginProofRequired:
@@ -557,6 +558,7 @@ window.__ModuleLoader__.load({
       platformHint_accessDisabled:
         'The platform disabled this member or sign-in method. Contact your team administrator.',
       loginLinking: 'Connecting to the platform. Please wait.',
+      automaticPlatformLink: 'Connecting to the platform automatically…',
       loginRateLimited: 'Too many platform requests. Please try later.',
       loginProofBackoff:
         'Platform verification will retry automatically after a delay.',
@@ -3139,6 +3141,74 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         };
         const shellStatusPath = 'auriga/shell/status';
         const uacStatusPath = 'auriga/uac/status';
+        const handoffDuration = 12000;
+        // Track one foreground handoff per local login across all view subscribers.
+        let localLogin;
+        let handoffTimer;
+        const reconcilePlatformHandoff = (path, value) => {
+          const wasLinking = handoffTimer !== undefined;
+          const now = Date.now();
+          if (path === uacStatusPath) {
+            if (
+              value?.available &&
+              value.state === 'authenticated' &&
+              !value.reason &&
+              !value.statusStale &&
+              (!localLogin || localLogin.loginAt !== value.loginAt)
+            ) {
+              const loginAt = Date.parse(value.loginAt);
+              const observedLogin = localLogin === null;
+              clearTimer(handoffTimer);
+              handoffTimer = undefined;
+              localLogin = {
+                loginAt: value.loginAt,
+                freshUntil:
+                  (observedLogin
+                    ? now
+                    : Math.min(now, Number.isFinite(loginAt) ? loginAt : 0)) +
+                  handoffDuration,
+                used: false,
+              };
+            } else if (
+              value === null ||
+              value?.available === false ||
+              value?.state === 'signed_out'
+            ) {
+              localLogin = null;
+            }
+          }
+          const shell =
+            path === shellStatusPath
+              ? value
+              : statusChannels[shellStatusPath].get().value;
+          const eligible =
+            localLogin &&
+            shell?.configured &&
+            !shell.loggedIn &&
+            !shell.connected &&
+            !shell.loginError &&
+            !['reauth_required', 'revoked'].includes(shell.platform) &&
+            (shell.localUacProof ||
+              (!shell.inlineLogin && !shell.deviceAttempt));
+          if (!eligible) {
+            clearTimer(handoffTimer);
+            handoffTimer = undefined;
+          } else if (!localLogin.used) {
+            const remaining = localLogin.freshUntil - now;
+            // A page opened mid-exchange can see proof before it sees a fresh login.
+            if (remaining > 0 || shell.localUacProof) {
+              localLogin.used = true;
+              handoffTimer = later(
+                () => {
+                  handoffTimer = undefined;
+                  statusChannels[shellStatusPath].handoffChanged();
+                },
+                remaining > 0 ? remaining : handoffDuration,
+              );
+            }
+          }
+          return wasLinking !== (handoffTimer !== undefined);
+        };
         const uacPending = (value) =>
           value?.state === 'signed_out' &&
           ['waiting', 'scanned', 'verifying'].includes(value.challenge?.state);
@@ -3146,6 +3216,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const shell = path === shellStatusPath;
           const subscribers = new Map();
           let snapshot = { value: undefined, error: undefined };
+          let projectedSnapshot;
           let failures = 0;
           let revision = 0;
           let refreshAgain = false;
@@ -3154,9 +3225,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           let pending;
           let cadence;
           let paused = false;
+          const notifyStatus = () => {
+            for (const listener of subscribers.keys()) listener();
+          };
           const publish = (value, error) => {
             snapshot = { value, error };
-            for (const listener of subscribers.keys()) listener();
+            projectedSnapshot = undefined;
+            if (reconcilePlatformHandoff(path, value) && !shell)
+              statusChannels[shellStatusPath].handoffChanged();
+            notifyStatus();
           };
           const set = (value) => {
             revision++;
@@ -3166,9 +3243,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           };
           const delay = () => {
             const interval = Math.min(...subscribers.values());
-            return Number.isFinite(interval) && document.hidden
-              ? 15000
-              : interval;
+            if (!Number.isFinite(interval)) return interval;
+            if (document.hidden) return 15000;
+            return shell && handoffTimer !== undefined ? 800 : interval;
           };
           const schedule = () => {
             clearTimer(timer);
@@ -3279,7 +3356,18 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             return pending;
           };
           return {
-            get: () => snapshot,
+            get() {
+              if (!shell || handoffTimer === undefined) return snapshot;
+              return (projectedSnapshot ??= {
+                ...snapshot,
+                value: { ...snapshot.value, automaticPlatformLink: true },
+              });
+            },
+            handoffChanged() {
+              projectedSnapshot = undefined;
+              schedule();
+              notifyStatus();
+            },
             read,
             set,
             invalidate(signedOut) {
@@ -4003,7 +4091,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           if (boot?.mode === 'standalone' || shell?.configured === false)
             return { kind: 'unconfigured', tone: 'idle' };
           if (!shell) return { kind: 'unreachable', tone: 'warning' };
-          if (shell.platform === 'authenticating')
+          if (
+            shell.automaticPlatformLink ||
+            shell.platform === 'authenticating'
+          )
             return { kind: 'authenticating', tone: 'ongoing' };
           if (!shell.loggedIn)
             return {
@@ -4669,7 +4760,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               hasLocalUac ||
                 (!!shell && (!shell.configured || !!shell.brokerAvailable)),
             );
-            const needsPlatform = platformAvailable && !shell?.loggedIn;
+            const needsPlatform =
+              platformAvailable &&
+              !shell?.loggedIn &&
+              (!shell.automaticPlatformLink ||
+                shell.inlineLogin?.step?.type === 'form');
             if (
               !manualPlatform.current &&
               !manual.current &&
@@ -4780,6 +4875,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               !shell?.csrf ||
               !shell.configured ||
               !shell.brokerAvailable ||
+              shell.automaticPlatformLink ||
               shell.loggedIn
             )
               return;
@@ -4943,6 +5039,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const proofBackoff =
             shell?.localUacProof && shell.platform === 'unreachable';
           const canRetryLocal =
+            !shell?.automaticPlatformLink &&
             !proofBackoff &&
             (shell?.canRetryLocalUac === true ||
               (view.kind === 'unreachable' && !resident && localSignedIn));
@@ -5254,13 +5351,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   role: 'status',
                   className: modal ? 'auriga-login-uac-ttl' : undefined,
                 },
-                modal
-                  ? t(shell?.localUacProof ? 'loginLinking' : 'loading')
-                  : t(
-                      shell?.localUacProof
-                        ? 'loginLinking'
-                        : 'loginBrowserHint',
-                    ),
+                shell?.automaticPlatformLink
+                  ? t('automaticPlatformLink')
+                  : modal
+                    ? t(shell?.localUacProof ? 'loginLinking' : 'loading')
+                    : t(
+                        shell?.localUacProof
+                          ? 'loginLinking'
+                          : 'loginBrowserHint',
+                      ),
               ),
             !modal &&
               !canRetryLocal &&
@@ -6263,6 +6362,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             t('gotoOverview'),
           );
           const platformBlocked = () => {
+            if (local && shell?.automaticPlatformLink)
+              return h(Blocked, {
+                tone: 'ongoing',
+                title: t('automaticPlatformLink'),
+              });
             if (
               local &&
               localProfile(uac, shell) &&

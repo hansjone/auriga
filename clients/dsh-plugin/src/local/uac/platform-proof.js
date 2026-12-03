@@ -21,6 +21,7 @@ export function bindLocalUacProof({
       },
     });
   let closed = false;
+  /** @type {{generation:string,empNo:string,token:string}|null|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
   function deliver(newPeer = false) {
     if (closed) return Promise.reject(fault('common.conflict'));
@@ -55,6 +56,7 @@ export function bindLocalUacProof({
         check();
         if (credential && broker.state && !broker.state.ipcReady())
           throw fault('common.unavailable');
+        delivered = credential ? { ...credential } : null;
       } catch {
         check(); // Don't leak transport or validation error details.
         throw fault('common.unavailable');
@@ -70,9 +72,19 @@ export function bindLocalUacProof({
   const off = identity.subscribe(publish);
   // A new peer has no lease, even if its shell epoch did not change.
   const offReady = broker.state?.subscribeReady?.(() => {
+    delivered = undefined;
     if (!closed) void deliver(true).catch(() => {});
   });
-  const timer = setTimer(publish, 10000);
+  const timer = setTimer(() => {
+    if (
+      delivered !== undefined &&
+      same(delivered, identity.proofCredentials()) &&
+      broker.state?.ipcReady() &&
+      broker.state.current()?.state === 'authenticated'
+    )
+      return;
+    publish();
+  }, 10000);
   timer.unref?.();
   publish();
   return Object.assign(
@@ -80,6 +92,7 @@ export function bindLocalUacProof({
       if (closed) return;
       closed = true;
       active = undefined;
+      delivered = undefined;
       clearTimer(timer);
       off();
       offReady?.();

@@ -6,6 +6,10 @@
 import { createSettingsIcons } from './icons.js';
 
 const platformLabels = {
+  automaticPlatformLink: [
+    '正在自动连接平台…',
+    'Connecting to the platform automatically…',
+  ],
   connectionUnknown: ['连接状态待确认', 'Connection status unknown'],
   platformUnconfigured: ['未配置平台地址', 'Platform address not configured'],
   platformVerification: ['等待完成平台验证', 'Platform verification required'],
@@ -67,6 +71,8 @@ export const platformConnectionLabel = (key, locale) =>
 // Presentation only: a local login is not a platform authorization. In particular,
 // `recovering` alone does not imply that a refresh credential exists.
 export function platformConnectionView(shell, localSignedIn) {
+  if (shell?.automaticPlatformLink && shell.inlineLogin?.step?.type !== 'form')
+    return { label: 'automaticPlatformLink', action: null };
   if (!shell || shell.statusStale)
     return { label: 'connectionUnknown', action: 'refresh' };
   if (shell.configured === false)

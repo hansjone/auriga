@@ -70,7 +70,6 @@ export function createLocalUacIdentity(options) {
   /** @type {{outcome:string,at:number}|undefined} */ let last;
   /** @type {any} */ let timer;
   let ssoSuppressed = false;
-  let ssoAttempted = false;
   /** @type {string|undefined} */ let ssoDiagnostic;
   /** @type {string|undefined} */ let configurationDiagnostic;
   /** @type {Promise<boolean>|undefined} */ let ssoInflight;
@@ -153,49 +152,27 @@ export function createLocalUacIdentity(options) {
         return;
       }
       availability = 'ready';
-      // Silently attempt local browser SSO cookie login when configured,
-      // bounded so slow DPAPI/network checks never stall /auriga/uac/status.
-      if (adapter.ssoCookieSpec?.()) {
-        let ssoTimer;
-        try {
-          await Promise.race([
-            trySsoInternal(),
-            new Promise((resolve) => {
-              ssoTimer = setTimeout(resolve, 4000);
-              ssoTimer.unref?.();
-            }),
-          ]);
-        } finally {
-          clearTimeout(ssoTimer);
-        }
-      } else {
-        emit('INFO', 'sso', {
-          phase: 'end',
-          result: 'skipped',
-          reason: 'cookies_unconfigured',
-        });
-      }
     } catch {
       // Fail closed: an unreadable owner binding must never permit rebinding.
       availability = 'storage';
       emit('ERROR', 'storage', { result: 'unavailable' });
     }
   })();
+  void ready.then(trySsoInternal).catch(() => {});
 
   /** Local browser SSO never blocks QR login; only fixed diagnostic reasons leave it. */
   async function trySsoInternal() {
-    if (
-      closed ||
-      availability !== 'ready' ||
-      session ||
-      ssoSuppressed ||
-      ssoAttempted
-    )
+    if (closed || availability !== 'ready' || session || ssoSuppressed)
       return !!session;
     const spec = adapter?.ssoCookieSpec?.();
-    if (!spec) return false;
-    if (ssoInflight) return ssoInflight;
-    ssoAttempted = true;
+    if (!spec) {
+      emit('INFO', 'sso', {
+        phase: 'end',
+        result: 'skipped',
+        reason: 'cookies_unconfigured',
+      });
+      return false;
+    }
     ssoInflight = (async () => {
       const correlationId = randomUUID();
       try {
@@ -291,6 +268,8 @@ export function createLocalUacIdentity(options) {
             owner = binding;
           }
           if (closed) return false;
+          // A QR verification already in flight must not replace this session.
+          challenge = undefined;
           session = {
             generation: randomUUID(),
             empNo: owner.empNo,
@@ -750,6 +729,7 @@ export function createLocalUacIdentity(options) {
       challenge = undefined;
       clearTimer(timer);
       await ready;
+      await ssoInflight?.catch(() => {});
       await operations;
       owner = null;
       session = null;
