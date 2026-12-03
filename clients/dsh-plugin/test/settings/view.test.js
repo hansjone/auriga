@@ -129,6 +129,132 @@ const signedIn = {
   models: { available: false },
 };
 
+test('diagnostics shows paths, recent failures and export loading, success and error', async (t) => {
+  const id = '00000000-0000-4000-8000-000000000011';
+  const failure = {
+    ts: '2026-12-04T00:00:00Z',
+    stage: 'attach_ipc',
+    state: 'unavailable',
+    reason: 'ipc_attach_failed',
+    code: 'EPIPE',
+    traceId: id,
+  };
+  const filename = 'auriga-diagnostics-2026-12-04T00-00-00-000Z.zip';
+  const requests = [],
+    downloads = [],
+    copies = [];
+  const download = Promise.withResolvers();
+  const previousDocument = globalThis.document;
+  globalThis.document = {
+    body: { append() {} },
+    execCommand() {
+      return true;
+    },
+    createElement(tag) {
+      if (tag === 'textarea')
+        return {
+          select() {
+            copies.push(this.value);
+          },
+          remove() {},
+        };
+      assert.equal(tag, 'a');
+      return {
+        click() {
+          downloads.push(this.download);
+        },
+        remove() {},
+      };
+    },
+  };
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  });
+  t.mock.method(URL, 'createObjectURL', () => 'blob:diagnostic-fixture');
+  t.mock.method(URL, 'revokeObjectURL', () => {});
+  const f = harness(async (url, options) => {
+    if (url.endsWith('/diagnostics/export')) {
+      requests.push(options);
+      return requests.length === 1
+        ? download.promise
+        : Response.json({}, { status: 503 });
+    }
+    if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
+    if (url.endsWith('/auriga/uac/status'))
+      return Response.json({ available: false });
+    return Response.json({
+      ...settings,
+      logDirectory: {
+        plugin: '/home/plugin-logs',
+        desktop: '/home/desktop-logs',
+      },
+      recentEvents: [failure],
+      lastFailure: failure,
+      exportAvailable: true,
+    });
+  }, 'en');
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  const diagnostics = () =>
+    nodes(f.render()).find(
+      (n) => n.type === 'section' && n.props['aria-label'] === 'Diagnostics',
+    );
+  let tree = diagnostics();
+  assert.match(
+    text(tree),
+    /Plugin log directory.*\/home\/plugin-logs.*Desktop log directory.*\/home\/desktop-logs/,
+  );
+  assert.match(
+    text(tree),
+    /Latest failure.*attach_ipc.*ipc_attach_failed.*EPIPE/,
+  );
+  assert.match(text(tree), /Recent connection events.*attach_ipc/);
+  assert.ok(
+    nodes(tree).some(
+      (node) => node.type === 'time' && node.props.dateTime === failure.ts,
+    ),
+  );
+  assert.ok(text(tree).includes(id));
+  const directoryRow = nodes(tree).find(
+    (node) =>
+      node.props.className?.includes('is-readonly') &&
+      text(node).includes('/home/plugin-logs'),
+  );
+  await nodes(directoryRow)
+    .find((node) => node.type === 'button')
+    .props.onClick();
+  assert.deepEqual(copies, ['/home/plugin-logs']);
+  const action = (/** @type {any} */ tree, label) =>
+    nodes(tree).find(
+      (node) => node.type === 'button' && text(node).trim() === label,
+    );
+  const exporting = action(tree, 'Export diagnostic bundle').props.onClick();
+  assert.equal(
+    action(diagnostics(), 'Preparing diagnostic bundle…').props.disabled,
+    true,
+  );
+  assert.equal(requests[0].method, 'POST');
+  assert.equal(requests[0].headers['X-Auriga-Settings'], '1');
+  assert.equal(requests[0].credentials, 'same-origin');
+  download.resolve(
+    new Response('zip bytes', {
+      headers: {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename="${filename}"`,
+        'x-auriga-bundle-id': id,
+      },
+    }),
+  );
+  await exporting;
+  tree = diagnostics();
+  assert.deepEqual(downloads, [filename]);
+  assert.match(text(tree), /Download started\. Bundle ID.*00000000/);
+  await action(tree, 'Export diagnostic bundle').props.onClick();
+  assert.match(text(diagnostics()), /Could not export the diagnostic bundle/);
+});
+
 for (const locale of ['zh', 'en']) {
   test(
     'settings separates cloud connection from Team and message network: ' +

@@ -8,6 +8,7 @@ import { createHostContexts } from './host-contexts.js';
 import { createTeam } from './team.js';
 import { createNativeModelLifecycle } from '../ai/native-credentials.js';
 import { randomBytes, createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as defer } from 'node:timers';
@@ -15,6 +16,13 @@ import { desktopUpdater, desktopStartupFailure } from './desktop.js';
 import { createVault } from './vault.js';
 import { revokeLegacyCredentials } from './legacy-revocation.js';
 import { createBroker } from './broker.js';
+import { BrokerStartupError, localFailureDiagnostic } from './diagnostic.js';
+import {
+  createConnectionDiagnostics,
+  elapsedMs,
+  handoffReasons,
+  shellStates,
+} from './diagnostic-events.js';
 import {
   brokerConnectFailureReason,
   connectPackagedBroker,
@@ -88,6 +96,18 @@ export async function createConnectRuntime({
   let profileFailures = 0;
   /** @type {object|undefined} */ let profileRead;
   /** @type {{reachable:boolean,lastSuccessAt:string}|undefined} */ let probeEvidence;
+  const diagnostics = createConnectionDiagnostics();
+  let linkHealth = 'unverified';
+  /** @param {string} next */
+  function observeLink(next) {
+    if (next === linkHealth) return;
+    diagnostics.record('INFO', 'runtime', 'link_health', {
+      from_connectivity: linkHealth,
+      connectivity: next,
+      state: next,
+    });
+    linkHealth = next;
+  }
   /** @type {ReturnType<typeof createHostContexts>|undefined} */ let contexts;
   /** @type {ReturnType<typeof createHostContexts>|undefined} */ let enterpriseContexts;
   /** @type {ReturnType<typeof createTeam>|undefined} */ let team;
@@ -119,11 +139,21 @@ export async function createConnectRuntime({
   /** @type {ReturnType<typeof createEnterpriseEnvironment>|undefined} */ let environment;
   /** @type {ReturnType<typeof createNativeModelLifecycle>|undefined} */ let models;
   /** @type {ReturnType<typeof createNetworkLifecycle>|undefined} */ let network;
+  const startup = performance.now();
   const installed =
     connection ??
     (await connectPackagedBroker({ config, dataHome: directory }).catch(
       (error) => {
         reportBrokerConnect(brokerConnectFailureReason(error));
+        const { stage, reason } = BrokerStartupError.classify(
+          'attach_ipc',
+          error,
+        );
+        diagnostics.record('WARN', 'broker', stage, {
+          state: 'unavailable',
+          reason,
+          duration_ms: elapsedMs(startup),
+        });
         return undefined;
       },
     ));
@@ -138,12 +168,16 @@ export async function createConnectRuntime({
   const broker = await createBroker({
     signal,
     ipc: installed?.ipc,
+    operations: installed?.operations,
+    diagnostics,
     validate: installed?.validate ?? (() => refuse()),
     stateFactory: installed?.stateFactory,
     checkBusinessAccess() {
       if (desktop?.status().required) return refuse('desktop.update_required');
     },
     onInvalidate(event) {
+      if (event?.kind === 'unavailable' && shellNow.current)
+        observeLink('unavailable');
       // Fence operations immediately. A transport/lease outage does not revoke
       // an issued model key: the model backend remains its authorization gate.
       // Metadata describes the NEXT authority; current() is still the old view.
@@ -193,6 +227,13 @@ export async function createConnectRuntime({
     },
     onChange(snapshot) {
       latestShell = snapshot;
+      if (!snapshot || snapshot.state === 'unreachable')
+        observeLink('unavailable');
+      else if (
+        linkHealth === 'unavailable' ||
+        snapshot.state !== 'authenticated'
+      )
+        observeLink('unverified');
       if (
         snapshot &&
         ['signed_out', 'reauth_required', 'revoked'].includes(snapshot.state)
@@ -307,6 +348,11 @@ export async function createConnectRuntime({
         });
     },
   });
+  if (installed && (installed.stateFactory || broker.state.ipcReady?.()))
+    diagnostics.record('INFO', 'runtime', 'broker_ready', {
+      state: 'connected',
+      duration_ms: elapsedMs(startup),
+    });
   /** @param {{keepModels:boolean}} opts */
   function retireBoundSessions({ keepModels }) {
     if (!keepModels) models?.logout();
@@ -341,7 +387,7 @@ export async function createConnectRuntime({
   }
   shellNow.current = () => broker.state.current();
   const stopLocalProof = installed?.ipc
-    ? bindLocalUacProof({ identity: localUac, broker })
+    ? bindLocalUacProof({ identity: localUac, broker, diagnostics })
     : Object.assign(() => {}, { flush: async () => {} });
   models = createNativeModelLifecycle({ broker });
   if (principal)
@@ -524,6 +570,7 @@ export async function createConnectRuntime({
         const check = broker.state.fence();
         candidate = createTeam({
           broker,
+          diagnostics,
           vault: saved,
           ctx,
           getSessionContext: sessionContexts.session,
@@ -718,6 +765,7 @@ export async function createConnectRuntime({
         signal.throwIfAborted();
         if (path !== DIAGNOSTIC_PATH) return refuse('common.validation_failed');
         const check = broker.state.fence();
+        const started = performance.now();
         try {
           const result = await broker.call('provider_diagnostic', {});
           check();
@@ -726,15 +774,50 @@ export async function createConnectRuntime({
             reachable: true,
             lastSuccessAt: new Date().toISOString(),
           };
+          const available = result.body.available === true;
+          observeLink(available ? 'healthy' : 'degraded');
+          if (!available)
+            diagnostics.record(
+              'WARN',
+              'runtime',
+              'provider_diagnostic',
+              {
+                state: 'degraded',
+                reason: 'provider_not_ready',
+                status: result.statusCode,
+                duration_ms: elapsedMs(started),
+              },
+              30000,
+            );
           return {
             httpStatus: result.statusCode,
-            apiReady: result.body.available === true,
-            reason: result.body.available === true ? null : 'unknown',
+            apiReady: available,
+            reason: available ? null : 'unknown',
           };
         } catch (error) {
-          check();
           signal.throwIfAborted();
-          const status = /** @type {any} */ (error).status;
+          const { category, code } = localFailureDiagnostic(error);
+          const { status, traceId, correlationId } = /** @type {any} */ (
+            error ?? {}
+          );
+          const health = Number.isInteger(status) ? 'degraded' : 'unavailable';
+          diagnostics.record(
+            'WARN',
+            'runtime',
+            'provider_diagnostic',
+            {
+              state: health,
+              reason: category,
+              code,
+              status,
+              trace_id: traceId,
+              correlation_id: correlationId,
+              duration_ms: elapsedMs(started),
+            },
+            30000,
+          );
+          check();
+          observeLink(health);
           if (!Number.isInteger(status) || status < 100 || status > 599)
             throw error;
           const reason = connectionReason(error);
@@ -753,6 +836,30 @@ export async function createConnectRuntime({
     config,
     broker,
     desktop,
+    diagnostics() {
+      const s = broker.state.current();
+      return {
+        authState: shellStates.has(s?.state) ? s.state : 'unavailable',
+        linkHealth: s ? linkHealth : 'unavailable',
+        ...diagnostics.snapshot(),
+      };
+    },
+    reportHandoff(/** @type {string} */ reason) {
+      if (closed || !handoffReasons.has(reason)) return;
+      const s = broker.state.current();
+      diagnostics.record(
+        reason === 'exchange_failed' ? 'WARN' : 'INFO',
+        'uac',
+        'handoff_followup',
+        {
+          reason,
+          state: shellStates.has(s?.state) ? s.state : 'unavailable',
+          code: s?.loginError?.code,
+          correlation_id: s?.loginError?.correlationId,
+        },
+        12000,
+      );
+    },
     enterprise,
     operations: installed?.operations ?? [],
     identity,

@@ -15502,6 +15502,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         // Track one foreground handoff per local login across all view subscribers.
         let localLogin;
         let handoffTimer;
+        const reportHandoffExit = (reason) => {
+          void fetch(localURL('auriga/settings/handoff/' + reason), {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            headers: {
+              'content-type': 'application/json',
+              'x-auriga-settings': '1',
+            },
+            body: '{}',
+          }).catch(() => {});
+        };
         const reconcilePlatformHandoff = (path, value) => {
           const wasLinking = handoffTimer !== undefined;
           const now = Date.now();
@@ -15554,6 +15567,18 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           if (!eligible) {
             clearTimer(handoffTimer);
             handoffTimer = undefined;
+            if (wasLinking)
+              reportHandoffExit(
+                shell?.loggedIn && shell?.connected
+                  ? 'exchange_completed'
+                  : shell?.loginError ||
+                      shell?.brokerAvailable === false ||
+                      ['unreachable', 'reauth_required', 'revoked'].includes(
+                        shell?.platform,
+                      )
+                    ? 'exchange_failed'
+                    : 'followup_cancelled',
+              );
           } else if (!localLogin.used) {
             const remaining = localLogin.freshUntil - now;
             // A page opened mid-exchange can see proof before it sees a fresh login.
@@ -15562,6 +15587,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               handoffTimer = later(
                 () => {
                   handoffTimer = undefined;
+                  reportHandoffExit('followup_elapsed');
                   statusChannels[shellStatusPath].handoffChanged();
                 },
                 remaining > 0 ? remaining : handoffDuration,

@@ -1,4 +1,6 @@
 import { performance } from 'node:perf_hooks';
+import { createConnectionDiagnostics } from '../diagnostic-events.js';
+import { localFailureDiagnostic } from '../diagnostic.js';
 
 const fault = (/** @type {string} */ code) =>
   Object.assign(new Error(code), { code });
@@ -9,13 +11,14 @@ const same = (/** @type {any} */ a, /** @type {any} */ b) =>
 
 /** Relay only from the local backend to its OS-authenticated shell peer.
  * Credentials stay in memory and never pass through page status/commands.
- * @param {{identity:any,broker:any,setTimer?:typeof setInterval,clearTimer?:typeof clearInterval,monotonic?:()=>number}} options */
+ * @param {{identity:any,broker:any,setTimer?:typeof setInterval,clearTimer?:typeof clearInterval,monotonic?:()=>number,diagnostics?:ReturnType<typeof createConnectionDiagnostics>}} options */
 export function bindLocalUacProof({
   identity,
   broker,
   setTimer = setInterval,
   clearTimer = clearInterval,
   monotonic = () => performance.now(),
+  diagnostics = createConnectionDiagnostics({ monotonic }),
 }) {
   if (!identity?.proofCredentials || !identity?.subscribe)
     return Object.assign(() => {}, {
@@ -28,9 +31,30 @@ export function bindLocalUacProof({
   const renewAfter = 15_000;
   /** @type {{credential:{generation:string,empNo:string,token:string}|null,sentAt:number}|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
+  let lastFailure = '',
+    lastWarningAt = -Infinity;
+  /** @param {string} stage @param {unknown} error */
+  function warn(stage, error) {
+    const { category, code, status } = localFailureDiagnostic(error);
+    const signature = JSON.stringify([stage, category, code, status]);
+    const time = monotonic();
+    if (signature === lastFailure && time - lastWarningAt < 60000) return;
+    lastFailure = signature;
+    lastWarningAt = time;
+    diagnostics.record('WARN', 'uac', stage, {
+      reason: category,
+      code,
+      status,
+    });
+  }
   function deliver(newPeer = false) {
     if (closed) return Promise.reject(fault('common.conflict'));
     const credential = identity.proofCredentials();
+    const stage = !credential
+      ? 'proof_clear'
+      : delivered && same(delivered.credential, credential) && !newPeer
+        ? 'proof_renew'
+        : 'proof_deliver';
     if (
       active &&
       same(active.credential, credential) &&
@@ -66,8 +90,10 @@ export function bindLocalUacProof({
           credential: credential ? { ...credential } : null,
           sentAt,
         };
-      } catch {
+        lastFailure = '';
+      } catch (error) {
         check(); // Don't leak transport or validation error details.
+        warn(stage, error);
         throw fault('common.unavailable');
       } finally {
         if (active === job) active = undefined;
@@ -119,7 +145,15 @@ export function bindLocalUacProof({
       off();
       offReady?.();
       offTransition?.();
-      void broker.localUac(null).catch(() => {});
+      void broker.localUac(null).catch((/** @type {unknown} */ error) => {
+        const { code, category } = localFailureDiagnostic(error);
+        if (
+          category !== 'cancelled' &&
+          code !== 'common.unavailable' &&
+          code !== 'common.conflict'
+        )
+          warn('proof_clear', error);
+      });
     },
     {
       async flush() {

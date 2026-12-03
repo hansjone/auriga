@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import {
+  createConnectionDiagnostics,
+  diagnosticId,
+  shellReasons as reasons,
+  shellStates as states,
+} from './diagnostic-events.js';
+import { diagnosticCode, localFailureDiagnostic } from './diagnostic.js';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const LEASE_PROBE_LEAD_MS = 5000;
@@ -7,30 +14,6 @@ const LEASE_PROBE_TIMEOUT_MS = 2000;
 const uuid = (/** @type {any} */ v) =>
   typeof v === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
-const states = new Set([
-  'signed_out',
-  'authenticating',
-  'authenticated',
-  'unreachable',
-  'reauth_required',
-  'revoked',
-]);
-const reasons = new Set([
-  'user_action',
-  'expired',
-  'offline',
-  'source_disabled',
-  'account_changed',
-  'shell_restarted',
-  'revalidation_rejected',
-  'revalidation_unreachable',
-  'user_logout',
-  'admin_disabled',
-  'member_disabled',
-  'platform_rejected',
-  'login_denied',
-  'rate_limited',
-]);
 const fail = (code = 'common.unauthenticated') =>
   Object.assign(new Error(code), { code });
 const identity = (/** @type {any} */ s) => JSON.stringify(s?.identity ?? null);
@@ -40,10 +23,80 @@ const identity = (/** @type {any} */ s) => JSON.stringify(s?.identity ?? null);
  * Transport.send resolves one ShellAuthEvent; subscribe registers events and
  * disconnect atomically on that same authenticated connection.
  * @param {{transport:any,now?:()=>number,monotonic?:()=>number,
- * onChange?:(snapshot:any)=>void,onInvalidate?:(event:any)=>void}} options */
+ * onChange?:(snapshot:any)=>void,onInvalidate?:(event:any)=>void,
+ * diagnostics?:ReturnType<typeof createConnectionDiagnostics>,
+ * onConnection?:(state:'connected'|'reconnected'|'disconnected')=>void}} options */
 export function createShellState(options) {
   const now = options.now ?? Date.now;
   const mono = options.monotonic ?? (() => performance.now());
+  const diagnostics =
+    options.diagnostics ??
+    createConnectionDiagnostics({ now, monotonic: mono });
+  let connected = false,
+    everConnected = false;
+  /** @type {{state?:string,connectivity:string,reason?:string,code?:string,correlation_id?:string}} */
+  let observed = { connectivity: 'unavailable' };
+  /** @type {number|undefined} */ let wakeAt;
+  /** @param {any} next */
+  function observe(next) {
+    const state = states.has(next?.state) ? next.state : undefined;
+    const connectivity = !state
+      ? 'unavailable'
+      : state === 'unreachable'
+        ? 'unreachable'
+        : 'reachable';
+    const code = diagnosticCode(next?.loginError?.code);
+    const correlation_id = diagnosticId(next?.loginError?.correlationId);
+    const reason = reasons.has(next?.reason)
+      ? next.reason
+      : state === 'unreachable'
+        ? 'unreachable'
+        : correlation_id
+          ? 'login_failed'
+          : undefined;
+    if (
+      state === observed.state &&
+      connectivity === observed.connectivity &&
+      reason === observed.reason &&
+      code === observed.code &&
+      correlation_id === observed.correlation_id
+    )
+      return;
+    diagnostics.record(
+      state === 'unreachable' || correlation_id || reason === 'expired'
+        ? 'WARN'
+        : 'INFO',
+      'shell',
+      'shell_state',
+      {
+        from_state: observed.state,
+        to_state: state ?? 'unavailable',
+        state: state ?? 'unavailable',
+        auth_state: state,
+        from_connectivity: observed.connectivity,
+        connectivity,
+        reason,
+        code,
+        correlation_id,
+      },
+    );
+    observed = { state, connectivity, reason, code, correlation_id };
+  }
+  /** @param {'wake_recovered'|'lease_expired'|'ipc_disconnected'} reason */
+  function finishWake(reason) {
+    if (wakeAt === undefined) return;
+    diagnostics.record(
+      reason === 'wake_recovered' ? 'INFO' : 'WARN',
+      'shell',
+      'wake_grace',
+      {
+        reason,
+        state: reason === 'wake_recovered' ? 'recovered' : 'unavailable',
+        duration_ms: Math.max(0, Math.round(now() - wakeAt)),
+      },
+    );
+    wakeAt = undefined;
+  }
   /** @type {any} */ let snapshot;
   let until = 0,
     deadline = 0,
@@ -106,16 +159,37 @@ export function createShellState(options) {
     });
   }
   function loseConnection() {
+    finishWake('ipc_disconnected');
+    if (connected) options.onConnection?.('disconnected');
+    else
+      diagnostics.record(
+        'WARN',
+        'broker',
+        'ipc_connect',
+        { state: 'unavailable', reason: 'ipc_disconnected' },
+        30000,
+      );
+    connected = false;
     connection++;
     unsubscribe?.();
     subscription = undefined;
     invalidate();
+    observe(undefined);
     recover();
   }
   const leaseRemaining = () => Math.min(until - now(), deadline - mono());
   function current() {
     if (snapshot && leaseRemaining() <= 0) {
+      finishWake('lease_expired');
+      diagnostics.record(
+        'WARN',
+        'shell',
+        'ipc_lease',
+        { reason: 'lease_expired', state: 'unavailable' },
+        30000,
+      );
       invalidate();
+      observe(undefined);
       recover();
     }
     return snapshot ? JSON.parse(JSON.stringify(snapshot)) : undefined;
@@ -350,11 +424,17 @@ export function createShellState(options) {
     // Apply an authoritative transition even if its lease has already ended.
     // current() fences the expired snapshot before any consumer can use it.
     const active = current();
+    if (active) {
+      observe(active);
+      if (expiry > lastObservedExpiry) finishWake('wake_recovered');
+      lastObservedExpiry = expiry;
+    }
     options.onChange?.(active);
     if (active && active.state !== previousState)
       for (const listener of transitionListeners)
         listener(active.state, previousState);
   }
+  let lastObservedExpiry = 0;
   function scheduleLeaseProbe() {
     clearTimeout(probeTimer);
     probeTimer = undefined;
@@ -370,7 +450,20 @@ export function createShellState(options) {
       remaining > LEASE_PROBE_LEAD_MS
         ? remaining - LEASE_PROBE_LEAD_MS
         : Math.floor(remaining / 2);
-    probeTimer = setTimeout(probeLease, delay);
+    const wallDue = now() + delay,
+      monoDue = mono() + delay;
+    probeTimer = setTimeout(() => {
+      const late = Math.max(now() - wallDue, mono() - monoDue);
+      if (late >= LEASE_PROBE_TIMEOUT_MS && wakeAt === undefined) {
+        wakeAt = now();
+        diagnostics.record('INFO', 'shell', 'wake_grace', {
+          state: 'checking',
+          reason: 'wake_detected',
+          duration_ms: Math.round(late),
+        });
+      }
+      probeLease();
+    }, delay);
     probeTimer.unref?.();
   }
   function expireLease() {
@@ -547,12 +640,26 @@ export function createShellState(options) {
       failures = 0;
       if (!closed && c === connection && current()) {
         readyConnection = c;
+        if (!connected)
+          options.onConnection?.(everConnected ? 'reconnected' : 'connected');
+        connected = everConnected = true;
         scheduleLeaseProbe();
         for (const listener of readyListeners) listener();
       }
-    } catch {
+    } catch (error) {
       if (c === connection && !closed) {
+        const { category, code } = localFailureDiagnostic(error);
+        diagnostics.record(
+          'WARN',
+          'broker',
+          'ipc_connect',
+          { reason: category, code, state: 'unavailable' },
+          30000,
+        );
+        if (connected) options.onConnection?.('disconnected');
+        connected = false;
         invalidate();
+        observe(undefined);
         recover();
       }
     }
@@ -681,6 +788,8 @@ export function createShellState(options) {
       };
     },
     disconnect() {
+      connected = false;
+      wakeAt = undefined;
       stopped = true;
       clearTimeout(recoveryTimer);
       connection++;
@@ -689,6 +798,7 @@ export function createShellState(options) {
       invalidate();
     },
     close() {
+      wakeAt = undefined;
       clearTimeout(recoveryTimer);
       authorizationKey = null;
       connection++;

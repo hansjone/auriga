@@ -11,6 +11,131 @@ import {
 } from '../../src/settings/host.js';
 import { createSettingsStore } from '../../src/settings/store.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
+import { createConnectionDiagnostics } from '../../src/local/diagnostic-events.js';
+
+test('settings diagnostics exposes a bounded summary and only downloads for an admitted same-origin write', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-diagnostics-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const diagnostics = createConnectionDiagnostics();
+  const traceId = '0123456789abcdef0123456789abcdef';
+  diagnostics.record('WARN', 'broker', 'verify_package', {
+    reason: 'package_invalid',
+    code: 'unknown-secret-code',
+    trace_id: traceId,
+  });
+  for (let i = 0; i < 15; i++)
+    diagnostics.record('INFO', 'shell', 'shell_state', {
+      state: 'authenticated',
+    });
+  const handoffs = [];
+  let rejected = 401;
+  const handler = createSettingsHandler({
+    store: await createSettingsStore(join(dir, 'settings')),
+    auth: { requestRejection: () => rejected },
+    activeOrigin: '',
+    diagnosticRuntime: () => ({
+      diagnostics: () => ({
+        authState: 'authenticated',
+        linkHealth: 'unverified',
+        ...diagnostics.snapshot(),
+      }),
+      reportHandoff: (reason) => handoffs.push(reason),
+    }),
+    diagnosticPaths: {
+      plugin: join(dir, 'plugin'),
+      dataHome: dir,
+      desktopRoot: '',
+    },
+  });
+  const post = (
+    path = 'diagnostics/export',
+    origin = 'http://localhost:3000',
+    headers = {},
+  ) =>
+    request(path, {
+      method: 'POST',
+      origin,
+      body: {},
+      headers: {
+        'content-type': 'application/json',
+        'x-auriga-settings': '1',
+        ...headers,
+      },
+    });
+  assert.equal((await send(handler, post())).status, 401);
+  rejected = undefined;
+  assert.equal(
+    (await send(handler, post('diagnostics/export', 'https://wrong.example')))
+      .status,
+    403,
+  );
+  assert.equal(
+    (
+      await send(
+        handler,
+        post('diagnostics/export', undefined, {
+          'sec-fetch-site': 'cross-site',
+        }),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await send(
+        handler,
+        post('diagnostics/export', undefined, { 'x-auriga-settings': 'wrong' }),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await send(handler, request('diagnostics/export'))).status,
+    404,
+  );
+  const read = JSON.parse((await send(handler, request('state'))).body);
+  assert.equal(read.exportAvailable, true);
+  assert.equal(read.logDirectory.plugin, join(dir, 'plugin'));
+  assert.equal(read.logDirectory.desktop, join(dir, 'auriga', 'logs'));
+  assert.equal(read.recentEvents.length, 10);
+  assert.deepEqual(
+    [read.lastFailure.stage, read.lastFailure.reason, read.lastFailure.traceId],
+    ['verify_package', 'package_invalid', traceId],
+  );
+  assert.equal(read.lastFailure.code, undefined);
+  const res = await send(handler, post());
+  assert.equal(res.status, 200);
+  assert.equal(res.headers['content-type'], 'application/zip');
+  assert.equal(res.headers['cache-control'], 'no-store');
+  assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  assert.equal(res.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.equal(res.headers['content-length'], res.body.length);
+  assert.match(
+    res.headers['content-disposition'],
+    /^attachment; filename="auriga-diagnostics-[\dTZ-]+\.zip"$/,
+  );
+  assert.match(res.headers['x-auriga-bundle-id'], /^[\da-f-]{36}$/);
+  assert.equal(res.body.readUInt32LE(), 0x04034b50);
+  assert.ok(!res.body.includes('unknown-secret-code'));
+  assert.equal(
+    (
+      await send(
+        handler,
+        post('handoff/exchange_failed', 'https://wrong.example'),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await send(handler, post('handoff/raw-secret-probe'))).status,
+    404,
+  );
+  assert.equal(
+    (await send(handler, post('handoff/followup_elapsed', ''))).status,
+    200,
+  );
+  assert.deepEqual(handoffs, ['followup_elapsed']);
+});
 
 test('desktop restart requires an admitted same-origin settings request and a ready tray', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-restart-'));

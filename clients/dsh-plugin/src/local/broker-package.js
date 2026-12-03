@@ -16,12 +16,15 @@ import { fstatSync, createReadStream } from 'node:fs';
 import { isatty } from 'node:tty';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { BrokerStartupError } from './diagnostic.js';
 
 const verifiedBrokerPackages = new Map();
 
 /** Fixed, secret-free reason for a packaged broker attach failure.
  * @param {any} error */
 export function brokerConnectFailureReason(error) {
+  if (error instanceof BrokerStartupError && error.stage === 'verify_package')
+    return 'broker_package_invalid';
   const message = String(error?.message ?? '');
   if (
     /broker incomplete|broker manifest invalid|broker digest|broker unlisted|broker linked|broker path escaped|incomplete broker artifact/i.test(
@@ -531,7 +534,9 @@ export async function connectPackagedBroker(options = {}) {
   const directory =
     options.directory ??
     fileURLToPath(new URL('../../shell-auth/', import.meta.url));
-  const artifact = await verifyBrokerPackage(directory);
+  const artifact = await verifyBrokerPackage(directory).catch((error) => {
+    throw BrokerStartupError.classify('verify_package', error);
+  });
   const { connectIpc } = await import(
     pathToFileURL(resolve(artifact.base, 'ipc.mjs')).href
   );
@@ -587,7 +592,9 @@ export async function connectPackagedBroker(options = {}) {
   try {
     if (!descriptor && standalone && options.dataHome) {
       const root = join(options.dataHome, 'broker-installation');
-      await writeBrokerInstallation(root, options.config);
+      await writeBrokerInstallation(root, options.config).catch((error) => {
+        throw BrokerStartupError.classify('validate_args', error);
+      });
       // Spawn only our packaged entry, with public storage paths on argv. The
       // descriptor arrives exclusively on the inherited Node IPC pipe.
       child = spawn(
@@ -605,17 +612,19 @@ export async function connectPackagedBroker(options = {}) {
       descriptor = await new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           cleanup();
-          reject(new Error('broker startup timeout'));
+          reject(new BrokerStartupError('attach_ipc', 'timeout'));
         }, 15000);
-        const failed = () => {
+        const failed = (/** @type {unknown} */ error) => {
           cleanup();
-          reject(new Error('broker startup unavailable'));
+          reject(BrokerStartupError.classify('attach_ipc', error));
         };
         const received = (/** @type {any} */ message) => {
           cleanup();
-          if (!message?.descriptor)
-            reject(new Error('broker startup unavailable'));
-          else resolve(message.descriptor);
+          if (message?.unavailable === true)
+            reject(new BrokerStartupError(message.stage, message.reason));
+          else if (message?.descriptor) resolve(message.descriptor);
+          else
+            reject(new BrokerStartupError('attach_ipc', 'ipc_attach_failed'));
         };
         const cleanup = () => {
           clearTimeout(timer);

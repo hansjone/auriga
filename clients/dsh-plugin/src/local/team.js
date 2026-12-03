@@ -1,7 +1,9 @@
 import { BUILTIN_TOOL_NAMES } from '../network/base-tools.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { setInterval, clearInterval } from 'node:timers';
+import { setTimeout, clearTimeout } from 'node:timers';
+import { createConnectionDiagnostics } from './diagnostic-events.js';
+import { localFailureDiagnostic } from './diagnostic.js';
 
 const TOOL_NAMES = new Set([
   'auriga_list_endpoints',
@@ -88,7 +90,7 @@ export function registerTeamTools(registry, tools, call, logger = console) {
 }
 
 /** Fixed broker MCP operations; source context is taken from native execution only.
- * @param {{broker:any,vault:Awaited<ReturnType<typeof import('./vault.js').createVault>>,getSessionContext:(id:string)=>Promise<any>,getToolContext:(execution:any)=>Promise<any>,readStream:(id:string)=>Promise<Buffer>,finishToolContext?:(id:string)=>Promise<void>,assertActive:()=>void,ctx:any,label:string,onState?:(state:any)=>void}} options */
+ * @param {{broker:any,vault:Awaited<ReturnType<typeof import('./vault.js').createVault>>,getSessionContext:(id:string)=>Promise<any>,getToolContext:(execution:any)=>Promise<any>,readStream:(id:string)=>Promise<Buffer>,finishToolContext?:(id:string)=>Promise<void>,assertActive:()=>void,ctx:any,label:string,onState?:(state:any)=>void,diagnostics?:ReturnType<typeof createConnectionDiagnostics>}} options */
 export function createTeam({
   broker,
   vault,
@@ -100,6 +102,7 @@ export function createTeam({
   ctx,
   label,
   onState = () => {},
+  diagnostics = createConnectionDiagnostics(),
 }) {
   let closed = false,
     polling = false;
@@ -108,7 +111,10 @@ export function createTeam({
   /** @type {Map<string,Promise<string>>} */ const endpointFlights = new Map();
   /** @type {Map<string,{context:string,id:string}>} */ const endpointContexts =
     new Map();
-  /** @type {ReturnType<typeof setInterval>|undefined} */
+  const pollInterval = 2000;
+  const maxPollBackoff = 30000;
+  let pollDelay = pollInterval;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
   let timer;
   /** @type {(()=>void)[]} */
   const disposers = [],
@@ -611,9 +617,49 @@ export function createTeam({
         }
       }
       if (firstError) throw firstError;
+      if (pollDelay !== pollInterval) {
+        pollDelay = pollInterval;
+        diagnostics.record('INFO', 'team', 'team_poll', {
+          state: 'recovered',
+          reason: 'poll_recovered',
+        });
+      }
+    } catch (error) {
+      if (!closed) {
+        const { category, code, status } = localFailureDiagnostic(error);
+        const atLimit = pollDelay === maxPollBackoff;
+        pollDelay = Math.min(maxPollBackoff, pollDelay * 2);
+        diagnostics.record(
+          'WARN',
+          'team',
+          'team_poll',
+          {
+            state: 'retrying',
+            reason: category,
+            code,
+            status,
+            backoff_ms: pollDelay,
+          },
+          atLimit ? 60000 : 0,
+        );
+      }
+      throw error;
     } finally {
       polling = false;
     }
+  }
+  function schedulePoll() {
+    if (closed) return;
+    timer = setTimeout(async () => {
+      try {
+        await poll();
+      } catch {
+        // Only the private lease pull/ACK is retried.
+      } finally {
+        schedulePoll();
+      }
+    }, pollDelay);
+    timer.unref();
   }
   return {
     get connected() {
@@ -687,12 +733,7 @@ export function createTeam({
           /* try the next durable session */
         }
       }
-      timer = setInterval(() => {
-        void poll().catch(() => {
-          /* Retry only private lease pull/ACK, never model writes. */
-        });
-      }, 2000);
-      timer.unref();
+      schedulePoll();
       return this;
     },
     async revoke() {
@@ -702,7 +743,7 @@ export function createTeam({
     close() {
       closed = true;
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
       for (const dispose of disposers.splice(0)) dispose();
     },
   };

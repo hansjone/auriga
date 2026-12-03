@@ -1,9 +1,26 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { createRequire } from 'node:module';
 import { createSettingsStore, probe } from './store.js';
 import { validateBrowserOrigin } from '../managed/host-auth.js';
 import { createPrivateSkills } from '../resources/private-skills.js';
+import {
+  createDiagnosticBundle,
+  diagnosticDirectories,
+} from '../observability/bundle.js';
+import { mask } from '../observability/index.js';
+import { handoffReasons } from '../local/diagnostic-events.js';
+const pkg = createRequire(import.meta.url)('../../package.json');
+
+/** @typedef {Pick<Awaited<ReturnType<typeof import('../local/runtime.js').createConnectRuntime>>, 'diagnostics'|'reportHandoff'>} DiagnosticRuntime */
+
+/** @param {unknown} value */
+const version = (value) =>
+  typeof value === 'string' &&
+  /^v?\d{1,5}(?:\.\d{1,5}){1,3}(?:[-+][a-z\d.-]{1,32})?$/i.test(value)
+    ? value
+    : null;
 
 /** Only installation/renderer configuration may supply this value, never a request
  * header or saved platform preference. Reject normalization and non-origin URLs.
@@ -21,7 +38,7 @@ function trustedOrigin(value) {
 /** Public host service adapter. Business preferences do not modify loader config
  * or reuse credentials when an origin changes.
  * @param {any} ctx @param {any} config
- * @param {{uiOrigin?:string,activeOrigin?:()=>string,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,mode?:string,nativeAuth?:{requestRejection:(req:any)=>number|undefined}}} [installation] Trusted process configuration. */
+ * @param {{uiOrigin?:string,activeOrigin?:()=>string,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,mode?:string,nativeAuth?:{requestRejection:(req:any)=>number|undefined},diagnosticRuntime?:()=>DiagnosticRuntime|undefined}} [installation] Trusted process configuration. */
 export function installSettings(
   ctx,
   config,
@@ -33,6 +50,7 @@ export function installSettings(
     networkControl,
     broker,
     nativeAuth,
+    diagnosticRuntime,
     mode = 'connect',
   } = {},
 ) {
@@ -73,6 +91,7 @@ export function installSettings(
             proxy,
             networkControl,
             broker,
+            diagnosticRuntime,
             mode,
             privateSkills: createPrivateSkills({
               home: process.env.DSH_HOME || join(homedir(), '.dsh'),
@@ -94,7 +113,7 @@ export function installSettings(
   return { getStore };
 }
 
-/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void}} options */
+/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
 export function createSettingsHandler({
   store,
   desktop,
@@ -108,20 +127,65 @@ export function createSettingsHandler({
   onPrivateSkillsChanged,
   networkControl,
   broker,
+  diagnosticRuntime,
+  diagnosticPaths,
 }) {
   const expectedOrigin = trustedOrigin(uiOrigin);
-  const snapshot = () => ({
-    ...store.snapshot(),
-    ...(desktop?.() ? { desktop: desktop().status() } : {}),
-    ...(mode !== 'managed' && proxy?.() ? { proxy: proxy().snapshot() } : {}),
-    mode,
-    activeOrigin:
-      typeof activeOrigin === 'function' ? activeOrigin() : activeOrigin,
-    deviceName,
-    ...(networkControl
-      ? { networkControl: { available: networkControl()?.available === true } }
-      : {}),
+  const directories = diagnosticDirectories(diagnosticPaths);
+  const logDirectory = {
+    plugin: mask(directories.plugin),
+    desktop: mask(directories.desktop),
+  };
+  const liveDiagnostics = () =>
+    diagnosticRuntime?.()?.diagnostics() ?? {
+      authState: 'unavailable',
+      linkHealth: 'unavailable',
+      recentEvents: [],
+      lastFailure: null,
+    };
+  /** @param {ReturnType<DiagnosticRuntime['diagnostics']>['recentEvents'][number]} event */
+  const summary = ({
+    ts,
+    category,
+    stage,
+    state,
+    reason,
+    code,
+    trace_id,
+    correlation_id,
+    duration_ms,
+  }) => ({
+    ts,
+    category,
+    stage,
+    state,
+    reason,
+    code,
+    traceId: trace_id ?? correlation_id,
+    durationMs: duration_ms,
   });
+  const snapshot = () => {
+    const { recentEvents, lastFailure } = liveDiagnostics();
+    return {
+      ...store.snapshot(),
+      ...(desktop?.() ? { desktop: desktop().status() } : {}),
+      ...(mode !== 'managed' && proxy?.() ? { proxy: proxy().snapshot() } : {}),
+      mode,
+      activeOrigin:
+        typeof activeOrigin === 'function' ? activeOrigin() : activeOrigin,
+      deviceName,
+      logDirectory,
+      recentEvents: recentEvents.slice(0, 10).map(summary),
+      lastFailure: lastFailure ? summary(lastFailure) : null,
+      exportAvailable: true,
+      ...(networkControl
+        ? {
+            networkControl: { available: networkControl()?.available === true },
+          }
+        : {}),
+    };
+  };
+  /** @type {ReturnType<typeof createDiagnosticBundle>|undefined} */ let exportFlight;
   return async (
     /** @type {import('node:http').IncomingMessage} */ req,
     /** @type {import('node:http').ServerResponse} */ res,
@@ -208,6 +272,57 @@ export function createSettingsHandler({
       }
       if (req.method === 'GET' && path === '/auriga/settings/state')
         return json(200, snapshot());
+      const handoff = path?.startsWith('/auriga/settings/handoff/')
+        ? path.slice('/auriga/settings/handoff/'.length)
+        : undefined;
+      if (
+        write &&
+        (path === '/auriga/settings/diagnostics/export' ||
+          handoff !== undefined)
+      ) {
+        if (
+          count('x-auriga-settings') !== 1 ||
+          req.headers['x-auriga-settings'] !== '1' ||
+          count('content-type') !== 1 ||
+          req.headers['content-type']?.split(';')[0].trim() !==
+            'application/json'
+        )
+          return json(403, { reason: 'forbidden' });
+        if (handoff !== undefined) {
+          if (mode === 'managed' || !handoffReasons.has(handoff))
+            return json(404, { reason: 'missing' });
+          diagnosticRuntime?.()?.reportHandoff(handoff);
+          return json(200, {});
+        }
+        exportFlight ??= createDiagnosticBundle({
+          directories,
+          snapshot: {
+            ...liveDiagnostics(),
+            versions: {
+              plugin: pkg.version,
+              client: version(process.env.DSH_VERSION),
+              desktop: version(desktop?.()?.status().currentVersion),
+              node: process.version,
+            },
+            platform: process.platform,
+            arch: process.arch,
+            mode,
+          },
+        }).finally(() => {
+          exportFlight = undefined;
+        });
+        const { zip, bundleId, filename } = await exportFlight;
+        res.writeHead(200, {
+          'content-type': 'application/zip',
+          'content-disposition': `attachment; filename="${filename}"`,
+          'content-length': zip.length,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'cross-origin-resource-policy': 'same-origin',
+          'x-auriga-bundle-id': bundleId,
+        });
+        return res.end(zip);
+      }
       if (req.method === 'GET' && path === '/auriga/settings/desktop')
         return json(200, { desktop: desktop?.()?.status() ?? null });
       if (write && path === '/auriga/settings/network-control') {

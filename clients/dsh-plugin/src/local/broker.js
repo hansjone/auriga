@@ -1,6 +1,13 @@
 /* global ReadableStream */
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { createShellState } from './shell-state.js';
+import {
+  createConnectionDiagnostics,
+  diagnosticId,
+  elapsedMs,
+} from './diagnostic-events.js';
+import { localFailureDiagnostic } from './diagnostic.js';
 
 const unavailable = (code = 'common.unavailable') =>
   Object.assign(new Error(code), { code });
@@ -8,7 +15,7 @@ const unavailable = (code = 'common.unavailable') =>
 /** Fixed platform client. Desktop uses C's OS-authenticated IPC; managed native
  * composition supplies its file-bound state. Both validate the frozen business
  * and host DTOs from the same producer artifact.
- * @param {{ipc:any,validate:(name:string,value:any)=>any,onInvalidate?:(event:any)=>void,onChange?:(snapshot:any)=>void,signal?:AbortSignal,stateFactory?:(options:any)=>any,checkBusinessAccess?:()=>void,authWaitMs?:number}} options */
+ * @param {{ipc:any,validate:(name:string,value:any)=>any,onInvalidate?:(event:any)=>void,onChange?:(snapshot:any)=>void,signal?:AbortSignal,stateFactory?:(options:any)=>any,checkBusinessAccess?:()=>void,authWaitMs?:number,diagnostics?:ReturnType<typeof createConnectionDiagnostics>,operations?:{operation:string}[]}} options */
 export async function createBroker({
   ipc,
   validate,
@@ -18,19 +25,55 @@ export async function createBroker({
   stateFactory,
   checkBusinessAccess,
   authWaitMs = 8000,
+  diagnostics = createConnectionDiagnostics(),
+  operations = [],
 }) {
+  const actions = new Set(operations.map(({ operation }) => operation));
+  const shellActions = new Set([
+    'snapshot',
+    'subscribe',
+    'reconnect',
+    'open_login',
+    'inline_login',
+    'inline_advance',
+    'cancel_login',
+    'logout',
+    'retry_local_uac',
+  ]);
   /** @type {any} */ let receiver;
   /** @type {any} */ let disconnected;
   let closed = false;
   const shutdown = new AbortController();
-  async function receive(/** @type {()=>Promise<any>} */ work) {
+  /** @param {string} action @param {unknown} id @param {number} started */
+  const reportTimeout = (action, id, started) =>
+    diagnostics.record(
+      'WARN',
+      'broker',
+      'ipc_request',
+      {
+        action,
+        reason: 'timeout',
+        correlation_id: id,
+        duration_ms: elapsedMs(started),
+      },
+      30000,
+    );
+  async function receive(
+    /** @type {()=>Promise<any>} */ work,
+    /** @type {string} */ action,
+    /** @type {unknown} */ id,
+  ) {
+    const started = performance.now();
     /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer;
     let abort = () => {};
     try {
       return await new Promise((resolve, reject) => {
         abort = () => reject(unavailable());
         shutdown.signal.addEventListener('abort', abort, { once: true });
-        timer = setTimeout(abort, 30000);
+        timer = setTimeout(() => {
+          reportTimeout(action, id, started);
+          abort();
+        }, 30000);
         timer.unref();
         if (shutdown.signal.aborted) return abort();
         Promise.resolve()
@@ -38,7 +81,11 @@ export async function createBroker({
             shutdown.signal.throwIfAborted();
             return work();
           })
-          .then(resolve, reject);
+          .then(resolve, (error) => {
+            if (!closed && localFailureDiagnostic(error).category === 'timeout')
+              reportTimeout(action, id, started);
+            reject(error);
+          });
       });
     } finally {
       clearTimeout(timer);
@@ -50,8 +97,15 @@ export async function createBroker({
         reconnect: (manualRetry = false) => ipc.reconnect?.(manualRetry),
         async send(/** @type {any} */ command) {
           validate('ShellAuthCommand', command);
+          const action = shellActions.has(command.action)
+            ? command.action
+            : 'unknown';
           if (command.action !== 'subscribe') {
-            const event = await receive(() => ipc.call(command));
+            const event = await receive(
+              () => ipc.call(command),
+              action,
+              command.requestId,
+            );
             validate('ShellAuthEvent', event);
             return event;
           }
@@ -82,6 +136,8 @@ export async function createBroker({
                   }),
                 ).catch(reject);
               }),
+            action,
+            command.requestId,
           );
         },
         subscribe(/** @type {any} */ next, /** @type {any} */ off) {
@@ -118,6 +174,19 @@ export async function createBroker({
         transport,
         onInvalidate,
         onChange: handleStateChange,
+        diagnostics,
+        onConnection(state) {
+          const disconnected = state === 'disconnected';
+          diagnostics.record(
+            disconnected ? 'WARN' : 'INFO',
+            'broker',
+            'ipc_connection',
+            {
+              state,
+              reason: disconnected ? 'ipc_disconnected' : undefined,
+            },
+          );
+        },
       });
   const stop = () => {
     if (closed) return;
@@ -147,8 +216,11 @@ export async function createBroker({
   // never settles. The producer still owns cancellation of its remote work.
   async function pending(
     /** @type {()=>Promise<any>} */ work,
+    /** @type {string} */ action,
+    /** @type {string} */ id,
     { allowRevisionAdvance = false } = {},
   ) {
+    const started = performance.now();
     const snapBefore = state.current();
     const anchorAuthKey = state.authorization?.() ?? null;
     const check = state.fence();
@@ -189,7 +261,10 @@ export async function createBroker({
             ),
           );
         });
-        timer = setTimeout(() => reject(unavailable()), 30000);
+        timer = setTimeout(() => {
+          reportTimeout(action, id, started);
+          reject(unavailable());
+        }, 30000);
         timer.unref();
         verify();
         Promise.resolve(work()).then((result) => {
@@ -201,6 +276,10 @@ export async function createBroker({
           }
         }, reject);
       });
+    } catch (error) {
+      if (!closed && localFailureDiagnostic(error).category === 'timeout')
+        reportTimeout(action, id, started);
+      throw error;
     } finally {
       changeListeners.delete(onStateChange);
       off();
@@ -377,12 +456,15 @@ export async function createBroker({
     const check = state.fence(),
       command = { ...envelope(input.action !== 'revoke'), ...input };
     validate(requestSchema, command);
-    const event = await pending(() =>
-      ipc.call({
-        requestId: command.requestId,
-        path,
-        body: command,
-      }),
+    const event = await pending(
+      () =>
+        ipc.call({
+          requestId: command.requestId,
+          path,
+          body: command,
+        }),
+      requestSchema,
+      command.requestId,
     );
     check();
     const result = event?.body ?? event;
@@ -414,16 +496,20 @@ export async function createBroker({
         credential,
       };
       validate('ShellAuthLocalUacCommand', command);
-      const event = await receive(() => {
-        // receive() defers dispatch. Logout or a newer scan may already have
-        // superseded this credential before the authenticated IPC call starts.
-        checkCurrent();
-        return ipc.call({
-          requestId: command.requestId,
-          path: '/host/local-uac',
-          body: command,
-        });
-      });
+      const event = await receive(
+        () => {
+          // receive() defers dispatch. Logout or a newer scan may already have
+          // superseded this credential before the authenticated IPC call starts.
+          checkCurrent();
+          return ipc.call({
+            requestId: command.requestId,
+            path: '/host/local-uac',
+            body: command,
+          });
+        },
+        'local_uac',
+        command.requestId,
+      );
       const result = event?.body;
       if (
         result?.requestId !== command.requestId ||
@@ -432,6 +518,8 @@ export async function createBroker({
         throw unavailable('common.conflict');
     },
     async call(/** @type {string} */ operation, /** @type {any} */ input) {
+      const action = actions.has(operation) ? operation : 'unknown';
+      const started = performance.now();
       const anchor = await waitForAuthenticated();
       const matchesAnchor = (/** @type {any} */ snap) =>
         sameAuthenticatedIdentity(anchor.anchorSnap, snap) &&
@@ -443,15 +531,44 @@ export async function createBroker({
         const check = state.fence(),
           command = { ...envelope(), call: { operation, input } };
         validate('ShellAuthBusinessCall', command);
-        const result = await pending(() => ipc.call(command), {
-          allowRevisionAdvance: true,
-        });
+        const result = await pending(
+          () => ipc.call(command),
+          action,
+          command.requestId,
+          {
+            allowRevisionAdvance: true,
+          },
+        );
         validate('ShellAuthBusinessResult', result);
         if (
           result.requestId !== command.requestId ||
           result.operation !== operation
         )
           throw unavailable('common.conflict');
+        const trace = diagnosticId(result.error?.trace_id ?? result.trace_id);
+        const correlation =
+          diagnosticId(
+            result.error?.correlation_id ??
+              result.error?.correlationId ??
+              result.correlation_id,
+          ) ?? command.requestId;
+        if (result.error)
+          diagnostics.record(
+            'WARN',
+            'broker',
+            'ipc_business',
+            {
+              action,
+              reason: 'server_error',
+              code: result.error.code,
+              status: result.error.upstreamStatus,
+              retryable: result.error.retryable === true,
+              duration_ms: elapsedMs(started),
+              trace_id: trace,
+              correlation_id: correlation,
+            },
+            30000,
+          );
         if (
           attempt === 0 &&
           [
@@ -487,6 +604,8 @@ export async function createBroker({
           throw Object.assign(unavailable(result.error.code), {
             status: result.error.upstreamStatus,
             retryable: result.error.retryable,
+            traceId: trace,
+            correlationId: correlation,
             ...(result.error.rule ? { rule: result.error.rule } : {}),
           });
         return result.output;
