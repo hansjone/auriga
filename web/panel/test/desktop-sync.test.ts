@@ -50,6 +50,104 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe('desktop bounded synchronization', () => {
+  it.each(['show', 'suspend', 'dispose'] as const)(
+    'slow native read after cloud rejection: %s',
+    async (outcome) => {
+      let finish!: (value: Response) => void;
+      let nativeSignal: AbortSignal | undefined;
+      const catalog = new DesktopCatalog(
+        async (path, init) => {
+          if (path === 'catalog/local-inventory') {
+            nativeSignal = init?.signal as AbortSignal;
+            return new Promise<Response>((resolve) => {
+              finish = resolve;
+            });
+          }
+          return Response.json({}, { status: 403 });
+        },
+        { ownerId: 'member' },
+      );
+      await catalog.refresh(undefined, {
+        page: 1,
+        pageSize: 12,
+        search: '',
+        sort: '',
+      });
+      expect(nativeSignal?.aborted).toBe(false);
+      if (outcome === 'suspend') catalog.suspend();
+      if (outcome === 'dispose') catalog.dispose();
+      finish(
+        Response.json({
+          localInventory: { plugins: 'available', skills: 'available' },
+          localResources: [
+            {
+              id: 'plugin:late',
+              kind: 'plugin',
+              name: 'late',
+              state: 'installed',
+            },
+          ],
+        }),
+      );
+      await vi.waitFor(() => {
+        if (outcome === 'show')
+          expect(catalog.nativeInventory?.localResources?.[0]?.name).toBe(
+            'late',
+          );
+        else expect(nativeSignal?.aborted).toBe(true);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (outcome !== 'show') expect(catalog.nativeInventory).toBeUndefined();
+      catalog.dispose();
+    },
+  );
+
+  it('fresh independent native facts supersede busy inventory while cloud remains hanging', async () => {
+    let phase = 0;
+    const native = (version: string) => ({
+      localInventory: { plugins: 'available', skills: 'available' },
+      localResources: [
+        {
+          id: 'plugin:mine',
+          kind: 'plugin',
+          name: 'mine',
+          state: 'installed',
+          version,
+        },
+      ],
+    });
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path === 'catalog/local-inventory')
+          return phase
+            ? Response.json(native('2.0.0'))
+            : Response.json({}, { status: 503 });
+        if (phase) return new Promise<Response>(() => {});
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [],
+            hostBusy: true,
+            ...native('1.0.0'),
+          });
+        return Response.json({ items: [], total: 0 });
+      },
+      { ownerId: 'member' },
+    );
+    const query = { page: 1, pageSize: 12, search: '', sort: '' as const };
+    await catalog.refresh(undefined, query);
+    expect(catalog.nativeInventory?.localResources?.[0]?.version).toBe('1.0.0');
+    phase = 1;
+    void catalog.refresh(undefined, query);
+    await vi.waitFor(() =>
+      expect(catalog.nativeInventory?.localResources?.[0]?.version).toBe(
+        '2.0.0',
+      ),
+    );
+    expect(catalog.loading).toBe(true);
+    expect(catalog.snapshot).toBeUndefined();
+    catalog.dispose();
+  });
   it('publishes native observations during first-load and refresh contention, retaining only reconciled cloud rows', async () => {
     vi.useFakeTimers();
     const query = { page: 1, pageSize: 12, search: '', sort: '' as const };
@@ -123,7 +221,7 @@ describe('desktop bounded synchronization', () => {
     }
   });
   it.each(['wrong-owner', 'denied'] as const)(
-    'withdraws first-load native-only busy inventory after %s',
+    'isolates wrong owners but retains local facts after access failure: %s',
     async (failure) => {
       vi.useFakeTimers();
       let rejected = false;
@@ -158,7 +256,9 @@ describe('desktop bounded synchronization', () => {
         expect(catalog.nativeInventory?.localResources).toHaveLength(1);
         rejected = true;
         await catalog.refresh();
-        expect(catalog.nativeInventory).toBeUndefined();
+        if (failure === 'wrong-owner')
+          expect(catalog.nativeInventory).toBeUndefined();
+        else expect(catalog.nativeInventory?.localResources).toHaveLength(1);
         expect(catalog.snapshot).toBeUndefined();
       } finally {
         catalog.dispose();
@@ -465,7 +565,9 @@ describe('desktop bounded synchronization', () => {
       unavailable = true;
       await catalog.refresh();
       expect(catalog.snapshot?.installations.items).toEqual([cloud]);
-      expect(catalog.snapshot?.installations.localResources).toEqual([native]);
+      expect(catalog.snapshot?.installations.localResources).toEqual([
+        { ...native, lastKnown: true },
+      ]);
       expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
       expect(catalog.snapshot?.installations.localInventory?.plugins).toBe(
         'unknown',
@@ -736,7 +838,7 @@ describe('desktop bounded synchronization', () => {
     f.host.mockImplementation(async (path) => {
       if (path.startsWith('catalog/packages'))
         return Response.json({ items: [], total: 0 });
-      if (slow) {
+      if (slow && path === 'catalog/installations') {
         slow = false;
         return new Promise<Response>((resolve) => {
           finish = resolve;

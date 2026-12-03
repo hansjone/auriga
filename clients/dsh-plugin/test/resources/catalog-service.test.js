@@ -466,6 +466,49 @@ test(
     }
   },
 );
+test('identity switch resumes a prepared removal and preserves its transaction ID', async (t) => {
+  const f = catalogFixture(t),
+    s = service(f);
+  await s.apply(action(f));
+  f.allow();
+  await s.list();
+  const directory = join(f.directory, 'transactions');
+  const value = json(join(f.directory, 'ledger.json'));
+  const transactionId = '019a0000-0000-7000-8000-000000000051';
+  const path = join(directory, transactionId + '.json');
+  const tx = {
+    schemaVersion: 1,
+    ...f.who,
+    transactionId,
+    writer: 'plugin',
+    operation: 'remove',
+    phase: 'prepared',
+    expectedLedgerRevision: value.revision,
+    selectionRevision: value.selectionRevision,
+    generation: value.generation,
+    receiptId: '019a0000-0000-7000-8000-000000000052',
+    recordedAt: new Date().toISOString(),
+  };
+  writeFileSync(
+    path,
+    JSON.stringify(requireSchema('UnifiedTransactionFile', tx)),
+  );
+  const before = readdirSync(directory).sort();
+  const next = { ...f.who, ownerId: '019a0000-0000-7000-8000-000000000099' };
+  f.desktop.switchIdentity(next);
+  f.desktop.switchIdentity(next);
+  assert.deepEqual(readdirSync(directory).sort(), before);
+  assert.deepEqual(json(path), { ...tx, phase: 'committed' });
+  assert.equal(existsSync(f.active), false);
+  assert(
+    existsSync(join(f.directory, 'staging', transactionId, 'example/SKILL.md')),
+  );
+  assert.equal(
+    json(join(f.directory, 'ledger.json')).revision,
+    value.revision + 1,
+  );
+});
+
 test('identity switch clears an owned old view and an E disable receipt is retained and cleaned exactly once', async (t) => {
   const f = catalogFixture(t),
     s = service(f);

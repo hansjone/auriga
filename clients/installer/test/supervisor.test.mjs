@@ -66,6 +66,33 @@ test('full schema rejects nested unknown fields and installation receipt identit
     ),
   );
 });
+test('private polling skips inactive transaction history but validates it when selected again', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const active = join(f.home, 'auriga/skills-active/current');
+  renameSync(active, join(f.home, 'retired-view'));
+  const ledgerFile = join(f.directory, 'ledger.json');
+  const transactions = join(f.directory, 'transactions');
+  mkdirSync(transactions, { recursive: true });
+  f.ledger.installations[0].state = 'expired';
+  durableJson(ledgerFile, f.ledger);
+  writeFileSync(join(transactions, id(7) + '.json'), '{}');
+  assert.throws(() => observeLedgers(f.home));
+  const tree = {
+    record: { launcher: null, root: null, children: [] },
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const supervisor = new Supervisor(f.home, tree, f.trust);
+  await supervisor.prepare();
+  assert.deepEqual(await supervisor.reconcile(), {
+    privateOnly: true,
+    sharedSkillsUnused: true,
+  });
+  f.ledger.installations[0].state = 'applying';
+  durableJson(ledgerFile, f.ledger);
+  assert.throws(() => supervisor.snapshot());
+});
+
 test('supervisor persists high-water marks and earliest lease, then independently disables revoked bytes', async (t) => {
   const f = resourceFixture(tempBase(t));
   let now = Date.now();

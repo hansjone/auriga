@@ -127,7 +127,7 @@ test('native inventory includes manual/market, disabled bundles and all third-pa
   );
   assert.equal(
     localObservation({ kind: 'plugin', name: 'cnms' }, snapshot).state,
-    'installed',
+    'unknown',
   );
 });
 test('legacy CNMS slug is not evidence of absence; exact manifest identity resolves the native version', () => {
@@ -268,6 +268,54 @@ test('startup scan feeds offline inventory and authenticated installations witho
   assert.equal(scans, 2);
 });
 
+test('independent native route returns while the cloud ledger never settles and without login', async (t) => {
+  const f = catalogFixture(t);
+  let ledgerStarted = false;
+  const route = catalogRoutes({
+    ...f,
+    ctx,
+    service: () => ({
+      list: () => {
+        ledgerStarted = true;
+        return new Promise(() => {});
+      },
+    }),
+  });
+  void route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/installations',
+      headers: {},
+    },
+    response(),
+  );
+  await Promise.resolve();
+  const res = response();
+  await route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/local-inventory',
+      headers: {},
+    },
+    res,
+  );
+  assert.equal(ledgerStarted, true);
+  assert.equal(res.status, 200);
+  assert.ok(res.value.localResources.some((row) => row.name === 'cnms'));
+  const offline = catalogRoutes({ ...f, ctx, current: () => undefined });
+  const offlineRes = response();
+  await offline(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/local-inventory',
+      headers: {},
+    },
+    offlineRes,
+  );
+  assert.equal(offlineRes.status, 200);
+  assert.ok(offlineRes.value.localResources.some((row) => row.name === 'cnms'));
+});
+
 test('installations adds native resources even when cloud ledger is empty/offline', async (t) => {
   const f = catalogFixture(t);
   for (const offline of [false, true]) {
@@ -331,4 +379,72 @@ test('catalog annotates installed CNMS directly from list summary without extra 
   assert.equal(res.value.items[0].localObservation.state, 'installed');
   assert.equal(res.value.items[0].localObservation.version, '1.2.3');
   assert.equal(res.value.items[1].localObservation, undefined);
+});
+
+test('upgrade intent is a protected desktop-only action; upstream market flags cannot grant eligibility', async (t) => {
+  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const calls = [];
+  const service = () => ({
+    apply: async (input, defer) => {
+      calls.push([input, defer]);
+      return { accepted: true };
+    },
+  });
+  const upstream = async () =>
+    Response.json({
+      items: [
+        { kind: 'plugin', upgradeAvailable: true, upgradeFromVersion: '1.2.0' },
+      ],
+    });
+  const body = {
+    packageId: f.packageId,
+    versionId: f.versionId,
+    action: 'install',
+    revision: 1,
+    key: 'upgrade',
+    upgrade: true,
+  };
+  for (const managed of [false, true]) {
+    const route = catalogRoutes({
+      ...f,
+      ctx,
+      managed,
+      service,
+      fetchImpl: upstream,
+    });
+    const summary = response();
+    await route(
+      {
+        method: 'GET',
+        url: '/auriga/resources/catalog/packages',
+        headers: { 'x-auriga-catalog-view': 'summary' },
+      },
+      summary,
+    );
+    assert.equal(summary.status, 200);
+    assert.equal(summary.value.items[0].upgradeAvailable, undefined);
+    assert.equal(summary.value.items[0].upgradeFromVersion, undefined);
+    for (const allowed of [false, true]) {
+      const res = response();
+      await route(
+        {
+          method: 'POST',
+          url: '/auriga/resources/catalog/actions',
+          headers: {
+            'content-type': 'application/json',
+            'x-auriga-catalog': allowed ? '1' : '0',
+          },
+          async *[Symbol.asyncIterator]() {
+            yield Buffer.from(JSON.stringify(body));
+          },
+        },
+        res,
+      );
+      assert.equal(res.status, allowed ? (managed ? 400 : 202) : 403);
+    }
+  }
+  assert.deepEqual(
+    calls.map(([input, defer]) => [JSON.parse(JSON.stringify(input)), defer]),
+    [[body, true]],
+  );
 });

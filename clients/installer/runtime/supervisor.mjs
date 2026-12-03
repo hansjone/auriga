@@ -27,6 +27,11 @@ import { requireSchema } from './schema.mjs';
 
 const sharedSkillEnabled = (i) =>
   i.resource.identity.kind === 'skill' && installationEnabled(i);
+const observeSharedLedgers = (home) =>
+  observeLedgers(home, {
+    needsTransactions: (ledger) =>
+      ledger.installations.some(sharedSkillEnabled),
+  });
 const identityMatches = (a, b) =>
   ['tenantId', 'ownerId', 'hostId'].every((k) => a[k] === b[k]);
 const retryError = (message) =>
@@ -248,7 +253,7 @@ export class Supervisor {
   snapshot() {
     return this.guardian.locked(() => {
       const state = this.guardian.read();
-      const ledgers = observeLedgers(this.home);
+      const ledgers = observeSharedLedgers(this.home);
       return {
         state,
         ledgers,
@@ -293,8 +298,8 @@ export class Supervisor {
         (state &&
           !['active', 'private_only'].includes(state.guardian.state))) &&
       (!this.guardian.cleared() ||
-        observeLedgers(this.home).some((s) =>
-          s.ledger.installations.some(sharedSkillEnabled),
+        observeLedgers(this.home, { needsTransactions: () => false }).some(
+          (s) => s.ledger.installations.some(sharedSkillEnabled),
         ))
     )
       await this.guardian.disable('verification_failed');
@@ -612,7 +617,7 @@ export class Supervisor {
         await this.recoverLock();
       }
       this.guardian.locked((lock) => {
-        const ledgers = observeLedgers(this.home);
+        const ledgers = observeSharedLedgers(this.home);
         if (
           canonicalize(ledgers) !== canonicalize(snapshot.ledgers) ||
           canonicalize(this.disableReceipt(old, ledgers)) !==

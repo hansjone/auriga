@@ -25,6 +25,19 @@ const processStartedAt = new Date(
 let cachedBootId = '';
 const checkedDrives = new Set();
 
+/** Only the directly supervised DSH process inherits the launcher's sample.
+ * @param {NodeJS.ProcessEnv} env @param {number} parentPid @param {boolean} ipc */
+export function desktopHostBootId(env, parentPid, ipc) {
+  const id = env.AURIGA_DESKTOP_HOST_BOOT_ID;
+  return ipc &&
+    env.AURIGA_DESKTOP_AUTH_OWNER_PID === String(parentPid) &&
+    id &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$/.test(id) &&
+    Number.isFinite(Date.parse(id))
+    ? id
+    : undefined;
+}
+
 // Both values are host boot scoped, never Node's process-relative performance.now().
 export function hostTime() {
   const bootId =
@@ -32,7 +45,12 @@ export function hostTime() {
     (process.platform === 'linux'
       ? readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
       : process.platform === 'win32'
-        ? execFileSync(
+        ? (desktopHostBootId(
+            process.env,
+            process.ppid,
+            typeof process.send === 'function',
+          ) ??
+          execFileSync(
             'powershell.exe',
             [
               '-NoProfile',
@@ -41,7 +59,7 @@ export function hostTime() {
               "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')",
             ],
             { encoding: 'utf8', windowsHide: true, timeout: 10000 },
-          ).trim()
+          ).trim())
         : '');
   if (!bootId) throw new Error('unsupported host boot clock');
   cachedBootId = bootId;

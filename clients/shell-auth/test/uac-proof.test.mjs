@@ -572,6 +572,8 @@ test('a local account switch after association clears the former platform identi
 
 test('three offline recovery cycles preserve one device and use the existing refresh lineage', async () => {
   const f = setup();
+  let mono = 0;
+  f.broker.mono = () => mono;
   await f.publish();
   await f.broker.check();
   const profile = f.platform.profile;
@@ -585,7 +587,10 @@ test('three offline recovery cycles preserve one device and use the existing ref
       throw Object.assign(new Error('offline'), { status: 503 });
     };
     await f.broker.check();
+    mono += 119999;
     await f.broker.check();
+    assert.equal(f.broker.snapshot().state, 'authenticated');
+    mono++;
     await f.broker.check();
     assert.equal(f.broker.snapshot().state, 'unreachable');
     f.platform.profile = profile;

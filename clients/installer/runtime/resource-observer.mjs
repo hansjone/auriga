@@ -36,7 +36,7 @@ const dirs = (path) => {
   });
 };
 
-export function observeLedgers(home) {
+export function observeLedgers(home, { needsTransactions = () => true } = {}) {
   const base = join(home, 'auriga', 'resources');
   const result = [];
   for (const tenant of dirs(base))
@@ -66,7 +66,11 @@ export function observeLedgers(home) {
           ledger.hostId !== host.name
         )
           throw new Error('ledger identity mismatch');
-        const transactions = dirs(join(directory, 'transactions')).map((e) => {
+        // The ledger is always validated, even for inactive and plugin-only identities.
+        const entries = needsTransactions(ledger)
+          ? dirs(join(directory, 'transactions'))
+          : [];
+        const transactions = entries.map((e) => {
           if (!e.isFile() || !/^[0-9a-f-]{36}\.json$/.test(e.name))
             throw new Error('invalid transaction filename');
           const tx = readRecord(
@@ -258,6 +262,7 @@ export function verifySnapshot(
       r.releaseSequence !== r.envelope.releaseSequence
     )
       throw new Error('installation identity mismatch');
+    let preparedId;
     if (installation.state === 'applying') {
       const prepared = transactions.filter(
         (t) =>
@@ -269,8 +274,9 @@ export function verifySnapshot(
       );
       if (prepared.length !== 1)
         throw new Error('missing prepared transaction');
-      assertLocalPath(join(directory, 'staging', prepared[0].transactionId));
-      if (!existsSync(join(directory, 'staging', prepared[0].transactionId)))
+      preparedId = prepared[0].transactionId;
+      assertLocalPath(join(directory, 'staging', preparedId));
+      if (!existsSync(join(directory, 'staging', preparedId)))
         throw new Error('missing staging');
     } else {
       const receipt = readRecord(
@@ -338,16 +344,7 @@ export function verifySnapshot(
       expected.set(manifest.name, expectedFiles);
       const materialized =
         installation.state === 'applying'
-          ? join(
-              directory,
-              'staging',
-              transactions.find(
-                (t) =>
-                  t.phase === 'prepared' &&
-                  t.expectedLedgerRevision === ledger.revision,
-              ).transactionId,
-              manifest.name,
-            )
+          ? join(directory, 'staging', preparedId, manifest.name)
           : join(
               directory,
               '..',

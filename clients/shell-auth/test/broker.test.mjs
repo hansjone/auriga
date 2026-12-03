@@ -184,17 +184,39 @@ test('logout stops local access before remote revoke; durable outbox survives fa
   );
   await f.broker.close();
 });
-test('transient platform failure absorbs brief blips before becoming unreachable; explicit source disable revokes and clears identity', async () => {
+function clockedFixture() {
   const f = fixture();
+  let wall = Date.now(),
+    mono = 0;
+  f.broker.now = () => wall;
+  f.broker.mono = () => mono;
+  f.advance = (ms) => {
+    wall += ms;
+    mono += ms;
+  };
+  f.jumpWall = (ms) => {
+    wall += ms;
+  };
+  return f;
+}
+
+test('transient failure grace lasts 120 seconds despite repeated 15-second probes, then source disable revokes', async () => {
+  const f = clockedFixture();
   await login(f);
+  const revision = f.broker.revision;
+  const identity = f.broker.snapshot().identity;
   f.platform.profile = async () => {
     throw new PlatformError(503, 'common.unavailable');
   };
-  await f.broker.check();
-  assert.equal(f.broker.snapshot().state, 'authenticated');
-  assert.ok(f.broker.guard());
-  await f.broker.check();
-  assert.equal(f.broker.snapshot().state, 'authenticated');
+  for (let elapsed = 0; elapsed < 120000; elapsed += 15000) {
+    await f.broker.check();
+    assert.equal(f.broker.snapshot().state, 'authenticated', `${elapsed}ms`);
+    assert.equal(f.broker.revision, revision);
+    assert.deepEqual(f.broker.snapshot().identity, identity);
+    assert.ok(f.broker.guard());
+    f.advance(15000);
+  }
+  assert.equal(f.broker.transientFailures, 8);
   await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'unreachable');
   assert.throws(() => f.broker.guard(), /common.unauthenticated/);
@@ -208,7 +230,7 @@ test('transient platform failure absorbs brief blips before becoming unreachable
   await f.broker.close();
 });
 test('background checks keep the last unused grant throughout an IAM suspension and restore the same device', async (t) => {
-  const f = fixture();
+  const f = clockedFixture();
   t.after(() => f.broker.close());
   await login(f);
   const identity = f.broker.snapshot().identity;
@@ -218,7 +240,9 @@ test('background checks keep the last unused grant throughout an IAM suspension 
     throw new PlatformError(503, 'common.unavailable');
   };
   f.platform.profile = unavailable;
-  for (let i = 0; i < 3; i++) await f.broker.check();
+  await f.broker.check();
+  f.advance(120000);
+  await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'unreachable');
   f.platform.refresh = (grant) => {
     assert.equal(grant, f.tokens.refresh_token);
@@ -258,6 +282,110 @@ test('keepalive transient failure counter resets on recovery and never delays ex
   assert.equal(f.broker.snapshot().reason, 'member_disabled');
   await f.broker.close();
 });
+test('grace uses monotonic time, includes 119999ms, and starts afresh after recovery', async (t) => {
+  const f = clockedFixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const profile = f.platform.profile;
+  const offline = async () => {
+    throw new Error('network offline');
+  };
+  f.platform.profile = offline;
+  await f.broker.check();
+  f.advance(119999);
+  // Wall-clock rollback must not extend the monotonic outage deadline.
+  f.jumpWall(-60000);
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  f.platform.profile = profile;
+  await f.broker.check();
+  assert.equal(f.broker.transientFailures, 0);
+  assert.equal(f.broker.firstTransientFailureMono, undefined);
+  f.platform.profile = offline;
+  await f.broker.check();
+  f.advance(119999);
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  f.advance(1);
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+});
+
+test('active grace never masks explicit rejection, expiry, logout, or forced refresh failure', async (t) => {
+  for (const boundary of [
+    'revoked',
+    'wall expiry',
+    'monotonic expiry',
+    'logout',
+    'forced refresh',
+  ]) {
+    await t.test(boundary, async (t) => {
+      const f = clockedFixture();
+      t.after(() => f.broker.close());
+      await login(f);
+      f.platform.profile = async () => {
+        throw new Error('network offline');
+      };
+      await f.broker.check();
+      f.advance(15000);
+      assert.equal(f.broker.snapshot().state, 'authenticated');
+      if (boundary === 'revoked') {
+        f.platform.profile = async () => {
+          throw new PlatformError(401, 'invalid_token');
+        };
+        await f.broker.check();
+        assert.equal(f.broker.snapshot().state, 'revoked');
+        assert.equal(f.broker.record.tokens, undefined);
+      } else if (boundary === 'wall expiry') {
+        f.jumpWall(f.broker.tokenUntil - f.broker.now());
+        assert.equal(f.broker.snapshot().reason, 'expired');
+      } else if (boundary === 'monotonic expiry') {
+        f.broker.tokenMonoUntil = f.broker.mono();
+        assert.equal(f.broker.snapshot().reason, 'expired');
+      } else if (boundary === 'logout') {
+        const logout = f.broker.logout();
+        assert.equal(f.broker.snapshot().state, 'signed_out');
+        await logout;
+      } else {
+        f.platform.refresh = async () => {
+          throw new Error('network offline');
+        };
+        await f.broker.check(true);
+        assert.equal(f.broker.snapshot().state, 'unreachable');
+      }
+      assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+    });
+  }
+});
+
+test('ordinary refresh rotation persistence failure bypasses an active network grace', async (t) => {
+  const f = clockedFixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const profile = f.platform.profile;
+  f.platform.profile = async () => {
+    throw new Error('network offline');
+  };
+  await f.broker.check();
+  f.advance(15000);
+  f.platform.profile = profile;
+  // Enter the normal refresh margin without expiring the existing credential.
+  f.broker.tokenUntil = f.broker.now() + 90000;
+  const next = { ...f.tokens, refresh_token: randomUUID() };
+  f.platform.refresh = async () => next;
+  const save = f.vault.save;
+  f.vault.save = async () => {
+    throw new Error('disk unavailable');
+  };
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  assert.equal(f.broker.uncommittedRotation, f.broker.record.tokens);
+  assert.equal(f.broker.record.tokens.refresh_token, next.refresh_token);
+  assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+  f.vault.save = save;
+  await f.broker.save();
+});
+
 test('post-rotation platform failure keeps only the successor grant and revalidates after restart without replay', async () => {
   const f = fixture();
   const tokens = () => ({

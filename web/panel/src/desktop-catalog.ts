@@ -24,7 +24,14 @@ type Action = {
   revision: number;
   key?: string;
   action?: string;
+  upgrade?: true;
 };
+const samePluginSelection = (a: Action, b: Action) =>
+  a.packageId === b.packageId &&
+  a.versionId === b.versionId &&
+  a.action === b.action &&
+  a.upgrade === b.upgrade;
+
 type PluginOperation = {
   packageId: string;
   versionId: string;
@@ -391,10 +398,8 @@ export function needsNativeIdentity(
 ) {
   if (pack.kind !== 'plugin' || pack.packageName || pack.market?.packageName)
     return false;
-  const names = nativeIndex(inventory)?.pluginBasenames.get(
-    pack.name.split('/').pop()!,
-  );
-  return !!names && (names.size > 1 || !names.has(pack.name));
+  // Even an identical display name is not a native npm identity.
+  return !!nativeIndex(inventory)?.byName.plugin.size;
 }
 
 export function marketQueryKey(query: MarketListQuery) {
@@ -450,8 +455,11 @@ export class DesktopCatalog {
   }
   snapshot?: Snapshot;
   private busyNative?: BusyInventory['native'];
+  private observedNative?: BusyInventory['native'];
   get nativeInventory() {
-    return this.busyNative ?? this.snapshot?.installations;
+    return (
+      this.busyNative ?? this.observedNative ?? this.snapshot?.installations
+    );
   }
   private acceptBusy(error: unknown) {
     if (
@@ -778,7 +786,6 @@ export class DesktopCatalog {
       return;
     }
     if (isHardCatalogFailure(error)) {
-      this.busyNative = undefined;
       this.clearPreview();
     }
     this.stopSync();
@@ -801,7 +808,9 @@ export class DesktopCatalog {
   }
 
   private dropSnapshot() {
+    this.nativeRead++;
     this.busyNative = undefined;
+    this.observedNative = undefined;
     this.stopSkillPoll();
     this.stopPluginPoll();
     this.snapshot = undefined;
@@ -870,15 +879,19 @@ export class DesktopCatalog {
   private skillPollUntil = 0;
   private skillPollTimer?: ReturnType<typeof setTimeout>;
 
-  private scheduleSkillPoll() {
-    if (this.skillPollTimer || !this.skillPollUntil) return;
-    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    const waiting = this.snapshot?.installations.items.some(
+  private get waitingForSkill() {
+    return this.snapshot?.installations.items.some(
       (row) =>
         row.resource.identity.kind === 'skill' &&
         row.state === 'applying' &&
         !row.activationRestart,
     );
+  }
+
+  private scheduleSkillPoll() {
+    if (this.skillPollTimer || !this.skillPollUntil) return;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const waiting = this.waitingForSkill;
     if (signal.aborted || !waiting || Date.now() >= this.skillPollUntil) {
       this.stopSkillPoll();
       return;
@@ -993,12 +1006,7 @@ export class DesktopCatalog {
           // selection that later also exhausted its observation budget.
           if (this.pendingPlugin) {
             const released = this.releasedPluginRequest;
-            if (
-              !released ||
-              (released.packageId === this.pendingPlugin.packageId &&
-                released.versionId === this.pendingPlugin.versionId &&
-                released.action === this.pendingPlugin.action)
-            )
+            if (!released || samePluginSelection(released, this.pendingPlugin))
               this.releasedPluginRequest = this.pendingPlugin;
           }
           this.pendingPlugins.clear();
@@ -1050,6 +1058,52 @@ export class DesktopCatalog {
 
   private tenantId?: string;
 
+  private nativeRead = 0;
+  private async readNativeInventory() {
+    // Native discovery outlives an individual cloud read, but never its session.
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const read = ++this.nativeRead;
+    try {
+      const value = await this.get('local-inventory', signal);
+      const native = validateInstallations({ ...value, items: [] });
+      if (
+        signal.aborted ||
+        read !== this.nativeRead ||
+        !native.localInventory ||
+        !native.localResources
+      )
+        return;
+      const previous = this.nativeInventory;
+      const rows = new Map(native.localResources.map((row) => [row.id, row]));
+      for (const row of previous?.localResources ?? []) {
+        if (
+          native.localInventory[
+            row.kind === 'plugin' ? 'plugins' : 'skills'
+          ] === 'unknown' &&
+          !rows.has(row.id)
+        )
+          rows.set(row.id, { ...row, lastKnown: true });
+      }
+      const observation = {
+        localInventory: native.localInventory,
+        localResources: [...rows.values()],
+      };
+      if (
+        !sameCatalogValue(observation, {
+          localInventory: previous?.localInventory,
+          localResources: previous?.localResources,
+        })
+      ) {
+        this.observedNative = observation;
+        // Fresh native facts replace an older busy snapshot, not its write fence.
+        this.busyNative = undefined;
+        this.emit();
+      }
+    } catch {
+      // Local discovery failure is not an uninstall and cannot invalidate cloud identity.
+    }
+  }
+
   private async readInstallations(signal: AbortSignal) {
     const installations = validateInstallations(
       await this.get('installations', signal),
@@ -1083,10 +1137,7 @@ export class DesktopCatalog {
           installations.localInventory[provider] === 'unknown' &&
           !rows.has(row.id)
         )
-          rows.set(
-            row.id,
-            row.kind === 'skill' ? { ...row, lastKnown: true } : row,
-          );
+          rows.set(row.id, { ...row, lastKnown: true });
       }
       installations.localResources = [...rows.values()];
     }
@@ -1101,6 +1152,23 @@ export class DesktopCatalog {
           localResources: installations.localResources,
         });
       throw new ResourceDiagnosticError('host_busy');
+    }
+    // Publish native facts independently: market reads may never settle.
+    const native = {
+      localInventory: installations.localInventory,
+      localResources: installations.localResources,
+    };
+    const previousObservation = this.nativeInventory;
+    if (
+      native.localInventory &&
+      native.localResources &&
+      !sameCatalogValue(native, {
+        localInventory: previousObservation?.localInventory,
+        localResources: previousObservation?.localResources,
+      })
+    ) {
+      this.observedNative = native;
+      this.emit();
     }
     return installations;
   }
@@ -1130,6 +1198,7 @@ export class DesktopCatalog {
       this.session.signal,
       operation.signal,
     ]);
+    const wasWaitingForSkill = this.waitingForSkill;
     this.emit();
     try {
       await work(signal);
@@ -1152,6 +1221,11 @@ export class DesktopCatalog {
       this.loading = false;
       this.scheduleSync();
       this.schedulePluginPoll();
+      // A fresh page after DSH restarts has no in-memory install request.
+      // An in-flight snapshot still needs the same bounded follow-up.
+      if (!wasWaitingForSkill && this.waitingForSkill && !this.skillPollUntil)
+        this.skillPollUntil = Date.now() + 30000;
+      this.scheduleSkillPoll();
       const next = this.queuedWork;
       this.queuedWork = undefined;
       if (!next || this.error) this.emit();
@@ -1342,6 +1416,9 @@ export class DesktopCatalog {
         ? this.previewNavigation
         : undefined;
     await this.run(async (signal) => {
+      // Independent host route: neither market nor cloud ledger can block native facts.
+      if (force || this.stale || !this.snapshot)
+        void this.readNativeInventory();
       const startMutationVersion = this.mutationVersion;
       if (query) this.lastQuery = query;
       const marketQuery =
@@ -1381,11 +1458,7 @@ export class DesktopCatalog {
             throw error;
           });
         const pair = await readInstallationsWithMarket(
-          !recheckInstallations
-            ? this.snapshot!.installations
-            : this.snapshot
-              ? inventory()
-              : list.then(inventory, inventory),
+          !recheckInstallations ? this.snapshot!.installations : inventory(),
           market,
         );
         if (signal.aborted || this.mutationVersion !== startMutationVersion)
@@ -1707,10 +1780,7 @@ export class DesktopCatalog {
           ? (() => {
               const released = this.releasedPluginRequest;
               const sameSelection =
-                !!released?.key &&
-                released.packageId === body.packageId &&
-                released.versionId === body.versionId &&
-                released.action === body.action;
+                !!released?.key && samePluginSelection(released, body);
               const next = sameSelection
                 ? { ...body, key: released.key }
                 : body;
@@ -1721,6 +1791,7 @@ export class DesktopCatalog {
               this.pendingPlugins.set(body.packageId, next);
               this.observePlugin();
               this.schedulePluginPoll();
+              this.emit();
               return next;
             })()
           : body;
@@ -1757,9 +1828,8 @@ export class DesktopCatalog {
           if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugins.delete(body.packageId);
             if (
-              this.releasedPluginRequest?.packageId === request.packageId &&
-              this.releasedPluginRequest?.versionId === request.versionId &&
-              this.releasedPluginRequest?.action === request.action
+              this.releasedPluginRequest &&
+              samePluginSelection(this.releasedPluginRequest, request)
             )
               this.releasedPluginRequest = undefined;
           }
@@ -1781,9 +1851,8 @@ export class DesktopCatalog {
           }
           this.pendingPlugins.delete(body.packageId);
           if (
-            this.releasedPluginRequest?.packageId === request.packageId &&
-            this.releasedPluginRequest?.versionId === request.versionId &&
-            this.releasedPluginRequest?.action === request.action
+            this.releasedPluginRequest &&
+            samePluginSelection(this.releasedPluginRequest, request)
           )
             this.releasedPluginRequest = undefined;
         }
