@@ -80,21 +80,30 @@ export function mergeSkillPatch(
       // Upgrade only the uniquely identified stock block without reserializing
       // any other entries (or accepting a semantically different provider).
       const stock = SHARED_ROW.trimEnd();
+      // Previous profile writers could wrap the plain !!js scalar after the
+      // comma. YAML folds it back to the same value, so preserve that spelling.
+      const folded = stock.replace(
+        "'auriga', 'skills-active'",
+        "'auriga',\n            'skills-active'",
+      );
       for (const newline of ['\n', '\r\n']) {
-        const block = stock.replaceAll('\n', newline);
-        const index = source.indexOf(block);
-        const end = index + block.length;
-        if (
-          index >= 0 &&
-          (index === 0 || source[index - 1] === '\n') &&
-          (end === source.length || source.startsWith(newline, end)) &&
-          source.lastIndexOf(block) === index
-        ) {
-          const upgraded =
-            source.slice(0, index) +
-            POLLING_ROW.trimEnd().replaceAll('\n', newline) +
-            source.slice(end);
-          return mergeSkillPatch(upgraded, parse, dataHome, { polling });
+        for (const spelling of [stock, folded]) {
+          const block = spelling.replaceAll('\n', newline);
+          const index = source.indexOf(block);
+          const end = index + block.length;
+          if (
+            index >= 0 &&
+            (index === 0 || source[index - 1] === '\n') &&
+            (end === source.length || source.startsWith(newline, end)) &&
+            source.lastIndexOf(block) === index
+          ) {
+            const upgraded =
+              source.slice(0, end) +
+              newline +
+              '        watchUsePolling: true' +
+              source.slice(end);
+            return mergeSkillPatch(upgraded, parse, dataHome, { polling });
+          }
         }
       }
     }

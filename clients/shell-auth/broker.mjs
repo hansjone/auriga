@@ -113,8 +113,7 @@ export class Broker extends EventEmitter {
     now = Date.now,
     mono = () => performance.now(),
     wait = delay,
-    maxTransientFailures = 3,
-    keepaliveGraceMs = 60000,
+    keepaliveGraceMs = 120000,
   }) {
     super();
     this.platform = platform;
@@ -131,7 +130,6 @@ export class Broker extends EventEmitter {
     this.now = now;
     this.mono = mono;
     this.wait = wait;
-    this.maxTransientFailures = Math.max(1, maxTransientFailures);
     this.keepaliveGraceMs = Math.max(0, keepaliveGraceMs);
     this.transientFailures = 0;
     this.firstTransientFailureMono = undefined;
@@ -1478,8 +1476,9 @@ export class Broker extends EventEmitter {
           ) {
             this.transientFailures++;
             this.firstTransientFailureMono ??= nowMono;
+            // Failure count drives the desktop's 15-second recovery probes,
+            // not disconnection. Only elapsed monotonic time bounds this grace.
             const withinGrace =
-              this.transientFailures < this.maxTransientFailures &&
               nowMono - this.firstTransientFailureMono < this.keepaliveGraceMs;
             if (withinGrace) {
               this.log({

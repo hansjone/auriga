@@ -58,12 +58,16 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     (config.name ?? 'example') +
     '\ndescription: "Public fixture"\n---\nVerified body.\n';
   const kind = config.kind ?? 'skill';
+  const version = config.version ?? '1.0.0';
   const archive =
     kind === 'plugin'
       ? tarball(
           {
-            name: config.packageName ?? '@example/catalog-plugin',
-            version: '1.0.0',
+            name:
+              config.archivePackageName ??
+              config.packageName ??
+              '@example/catalog-plugin',
+            version: config.archiveVersion ?? version,
             dsh: { bundle: { patch: './cordis.patch.yml' } },
           },
           config.bundleFiles,
@@ -76,7 +80,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     schemaVersion: 1,
     kind,
     name: config.name ?? 'example',
-    version: '1.0.0',
+    version,
     description: 'Public fixture',
     author: { displayName: 'Example' },
     license: 'MIT',
@@ -113,7 +117,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     kind,
     packageId,
     versionId,
-    version: '1.0.0',
+    version,
     manifestDigest: sha(raw),
   };
   const envelope = signed(
@@ -128,7 +132,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
         purpose: 'resource',
         kind,
         name: config.name ?? 'example',
-        version: '1.0.0',
+        version,
         manifestDigest: sha(raw),
         artifactDigests: [sha(archive)],
         issuedAt,
@@ -208,15 +212,24 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
       options.headers.cookie
     )
       throw new Error('credential boundary');
+    if (path === `${base}/packages/${packageId}`)
+      return Response.json({
+        id: packageId,
+        tenantId: who.tenantId,
+        kind,
+        enabled: config.marketEnabled !== false,
+        archived: config.marketArchived === true,
+        defaultVersionId: versionId,
+      });
     if (path === vp)
       return Response.json({
         id: versionId,
         packageId,
         kind,
-        state: 'published',
+        state: config.marketState ?? 'published',
         digest: id.manifestDigest,
         manifest,
-        version: '1.0.0',
+        version,
       });
     if (path === base + '/member/installations' && options.method === 'POST') {
       const input = JSON.parse(options.body);
@@ -311,7 +324,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
       {
         tenantId: who.tenantId,
         packageId,
-        releaseSequence: 7,
+        releaseSequence: config.watermarkSequence ?? 7,
         versionId,
         verifiedDigestAliases: [id.manifestDigest],
       },

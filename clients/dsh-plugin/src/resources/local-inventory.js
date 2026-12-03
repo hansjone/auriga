@@ -114,9 +114,7 @@ export function localObservation(value, snapshot) {
     value.packageName ??
     value.market?.packageName;
   const name =
-    kind === 'plugin'
-      ? (packageName ?? value.name)
-      : (value.manifest?.name ?? value.name);
+    kind === 'plugin' ? packageName : (value.manifest?.name ?? value.name);
   if (!name || !['plugin', 'skill'].includes(kind)) return { state: 'unknown' };
   // A legacy market slug is not a scoped npm identity. When either match is
   // possible, only a manifest or explicit packageName can resolve it.

@@ -1130,11 +1130,10 @@ export function createSettingsView(
   }
 
   function DesktopUpdateView(
-    /** @type {{t:typeof messages.zh,desktop:any,busy:boolean,currentVersion?:string,onCheck:()=>Promise<void>,onUpdate:()=>Promise<void>,onCancel:()=>Promise<void>,onToggleEnabled:(enabled:boolean)=>Promise<void>,onToggleAutoDownload:(autoDownload:boolean)=>Promise<void>,onChangeChannel:(channel:string)=>Promise<void>}} */ {
+    /** @type {{t:typeof messages.zh,desktop:any,busy:boolean,onCheck:()=>Promise<void>,onUpdate:()=>Promise<void>,onCancel:()=>Promise<void>,onToggleEnabled:(enabled:boolean)=>Promise<void>,onToggleAutoDownload:(autoDownload:boolean)=>Promise<void>,onChangeChannel:(channel:string)=>Promise<void>}} */ {
       t,
       desktop,
       busy,
-      currentVersion,
       onCheck,
       onUpdate,
       onCancel,
@@ -1216,9 +1215,11 @@ export function createSettingsView(
       }
     }
 
-    const versionLabel = currentVersion
-      ? `${t.currentVersion} v${currentVersion}`
-      : null;
+    const currentVersion = desktop.currentVersion;
+    const versionLabel =
+      typeof currentVersion === 'string' && currentVersion
+        ? `${t.currentVersion} v${currentVersion}`
+        : `${t.currentVersion} · ${t.notProvided}`;
 
     return h(
       React.Fragment,
@@ -2215,7 +2216,6 @@ export function createSettingsView(
             t,
             desktop: state.desktop,
             busy,
-            currentVersion: boot?.pluginVersion,
             onCheck: () =>
               run(async () => {
                 await call('auriga/settings/desktop', { action: 'check' });

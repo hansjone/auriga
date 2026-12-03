@@ -710,7 +710,10 @@ dd {
   color: var(--dsw-alias-label-secondary, inherit);
 }
 .resource-version-label {
+  max-width: 45%;
   margin-inline-start: auto;
+  text-align: end;
+  overflow-wrap: anywhere;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary, inherit);
@@ -766,6 +769,20 @@ button.resource-star[aria-pressed='true'] {
 .resource-card-footer > .secondary:hover {
   background: var(--dsw-alias-interactive-bg-hover, transparent);
 }
+.resource-update-help {
+  max-width: 36ch;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.resource-update-help > summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.resource-update-help > p {
+  margin: 6px 0 0;
+}
 .resource-version {
   border: 1px solid var(--resource-line, currentColor);
   border-radius: 12px;
@@ -788,10 +805,6 @@ button.resource-star[aria-pressed='true'] {
 .resource-version-header h4 {
   margin: 0;
   font-size: 16px;
-}
-.section-title {
-  margin-top: 24px;
-  font-size: 15px;
 }
 .resource-fields {
   display: grid;

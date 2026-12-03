@@ -174,6 +174,80 @@ test('market summary skips native discovery but legacy lists still observe it', 
   }
 });
 
+test(
+  'legacy plugin market summaries return even when a version detail would never reply',
+  { timeout: 2000 },
+  async (t) => {
+    const f = catalogFixture(t, undefined, { kind: 'plugin' });
+    const pack = {
+      id: f.packageId,
+      tenantId: f.who.tenantId,
+      kind: 'plugin',
+      enabled: true,
+      archived: false,
+      defaultVersionId: f.versionId,
+    };
+    let detailRequests = 0;
+    let releaseDetail;
+    const waiting = new Promise((resolve) => {
+      releaseDetail = resolve;
+    });
+    t.after(() => releaseDetail(Response.json({})));
+    const fetchImpl = (url) => {
+      if (url.pathname.endsWith('/packages'))
+        return Response.json({ items: [pack] });
+      detailRequests++;
+      return waiting;
+    };
+    const service = catalogService({ ...f, fetchImpl, pluginHost: {} });
+    const route = catalogRoutes({ ...f, fetchImpl, service: () => service });
+    const res = response();
+    await route(
+      {
+        method: 'GET',
+        url: '/auriga/resources/catalog/packages?kind=plugin',
+        headers: { 'x-auriga-catalog-view': 'summary' },
+      },
+      res,
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(JSON.parse(res.body).items, [pack]);
+    assert.equal(detailRequests, 0);
+  },
+);
+
+for (const suffix of ['', '/id'])
+  test(`market version ${suffix ? 'detail' : 'list'} rechecks the current identity after optional enrichment`, async (t) => {
+    const f = catalogFixture(t, undefined, { kind: 'plugin' });
+    const versions = `/packages/${f.packageId}/versions`;
+    const path = suffix ? versions + '/' + f.versionId : versions;
+    let checkedPackage = false;
+    const fetchImpl = (url, options) => {
+      if (url.pathname.endsWith(path))
+        return suffix
+          ? f.fetchImpl(url, options)
+          : Response.json({ items: [] });
+      assert.ok(url.pathname.endsWith('/packages/' + f.packageId));
+      checkedPackage = true;
+      f.setCurrent(null);
+      return Response.json({ id: f.packageId });
+    };
+    const service = catalogService({ ...f, fetchImpl, pluginHost: {} });
+    const route = catalogRoutes({ ...f, fetchImpl, service: () => service });
+    const res = response();
+    await route(
+      {
+        method: 'GET',
+        url: '/auriga/resources/catalog' + path,
+        headers: { 'x-auriga-catalog-view': 'summary' },
+      },
+      res,
+    );
+    assert.equal(checkedPackage, true);
+    assert.equal(res.status, 401);
+    assert.doesNotMatch(res.body, /"manifest"|"items"/);
+  });
+
 test('desktop catalog requests are fenced to the current native owner', async (t) => {
   const f = catalogFixture(t);
   let calls = 0;

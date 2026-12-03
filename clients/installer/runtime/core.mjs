@@ -539,7 +539,7 @@ export function launchEnv(
   dir,
   dataHome,
   base = process.env,
-  { localProxy, prepareUserPython = true } = {},
+  { localProxy, prepareUserPython = true, hostBootId } = {},
 ) {
   const pathKey =
     Object.keys(base).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
@@ -567,7 +567,8 @@ export function launchEnv(
   ].filter(Boolean);
   const clean = Object.fromEntries(
     Object.entries(stripSystemProxyEnv(cleanPythonEnv(base))).filter(
-      ([key]) => !/^NODE_(OPTIONS|PATH)$/i.test(key),
+      ([key]) =>
+        !/^(NODE_(OPTIONS|PATH)|AURIGA_DESKTOP_HOST_BOOT_ID)$/i.test(key),
     ),
   );
   const proxyEnv = localProxy
@@ -598,6 +599,9 @@ export function launchEnv(
       : {}),
     DSH_HOME: dataHome,
     AURIGA_MEMWIKI_HOME: dataHome,
+    ...(process.platform === 'win32' && hostBootId
+      ? { AURIGA_DESKTOP_HOST_BOOT_ID: hostBootId }
+      : {}),
     AURIGA_GIT_RUNTIME: gitRoot,
     // Keep the pnpm package store (plugin manager) with the user data, not the system.
     npm_config_store_dir: join(dataHome, 'pnpm-store'),
@@ -2062,7 +2066,15 @@ async function launchLocked({
                   'auriga/runtime/network-proxy.mjs',
                 ),
               },
-              { localProxy },
+              {
+                localProxy,
+                // WMI's wall-clock boot timestamp can shift within one Windows
+                // boot. Use the supervisor's sample across every DSH respawn.
+                hostBootId:
+                  process.platform === 'win32'
+                    ? supervisor.guardian.lockTime().bootId
+                    : undefined,
+              },
             ),
           },
         ),

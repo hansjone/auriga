@@ -451,14 +451,15 @@ export function desktopSkills({ home, time = hostTime }) {
     }
   }
   /** Recover C's own interrupted identity removals without restoring an old view.
-   * @param {any} who @param {{check:()=>void}} lock */
-  function recoverIdentity(who, lock) {
+   * @param {any} who @param {{check:()=>void}} lock @param {boolean} [resumeRemoval] */
+  function recoverIdentity(who, lock, resumeRemoval = false) {
     const value = ledger(who);
     if (!value) return;
     const directory = join(root(who), 'transactions');
     if (!existsSync(directory)) return;
     const names = readdirSync(directory);
     if (names.length > 8192) refuse('resource.storage_unavailable');
+    let reusable;
     for (const name of names) {
       const tx = record(join(directory, name), 'UnifiedTransactionFile');
       if (
@@ -477,6 +478,20 @@ export function desktopSkills({ home, time = hostTime }) {
       )
         refuse('resource.state_conflict');
       if (!existsSync(backup) && existsSync(active)) {
+        // A failed directory move leaves the original view intact. On another
+        // switch away from this identity, resume that exact prepared removal.
+        if (
+          resumeRemoval &&
+          !reusable &&
+          tx.writer === 'plugin' &&
+          tx.phase === 'prepared' &&
+          tx.expectedLedgerRevision === value.revision &&
+          tx.selectionRevision === value.selectionRevision &&
+          tx.generation === value.generation
+        ) {
+          reusable = tx;
+          continue;
+        }
         lock.check();
         durableJson(join(directory, name), { ...tx, phase: 'rolled_back' });
         continue;
@@ -491,6 +506,9 @@ export function desktopSkills({ home, time = hostTime }) {
       lock.check();
       durableJson(join(directory, name), { ...tx, phase: 'committed' });
     }
+    return reusable?.expectedLedgerRevision === value.revision
+      ? reusable
+      : undefined;
   }
   /** Collect only proven unmodified owned backups after a committed transaction. Conflicts are retained.
    * @param {any} who @param {any} keep @param {{check:()=>void}} lock */
@@ -1259,8 +1277,9 @@ export function desktopSkills({ home, time = hostTime }) {
         const state = record(file, 'UnifiedGuardianStateFile'),
           old = identity(state.guardian);
         recoverRecordTemps(old, lock);
-        recoverIdentity(old, lock);
-        if (next && same(next, old)) return;
+        const changing = !next || !same(next, old);
+        const pending = recoverIdentity(old, lock, changing);
+        if (!changing) return;
         const value = ledger(old);
         if (!existsSync(active)) return;
         if (!value) {
@@ -1270,25 +1289,30 @@ export function desktopSkills({ home, time = hostTime }) {
         }
         if (!lstatSync(active).isDirectory()) refuse('resource.state_conflict');
         // Preserve the entire owned view, including hand edits, outside discovery. Never delete it here.
-        const transactionId = randomUUID(),
-          tx = {
-            schemaVersion: 1,
-            ...old,
-            transactionId,
-            writer: 'plugin',
-            operation: 'remove',
-            phase: 'prepared',
-            expectedLedgerRevision: value.revision,
-            selectionRevision: value.selectionRevision,
-            generation: value.generation,
-            receiptId: randomUUID(),
-            recordedAt: new Date().toISOString(),
-          };
-        const txFile = join(root(old), 'transactions', transactionId + '.json');
-        mkdirSync(dirname(txFile), { recursive: true });
-        lock.check();
-        durableJson(txFile, requireSchema('UnifiedTransactionFile', tx));
-        const backup = join(root(old), 'staging', transactionId);
+        const tx = pending ?? {
+          schemaVersion: 1,
+          ...old,
+          transactionId: randomUUID(),
+          writer: 'plugin',
+          operation: 'remove',
+          phase: 'prepared',
+          expectedLedgerRevision: value.revision,
+          selectionRevision: value.selectionRevision,
+          generation: value.generation,
+          receiptId: randomUUID(),
+          recordedAt: new Date().toISOString(),
+        };
+        const txFile = join(
+          root(old),
+          'transactions',
+          tx.transactionId + '.json',
+        );
+        if (!pending) {
+          mkdirSync(dirname(txFile), { recursive: true });
+          lock.check();
+          durableJson(txFile, requireSchema('UnifiedTransactionFile', tx));
+        }
+        const backup = join(root(old), 'staging', tx.transactionId);
         mkdirSync(dirname(backup), { recursive: true });
         lock.check();
         commitMoves([[active, backup]]);

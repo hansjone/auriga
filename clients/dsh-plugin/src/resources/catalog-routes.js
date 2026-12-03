@@ -337,6 +337,16 @@ export function catalogRoutes(options) {
           }
           api.check();
         }
+        for (const row of Array.isArray(value.items) ? value.items : [value]) {
+          delete row.upgradeAvailable;
+          delete row.upgradeFromVersion;
+        }
+        if (!options.managed && !runtime.resourceIdentity)
+          await service(runtime, api.who).annotatePluginUpgrades?.(
+            value,
+            pathname,
+          );
+        api.check();
         return send(200, value);
       }
       const s = service(runtime, api.who);
@@ -430,7 +440,18 @@ export function catalogRoutes(options) {
             'revision',
             'key',
             'confirmation',
-          ]))
+          ]) ||
+          (!options.managed &&
+            !runtime.resourceIdentity &&
+            input.upgrade === true &&
+            exact(input, [
+              'packageId',
+              'versionId',
+              'action',
+              'revision',
+              'key',
+              'upgrade',
+            ])))
       ) {
         try {
           result = await s.apply(input, true);
