@@ -361,7 +361,7 @@ test('desktop startup prewarms local inventory before opening Mine, and offline 
   }
 });
 
-test('after an inventory read fails, refreshing Mine recovers locally; subsequent cloud login restores signed management without remount', async () => {
+test('Mine recovers local inventory, then shows the unified signed panel only while platform access is ready', async () => {
   let online = false,
     reads = 0,
     bootstraps = 0;
@@ -402,13 +402,18 @@ test('after an inventory read fails, refreshing Mine recovers locally; subsequen
     online = true;
     host.expire(4000);
     await flush();
-    const manage = buttonIn(mine, '平台资源管理');
-    assert.ok(manage && !manage.disabled);
-    manage.click();
-    await flush();
     const panel = mine.querySelector('auriga-team-panel');
     assert.equal(panel.hidden, false);
     assert.equal(panel.context.mode, 'connect');
+    assert.equal(panel.context.catalogSession.ownerId, 'alice');
+    assert.equal(buttonIn(mine, '平台资源管理'), undefined);
+    assert.equal(mine.querySelector('.auriga-local-inventory'), null);
+    online = false;
+    host.expire(4000);
+    await flush();
+    const offlinePanel = mine.querySelector('auriga-team-panel');
+    assert.equal(offlinePanel.hidden, true);
+    assert.equal(offlinePanel.context, undefined);
     assert.match(
       mine.querySelector('.auriga-local-inventory').textContent,
       /lab-plugin/,

@@ -1,0 +1,308 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { resourceHost } from '../../src/resources/host.js';
+import { higherPluginVersion } from '../../src/resources/plugin-version.js';
+import { catalogFixture } from './catalog-fixture.js';
+import { catalogService } from './broker-fixture.js';
+
+const oldId = '019a0000-0000-7000-8000-000000000004';
+const newId = '019a0000-0000-7000-8000-000000000005';
+const oldSpec = 'file:' + join(tmpdir(), 'auriga-plugin-AbCd03', 'payload.tgz');
+const local = (path, data) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, Buffer.isBuffer(data) ? data : JSON.stringify(data));
+};
+
+function setup(t, opts = {}) {
+  const a = catalogFixture(t, undefined, {
+    kind: 'plugin',
+    version: '1.2.0',
+    versionId: oldId,
+    releaseSequence: 1,
+    watermarkSequence: 1,
+  });
+  const f = catalogFixture(t, undefined, {
+    home: a.home,
+    kind: 'plugin',
+    version: '1.3.0',
+    versionId: newId,
+    releaseSequence: 2,
+    ...opts,
+  });
+  const n = f.manifest.plugin.packageName;
+  a.allow();
+  if (!opts.unproven) {
+    const receipt = {
+      schemaVersion: 1,
+      ...a.who,
+      recordType: 'installation',
+      writer: 'plugin',
+      receiptId: randomUUID(),
+      resource: a.resource,
+      installationRevision: a.getRow().installationRevision,
+      selectionRevision: a.getRow().selectionRevision,
+      generation: a.getRow().generation,
+      recordedAt: new Date().toISOString(),
+      ...opts.receipt,
+    };
+    local(join(a.directory, 'receipts', a.packageId, oldId + '.json'), receipt);
+    local(
+      join(
+        a.directory,
+        'cache',
+        a.resource.identity.manifestDigest.slice(7),
+        'bytes',
+      ),
+      opts.corruptCache ? Buffer.from('{}') : a.raw,
+    );
+  }
+  let target = {
+    name: opts.liveName ?? a.manifest.plugin.packageName,
+    installed: true,
+    availability: 'profile',
+    official: false,
+    removable: true,
+    source: oldSpec,
+    enabled: opts.enabled ?? true,
+    version: opts.liveVersion ?? '1.2.0',
+    rows: [],
+    ...opts.inventory,
+  };
+  const calls = [];
+  let fetchHook;
+  const fetchImpl = (url, options) => {
+    fetchHook?.(url, options);
+    return f.fetchImpl(url, options);
+  };
+  // Retain real native adapter guards, model only the manager and its live inventory.
+  const host = resourceHost({
+    get: () => ({
+      listBundles: async () => (target ? [target] : []),
+      listPlugins: async () => opts.manualRows ?? [],
+      installBundle: async (spec, native) => {
+        calls.push({ spec, native });
+        assert.deepEqual(readFileSync(spec.slice(5)), f.archive);
+        if (opts.nativeFailure)
+          return {
+            error: { code: 'incompatible-version' },
+            application: 'failed',
+          };
+        target = { ...target, source: spec, version: f.manifest.version };
+        return {
+          target: n,
+          version: opts.wrongNativeVersion ?? f.manifest.version,
+          application: opts.restart ? 'restart-required' : 'applied',
+        };
+      },
+      removeBundle: () => assert.fail('must not uninstall'),
+      setBundle: () => assert.fail('must not toggle configuration'),
+    }),
+  });
+  const service = catalogService({
+    ...f,
+    fetchImpl,
+    privateSkills: {},
+    host: {},
+    pluginHost: host,
+    desktop: { awaitingGuardian: () => false, read: () => undefined },
+  });
+  const input = {
+    packageId: f.packageId,
+    versionId: f.versionId,
+    action: 'install',
+    revision: 1,
+    key: 'explicit-upgrade',
+    upgrade: true,
+  };
+  const pack = {
+    id: f.packageId,
+    tenantId: f.who.tenantId,
+    kind: 'plugin',
+    enabled: true,
+    archived: false,
+    defaultVersionId: f.versionId,
+  };
+  return {
+    ...f,
+    service,
+    input,
+    pack,
+    calls,
+    setTarget: (value) => {
+      target = value;
+    },
+    setFetchHook: (hook) => {
+      fetchHook = hook;
+    },
+  };
+}
+
+for (const enabled of [true, false])
+  test(`upgrades signed 1.2.0 -> 1.3.0 in place; preserves enabled=${enabled}`, async (t) => {
+    const f = setup(t, { enabled });
+    const cards = { items: [f.pack] };
+    await f.service.annotatePluginUpgrades(cards, 'packages');
+    assert.equal(f.pack.upgradeAvailable, true);
+    assert.equal(f.pack.upgradeFromVersion, '1.2.0');
+    assert.equal(f.pack.packageName, f.manifest.plugin.packageName);
+    assert.equal(f.pack.localObservation.enabled, enabled);
+    const version = {
+      packageId: f.packageId,
+      id: f.versionId,
+      kind: 'plugin',
+      state: 'published',
+      version: '1.3.0',
+      manifest: f.manifest,
+    };
+    await f.service.annotatePluginUpgrades(
+      { items: [version] },
+      `packages/${f.packageId}/versions`,
+    );
+    assert.equal(version.upgradeFromVersion, '1.2.0');
+    const result = await f.service.apply(f.input);
+    assert.equal(result.accepted, true);
+    assert.equal(result.installation.pluginObservation.version, '1.3.0');
+    assert.equal(result.installation.pluginObservation.enabled, enabled);
+    assert.equal(result.installation.nativeRestartRequired, false);
+    assert.deepEqual(f.calls[0].native.expected, {
+      name: f.manifest.plugin.packageName,
+      version: '1.3.0',
+    });
+    assert.equal(f.calls[0].native.enabled, false);
+    assert.deepEqual(f.calls[0].native.approvedBuilds, []);
+    const write = f.requests.find(
+      (r) =>
+        r.path.endsWith('member/installations') && r.options.method === 'POST',
+    );
+    assert.equal(JSON.parse(write.options.body).selection.action, 'install');
+    assert.equal(JSON.parse(write.options.body).selection.upgrade, undefined);
+    assert.equal(f.calls.length, 1);
+  });
+
+test('async native restart-required is retained on installations refresh', async (t) => {
+  const f = setup(t, { restart: true });
+  assert.equal((await f.service.apply(f.input, true)).accepted, true);
+  for (let i = 0; i < 100 && f.service.pluginOperation(); ++i)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(f.service.pluginOperation(), null);
+  const row = (await f.service.list()).items[0];
+  assert.equal(row.state, 'pending_restart');
+  assert.equal(row.nativeRestartRequired, true);
+  assert.equal(f.calls.length, 1);
+  f.setTarget(undefined);
+  const removed = (await f.service.list()).items[0];
+  assert.equal(removed.state, 'removed');
+  assert.equal(removed.nativeRestartRequired, undefined);
+});
+
+for (const [label, opts] of [
+  ['no receipt', { unproven: true }],
+  ['wrong receipt scope', { receipt: { ownerId: newId } }],
+  ['corrupt legacy manifest', { corruptCache: true }],
+  ['different npm name', { packageName: '@other/catalog-plugin' }],
+  ['manual source', { inventory: { source: '@example/catalog-plugin@1.2.0' } }],
+  ['official source', { inventory: { official: true } }],
+  ['non-profile source', { inventory: { availability: 'installation' } }],
+  [
+    'manual same-name row',
+    {
+      manualRows: [
+        { entryId: 'manual', moduleName: '@example/catalog-plugin/subpath' },
+      ],
+    },
+  ],
+  ['same precedence', { liveVersion: '1.3.0' }],
+  ['higher installed version', { liveVersion: '1.4.0' }],
+  ['malformed installed version', { liveVersion: 'v1.2.0' }],
+  ['archived', { marketArchived: true }],
+  ['disabled market package', { marketEnabled: false }],
+  ['withdrawn', { marketState: 'withdrawn' }],
+])
+  test(`upgrade refuses ${label} before any platform or profile write`, async (t) => {
+    const f = setup(t, opts);
+    await assert.rejects(f.service.apply(f.input));
+    assert.equal(
+      f.requests.some((r) => r.options.method === 'POST'),
+      false,
+    );
+    assert.deepEqual(f.calls, []);
+  });
+
+test('ordinary install never replaces an eligible live plugin', async (t) => {
+  const f = setup(t);
+  const { upgrade: _upgrade, ...input } = f.input;
+  await assert.rejects(f.service.apply(input), {
+    code: 'resource.state_conflict',
+  });
+  assert.deepEqual(f.calls, []);
+});
+
+test('explicit upgrade rechecks provenance and live native config after download', async (t) => {
+  const f = setup(t);
+  f.setFetchHook((url) => {
+    if (url.pathname.endsWith('/downloads')) f.setTarget(undefined);
+  });
+  await assert.rejects(f.service.apply(f.input), {
+    code: 'resource.state_conflict',
+  });
+  assert.deepEqual(f.calls, []);
+});
+
+for (const mismatch of [
+  { archiveVersion: '1.4.0' },
+  { archivePackageName: '@other/lookalike' },
+])
+  test(`signed upgrade archive must match exact npm identity (${JSON.stringify(mismatch)})`, async (t) => {
+    const f = setup(t, mismatch);
+    const result = await f.service.apply(f.input);
+    assert.ok(result.installation.pluginFailure);
+    assert.deepEqual(f.calls, []);
+  });
+
+test('native failure does not advance release proof or remove prior installation', async (t) => {
+  const f = setup(t, { nativeFailure: true });
+  await assert.rejects(f.service.apply(f.input), {
+    code: 'resource.apply_failed',
+  });
+  assert.equal(f.calls.length, 1);
+  const ledger = JSON.parse(
+    readFileSync(
+      join(
+        f.home,
+        'auriga/resources',
+        f.who.tenantId,
+        f.who.ownerId,
+        f.who.hostId,
+        'plugin-release',
+        f.packageId,
+        'ledger.json',
+      ),
+    ),
+  );
+  assert.deepEqual(ledger.watermarks.entries, []);
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeFromVersion, '1.2.0');
+});
+
+test('strict SemVer comparisons (build metadata has no precedence)', () => {
+  for (const [a, b] of [
+    ['1.3.0', '1.2.0'],
+    ['1.2.0', '1.2.0-rc.1'],
+    ['1.2.0-rc.10', '1.2.0-rc.2'],
+    ['123456789012345678901.0.0', '123456789012345678900.0.0'],
+  ])
+    assert.equal(higherPluginVersion(a, b), true);
+  for (const [a, b] of [
+    ['1.2.0+x', '1.2.0+y'],
+    ['1.2.0-1', '1.2.0-alpha'],
+    ['1.2.0-01', '1.1.0'],
+    ['1.2.0', '1.02.0'],
+    ['1.2.0', '1.2.0\n'],
+    ['1.2.0-rc.1', '1.2.0'],
+  ])
+    assert.equal(higherPluginVersion(a, b), false);
+});

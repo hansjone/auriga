@@ -23,16 +23,24 @@ export interface LocalResource {
   enabled?: boolean;
   active?: boolean;
 }
-export type SkillPackage = components['schemas']['UnifiedPackage'] & {
-  packageName?: string;
-  market?: NonNullable<components['schemas']['UnifiedPackage']['market']> & {
+// Desktop catalog projection, not cloud package metadata or native name matching.
+interface PluginUpgradeOffer {
+  upgradeAvailable?: true;
+  upgradeFromVersion?: string;
+}
+
+export type SkillPackage = components['schemas']['UnifiedPackage'] &
+  PluginUpgradeOffer & {
     packageName?: string;
+    market?: NonNullable<components['schemas']['UnifiedPackage']['market']> & {
+      packageName?: string;
+    };
+    localObservation?: LocalObservation;
   };
-  localObservation?: LocalObservation;
-};
-export type SkillVersion = components['schemas']['UnifiedVersion'] & {
-  localObservation?: LocalObservation;
-};
+export type SkillVersion = components['schemas']['UnifiedVersion'] &
+  PluginUpgradeOffer & {
+    localObservation?: LocalObservation;
+  };
 export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   activationRestart?: 'pending' | 'deferred' | 'unavailable';
   activationRestartRequestId?: string;

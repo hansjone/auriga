@@ -400,6 +400,126 @@ it.each(['wrong-owner', '401', '403', 'manifest-403'])(
   },
 );
 
+it('renders both sources in one My resources list and keeps same-name records and their distinct actions', async () => {
+  const f = fixture('skill');
+  const name = 'Shared name';
+  const platformRow = {
+    ...f.row,
+    resource: {
+      ...f.row.resource,
+      envelope: { statement: { name } },
+      installationMode: 'required',
+    },
+  };
+  const local = {
+    id: 'skill:local',
+    kind: 'skill',
+    state: 'installed',
+    name,
+    version: f.version.version,
+    description: 'Local skill description',
+    provider: 'local provider',
+    enabled: false,
+  };
+  const w = await render(
+    'skill',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [
+                platformRow,
+                {
+                  ...platformRow,
+                  resource: {
+                    ...platformRow.resource,
+                    identity: {
+                      ...platformRow.resource.identity,
+                      packageId: id(18),
+                    },
+                    envelope: { statement: { name: 'First alphabetically' } },
+                  },
+                },
+              ],
+              localInventory: { plugins: 'available', skills: 'available' },
+              localResources: [local],
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'My resources');
+  const grid = w.get('.cards[role="list"]').element;
+  const cards = [...grid.children];
+  expect(cards.map((card) => card.querySelector('h3')?.textContent)).toEqual([
+    'First alphabetically',
+    name,
+    name,
+  ]);
+  for (const card of cards) {
+    expect(card.className).toBe('card resource-card');
+    expect(card.matches('[role="listitem"]')).toBe(true);
+    expect(
+      card.querySelector('.resource-card-top .resource-version-label')
+        ?.textContent,
+    ).toBe('1.0.0');
+  }
+  const [, localCard, platformCard] = cards;
+  expect(localCard.textContent).toContain('Local resource');
+  expect(localCard.textContent).toContain('Installed · Disabled');
+  expect(localCard.textContent).toContain(local.description);
+  expect(localCard.textContent).toContain(local.provider);
+  expect(localCard.querySelector('button')).toBeNull();
+  expect(platformCard.textContent).toContain('Platform-managed resource');
+  const actions = Array.from(platformCard.querySelectorAll('button'));
+  expect(
+    actions.map((button) => [button.textContent, button.disabled]),
+  ).toEqual([
+    ['Enable', false],
+    ['Disable', true],
+    ['Remove', true],
+    ['Check source in a new session', false],
+  ]);
+  expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+});
+
+it('retains platform-managed skills read-only when the catalog goes offline', async () => {
+  const f = fixture('skill');
+  let offline = false;
+  const w = await render(
+    'skill',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: offline ? [] : [f.row],
+              cloudUnavailable: offline,
+              localInventory: { plugins: 'available', skills: 'unknown' },
+              localResources: [],
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'My resources');
+  offline = true;
+  await click(w, 'Refresh');
+  expect(w.text()).toContain('platform records are last known results');
+  expect(w.text()).toContain('Local inventory is unavailable');
+  expect(w.text()).not.toContain('No local or platform-managed');
+  const card = w.get('.cards .resource-card').element;
+  expect(card.textContent).toContain('Platform-managed resource');
+  const actions = Array.from(card.querySelectorAll('button'));
+  expect(actions).toHaveLength(4);
+  for (const action of actions) {
+    expect(action.disabled).toBe(true);
+    action.click();
+  }
+  expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+});
+
 it.each(['skill', 'plugin'] as const)(
   'renders confirmed %s inventory in Market and My resources even on the first hostBusy read',
   async (kind) => {
@@ -484,16 +604,17 @@ it('shows a skill found in this read even when the other local provider is unava
 });
 
 it.each([
-  ['1.2.0', 'available', 'Update available · 1.2.0 → 1.3.0'],
+  ['1.2.0', 'available', 'Newer market version · 1.2.0 → 1.3.0'],
   ['1.3.0', 'available', 'Installed'],
   ['1.4.0', 'available', 'Installed · Local version 1.4.0'],
   [undefined, 'available', 'Installed · Version unconfirmed'],
   ['dev', 'available', 'Installed · Local version dev'],
   ['01.2.0', 'available', 'Installed · Local version 01.2.0'],
   ['1.2.0', 'unknown', 'Status unconfirmed'],
+  ['1.2.0', 'available', 'Installed · Local version 1.2.0', 'draft'],
 ])(
-  'checks signed CNMS identity without writing: %s/%s',
-  async (local, availability, label) => {
+  'checks signed CNMS identity without writing: %s/%s → %s',
+  async (local, availability, label, state = 'published') => {
     const f = desktopFixture();
     const name = '@local/cnms-file-assistant';
     const pack = {
@@ -504,6 +625,7 @@ it.each([
     const version = {
       ...f.version,
       version: '1.3.0',
+      state,
       manifest: {
         ...f.version.manifest,
         version: '1.3.0',
@@ -534,15 +656,43 @@ it.each([
     const w = await render('plugin', fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    const action = w.get('.resource-card-action');
-    expect(action.text()).toBe(label);
-    expect(action.element.disabled).toBe(true);
-    action.element.click();
+    const newer =
+      availability === 'available' &&
+      local === '1.2.0' &&
+      state === 'published';
+    if (newer) {
+      const help = w.get('.resource-card-footer .resource-update-help');
+      const summary = w.get(
+        '.resource-card-footer .resource-update-help > summary',
+      );
+      expect(summary.text()).toBe(`${label} · How to update`);
+      summary.element.click();
+      expect(help.element.hasAttribute('open')).toBe(true);
+      expect(help.text()).toContain('DSH sidebar → Plugins → Installed');
+      expect(help.text()).toContain(
+        'obtain a newer package from a trusted source',
+      );
+      expect(w.find('.resource-detail-actions').exists()).toBe(false);
+      expect(w.find('.resource-card-action').exists()).toBe(false);
+    } else {
+      expect(w.find('.resource-update-help').exists()).toBe(false);
+      const action = w.get('.resource-card-action');
+      expect(action.text()).toBe(label);
+      expect(action.element.disabled).toBe(true);
+      action.element.click();
+    }
     await w.get('.resource-card').trigger('click');
     await flushPromises();
+    expect(
+      w.find('.resource-detail-actions .resource-update-help').exists(),
+    ).toBe(newer);
     await click(w, 'Versions');
     expect(w.find('.resource-version-install').exists()).toBe(false);
-    expect(w.get('.resource-version-row-actions').text()).toContain(label);
+    const versionActions = w.get('.resource-version-row-actions');
+    expect(versionActions.text()).toContain(label);
+    expect(
+      w.find('.resource-version-row-actions .resource-update-help').exists(),
+    ).toBe(newer);
     expect(
       fetch.mock.calls.every(
         ([path, init]) =>
@@ -1381,6 +1531,227 @@ it('shows an installed restart-required result without offering another install'
     (slot.element.querySelector('progress') as HTMLProgressElement).hidden,
   ).toBe(true);
 });
+
+function pluginUpgradeFixture() {
+  const f = desktopFixture();
+  const name = '@example/npm-original';
+  const installedObservation = {
+    state: 'installed',
+    installed: true,
+    enabled: false,
+    version: '1.0.0',
+  };
+  const offer = {
+    upgradeAvailable: true,
+    upgradeFromVersion: installedObservation.version,
+    packageName: name,
+    localObservation: installedObservation,
+  };
+  const previous = { ...f.version, id: id(40) };
+  const version = {
+    ...f.version,
+    ...offer,
+    version: '2.0.0',
+    manifest: { ...f.version.manifest, version: '2.0.0' },
+  };
+  const pack = {
+    ...f.pack,
+    ...offer,
+    market: {
+      authorId: id(3),
+      version: version.version,
+      dshVersionRange: '*',
+      description: 'Published package',
+      tags: [],
+      installationCount: 0,
+      starCount: 0,
+      starred: false,
+    },
+  };
+  const row = {
+    ...f.row,
+    state: 'applied',
+    pluginObservation: installedObservation,
+    resource: {
+      ...f.row.resource,
+      identity: { ...f.row.resource.identity, versionId: previous.id },
+    },
+  };
+  return { pack, version, previous, row };
+}
+
+it.each(['list', 'detail', 'history'] as const)(
+  'uses a single native upgrade transaction and progress from %s',
+  async (surface) => {
+    const { pack, version, previous, row } = pluginUpgradeFixture();
+    let installation = row;
+    let resolveAction!: (response: Response) => void;
+    const actionResponse = new Promise<Response>((resolve) => {
+      resolveAction = resolve;
+    });
+    const select = vi.fn<(input: unknown) => Promise<Response>>(
+      () => actionResponse,
+    );
+    const fetch = async (path: string, init?: RequestInit) => {
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [installation] });
+      if (path === 'catalog/actions')
+        return select(JSON.parse(init!.body as string));
+      if (path.includes('/versions?'))
+        return json({ items: [version, previous] });
+      if (path.endsWith('/versions/' + version.id)) return json(version);
+      const items = path.includes('kind=skill') ? [] : [pack];
+      return json({ items, total: items.length });
+    };
+    const w = await render('plugin', fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.find('.resource-update-help').exists()).toBe(false);
+    if (surface !== 'list') {
+      await w.get('.resource-card').trigger('click');
+      await flushPromises();
+    }
+    if (surface === 'history') await click(w, 'Versions');
+    const selector =
+      surface === 'list'
+        ? '.resource-card-action'
+        : surface === 'detail'
+          ? '.resource-detail-action'
+          : '.resource-version-install';
+    const button = w.get(selector);
+    expect(button.text()).toBe('Update');
+    expect(button.element.title).toBe('1.0.0 → 2.0.0');
+    expect(button.element.disabled).toBe(false);
+    await button.trigger('click');
+    // A detached old button and the newly rendered control are both inert.
+    await button.trigger('click');
+    expect(w.get(selector).element.disabled).toBe(true);
+    expect(select).toHaveBeenCalledExactlyOnceWith({
+      packageId: pack.id,
+      versionId: version.id,
+      action: 'install',
+      upgrade: true,
+      revision: row.installationRevision,
+      key: expect.any(String),
+    });
+    expect(w.get('.resource-install-progress:not([hidden])').text()).toContain(
+      'Confirming installation result',
+    );
+    if (surface === 'history') {
+      expect(w.get('.resource-detail-action').element.disabled).toBe(true);
+      expect(w.findAll('.resource-version-install')).toHaveLength(1);
+    }
+    installation = {
+      ...row,
+      state: 'pending_restart',
+      installationRevision: row.installationRevision + 1,
+      pluginObservation: { ...row.pluginObservation, version: version.version },
+      resource: {
+        ...row.resource,
+        identity: {
+          ...row.resource.identity,
+          versionId: version.id,
+          version: version.version,
+        },
+      },
+    };
+    resolveAction(json({ accepted: true, installation }, 202));
+    await flushPromises();
+    expect(w.get('.resource-install-progress:not([hidden])').text()).toContain(
+      'reloading the plugin is not sufficient',
+    );
+    expect(w.findAll('button').some((b) => b.text() === 'Update')).toBe(false);
+    expect(select).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  'missing provenance',
+  'missing availability',
+  'unknown inventory',
+  'disabled package',
+  'archived package',
+  'same version',
+  'downgrade',
+  'stale installed version',
+  'draft',
+] as const)(
+  'does not advertise or submit plugin updates with %s',
+  async (scenario) => {
+    const { pack, version, row } = pluginUpgradeFixture();
+    let nativeStatus = 'available';
+    if (scenario === 'missing provenance') {
+      delete (pack as Partial<typeof pack>).upgradeAvailable;
+      delete (version as Partial<typeof version>).upgradeAvailable;
+    }
+    if (scenario === 'missing availability') {
+      delete (pack as Partial<typeof pack>).localObservation;
+      delete (version as Partial<typeof version>).localObservation;
+    }
+    if (scenario === 'unknown inventory') nativeStatus = 'unknown';
+    if (scenario === 'disabled package') pack.enabled = false;
+    if (scenario === 'archived package')
+      Object.assign(pack, { archived: true });
+    if (scenario === 'same version')
+      pack.market.version = version.version = '1.0.0';
+    if (scenario === 'downgrade')
+      pack.market.version = version.version = '0.9.0';
+    if (scenario === 'draft') {
+      version.state = 'draft';
+      Object.assign(pack, {
+        latestVersion: { versionId: version.id, state: version.state },
+      });
+    }
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      expect(init?.method).toBe('GET');
+      if (path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          items:
+            scenario === 'missing availability'
+              ? []
+              : scenario === 'stale installed version'
+                ? [
+                    {
+                      ...row,
+                      pluginObservation: {
+                        ...row.pluginObservation,
+                        version: '3.0.0',
+                      },
+                    },
+                  ]
+                : [row],
+          localInventory: { plugins: nativeStatus, skills: 'available' },
+        });
+      if (path.includes('/versions?')) return json({ items: [version] });
+      if (path.endsWith('/versions/' + version.id)) return json(version);
+      const items = path.includes('kind=skill') ? [] : [pack];
+      return json({ items, total: items.length });
+    });
+    const w = await render('plugin', fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    const check = () =>
+      expect(
+        w
+          .findAll('button')
+          .some((button) =>
+            ['Update', 'Install', 'Install this exact version'].includes(
+              button.text(),
+            ),
+          ),
+      ).toBe(false);
+    check();
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    check();
+    await click(w, 'Versions');
+    check();
+    expect(fetch.mock.calls.every(([path]) => path !== 'catalog/actions')).toBe(
+      true,
+    );
+  },
+);
 
 it('shows indeterminate accessible progress within an applying plugin card', async () => {
   const f = desktopFixture();

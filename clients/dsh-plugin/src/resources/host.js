@@ -1,4 +1,29 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { parseStrictJson } from './json.js';
+import { tmpdir } from 'node:os';
+import { higherPluginVersion, marketPluginName } from './plugin-version.js';
+
+/** The native adapter resolves saved file specs to absolute local paths.
+ * @param {unknown} value */
+export function marketTarballSource(value) {
+  if (typeof value !== 'string' || !value.startsWith('file:')) return;
+  const path = value.slice(5);
+  if (!isAbsolute(path)) return;
+  const normalized = resolve(path);
+  const root = resolve(tmpdir()) + sep;
+  const casing = (/** @type {string} */ text) =>
+    process.platform === 'win32' ? text.toLowerCase() : text;
+  if (!casing(normalized).startsWith(casing(root))) return;
+  const [folder, file, extra] = normalized.slice(root.length).split(sep);
+  if (
+    !/^auriga-plugin-[a-zA-Z0-9]{6}$/.test(folder) ||
+    file !== 'payload.tgz' ||
+    extra !== undefined
+  )
+    return;
+  return 'file:' + casing(normalized);
+}
 import { randomUUID } from 'node:crypto';
 import { refuse } from './trust.js';
 import { nativePluginFailure } from './diagnostics.js';
@@ -88,8 +113,9 @@ export function resourceHost(ctx) {
       }
       return bundles;
     },
-    /** @param {string} name */
-    async observe(name) {
+    /** @param {string} name @param {boolean} [authority]
+     * @returns {Promise<{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string}>} */
+    async observe(name, authority = false) {
       try {
         const host = manager();
         const rows = await host.listBundles();
@@ -97,6 +123,40 @@ export function resourceHost(ctx) {
         const matches = rows.filter((row) => row.name === name);
         if (matches.length > 1) throw new Error('ambiguous inventory');
         const row = matches[0];
+        // The bundle API can omit unselected direct dependencies without a
+        // readable bundle declaration. Read the trusted profile manifest only
+        // to veto first install; never use it to grant upgrade authority.
+        const profile = process.env.DSH_PROFILE_DIR;
+        if (authority && !row?.installed && profile && isAbsolute(profile)) {
+          const manifest = parseStrictJson(
+            readFileSync(join(profile, 'package.json')),
+          );
+          if (
+            !manifest ||
+            typeof manifest !== 'object' ||
+            Array.isArray(manifest)
+          )
+            throw new Error('invalid profile manifest');
+          if (Object.hasOwn(manifest.dependencies ?? {}, name))
+            return { state: 'unknown' };
+        }
+        const uncovered = async () => {
+          if (typeof host.listPlugins !== 'function') return false;
+          const entries = await host.listPlugins();
+          if (!Array.isArray(entries)) throw new Error('invalid inventory');
+          const owned = new Set(
+            (row?.rows ?? [])
+              .map((/** @type {any} */ member) => member.entryId)
+              .filter(Boolean),
+          );
+          return entries.some(
+            (entry) =>
+              typeof entry.moduleName === 'string' &&
+              packageNameFromModule(entry.moduleName) === name &&
+              !owned.has(entry.entryId),
+          );
+        };
+        if (authority && (await uncovered())) return { state: 'unknown' };
         if (!row) return { state: 'not_installed', installed: false };
         if (typeof row.installed !== 'boolean')
           throw new Error('invalid inventory');
@@ -129,21 +189,47 @@ export function resourceHost(ctx) {
           version: row.version,
           enabled: row.enabled,
           active,
+          ...(authority
+            ? {
+                owned:
+                  row.installed === true &&
+                  row.availability === 'profile' &&
+                  row.official === false &&
+                  row.removable === true &&
+                  !row.error,
+                source: marketTarballSource(row.source),
+              }
+            : {}),
         };
       } catch {
         return { state: 'unknown' };
       }
     },
-    /** @param {string} file @param {string} name @param {(phase:string,attempt?:{index:number,total:number})=>void} [progress] */
-    async install(file, name, progress) {
-      if (name === 'auriga-dsh' || !isAbsolute(file) || !file.endsWith('.tgz'))
+    /** @param {string} file @param {string} name @param {(phase:string,attempt?:{index:number,total:number})=>void} [progress]
+     * @param {{version:string,prior?:{version:string,source:string,enabled:boolean},check:()=>void}} [selection] */
+    async install(file, name, progress, selection) {
+      if (
+        !marketPluginName(name) ||
+        !isAbsolute(file) ||
+        !file.endsWith('.tgz')
+      )
         refuse('resource.apply_failed');
-      // installed is native profile dependency membership, not package presence:
-      // shipped installation bundles must not be replaced, while an unselected
-      // offered catalog row (availability:missing) is safe for a first install.
-      const actual = await this.observe(name);
-      // Never overwrite an existing native installation, including another version.
-      if (actual.state !== 'not_installed') refuse('resource.state_conflict');
+      const actual = await this.observe(name, true);
+      const prior = selection?.prior;
+      if (
+        prior
+          ? actual.state !== 'installed' ||
+            actual.installed !== true ||
+            actual.owned !== true ||
+            actual.version !== prior.version ||
+            actual.enabled !== prior.enabled ||
+            !actual.source ||
+            actual.source !== prior.source ||
+            !higherPluginVersion(selection?.version, actual.version)
+          : actual.state !== 'not_installed'
+      )
+        refuse('resource.state_conflict');
+      selection?.check();
       const requestId = randomUUID();
       const dispose =
         progress &&
@@ -164,15 +250,19 @@ export function resourceHost(ctx) {
           }
         });
       try {
-        // Omit enabled: false: native installation owns its normal activation result.
+        // Native enabled:false means skip selection, not deselect. Preserve the
+        // existing complete configuration; ordinary first-install still activates.
         const result = await manager().installBundle('file:' + file, {
           approvedBuilds: [],
           requestId,
+          ...(prior && { enabled: false }),
+          ...(selection && { expected: { name, version: selection.version } }),
         });
         if (
           !result ||
           result.error ||
           result.target !== name ||
+          (prior && result.version !== selection?.version) ||
           !['applied', 'restart-required'].includes(result.application)
         )
           throw nativePluginFailure(result, 'install', requestId);

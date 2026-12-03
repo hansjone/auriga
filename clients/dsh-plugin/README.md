@@ -12,9 +12,9 @@ Set `AURIGA_MODE` when explicitly selecting a runtime:
   native Auriga settings selects the shell broker binding without requiring
   members to set this environment variable.
 
-## Local plugin lifecycle boundary (2026-11-30)
+## Local plugin lifecycle boundary
 
-Auriga owns cloud uploads, authorized downloads, artifact verification and status reporting—not local DSH plugin management. Its only local plugin write is a user-triggered native `PluginManager.installBundle` call. All subsequent observations are read-only. Enable/disable, configuration, updates, version changes and removal belong to DSH's native UI and APIs.
+Auriga owns cloud uploads, authorized downloads, artifact verification and status reporting—not general local DSH plugin management. Its only local plugin write is a user-triggered native `PluginManager.installBundle` call. This powers both first install and a verified upgrade of the same market-installed plugin to a newer published version, without uninstalling first. All subsequent observations are read-only. Enable/disable, configuration, changes to manually installed plugins, downgrades and removal belong to DSH's native UI and APIs.
 
 A native uninstall is authoritative: report not installed, never reinstall from a cloud desired state or stale receipt. Failed or incomplete inventory queries mean unknown, not removed. Login changes, cloud revocation, startup, upgrade and old Guardian recovery must not disable, remove or reconstruct local plugins. Shared-skill content controls and hosted multi-user isolation remain separate concerns, not authority to manage a Desktop profile.
 

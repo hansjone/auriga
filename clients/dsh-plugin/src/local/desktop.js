@@ -4,11 +4,13 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { normalizeOrigin } from '../settings/store.js';
 
-function confirmationError() {
+/** @param {string | null} [currentVersion] */
+function confirmationError(currentVersion = null) {
   return Object.assign(
     new Error('Reinstall Desktop with explicit IP address confirmation'),
     {
       code: 'desktop.origin_confirmation_required',
+      currentVersion,
     },
   );
 }
@@ -18,11 +20,12 @@ function confirmationError() {
 export function desktopStartupFailure(error) {
   if (error?.code !== 'desktop.origin_confirmation_required') return undefined;
   const reject = () => {
-    throw confirmationError();
+    throw error;
   };
   return {
     status: () => ({
       enabled: false,
+      currentVersion: error.currentVersion ?? null,
       available: null,
       restartRequired: false,
       confirmationRequired: true,
@@ -128,6 +131,21 @@ export async function desktopUpdater({ origin, proxyController }) {
   const root = process.env.AURIGA_DESKTOP_ROOT;
   if (!root || !process.env.AURIGA_DESKTOP_RUNTIME) return undefined;
   const state = JSON.parse(await readFile(join(root, 'install.json'), 'utf8'));
+  if (typeof state?.current !== 'string' || !state.current) return undefined;
+  const versionDir = resolve(root, 'versions', state.current);
+  const modulePath = join(versionDir, 'auriga/runtime/update.mjs');
+  if (modulePath !== resolve(process.env.AURIGA_DESKTOP_RUNTIME))
+    return undefined;
+
+  // Read the manifest next to the updater that launched this DSH process,
+  // never the npm plugin version or the pending update's version.
+  const manifest = await readFile(join(versionDir, 'manifest.json'), 'utf8')
+    .then(JSON.parse)
+    .catch(() => null);
+  const currentVersion =
+    typeof manifest?.bundleVersion === 'string' && manifest.bundleVersion.trim()
+      ? manifest.bundleVersion
+      : null;
 
   if (!origin.startsWith('https:')) {
     try {
@@ -139,7 +157,7 @@ export async function desktopUpdater({ origin, proxyController }) {
       await readFile(join(root, 'desktop-origin.json'));
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT')
-        throw confirmationError();
+        throw confirmationError(currentVersion);
       throw error;
     }
   }
@@ -161,15 +179,7 @@ export async function desktopUpdater({ origin, proxyController }) {
     origin.startsWith('http:') &&
     (bound.accessMode !== 'ip' || bound.confirmedOrigin !== origin)
   )
-    throw confirmationError();
-  const modulePath = resolve(
-    root,
-    'versions',
-    state.current,
-    'auriga/runtime/update.mjs',
-  );
-  if (modulePath !== resolve(process.env.AURIGA_DESKTOP_RUNTIME))
-    return undefined;
+    throw confirmationError(currentVersion);
   const module = await import(pathToFileURL(modulePath).href);
   module.platformUrl(origin, 'latest', bound);
   const lifetime = new AbortController();
@@ -212,9 +222,13 @@ export async function desktopUpdater({ origin, proxyController }) {
     typeof process.send === 'function';
   return {
     ...updater,
+    status: () => ({
+      ...updater.status(),
+      currentVersion,
+      ...(canRestart ? { canRestart: true } : {}),
+    }),
     ...(canRestart
       ? {
-          status: () => ({ ...updater.status(), canRestart: true }),
           async restart() {
             const status = updater.status();
             if (!status.pendingVersion || status.busy || status.transferActive)

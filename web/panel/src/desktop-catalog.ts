@@ -24,7 +24,14 @@ type Action = {
   revision: number;
   key?: string;
   action?: string;
+  upgrade?: true;
 };
+const samePluginSelection = (a: Action, b: Action) =>
+  a.packageId === b.packageId &&
+  a.versionId === b.versionId &&
+  a.action === b.action &&
+  a.upgrade === b.upgrade;
+
 type PluginOperation = {
   packageId: string;
   versionId: string;
@@ -993,12 +1000,7 @@ export class DesktopCatalog {
           // selection that later also exhausted its observation budget.
           if (this.pendingPlugin) {
             const released = this.releasedPluginRequest;
-            if (
-              !released ||
-              (released.packageId === this.pendingPlugin.packageId &&
-                released.versionId === this.pendingPlugin.versionId &&
-                released.action === this.pendingPlugin.action)
-            )
+            if (!released || samePluginSelection(released, this.pendingPlugin))
               this.releasedPluginRequest = this.pendingPlugin;
           }
           this.pendingPlugins.clear();
@@ -1707,10 +1709,7 @@ export class DesktopCatalog {
           ? (() => {
               const released = this.releasedPluginRequest;
               const sameSelection =
-                !!released?.key &&
-                released.packageId === body.packageId &&
-                released.versionId === body.versionId &&
-                released.action === body.action;
+                !!released?.key && samePluginSelection(released, body);
               const next = sameSelection
                 ? { ...body, key: released.key }
                 : body;
@@ -1721,6 +1720,7 @@ export class DesktopCatalog {
               this.pendingPlugins.set(body.packageId, next);
               this.observePlugin();
               this.schedulePluginPoll();
+              this.emit();
               return next;
             })()
           : body;
@@ -1757,9 +1757,8 @@ export class DesktopCatalog {
           if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugins.delete(body.packageId);
             if (
-              this.releasedPluginRequest?.packageId === request.packageId &&
-              this.releasedPluginRequest?.versionId === request.versionId &&
-              this.releasedPluginRequest?.action === request.action
+              this.releasedPluginRequest &&
+              samePluginSelection(this.releasedPluginRequest, request)
             )
               this.releasedPluginRequest = undefined;
           }
@@ -1781,9 +1780,8 @@ export class DesktopCatalog {
           }
           this.pendingPlugins.delete(body.packageId);
           if (
-            this.releasedPluginRequest?.packageId === request.packageId &&
-            this.releasedPluginRequest?.versionId === request.versionId &&
-            this.releasedPluginRequest?.action === request.action
+            this.releasedPluginRequest &&
+            samePluginSelection(this.releasedPluginRequest, request)
           )
             this.releasedPluginRequest = undefined;
         }

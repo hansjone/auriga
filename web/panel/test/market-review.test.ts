@@ -132,7 +132,7 @@ it('lists manually installed local resources even without platform installation 
 
 it.each([
   [undefined, 'Installed · Version unconfirmed'],
-  ['0.9.0', 'Update available · 0.9.0 → 1.0.0'],
+  ['0.9.0', 'Newer market version · 0.9.0 → 1.0.0'],
 ])(
   'never offers blind installation for locally present version %s',
   async (localVersion, label) => {
@@ -186,9 +186,15 @@ it.each([
       .find((b) => b.text() === 'Plugins');
     await plugins!.trigger('click');
     await flushPromises();
-    const action = wrapper.findAll('button').find((b) => b.text() === label);
-    expect(action).toBeDefined();
-    expect((action!.element as HTMLButtonElement).disabled).toBe(true);
+    if (localVersion) {
+      const summary = wrapper.get('.resource-update-help > summary');
+      expect(summary.text()).toBe(`${label} · How to update`);
+      expect(wrapper.find('.resource-card-action').exists()).toBe(false);
+    } else {
+      const action = wrapper.get('.resource-card-action');
+      expect(action.text()).toBe(label);
+      expect(action.element.disabled).toBe(true);
+    }
     expect(wrapper.text()).toContain('Published');
   },
 );

@@ -73,6 +73,13 @@ test('Desktop 仅绑定首次 HTTPS 平台，普通 DSH 不挂更新器', async 
       JSON.stringify({ current: 'v1' }),
     );
     await writeFile(
+      join(root, 'versions/v1/manifest.json'),
+      JSON.stringify({
+        bundleVersion: '0.1.26',
+        plugin: { version: '0.1.17' },
+      }),
+    );
+    await writeFile(
       runtime,
       `export { platformUrl } from ${JSON.stringify(new URL('../../../installer/runtime/update.mjs', import.meta.url).href)}; export function createUpdater(){return {status:()=>({enabled:true}), start:()=>()=>{}}}`,
     );
@@ -88,6 +95,7 @@ test('Desktop 仅绑定首次 HTTPS 平台，普通 DSH 不挂更新器', async 
       origin: 'https://example.com',
     });
     assert.equal(updater.status().enabled, true);
+    assert.equal(updater.status().currentVersion, '0.1.26');
     updater.close();
     assert.equal(
       JSON.parse(await readFile(join(root, 'desktop-origin.json'), 'utf8'))
@@ -175,6 +183,13 @@ test('HTTP adapter accepts confirmed IP, reports missing policy and refuses HTTP
       JSON.stringify({ current: 'v1' }),
     );
     await writeFile(
+      join(root, 'versions/v1/manifest.json'),
+      JSON.stringify({
+        bundleVersion: '0.1.26',
+        plugin: { version: '0.1.17' },
+      }),
+    );
+    await writeFile(
       runtime,
       `export { platformUrl } from ${JSON.stringify(new URL('../../../installer/runtime/update.mjs', import.meta.url).href)}; export function createUpdater(options){return {status:()=>({enabled:true,origin:options.origin}),start:()=>()=>{}}}`,
     );
@@ -194,6 +209,7 @@ test('HTTP adapter accepts confirmed IP, reports missing policy and refuses HTTP
     });
     const failed = desktopStartupFailure(missing);
     assert.equal(failed.status().confirmationRequired, true);
+    assert.equal(failed.status().currentVersion, '0.1.26');
     assert.equal(failed.status().enabled, false);
     assert.throws(() => failed.check(), {
       code: 'desktop.origin_confirmation_required',
@@ -209,7 +225,11 @@ test('HTTP adapter accepts confirmed IP, reports missing policy and refuses HTTP
     );
     const updater = await desktopUpdater({ origin });
     try {
-      assert.deepEqual(updater.status(), { enabled: true, origin });
+      assert.deepEqual(updater.status(), {
+        enabled: true,
+        origin,
+        currentVersion: '0.1.26',
+      });
     } finally {
       updater.close();
     }

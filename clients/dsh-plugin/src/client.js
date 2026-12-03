@@ -144,8 +144,7 @@ window.__ModuleLoader__.load({
       nativeStale: '刷新失败，仍显示上次读取的本机资源。',
       nativePartial: '部分本机资源状态暂时无法确认。',
       nativeEmpty: '未发现已安装的资源。',
-      platformManagement: '平台资源管理',
-      platformManagementOffline: '连接并登录平台后，可管理平台资源。',
+      platformManagementOffline: '平台资源暂不可用，当前仅显示本机资源。',
       tab_team: 'Team 工具',
       tab_team_short: '团队',
       tab_inbox: '邮件',
@@ -430,9 +429,8 @@ window.__ModuleLoader__.load({
       nativeStale: 'Refresh failed. Showing the last local inventory.',
       nativePartial: 'Some local resource states could not be confirmed.',
       nativeEmpty: 'No installed resources found.',
-      platformManagement: 'Platform resource management',
       platformManagementOffline:
-        'Connect and sign in to manage platform resources.',
+        'Platform resources are unavailable. Showing local resources only.',
       tab_team: 'Team tools',
       tab_team_short: 'Team',
       tab_inbox: 'Mail',
@@ -5879,7 +5877,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           React.useEffect(() => {
             if (nativeDesktop && !desktop?.required) void readNativeInventory();
           }, [nativeDesktop, !!desktop?.required, nativeMine]);
-          const [managementScope, setManagementScope] = React.useState(null);
           const platform = platformView(phase.boot, local ? shell : undefined);
           const teamReady = local
             ? shell?.loggedIn === true &&
@@ -5911,24 +5908,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !shellSignOutFence &&
             (shell.platform === undefined ||
               shell.platform === 'authenticated');
-          // A change of authenticated catalogue scope closes management. Older
-          // brokers with no catalogue scope use this bootstrap as a fallback.
-          const currentManagementScope = managementReady
-            ? (catalogSession ?? boot)
-            : null;
-          const showManagement =
-            !!currentManagementScope &&
-            managementScope === currentManagementScope;
-          React.useEffect(() => {
-            if (!nativeMine || !currentManagementScope)
-              setManagementScope(null);
-          }, [nativeMine, currentManagementScope]);
+          // The signed panel combines native inventory and scoped platform
+          // resources. Keep native-only access independent of the cloud gate.
+          const unifiedMine = nativeMine && managementReady && !!catalogSession;
+          // Older brokers may authenticate without supplying a catalog scope.
+          // Preserve the legacy platform view, but never reuse a mismatched scope.
+          const legacyMine = nativeMine && managementReady && !desktopCatalog;
+          const showMinePanel = unifiedMine || legacyMine;
           React.useEffect(() => {
             const el = ref.current;
             if (!el || !boot) return;
             el.context =
               boot.mode === 'connect' &&
-              (!resourcesReady || (nativeMine && !showManagement))
+              (!resourcesReady || (nativeMine && !showMinePanel))
                 ? undefined
                 : {
                     mode: boot.mode,
@@ -5954,7 +5946,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             host.locale,
             host.theme,
             nativeMine,
-            showManagement,
+            showMinePanel,
           ]);
           React.useEffect(() => {
             const el = ref.current;
@@ -6139,28 +6131,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(tab === 'mine' ? 'market' : 'mine'),
             panel(
               tab === 'mine' ? 'mine' : 'market',
-              nativeMine && !desktop?.required && h(NativeInventory),
               nativeMine &&
                 !desktop?.required &&
-                (managementReady
-                  ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        'aria-expanded': showManagement,
-                        onClick: () =>
-                          setManagementScope(
-                            showManagement ? null : currentManagementScope,
-                          ),
-                      },
-                      t('platformManagement'),
-                    )
-                  : phase.status === 'ready' &&
-                    h(
-                      'p',
-                      { className: 'auriga-muted' },
-                      t('platformManagementOffline'),
-                    )),
+                !unifiedMine &&
+                h(NativeInventory),
+              nativeMine &&
+                !desktop?.required &&
+                !showMinePanel &&
+                phase.status === 'ready' &&
+                h(
+                  'p',
+                  { className: 'auriga-muted' },
+                  t('platformManagementOffline'),
+                ),
               phase.status !== 'ready'
                 ? resourceTab &&
                     (!nativeMine || phase.status === 'error') &&
@@ -6190,7 +6173,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   hidden:
                     desktop?.required ||
                     !resourcesReady ||
-                    (nativeMine && !showManagement)
+                    (nativeMine && !showMinePanel)
                       ? true
                       : null,
                 }),

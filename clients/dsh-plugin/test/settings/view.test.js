@@ -66,6 +66,7 @@ function harness(fetcher, locale = 'zh', gotoOverview, openLogin) {
       cursor = 0;
       const tree = View({
         locale,
+        boot: { pluginVersion: '0.1.17' },
         consent: 'consent-capability-marker',
         gotoOverview,
       });
@@ -413,7 +414,9 @@ test('Desktop download survives the status deadline and displays the queued resu
             ...settings,
             desktop: {
               enabled: true,
+              currentVersion: '0.1.26',
               available: queued ? null : { version: '0.2.0' },
+              pendingVersion: queued ? '0.2.0' : null,
               restartRequired: queued,
             },
           },
@@ -422,7 +425,10 @@ test('Desktop download survives the status deadline and displays the queued resu
   try {
     fixture.render();
     await setImmediate();
-    const updating = button(fixture.render(), 'Update').props.onClick();
+    const before = fixture.render();
+    assert.match(text(before), /Current version v0\.1\.26/);
+    assert.doesNotMatch(text(before), /Current version v0\.1\.17/);
+    const updating = button(before, 'Update').props.onClick();
     await setImmediate();
     t.mock.timers.tick(16000);
     await setImmediate();
@@ -433,6 +439,8 @@ test('Desktop download survives the status deadline and displays the queued resu
     await updating;
     const tree = fixture.render();
     assert.equal(button(tree, 'Update'), undefined);
+    assert.match(text(tree), /Current version v0\.1\.26/);
+    assert.match(text(tree), /v0\.2\.0 ·/);
     assert.ok(
       nodes(tree).some(
         (n) => n.props.role === 'status' && /close Auriga DSH/.test(text(n)),
@@ -996,6 +1004,12 @@ for (const locale of ['zh', 'en'])
         assert.match(
           text(tree),
           locale === 'en' ? /Reinstall Desktop/ : /Desktop/,
+        );
+        assert.match(
+          text(tree),
+          locale === 'en'
+            ? /Current version · Not supplied/
+            : /当前版本 · 未提供/,
         );
         assert.equal(
           button(
