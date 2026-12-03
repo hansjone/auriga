@@ -186,6 +186,11 @@ test('F4 real child is relaunched in the same session after private-only shared 
   f.ledger.processedDisableReceiptIds.push(state.lastDisableReceiptId);
   stage(f, true, join(f.home, receipt.quarantinePath, 'example-resource'));
   f.s.startedAt = Date.now() - 10000;
+  let prompts = 0;
+  f.s.confirmActivationRestart = () => {
+    prompts++;
+    return true;
+  };
   let child,
     starts = 0,
     notices = 0;
@@ -228,6 +233,7 @@ test('F4 real child is relaunched in the same session after private-only shared 
     },
   });
   assert.equal(starts, 2);
+  assert.equal(prompts, 1);
   assert.equal(notices, 1);
   assert.equal(f.s.guardian.read().guardian.state, 'active');
 });

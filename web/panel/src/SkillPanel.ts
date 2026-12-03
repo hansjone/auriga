@@ -418,6 +418,24 @@ export class SkillPanel {
     }
   }
 
+  private installationStatus(row: Installation) {
+    if (row.activationRestart === 'pending')
+      return this.text('等待确认重启', 'Awaiting restart confirmation');
+    if (row.activationRestart === 'deferred')
+      return this.text('待重启生效', 'Restart deferred');
+    return this.status(row.state);
+  }
+  private restartHint(row: Installation) {
+    return row.activationRestart === 'deferred'
+      ? this.text(
+          '已推迟重启。准备好后，请保存工作，退出并重新打开 Auriga，再查看安装结果。',
+          'Restart deferred. When ready, save your work, quit and reopen Auriga, then check the installation result.',
+        )
+      : this.text(
+          '请在桌面提示中选择是否立即重启 DSH。重启会断开当前会话，也可以稍后重启。',
+          'Use the desktop prompt to restart DSH now or later. Restarting disconnects the current session.',
+        );
+  }
   private skillProgress(pack: Package, row?: Installation) {
     if (
       this.resourceKind(pack) !== 'skill' ||
@@ -428,6 +446,10 @@ export class SkillPanel {
     slot.dataset.skillProgress = '';
     slot.setAttribute('role', 'status');
     slot.setAttribute('aria-live', 'polite');
+    if (row?.activationRestart) {
+      slot.append(element('span', this.restartHint(row)));
+      return slot;
+    }
     const bar = document.createElement('progress');
     const label = this.text('正在安装技能…', 'Installing skill…');
     bar.setAttribute('aria-label', label);
@@ -781,10 +803,15 @@ export class SkillPanel {
       this.notice =
         kind === 'plugin' && this.desktop
           ? ''
-          : this.text(
-              '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
-              'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
-            );
+          : kind === 'skill' && ['install', 'enable'].includes(action)
+            ? this.text(
+                '已接受请求，正在等待安装结果。如需重启以启用技能，Auriga 桌面客户端会先询问；可以选择稍后重启。',
+                'Request accepted; waiting for the installation result. If activation requires a restart, Auriga Desktop will ask first. You can choose to restart later.',
+              )
+            : this.text(
+                '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
+                'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
+              );
       if (!this.desktop && result.installation) {
         this.replaceRows([
           ...this.rows.filter(
@@ -1515,7 +1542,9 @@ export class SkillPanel {
       this.skillInstallRequest === pack.id || row?.state === 'applying';
     const awaitingObservation = row?.state === 'pending_restart';
     const label = inProgress
-      ? this.text('正在安装…', 'Installing…')
+      ? row?.activationRestart
+        ? this.installationStatus(row)
+        : this.text('正在安装…', 'Installing…')
       : awaitingObservation
         ? this.hostBusy || this.pendingRestart
           ? this.text(
@@ -2008,7 +2037,7 @@ export class SkillPanel {
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
       if (installed?.resource.identity.versionId === version.id)
-        identity.append(this.badge(this.status(installed.state)));
+        identity.append(this.badge(this.installationStatus(installed)));
       const time = this.formatTime(version.createdAt);
       if (time) identity.append(element('span', time, 'resource-version-time'));
       const actions = element('div', undefined, 'resource-version-row-actions');
@@ -2039,7 +2068,7 @@ export class SkillPanel {
               : currentVersion && installed
                 ? kind === 'skill' && installed.state === 'pending_restart'
                   ? this.text('待确认生效', 'Activation unconfirmed')
-                  : this.status(installed.state)
+                  : this.installationStatus(installed)
                 : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
@@ -2372,9 +2401,11 @@ export class SkillPanel {
             this.badge(
               this.kind === 'plugin'
                 ? this.pluginStatus(row)
-                : this.status(row.state),
+                : this.installationStatus(row),
             ),
           );
+          if (row.activationRestart)
+            card.append(element('p', this.restartHint(row), 'notice'));
           const actions = element('div', undefined, 'resource-actions');
           this.pluginFailure(card, row);
           for (const [action, zh, en] of this.kind === 'plugin'
@@ -2390,6 +2421,7 @@ export class SkillPanel {
                 () => this.action(id.packageId, id.versionId, action),
                 this.actionsBlocked ||
                   !this.sharedAvailable ||
+                  (action === 'enable' && !!row.activationRestart) ||
                   this.pluginInProgress(
                     id.packageId,
                     row,

@@ -73,6 +73,10 @@ export function validateInstallations(value: InstallationSnapshot) {
       (row) =>
         !row?.resource?.identity ||
         !['plugin', 'skill'].includes(row.resource.identity.kind) ||
+        (row.activationRestart !== undefined &&
+          (row.resource.identity.kind !== 'skill' ||
+            row.state !== 'applying' ||
+            !['pending', 'deferred'].includes(row.activationRestart))) ||
         (row.pluginObservation !== undefined &&
           (!row.pluginObservation ||
             !['installed', 'not_installed', 'unknown'].includes(

@@ -2057,6 +2057,7 @@ async function launchLocked({
     void desktopReporter.tick();
     return status;
   } finally {
+    supervisor.clearRestartNotice?.();
     clearInterval(statusTimer);
     desktopReporter?.close();
     try {

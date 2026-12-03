@@ -34,6 +34,7 @@ export type SkillVersion = components['schemas']['UnifiedVersion'] & {
   localObservation?: LocalObservation;
 };
 export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
+  activationRestart?: 'pending' | 'deferred';
   pluginFailure?: { reason: string; trace_id: string };
   pluginObservation?: {
     state: 'installed' | 'not_installed' | 'unknown';

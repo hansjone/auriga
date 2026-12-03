@@ -24,6 +24,7 @@ import {
 } from './resource-observer.mjs';
 import { canonicalize, parseStrictJson } from './json.mjs';
 import { requireSchema } from './schema.mjs';
+import { confirmActivationRestart } from './activation-restart.mjs';
 
 const sharedSkillEnabled = (i) =>
   i.resource.identity.kind === 'skill' && installationEnabled(i);
@@ -74,6 +75,12 @@ export class Supervisor {
       trust: () => this.trust,
     });
     this.watermarks = join(this.guardian.directory, 'high-watermarks.json');
+    this.restartNotice = join(
+      this.guardian.directory,
+      'activation-restart.json',
+    );
+    this.confirmActivationRestart =
+      options.confirmActivationRestart ?? confirmActivationRestart;
     this.startedAt = this.now();
     this.retryDelay = options.retryDelay ?? 25;
     this.authorizedLedger = join(
@@ -81,6 +88,73 @@ export class Supervisor {
       'authorized-ledger.json',
     );
     this.privateOnly = false;
+  }
+  clearRestartNotice() {
+    this.activationPrompt?.controller?.abort();
+    this.activationPrompt = undefined;
+    // Advisory only. A stale or unwritable notice must not prevent isolation.
+    try {
+      assertLocalPath(this.restartNotice);
+      if (existsSync(this.restartNotice)) unlinkSync(this.restartNotice);
+    } catch {}
+  }
+  activationConsented(ledger) {
+    const scope = {
+      tenantId: ledger.tenantId,
+      ownerId: ledger.ownerId,
+      hostId: ledger.hostId,
+      selectionRevision: ledger.selectionRevision,
+      generation: ledger.generation,
+    };
+    const selection = canonicalize(scope);
+    const notice = {
+      schemaVersion: 1,
+      ...scope,
+      ledgerRevision: ledger.revision,
+    };
+    let request = this.activationPrompt;
+    const previouslyDeferred =
+      request?.selection === selection && request.state === 'deferred';
+    if (
+      !request ||
+      request.selection !== selection ||
+      request.revision !== ledger.revision
+    ) {
+      request?.controller.abort();
+      request = this.activationPrompt = {
+        selection,
+        revision: ledger.revision,
+        state: previouslyDeferred ? 'deferred' : 'pending',
+        controller: new AbortController(),
+      };
+      const publish = () =>
+        durableJson(this.restartNotice, { ...notice, state: request.state });
+      // If we cannot present/report the request, leave the user's process alone.
+      publish();
+      if (!previouslyDeferred) {
+        Promise.resolve()
+          .then(() =>
+            this.confirmActivationRestart({
+              signal: request.controller.signal,
+            }),
+          )
+          .then(
+            (answer) => answer === true,
+            () => false,
+          )
+          .then((yes) => {
+            if (this.activationPrompt !== request) return;
+            request.state = yes ? 'approved' : 'deferred';
+            if (!yes) {
+              try {
+                publish();
+              } catch {}
+            }
+          });
+      }
+    }
+    // Decisions exist only in this launcher. Disk data never grants authority.
+    return request.state === 'approved';
   }
   marks() {
     return existsSync(this.watermarks)
@@ -223,6 +297,7 @@ export class Supervisor {
   }
   async prepare() {
     await this.prepareForUpdate();
+    this.clearRestartNotice();
     const state = this.guardian.locked(() => this.guardian.read());
     if (
       (state?.pendingIsolation ||
@@ -241,6 +316,8 @@ export class Supervisor {
       try {
         const result = await this.reconcileOnce(startup);
         this.busySince = undefined;
+        if (this.activationPrompt && !result.activationRestartRequired)
+          this.clearRestartNotice();
         return result;
       } catch (error) {
         if (error.code === 'EEXIST' || error.code === 'RESOURCE_CHANGED') {
@@ -430,6 +507,23 @@ export class Supervisor {
         if (!lease.valid) throw new Error(lease.reason);
       }
       const stamp = resourceStamp(this.home);
+      // Only cache waiting in an already isolated, non-executable view. On Yes
+      // always re-verify the complete snapshot before doing anything disruptive.
+      const prompt = this.activationPrompt;
+      if (
+        !startup &&
+        old?.guardian.state === 'private_only' &&
+        prompt &&
+        prompt.state !== 'approved' &&
+        prompt.stamp === stamp &&
+        prompt.trust === this.trust &&
+        sample.wallMillis < prompt.recheckAt &&
+        sample.monotonicMillis < prompt.recheckMono &&
+        !old.pendingIsolation &&
+        this.guardian.cleared() &&
+        !(await this.tree.isStopped())
+      )
+        return { privateOnly: true, activationRestartRequired: true };
       if (
         !startup &&
         !advancing &&
@@ -510,8 +604,22 @@ export class Supervisor {
         old?.guardian.state === 'private_only' &&
         !(await this.tree.isStopped())
       ) {
+        if (!this.activationConsented(candidate.ledger)) {
+          Object.assign(this.activationPrompt, {
+            stamp,
+            trust: this.trust,
+            recheckAt: Math.min(
+              sample.wallMillis + 30000,
+              Date.parse(verified.lease.expiresAt),
+            ),
+            recheckMono: sample.monotonicMillis + 30000,
+          });
+          this.privateOnly = true;
+          return { privateOnly: true, activationRestartRequired: true };
+        }
         await this.tree.stopTree();
         stoppedForRestart = true;
+        this.clearRestartNotice();
         await this.recoverLock();
       }
       this.guardian.locked((lock) => {

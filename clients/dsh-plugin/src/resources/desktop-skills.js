@@ -764,6 +764,39 @@ export function desktopSkills({ home, time = hostTime }) {
       const state = existsSync(stateFile)
         ? record(stateFile, 'UnifiedGuardianStateFile')
         : undefined;
+      // E owns this advisory sidecar. It may delay an exact prepared snapshot,
+      // never authorize bytes, extend a lease, or acknowledge an installation.
+      if (!state?.pendingIsolation && state?.guardian.state === 'private_only') {
+        const file = join(guardian, 'activation-restart.json');
+        let intent;
+        try {
+          assertLocalPath(file);
+          const stat = lstatSync(file);
+          if (stat.isFile() && stat.size <= 4096)
+            intent = parseStrictJson(readFileSync(file), true);
+        } catch {
+          // Missing, malformed or unsafe sidecars leave normal recovery intact.
+        }
+        if (
+          intent?.schemaVersion === 1 &&
+          ['pending', 'deferred'].includes(intent.state) &&
+          same(who, intent) &&
+          intent.ledgerRevision === value.revision &&
+          intent.selectionRevision === value.selectionRevision &&
+          intent.generation === value.generation
+        ) {
+          const packageIds = value.installations
+            .filter(
+              (/** @type {any} */ r) =>
+                r.state === 'applying' &&
+                r.resource.identity.kind === 'skill' &&
+                desiredState(r.resource) === 'ENABLED',
+            )
+            .map((/** @type {any} */ r) => r.resource.identity.packageId);
+          if (packageIds.length)
+            return { activationRestart: intent.state, packageIds };
+        }
+      }
       const waiting =
         !state ||
         state.guardian.state === 'verifying' ||

@@ -366,6 +366,8 @@ test('cross-host receipt is revalidated after stopping private tree before commi
   const { supervisor, tree, receiptFile, runPrivate } =
     await crossHostFixture(t);
   runPrivate();
+  supervisor.confirmActivationRestart = () => true;
+  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
   const stop = tree.stopTree;
   tree.stopTree = async () => {
     await stop();
@@ -374,6 +376,72 @@ test('cross-host receipt is revalidated after stopping private tree before commi
     durableJson(receiptFile, receipt);
   };
   assert.equal((await supervisor.reconcile()).privateOnly, true);
+  assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
+});
+
+for (const decision of ['later', 'unavailable', 'not-a-boolean'])
+  test(`private recovery ${decision} leaves DSH and isolation untouched`, async (t) => {
+    const { supervisor, tree, ledger, runPrivate } = await crossHostFixture(t);
+    runPrivate();
+    let prompts = 0;
+    supervisor.confirmActivationRestart = () => {
+      prompts++;
+      if (decision === 'unavailable') throw new Error('desktop unavailable');
+      return decision === 'later' ? false : 1;
+    };
+    for (let i = 0; i < 3; i++)
+      assert.equal(
+        (await supervisor.reconcile()).activationRestartRequired,
+        true,
+      );
+    assert.equal(prompts, 1);
+    assert.equal(await tree.isStopped(), false);
+    assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
+    assert.equal(supervisor.guardian.cleared(), true);
+    assert.deepEqual(JSON.parse(readFileSync(supervisor.restartNotice)), {
+      schemaVersion: 1,
+      tenantId: ledger.tenantId,
+      ownerId: ledger.ownerId,
+      hostId: ledger.hostId,
+      ledgerRevision: ledger.revision,
+      selectionRevision: ledger.selectionRevision,
+      generation: ledger.generation,
+      state: 'deferred',
+    });
+    // Forged UI state cannot opt in, and quiescent recovery needn't ask to stop DSH.
+    durableJson(supervisor.restartNotice, { state: 'approved' });
+    assert.equal(
+      (await supervisor.reconcile()).activationRestartRequired,
+      true,
+    );
+    assert.equal(await tree.isStopped(), false);
+    await tree.stopTree();
+    assert.equal((await supervisor.reconcile(true)).active, true);
+    assert.equal(existsSync(supervisor.restartNotice), false);
+  });
+
+test('revocation cancels a pending dialog; a late Yes cannot restart or authorize', async (t) => {
+  const { supervisor, tree, runPrivate } = await crossHostFixture(t);
+  runPrivate();
+  let reply, signal;
+  supervisor.confirmActivationRestart = (context) => {
+    signal = context.signal;
+    return new Promise((resolve) => {
+      reply = resolve;
+    });
+  };
+  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
+  assert.equal(
+    JSON.parse(readFileSync(supervisor.restartNotice)).state,
+    'pending',
+  );
+  supervisor.shellSnapshot = () => ({ state: 'revoked' });
+  assert.equal((await supervisor.reconcile()).privateOnly, true);
+  assert.equal(signal.aborted, true);
+  reply(true);
+  await supervisor.reconcile();
+  assert.equal(existsSync(supervisor.restartNotice), false);
+  assert.equal(await tree.isStopped(), false); // Already isolated, no shared view to revoke.
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
 });
 

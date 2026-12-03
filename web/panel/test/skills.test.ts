@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AurigaTeamPanel } from '../src/TeamPanel';
 import {
   ResourceDiagnosticError,
@@ -327,6 +327,8 @@ it('separates Skill reads from legacy plugin APIs, installs the selected exact v
   await vi.waitFor(() =>
     expect(panel.shadowRoot!.textContent).toContain('已接受请求'),
   );
+  expect(panel.shadowRoot!.textContent).toContain('可以选择稍后重启');
+  expect(panel.shadowRoot!.textContent).not.toContain('关闭或卸载后');
   expect(panel.shadowRoot!.textContent).not.toContain('applied');
   click(panel, '我的资源');
   await vi.waitFor(() =>
@@ -336,6 +338,33 @@ it('separates Skill reads from legacy plugin APIs, installs the selected exact v
     legacyCount,
   );
 });
+it.each([
+  ['pending', '等待确认重启', '重启会断开当前会话'],
+  ['deferred', '待重启生效', '退出并重新打开 Auriga'],
+])(
+  'shows the %s restart choice without claiming activation',
+  async (activationRestart, badge, hint) => {
+    const { SkillPanel } = await import('../src/SkillPanel');
+    const root = document.createElement('div');
+    const panel = new SkillPanel(
+      root,
+      {
+        locale: 'zh-CN',
+        fetch: async () =>
+          Response.json({ items: [{ ...row, activationRestart }] }),
+      },
+      true,
+    );
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain(badge));
+      expect(root.textContent).toContain(hint);
+      expect(root.textContent).not.toContain('已生效');
+      expect(root.textContent).not.toContain('共享目录正在被占用');
+    } finally {
+      panel.dispose();
+    }
+  },
+);
 it('discards an old identity response after the panel context changes', async () => {
   let resolveOld: (v: Response) => void = () => {};
   const oldFetch = vi.fn(async (path: string) =>
