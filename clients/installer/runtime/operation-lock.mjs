@@ -164,17 +164,20 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   const renameDir = ops.renameSync ?? renameSync;
   const readDir = ops.readdirSync ?? readdirSync;
   const makeDir = ops.mkdirSync ?? mkdirSync;
-  const mkdirDelays = ops.mkdirRetryDelays ?? [50, 150, 300, 600];
+  const bestEffort = ops.bestEffort === true;
+  const mkdirDelays =
+    ops.mkdirRetryDelays ?? (bestEffort ? [] : [50, 150, 300, 600]);
   assertLocalPath(path);
   const lockDir = dirname(path);
   try {
-    mkdirWithRetry(
-      lockDir,
-      { recursive: true },
-      { mkdir: makeDir, delays: mkdirDelays },
-    );
+    if (!bestEffort)
+      mkdirWithRetry(
+        lockDir,
+        { recursive: true },
+        { mkdir: makeDir, delays: mkdirDelays },
+      );
   } catch (error) {
-    if (['EPERM', 'EACCES'].includes(error.code))
+    if (!bestEffort && ['EPERM', 'EACCES'].includes(error.code))
       throw lockAccessError('mkdir-parent', lockDir, error, {
         diagnose: ops.diagnose !== false,
       });
@@ -188,7 +191,7 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   try {
     mkdirWithRetry(claim, undefined, { mkdir: makeDir, delays: mkdirDelays });
   } catch (error) {
-    if (['EPERM', 'EACCES'].includes(error.code))
+    if (!bestEffort && ['EPERM', 'EACCES'].includes(error.code))
       throw lockAccessError('mkdir-claim', lockDir, error, {
         diagnose: ops.diagnose !== false,
       });
@@ -196,7 +199,9 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   }
   try {
     const identity =
-      process.platform === 'win32' ? processIdentity(process.pid) : null;
+      !bestEffort && process.platform === 'win32'
+        ? processIdentity(process.pid)
+        : null;
     writeFileSync(
       join(claim, owner),
       JSON.stringify(identity ?? { pid: process.pid }),
@@ -206,7 +211,7 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
     // On Windows (e.g. LTSC / endpoint filter drivers scanning the newly written
     // owner file inside claim), the initial directory rename can transiently fail
     // with EPERM/EACCES even when the target lock directory does not exist yet.
-    let missingTargetRetries = 20;
+    let missingTargetRetries = bestEffort ? 0 : 20;
     for (;;) {
       try {
         renameDir(claim, path);
@@ -237,7 +242,12 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
         if (!existsSync(path)) continue;
       } else if (entries.length === 1) {
         const previous = ownerName.exec(entries[0]);
-        if (previous && retiredOwner(path, entries[0], Number(previous[1]))) {
+        if (
+          previous &&
+          (bestEffort
+            ? !processAlive(Number(previous[1]))
+            : retiredOwner(path, entries[0], Number(previous[1])))
+        ) {
           try {
             unlinkSync(join(path, entries[0]));
           } catch (error) {

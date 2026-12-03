@@ -1,10 +1,29 @@
 import { uptime } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
+import { classifyLaunchError } from './launch-log.mjs';
 
 function requestStop(child) {
   if (!child.connected) return false;
   child.send({ aurigaDesktop: 'stop' }, () => {});
   return true;
+}
+
+function recordExit(finish, result, { forced, stopped, restartReason } = {}) {
+  if (!finish) return;
+  if (result.error) {
+    finish('fail', classifyLaunchError(result.error, 'dsh_spawn'), result.at);
+    return;
+  }
+  const code = result.code ?? 1;
+  const failure = forced || (code !== 0 && (!restartReason || stopped));
+  const details = { exit_code: result.code, signal: result.signal };
+  if (forced) details.reason = 'dsh_stop_timeout';
+  else if (restartReason && !stopped) details.reason = restartReason;
+  else if (result.signal) details.reason = 'dsh_signaled';
+  else if (code !== 0) details.reason = 'dsh_nonzero_exit';
+  else details.reason = stopped ? 'stop_requested' : 'dsh_exited';
+  finish(failure ? 'fail' : 'exit', details, result.at);
 }
 
 // A supervisor-initiated stop is a restart within this same Desktop session,
@@ -14,6 +33,7 @@ export async function superviseDsh({
   tree,
   supervisor,
   session,
+  log,
   notify,
   attach = async () => {},
   stopSignal,
@@ -28,24 +48,40 @@ export async function superviseDsh({
   for (;;) {
     // An exit requested by the owner (tray) is a clean application exit.
     if (stopRequested()) return 0;
-    const child = start();
+    const spawned = log?.start('dsh_spawn');
+    let child;
+    try {
+      child = start();
+    } catch (error) {
+      spawned?.('fail', classifyLaunchError(error, 'dsh_spawn'));
+      throw error;
+    }
+    const lifetime = log?.start('dsh_exit');
     let ended = false;
     const exited = new Promise((resolve) => {
       child.once('error', (error) => {
         ended = true;
-        resolve({ error });
+        resolve({ error, at: performance.now() });
       });
-      child.once('exit', (code) => {
+      child.once('exit', (code, signal) => {
         ended = true;
-        resolve({ code: code ?? 1 });
+        resolve({ code, signal, at: performance.now() });
       });
     });
-    if (child.pid) {
-      tree.attach(child.pid);
-      session.child(child.pid);
-      await attach(child);
+    try {
+      if (child.pid) {
+        tree.attach(child.pid);
+        session.child(child.pid);
+        await attach(child);
+        spawned?.('ok');
+      }
+    } catch (error) {
+      spawned?.('fail', classifyLaunchError(error, 'dsh_spawn'));
+      // A fast exit can beat the process identity check during attachment.
+      if (lifetime) void exited.then((result) => recordExit(lifetime, result));
+      throw error;
     }
-    let restart = false,
+    let restartReason,
       refreshed = 0;
     while (!ended) {
       await poll();
@@ -59,8 +95,11 @@ export async function superviseDsh({
         refreshed = now();
       }
       const outcome = await supervisor.reconcile();
-      restart = Boolean(outcome?.restart || supervisor.restartPending);
-      if (restart) {
+      if (outcome?.restart || supervisor.restartPending) {
+        restartReason =
+          outcome?.privateOnly === true
+            ? 'dsh_isolation_restart'
+            : 'dsh_restart';
         supervisor.restartPending = false;
         break;
       }
@@ -77,10 +116,25 @@ export async function superviseDsh({
       }
     }
     const result = await exited;
-    if (result.error) throw result.error;
+    recordExit(lifetime, result, {
+      forced,
+      stopped: lifetime && stopRequested(),
+      restartReason,
+    });
+    if (result.error) {
+      if (!child.pid)
+        spawned?.(
+          'fail',
+          classifyLaunchError(result.error, 'dsh_spawn'),
+          result.at,
+        );
+      throw result.error;
+    }
+    if (!child.pid) spawned?.('ok');
+    const code = result.code ?? 1;
     if (!forced) await tree.stopTree();
-    if (stopRequested()) return forced ? 1 : result.code;
-    if (!restart) return result.code;
+    if (stopRequested()) return forced ? 1 : code;
+    if (!restartReason) return code;
     notify();
   }
 }

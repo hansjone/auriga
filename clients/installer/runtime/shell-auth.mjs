@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { classifyLaunchError } from './launch-log.mjs';
 
 /**
  * Fixed, secret-free reason codes for the tray status. Raw exception text can
@@ -50,9 +51,11 @@ export async function startShellAuth({
   dir,
   fetcher,
   resolveWsAgent,
+  log,
   onFailure = () => {},
 }) {
   const directory = join(dir, 'auriga', 'shell-auth');
+  const finish = log?.start('shell_auth_start');
   try {
     const { startDesktopAuth } = await import(
       pathToFileURL(join(directory, 'desktop.mjs')).href
@@ -64,8 +67,10 @@ export async function startShellAuth({
       ...(resolveWsAgent ? { resolveWsAgent } : {}),
     });
     if (!auth) onFailure('not_configured');
+    finish?.('ok', auth ? undefined : { reason: 'broker_not_configured' });
     return auth;
   } catch (error) {
+    finish?.('fail', classifyLaunchError(error, 'shell_auth_start'));
     const failure = shellAuthFailureReason(error);
     const startupStage = [
       'binding',

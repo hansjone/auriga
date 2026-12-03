@@ -31,7 +31,7 @@ const ps = (code) =>
       '-Command',
       '$ErrorActionPreference="Stop"; ' + code,
     ],
-    { encoding: 'utf8', timeout: 15000, windowsHide: true },
+    { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: 'pipe' },
   );
 
 let cachedNtfs = null;

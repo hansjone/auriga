@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readState, versionDir } from './core.mjs';
+import { launchLogPath } from './launch-log.mjs';
 import { approvePending, createUpdater, idleRequest } from './update.mjs';
 import {
   bundledDefaultsPath,
@@ -43,6 +44,7 @@ export function desktopInfo(root) {
     },
     dataHome: state.dataHome,
     logs: join(state.dataHome, 'auriga', 'logs'),
+    launchLogPath: launchLogPath(state.dataHome),
     platformOrigin: binding?.origin ?? null,
     accessMode: binding?.accessMode ?? (binding ? 'domain' : null),
     updatesConfigured: Boolean(

@@ -21,6 +21,8 @@ import { legacyMemwikiEnv } from './desktop-memwiki-profile.mjs';
 import { desktopInfo, updateCommand } from './desktop-control.mjs';
 import { createControl } from './tray-control.mjs';
 import { pythonUserFailureReason } from './python-user.mjs';
+import { BRAND_NAME } from './brand.mjs';
+import { classifyLaunchError } from './launch-log.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [command, ...rest] = process.argv.slice(2);
@@ -213,12 +215,11 @@ try {
     process.exitCode = 2;
   }
 } catch (error) {
-  console.error(
-    command === 'python'
-      ? `Python 操作失败。[${pythonUserFailureReason(error)}]`
-      : error instanceof Error
-        ? error.message
-        : String(error),
-  );
+  if (command === 'launch') {
+    const { code, reason } = classifyLaunchError(error);
+    console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
+  } else if (command === 'python') {
+    console.error(`Python 操作失败。[${pythonUserFailureReason(error)}]`);
+  } else console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = error instanceof CancelledError ? 2 : 1;
 }

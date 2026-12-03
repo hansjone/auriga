@@ -25,6 +25,12 @@ import { superviseDsh } from './desktop-supervision.mjs';
 import { startShellAuth, registerFallbackLogin } from './shell-auth.mjs';
 import { createShellAuthOwner } from './shell-auth-owner.mjs';
 import { createDesktopReporter } from './desktop-report.mjs';
+import {
+  classifyLaunchError,
+  createLaunchLogger,
+  launchLogPath,
+  readRecentLaunch,
+} from './launch-log.mjs';
 import { assertLocalPath } from './host-lock.mjs';
 import { pathOperationLock, processAlive } from './operation-lock.mjs';
 import {
@@ -683,19 +689,25 @@ export async function diagnoseStartup(root) {
   assertOwned(root);
   const state = readState(root);
   if (!state) throw new Error('installation state missing');
+  const logPath = launchLogPath(state.dataHome);
+  const diagnostics = {
+    launchLogPath: logPath,
+    recentLaunch: readRecentLaunch(logPath),
+  };
   const dir = versionDir(root, state.current);
   try {
     const manifest = await verifyPackageAsync(dir, { trees: false });
-    if (manifest.id !== state.current) return { core: 'release_invalid' };
+    if (manifest.id !== state.current)
+      return { core: 'release_invalid', ...diagnostics };
   } catch {
-    return { core: 'release_invalid' };
+    return { core: 'release_invalid', ...diagnostics };
   }
-  if (!scopedCore(dir)) return { core: 'legacy_layout' };
+  if (!scopedCore(dir)) return { core: 'legacy_layout', ...diagnostics };
   const scratch = mkdtempSync(join(tmpdir(), 'auriga-core-diagnostics-'));
   try {
     defaultSmoke(dir, scratch);
   } catch {
-    return { core: 'startup_failed' };
+    return { core: 'startup_failed', ...diagnostics };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -704,11 +716,11 @@ export async function diagnoseStartup(root) {
     assertLocalPath(manifest);
     const value = readJson(manifest);
     if (!Array.isArray(value?.dsh?.profile?.bundles))
-      return { core: 'ready', profile: 'invalid' };
+      return { core: 'ready', profile: 'invalid', ...diagnostics };
   } catch {
-    return { core: 'ready', profile: 'invalid' };
+    return { core: 'ready', profile: 'invalid', ...diagnostics };
   }
-  return { core: 'ready', profile: 'readable' };
+  return { core: 'ready', profile: 'readable', ...diagnostics };
 }
 
 // ----------------------------------------------------------- transaction --
@@ -1813,11 +1825,57 @@ export function platformStatus(shellAuth, failure) {
 export async function launch(options) {
   const root = resolve(options.root);
   assertOwned(root);
-  const versionSession = openVersionSession(root, { launching: true });
+  const log = createLaunchLogger();
   try {
-    return await launchLocked({ ...options, versionSession });
-  } finally {
-    versionSession.close();
+    // Find the diagnostic sink even for an attempt rejected by the first lock.
+    // openVersionSession still owns the authoritative state and lock checks.
+    assertLocalPath(join(root, 'install.json'));
+    log.setDataHome(readState(root)?.dataHome);
+  } catch {
+    // The normal launcher will handle invalid or unreadable install state.
+  }
+  const complete = log.start('launch_complete');
+  const fail = log.start('launch_failed');
+  let failure;
+  const track = async (stage, run, { reason, exit } = {}) => {
+    const finish = log.start(stage, reason);
+    try {
+      const result = await run();
+      finish(exit ? 'exit' : 'ok', exit?.(result));
+      return result;
+    } catch (error) {
+      failure = { error, details: classifyLaunchError(error, stage) };
+      finish('fail', failure.details);
+      throw error;
+    }
+  };
+  try {
+    const versionSession = await track(
+      'singleton',
+      () => openVersionSession(root, { launching: true }),
+      { reason: 'version_lock' },
+    );
+    let status;
+    try {
+      status = await launchLocked({ ...options, versionSession, log, track });
+    } finally {
+      versionSession.close();
+    }
+    if (status === 0)
+      complete('ok', {
+        exit_code: status,
+        ...(options.control?.requested && { reason: 'stop_requested' }),
+      });
+    else fail('fail', { exit_code: status, reason: 'dsh_nonzero_exit' });
+    return status;
+  } catch (error) {
+    fail(
+      'fail',
+      failure && failure.error === error
+        ? failure.details
+        : classifyLaunchError(error),
+    );
+    throw error;
   }
 }
 
@@ -1827,6 +1885,8 @@ async function launchLocked({
   env = process.env,
   control,
   versionSession,
+  log,
+  track,
 }) {
   root = resolve(root);
   const report = (event) => {
@@ -1839,24 +1899,37 @@ async function launchLocked({
   assertOwned(root);
   const initial = readState(root);
   if (!initial) throw new Error('installation state missing');
+  log.setDataHome(initial.dataHome);
   // Run a single native startup probe (NTFS + bootId + process snapshot) and
   // concurrent manifest verification to avoid 10+ sequential PowerShell starts.
-  processTreeModule.primeStartupProbe?.(initial.dataHome);
-  const initialManifest = await verifyPackageAsync(
-    versionDir(root, initial.current),
-    { trees: false },
+  await track('ntfs_check', () =>
+    processTreeModule.primeStartupProbe?.(initial.dataHome),
   );
-  if (initialManifest.id !== initial.current)
-    throw new Error('installed release does not match its version pointer');
-  assertNTFS(initial.dataHome);
-  const tree = new ProcessTree(initial.dataHome);
-  const writers = desktopWriters(root, initial.dataHome);
-  let supervisor = new Supervisor(
-    initial.dataHome,
-    tree,
-    packagedTrust(versionDir(root, initial.current)),
-  );
-  const releaseSingleton = tree.singleton();
+  const initialManifest = await track('release_verify', async () => {
+    const manifest = await verifyPackageAsync(
+      versionDir(root, initial.current),
+      { trees: false },
+    );
+    if (manifest.id !== initial.current)
+      throw new Error('installed release does not match its version pointer');
+    log.setVersion(manifest.bundleVersion);
+    return manifest;
+  });
+  await track('ntfs_check', () => assertNTFS(initial.dataHome));
+  const { tree, writers, owner } = await track('guardian_prepare', () => {
+    const tree = new ProcessTree(initial.dataHome);
+    return {
+      tree,
+      writers: desktopWriters(root, initial.dataHome),
+      owner: new Supervisor(
+        initial.dataHome,
+        tree,
+        packagedTrust(versionDir(root, initial.current)),
+      ),
+    };
+  });
+  let supervisor = owner;
+  const releaseSingleton = await track('singleton', () => tree.singleton());
   let session, shellOwner, statusTimer, desktopReporter, localProxy;
   const hasShell = existsSync(
     join(versionDir(root, initial.current), 'auriga/shell-auth/desktop.mjs'),
@@ -1866,14 +1939,17 @@ async function launchLocked({
   try {
     // Stop and verify all writers before applying a repair update. Do not run
     // optional-plugin isolation with the broken version before this boundary.
-    await supervisor.prepareForUpdate();
-    session = desktopSession(root, writers.staleSession);
+    await track('guardian_prepare', () => supervisor.prepareForUpdate());
+    session = await track('singleton', () =>
+      desktopSession(root, writers.staleSession),
+    );
     recover(root);
     const current = readState(root);
     revokeForeignDataClaim(root, current.dataHome, current.dataOwner);
     cleanupDownloads(root);
     const { applyPending } = await import('./update.mjs');
     const apply = async (verifiedCurrentManifest) => {
+      const finish = log.start('pending_update');
       try {
         if (
           existsSync(join(root, 'desktop-pending')) &&
@@ -1888,24 +1964,60 @@ async function launchLocked({
           })
         ) {
           report({ event: 'update', phase: 'installed' });
+          finish('ok', { reason: 'update_applied' });
           return true;
         }
+        finish('ok', { reason: 'no_update_applied' });
         return false;
       } catch (error) {
+        const classified = classifyLaunchError(error, 'pending_update');
+        finish('fail', {
+          ...classified,
+          ...(error?.updateRolledBack === true && {
+            reason: 'update_rolled_back',
+          }),
+        });
+        const { stage, pathCategory } = error?.updateFailure ?? {};
+        const safeStage = [
+          'verify-input',
+          'verify-current',
+          'verify-release',
+          'check-release',
+          'verify-archive',
+          'extract',
+          'verify-package',
+          'install',
+          'profile',
+          'smoke',
+        ].includes(stage)
+          ? stage
+          : undefined;
+        const safeCategory = [
+          'release',
+          'pending',
+          'data',
+          'installation',
+        ].includes(pathCategory)
+          ? pathCategory
+          : undefined;
         report({
           event: 'update',
           phase: 'failed',
-          ...error.updateFailure,
+          ...(error?.updateFailure && {
+            code: classified.code ?? 'updateFailed',
+          }),
+          ...(safeStage && { stage: safeStage }),
+          ...(safeCategory && { pathCategory: safeCategory }),
           reason:
-            error?.code === 'desktop.smoke_failed'
+            classified.code === 'desktop.smoke_failed'
               ? 'desktop.smoke_failed'
               : 'updateFailed',
         });
         // Keep upstream config/error output private; expose only a fixed reason.
         console.error(
-          error?.code === 'desktop.smoke_failed'
+          classified.code === 'desktop.smoke_failed'
             ? `${BRAND_NAME} 更新失败，已保留旧版。[desktop.smoke_failed]`
-            : `${BRAND_NAME} 更新失败，已保留旧版。[${error.updateFailure?.code ?? 'updateFailed'}/${error.updateFailure?.stage ?? 'unknown'}]`,
+            : `${BRAND_NAME} 更新失败，已保留旧版。[${error?.updateFailure ? (classified.code ?? 'updateFailed') : 'updateFailed'}/${safeStage ?? 'unknown'}]`,
         );
         return false;
       }
@@ -1914,35 +2026,42 @@ async function launchLocked({
     if (control?.requested) return 0;
     const state = readState(root);
     const dir = versionDir(root, state.current);
+    const switched = updatedBeforeLaunch || state.current !== initial.current;
     // Only re-verify if an update transaction actually switched versions.
-    if (updatedBeforeLaunch || state.current !== initial.current) {
-      const manifest = await verifyPackageAsync(dir, { trees: false });
-      if (manifest.id !== state.current)
-        throw new Error('updated release does not match its version pointer');
-    }
+    if (switched)
+      await track('release_verify', async () => {
+        const manifest = await verifyPackageAsync(dir, { trees: false });
+        if (manifest.id !== state.current)
+          throw new Error('updated release does not match its version pointer');
+        log.setVersion(manifest.bundleVersion);
+      });
     syncBundledUacConfig(profileDir(state.dataHome), dir);
-    if (updatedBeforeLaunch || state.current !== initial.current) {
-      // The repaired release owns isolation recovery. Retaining the old class
-      // here would still execute the defective recovery code after an update.
-      const next = await import(
-        pathToFileURL(join(dir, 'auriga/runtime/supervisor.mjs')).href
-      );
-      supervisor = new next.Supervisor(
-        state.dataHome,
-        tree,
-        next.packagedTrust(dir),
-      );
-    } else supervisor.trust = packagedTrust(dir);
-    if (existsSync(join(dir, 'auriga/shell-auth/desktop.mjs')))
-      supervisor.shellSnapshot = () => shellOwner?.auth?.snapshot();
-    await supervisor.prepare();
+    await track('guardian_prepare', async () => {
+      if (switched) {
+        // The repaired release owns isolation recovery. Retaining the old class
+        // here would still execute the defective recovery code after an update.
+        const next = await import(
+          pathToFileURL(join(dir, 'auriga/runtime/supervisor.mjs')).href
+        );
+        supervisor = new next.Supervisor(
+          state.dataHome,
+          tree,
+          next.packagedTrust(dir),
+        );
+      } else supervisor.trust = packagedTrust(dir);
+      if (existsSync(join(dir, 'auriga/shell-auth/desktop.mjs')))
+        supervisor.shellSnapshot = () => shellOwner?.auth?.snapshot();
+      await supervisor.prepare();
+    });
     const proxyStore = createProxyConfigStore({
       dataHome: state.dataHome,
       defaultsFile: bundledDefaultsPath(dir),
     });
-    localProxy = await startLocalProxyServer({
-      getConfig: () => proxyStore.get().config,
-    });
+    localProxy = await track('shell_auth_start', () =>
+      startLocalProxyServer({
+        getConfig: () => proxyStore.get().config,
+      }),
+    );
     const controlledFetch = createControlledFetch(
       () => proxyStore.get().config,
     );
@@ -1960,10 +2079,13 @@ async function launchLocked({
             dir,
             fetcher: controlledFetch,
             resolveWsAgent,
+            log,
             onFailure,
           }),
       });
       await shellOwner.start();
+    } else {
+      log.start('shell_auth_start')('ok', { reason: 'component_missing' });
     }
     desktopReporter = createDesktopReporter({
       root,
@@ -1987,19 +2109,24 @@ async function launchLocked({
       statusTimer.unref();
       registerFallbackLogin(control, () => shellOwner?.auth, report);
     }
-    const sharedSkills = await supervisor.reconcile(true);
+    const sharedSkills = await track('guardian_prepare', () =>
+      supervisor.reconcile(true),
+    );
     if (
       !sharedSkills?.sharedSkillsUnused &&
       (supervisor.privateOnly ||
         supervisor.guardian.read()?.guardian.state === 'private_only')
-    )
+    ) {
+      log.start('guardian_prepare')('ok', { reason: 'guardian_isolated' });
       notifyPrivateOnly();
-    const status = await superviseDsh({
+    }
+    const supervision = {
       stopRequested: () => Boolean(control?.requested),
       stopSignal: control?.signal,
       tree,
       supervisor,
       session,
+      log,
       notify: notifySharedRestart,
       attach: async (child) => {
         child.on('message', (message) => {
@@ -2078,7 +2205,22 @@ async function launchLocked({
             ),
           },
         ),
-    });
+    };
+    const status = await track(
+      'dsh_supervise',
+      () => superviseDsh(supervision),
+      {
+        exit: (code) => ({
+          exit_code: code,
+          reason:
+            code !== 0
+              ? 'dsh_nonzero_exit'
+              : control?.requested
+                ? 'stop_requested'
+                : 'dsh_exited',
+        }),
+      },
+    );
     session.child(process.pid);
     report({ event: 'dsh', state: 'stopped' });
     if (status === 0) await apply();
