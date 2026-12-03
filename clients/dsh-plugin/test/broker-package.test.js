@@ -7,12 +7,14 @@ import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
   brokerConnectFailureReason,
+  reportBrokerConnect,
   requestControlDescriptor,
   resetDescriptorState,
   verifyBrokerPackage,
   writeBrokerInstallation,
 } from '../src/local/broker-package.js';
 import { packageBroker } from '../scripts/package-broker.mjs';
+import { createShellClientTransport } from '../src/local/shell-client-transport.js';
 
 test('broker connect failures collapse to fixed secret-free reasons', () => {
   assert.equal(
@@ -32,6 +34,10 @@ test('broker connect failures collapse to fixed secret-free reasons', () => {
     'component_missing',
   );
   assert.equal(
+    brokerConnectFailureReason(new Error('descriptor unavailable')),
+    'descriptor_unavailable',
+  );
+  assert.equal(
     brokerConnectFailureReason(new Error('shell IPC unavailable')),
     'ipc_unavailable',
   );
@@ -39,6 +45,35 @@ test('broker connect failures collapse to fixed secret-free reasons', () => {
     brokerConnectFailureReason(new Error('something unexpected with paths')),
     'broker_connect_failed',
   );
+});
+
+test('lazy launcher transport reports descriptor discovery failures', async () => {
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => {
+    lines.push(String(args[0] ?? ''));
+  };
+  try {
+    const ipc = createShellClientTransport(
+      async () => {
+        reportBrokerConnect('descriptor_unavailable');
+        return undefined;
+      },
+      async () => {
+        throw new Error('open should not run');
+      },
+    );
+    await assert.rejects(
+      () => ipc.call({ action: 'snapshot', requestId: 'req' }),
+      /shell IPC unavailable/,
+    );
+  } finally {
+    console.error = original;
+  }
+  assert.equal(lines.length, 1);
+  const event = JSON.parse(lines[0]);
+  assert.equal(event.brokerConnect, 'descriptor_unavailable');
+  assert.equal(event.service, 'dsh-plugin');
 });
 
 async function artifact(t) {

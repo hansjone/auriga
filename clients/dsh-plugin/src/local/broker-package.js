@@ -19,7 +19,8 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const verifiedBrokerPackages = new Map();
 
-/** Fixed, secret-free reason for a packaged broker attach failure. */
+/** Fixed, secret-free reason for a packaged broker attach failure.
+ * @param {any} error */
 export function brokerConnectFailureReason(error) {
   const message = String(error?.message ?? '');
   if (
@@ -38,9 +39,27 @@ export function brokerConnectFailureReason(error) {
     error?.code === 'ERR_MODULE_NOT_FOUND'
   )
     return 'component_missing';
+  if (/descriptor unavailable/i.test(message)) return 'descriptor_unavailable';
   if (/shell IPC unavailable|shell IPC disconnected/i.test(message))
     return 'ipc_unavailable';
   return 'broker_connect_failed';
+}
+
+/** Emit one fixed diagnosis line for field triage; never include secrets. */
+export function reportBrokerConnect(reason) {
+  console.error(
+    JSON.stringify({
+      service: 'dsh-plugin',
+      level: 'WARN',
+      stage: 'shell_identity',
+      phase: 'end',
+      result: 'failure',
+      state: 'unreachable',
+      reason: 'shell_restarted',
+      brokerConnect: reason,
+      timestamp: new Date().toISOString(),
+    }),
+  );
 }
 
 /** Verify all artifact bytes before importing executable code or starting helper.
@@ -575,11 +594,26 @@ export async function connectPackagedBroker(options = {}) {
     }
     const ipc = launcherOwned
       ? createShellClientTransport(
-          (manualRetry) =>
+          async (manualRetry) => {
             // Two short attempts absorb the small window between DSH spawn and
             // the launcher binding control-descriptor renegotiation.
-            requestControlDescriptor({ attempts: 2, manualRetry }),
-          openDescriptor,
+            const next = await requestControlDescriptor({
+              attempts: 2,
+              manualRetry,
+            });
+            // Lazy connect runs on the first snapshot; report here so field
+            // triage is not limited to connectPackagedBroker()'s own throw path.
+            if (!next) reportBrokerConnect('descriptor_unavailable');
+            return next;
+          },
+          async (next) => {
+            try {
+              return await openDescriptor(next);
+            } catch (error) {
+              reportBrokerConnect(brokerConnectFailureReason(error));
+              throw error;
+            }
+          },
         )
       : await openDescriptor(descriptor);
     if (child) {

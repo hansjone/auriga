@@ -18,6 +18,7 @@ import { createBroker } from './broker.js';
 import {
   brokerConnectFailureReason,
   connectPackagedBroker,
+  reportBrokerConnect,
 } from './broker-package.js';
 import { createEnterpriseAuth } from './enterprise.js';
 import { createEnterpriseEnvironment } from './enterprise-environment.js';
@@ -120,19 +121,7 @@ export async function createConnectRuntime({
     connection ??
     (await connectPackagedBroker({ config, dataHome: directory }).catch(
       (error) => {
-        console.error(
-          JSON.stringify({
-            service: 'dsh-plugin',
-            level: 'WARN',
-            stage: 'shell_identity',
-            phase: 'end',
-            result: 'failure',
-            state: 'unreachable',
-            reason: 'shell_restarted',
-            brokerConnect: brokerConnectFailureReason(error),
-            timestamp: new Date().toISOString(),
-          }),
-        );
+        reportBrokerConnect(brokerConnectFailureReason(error));
         return undefined;
       },
     ));
