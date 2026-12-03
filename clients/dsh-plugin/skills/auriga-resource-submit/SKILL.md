@@ -74,6 +74,28 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 }
 ```
 
+## 技能脚本用的桌面 Python（写 skill 时才需要）
+
+Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；会话里的 `python` / `python3` 即指向该解释器，成员不必另装系统 Python。内置运行时**没有 pip**，不能往签名目录里装包；额外依赖装到个人环境。
+
+**开箱可 `import`（勿再装同名包）**：`numpy`、`pandas`、`python-dateutil`、`six`、`tzdata`、`docx`（`python-docx`）、`pptx`（`python-pptx`）、`openpyxl`、`PIL`（`Pillow`）、`lxml`、`xlsxwriter`（`XlsxWriter`）、`typing_extensions`、`et_xmlfile`。版本由客户端锁文件固定；与内置冲突的要求会安装失败。
+
+**写带 `scripts/*.py` 的技能时**：
+
+1. 优先用上面的内置包；能不装就不装。
+2. 需要额外包时，在**本机 DSH 会话**执行（装进个人 venv，升级客户端后一般仍保留）：
+   ```text
+   python -m pip --version
+   python -m pip install 包名==版本
+   python -m pip install --no-index --find-links <本地wheels目录> 包名==版本
+   python -m pip check
+   ```
+3. 默认未配置索引时，按包名联网安装会快速失败；可用本地 wheel，或请管理员按 `MAINTAIN.md`「现场个人 Python 加包」配置现场索引后再装。
+4. 在技能根目录用 `requirements.txt` / `pyproject.toml` 等声明依赖；归档含脚本或依赖清单时风险至少 `R2`。
+5. 个人环境坏了：托盘「设置 → 重置个人 Python 环境」（会清空已装个人包，索引设置保留）。内置运行时损坏则重装同版本客户端，不要手改 `runtime/python`。
+
+向用户解释时说清：内置包给技能脚本直接用；`pip` 只作用于个人环境，不影响客户端签名运行时。
+
 ## 插件目录示例
 
 ```text

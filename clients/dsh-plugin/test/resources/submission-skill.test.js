@@ -24,6 +24,8 @@ const assertSkill = (skill) => {
     'zh-CN',
     '只改别名',
     'metadata.description.zh-CN',
+    'python -m pip',
+    '个人环境',
   ])
     assert.ok(skill.content.includes(item), item);
 };
@@ -36,6 +38,30 @@ test('desktop submission skill loads the actual packaged instructions through th
     },
   };
   installBundledSkill(ctx, name);
+});
+
+test('desktop skill-creator documents managed Python for scripted skills', () => {
+  /** @type {any} */
+  let registered;
+  installBundledSkill(
+    {
+      inject(services, callback) {
+        assert.deepEqual(services, ['skills']);
+        callback({
+          skills: {
+            register(skill) {
+              registered = skill;
+            },
+          },
+        });
+      },
+    },
+    'skill-creator',
+  );
+  assert.equal(registered.name, 'skill-creator');
+  assert.match(registered.description, /创建|编辑或验证/);
+  for (const item of ['python -m pip', '个人环境', '开箱可'])
+    assert.ok(registered.content.includes(item), item);
 });
 
 const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
@@ -79,6 +105,8 @@ test(
       userInvocable: true,
     });
     assert.ok(creator.content.trim());
+    for (const item of ['python -m pip', '个人环境', '开箱可'])
+      assert.ok(creator.content.includes(item), item);
     await fiber.dispose();
     assert.ok(
       !(await ctx.skills.list()).some((skill) =>
