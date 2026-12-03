@@ -69,6 +69,7 @@ export function createUacRoutes({
           200,
           view({ available: false, state: 'signed_out', ownerBound: false }),
         );
+      // Wait for the local owner/storage check before exposing identity status.
       await current.ready;
       return json(res, 200, view(current.status()));
     }

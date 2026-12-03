@@ -13,6 +13,7 @@ async function fixture(http, options = {}) {
     locale = options.locale ?? 'zh';
   const dom = new JSDOM('<!doctype html>', {
     url: options.url ?? 'http://127.0.0.1:12345/',
+    pretendToBeVisual: options.visible ?? false,
   });
   if (options.hash) dom.window.history.replaceState(null, '', options.hash);
   if (options.skipped)
@@ -1890,6 +1891,133 @@ test('minimal login modal auto-starts company QR, toggles mutually exclusively, 
     f.close();
   }
 });
+
+for (const terminal of [
+  'connected',
+  'loginError',
+  'reauth_required',
+  'revoked',
+  'broker unavailable',
+  'stale status',
+  'unreachable',
+  'timeout',
+])
+  test(
+    'local QR follows the platform exchange at 800 ms until ' + terminal,
+    async () => {
+      let uac = {
+        available: true,
+        state: 'signed_out',
+        csrf: 'uac-csrf',
+        challenge: { id: 'qr', state: 'waiting' },
+      };
+      let shell = {
+        configured: true,
+        brokerAvailable: true,
+        loggedIn: false,
+        platform: 'signed_out',
+        csrf: 'shell-csrf',
+      };
+      const commands = [];
+      let shellReads = 0;
+      const f = await fixture(
+        async (url, init = {}) => {
+          if (String(url).endsWith('/auriga/uac/poll')) {
+            uac = {
+              ...uac,
+              state: 'authenticated',
+              authMethod: 'qr',
+              empNo: 'A1001',
+              loginAt: new Date().toISOString(),
+              challenge: undefined,
+            };
+            return { ok: true, json: async () => uac };
+          }
+          if (String(url).endsWith('/auriga/uac/status'))
+            return { ok: true, json: async () => uac };
+          if (String(url).endsWith('/auriga/shell/status')) {
+            shellReads++;
+            return { ok: true, json: async () => shell };
+          }
+          if (init.body) commands.push(JSON.parse(init.body));
+          return { ok: false, status: 404 };
+        },
+        { controlTimeouts: true, visible: true, locale: 'en' },
+      );
+      const timer = (ms) =>
+        [...f.timeouts].find(([, value]) => value.ms === ms)?.[0];
+      const fire = async (ms) => {
+        f.fireTimeout(timer(ms));
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      const cloudStatus = async () => {
+        const status = all(await f.renderHomepage()).find(
+          (node) => node.type?.name === 'OverviewStatus',
+        );
+        return [
+          status.props.items.find((item) => item.id === 'cloud').detail,
+          status.props.actions,
+        ];
+      };
+      try {
+        await f.renderMain();
+        assert.ok(timer(4000));
+        await f.renderLocalIdentity(uac, { active: true });
+        await fire(2000); // Use the QR card's real poll response and shared setUac.
+        assert.equal(await f.renderLogin(), null);
+        assert.equal(uac.state, 'authenticated');
+        const [linking, actions] = await cloudStatus();
+        assert.match(linking, /Connecting to the platform automatically/);
+        assert.equal(actions, null);
+        assert.deepEqual(commands, []);
+        const before = shellReads;
+        await fire(800);
+        assert.equal(shellReads, before + 1);
+        assert.ok(timer(800));
+        if (terminal === 'timeout') {
+          shell = { ...shell, platform: 'authenticating', localUacProof: true };
+          await fire(800);
+          await fire(12000);
+          await fire(4000);
+        } else {
+          shell = {
+            ...shell,
+            ...(terminal === 'connected'
+              ? { loggedIn: true, connected: true, platform: 'authenticated' }
+              : terminal === 'loginError'
+                ? { loginError: { code: 'iam.uac_proof_rejected' } }
+                : terminal === 'broker unavailable'
+                  ? { brokerAvailable: false, platform: 'authenticating' }
+                  : terminal === 'stale status'
+                    ? { statusStale: true }
+                    : { platform: terminal }),
+          };
+          await fire(800);
+        }
+        assert.equal(timer(800), undefined);
+        assert.equal(timer(12000), undefined);
+        assert.ok(timer(4000));
+        const [final, recoveryActions] = await cloudStatus();
+        assert.doesNotMatch(final, /Connecting to the platform automatically/);
+        if (terminal === 'connected') assert.equal(final, 'Connected');
+        if (terminal === 'loginError')
+          assert.match(final, /could not be verified/);
+        if (
+          ['broker unavailable', 'stale status', 'unreachable'].includes(
+            terminal,
+          )
+        ) {
+          assert.match(final, /temporarily unavailable|status unknown/i);
+          assert.equal(recoveryActions.length, 1);
+          await recoveryActions[0].props.onClick();
+          if (terminal === 'stale status') assert.deepEqual(commands, []);
+          else assert.deepEqual(commands, [{ action: 'retry_local_uac' }]);
+        }
+      } finally {
+        f.close();
+      }
+    },
+  );
 
 test('real overview distinguishes automatic recovery, local admission, and resident reconnect', async () => {
   const calls = [];

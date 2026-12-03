@@ -1409,7 +1409,7 @@ export function createSettingsView(
     const managed = state?.mode === 'managed' || boot?.mode === 'managed';
     const [sharedAccount, refreshShell, , sharedError] = useStatus(
       'auriga/shell/status',
-      5000,
+      4000,
       true,
     );
     const [sharedUac, refreshUac] = useStatus(

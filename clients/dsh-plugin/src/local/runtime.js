@@ -109,6 +109,8 @@ export async function createConnectRuntime({
   let teamGeneration = 0,
     communication = 'idle';
   /** @type {Promise<void>|undefined} */ let teamStarting;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */ let teamRetry;
+  let teamRetryDelay = 5000;
   let publishing = Promise.resolve();
   let isolationPending = false;
   let key = '',
@@ -154,6 +156,13 @@ export async function createConnectRuntime({
             ['authenticated', 'unreachable'].includes(event.state))),
       );
       principal = undefined;
+      if (
+        !event?.authorization ||
+        event.epochChanged ||
+        (event.kind === 'transition' &&
+          event.previousAuthorization !== event.authorization)
+      )
+        resetTeamRetry();
       retireBoundSessions({ keepModels });
       if (keepModels && event.state !== 'authenticated') models?.suspend();
       defer(() => {
@@ -323,6 +332,7 @@ export async function createConnectRuntime({
       memberProfile = undefined;
       probeEvidence = undefined;
     }
+    resetTeamRetry();
     retireBoundSessions({ keepModels: false });
     for (const listener of listeners)
       void Promise.resolve()
@@ -464,6 +474,11 @@ export async function createConnectRuntime({
       if (profileRead === read) profileRead = undefined;
     }
   }
+  function resetTeamRetry() {
+    clearTimeout(teamRetry);
+    teamRetry = undefined;
+    teamRetryDelay = 5000;
+  }
   async function beginTeam() {
     if (
       !contexts ||
@@ -471,6 +486,7 @@ export async function createConnectRuntime({
       !identity() ||
       team ||
       teamStarting ||
+      teamRetry ||
       typeof ctx.tools?.register !== 'function'
     )
       return;
@@ -531,6 +547,7 @@ export async function createConnectRuntime({
         }
         team = candidate;
         teamVault = saved;
+        resetTeamRetry();
         communication = candidate.connected ? 'ready' : 'idle';
       } catch {
         candidate?.close();
@@ -545,7 +562,20 @@ export async function createConnectRuntime({
     try {
       await work;
     } finally {
-      if (teamStarting === work) teamStarting = undefined;
+      teamStarting = undefined;
+      if (!closed && identity() && !team) {
+        if (expected !== teamGeneration) {
+          // The new identity may have been published while the old vault drained.
+          void beginTeam();
+        } else {
+          teamRetry = setTimeout(() => {
+            teamRetry = undefined;
+            void beginTeam();
+          }, teamRetryDelay);
+          teamRetry.unref();
+          teamRetryDelay = Math.min(teamRetryDelay * 2, 60_000);
+        }
+      }
     }
   }
   enterprise = createEnterpriseAuth({
@@ -884,6 +914,10 @@ export async function createConnectRuntime({
       if (!requests.has(req)) return refuse('common.forbidden');
       if (action === 'retry_local_uac' || action === 'reconnect') {
         if (input !== undefined) return refuse('common.validation_failed');
+        if (action === 'reconnect') {
+          resetTeamRetry();
+          void beginTeam();
+        }
         // The settings view can outlive its IPC lease. Rediscover the owner
         // before issuing an epoch-bound command; never reuse the old epoch.
         if (!broker.state.current()) await broker.state.connect(true);
@@ -1099,7 +1133,8 @@ export async function createConnectRuntime({
       if (closed) return closing;
       closed = true;
       stopLocalProof();
-      clearInterval(teamRetry);
+      resetTeamRetry();
+      clearInterval(profileRetry);
       contexts?.close();
       taskContexts.close();
       teamGeneration++;
@@ -1139,11 +1174,10 @@ export async function createConnectRuntime({
         );
       },
     );
-  const teamRetry = setInterval(() => {
-    void beginTeam();
+  const profileRetry = setInterval(() => {
     void refreshProfile(key);
   }, 5000);
-  teamRetry.unref();
+  profileRetry.unref();
   void beginTeam();
   void refreshProfile(key);
   return runtime;

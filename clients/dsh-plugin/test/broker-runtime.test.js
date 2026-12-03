@@ -12,6 +12,7 @@ import { createConnectRuntime } from '../src/local/runtime.js';
 import { resourceRequest } from '../src/resources/broker-transport.js';
 import { createVault } from '../src/local/vault.js';
 import { brokerFixture } from './broker-fixture.js';
+import { teamRuntimePeer } from './team-runtime-peer.js';
 import { openLedger } from '../src/network/host/ledger.js';
 import { createFileLedgerStore } from '../src/network/host/store.js';
 
@@ -142,6 +143,106 @@ test('actual connect runtime inherits shell identity without platform credential
   assert.equal(runtime.vault.snapshot().credential, undefined);
   assert.equal(runtime.getAccess, undefined);
   assert.equal(runtime.status({ headers: {} }).loggedIn, false);
+});
+test('Team initialization backs off to 60 seconds and resets on reconnect or new identity', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const directory = await mkdtemp(join(tmpdir(), 'auriga-team-retry-'));
+  const connection = brokerFixture();
+  const call = connection.ipc.call;
+  let attempts = 0;
+  let started = Promise.withResolvers();
+  connection.ipc.call = async (request) => {
+    if (request.call?.operation !== 'team_initialize') return call(request);
+    attempts++;
+    started.resolve();
+    throw new Error('Team unavailable');
+  };
+  const runtime = await createConnectRuntime({
+    config: { platformOrigin: 'https://platform.example.com' },
+    directory,
+    ctx: { tools: { register: () => () => {} } },
+    connection,
+  });
+  t.after(async () => {
+    await runtime.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const waitForFailure = async () => {
+    await started.promise;
+    started = Promise.withResolvers();
+    await nextTurn();
+  };
+  const retryAfter = async (delay) => {
+    const prior = attempts;
+    t.mock.timers.tick(delay - 1);
+    await nextTurn();
+    assert.equal(attempts, prior);
+    t.mock.timers.tick(1);
+    await waitForFailure();
+    assert.equal(attempts, prior + 1);
+  };
+  await waitForFailure();
+  assert.equal(attempts, 1);
+  for (const delay of [5000, 10000, 20000, 40000, 60000, 60000])
+    await retryAfter(delay);
+  const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
+  assert.equal(runtime.status(req).communication, 'unavailable');
+  await runtime.command(req, 'reconnect');
+  await waitForFailure();
+  assert.equal(attempts, 8);
+  await retryAfter(5000);
+  connection.transition('authenticated', {});
+  await nextTurn();
+  assert.equal(attempts, 9, 'same identity revision retains its retry delay');
+  await retryAfter(10000);
+  connection.transition('authenticated', { memberId: randomUUID() });
+  await waitForFailure();
+  assert.equal(attempts, 11);
+  await retryAfter(5000);
+  await runtime.close();
+  t.mock.timers.tick(60000);
+  await nextTurn();
+  assert.equal(attempts, 12);
+});
+test('successful Team initialization resets the retry delay for the same authority', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let attempts = 0;
+  let allowTeam = false;
+  let started = Promise.withResolvers();
+  const f = await teamRuntimePeer(t, {
+    before(operation) {
+      if (operation !== 'team_initialize') return;
+      attempts++;
+      started.resolve();
+      if (!allowTeam) throw new Error('Team unavailable');
+    },
+  });
+  const waitForAttempt = async () => {
+    await started.promise;
+    started = Promise.withResolvers();
+    await f.settled();
+    await nextTurn();
+  };
+  await waitForAttempt();
+  t.mock.timers.tick(5000);
+  await waitForAttempt();
+  assert.equal(attempts, 2);
+  allowTeam = true;
+  t.mock.timers.tick(10000);
+  await waitForAttempt();
+  assert.equal(f.tools.size, 4);
+  const authority = f.runtime.broker.state.authorization();
+  allowTeam = false;
+  f.connection.transition('authenticated', {});
+  await waitForAttempt();
+  assert.equal(f.runtime.broker.state.authorization(), authority);
+  assert.equal(attempts, 4);
+  t.mock.timers.tick(4999);
+  await nextTurn();
+  assert.equal(attempts, 4);
+  t.mock.timers.tick(1);
+  await waitForAttempt();
+  assert.equal(attempts, 5);
 });
 test('shell identity reads the existing device ledger without changing its writer or retaining access after logout', async (t) => {
   const { runtime, connection, directory, req } = await fixture(t);

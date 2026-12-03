@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rm,
+  symlink,
+} from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -169,6 +176,61 @@ test('manifest path traversal is rejected before importing any code', async (t) 
     }),
   );
   await assert.rejects(verifyBrokerPackage(source), /manifest invalid/);
+});
+test('all broker metadata is validated before reading listed files', async (t) => {
+  const { source } = await artifact(t);
+  const missing = { path: 'missing.mjs', sha256: '0'.repeat(64) };
+  for (const invalid of [missing, null, { path: 'schema.mjs', sha256: [] }]) {
+    await writeFile(
+      join(source, 'broker-manifest.json'),
+      JSON.stringify({ version: 1, files: [missing, invalid] }),
+    );
+    await assert.rejects(verifyBrokerPackage(source), {
+      message: 'broker manifest invalid',
+    });
+  }
+});
+test('broker file batches retain digest and manifest-walk error precedence', async (t) => {
+  const { root, source } = await artifact(t);
+  const manifestPath = join(source, 'broker-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const sha256 = createHash('sha256').update('extra entry').digest('hex');
+  for (let i = 0; i < 10; i++) {
+    const path = 'file-' + i;
+    await writeFile(join(source, path), 'extra entry');
+    manifest.files.push({ path, sha256 });
+  }
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await writeFile(join(source, 'file-9'), 'altered entry');
+  await writeFile(join(source, 'unexpected'), 'unlisted entry');
+  await assert.rejects(verifyBrokerPackage(source), {
+    message: 'broker digest mismatch',
+  });
+  await writeFile(join(source, 'file-9'), 'extra entry');
+  await assert.rejects(verifyBrokerPackage(source), {
+    message: 'broker unlisted file rejected',
+  });
+  await rm(join(source, 'unexpected'));
+  const outside = join(root, 'outside');
+  await mkdir(outside);
+  await writeFile(join(outside, 'file'), 'extra entry');
+  await symlink(outside, join(source, 'linked'), 'junction');
+  manifest.files.push({ path: 'linked/file', sha256 });
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(verifyBrokerPackage(source), {
+    message: 'broker linked path rejected',
+  });
+  await rm(join(source, 'linked'));
+  manifest.files.pop();
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const verified = await verifyBrokerPackage(source);
+  assert.strictEqual(await verifyBrokerPackage(source), verified);
+  await rm(join(source, 'ipc.mjs'));
+  manifest.files = manifest.files.filter(({ path }) => path !== 'ipc.mjs');
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(verifyBrokerPackage(source), {
+    message: 'broker incomplete',
+  });
 });
 test('unlisted executable and conflicting artifact versions are refused', async (t) => {
   const { root, source } = await artifact(t),

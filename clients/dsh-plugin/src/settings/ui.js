@@ -6,6 +6,10 @@
 import { createSettingsIcons } from './icons.js';
 
 const platformLabels = {
+  automaticPlatformLink: [
+    '正在自动连接平台…',
+    'Connecting to the platform automatically…',
+  ],
   connectionUnknown: ['连接状态待确认', 'Connection status unknown'],
   platformUnconfigured: ['未配置平台地址', 'Platform address not configured'],
   platformVerification: ['等待完成平台验证', 'Platform verification required'],
@@ -71,7 +75,14 @@ export function platformConnectionView(shell, localSignedIn) {
     return { label: 'connectionUnknown', action: 'refresh' };
   if (shell.configured === false)
     return { label: 'platformUnconfigured', action: 'configure' };
-  if (shell.platform === 'authenticating') {
+  if (
+    shell.automaticPlatformLink &&
+    shell.brokerAvailable !== false &&
+    shell.platform !== 'unreachable' &&
+    shell.inlineLogin?.step?.type !== 'form'
+  )
+    return { label: 'automaticPlatformLink', action: null };
+  if (shell.platform === 'authenticating' && shell.brokerAvailable !== false) {
     const form = shell.inlineLogin?.step?.type === 'form';
     return {
       label: form ? 'platformVerification' : 'platformConnecting',
@@ -113,6 +124,7 @@ export function platformConnectionView(shell, localSignedIn) {
     return { label: 'platformLimited', action: null };
   if (
     shell.recovering ||
+    shell.brokerAvailable === false ||
     shell.platform === 'unreachable' ||
     (shell.resumeAvailable && !shell.loggedIn)
   )

@@ -84,6 +84,8 @@ export function createShellState(options) {
   /** @type {Map<string,{revision:number,interrupted:boolean,owner?:string}>} */
   const loginCommands = new Map();
   /** @type {Set<()=>void>} */ const readyListeners = new Set();
+  /** @type {Set<(state:string, previous:string|undefined)=>void>} */ const transitionListeners =
+    new Set();
   const notifyInvalidation = (/** @type {any} */ event) => {
     for (const callback of invalidations) callback();
     options.onInvalidate?.(event);
@@ -225,6 +227,7 @@ export function createShellState(options) {
         pending.owner = owner;
       }
     }
+    const previousState = snapshot?.state;
     const changed =
       !snapshot ||
       snapshot.shellEpoch !== value.shellEpoch ||
@@ -348,6 +351,9 @@ export function createShellState(options) {
     // current() fences the expired snapshot before any consumer can use it.
     const active = current();
     options.onChange?.(active);
+    if (active && active.state !== previousState)
+      for (const listener of transitionListeners)
+        listener(active.state, previousState);
   }
   function scheduleLeaseProbe() {
     clearTimeout(probeTimer);
@@ -571,6 +577,12 @@ export function createShellState(options) {
     subscribeReady(/** @type {()=>void} */ listener) {
       readyListeners.add(listener);
       return () => readyListeners.delete(listener);
+    },
+    subscribeTransition(
+      /** @type {(state:string, previous:string|undefined)=>void} */ listener,
+    ) {
+      transitionListeners.add(listener);
+      return () => transitionListeners.delete(listener);
     },
     authorization: () => authorizationKey,
     subscribeInvalidation(/** @type {()=>void} */ callback) {
