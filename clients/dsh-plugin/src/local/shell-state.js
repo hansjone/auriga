@@ -95,7 +95,7 @@ export function createShellState(options) {
     clearTimeout(probeTimer);
     probeTimer = undefined;
     snapshot = undefined;
-    until = deadline = 0;
+    // Keep the last accepted deadline for rediscovery in the same epoch.
     // Loss of the IPC lease fences operations, not an already-issued model key.
     // Explicit logout/close clears authorizationKey before reaching this path.
     notifyInvalidation({
@@ -119,7 +119,8 @@ export function createShellState(options) {
     return snapshot ? JSON.parse(JSON.stringify(snapshot)) : undefined;
   }
   function accept(/** @type {any} */ value, discover = false, probing = false) {
-    const ttl = Date.parse(value?.expiresAt) - now();
+    const expiry = Date.parse(value?.expiresAt);
+    const ttl = expiry - now();
     if (
       closed ||
       value?.protocolVersion !== 1 ||
@@ -161,7 +162,7 @@ export function createShellState(options) {
       !discover &&
       !snapshot &&
       value.revision <= lastRevision &&
-      Date.parse(value.expiresAt) <= lastExpiry
+      expiry <= lastExpiry
     )
       return;
     if (snapshot && value.shellEpoch !== snapshot.shellEpoch && !discover)
@@ -176,8 +177,7 @@ export function createShellState(options) {
         throw fail('common.conflict');
       if (
         value.revision === snapshot.revision &&
-        (Date.parse(value.expiresAt) < until ||
-          (probing && Date.parse(value.expiresAt) === until))
+        (expiry < until || (probing && expiry === until))
       )
         return;
     }
@@ -189,6 +189,11 @@ export function createShellState(options) {
       (lastState !== value.state || lastIdentity !== identity(value))
     )
       throw fail('common.conflict');
+    const receivedDeadline = mono() + ttl;
+    const nextDeadline =
+      epoch === value.shellEpoch && expiry <= lastExpiry
+        ? Math.min(deadline, receivedDeadline)
+        : receivedDeadline;
     const epochChanged = !!epoch && epoch !== value.shellEpoch;
     if (epochChanged) {
       if (epoch) retiredEpochs.add(epoch);
@@ -198,7 +203,7 @@ export function createShellState(options) {
     lastState = value.state;
     lastIdentity = identity(value);
     lastRevision = value.revision;
-    lastExpiry = Date.parse(value.expiresAt);
+    lastExpiry = expiry;
     for (const pending of loginCommands.values()) {
       if (value.revision <= pending.revision) continue;
       if (!['authenticating', 'authenticated'].includes(value.state))
@@ -323,18 +328,34 @@ export function createShellState(options) {
           updatedAt: info.updatedAt,
         });
     }
-    until = Date.parse(value.expiresAt);
-    deadline = mono() + ttl;
+    until = expiry;
+    deadline = nextDeadline;
     clearTimeout(timer);
+    timer = setTimeout(expireLease, Math.max(1, leaseRemaining()));
+    timer.unref();
+    scheduleLeaseProbe();
+    // Apply an authoritative transition even if its lease has already ended.
+    // current() fences the expired snapshot before any consumer can use it.
+    const active = current();
+    options.onChange?.(active);
+  }
+  function scheduleLeaseProbe() {
     clearTimeout(probeTimer);
     probeTimer = undefined;
-    timer = setTimeout(expireLease, ttl);
-    timer.unref();
-    if (ttl > LEASE_PROBE_LEAD_MS) {
-      probeTimer = setTimeout(probeLease, ttl - LEASE_PROBE_LEAD_MS);
-      probeTimer.unref?.();
-    }
-    options.onChange?.(current());
+    const remaining = leaseRemaining();
+    if (
+      !snapshot ||
+      stopped ||
+      readyConnection !== connection ||
+      remaining <= 0
+    )
+      return;
+    const delay =
+      remaining > LEASE_PROBE_LEAD_MS
+        ? remaining - LEASE_PROBE_LEAD_MS
+        : Math.floor(remaining / 2);
+    probeTimer = setTimeout(probeLease, delay);
+    probeTimer.unref?.();
   }
   function expireLease() {
     if (!current()) return;
@@ -347,6 +368,8 @@ export function createShellState(options) {
     // A read-only discovery envelope works even when a missed push advanced
     // the revision. Apply the reply against our existing epoch/revision fence.
     const command = envelope('snapshot', true);
+    const remaining = leaseRemaining();
+    if (remaining <= 0) return;
     const finish = () => {
       if (probeTimer !== timeout) return false;
       clearTimeout(timeout);
@@ -360,13 +383,14 @@ export function createShellState(options) {
       () => {
         if (finish()) retry();
       },
-      Math.min(LEASE_PROBE_TIMEOUT_MS, leaseRemaining()),
+      Math.min(LEASE_PROBE_TIMEOUT_MS, remaining),
     );
     probeTimer = timeout;
     timeout.unref?.();
     void Promise.resolve()
       .then(() => {
-        if (probeTimer === timeout) return options.transport.send(command);
+        if (probeTimer === timeout && current())
+          return options.transport.send(command);
       })
       .then(
         (event) => {
@@ -507,6 +531,7 @@ export function createShellState(options) {
       failures = 0;
       if (!closed && c === connection && current()) {
         readyConnection = c;
+        scheduleLeaseProbe();
         for (const listener of readyListeners) listener();
       }
     } catch {

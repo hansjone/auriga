@@ -5,7 +5,7 @@ import { OWNER, OTHER } from './fixtures.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PlatformError } from '../platform.mjs';
-import { valid } from '../schema.mjs';
+import { requireValid, valid } from '../schema.mjs';
 
 import { fixture, command, login } from './fixtures.mjs';
 
@@ -243,6 +243,134 @@ test('a wake probe reusing the verified token cannot extend its monotonic deadli
   assert.equal(f.broker.tokenMonoUntil, deadline);
 });
 
+test('grace expiry fences an in-flight profile and ignores its late success', async (t) => {
+  const f = clockedFixture();
+  const entered = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  t.after(async () => {
+    reply.resolve({ identity: f.identity });
+    await f.broker.close();
+  });
+  await login(f);
+  f.platform.profile = async () => {
+    throw new PlatformError(503, 'common.unavailable');
+  };
+  await f.broker.check();
+  f.advance(119999);
+  f.platform.profile = () => {
+    entered.resolve();
+    return reply.promise;
+  };
+  const inFlight = f.broker.check();
+  await entered.promise;
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  f.advance(1);
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+  reply.resolve({ identity: f.identity });
+  await inFlight;
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  f.platform.profile = async () => ({ identity: f.identity });
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+});
+
+test('the grace timer publishes offline and a late rotation keeps only its durable successor grant', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = clockedFixture();
+  const entered = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const next = {
+    ...f.tokens,
+    access_token: randomUUID(),
+    refresh_token: randomUUID(),
+  };
+  t.after(async () => {
+    reply.resolve(next);
+    await f.broker.close();
+  });
+  await login(f);
+  const states = [];
+  f.broker.on('changed', ({ state }) => states.push(state));
+  f.platform.profile = async () => {
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connection reset'), {
+        code: 'ECONNRESET',
+      }),
+    });
+  };
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  f.platform.refresh = () => {
+    entered.resolve();
+    return reply.promise;
+  };
+  const inFlight = f.broker.check(true);
+  await entered.promise;
+  f.advance(120000);
+  t.mock.timers.tick(120000);
+  assert.deepEqual(states, ['unreachable']);
+  reply.resolve(next);
+  await inFlight;
+  assert.equal(f.saved.at(-1).tokens.refresh_token, next.refresh_token);
+  assert.equal(f.saved.at(-1).tokens.access_token, f.tokens.access_token);
+  assert.deepEqual(states, ['unreachable']);
+});
+
+test('deterministic profile failures bypass the network grace on wake and during ordinary health checks', async (t) => {
+  for (const [wake, failure] of [
+    [true, () => requireValid('StandardDeviceIdentity', {})],
+    [false, () => requireValid('StandardDeviceIdentity', {})],
+    [
+      true,
+      () => {
+        throw new TypeError('invalid profile shape');
+      },
+    ],
+    [
+      false,
+      () => {
+        throw new PlatformError(200, 'common.unavailable');
+      },
+    ],
+  ]) {
+    const f = clockedFixture();
+    t.after(() => f.broker.close());
+    await login(f);
+    f.platform.profile = async () => failure();
+    if (wake) await f.broker.pollHealth(true);
+    else await f.broker.check();
+    assert.equal(f.broker.snapshot().state, 'unreachable');
+    assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+  }
+});
+
+test('wake settling is cancelled on logout and close before any probe starts', async (t) => {
+  for (const action of ['logout', 'close']) {
+    const f = clockedFixture();
+    await login(f);
+    const wait = Promise.withResolvers();
+    let pendingSignal;
+    f.broker.wait = (_ms, _value, { signal }) => {
+      pendingSignal = signal;
+      signal?.addEventListener('abort', () => wait.reject(signal.reason), {
+        once: true,
+      });
+      return wait.promise;
+    };
+    f.platform.profile = async () => assert.fail('stale wake probe ran');
+    const pending = f.broker.pollHealth(true);
+    t.after(async () => {
+      wait.resolve();
+      await pending;
+      if (action !== 'close') await f.broker.close();
+    });
+    await f.broker[action]();
+    assert.equal(pendingSignal?.aborted, true, action);
+    await pending;
+  }
+});
+
 test('wake outage expires at the monotonic grace boundary but credential rejection skips it', async (t) => {
   for (const code of [undefined, 'invalid_token', 'iam.member_disabled']) {
     await t.test(code ?? 'grace expires', async (t) => {
@@ -363,7 +491,7 @@ test('grace uses monotonic time, includes 119999ms, and starts afresh after reco
   await login(f);
   const profile = f.platform.profile;
   const offline = async () => {
-    throw new Error('network offline');
+    throw Object.assign(new Error('connection reset'), { code: 'ECONNRESET' });
   };
   f.platform.profile = offline;
   await f.broker.check();
@@ -399,7 +527,9 @@ test('active grace never masks explicit rejection, expiry, logout, or forced ref
       t.after(() => f.broker.close());
       await login(f);
       f.platform.profile = async () => {
-        throw new Error('network offline');
+        throw Object.assign(new Error('connection reset'), {
+          code: 'ECONNRESET',
+        });
       };
       await f.broker.check();
       f.advance(15000);
@@ -423,7 +553,9 @@ test('active grace never masks explicit rejection, expiry, logout, or forced ref
         await logout;
       } else {
         f.platform.refresh = async () => {
-          throw new Error('network offline');
+          throw Object.assign(new Error('connection reset'), {
+            code: 'ECONNRESET',
+          });
         };
         await f.broker.check(true);
         assert.equal(f.broker.snapshot().state, 'unreachable');
@@ -439,7 +571,7 @@ test('ordinary refresh rotation persistence failure bypasses an active network g
   await login(f);
   const profile = f.platform.profile;
   f.platform.profile = async () => {
-    throw new Error('network offline');
+    throw Object.assign(new Error('connection reset'), { code: 'ECONNRESET' });
   };
   await f.broker.check();
   f.advance(15000);

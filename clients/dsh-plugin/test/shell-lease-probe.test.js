@@ -2,17 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import { fixture, login } from '../../shell-auth/test/fixtures.mjs';
 import { createShellState } from '../src/local/shell-state.js';
 
-async function setup(t) {
+async function setup(t, { platformLeaseMs } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const started = Date.now();
   let elapsed = 0;
+  let wallOffset = 0;
   let drop;
   let subscribed;
   let push;
   const probes = [];
   const invalidations = [];
+  let broker;
+  const now = () => started + elapsed + wallOffset;
+  if (platformLeaseMs !== undefined) {
+    const source = fixture();
+    broker = source.broker;
+    broker.now = now;
+    broker.mono = () => elapsed;
+    t.after(() => broker.close());
+    await login(source);
+    broker.tokenUntil = started + platformLeaseMs;
+    broker.tokenMonoUntil = platformLeaseMs;
+  }
   const snapshot = {
     protocolVersion: 1,
     shellEpoch: randomUUID(),
@@ -30,13 +44,15 @@ async function setup(t) {
     type: 'snapshot',
     requestId,
     snapshot: {
-      ...snapshot,
-      expiresAt: new Date(started + elapsed + 30000).toISOString(),
+      ...(broker?.snapshot() ?? {
+        ...snapshot,
+        expiresAt: new Date(now() + 30000).toISOString(),
+      }),
       ...change,
     },
   });
   const state = createShellState({
-    now: () => started + elapsed,
+    now,
     monotonic: () => elapsed,
     onInvalidate: (event) => invalidations.push(event),
     transport: {
@@ -73,10 +89,12 @@ async function setup(t) {
   invalidations.length = 0;
   return {
     state,
+    broker,
     probes,
     invalidations,
     disconnect: () => drop(),
     push: (change) => push(change),
+    jumpWall: (ms) => (wallOffset += ms),
     async advance(ms) {
       elapsed += ms;
       t.mock.timers.tick(ms);
@@ -84,6 +102,55 @@ async function setup(t) {
     },
   };
 }
+
+test('a same-expiry producer push after wall-clock rollback cannot extend the monotonic lease', async (t) => {
+  const f = await setup(t, { platformLeaseMs: 30000 });
+  const initial = f.state.current();
+  const check = f.state.fence();
+  await f.advance(20000);
+  f.jumpWall(-10000);
+  assert.equal(f.broker.snapshot().expiresAt, initial.expiresAt);
+  assert.equal(f.broker.snapshot().revision, initial.revision);
+  f.push();
+  assert.doesNotThrow(check);
+  await f.advance(10001);
+  assert.equal(f.state.current(), undefined);
+  assert.throws(check, { code: 'common.unauthenticated' });
+});
+
+test('a newer revocation still clears authority after the same-expiry lease runs out', async (t) => {
+  const f = await setup(t, { platformLeaseMs: 30000 });
+  const initial = f.state.current();
+  assert.ok(f.state.authorization());
+  f.jumpWall(-10000);
+  await f.advance(30001);
+  assert.equal(f.state.current(), undefined);
+  f.push({
+    expiresAt: initial.expiresAt,
+    revision: initial.revision + 1,
+    state: 'revoked',
+    identity: undefined,
+  });
+  assert.equal(f.state.authorization(), null);
+  assert.equal(f.state.current(), undefined);
+});
+
+test('a 4-second initial subscription lease can renew through a probe before hard expiry', async (t) => {
+  const f = await setup(t, { platformLeaseMs: 4000 });
+  const initial = f.state.current();
+  const check = f.state.fence();
+  await f.advance(1000);
+  await f.broker.check(true);
+  assert.equal(f.broker.snapshot().revision, initial.revision);
+  await f.advance(1000);
+  assert.equal(f.probes.length, 1);
+  f.probes[0]();
+  await f.advance(0);
+  await f.advance(2001);
+  assert.equal(f.state.current().state, 'authenticated');
+  assert.doesNotThrow(check);
+  assert.deepEqual(f.invalidations, []);
+});
 
 test('a delayed subscription renews the lease after one short snapshot retry without fencing', async (t) => {
   const f = await setup(t);
