@@ -119,6 +119,7 @@ export class TeamProxy {
         },
         body: JSON.stringify(body),
       },
+      context,
     );
     const raw = await boundedBody(response, 1048576);
     signal.throwIfAborted();
@@ -188,6 +189,7 @@ export class TeamProxy {
               method: 'notifications/initialized',
             }),
           },
+          context,
         );
         await boundedBody(initialized);
         this.broker.assert(context);

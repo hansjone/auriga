@@ -228,13 +228,25 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         )
           value ? cookieJar.set(name, value) : cookieJar.delete(name);
       }
-    const raw = await boundedBody(response);
     const rawCorrelationId = response.headers.get('x-auriga-correlation-id');
     const correlationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
       rawCorrelationId ?? '',
     )
       ? rawCorrelationId
       : undefined;
+    let raw;
+    try {
+      raw = await boundedBody(response);
+    } catch (cause) {
+      // Once an error response has arrived, a broken body cannot erase its
+      // HTTP classification. Keep transport failures on successful response
+      // streams distinguishable from invalid response data.
+      if (response.ok) throw cause;
+      throw Object.assign(
+        new PlatformError(response.status, 'common.unavailable'),
+        { correlationId, cause },
+      );
+    }
     let data;
     try {
       data = raw.length ? JSON.parse(raw.toString('utf8')) : {};
@@ -248,15 +260,9 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
       throw Object.assign(
         new PlatformError(
           response.status,
-          typeof data.error === 'string' ? data.error : data.code,
+          typeof data?.error === 'string' ? data.error : data?.code,
         ),
-        {
-          correlationId: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
-            correlationId ?? '',
-          )
-            ? correlationId
-            : undefined,
-        },
+        { correlationId },
       );
     if (
       correlationId &&
