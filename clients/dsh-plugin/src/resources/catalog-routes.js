@@ -16,6 +16,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { assertLocalPath } from './host-lock.js';
 import { createCatalogIdentityFence } from './identity-fence.js';
 import {
+  inventoryComplete,
   inventoryReader,
   localInventory,
   localObservation,
@@ -138,20 +139,54 @@ export function catalogRoutes(options) {
   const services = new WeakMap();
   const host = catalogHost(options.ctx);
   const pluginHost = resourceHost(options.ctx);
-  const reader = inventoryReader(() =>
-    localInventory({
-      pluginHost,
-      host,
-      privateSkills: {
-        list: createPrivateSkills({
-          home: process.env.DSH_HOME || join(homedir(), '.dsh'),
-        }).inventory,
-      },
-    }),
+  const reader = inventoryReader(
+    (refresh) =>
+      localInventory({
+        refresh,
+        pluginHost,
+        host,
+        privateSkills: {
+          list: createPrivateSkills({
+            home: process.env.DSH_HOME || join(homedir(), '.dsh'),
+          }).inventory,
+        },
+      }),
+    Date.now,
+    inventoryComplete,
   );
-  const inventory = reader.read;
+  const invalidateInventory = () => {
+    reader.invalidate();
+    pluginHost.invalidate();
+  };
+  /** @type {string|undefined} */ let inventoryIdentity;
+  /** @param {any} runtime */
+  const checkInventoryIdentity = (runtime) => {
+    let identity;
+    try {
+      if (runtime)
+        identity = canonicalize([
+          catalogIdentity(runtime),
+          runtime.catalogGeneration?.() ?? null,
+        ]);
+    } catch {
+      // Local-only inventory remains available outside platform admission.
+    }
+    if (identity !== inventoryIdentity) {
+      inventoryIdentity = identity;
+      invalidateInventory();
+    }
+  };
+  const inventory = (refresh = false) => {
+    checkInventoryIdentity(options.current());
+    return reader.read(refresh);
+  };
+  options.ctx?.on?.('plugin-manager/changed', () => {
+    invalidateInventory();
+    services.get(options.current())?.value.invalidatePluginSync?.();
+  });
   /** @param {any} runtime @param {ReturnType<typeof catalogIdentity>} who */
   function service(runtime, who) {
+    checkInventoryIdentity(runtime);
     const key = canonicalize([who, runtime.catalogGeneration?.() ?? null]);
     let cached = services.get(runtime);
     if (cached?.key !== key) {
@@ -165,6 +200,7 @@ export function catalogRoutes(options) {
           privateSkills: createPrivateSkills({ home }),
           host,
           pluginHost,
+          invalidateInventory,
           trustFile: process.env.AURIGA_RESOURCE_TRUST_FILE,
           fetchImpl: options.fetchImpl,
         });
@@ -330,10 +366,13 @@ export function catalogRoutes(options) {
         if (!runtime.resourceIdentity && !summary) {
           const snapshot = await inventory();
           const rows = Array.isArray(value.items) ? value.items : [value];
+          const byId = new Map(
+            snapshot.localResources.map((item) => [item.id, item]),
+          );
           // Match against local inventory directly in memory (0 extra version RPCs).
           for (const row of rows) {
             if (!row.manifest && !row.defaultVersionId) continue;
-            row.localObservation = localObservation(row, snapshot);
+            row.localObservation = localObservation(row, snapshot, byId);
           }
           api.check();
         }
@@ -456,7 +495,7 @@ export function catalogRoutes(options) {
         try {
           result = await s.apply(input, true);
         } finally {
-          reader.invalidate();
+          invalidateInventory();
         }
       } else if (path === 'observe' && exact(input, ['packageId', 'preset']))
         result = await s.observe(input.packageId, input.preset);
@@ -523,7 +562,7 @@ export function catalogRoutes(options) {
     },
     /** @param {{changed?:boolean}} [event] */
     async reconcile(event) {
-      if (event?.changed) reader.invalidate();
+      if (event?.changed) invalidateInventory();
       const runtime = options.current();
       if (!runtime || runtime.resourceIdentity) return;
       if (!runtime.identity?.()) {

@@ -114,6 +114,7 @@ test('authenticated restrictions survive offline restart without touching the na
     active: true,
     version: '1.0.0',
   });
+  await f.service.reconcile({ changed: true });
   assert.equal((await f.service.list()).items[0].state, 'applied');
   assert.equal(nativePluginPolicy(policyOptions(f)).read(), false);
   const offlineState = await catalogService({
@@ -250,6 +251,7 @@ test('cloud restriction, removal, revocation and expiry cannot override an activ
         enabled: desired === 'ENABLED',
       },
     });
+    await service.reconcile({ changed: true });
     const value = await service.list();
     assert.equal(value.allowPersonalPlugins, allowed);
     assert.equal(value.items[0].state, 'applied');
@@ -278,8 +280,10 @@ test('explicit install needs no Guardian permit; subsequent disable and uninstal
     active: false,
     version: '1.0.0',
   });
+  await service.reconcile({ changed: true });
   assert.equal((await service.list()).items[0].state, 'disabled');
   f.setActual({ state: 'not_installed', installed: false });
+  await service.reconcile({ changed: true });
   const removed = await service.list();
   assert.equal(removed.items[0].state, 'removed');
   assert.equal(removed.sharedAvailable, false);
@@ -317,7 +321,9 @@ for (const reason of ['unknown', 'throws', 'missing-name', 'corrupt-cache']) {
         return f.fetchImpl(url, options);
       };
     }
-    const result = await catalogService(f.options).list();
+    const service = catalogService(f.options);
+    await service.reconcile({ changed: true });
+    const result = await service.list();
     assert.equal(result.items[0].pluginObservation.state, 'unknown');
     assert.equal(result.items[0].state, 'applied');
     assert.deepEqual(reports(f), []);
@@ -379,9 +385,9 @@ for (const state of [
     // The Guardian's permit is intentionally irrelevant, including after restart.
     f.allow();
     f.setActual({ state: 'unknown' });
-    await f.service.list();
     await f.service.reconcile({ changed: true });
-    await catalogService(f.options).list();
+    await f.service.reconcile({ changed: true });
+    await catalogService(f.options).reconcile({ changed: true });
     assert.deepEqual(
       [readFileSync(file, 'utf8'), readFileSync(transaction, 'utf8')],
       before,

@@ -5,14 +5,17 @@ import {
   flushSearch,
   type NativeWrapper,
 } from './native-host';
-import type { PanelContext } from '../src/resources';
+import type { PanelContext, SkillPackage } from '../src/resources';
 import { AurigaTeamPanel } from '../src';
 import { DesktopCatalog } from '../src/desktop-catalog';
 const id = (n: number) =>
   `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const wrappers: NativeWrapper[] = [];
 afterEach(() => {
-  wrappers.splice(0).forEach((w) => w.unmount());
+  wrappers.splice(0).forEach((w) => {
+    w.element.destroy();
+    w.unmount();
+  });
   AurigaTeamPanel.clearCatalog({ ownerId: desktopOwner.ownerId });
   AurigaTeamPanel.clearCatalog({
     ownerId: desktopOwner.ownerId,
@@ -164,8 +167,11 @@ it('loads plugin market metadata from later pages and scopes likes to the native
     },
   };
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === 'catalog/packages/' + projected.id + '/star')
+    if (path === 'catalog/packages/' + projected.id + '/star') {
+      projected.market.starred = true;
+      projected.market.starCount = 3;
       return json({ starred: true, starCount: 3 });
+    }
     if (path.includes('catalog/packages?')) {
       if (path.includes('kind=skill')) return json({ items: [], total: 0 });
       const params = new URLSearchParams(path.slice(path.indexOf('?') + 1));
@@ -1488,7 +1494,10 @@ it('offers a working retry after background busy recovery is exhausted', async (
       false,
     );
   } finally {
-    wrappers.splice(0).forEach((w) => w.unmount());
+    wrappers.splice(0).forEach((w) => {
+      w.element.destroy();
+      w.unmount();
+    });
     AurigaTeamPanel.clearCatalog({ ownerId: desktopOwner.ownerId });
     vi.useRealTimers();
   }
@@ -2262,13 +2271,15 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).toContain(f.pack.name);
       expect(w.text()).not.toContain(other.pack.name);
     });
-    it('cancels a read when the native view disconnects', async () => {
+    it('retains in-flight work on detachment and aborts it on destroy', async () => {
       let signal: AbortSignal | undefined;
       const w = await render(kind, async (_p, i) => {
         signal = i?.signal ?? undefined;
         return new Promise<Response>(() => {});
       });
       w.unmount();
+      expect(signal?.aborted).toBe(false);
+      w.element.destroy();
       expect(signal?.aborted).toBe(true);
     });
     it('rejects malformed policy notices', async () => {
@@ -2430,3 +2441,121 @@ it.each([
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
   },
 );
+
+it('reattaching the same market panel keeps search, scroll and the open detail', async () => {
+  const f = desktopFixture();
+  const w = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    catalogSession: { ownerId: desktopOwner.ownerId },
+    fetch: f.fetch,
+  });
+  try {
+    await flushPromises();
+    const search = w.get('input[type="search"]');
+    await search.setValue('Example');
+    await flushSearch();
+    const cards = w.get('.cards').element;
+    cards.scrollTop = 71;
+    cards.dispatchEvent(new Event('scroll'));
+    const requests = f.requests.length;
+    w.unmount();
+    document.body.append(w.element);
+    await flushPromises();
+    expect(w.get('input[type="search"]').element).toBe(search.element);
+    expect(search.element.value).toBe('Example');
+    expect(w.get('.cards').element).toBe(cards);
+    expect(cards.scrollTop).toBe(71);
+    expect(f.requests).toHaveLength(requests);
+
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    const detail = w.get('.resource-detail').element;
+    const detailText = detail.textContent;
+    detail.scrollTop = 42;
+    detail.dispatchEvent(new Event('scroll'));
+    w.unmount();
+    document.body.append(w.element);
+    await flushPromises();
+    expect(w.get('.resource-detail').text()).toBe(detailText);
+    expect(w.get('.resource-detail').element.scrollTop).toBe(42);
+    w.element.destroy();
+    expect(w.find('.resource-detail').exists()).toBe(false);
+    expect(w.element.context).toBeUndefined();
+  } finally {
+    w.element.destroy();
+    w.unmount();
+  }
+});
+
+it('shows the new vote immediately and reloads the current server order after a star', async () => {
+  const f = desktopFixture();
+  const market = {
+    authorId: id(3),
+    version: '1.0.0',
+    dshVersionRange: '^4.0.0',
+    displayName: { en: 'Example plugin', 'zh-CN': '示例插件' },
+    description: { en: 'Example plugin', 'zh-CN': '示例插件' },
+    tags: [],
+    installationCount: 0,
+    starCount: 2,
+    starred: false,
+  };
+  const first: SkillPackage = {
+    ...f.pack,
+    kind: 'plugin',
+    visibility: 'tenant',
+    groupIds: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    defaultVersionId: null,
+    market,
+  };
+  const second = { ...first, id: id(88), name: 'Second plugin' };
+  const ranked = {
+    ...second,
+    market: { ...market, starCount: 3, starred: true },
+  };
+  const query = {
+    page: 2,
+    pageSize: 12,
+    kind: 'plugin' as const,
+    search: '',
+    sort: 'starCount' as const,
+  };
+  let reads = 0;
+  let finish!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith('/star')) return json({ starCount: 3, starred: true });
+    if (path.startsWith('catalog/packages?')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      expect(params.get('sort')).toBe('starCount');
+      expect(params.get('page')).toBe('2');
+      if (++reads === 1)
+        return json({ items: [first, second], total: 14, page: 2 });
+      await hold;
+      return json({ items: [ranked, first], total: 14, page: 2 });
+    }
+    return f.fetch(path, init);
+  });
+  const catalog = new DesktopCatalog(fetch, { ownerId: desktopOwner.ownerId });
+  try {
+    await catalog.refresh(undefined, query);
+    const counts = () =>
+      catalog.pageFor(query)?.packages.map((p) => p.market?.starCount);
+    expect(counts()).toEqual([2, 2]);
+    const writing = catalog.star(second);
+    await flushPromises();
+    expect(counts()).toEqual([2, 3]);
+    expect(reads).toBe(2);
+    finish();
+    await writing;
+    expect(counts()).toEqual([3, 2]);
+  } finally {
+    finish();
+    catalog.dispose();
+  }
+});

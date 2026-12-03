@@ -883,9 +883,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-tabs-fallback{display:flex;gap:4px;border-bottom:1px solid var(--auriga-line)}
 .auriga-tabs-fallback>button{font:inherit;cursor:pointer;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 12px;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
 .auriga-tabs-fallback>button[aria-selected=true]{color:var(--dsw-alias-label-primary,inherit);border-bottom-color:var(--dsw-alias-state-business-primary,currentColor);font-weight:600}
-.auriga-tabpanel{min-width:0;min-height:0;flex:1;overflow:auto}.auriga-tabpanel[hidden],.auriga-tabpanel>auriga-team-panel[hidden]{display:none!important}
-.auriga-tabpanel:has(>auriga-team-panel):not([hidden]){display:flex;flex-direction:column;overflow:hidden}
-.auriga-tabpanel>auriga-team-panel{flex:1;min-height:0}
+.auriga-tabpanel{min-width:0;min-height:0;flex:1;overflow:auto}.auriga-tabpanel[hidden],.auriga-panel-mount>auriga-team-panel[hidden]{display:none!important}
+.auriga-tabpanel:has(>.auriga-panel-mount>auriga-team-panel):not([hidden]){display:flex;flex-direction:column;overflow:hidden}
+.auriga-panel-mount{display:contents}.auriga-panel-mount>auriga-team-panel{flex:1;min-height:0}
 .auriga-overview{box-sizing:border-box;height:100%;min-height:0;overflow:auto;padding:24px 28px 32px}
 .auriga-overview-inner{box-sizing:border-box;width:100%;max-width:1200px;margin:0;display:flex;flex-direction:column;gap:24px}
 .auriga-overview-welcome{display:flex;align-items:center;justify-content:space-between;gap:16px;min-width:0}
@@ -1882,52 +1882,52 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         };
         let panelPending;
         const ensurePanel = (boot, signal) => {
+          if (disposed || signal.aborted) return Promise.reject(failure());
           const identity = `${boot.source}:${boot.entry}:${boot.integrity}`;
-          if (panelPending)
-            return panelPending.identity === identity
-              ? panelPending.promise
-              : Promise.reject(failure('verification'));
-          const existing = customElements.get(ELEMENT);
-          if (existing)
-            return loadedPanels.get(existing) === identity
-              ? Promise.resolve()
-              : Promise.reject(failure('verification'));
-          // A fresh URL fragment isolates this attempt in the browser module map.
-          // The network resource and its manifest SRI remain unchanged.
-          const moduleURL = new URL(boot.entry);
-          moduleURL.hash =
-            'auriga-' +
-            Array.from(window.crypto.getRandomValues(new Uint32Array(4)), (n) =>
-              n.toString(16),
-            ).join('-');
-          const pending = { identity, promise: undefined };
-          panelPending = pending;
-          pending.promise = new Promise((resolve, reject) => {
+          let pending = panelPending;
+          if (pending && pending.identity !== identity)
+            return Promise.reject(failure('verification'));
+          let script;
+          if (!pending) {
+            const existing = customElements.get(ELEMENT);
+            if (existing)
+              return loadedPanels.get(existing) === identity
+                ? Promise.resolve()
+                : Promise.reject(failure('verification'));
+            // A fresh URL fragment isolates this attempt in the browser module map.
+            // The network resource and its manifest SRI remain unchanged.
+            const moduleURL = new URL(boot.entry);
+            moduleURL.hash =
+              'auriga-' +
+              Array.from(
+                window.crypto.getRandomValues(new Uint32Array(4)),
+                (n) => n.toString(16),
+              ).join('-');
             const el = document.createElement('script');
             el.type = 'module';
             el.src = moduleURL.href;
             el.integrity = boot.integrity;
             el.crossOrigin = 'anonymous';
             el.dataset.aurigaPanel = '';
+            const waiters = new Set();
             const finish = (error) => {
-              if (!scripts.has(el)) return;
-              scripts.delete(el);
+              if (!scripts.delete(el)) return;
+              panelPending = undefined;
               clearTimer(timer);
               el.onload = null;
               el.onerror = null;
               el.remove();
-              signal.removeEventListener('abort', el.cancel);
-              if (error) reject(error);
-              else resolve();
+              for (const settle of waiters) settle(error);
             };
-            const timer = later(() => finish(failure()), 10_000);
+            const cancel = () => finish(failure());
+            const timer = later(cancel, 10_000);
             scripts.add(el);
             el.onload = async () => {
               try {
                 // onload proves this exact URL passed browser SRI. Import the same
                 // cached module namespace, never a second unverified module URL.
                 const module = await import(moduleURL.href);
-                if (!scripts.has(el) || disposed || signal.aborted) return;
+                if (!scripts.has(el) || disposed) return;
                 const Constructor = module.AurigaTeamPanel;
                 if (
                   typeof Constructor !== 'function' ||
@@ -1941,14 +1941,26 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 finish(failure('verification'));
               }
             };
-            el.onerror = () => finish(failure());
-            el.cancel = () => finish(failure());
-            signal.addEventListener('abort', el.cancel, { once: true });
-            document.head.append(el);
-          }).finally(() => {
-            if (panelPending === pending) panelPending = undefined;
+            el.onerror = cancel;
+            el.cancel = cancel;
+            panelPending = pending = { identity, waiters, cancel };
+            script = el;
+          }
+          return new Promise((resolve, reject) => {
+            const settle = (error) => {
+              signal.removeEventListener('abort', abort);
+              pending.waiters.delete(settle);
+              if (error) reject(error);
+              else resolve();
+            };
+            const abort = () => {
+              settle(failure());
+              if (pending.waiters.size === 0) pending.cancel();
+            };
+            pending.waiters.add(settle);
+            signal.addEventListener('abort', abort, { once: true });
+            if (script) document.head.append(script);
           });
-          return pending.promise;
         };
 
         const useHostState = () => {
@@ -1959,11 +1971,26 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           }, []);
           return state;
         };
-        // Every surface owns its request. Settings refresh never resets the mounted resource element.
+        let readyBoot;
+        let selectedTab = 'overview';
+        let panelElement;
+        let detachPanel;
         const useBootstrap = (panel = false) => {
-          const [phase, setPhase] = React.useState({ status: 'loading' });
+          const [phase, setPhase] = React.useState(() =>
+            readyBoot
+              ? { status: 'ready', boot: readyBoot }
+              : { status: 'loading' },
+          );
           const [attempt, setAttempt] = React.useState(0);
           React.useEffect(() => {
+            if (readyBoot && attempt === 0) {
+              setPhase((current) =>
+                current.boot === readyBoot && current.status === 'ready'
+                  ? current
+                  : { status: 'ready', boot: readyBoot },
+              );
+              return;
+            }
             let alive = true;
             let currentBoot;
             const controller = new AbortController();
@@ -1974,6 +2001,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 if (panel && alive && !disposed) {
                   setPhase({ status: 'loading', boot });
                   await ensurePanel(boot, controller.signal);
+                  if (alive && !disposed) readyBoot = boot;
                 }
                 if (alive && !disposed) setPhase({ status: 'ready', boot });
               })
@@ -2028,13 +2056,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const write = input !== undefined;
           let csrf;
           {
-            const status = await fetch(localURL('auriga/shell/status'), {
-              credentials: 'same-origin',
-              cache: 'no-store',
-              redirect: 'error',
-            });
-            if (!status.ok) throw failure();
-            const state = await status.json();
+            const channel = statusChannels[shellStatusPath];
+            let state = channel.get().value;
+            if (write || !state) state = await channel.read();
+            if (!state) throw failure();
             if (state.capabilities?.consent !== true) {
               if (!write) return null;
               throw failure('auth');
@@ -2773,6 +2798,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       openLogin: (mode) => openPlatformLogin(mode),
                       subscribeIdentity,
                       identityChanged,
+                      useLocalStatus,
+                      beginShellSignOut,
                       navigate: (url) => window.location.assign(url),
                     }),
                   );
@@ -2937,12 +2964,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return () => identityListeners.delete(listener);
         };
         const identityChanged = (signedOutRoute) => {
+          for (const [path, channel] of Object.entries(statusChannels))
+            channel.invalidate(path === signedOutRoute);
           for (const listener of identityListeners) listener(signedOutRoute);
         };
         let desktopCatalog;
         let catalogSuspended = false;
-        let shellReadSequence = 0;
-        let latestShellRead = 0;
         // Local logout fence: ignore authenticated status/catalog while the
         // explicit sign-out round-trip is outstanding (hang or 503).
         let shellSignOutFence = 0;
@@ -2950,42 +2977,131 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const panel = customElements.get(ELEMENT);
           return panel && loadedPanels.has(panel) ? panel : undefined;
         };
+        const suspendDesktopCatalog = () => {
+          if (!desktopCatalog || catalogSuspended) return;
+          catalogSuspended = true;
+          cancelCatalogWarmup();
+          verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+          emit();
+        };
+        const panelContext = (boot, catalogSession) => ({
+          mode: boot.mode,
+          protocol: boot.protocol,
+          locale: state.locale,
+          theme: state.theme,
+          apiBase: '',
+          fetch: boot.fetch,
+          listInstalled,
+          memberResources:
+            boot.mode === 'connect' && boot.memberResourcesAvailable
+              ? memberResources
+              : undefined,
+          resourceIdentity: boot.resourceIdentity,
+          resourceDistributionAvailable: boot.resourceDistributionAvailable,
+          catalogSession,
+        });
+        let prefetchTimer;
+        let prefetchController;
+        let warmedScope;
+        const cancelCatalogWarmup = () => {
+          clearTimer(prefetchTimer);
+          prefetchTimer = undefined;
+          prefetchController?.abort();
+          prefetchController = undefined;
+          warmedScope = undefined;
+        };
+        const warmCatalog = () => {
+          const scope = desktopCatalog;
+          if (
+            !scope ||
+            catalogSuspended ||
+            prefetchTimer ||
+            prefetchController ||
+            warmedScope === scope
+          )
+            return;
+          prefetchTimer = later(async () => {
+            prefetchTimer = undefined;
+            const controller = new AbortController();
+            prefetchController = controller;
+            try {
+              const boot =
+                readyBoot ?? (await requestBootstrap(controller.signal));
+              if (
+                boot.mode !== 'connect' ||
+                controller.signal.aborted ||
+                disposed
+              )
+                return;
+              await ensurePanel(boot, controller.signal);
+              if (
+                controller.signal.aborted ||
+                disposed ||
+                desktopCatalog !== scope ||
+                catalogSuspended
+              )
+                return;
+              readyBoot ??= boot;
+              const status = await verifiedPanel()?.prefetchCatalog?.(
+                panelContext(readyBoot, scope),
+              );
+              if (
+                !controller.signal.aborted &&
+                !disposed &&
+                desktopCatalog === scope
+              ) {
+                warmedScope = scope;
+                if (status === 401 || status === 403) suspendDesktopCatalog();
+              }
+            } catch {
+              // The next authenticated status can retry an interrupted warmup.
+            } finally {
+              if (prefetchController === controller)
+                prefetchController = undefined;
+            }
+          }, 4000);
+        };
+        const destroyPanelState = () => {
+          cancelCatalogWarmup();
+          if (panelElement?.context?.catalogSession && panelElement.destroy)
+            panelElement.destroy();
+          else {
+            if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
+            if (panelElement?.destroy) panelElement.destroy();
+            else if (panelElement) panelElement.context = undefined;
+          }
+          desktopCatalog = undefined;
+          catalogSuspended = false;
+        };
         const catalogGenerationOf = (account) =>
           typeof account?.catalogGeneration === 'string' &&
           /^[0-9a-f]{64}$/.test(account.catalogGeneration)
             ? account.catalogGeneration
             : undefined;
-        const updateDesktopCatalog = (status, sequence) => {
+        const updateDesktopCatalog = (status) => {
+          if (status?.mode === 'managed' || readyBoot?.mode === 'managed')
+            return;
           if (
             typeof status?.loggedIn !== 'boolean' ||
-            sequence <= latestShellRead
+            (shellSignOutFence && status.loggedIn)
           )
             return;
-          if (shellSignOutFence && status.loggedIn) return;
-          latestShellRead = sequence;
-          // Sign-out and temporary access failures revoke authority, not the
-          // last successful resource presentation. Keep the account-scoped
-          // cache until a real identity change or an explicit resource refresh.
+          // Explicit session termination discards the scoped presentation.
           if (
             !status.loggedIn ||
             ['signed_out', 'revoked', 'reauth_required'].includes(
               status.platform,
             )
           ) {
-            if (desktopCatalog) {
-              catalogSuspended = true;
-              verifiedPanel()?.suspendCatalog?.(desktopCatalog);
+            if (desktopCatalog || panelElement?.context?.mode === 'connect') {
+              destroyPanelState();
+              emit();
             }
-            emit();
             return;
           }
-          const ownerId =
-            typeof status.account?.subject === 'string'
-              ? status.account.subject
-              : desktopCatalog?.ownerId;
-          const generation =
-            catalogGenerationOf(status.account) ?? desktopCatalog?.generation;
-          if (!ownerId) return;
+          const ownerId = status.account?.subject;
+          if (typeof ownerId !== 'string' || !ownerId) return;
+          const generation = catalogGenerationOf(status.account);
           if (
             desktopCatalog?.ownerId === ownerId &&
             desktopCatalog?.generation === generation
@@ -3000,172 +3116,296 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               catalogSuspended = false;
               verifiedPanel()?.resumeCatalog?.(desktopCatalog);
             }
+            if (
+              !status.statusStale &&
+              !status.recovering &&
+              (status.platform === undefined ||
+                status.platform === 'authenticated')
+            )
+              warmCatalog();
             return;
           }
           // Real generation change (identity/device fence) replaces the scope.
-          if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
+          if (desktopCatalog) destroyPanelState();
           desktopCatalog = Object.freeze({ ownerId, generation });
-          catalogSuspended = false;
+          if (
+            !status.statusStale &&
+            !status.recovering &&
+            (status.platform === undefined ||
+              status.platform === 'authenticated')
+          )
+            warmCatalog();
           emit();
-          // Defer resource panel loading and market fetch until the user opens
-          // the resources page, keeping overview cold-start fast and quiet.
         };
-        // A failed local poll is not a sign-out. Keep the last presentation
-        // read-only on temporary failure; explicit admission failures clear it.
-        const useLocalStatus = (
-          path,
-          interval,
-          enabled,
-          keepAvailability = false,
-        ) => {
-          const [value, setValue] = React.useState(undefined);
-          const [tick, bump] = React.useReducer((n) => n + 1, 0);
-          const revision = React.useRef(0);
-          const update = React.useRef(null);
-          if (!update.current)
-            update.current = (next) => {
-              revision.current++;
-              setValue(next);
-            };
-          React.useEffect(() => {
-            if (!enabled) return undefined;
-            let live = true;
-            let reading = false;
-            let readAgain = false;
-            let pending;
-            let readTimeout;
-            const read = async () => {
-              if (reading) {
-                readAgain = true;
-                return;
-              }
-              reading = true;
-              const started = revision.current;
-              const shellRead =
-                path === 'auriga/shell/status' ? ++shellReadSequence : 0;
-              const request = new AbortController();
-              pending = request;
-              readTimeout = setTimeout(() => request.abort(), 5000);
-              const result = await fetch(localURL(path), {
+        const shellStatusPath = 'auriga/shell/status';
+        const uacStatusPath = 'auriga/uac/status';
+        const uacPending = (value) =>
+          value?.state === 'signed_out' &&
+          ['waiting', 'scanned', 'verifying'].includes(value.challenge?.state);
+        const createStatusChannel = (path) => {
+          const shell = path === shellStatusPath;
+          const subscribers = new Map();
+          let snapshot = { value: undefined, error: undefined };
+          let failures = 0;
+          let revision = 0;
+          let refreshAgain = false;
+          let timer;
+          let request;
+          let pending;
+          let cadence;
+          let paused = false;
+          const publish = (value, error) => {
+            snapshot = { value, error };
+            for (const listener of subscribers.keys()) listener();
+          };
+          const set = (value) => {
+            revision++;
+            failures = 0;
+            if (shell && value) updateDesktopCatalog(value);
+            publish(value);
+          };
+          const delay = () => {
+            const interval = Math.min(...subscribers.values());
+            return Number.isFinite(interval) && document.hidden
+              ? 15000
+              : interval;
+          };
+          const schedule = () => {
+            clearTimer(timer);
+            timer = undefined;
+            cadence = delay();
+            if (!disposed && Number.isFinite(cadence) && !pending)
+              timer = later(read, cadence);
+          };
+          const read = () => {
+            if (disposed) return Promise.resolve();
+            if (pending) return pending;
+            clearTimer(timer);
+            timer = undefined;
+            const started = revision;
+            const active = new AbortController();
+            request = active;
+            const timeout = later(() => active.abort(), 5000);
+            const readStatus = async () => {
+              const response = await fetch(localURL(path), {
                 credentials: 'same-origin',
                 cache: 'no-store',
                 redirect: 'error',
-                signal: request.signal,
-              })
-                .then(async (response) => {
-                  if (!response.ok)
-                    return { denied: [401, 403].includes(response.status) };
-                  const next = await response.json();
-                  return {
-                    next: shellRead
-                      ? typeof next?.loggedIn === 'boolean' && next
-                      : typeof next?.available === 'boolean' && next,
-                  };
-                })
-                .catch(() => ({}))
-                .finally(() => clearTimeout(readTimeout));
-              pending = undefined;
-              const { next, denied } = result;
-              reading = false;
-              if (live && !disposed && revision.current === started) {
-                if (shellRead && (next || denied))
-                  updateDesktopCatalog(next || { loggedIn: false }, shellRead);
-                setValue((previous) => {
+                signal: active.signal,
+              });
+              if (!response.ok) return { status: response.status };
+              const value = await response.json();
+              const valid = shell
+                ? typeof value?.loggedIn === 'boolean'
+                : typeof value?.available === 'boolean';
+              return valid ? { value } : { error: 'invalidState' };
+            };
+            const cancelled = new Promise((resolve) =>
+              active.signal.addEventListener(
+                'abort',
+                () => resolve({ error: 'timeout' }),
+                { once: true },
+              ),
+            );
+            pending = Promise.race([readStatus(), cancelled])
+              .catch(() => ({ error: 'loadNetwork' }))
+              .then((result) => {
+                if (disposed || started !== revision) return;
+                const { status, error } = result;
+                let { value } = result;
+                if (status === 401 || status === 403) {
+                  failures = 0;
+                  if (shell) suspendDesktopCatalog();
+                  publish(null, status === 401 ? 'auth' : 'forbidden');
+                  return;
+                }
+                if (value) {
+                  if (shell && shellSignOutFence && value.loggedIn) return;
                   if (
-                    path === 'auriga/shell/status' &&
-                    shellSignOutFence &&
-                    next?.loggedIn
+                    shell &&
+                    ['signed_out', 'revoked', 'reauth_required'].includes(
+                      value.platform,
+                    )
                   )
-                    return previous?.loggedIn === false
-                      ? previous
-                      : {
-                          available: true,
-                          loggedIn: false,
-                          connected: false,
-                          recovering: false,
-                          account: null,
-                          platform: 'signed_out',
-                          csrf: previous?.csrf ?? next?.csrf,
-                          brokerAvailable: previous?.brokerAvailable,
-                        };
-                  if (next) return next;
-                  if (denied) return null;
-                  // Keep resident account fields across poll failures, but mark
-                  // soft-offline so Team/actions do not stay falsely ready.
-                  if (path === 'auriga/shell/status' && previous) {
-                    if (!previous.loggedIn)
-                      return { ...previous, statusStale: true };
-                    return {
-                      ...previous,
+                    value = {
+                      ...value,
+                      loggedIn: false,
                       connected: false,
-                      recovering: true,
-                      statusStale: true,
-                      platform: 'unreachable',
+                      account: null,
                     };
-                  }
-                  if (keepAvailability && previous?.state === 'authenticated')
-                    return { ...previous, csrf: undefined, statusStale: true };
-                  if (keepAvailability && previous?.available)
-                    return { available: true, reason: 'status_unavailable' };
-                  return null;
-                });
-              }
-              if (live && readAgain) {
-                readAgain = false;
+                  failures = 0;
+                  if (shell) updateDesktopCatalog(value);
+                  if (
+                    !shell &&
+                    value.available &&
+                    value.state === 'signed_out' &&
+                    !value.challenge &&
+                    !value.reason &&
+                    !value.lastOutcome &&
+                    uacPending(snapshot.value)
+                  )
+                    value = { ...value, challenge: snapshot.value.challenge };
+                  publish(value);
+                  return value;
+                }
+                const previous = snapshot.value;
+                if (shell && ++failures < 3 && previous) return;
+                const stale = shell
+                  ? previous?.loggedIn
+                    ? {
+                        ...previous,
+                        connected: false,
+                        recovering: true,
+                        statusStale: true,
+                        platform: 'unreachable',
+                      }
+                    : previous && { ...previous, statusStale: true }
+                  : previous?.state === 'authenticated'
+                    ? { ...previous, csrf: undefined, statusStale: true }
+                    : previous?.available
+                      ? { available: true, reason: 'status_unavailable' }
+                      : null;
+                publish(stale ?? null, error ?? 'statusHttp:' + status);
+              })
+              .finally(() => {
+                pending = request = undefined;
+                clearTimer(timeout);
+                const refresh = refreshAgain;
+                refreshAgain = false;
+                if (!disposed && Number.isFinite(delay()) && refresh)
+                  void read();
+                else schedule();
+              });
+            return pending;
+          };
+          return {
+            get: () => snapshot,
+            read,
+            set,
+            invalidate(signedOut) {
+              revision++;
+              refreshAgain = !!pending;
+              request?.abort();
+              if (signedOut) set(null);
+              if (Number.isFinite(delay())) void read();
+            },
+            visibility() {
+              if (!Number.isFinite(delay())) return;
+              if (document.hidden) schedule();
+              else void read();
+            },
+            subscribe(listener, interval) {
+              const wasPolling = Number.isFinite(delay());
+              subscribers.set(listener, interval);
+              if (
+                !wasPolling &&
+                Number.isFinite(delay()) &&
+                (paused || snapshot.value === undefined)
+              ) {
+                paused = false;
+                if (request?.signal.aborted) refreshAgain = true;
                 void read();
-              }
-            };
-            void read();
-            const timer = setInterval(read, interval);
-            const unsubscribe = subscribeIdentity((signedOutRoute) => {
-              revision.current++;
-              if (signedOutRoute === path) setValue(null);
-              void read();
-            });
-            return () => {
-              unsubscribe();
-              live = false;
-              pending?.abort();
-              clearTimeout(readTimeout);
-              clearInterval(timer);
-            };
-          }, [tick, path, interval, enabled, keepAvailability]);
-          return [value, bump, update.current];
+              } else if (cadence !== delay() || !timer) schedule();
+              return () => {
+                subscribers.delete(listener);
+                const nextDelay = delay();
+                if (cadence === nextDelay && Number.isFinite(nextDelay)) return;
+                if (!Number.isFinite(nextDelay) && Number.isFinite(interval)) {
+                  paused = true;
+                  if (request) {
+                    revision++;
+                    request.abort();
+                  }
+                }
+                schedule();
+              };
+            },
+            dispose() {
+              subscribers.clear();
+              clearTimer(timer);
+              request?.abort();
+              snapshot = {};
+            },
+          };
+        };
+        const statusChannels = {
+          [shellStatusPath]: createStatusChannel(shellStatusPath),
+          [uacStatusPath]: createStatusChannel(uacStatusPath),
+        };
+        effect(() => {
+          const changed = () => {
+            for (const channel of Object.values(statusChannels))
+              channel.visibility();
+          };
+          document.addEventListener('visibilitychange', changed);
+          return () => {
+            document.removeEventListener('visibilitychange', changed);
+            for (const channel of Object.values(statusChannels))
+              channel.dispose();
+          };
+        }, 'auriga-shell: local status');
+        const useLocalStatus = (path, interval, enabled) => {
+          const channel = statusChannels[path];
+          const [, bump] = React.useReducer((n) => n + 1, 0);
+          React.useEffect(() => {
+            const stop = channel.subscribe(bump, enabled ? interval : Infinity);
+            bump();
+            return stop;
+          }, [channel, interval, enabled]);
+          const { value, error } = channel.get();
+          return [value, channel.read, channel.set, error];
+        };
+        const beginShellSignOut = () => {
+          shellSignOutFence++;
+          const channel = statusChannels[shellStatusPath];
+          channel.set({
+            ...channel.get().value,
+            loggedIn: false,
+            connected: false,
+            recovering: false,
+            account: null,
+            platform: 'signed_out',
+          });
+          return () => {
+            shellSignOutFence--;
+            if (!disposed) channel.invalidate(false);
+          };
         };
         const postLocal = async (path, csrf, body = {}, signal) => {
-          const response = await fetch(localURL(path), {
-            method: 'POST',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            redirect: 'error',
-            signal,
-            headers: {
-              'content-type': 'application/json',
-              ...(csrf ? { 'X-Auriga-CSRF': csrf } : {}),
-            },
-            body: JSON.stringify(body),
-          });
-          if (!response.ok)
-            throw Object.assign(failure(), { status: response.status });
-          const value = await response.json();
-          let signedOutRoute;
-          if (path === 'auriga/shell/command' && body.action === 'logout') {
-            updateDesktopCatalog({ loggedIn: false }, ++shellReadSequence);
-            signedOutRoute = 'auriga/shell/status';
-          } else if (path === 'auriga/uac/logout') {
-            signedOutRoute = 'auriga/uac/status';
+          const release =
+            path === 'auriga/shell/command' && body.action === 'logout'
+              ? beginShellSignOut()
+              : undefined;
+          try {
+            const response = await fetch(localURL(path), {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              redirect: 'error',
+              signal,
+              headers: {
+                'content-type': 'application/json',
+                ...(csrf ? { 'X-Auriga-CSRF': csrf } : {}),
+              },
+              body: JSON.stringify(body),
+            });
+            if (!response.ok)
+              throw Object.assign(failure(), { status: response.status });
+            const value = await response.json();
+            let signedOutRoute;
+            if (path === 'auriga/shell/command' && body.action === 'logout') {
+              signedOutRoute = 'auriga/shell/status';
+            } else if (path === 'auriga/uac/logout') {
+              signedOutRoute = 'auriga/uac/status';
+            }
+            // The modal consumes pending QR results directly. Waking every
+            // identity subscriber on each waiting poll only duplicates status GETs.
+            if (!path.startsWith('auriga/uac/') || !uacPending(value))
+              identityChanged(signedOutRoute);
+            return value;
+          } finally {
+            release?.();
           }
-          // The modal consumes pending QR results directly. Waking every
-          // identity subscriber on each waiting poll only duplicates status GETs.
-          if (
-            path !== 'auriga/uac/poll' ||
-            value?.state !== 'signed_out' ||
-            !['waiting', 'scanned', 'verifying'].includes(
-              value?.challenge?.state,
-            )
-          )
-            identityChanged(signedOutRoute);
-          return value;
         };
         // Native host controls when the public primitives expose them;
         // plain semantic elements otherwise (capability probe, no version pin).
@@ -4304,7 +4544,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const manualPlatform = React.useRef(false);
           const cancellation = React.useRef(null);
           const uacAuthenticated = React.useRef(false);
-          const [shell, reloadShell, setShell] = useLocalStatus(
+          const [shell, reloadShell] = useLocalStatus(
             'auriga/shell/status',
             open && ownsLogin ? 2000 : 15000,
             local &&
@@ -4315,7 +4555,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             open ? 2000 : 15000,
             local &&
               (!settled || (open && ownsLogin) || uacAuthenticated.current),
-            true,
           );
           const hasLocalUac = !!uac?.available;
           const hasLocalUacRef = React.useRef(hasLocalUac);
@@ -4510,16 +4749,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   if (!live) return;
                   // Refresh after obtaining the lock: a previous window may have
                   // authenticated or cancelled while this window was waiting.
-                  const current = await fetch(localURL('auriga/shell/status'), {
-                    credentials: 'same-origin',
-                    cache: 'no-store',
-                    redirect: 'error',
-                    signal: controller.signal,
-                  })
-                    .then((response) => (response.ok ? response.json() : null))
-                    .catch(() => null);
+                  const current = await reloadShell();
                   if (!live) return;
-                  setShell(current);
                   if (
                     !current?.configured ||
                     !current?.brokerAvailable ||
@@ -4608,7 +4839,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       localSignedIn: uacSignedIn,
                       shell,
                       reloadShell,
-                      setShell,
                       modal: true,
                     })
                   : h(
@@ -4691,7 +4921,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           boot,
           shell,
           reloadShell,
-          setShell,
           gotoSettings,
           localSignedIn = false,
           modal = false,
@@ -4743,23 +4972,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             intent.current = action === 'cancel_login' ? 'cancel' : action;
             setBusy(true);
             setOutcome('');
-            const signOut = action === 'logout' ? ++shellSignOutFence : 0;
-            if (signOut) {
-              // Drop resident account/market before the remote round-trip so a
-              // hung or 503 logout cannot leave the previous identity on screen.
-              updateDesktopCatalog({ loggedIn: false }, ++shellReadSequence);
-              if (typeof setShell === 'function')
-                setShell({
-                  available: true,
-                  loggedIn: false,
-                  connected: false,
-                  recovering: false,
-                  account: null,
-                  platform: 'signed_out',
-                  csrf: shell?.csrf,
-                  brokerAvailable: shell?.brokerAvailable,
-                });
-            }
             let controller;
             if (action !== 'logout' && action !== 'cancel_login') {
               commandAbort.current?.abort();
@@ -4786,8 +4998,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               })
               .finally(() => {
                 if (disposed) return;
-                if (signOut && shellSignOutFence === signOut)
-                  shellSignOutFence = 0;
                 if (!mounted.current || controller?.signal.aborted) return;
                 setBusy(false);
                 reloadShell();
@@ -5846,12 +6056,18 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               }),
           );
         }
+        const PanelMount = ({ mountRef }) =>
+          h('div', { ref: mountRef, className: 'auriga-panel-mount' });
         function Main({ renderSlot } = {}) {
           const desktop = useDesktopUpdate();
           const host = useHostState();
           const [phase, retry] = useBootstrap(true);
           const [authRequired, setAuthRequired] = React.useState(false);
-          const [tab, setTab] = React.useState('overview');
+          const [tab, updateTab] = React.useState(() => selectedTab);
+          const setTab = (value) => {
+            selectedTab = value;
+            updateTab(value);
+          };
           const [navExpanded, setNavExpanded] = React.useState(readNavExpanded);
           const [inboxBadge, setInboxBadge] = React.useState(0);
           const ref = React.useRef(null);
@@ -5869,7 +6085,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             // Managed instances also expose shell status for overview connection state.
             local || phase.boot?.mode === 'managed',
           );
-          const [uac] = useLocalStatus('auriga/uac/status', 15000, local, true);
+          const [uac] = useLocalStatus('auriga/uac/status', 15000, local);
           const nativeDesktop = phase.boot
             ? phase.boot.mode !== 'managed'
             : !!desktop;
@@ -5916,29 +6132,65 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const legacyMine = nativeMine && managementReady && !desktopCatalog;
           const showMinePanel = unifiedMine || legacyMine;
           React.useEffect(() => {
-            const el = ref.current;
+            const container = ref.current;
+            if (!container || !boot || !verifiedPanel()) return;
+            if (!panelElement) {
+              panelElement = document.createElement(ELEMENT);
+              panelElement.setAttribute('tabs', 'host');
+              const root = panelElement.shadowRoot;
+              if (root) {
+                // Activity Bar owns navigation.
+                const chrome = document.createElement('style');
+                chrome.textContent =
+                  'aside.resources > .resource-header,aside.resources > nav[role="tablist"]{display:none}';
+                root.append(chrome);
+              }
+            }
+            const el = panelElement;
+            detachPanel?.();
+            const onNav = (ev) => navigate(ev.detail?.to);
+            const onNotify = (ev) => notify(ev.detail);
+            const onAuth = () => {
+              if (local && desktopCatalog) {
+                // Wait for the regular poll before resuming a denied catalog.
+                suspendDesktopCatalog();
+                return;
+              }
+              setAuthRequired(true);
+              if (local) void reloadShell();
+            };
+            el.addEventListener('auriga-navigate', onNav);
+            el.addEventListener('auriga-notify', onNotify);
+            el.addEventListener('auriga-auth-required', onAuth);
+            container.append(el);
+            const cleanup = () => {
+              el.removeEventListener('auriga-navigate', onNav);
+              el.removeEventListener('auriga-notify', onNotify);
+              el.removeEventListener('auriga-auth-required', onAuth);
+              if (el.parentNode === container) el.remove();
+              if (detachPanel === cleanup) detachPanel = undefined;
+              const index = cleanups.indexOf(cleanup);
+              if (index >= 0) cleanups.splice(index, 1);
+            };
+            detachPanel = cleanup;
+            cleanups.push(cleanup);
+            return cleanup;
+          }, [boot]);
+          React.useEffect(() => {
+            const el = panelElement;
             if (!el || !boot) return;
-            el.context =
-              boot.mode === 'connect' &&
-              (!resourcesReady || (nativeMine && !showMinePanel))
-                ? undefined
-                : {
-                    mode: boot.mode,
-                    protocol: boot.protocol,
-                    locale: host.locale,
-                    theme: host.theme,
-                    apiBase: '',
-                    fetch: boot.fetch,
-                    listInstalled,
-                    memberResources:
-                      boot.mode === 'connect' && boot.memberResourcesAvailable
-                        ? memberResources
-                        : undefined,
-                    resourceIdentity: boot.resourceIdentity,
-                    resourceDistributionAvailable:
-                      boot.resourceDistributionAvailable,
-                    catalogSession,
-                  };
+            el.hidden =
+              !!desktop?.required ||
+              !resourcesReady ||
+              (nativeMine && !showMinePanel);
+            if (resourcesReady || boot.mode === 'standalone') {
+              const next = panelContext(boot, catalogSession);
+              if (
+                !el.context ||
+                Object.keys(next).some((key) => next[key] !== el.context[key])
+              )
+                el.context = next;
+            } else if (el.context && !desktopCatalog) el.context = undefined;
           }, [
             boot,
             resourcesReady,
@@ -5947,46 +6199,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             host.theme,
             nativeMine,
             showMinePanel,
+            !!desktop?.required,
           ]);
           React.useEffect(() => {
-            const el = ref.current;
-            if (!el || !boot) return;
-            const onNav = (ev) => navigate(ev.detail?.to);
-            const onNotify = (ev) => notify(ev.detail);
-            const onAuth = () => {
-              if (local && desktopCatalog) {
-                // The market already presents the failed read. Fence writes now,
-                // then let the regular shell poll check for recovery. An immediate
-                // poll can repeatedly resume a market that is still returning 401.
-                if (!catalogSuspended) {
-                  catalogSuspended = true;
-                  verifiedPanel()?.suspendCatalog?.(desktopCatalog);
-                  emit();
-                }
-                return;
-              }
-              setAuthRequired(true);
-              if (local) reloadShell();
-            };
-            el.addEventListener('auriga-navigate', onNav);
-            el.addEventListener('auriga-notify', onNotify);
-            el.addEventListener('auriga-auth-required', onAuth);
-            const cleanup = () => {
-              el.removeEventListener('auriga-navigate', onNav);
-              el.removeEventListener('auriga-notify', onNotify);
-              el.removeEventListener('auriga-auth-required', onAuth);
-              el.context = undefined;
-            };
-            cleanups.push(cleanup);
-            return () => {
-              cleanup();
-              const index = cleanups.indexOf(cleanup);
-              if (index >= 0) cleanups.splice(index, 1);
-            };
-          }, [boot]);
-          React.useEffect(() => {
-            // A previous resource 401 is not a permanent UI state. The host's
-            // recovered session clears the notice without a browser refresh.
             if (
               shell?.loggedIn === true &&
               !shell.statusStale &&
@@ -5997,19 +6212,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               setAuthRequired(false);
           }, [shell]);
           React.useEffect(() => {
-            const el = ref.current;
-            if (tab === 'market' || tab === 'mine') el?.showTab?.(tab);
-          }, [tab, boot]);
-          React.useEffect(() => {
-            const root = ref.current?.shadowRoot;
-            if (!root || !boot) return;
-            // Activity Bar owns Auriga navigation; hide the panel's duplicate chrome.
-            const style = document.createElement('style');
-            style.textContent =
-              'aside.resources > .resource-header,aside.resources > nav[role="tablist"]{display:none}';
-            root.append(style);
-            return () => style.remove();
-          }, [boot]);
+            if (
+              resourcesReady &&
+              panelElement?.context &&
+              !panelElement.hidden &&
+              (tab === 'market' || tab === 'mine')
+            )
+              panelElement.showTab?.(tab);
+          }, [
+            tab,
+            boot,
+            catalogSession,
+            resourcesReady,
+            showMinePanel,
+            !!desktop?.required,
+          ]);
           React.useEffect(() => {
             let cancelled = false;
             const refreshBadge = () => {
@@ -6131,6 +6348,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(tab === 'mine' ? 'market' : 'mine'),
             panel(
               tab === 'mine' ? 'mine' : 'market',
+              boot && h(PanelMount, { key: 'resource-mount', mountRef: ref }),
               nativeMine &&
                 !desktop?.required &&
                 !unifiedMine &&
@@ -6163,20 +6381,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     t('dismiss'),
                   ),
                 ),
-              // Keep the trusted element mounted when switching pages and tabs.
-              boot &&
-                h(ELEMENT, {
-                  ref,
-                  tabs: 'host',
-                  // React 18 serializes false on custom elements as hidden="false".
-                  // Null removes the boolean HTML attribute so the panel is visible.
-                  hidden:
-                    desktop?.required ||
-                    !resourcesReady ||
-                    (nativeMine && !showMinePanel)
-                      ? true
-                      : null,
-                }),
             ),
             panel(
               'team',
@@ -6394,7 +6598,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             'auriga/uac/status',
             15000,
             local,
-            true,
           );
           const hasLocalUac = !!uac?.available;
           const uacSignedIn =
@@ -6831,14 +7034,17 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         const dispose = () => {
           if (disposed) return;
           disposed = true;
-          if (desktopCatalog) verifiedPanel()?.clearCatalog?.(desktopCatalog);
+          destroyPanelState();
+          panelElement?.remove();
+          panelElement = readyBoot = undefined;
+          selectedTab = 'overview';
           controllers.forEach((controller) => controller.abort());
           controllers.clear();
           scripts.forEach((el) => el.cancel());
           scripts.clear();
           timers.forEach(clearTimeout);
           timers.clear();
-          cleanups.reverse().forEach((cleanup) => cleanup());
+          for (const cleanup of cleanups.slice().reverse()) cleanup();
           cleanups.length = 0;
           void stopAppearance().catch(() => {});
           listeners.clear();

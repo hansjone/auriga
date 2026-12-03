@@ -234,11 +234,13 @@ test('async native restart-required is retained on installations refresh', async
   for (let i = 0; i < 100 && f.service.pluginOperation(); ++i)
     await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(f.service.pluginOperation(), null);
+  await f.service.reconcile({ changed: true });
   const row = (await f.service.list()).items[0];
   assert.equal(row.state, 'pending_restart');
   assert.equal(row.nativeRestartRequired, true);
   assert.equal(f.calls.length, 1);
   f.setTarget(undefined);
+  await f.service.reconcile({ changed: true });
   const removed = (await f.service.list()).items[0];
   assert.equal(removed.state, 'removed');
   assert.equal(removed.nativeRestartRequired, undefined);
@@ -428,4 +430,43 @@ test('strict SemVer comparisons (build metadata has no precedence)', () => {
     ['1.2.0-rc.1', '1.2.0'],
   ])
     assert.equal(higherPluginVersion(a, b), false);
+});
+
+// The native inventory must not be scanned once per package, even when the
+// market response declares all exact native identities.
+test('market page projects twelve plugins from one batch native snapshot', async (t) => {
+  const f = catalogFixture(t, undefined, { kind: 'plugin', desktop: false });
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    tenantId: f.who.tenantId,
+    kind: 'plugin',
+    enabled: true,
+    archived: false,
+    defaultVersionId: f.versionId,
+    id: '019a0000-0000-7000-8000-' + String(100 + i).padStart(12, '0'),
+    packageName: 'market-plugin-' + i,
+  }));
+  let batches = 0;
+  const service = catalogService({
+    ...f,
+    home: undefined,
+    privateSkills: {},
+    host: {},
+    pluginHost: resourceHost({
+      get: () => ({
+        listBundles: async () => {
+          batches++;
+          return rows.map((row) => ({
+            name: row.packageName,
+            installed: true,
+            enabled: false,
+            version: '1.0.0',
+          }));
+        },
+        listPlugins: async () => [],
+      }),
+    }),
+  });
+  await service.annotatePluginUpgrades({ items: rows }, 'packages');
+  assert.equal(batches, 1);
+  for (const row of rows) assert.equal(row.localObservation.version, '1.0.0');
 });

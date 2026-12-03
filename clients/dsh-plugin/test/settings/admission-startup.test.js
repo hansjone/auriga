@@ -17,7 +17,7 @@ async function installation(t, preferences) {
     injections = [],
     disposers = [],
     effects = new Map();
-  let hook;
+  const hostEvents = new EventEmitter();
   const native = (req) =>
     req.headers.cookie?.split('; ').includes('native=valid');
   const ctx = {
@@ -46,11 +46,10 @@ async function installation(t, preferences) {
       },
     },
     on(name, callback) {
-      assert.equal(name, 'connection/request');
-      hook = callback;
-      return () => {
-        hook = undefined;
-      };
+      if (name !== 'plugin-manager/changed')
+        assert.equal(name, 'connection/request');
+      hostEvents.on(name, callback);
+      return () => hostEvents.off(name, callback);
     },
     effect(fn, name) {
       const dispose = fn();
@@ -161,8 +160,8 @@ async function installation(t, preferences) {
       401,
     );
     assert.equal(
-      hook,
-      undefined,
+      hostEvents.listenerCount('connection/request'),
+      0,
       'local DSH HTTP is not bound to platform response lifetimes',
     );
   }

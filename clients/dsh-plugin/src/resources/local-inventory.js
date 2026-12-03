@@ -1,9 +1,21 @@
-/** Short-lived, host-local display snapshot. Never cache an authorization decision,
- * cloud receipt or a failed/partial discovery. Invalidated reads cannot repopulate it.
- * @param {()=>ReturnType<typeof localInventory>} load @param {()=>number} [now] */
-export function inventoryReader(load, now = Date.now) {
-  /** @type {ReturnType<typeof localInventory> | undefined} */ let pending;
-  /** @type {Awaited<ReturnType<typeof localInventory>> | undefined} */ let value;
+export const inventoryTtl = 7000;
+
+/** @param {Awaited<ReturnType<typeof localInventory>>} snapshot */
+export function inventoryComplete(snapshot) {
+  return (
+    snapshot.localInventory.plugins === 'available' &&
+    snapshot.localInventory.skills === 'available'
+  );
+}
+
+/** Short-lived read snapshot. An invalidated read cannot repopulate the cache.
+ * @template T
+ * @param {(refresh:boolean)=>Promise<T>} load
+ * @param {()=>number} [now]
+ * @param {(value:T)=>boolean} [cacheable] */
+export function inventoryReader(load, now = Date.now, cacheable = () => true) {
+  /** @type {Promise<T> | undefined} */ let pending;
+  /** @type {T | undefined} */ let value;
   let expires = 0;
   return {
     read(refresh = false) {
@@ -11,15 +23,11 @@ export function inventoryReader(load, now = Date.now) {
       if (!refresh && value && now() < expires) return Promise.resolve(value);
       value = undefined;
       const read = Promise.resolve()
-        .then(load)
+        .then(() => load(refresh))
         .then((snapshot) => {
-          if (
-            pending === read &&
-            snapshot.localInventory.plugins === 'available' &&
-            snapshot.localInventory.skills === 'available'
-          ) {
+          if (pending === read && cacheable(snapshot)) {
             value = snapshot;
-            expires = now() + 30000;
+            expires = now() + inventoryTtl;
           }
           return snapshot;
         })
@@ -37,14 +45,14 @@ export function inventoryReader(load, now = Date.now) {
 
 // Native inventory is read-only and independent of cloud installation receipts.
 // Never publish source URLs, filesystem roots, skill bodies or credentials.
-/** @param {{pluginHost?:any,host?:any,privateSkills?:any}} options */
+/** @param {{pluginHost?:any,host?:any,privateSkills?:any,refresh?:boolean}} options */
 export async function localInventory(options) {
   /** @type {any[]} */ const localResources = [];
   const availability = { plugins: 'unknown', skills: 'unknown' };
   // These read-only sources are independent. Preserve native skill precedence
   // when merging, but do not make each discovery wait for the previous one.
   const [plugins, nativeSkills, privateSkills] = await Promise.allSettled([
-    (async () => options.pluginHost.list())(),
+    (async () => options.pluginHost.list(options.refresh))(),
     (async () => options.host.list())(),
     (async () =>
       options.privateSkills?.list ? options.privateSkills.list() : [])(),
@@ -106,8 +114,8 @@ function project(row, kind) {
   return result;
 }
 /** Observe native package identity from manifest or catalog list summary.
- * @param {any} value @param {any} snapshot */
-export function localObservation(value, snapshot) {
+ * @param {any} value @param {any} snapshot @param {Map<string, any>} [byId] */
+export function localObservation(value, snapshot, byId) {
   const kind = value.kind ?? value.manifest?.kind;
   const packageName =
     value.manifest?.plugin?.packageName ??
@@ -130,9 +138,11 @@ export function localObservation(value, snapshot) {
     )
   )
     return { state: 'unknown' };
-  const row = snapshot.localResources.find(
-    (/** @type {any} */ item) => item.kind === kind && item.name === name,
-  );
+  const row = byId
+    ? byId.get(kind + ':' + name)
+    : snapshot.localResources.find(
+        (/** @type {any} */ item) => item.kind === kind && item.name === name,
+      );
   if (!row)
     return snapshot.localInventory[kind === 'plugin' ? 'plugins' : 'skills'] ===
       'available'

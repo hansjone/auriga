@@ -51,7 +51,7 @@ export function catalogApi({
     )
       refuse('common.unauthenticated');
   }
-  /** @param {string} path @param {{body?:any,etag?:string,key?:string,binary?:boolean,max?:number,form?:FormData,assertCurrent?:()=>Promise<void>}} [options] */
+  /** @param {string} path @param {{body?:any,etag?:string,key?:string,binary?:boolean,max?:number,form?:FormData,assertCurrent?:()=>Promise<void>,checkCurrent?:()=>void}} [options] */
   async function request(
     path,
     {
@@ -62,6 +62,7 @@ export function catalogApi({
       max = 2097152,
       form,
       assertCurrent,
+      checkCurrent,
     } = {},
   ) {
     if (
@@ -75,7 +76,12 @@ export function catalogApi({
     check();
     const response = await resourceStage('platform', () =>
       resourceRequest(runtime, path, {
-        check,
+        check: checkCurrent
+          ? () => {
+              check();
+              checkCurrent();
+            }
+          : check,
         assertCurrent,
         method: body === undefined && !form ? 'GET' : 'POST',
         credentials: 'omit',
@@ -305,11 +311,12 @@ export function catalogApi({
         ref,
       };
     },
-    /** @param {any} report */
-    async report(report) {
+    /** @param {any} report @param {()=>void} [checkCurrent] */
+    async report(report, checkCurrent) {
       requireSchema('UnifiedInstallationReport', report);
       return request(base + '/member/installation-reports', {
         body: report,
+        checkCurrent,
         etag: '"' + report.installationRevision + '"',
       });
     },

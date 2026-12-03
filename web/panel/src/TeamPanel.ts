@@ -1,7 +1,7 @@
 import { messages } from './messages';
 import style from './panel.css?inline';
 import { SkillPanel } from './SkillPanel';
-import { DesktopCatalog } from './desktop-catalog';
+import { catalogStatus, DesktopCatalog } from './desktop-catalog';
 import { element } from './market-ui';
 import { canReadResources, type PanelContext } from './resources';
 
@@ -26,8 +26,10 @@ export class AurigaTeamPanel extends HTMLElement {
     }
     return value;
   }
-  static prefetchCatalog(context: PanelContext) {
-    this.desktopCatalog(context)?.prefetch();
+  static async prefetchCatalog(context: PanelContext) {
+    const catalog = this.desktopCatalog(context);
+    await catalog?.prefetch();
+    return catalogStatus(catalog?.error);
   }
   static resumeCatalog(scope: NonNullable<PanelContext['catalogSession']>) {
     this.suspendedScopes.delete(scope);
@@ -41,12 +43,15 @@ export class AurigaTeamPanel extends HTMLElement {
   static clearCatalog(scope: NonNullable<PanelContext['catalogSession']>) {
     this.desktopCatalogs.get(scope)?.dispose();
     this.desktopCatalogs.delete(scope);
+    this.suspendedScopes.delete(scope);
   }
   private value?: PanelContext;
   private kind: 'plugin' | 'skill' = 'plugin';
   private tab: 'market' | 'mine' = 'market';
   private view?: SkillPanel;
   private viewKey?: string;
+  private hostActive = false;
+  private needsRender = true;
   private content = document.createElement('section');
   private header = element('div', undefined, 'resource-header');
   private tabs = element('nav');
@@ -99,20 +104,43 @@ export class AurigaTeamPanel extends HTMLElement {
         AurigaTeamPanel.clearCatalog(previous.catalogSession);
     } else this.view?.present(value ?? {});
     if (this.isConnected) this.render();
+    else this.needsRender = true;
   }
   connectedCallback() {
-    this.render();
+    if (this.needsRender) this.render();
+    this.view?.resume();
   }
   disconnectedCallback() {
+    this.view?.pause();
+  }
+  destroy() {
     this.view?.dispose();
+    if (this.value?.catalogSession)
+      AurigaTeamPanel.clearCatalog(this.value.catalogSession);
     this.view = undefined;
+    this.viewKey = undefined;
+    this.value = undefined;
+    this.hostActive = false;
+    this.kind = 'plugin';
+    this.tab = 'market';
+    this.content.replaceChildren();
+    this.render();
   }
   showTab(value: 'market' | 'mine') {
-    if (this.tab === value) return;
+    const starting =
+      !this.hostActive &&
+      this.getAttribute('tabs') === 'host' &&
+      this.value?.mode === 'connect';
+    this.hostActive = true;
+    if (this.tab === value && !starting) {
+      this.view?.revalidate();
+      return;
+    }
     this.tab = value;
     this.render();
   }
   private render() {
+    this.needsRender = false;
     const text =
       messages[this.value?.locale?.startsWith('en') ? 'en' : 'zh-CN'];
     if (this.value?.theme) this.root.dataset.theme = this.value.theme;
@@ -196,6 +224,12 @@ export class AurigaTeamPanel extends HTMLElement {
       this.root.append(notice);
       return;
     }
+    if (
+      this.value?.mode === 'connect' &&
+      this.getAttribute('tabs') === 'host' &&
+      !this.hostActive
+    )
+      return;
     this.root.append(this.content);
     const key = this.tab === 'market' ? 'market' : 'mine:' + this.kind;
     if (!this.view || this.viewKey !== key) {

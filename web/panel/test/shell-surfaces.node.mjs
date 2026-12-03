@@ -531,8 +531,9 @@ test('opening, refreshing and closing host settings preserves main resource elem
       assert.equal(main.root.querySelector('auriga-team-panel'), panel);
     }
     main.close();
-    assert.equal(panel.context, undefined);
+    assert.equal(panel.context, context);
     host.dispose();
+    assert.equal(panel.context, undefined);
   } finally {
     host.close();
   }
@@ -603,20 +604,19 @@ for (const [status, code, text] of [
     }
   });
 
-test('retry uses a new request; old completion after settings close cannot update the next opening', async () => {
+test('retry uses a new request; an aborted bootstrap cannot replace the next opening', async () => {
   let calls = 0,
     late,
     oldSignal;
   const host = surfaceHost(async (_url, init) => {
     if (!new URL(_url).pathname.endsWith('/bootstrap'))
       return response(200, { loggedIn: false, connected: false });
-    // Call 1 is the main surface; settings in its tab bootstraps next.
     calls++;
-    if (calls === 2)
+    if (calls === 1)
       throw Object.assign(new Error('private failure'), {
         reason: 'private-token https://private.example.com',
       });
-    if (calls === 3) {
+    if (calls === 2) {
       oldSignal = init.signal;
       return new Promise((resolve) => {
         late = resolve;
@@ -625,15 +625,17 @@ test('retry uses a new request; old completion after settings close cannot updat
     return response();
   });
   try {
-    const first = await openSettings(host);
+    const first = host.mount('main');
     await flush();
     assert.doesNotMatch(
       first.root.textContent,
       /private-token|private\.example/,
     );
+    first.root.querySelector('#auriga-tab-market').click();
+    await flush();
     button(first.root, '重试').click();
     await flush();
-    assert.equal(calls, 3);
+    assert.equal(calls, 2);
     first.close();
     assert.equal(oldSignal.aborted, true);
     const next = await openSettings(host);
@@ -844,6 +846,7 @@ test('a different manifest or source cannot reuse an already defined panel const
     assert.ok(local.root.querySelector('auriga-team-panel'));
     local.close();
     active = boot();
+    host.reapply();
     const managed = host.mount('main');
     await flush();
     assert.match(managed.root.textContent, /界面清单验证未通过/);
@@ -865,14 +868,9 @@ test('review M1: the same trusted module can share pending work and reuse its ex
     assert.equal(scripts.length, 1);
     const Constructor = host.completeScript(scripts[0]);
     await flush();
-    assert.equal(
-      a.root.querySelector('auriga-team-panel').constructor,
-      Constructor,
-    );
-    assert.equal(
-      b.root.querySelector('auriga-team-panel').constructor,
-      Constructor,
-    );
+    const panels = host.document.querySelectorAll('auriga-team-panel');
+    assert.equal(panels.length, 1);
+    assert.equal(panels[0].constructor, Constructor);
     assert.equal(host.moduleImports.length, 1);
     assert.equal(host.moduleImports[0], scripts[0].src);
     a.close();
@@ -958,14 +956,9 @@ test('review M1: a same-identity waiter arriving after definition still waits fo
     await flush();
     resolveModule(Trusted);
     await flush();
-    assert.equal(
-      a.root.querySelector('auriga-team-panel').constructor,
-      Trusted,
-    );
-    assert.equal(
-      b.root.querySelector('auriga-team-panel').constructor,
-      Trusted,
-    );
+    const panels = host.document.querySelectorAll('auriga-team-panel');
+    assert.equal(panels.length, 1);
+    assert.equal(panels[0].constructor, Trusted);
     assert.equal(host.moduleImports.length, 1);
     a.close();
     b.close();
@@ -1154,6 +1147,152 @@ test('resource tabs expose the trusted element with React 18 attribute semantics
   } finally {
     main?.close();
     host.dispose();
+    host.close();
+  }
+});
+
+test('Auriga reopens the selected tab with the same trusted panel and bootstrap', async () => {
+  let reads = 0;
+  const host = surfaceHost(async (url) => {
+    if (String(url).endsWith('/auriga/bootstrap')) reads++;
+    return response(200, boot());
+  });
+  try {
+    const first = host.mount('main');
+    await flush();
+    const panel = first.root.querySelector('auriga-team-panel');
+    let destroyed = 0;
+    panel.destroy = () => destroyed++;
+    first.root.querySelector('#auriga-tab-market').click();
+    await flush();
+    const before = reads;
+    first.close();
+    assert.equal(panel.isConnected, false);
+    assert.ok(panel.context);
+    const second = host.mount('main');
+    await flush();
+    assert.equal(second.root.querySelector('auriga-team-panel'), panel);
+    assert.equal(
+      second.root.querySelector('#auriga-panel-market').hidden,
+      false,
+    );
+    assert.equal(reads, before);
+    second.close();
+    host.dispose();
+    assert.equal(destroyed, 1);
+  } finally {
+    host.close();
+  }
+});
+
+test('shared status polling debounces timeouts and fences explicit denial', async () => {
+  let reads = 0;
+  let outcome = 'ok';
+  let suspensions = 0;
+  const value = {
+    ...boot(),
+    mode: 'connect',
+    status: 'connected',
+    connection: { connected: true },
+    localPanel: {
+      source: 'package',
+      version: '2.4.6',
+      entry: 'auriga/local-panel.js',
+      integrity: 'sha384-YQ==',
+    },
+    fetchBase: null,
+  };
+  const host = surfaceHost(
+    async (url, init) => {
+      if (!String(url).endsWith('/auriga/shell/status'))
+        return response(200, value);
+      reads++;
+      if (outcome === 'timeout') {
+        return new Promise((_, reject) =>
+          init.signal.addEventListener(
+            'abort',
+            () => reject(new Error('timeout')),
+            { once: true },
+          ),
+        );
+      }
+      if (outcome === 'denied') return response(401);
+      if (outcome === 'forbidden') return response(403);
+      return response(200, {
+        loggedIn: true,
+        connected: true,
+        communication: 'ready',
+        platform: 'authenticated',
+        account: { subject: 'fixture-member', displayName: 'Example Member' },
+      });
+    },
+    { accountLauncher: true, url: 'http://localhost:7000/' },
+  );
+  Object.defineProperty(host.document, 'hidden', {
+    configurable: true,
+    value: false,
+  });
+  try {
+    const main = host.mount('main');
+    const launcher = host.mount('settings.launcher');
+    await flush();
+    host.window.customElements.get('auriga-team-panel').suspendCatalog = () =>
+      suspensions++;
+    assert.equal(reads, 1);
+    const settings = await openSettings(main);
+    await flush();
+    assert.equal(reads, 1);
+    main.root.querySelector('#auriga-tab-team').click();
+    await flush();
+    const team = () =>
+      main.root.querySelector('#auriga-panel-team').textContent;
+    assert.match(team(), /auriga_list_endpoints/);
+    outcome = 'timeout';
+    for (let failure = 1; failure <= 3; failure++) {
+      host.expire(4000);
+      host.expire(5000);
+      await flush();
+      assert.equal(reads, failure + 1);
+      assert.equal(team().includes('auriga_list_endpoints'), failure < 3);
+      assert.equal(suspensions, 0);
+    }
+    outcome = 'denied';
+    host.expire(4000);
+    await flush();
+    assert.equal(suspensions, 1);
+    outcome = 'ok';
+    host.expire(4000);
+    await flush();
+    assert.match(team(), /auriga_list_endpoints/);
+    outcome = 'forbidden';
+    host.expire(4000);
+    await flush();
+    assert.equal(suspensions, 2);
+
+    const visibility = (hidden) => {
+      Object.defineProperty(host.document, 'hidden', {
+        configurable: true,
+        value: hidden,
+      });
+      host.document.dispatchEvent(new host.window.Event('visibilitychange'));
+    };
+    const beforeHidden = reads;
+    visibility(true);
+    host.expire(4000);
+    await flush();
+    assert.equal(reads, beforeHidden);
+    host.expire(15000);
+    await flush();
+    assert.equal(reads, beforeHidden + 1);
+    visibility(false);
+    await flush();
+    assert.equal(reads, beforeHidden + 2);
+    settings.close();
+    launcher.close();
+    main.close();
+    host.dispose();
+    assert.equal(host.counts.timers.size, 0);
+  } finally {
     host.close();
   }
 });

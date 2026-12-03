@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  inventoryComplete,
   inventoryReader,
+  inventoryTtl,
   localInventory,
   localObservation,
 } from '../../src/resources/local-inventory.js';
@@ -23,12 +25,13 @@ test('host inventory coalesces scans, expires, and never caches incomplete or in
       },
     }),
     () => clock,
+    inventoryComplete,
   );
   const warm = reader.read();
   assert.equal(reader.read(true), warm);
   const first = await warm;
   assert.equal(await reader.read(), first);
-  clock = 30000;
+  clock = inventoryTtl;
   assert.notEqual(await reader.read(), first);
   const stale = reader.read(true);
   reader.invalidate();
@@ -447,4 +450,50 @@ test('upgrade intent is a protected desktop-only action; upstream market flags c
     calls.map(([input, defer]) => [JSON.parse(JSON.stringify(input)), defer]),
     [[body, true]],
   );
+});
+
+test('native writes and identity generation changes invalidate the shared batch', async (t) => {
+  const f = catalogFixture(t, undefined, { desktop: false });
+  let generation = 'a';
+  f.runtime.catalogGeneration = () => generation;
+  let batches = 0;
+  let changed;
+  const route = catalogRoutes({
+    ...f,
+    ctx: {
+      ...ctx,
+      on(event, listener) {
+        if (event === 'plugin-manager/changed') changed = listener;
+      },
+      pluginManager: {
+        ...ctx.pluginManager,
+        listBundles: async () => {
+          batches++;
+          return ctx.pluginManager.listBundles();
+        },
+      },
+    },
+  });
+  const read = async () => {
+    const res = response();
+    await route(
+      {
+        method: 'GET',
+        url: '/auriga/resources/catalog/local-inventory',
+        headers: {},
+      },
+      res,
+    );
+    assert.equal(res.status, 200);
+    assert.ok(res.value.localResources.some((row) => row.name === 'cnms'));
+  };
+  await Promise.all([read(), read(), read()]);
+  await read();
+  assert.equal(batches, 1);
+  changed();
+  await read();
+  assert.equal(batches, 2);
+  generation = 'b';
+  await read();
+  assert.equal(batches, 3);
 });

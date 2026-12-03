@@ -412,7 +412,8 @@ export function marketQueryKey(query: MarketListQuery) {
   ]);
 }
 
-const marketCacheMaxAge = 300_000;
+const marketCacheMaxAge = 60_000;
+const versionCacheMaxAge = 300_000;
 const marketCacheLimit = 24;
 const versionCacheLimit = 64;
 
@@ -544,10 +545,11 @@ export class DesktopCatalog {
   private lastQuery?: MarketListQuery;
   private marketPages = new Map<string, { page: MarketPage; at: number }>();
 
-  private cachedPage(query: MarketListQuery) {
+  private cachedPage(query: MarketListQuery, allowExpired = false) {
     const now = Date.now();
     const entry = this.marketPages.get(marketQueryKey(query));
-    if (entry && now - entry.at < marketCacheMaxAge) return entry.page;
+    if (entry && (allowExpired || now - entry.at < marketCacheMaxAge))
+      return entry.page;
     // When the unfiltered catalog already fits on a single page (e.g. a few
     // skills/plugins), derive kind-filtered views locally with zero network round-trips.
     if (query.kind && query.page === 1) {
@@ -555,7 +557,7 @@ export class DesktopCatalog {
       const allEntry = this.marketPages.get(allKey);
       if (
         allEntry &&
-        now - allEntry.at < marketCacheMaxAge &&
+        (allowExpired || now - allEntry.at < marketCacheMaxAge) &&
         allEntry.page.total <= allEntry.page.packages.length
       ) {
         const packages = allEntry.page.packages.filter(
@@ -677,7 +679,7 @@ export class DesktopCatalog {
     )
       return this.previewNavigation.page;
     if (this.stale) return this.marketPages.get(key)?.page;
-    return this.cachedPage(query);
+    return this.cachedPage(query, true);
   }
 
   private rememberPage(page: MarketPage, at = Date.now()) {
@@ -717,12 +719,16 @@ export class DesktopCatalog {
 
   prefetch() {
     if (!this.started)
-      void this.refresh(undefined, {
-        page: 1,
-        pageSize: 12,
-        search: '',
-        sort: '',
-      });
+      return this.refresh(
+        undefined,
+        {
+          page: 1,
+          pageSize: 12,
+          search: '',
+          sort: '',
+        },
+        false,
+      );
   }
 
   dispose() {
@@ -1173,22 +1179,26 @@ export class DesktopCatalog {
     return installations;
   }
 
-  private queuedWork?: (signal: AbortSignal) => Promise<void>;
+  private queuedWork?: {
+    work: (signal: AbortSignal) => Promise<void>;
+    silent: boolean;
+  };
 
   private readOperation?: AbortController;
 
   private async run(
     work: (signal: AbortSignal) => Promise<void>,
     background = false,
+    silent = false,
   ) {
     if (this.lifetime.signal.aborted || this.suspended) return;
     if (this.readOperation || this.loading || this.mutating) {
-      this.queuedWork = work;
+      this.queuedWork = { work, silent };
       return;
     }
     if (!background) {
       this.stopSync();
-      this.loading = true;
+      this.loading = !silent;
     } else this.syncState = 'syncing';
     const lifetime = this.lifetime.signal;
     const operation = new AbortController();
@@ -1229,7 +1239,8 @@ export class DesktopCatalog {
       const next = this.queuedWork;
       this.queuedWork = undefined;
       if (!next || this.error) this.emit();
-      if (next && !lifetime.aborted) void this.run(next);
+      if (next && !lifetime.aborted)
+        void this.run(next.work, false, next.silent);
     }
   }
 
@@ -1386,7 +1397,9 @@ export class DesktopCatalog {
     query?: MarketListQuery,
     force = true,
   ) {
+    if (this.lifetime.signal.aborted || this.suspended) return;
     this.started = true;
+    let silent = false;
     // A list navigation does not change installed resources. Initial and
     // explicit refreshes still load both snapshots atomically.
     if (
@@ -1398,14 +1411,15 @@ export class DesktopCatalog {
       !this.error &&
       !this.stale
     ) {
-      const cached = this.cachedPage(query);
+      const cached = this.cachedPage(query, true);
       if (cached && this.snapshot) {
         this.lastQuery = query;
         if (cached !== this.snapshot.marketPage) {
           this.snapshot = { ...this.snapshot, marketPage: cached };
+          this.emit();
         }
-        this.emit();
-        return;
+        if (this.cachedPage(query)) return;
+        silent = true;
       }
     }
     // Reconciliation retries reuse the completed market half of this read;
@@ -1415,7 +1429,7 @@ export class DesktopCatalog {
       !force && query && this.previewNavigation?.key === marketQueryKey(query)
         ? this.previewNavigation
         : undefined;
-    await this.run(async (signal) => {
+    const work = async (signal: AbortSignal) => {
       // Independent host route: neither market nor cloud ledger can block native facts.
       if (force || this.stale || !this.snapshot)
         void this.readNativeInventory();
@@ -1528,7 +1542,7 @@ export class DesktopCatalog {
             ),
           ),
         });
-        const shouldClearVersions = force || this.stale || !cached;
+        const shouldClearVersions = force || this.stale;
         if (force || this.stale) this.marketPages.clear();
         if (!cached) this.rememberPage(marketPage);
         this.stale = false;
@@ -1630,7 +1644,8 @@ export class DesktopCatalog {
         this.versions.set(current.id, details);
       this.readPluginSelection(installations);
       if (this.waitingForPlugin) this.observePlugin();
-    });
+    };
+    await this.run(work, false, silent);
   }
 
   /** Keep identity-checked local inventory when only the market side is down. */
@@ -1716,7 +1731,7 @@ export class DesktopCatalog {
     const existing = this.versions.get(pack.id);
     const cachedAt = this.versionCachedAt.get(pack.id);
     const fresh =
-      cachedAt === undefined || Date.now() - cachedAt < marketCacheMaxAge;
+      cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
     if (existing && (fresh || this.stale || this.suspended)) return existing;
     if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
@@ -1731,10 +1746,10 @@ export class DesktopCatalog {
     return result;
   }
 
-  async star(pack: SkillPackage) {
+  async star(pack: SkillPackage, selected?: SkillPackage) {
     const market = pack.market;
     if (!market) return;
-    await this.mutate(async (signal) => {
+    const changed = await this.mutate(async (signal) => {
       const result = validateStar(
         await catalogRequest(
           this.fetch,
@@ -1752,6 +1767,7 @@ export class DesktopCatalog {
       const listing = this.snapshot.market.plugin;
       const marketPage = this.snapshot.marketPage;
       this.marketPages.clear();
+      this.refreshes.clear();
       this.snapshot = {
         ...this.snapshot,
         market: {
@@ -1768,7 +1784,9 @@ export class DesktopCatalog {
             }
           : marketPage,
       };
+      return true;
     });
+    if (changed && this.lastQuery) await this.refresh(selected);
   }
 
   async act<T extends Action>(body: T, kind: Kind) {
@@ -1891,7 +1909,8 @@ export class DesktopCatalog {
       const next = this.queuedWork;
       this.queuedWork = undefined;
       this.emit();
-      if (next && !this.lifetime.signal.aborted) void this.run(next);
+      if (next && !this.lifetime.signal.aborted)
+        void this.run(next.work, false, next.silent);
     }
   }
 

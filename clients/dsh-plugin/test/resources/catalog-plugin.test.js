@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setImmediate } from 'node:timers/promises';
 import { resourceHost } from '../../src/resources/host.js';
 import { catalogFixture } from './catalog-fixture.js';
 import { catalogService } from './broker-fixture.js';
@@ -78,6 +79,7 @@ test('only explicit install downloads and installs; list and restart never repai
   assert.deepEqual(f.calls, ['install']);
   assert.equal(afterInstall?.items[0]?.state, 'applied');
   f.setActual({ state: 'not_installed', installed: false });
+  await f.service.reconcile({ changed: true });
   const listed = await f.service.list();
   assert.equal(listed.items[0].pluginObservation.state, 'not_installed');
   assert.equal(listed.items[0].state, 'removed');
@@ -95,6 +97,7 @@ test('unknown inventory does not report removed or trust an old installation cla
   const f = setup(t);
   f.setRow({ ...f.getRow(), state: 'applied' });
   f.setActual({ state: 'unknown' });
+  await f.service.reconcile({ changed: true });
   const value = await f.service.list();
   assert.equal(value.items[0].pluginObservation.state, 'unknown');
   assert.equal(value.items[0].state, 'applied');
@@ -115,6 +118,7 @@ test('cloud policy and revoked selection never disable or remove native plugins'
   });
   f.resource.desiredState = 'REMOVED';
   f.resource.enabled = false;
+  await f.service.reconcile({ changed: true });
   const value = await f.service.list();
   assert.equal(value.items[0].state, 'disabled');
   assert.deepEqual(value.blockedPersonalPlugins, []);
@@ -144,7 +148,13 @@ test('native adapter exposes inventory/observe/install and lets native installat
       },
     }),
   });
-  assert.deepEqual(Object.keys(host).sort(), ['install', 'list', 'observe']);
+  assert.deepEqual(Object.keys(host).sort(), [
+    'install',
+    'invalidate',
+    'list',
+    'observe',
+    'snapshot',
+  ]);
   await host.install(join(tmpdir(), 'example.tgz'), 'example');
   assert.equal(calls.length, 1);
   assert.equal(Object.hasOwn(calls[0].options, 'enabled'), false);
@@ -211,7 +221,7 @@ for (const observation of [
     async (t) => {
       const f = setup(t);
       f.setActual(observation);
-      await f.service.list();
+      await f.service.reconcile({ changed: true });
       assert.equal(
         f.requests.some((r) => r.path.endsWith('installation-reports')),
         false,
@@ -314,6 +324,7 @@ test('plugin observation works without storage but explicit install fails closed
     host: {},
     pluginHost: f.pluginHost,
   });
+  await service.reconcile({ changed: true });
   assert.equal(
     (await service.list()).items[0].pluginObservation.state,
     'not_installed',
@@ -385,3 +396,123 @@ test('native restart-required is retained even when native inventory has not app
   assert.equal(result.installation.nativeRestartRequired, true);
   assert.equal(result.installation.pluginObservation.state, 'not_installed');
 });
+
+test('plugin ledger list returns while native reconciliation is still pending', async (t) => {
+  const f = catalogFixture(t, undefined, { kind: 'plugin', desktop: false });
+  let release;
+  let entered;
+  const waiting = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const service = catalogService({
+    ...f,
+    home: undefined,
+    privateSkills: {},
+    host: {},
+    pluginHost: {
+      observe: async () => {
+        if (release) return { state: 'unknown' };
+        entered();
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      },
+    },
+  });
+  const listing = service.list();
+  try {
+    await waiting;
+    const winner = await Promise.race([
+      listing.then(() => 'list'),
+      setImmediate('native-blocked'),
+    ]);
+    assert.equal(winner, 'list');
+  } finally {
+    release?.({ state: 'unknown' });
+    await listing;
+    await service.reconcile({ changed: true });
+  }
+});
+
+for (const keepIdentity of [true, false])
+  test(
+    keepIdentity
+      ? 'background reporting converges after native removal overtakes an in-flight report'
+      : 'an invalidated background report cannot reconcile after identity closes',
+    async (t) => {
+      const f = catalogFixture(t, undefined, {
+        kind: 'plugin',
+        desktop: false,
+      });
+      // The pre-dispatch ledger already said removed. Reusing that snapshot
+      // would suppress the correction after the delayed applied report lands.
+      f.setRow({ ...f.getRow(), state: 'removed' });
+      const outbound = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const reconciled = Promise.withResolvers();
+      const reports = [];
+      let installed = true;
+      let ledgerReads = 0;
+      const service = catalogService({
+        ...f,
+        home: undefined,
+        privateSkills: {},
+        host: {},
+        pluginHost: {
+          observe: async () =>
+            installed
+              ? {
+                  state: 'installed',
+                  installed: true,
+                  enabled: true,
+                  active: true,
+                  version: f.manifest.version,
+                }
+              : { state: 'not_installed', installed: false },
+        },
+        fetchImpl: async (url, init) => {
+          if (url.pathname.endsWith('/member/installations')) ledgerReads++;
+          if (!url.pathname.endsWith('/installation-reports'))
+            return f.fetchImpl(url, init);
+          const { state } = JSON.parse(init.body);
+          reports.push(state);
+          if (state === 'applied') {
+            outbound.resolve();
+            await release.promise;
+          }
+          const response = await f.fetchImpl(url, init);
+          if (state === 'removed') reconciled.resolve();
+          return response;
+        },
+      });
+      try {
+        await service.list();
+        assert.equal(
+          await Promise.race([
+            outbound.promise.then(() => true),
+            setImmediate(false),
+          ]),
+          true,
+        );
+        installed = false;
+        service.invalidatePluginSync();
+        if (!keepIdentity) f.setCurrent(undefined);
+        release.resolve();
+        assert.equal(
+          await Promise.race([
+            reconciled.promise.then(() => true),
+            setImmediate(false),
+          ]),
+          keepIdentity,
+        );
+        assert.deepEqual(
+          reports,
+          keepIdentity ? ['applied', 'removed'] : ['applied'],
+        );
+        assert.equal(f.getRow().state, keepIdentity ? 'removed' : 'applied');
+        assert.equal(ledgerReads, keepIdentity ? 2 : 1);
+      } finally {
+        release.resolve();
+      }
+    },
+  );
