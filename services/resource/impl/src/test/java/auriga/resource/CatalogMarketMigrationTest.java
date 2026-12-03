@@ -8,7 +8,6 @@ import auriga.resource.persistence.ResourceStore;
 import auriga.testsupport.PostgresExtension;
 import java.util.UUID;
 import java.util.concurrent.*;
-import java.util.concurrent.locks.LockSupport;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -91,6 +90,7 @@ class CatalogMarketMigrationTest {
             first.write(
                 () -> {
                   first.cloud();
+                  first.desktop(UuidV7.next(), "applied", true);
                   throw new IllegalStateException("rollback");
                 }));
     first.counts(3, 1);
@@ -150,7 +150,6 @@ class CatalogMarketMigrationTest {
           fixture.star(oldAccount);
         });
 
-    var insertionBackend = new CompletableFuture<Integer>();
     interleave(
         () ->
             fixture.write(
@@ -163,16 +162,17 @@ class CatalogMarketMigrationTest {
                           fixture.pkg,
                           client));
                   barrier();
-                  awaitBlockedBy(fixture.jdbc, insertionBackend.join(), fixture.backendPid());
+                  barrier();
                 }),
         () ->
             fixture.write(
                 () -> {
-                  insertionBackend.complete(fixture.backendPid());
                   barrier();
                   fixture.desktop(client, "disabled", true);
+                  barrier();
                 }));
     fixture.counts(1, 1);
+    fixture.write(() -> assertEquals(1, fixture.pendingReports(client)));
 
     interleave(
         () ->
@@ -196,15 +196,100 @@ class CatalogMarketMigrationTest {
     fixture.counts(1, 1);
   }
 
-  private static void awaitBlockedBy(JdbcTemplate jdbc, int waiter, int blocker) {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    do {
-      if (Boolean.TRUE.equals(
-          jdbc.queryForObject(
-              "SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, blocker, waiter))) return;
-      LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
-    } while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted());
-    fail("Replacement report never waited for the deleting transaction");
+  @Test
+  void sameClientAcrossOwnersCommitsOppositePackageUpdates() throws Exception {
+    var a = new Fixture(first.jdbc, first.tx);
+    var b = new Fixture(first.jdbc, first.tx, a.tenant);
+    var client = UuidV7.next();
+    var owner1 = UuidV7.next();
+    var owner2 = UuidV7.next();
+    a.write(
+        () -> {
+          for (var pkg : new Fixture[] {a, b}) {
+            var version2 = UuidV7.next();
+            pkg.seed();
+            pkg.seedVersion(version2, "2.0.0");
+            pkg.desktop(client, owner1, "removed", false, pkg.version);
+            pkg.desktop(client, owner2, "removed", false, version2);
+          }
+        });
+
+    interleave(
+        () ->
+            a.write(
+                () -> {
+                  a.reportDesktop(client, owner1, true);
+                  barrier();
+                  b.reportDesktop(client, owner1, true);
+                  barrier();
+                }),
+        () ->
+            b.write(
+                () -> {
+                  b.reportDesktop(client, owner2, true);
+                  barrier();
+                  a.reportDesktop(client, owner2, true);
+                  barrier();
+                }));
+
+    for (var pkg : new Fixture[] {a, b}) {
+      pkg.counts(1, 0);
+      pkg.write(
+          () -> {
+            var counts =
+                pkg.jdbc.queryForMap(
+                    """
+            SELECT count(DISTINCT version_id) AS versions, count(DISTINCT client_id) AS clients
+            FROM resource.catalog_installation
+            WHERE tenant_id=? AND package_id=? AND market_installed
+            """,
+                    pkg.tenant,
+                    pkg.pkg);
+            assertEquals(2L, counts.get("versions"));
+            assertEquals(1L, counts.get("clients"));
+          });
+    }
+
+    a.write(
+        () -> {
+          assertEquals(1, a.pendingReports(client));
+          assertEquals(1, b.pendingReports(client));
+          a.reportDesktop(client, owner1, false);
+          b.reportDesktop(client, owner1, false);
+          assertEquals(0, a.pendingReports(client));
+          assertEquals(0, b.pendingReports(client));
+        });
+    a.counts(1, 0);
+    b.counts(1, 0);
+
+    interleave(
+        () ->
+            a.write(
+                () -> {
+                  a.star(owner1);
+                  barrier();
+                  barrier();
+                }),
+        () ->
+            a.write(
+                () -> {
+                  barrier();
+                  a.reportDesktop(client, owner2, false);
+                  barrier();
+                }));
+    a.counts(0, 1);
+    a.write(() -> assertEquals(1, a.pendingReports(client)));
+    second.write(() -> assertEquals(0, a.pendingReports(client)));
+
+    a.write(
+        () -> {
+          a.star(owner2);
+          b.reportDesktop(client, owner2, false);
+          assertEquals(0, a.pendingReports(client));
+          assertEquals(0, b.pendingReports(client));
+        });
+    a.counts(0, 2);
+    b.counts(0, 0);
   }
 
   @ParameterizedTest
@@ -349,6 +434,10 @@ class CatalogMarketMigrationTest {
     }
 
     void desktop(UUID client, String state, Boolean active, UUID version) {
+      desktop(client, UuidV7.next(), state, active, version);
+    }
+
+    void desktop(UUID client, UUID reportOwner, String state, Boolean active, UUID version) {
       jdbc.update(
           """
           INSERT INTO resource.catalog_installation(id,tenant_id,owner_id,client_id,package_id,
@@ -357,7 +446,7 @@ class CatalogMarketMigrationTest {
           """,
           UuidV7.next(),
           tenant,
-          UuidV7.next(),
+          reportOwner,
           client,
           pkg,
           version,
@@ -407,6 +496,21 @@ class CatalogMarketMigrationTest {
               source));
     }
 
+    void reportDesktop(UUID client, UUID reportOwner, boolean active) {
+      assertEquals(
+          1,
+          jdbc.update(
+              """
+          UPDATE resource.catalog_installation SET market_installed=?
+          WHERE tenant_id=? AND package_id=? AND client_id=? AND owner_id=?
+          """,
+              active,
+              tenant,
+              pkg,
+              client,
+              reportOwner));
+    }
+
     void star(UUID account) {
       jdbc.update(
           """
@@ -417,8 +521,16 @@ class CatalogMarketMigrationTest {
           account);
     }
 
-    int backendPid() {
-      return jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+    int pendingReports(UUID client) {
+      return jdbc.queryForObject(
+          """
+          SELECT count(*) FROM resource.catalog_market_delta
+          WHERE tenant_id=? AND package_id=? AND client_id=?
+          """,
+          Integer.class,
+          tenant,
+          pkg,
+          client);
     }
 
     void counts(long installs, long stars) {

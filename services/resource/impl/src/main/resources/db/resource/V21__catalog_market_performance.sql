@@ -15,14 +15,20 @@ CREATE TABLE catalog_market_desktop_client (
     active_reports integer NOT NULL CHECK (active_reports >= 0),
     PRIMARY KEY (tenant_id, package_id, client_id),
     FOREIGN KEY (tenant_id, package_id) REFERENCES catalog_market_total(tenant_id, package_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE catalog_market_delta (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id uuid NOT NULL,
     package_id uuid NOT NULL,
+    client_id uuid,
     installation_delta integer NOT NULL,
     star_delta integer NOT NULL,
+    report_delta integer NOT NULL,
+    CHECK ((client_id IS NULL AND report_delta = 0) OR
+           (client_id IS NOT NULL AND installation_delta = 0 AND star_delta = 0
+               AND report_delta IN (-1, 1))),
     FOREIGN KEY (tenant_id, package_id) REFERENCES catalog_market_total(tenant_id, package_id)
         ON DELETE CASCADE
 );
@@ -73,14 +79,23 @@ ALTER TABLE catalog_installation ENABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_package ENABLE ROW LEVEL SECURITY;
 
 CREATE VIEW catalog_market_count WITH (security_invoker = true) AS
+WITH pending AS (
+    SELECT tenant_id, package_id, client_id, sum(installation_delta) AS installs,
+           sum(star_delta) AS stars, sum(report_delta) AS reports
+    FROM catalog_market_delta GROUP BY tenant_id, package_id, client_id
+), adjustments AS (
+    SELECT p.tenant_id, p.package_id,
+           sum(p.installs + ((coalesce(c.active_reports, 0) + p.reports) > 0)::integer
+                          - (coalesce(c.active_reports, 0) > 0)::integer)::bigint AS installs,
+           sum(p.stars)::bigint AS stars
+    FROM pending p LEFT JOIN catalog_market_desktop_client c USING (tenant_id, package_id, client_id)
+    GROUP BY p.tenant_id, p.package_id
+)
 SELECT t.tenant_id, t.package_id,
        t.installation_count + coalesce(d.installs, 0) AS installation_count,
        t.star_count + coalesce(d.stars, 0) AS star_count
 FROM catalog_market_total t
-LEFT JOIN (
-    SELECT tenant_id, package_id, sum(installation_delta) AS installs, sum(star_delta) AS stars
-    FROM catalog_market_delta GROUP BY tenant_id, package_id
-) d USING (tenant_id, package_id);
+LEFT JOIN adjustments d USING (tenant_id, package_id);
 
 CREATE FUNCTION catalog_market_package_created()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
@@ -94,26 +109,51 @@ $$;
 CREATE TRIGGER catalog_market_package_created
     AFTER INSERT ON catalog_package FOR EACH ROW EXECUTE FUNCTION catalog_market_package_created();
 
-CREATE FUNCTION catalog_market_record_delta(tid uuid, pkg uuid, installs integer, stars integer)
+CREATE FUNCTION catalog_market_record_delta(tid uuid, pkg uuid, installs integer, stars integer,
+    client uuid DEFAULT NULL, reports integer DEFAULT 0)
 RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
-    INSERT INTO resource.catalog_market_delta (tenant_id, package_id, installation_delta, star_delta)
-    VALUES (tid, pkg, installs, stars);
+    INSERT INTO resource.catalog_market_delta
+        (tenant_id, package_id, client_id, installation_delta, star_delta, report_delta)
+    VALUES (tid, pkg, client, installs, stars, reports);
 
-    -- Different sources can write the same packages in opposite orders. Never wait for
-    -- a rollup lock. Its NO KEY UPDATE mode also leaves the delta's foreign key checks free.
+    -- This is the sole rollup lock for both totals and desktop client rows. Appending a
+    -- delta only takes a compatible foreign-key KEY SHARE lock, even for a shared client.
     PERFORM 1 FROM resource.catalog_market_total
     WHERE tenant_id = tid AND package_id = pkg FOR NO KEY UPDATE SKIP LOCKED;
     IF NOT FOUND THEN RETURN; END IF;
 
-    -- Only the owner of the rollup lock deletes deltas. The exact read view also includes
-    -- deltas which were invisible to this writer or whose writer skipped the rollup.
+    -- Delete only visible deltas. Changes committed by competing writers are either
+    -- folded here or left for the exact read view and the next rollup.
     WITH applied AS (
         DELETE FROM resource.catalog_market_delta
         WHERE tenant_id = tid AND package_id = pkg
-        RETURNING installation_delta, star_delta
+        RETURNING client_id, installation_delta, star_delta, report_delta
+    ), client_changes AS (
+        SELECT a.client_id, coalesce(c.active_reports, 0) AS before_reports,
+               coalesce(c.active_reports, 0) + sum(a.report_delta) AS after_reports
+        FROM applied a
+        LEFT JOIN resource.catalog_market_desktop_client c
+            ON c.tenant_id = tid AND c.package_id = pkg AND c.client_id = a.client_id
+        WHERE a.client_id IS NOT NULL
+        GROUP BY a.client_id, c.active_reports
+    ), saved_clients AS (
+        INSERT INTO resource.catalog_market_desktop_client
+            (tenant_id, package_id, client_id, active_reports)
+        SELECT tid, pkg, client_id, after_reports FROM client_changes WHERE after_reports <> 0
+        ON CONFLICT (tenant_id, package_id, client_id)
+            DO UPDATE SET active_reports = EXCLUDED.active_reports
+    ), removed_clients AS (
+        DELETE FROM resource.catalog_market_desktop_client c
+        USING client_changes a
+        WHERE c.tenant_id = tid AND c.package_id = pkg AND c.client_id = a.client_id
+          AND a.after_reports = 0
     ), sum_applied AS (
-        SELECT sum(installation_delta) AS installs, sum(star_delta) AS stars FROM applied
+        SELECT coalesce(sum(installation_delta), 0) + (
+            SELECT coalesce(sum((after_reports > 0)::integer - (before_reports > 0)::integer), 0)
+            FROM client_changes
+        ) AS installs, coalesce(sum(star_delta), 0) AS stars
+        FROM applied
     )
     UPDATE resource.catalog_market_total t
     SET installation_count = t.installation_count + s.installs,
@@ -130,30 +170,12 @@ CREATE INDEX catalog_market_released ON catalog_version (tenant_id, package_id)
 
 CREATE FUNCTION catalog_market_installation_delta(tid uuid, pkg uuid, client uuid, delta integer)
 RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
-DECLARE
-    reports integer;
 BEGIN
-    IF client IS NOT NULL THEN
-        -- Atomic upsert/decrement serializes first and last reports for a desktop client.
-        IF delta > 0 THEN
-            INSERT INTO resource.catalog_market_desktop_client AS d
-                (tenant_id, package_id, client_id, active_reports)
-            VALUES (tid, pkg, client, 1)
-            ON CONFLICT (tenant_id, package_id, client_id)
-                DO UPDATE SET active_reports = d.active_reports + 1
-            RETURNING active_reports INTO reports;
-            IF reports <> 1 THEN RETURN; END IF;
-        ELSE
-            UPDATE resource.catalog_market_desktop_client
-            SET active_reports = active_reports - 1
-            WHERE tenant_id = tid AND package_id = pkg AND client_id = client
-            RETURNING active_reports INTO STRICT reports;
-            IF reports <> 0 THEN RETURN; END IF;
-            DELETE FROM resource.catalog_market_desktop_client
-            WHERE tenant_id = tid AND package_id = pkg AND client_id = client;
-        END IF;
+    IF client IS NULL THEN
+        PERFORM resource.catalog_market_record_delta(tid, pkg, delta, 0);
+    ELSE
+        PERFORM resource.catalog_market_record_delta(tid, pkg, 0, 0, client, delta);
     END IF;
-    PERFORM resource.catalog_market_record_delta(tid, pkg, delta, 0);
 END;
 $$;
 
