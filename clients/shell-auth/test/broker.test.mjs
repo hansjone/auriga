@@ -200,6 +200,81 @@ function clockedFixture() {
   return f;
 }
 
+test('wake health probe waits briefly, backs off after timeout and recovers without an offline event', async (t) => {
+  const f = clockedFixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const profile = f.platform.profile;
+  const events = [];
+  const waits = [];
+  let probes = 0;
+  f.broker.on('changed', ({ state }) => events.push(state));
+  f.broker.wait = async (ms) => waits.push(ms);
+  f.platform.refresh = async () => assert.fail('wake forced token rotation');
+  f.platform.profile = async () => {
+    probes++;
+    throw Object.assign(new Error('network timeout'), { name: 'TimeoutError' });
+  };
+  f.jumpWall(45000);
+  await f.broker.pollHealth(true);
+  assert.deepEqual(waits, [2000]);
+  assert.equal(f.broker.linkHealth.state, 'degraded');
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  f.advance(15000);
+  await f.broker.pollHealth();
+  f.advance(15000);
+  await f.broker.pollHealth();
+  assert.equal(probes, 2);
+  f.advance(15000);
+  f.platform.profile = profile;
+  await f.broker.pollHealth();
+  assert.equal(f.broker.linkHealth.state, 'healthy');
+  assert.deepEqual(events, []);
+});
+
+test('a wake probe reusing the verified token cannot extend its monotonic deadline on wall clock rollback', async (t) => {
+  const f = clockedFixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const deadline = f.broker.tokenMonoUntil;
+  f.advance(30000);
+  f.jumpWall(-90000);
+  await f.broker.pollHealth(true);
+  assert.equal(f.broker.tokenMonoUntil, deadline);
+});
+
+test('wake outage expires at the monotonic grace boundary but credential rejection skips it', async (t) => {
+  for (const code of [undefined, 'invalid_token', 'iam.member_disabled']) {
+    await t.test(code ?? 'grace expires', async (t) => {
+      const f = clockedFixture();
+      t.after(() => f.broker.close());
+      await login(f);
+      f.platform.profile = async () => {
+        if (!code)
+          throw Object.assign(new Error('network timeout'), {
+            name: 'TimeoutError',
+          });
+        throw new PlatformError(code === 'invalid_token' ? 401 : 403, code);
+      };
+      await f.broker.pollHealth(true);
+      if (code) {
+        assert.equal(f.broker.snapshot().state, 'revoked');
+        assert.equal(f.broker.record.tokens, undefined);
+        assert.notEqual(f.broker.linkHealth.state, 'degraded');
+      } else {
+        f.advance(119999);
+        await f.broker.pollHealth();
+        assert.equal(f.broker.snapshot().state, 'authenticated');
+        f.advance(1);
+        await f.broker.pollHealth();
+        assert.equal(f.broker.linkHealth.state, 'unreachable');
+        assert.equal(f.broker.snapshot().state, 'unreachable');
+      }
+      assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+    });
+  }
+});
+
 test('transient failure grace lasts 120 seconds despite repeated 15-second probes, then source disable revokes', async () => {
   const f = clockedFixture();
   await login(f);
@@ -216,7 +291,7 @@ test('transient failure grace lasts 120 seconds despite repeated 15-second probe
     assert.ok(f.broker.guard());
     f.advance(15000);
   }
-  assert.equal(f.broker.transientFailures, 8);
+  assert.equal(f.broker.linkHealth.failures, 8);
   await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'unreachable');
   assert.throws(() => f.broker.guard(), /common.unauthenticated/);
@@ -272,7 +347,7 @@ test('keepalive transient failure counter resets on recovery and never delays ex
   f.platform.profile = originalProfile;
   await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'authenticated');
-  assert.equal(f.broker.transientFailures, 0);
+  assert.equal(f.broker.linkHealth.state, 'healthy');
   // Explicit rejection revokes immediately even on the first failure.
   f.platform.profile = async () => {
     throw new PlatformError(403, 'iam.member_disabled');
@@ -299,8 +374,8 @@ test('grace uses monotonic time, includes 119999ms, and starts afresh after reco
   assert.equal(f.broker.snapshot().state, 'authenticated');
   f.platform.profile = profile;
   await f.broker.check();
-  assert.equal(f.broker.transientFailures, 0);
-  assert.equal(f.broker.firstTransientFailureMono, undefined);
+  assert.equal(f.broker.linkHealth.state, 'healthy');
+  assert.equal(f.broker.linkHealth.since, undefined);
   f.platform.profile = offline;
   await f.broker.check();
   f.advance(119999);

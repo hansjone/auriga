@@ -61,6 +61,17 @@ export class BusinessProxy {
     hostOptions = {},
   ) {
     this.streams = new Streams(broker, uploadDirectory);
+    this.fetcher = async (url, options, context) => {
+      const response = await fetcher(url, options);
+      if (
+        response.status >= 200 &&
+        response.status < 500 &&
+        response.status !== 401 &&
+        !options.signal?.aborted
+      )
+        broker.notePlatformAlive?.(context);
+      return response;
+    };
     this.host = hostOptions.hostFactory
       ? hostOptions.hostFactory(broker, this.streams)
       : new HostChannel(broker, this.streams, hostOptions);
@@ -68,12 +79,11 @@ export class BusinessProxy {
       directory: hostOptions.networkDirectory,
       config: broker.platform.config.network,
       core: hostOptions.networkCore,
-      fetcher,
+      fetcher: this.fetcher,
       resolveWsAgent: hostOptions.resolveWsAgent,
     });
-    this.team = new TeamProxy(broker, this.streams, fetcher, this.host);
+    this.team = new TeamProxy(broker, this.streams, this.fetcher, this.host);
     this.broker = broker;
-    this.fetcher = fetcher;
     this.requests = new Map();
     this.controllers = new Set();
     this.changed = () => {
@@ -405,18 +415,22 @@ export class BusinessProxy {
         remainingMs();
         controller.signal.throwIfAborted();
         this.broker.assert(activeContext, { allowRevisionAdvance: true });
-        return this.fetcher(url.href, {
-          method,
-          redirect: 'error',
-          credentials: 'omit',
-          signal: controller.signal,
-          headers: {
-            ...headers,
-            Authorization: `Bearer ${bearer}`,
-            ...(contentType ? { 'Content-Type': contentType } : {}),
+        return this.fetcher(
+          url.href,
+          {
+            method,
+            redirect: 'error',
+            credentials: 'omit',
+            signal: controller.signal,
+            headers: {
+              ...headers,
+              Authorization: `Bearer ${bearer}`,
+              ...(contentType ? { 'Content-Type': contentType } : {}),
+            },
+            ...(requestBody !== undefined ? { body: requestBody } : {}),
           },
-          ...(requestBody !== undefined ? { body: requestBody } : {}),
-        });
+          activeContext,
+        );
       };
       const canReplayOn401 =
         !isMultipartUpload &&

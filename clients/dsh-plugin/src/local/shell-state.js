@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
+const LEASE_PROBE_LEAD_MS = 5000;
+const LEASE_PROBE_TIMEOUT_MS = 2000;
 const uuid = (/** @type {any} */ v) =>
   typeof v === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
@@ -65,6 +67,7 @@ export function createShellState(options) {
     recoveryTimer.unref?.();
   }
   /** @type {any} */ let timer;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */ let probeTimer;
   /** @type {any} */ let unsubscribe;
   /** @type {string|undefined} */ let epoch;
   let lastRevision = -1,
@@ -89,6 +92,8 @@ export function createShellState(options) {
     for (const pending of loginCommands.values()) pending.interrupted = true;
     generation++;
     clearTimeout(timer);
+    clearTimeout(probeTimer);
+    probeTimer = undefined;
     snapshot = undefined;
     until = deadline = 0;
     // Loss of the IPC lease fences operations, not an already-issued model key.
@@ -98,14 +103,22 @@ export function createShellState(options) {
       authorization: authorizationKey,
     });
   }
+  function loseConnection() {
+    connection++;
+    unsubscribe?.();
+    subscription = undefined;
+    invalidate();
+    recover();
+  }
+  const leaseRemaining = () => Math.min(until - now(), deadline - mono());
   function current() {
-    if (snapshot && (now() >= until || mono() >= deadline)) {
+    if (snapshot && leaseRemaining() <= 0) {
       invalidate();
       recover();
     }
     return snapshot ? JSON.parse(JSON.stringify(snapshot)) : undefined;
   }
-  function accept(/** @type {any} */ value, discover = false) {
+  function accept(/** @type {any} */ value, discover = false, probing = false) {
     const ttl = Date.parse(value?.expiresAt) - now();
     if (
       closed ||
@@ -132,7 +145,17 @@ export function createShellState(options) {
       throw fail('common.validation_failed');
     if (value.state !== 'authenticated' && value.uacLoginInfo)
       throw fail('common.validation_failed');
-    if (!discover && epoch && value.shellEpoch !== epoch) return;
+    if (!discover && epoch && value.shellEpoch !== epoch) {
+      if (probing) {
+        // Only a correlated snapshot reply can signal a new epoch here.
+        // Retire the old authority before discovery on a new connection.
+        if (retiredEpochs.has(value.shellEpoch)) throw fail('common.conflict');
+        retiredEpochs.add(epoch);
+        authorizationKey = null;
+        loseConnection();
+      }
+      return;
+    }
     if (!discover && value.revision < Math.max(lastRevision, floor)) return;
     if (
       !discover &&
@@ -151,6 +174,12 @@ export function createShellState(options) {
           identity(value) !== identity(snapshot))
       )
         throw fail('common.conflict');
+      if (
+        value.revision === snapshot.revision &&
+        (Date.parse(value.expiresAt) < until ||
+          (probing && Date.parse(value.expiresAt) === until))
+      )
+        return;
     }
     if (value.revision < floor && !discover) return;
     if (retiredEpochs.has(value.shellEpoch)) throw fail('common.conflict');
@@ -297,11 +326,67 @@ export function createShellState(options) {
     until = Date.parse(value.expiresAt);
     deadline = mono() + ttl;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      current();
-    }, ttl);
+    clearTimeout(probeTimer);
+    probeTimer = undefined;
+    timer = setTimeout(expireLease, ttl);
     timer.unref();
+    if (ttl > LEASE_PROBE_LEAD_MS) {
+      probeTimer = setTimeout(probeLease, ttl - LEASE_PROBE_LEAD_MS);
+      probeTimer.unref?.();
+    }
     options.onChange?.(current());
+  }
+  function expireLease() {
+    if (!current()) return;
+    timer = setTimeout(expireLease, Math.max(1, leaseRemaining()));
+    timer.unref();
+  }
+  function probeLease(retries = 1) {
+    if (stopped || readyConnection !== connection || !current()) return;
+    const leased = snapshot;
+    // A read-only discovery envelope works even when a missed push advanced
+    // the revision. Apply the reply against our existing epoch/revision fence.
+    const command = envelope('snapshot', true);
+    const finish = () => {
+      if (probeTimer !== timeout) return false;
+      clearTimeout(timeout);
+      probeTimer = undefined;
+      return !!current();
+    };
+    const retry = () => {
+      if (retries) probeLease(retries - 1);
+    };
+    const timeout = setTimeout(
+      () => {
+        if (finish()) retry();
+      },
+      Math.min(LEASE_PROBE_TIMEOUT_MS, leaseRemaining()),
+    );
+    probeTimer = timeout;
+    timeout.unref?.();
+    void Promise.resolve()
+      .then(() => {
+        if (probeTimer === timeout) return options.transport.send(command);
+      })
+      .then(
+        (event) => {
+          if (!finish()) return;
+          try {
+            if (event?.requestId !== command.requestId)
+              throw fail('common.validation_failed');
+            if (event.type === 'error') return retry();
+            if (event.type !== 'snapshot')
+              throw fail('common.validation_failed');
+            accept(event.snapshot, false, true);
+            if (snapshot === leased) retry();
+          } catch {
+            loseConnection();
+          }
+        },
+        () => {
+          if (finish()) retry();
+        },
+      );
   }
   function envelope(/** @type {string} */ action, discover = false) {
     const s = current();
@@ -415,10 +500,7 @@ export function createShellState(options) {
         },
         () => {
           if (c !== connection) return;
-          connection++;
-          subscription = undefined;
-          invalidate();
-          recover();
+          loseConnection();
         },
       );
       await receive(subscribe);

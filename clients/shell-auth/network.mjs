@@ -294,6 +294,7 @@ export class NetworkProxy {
           },
           body: request.bytes,
         },
+        context,
       );
       const raw = await boundedBody(response, 65536);
       this.check(record);
@@ -488,6 +489,7 @@ export class NetworkProxy {
         },
         body: body ? JSON.stringify(body) : undefined,
       },
+      context,
     );
     const raw = await boundedBody(response, limit);
     this.broker.assert(context);

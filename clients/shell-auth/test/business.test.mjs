@@ -198,6 +198,47 @@ const call = (broker, operation, input) => ({
   expiresAt: new Date(Date.now() + 25000).toISOString(),
   call: { operation, input },
 });
+test('platform business responses renew the 180-second background keepalive window', async (t) => {
+  const f = fixture();
+  const wall = Date.now();
+  let elapsed = 0;
+  f.broker.now = () => wall + elapsed;
+  f.broker.mono = () => elapsed;
+  let status = 403;
+  const proxy = new BusinessProxy(f.broker, async () => {
+    if (!status) throw new TypeError('network offline');
+    return Response.json({ items: [] }, { status });
+  });
+  t.after(async () => {
+    proxy.close();
+    await f.broker.close();
+  });
+  await login(f);
+  f.broker.canSelfHeal = () => false; // Observe 401 without its separate refresh path.
+  const profile = f.platform.profile;
+  let probes = 0;
+  f.platform.profile = async (...args) => {
+    probes++;
+    return profile(...args);
+  };
+  const business = () =>
+    proxy.call(call(f.broker, 'UnifiedListResourcePackages', {}), OWNER);
+  for (elapsed = 15000; elapsed <= 165000; elapsed += 15000)
+    await f.broker.pollHealth();
+  assert.equal(probes, 0);
+  assert.equal((await business()).error.upstreamStatus, 403);
+  assert.equal(f.broker.lastHealthSuccessMono, 180000);
+  elapsed = 330000;
+  for (status of [0, 503, 401]) await business();
+  assert.equal(f.broker.lastHealthSuccessMono, 180000);
+  elapsed = 359999;
+  await f.broker.pollHealth();
+  assert.equal(probes, 0);
+  elapsed++;
+  await f.broker.pollHealth();
+  assert.equal(probes, 1);
+});
+
 test('bound query and path identities come from broker context and fail closed before token exchange', async (t) => {
   const f = fixture();
   await login(f);
