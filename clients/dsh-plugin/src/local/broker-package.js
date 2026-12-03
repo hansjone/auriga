@@ -19,6 +19,58 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const verifiedBrokerPackages = new Map();
 
+/** Fixed, secret-free reason for a packaged broker attach failure.
+ * @param {any} error */
+export function brokerConnectFailureReason(error) {
+  const message = String(error?.message ?? '');
+  if (
+    /broker incomplete|broker manifest invalid|broker digest|broker unlisted|broker linked|broker path escaped|incomplete broker artifact/i.test(
+      message,
+    )
+  )
+    return 'broker_package_invalid';
+  if (/broker descriptor invalid/i.test(message)) return 'descriptor_invalid';
+  if (/broker helper version mismatch/i.test(message)) return 'helper_mismatch';
+  if (/broker startup/i.test(message)) return 'broker_startup_failed';
+  if (
+    /ERR_MODULE_NOT_FOUND|Cannot find module|component_missing/i.test(
+      message,
+    ) ||
+    error?.code === 'ERR_MODULE_NOT_FOUND'
+  )
+    return 'component_missing';
+  if (/descriptor unavailable/i.test(message)) return 'descriptor_unavailable';
+  if (/shell IPC unavailable|shell IPC disconnected/i.test(message))
+    return 'ipc_unavailable';
+  return 'broker_connect_failed';
+}
+
+/** Emit one fixed diagnosis line for field triage; never include secrets.
+ * @param {string} reason */
+export function reportBrokerConnect(reason) {
+  console.error(
+    JSON.stringify({
+      service: 'dsh-plugin',
+      level: 'WARN',
+      stage: 'shell_identity',
+      phase: 'end',
+      result: 'failure',
+      state: 'unreachable',
+      reason: 'shell_restarted',
+      brokerConnect: reason,
+      timestamp: new Date().toISOString(),
+    }),
+  );
+}
+
+/** Wait for the IPC handshake so lazy launcher connects surface fixed reasons.
+ * @param {any} client */
+export async function awaitBrokerHandshake(client) {
+  if (client && typeof client.whenReady === 'function')
+    await client.whenReady();
+  return client;
+}
+
 /** Verify all artifact bytes before importing executable code or starting helper.
  * @param {string} directory
  * @param {'desktop'|'managed'|'managed-linux'|'desktop-linux'} target */
@@ -551,9 +603,34 @@ export async function connectPackagedBroker(options = {}) {
     }
     const ipc = launcherOwned
       ? createShellClientTransport(
-          (manualRetry) =>
-            requestControlDescriptor({ attempts: 1, manualRetry }),
-          openDescriptor,
+          async (manualRetry) => {
+            // Keep a single attempt here: requestControlDescriptor()'s inter-attempt
+            // sleep is unref'd, which can let a stdio-ignore IPC child exit before
+            // the first snapshot settles (installer shell-owner windows coverage).
+            const next = await requestControlDescriptor({
+              attempts: 1,
+              manualRetry,
+            });
+            // Lazy connect runs on the first snapshot; report here so field
+            // triage is not limited to connectPackagedBroker()'s own throw path.
+            if (!next) reportBrokerConnect('descriptor_unavailable');
+            return next;
+          },
+          async (next) => {
+            let client;
+            try {
+              client = await openDescriptor(next);
+              return await awaitBrokerHandshake(client);
+            } catch (error) {
+              reportBrokerConnect(brokerConnectFailureReason(error));
+              try {
+                client?.close?.();
+              } catch {
+                /* best effort */
+              }
+              throw error;
+            }
+          },
         )
       : await openDescriptor(descriptor);
     if (child) {

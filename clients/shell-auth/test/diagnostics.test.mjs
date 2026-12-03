@@ -39,6 +39,10 @@ test('recursive secret and personal data are absent from positive diagnostic pro
   assert.equal(value.empNo, '001');
   assert.deepEqual(redact({ startupStage: 'ipc' }), { startupStage: 'ipc' });
   assert.deepEqual(redact({ startupStage: secret }), {});
+  assert.deepEqual(redact({ handshakeReject: 'pid_not_controlled' }), {
+    handshakeReject: 'pid_not_controlled',
+  });
+  assert.deepEqual(redact({ handshakeReject: secret }), {});
 });
 test(
   'installed export creates independently readable ZIP, checks hashes and reports missing sources',

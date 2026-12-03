@@ -6,12 +6,126 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
+  awaitBrokerHandshake,
+  brokerConnectFailureReason,
+  reportBrokerConnect,
   requestControlDescriptor,
   resetDescriptorState,
   verifyBrokerPackage,
   writeBrokerInstallation,
 } from '../src/local/broker-package.js';
 import { packageBroker } from '../scripts/package-broker.mjs';
+import { createShellClientTransport } from '../src/local/shell-client-transport.js';
+
+test('broker connect failures collapse to fixed secret-free reasons', () => {
+  assert.equal(
+    brokerConnectFailureReason(new Error('broker digest mismatch')),
+    'broker_package_invalid',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('broker descriptor invalid')),
+    'descriptor_invalid',
+  );
+  assert.equal(
+    brokerConnectFailureReason(
+      Object.assign(new Error('Cannot find module'), {
+        code: 'ERR_MODULE_NOT_FOUND',
+      }),
+    ),
+    'component_missing',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('descriptor unavailable')),
+    'descriptor_unavailable',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('shell IPC unavailable')),
+    'ipc_unavailable',
+  );
+  assert.equal(
+    brokerConnectFailureReason(new Error('something unexpected with paths')),
+    'broker_connect_failed',
+  );
+});
+
+test('lazy launcher discover path reports descriptor_unavailable', async () => {
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => {
+    lines.push(String(args[0] ?? ''));
+  };
+  try {
+    const ipc = createShellClientTransport(
+      async () => {
+        const next = undefined;
+        if (!next) reportBrokerConnect('descriptor_unavailable');
+        return next;
+      },
+      async () => {
+        throw new Error('open should not run');
+      },
+    );
+    await assert.rejects(
+      () => ipc.call({ action: 'snapshot', requestId: 'req' }),
+      /shell IPC unavailable/,
+    );
+  } finally {
+    console.error = original;
+  }
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).brokerConnect, 'descriptor_unavailable');
+});
+
+test('lazy launcher open path reports handshake failures', async () => {
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => {
+    lines.push(String(args[0] ?? ''));
+  };
+  try {
+    // Mirror the production launcherOwned open wrapper: discover succeeds,
+    // connect returns a client whose whenReady rejects after handshake.
+    const ipc = createShellClientTransport(
+      async () => ({
+        protocolVersion: 1,
+        pipe: '/tmp/auriga-shell-' + 'a'.repeat(32) + '.sock',
+        capability: 'A'.repeat(43),
+        transport: 'unix',
+        helperPath: null,
+      }),
+      async () => {
+        let client;
+        try {
+          client = {
+            whenReady: async () => {
+              throw new Error('shell IPC disconnected');
+            },
+            close() {},
+          };
+          return await awaitBrokerHandshake(client);
+        } catch (error) {
+          reportBrokerConnect(brokerConnectFailureReason(error));
+          try {
+            client?.close?.();
+          } catch {
+            /* best effort */
+          }
+          throw error;
+        }
+      },
+    );
+    await assert.rejects(
+      () => ipc.call({ action: 'snapshot', requestId: 'req' }),
+      /shell IPC disconnected/,
+    );
+  } finally {
+    console.error = original;
+  }
+  assert.equal(lines.length, 1);
+  const event = JSON.parse(lines[0]);
+  assert.equal(event.brokerConnect, 'ipc_unavailable');
+  assert.equal(event.service, 'dsh-plugin');
+});
 
 async function artifact(t) {
   const root = await mkdtemp(join(tmpdir(), 'auriga-broker-package-'));

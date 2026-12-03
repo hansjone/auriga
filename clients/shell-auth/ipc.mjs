@@ -14,9 +14,15 @@ import { startUnixIpc, connectUnixIpc } from './linux/ipc-server.mjs';
 
 /** Windows helper authenticates SID, local pipe, process ancestry and capability.
  * Linux uses an in-process Unix socket with capability + controlled-pid checks. */
-export async function startIpc({ helper, broker, business, directory }) {
+export async function startIpc({
+  helper,
+  broker,
+  business,
+  directory,
+  onReject,
+}) {
   if (process.platform === 'linux')
-    return startUnixIpc({ broker, business, directory });
+    return startUnixIpc({ broker, business, directory, onReject });
   if (process.platform !== 'win32')
     throw new Error('OS peer verifier unavailable');
   const capability = randomBytes(32).toString('base64url');
@@ -277,6 +283,10 @@ export function connectIpc(descriptor) {
   let current = openIpc(descriptor),
     disposed = false;
   return {
+    whenReady: () =>
+      typeof current.whenReady === 'function'
+        ? current.whenReady()
+        : Promise.resolve(),
     call: (...args) => current.call(...args),
     hostContext: (...args) => current.hostContext(...args),
     modelKey: (...args) => current.modelKey(...args),
@@ -337,6 +347,7 @@ function openIpc(descriptor) {
   child.on('error', disconnect);
   child.stdin.on('error', disconnect);
   child.on('exit', () => disconnect(new Error('shell IPC disconnected')));
+  lines.on('error', () => disconnect(new Error('shell IPC disconnected')));
   lines.on('line', (line) => {
     let event;
     try {
@@ -363,6 +374,7 @@ function openIpc(descriptor) {
     JSON.stringify({ capability: descriptor.capability }) + '\n',
   );
   return {
+    whenReady: () => ready,
     async call(command) {
       await ready;
       if (closed) throw new Error('shell IPC disconnected');

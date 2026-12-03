@@ -102,6 +102,14 @@ const allowed = {
   strategy: ['token-verify', 'department'],
   cookieFamily: ['portal', 'uds', 'none'],
   udsMessage: ['success', 'waiting', 'rejected', 'unavailable'],
+  handshakeReject: [
+    'peercred_unavailable',
+    'capability_mismatch',
+    'uid_mismatch',
+    'pid_not_controlled',
+    'pid_mismatch',
+    'invalid_handshake',
+  ],
 };
 const ids = new Set([
   'correlationId',
