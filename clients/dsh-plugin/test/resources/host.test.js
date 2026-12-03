@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -8,6 +14,7 @@ import {
   marketTarballSource,
   resourceHost,
 } from '../../src/resources/host.js';
+import { matchesPluginRelease } from '../../src/resources/plugin-release-gate.js';
 const file = join(tmpdir(), 'verified.tgz');
 
 test('list skips path-traversal module names instead of inventing packages', async () => {
@@ -165,18 +172,24 @@ test('profile residue is not installed inventory, even if the old bundle still h
     }),
   });
   assert.deepEqual(await host.list(), []);
+  assert.deepEqual((await host.snapshot()).unknownPlugins, ['example']);
   assert.deepEqual(await host.observe('example'), { state: 'unknown' });
 });
 
 test('market sources accept temporary-root aliases without treating arbitrary local files as receipts', (t) => {
   const fixture = mkdtempSync(join(tmpdir(), 'auriga-source-'));
-  const real = join(fixture, 'real');
-  const alias = join(fixture, 'alias');
+  const real = join(fixture, 'Runner Account');
+  const alias = join(fixture, 'RUNNER~1');
   const outside = join(fixture, 'outside');
   for (const root of [real, outside]) mkdirSync(root);
   const directoryLink = process.platform === 'win32' ? 'junction' : 'dir';
-  symlinkSync(real, alias, directoryLink);
+  if (!existsSync(alias)) symlinkSync(real, alias, directoryLink);
   symlinkSync(outside, join(real, 'auriga-plugin-escape'), directoryLink);
+  symlinkSync(
+    join(fixture, 'missing'),
+    join(real, 'auriga-plugin-dangle'),
+    directoryLink,
+  );
   for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
     const previous = process.env[key];
     process.env[key] = alias;
@@ -201,8 +214,31 @@ test('market sources accept temporary-root aliases without treating arbitrary lo
     from(outside),
     from(real, 'auriga-plugin-short'),
     from(real, 'auriga-plugin-escape'),
+    from(real, 'auriga-plugin-dangle'),
     from(real, undefined, 'nested'),
     'file:' + join(real, 'auriga-plugin-AbCd03', 'other.tgz'),
   ])
     assert.equal(marketTarballSource(invalid), undefined);
+
+  // The saved source uses the old root alias, and its download no longer
+  // exists when the next host starts with the physical temporary directory.
+  for (const key of ['TMPDIR', 'TMP', 'TEMP']) process.env[key] = real;
+  assert.equal(marketTarballSource(from(alias)), canonical);
+  const release = { name: 'example', version: '1.0.0', source: from(alias) };
+  const actual = {
+    ...release,
+    state: 'installed',
+    installed: true,
+    enabled: true,
+    owned: true,
+    source: from(real),
+  };
+  assert.equal(matchesPluginRelease(release, actual), true);
+  assert.equal(
+    matchesPluginRelease(
+      { ...release, source: from(real, 'auriga-plugin-dangle') },
+      actual,
+    ),
+    false,
+  );
 });

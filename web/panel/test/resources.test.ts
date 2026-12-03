@@ -252,6 +252,7 @@ it('removes the extra native skill card and stale market observation immediately
   );
   await click(w, 'My resources');
   expect(w.text()).toContain('Local resource');
+  forcedInventory.length = 0;
   await click(w, 'Remove');
   expect(forcedInventory).toEqual(['1']);
   expect(w.text()).not.toContain('Local resource');
@@ -366,6 +367,59 @@ it.each([true, false])(
     }
   },
 );
+
+it('refreshes My resources independently after visiting the market and can return to the market', async () => {
+  const f = desktopFixture();
+  const paths: string[] = [];
+  let marketDown = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      paths.push(path);
+      if (marketDown && path.startsWith('catalog/packages'))
+        return json({ reason: 'platform_unreachable' }, 503);
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  expect(w.text()).toContain(f.pack.name);
+  await click(w, 'My resources');
+  paths.length = 0;
+  marketDown = true;
+  await click(w, 'Refresh');
+  expect(paths.sort()).toEqual([
+    'catalog/installations',
+    'catalog/local-inventory',
+  ]);
+  expect(w.text()).toContain(f.pack.name);
+  marketDown = false;
+  await click(w, 'Resource market');
+  expect(w.find('.resource-card-action').exists()).toBe(true);
+});
+
+it('keeps a profile plugin residue off My resources and fences installation from the market summary', async () => {
+  const f = desktopFixture();
+  Object.assign(f.pack, { packageName: '@example/npm-original' });
+  const native = {
+    localInventory: availableInventory,
+    localResources: [],
+    unknownPlugins: ['@example/npm-original'],
+  };
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path === 'catalog/local-inventory') return json(native);
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [], ...native });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+  await click(w, 'My resources');
+  expect(w.find('.resource-card').exists()).toBe(false);
+});
 
 function desktopFixture() {
   const f = fixture('plugin', { identity: desktopOwner });
@@ -1420,8 +1474,7 @@ it('keeps authenticated local resources when non-paginated summary enrichment re
     enabled: false,
   };
   let failSummary = false;
-  const w = await render(
-    'plugin',
+  const catalog = new DesktopCatalog(
     async (path, init) => {
       if (path === 'catalog/installations') {
         const response = await f.fetch(path, init);
@@ -1432,26 +1485,22 @@ it('keeps authenticated local resources when non-paginated summary enrichment re
           localInventory: { plugins: 'available', skills: 'available' },
         });
       }
-      // My resources refresh uses the non-paginated path; summaries hit /versions/<id>.
       if (failSummary && /\/versions\/[^?]+$/.test(path)) return json({}, 503);
       return f.fetch(path, init);
     },
-    { catalogSession: { ownerId: desktopOwner.ownerId } },
+    { ownerId: desktopOwner.ownerId },
   );
-  await click(w, 'My resources');
-  expect(w.text()).toContain(native.name);
-  failSummary = true;
-  await click(w, 'Refresh');
-  expect(w.text()).toContain(native.name);
-  expect(w.text()).toContain('Installed · Disabled');
-  expect(w.text()).toContain(
-    'Platform unavailable: local inventory remains visible',
-  );
-  await click(w, 'Resource market');
-  await click(w, 'Plugins');
-  expect(
-    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
-  ).toBe(true);
+  try {
+    await catalog.refresh();
+    expect(catalog.nativeInventory?.localResources).toEqual([native]);
+    failSummary = true;
+    await catalog.refresh();
+    expect(catalog.nativeInventory?.localResources).toEqual([native]);
+    expect(catalog.snapshot?.installations.cloudUnavailable).toBe(true);
+    expect(catalog.stale).toBe(true);
+  } finally {
+    catalog.dispose();
+  }
 });
 
 it('keeps authenticated local resources when paginated selected version list returns 503', async () => {

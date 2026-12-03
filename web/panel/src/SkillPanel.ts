@@ -108,7 +108,7 @@ export class SkillPanel {
   private paused = false;
   private checkNativeChanges = () => {
     if (!this.paused && document.visibilityState === 'visible')
-      void this.desktop?.checkNativeChanges(this.selected);
+      void this.desktop?.checkNativeChanges(this.selected, this.mine);
   };
   private scrollPosition?: { key: string; top: number };
   private get scrollKey() {
@@ -525,10 +525,11 @@ export class SkillPanel {
       await this.request('skill-restart', { requestId, decision });
       if (this.controller?.signal.aborted) return;
       if (decision === 'later') {
-        if (this.desktop) {
-          if (this.mine) await this.desktop.refreshMine(this.selected);
-          else await this.desktop.refresh(this.selected);
-        } else this.installationSnapshot(await this.request('installations'));
+        if (this.desktop)
+          await this.desktop.refresh(this.selected, undefined, true, {
+            installationsOnly: this.mine,
+          });
+        else this.installationSnapshot(await this.request('installations'));
       } else {
         this.notice = this.text('已请求重启 DSH。', 'DSH restart requested.');
       }
@@ -1498,6 +1499,8 @@ export class SkillPanel {
           pack.name)
         : (version?.manifest?.name ?? pack.name);
     const local = nativeIndex(inventory)?.byName[kind].get(nativeName);
+    if (kind === 'plugin' && inventory?.unknownPlugins?.includes(nativeName))
+      return { state: 'unknown' as const };
     if (
       inventory?.localInventory?.[kind === 'plugin' ? 'plugins' : 'skills'] ===
       'unknown'
@@ -1743,10 +1746,8 @@ export class SkillPanel {
             : 'primary resource-card-action',
         );
     }
-    const observed =
-      kind === 'skill' ? this.nativeObservation(pack, version) : undefined;
-    const localMatch =
-      kind === 'skill' ? observed : this.nativeObservation(pack, version);
+    const localMatch = this.nativeObservation(pack, version);
+    const observed = kind === 'skill' ? localMatch : undefined;
     const blocked =
       (this.desktop &&
         !this.desktop.snapshot &&

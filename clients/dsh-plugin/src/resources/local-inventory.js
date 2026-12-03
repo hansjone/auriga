@@ -52,20 +52,25 @@ export async function localInventory(options) {
   // These read-only sources are independent. Preserve native skill precedence
   // when merging, but do not make each discovery wait for the previous one.
   const [plugins, nativeSkills, privateSkills] = await Promise.allSettled([
-    (async () => options.pluginHost.list(options.refresh))(),
+    (async () =>
+      options.pluginHost.snapshot
+        ? options.pluginHost.snapshot(options.refresh)
+        : { resources: await options.pluginHost.list(options.refresh) })(),
     (async () => options.host.list())(),
     (async () =>
       options.privateSkills?.list ? options.privateSkills.list() : [])(),
   ]);
+  /** @type {string[]|undefined} */ let unknownPlugins;
   try {
     if (plugins.status === 'rejected') throw plugins.reason;
-    const rows = plugins.value;
+    const { resources: rows, unknownPlugins: unknown } = plugins.value;
     if (!Array.isArray(rows)) throw new Error('invalid inventory');
     for (const row of rows) {
       if (typeof row?.name !== 'string') throw new Error('invalid inventory');
       localResources.push(project(row, 'plugin'));
     }
     availability.plugins = 'available';
+    if (unknown?.length) unknownPlugins = unknown;
   } catch {
     /* Missing observation is not proof of absence. */
   }
@@ -97,7 +102,11 @@ export async function localInventory(options) {
   }
   localResources.push(...skills.values());
   localResources.sort((a, b) => a.id.localeCompare(b.id));
-  return { localResources, localInventory: availability };
+  return {
+    localResources,
+    localInventory: availability,
+    ...(unknownPlugins && { unknownPlugins }),
+  };
 }
 /** @param {any} row @param {'plugin'|'skill'} kind */
 function project(row, kind) {
@@ -124,6 +133,8 @@ export function localObservation(value, snapshot, byId) {
   const name =
     kind === 'plugin' ? packageName : (value.manifest?.name ?? value.name);
   if (!name || !['plugin', 'skill'].includes(kind)) return { state: 'unknown' };
+  if (kind === 'plugin' && snapshot.unknownPlugins?.includes(name))
+    return { state: 'unknown' };
   // A legacy market slug is not a scoped npm identity. When either match is
   // possible, only a manifest or explicit packageName can resolve it.
   if (

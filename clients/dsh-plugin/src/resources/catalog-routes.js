@@ -140,9 +140,12 @@ export function catalogRoutes(options) {
   const host = catalogHost(options.ctx);
   const pluginHost = resourceHost(options.ctx);
   let inventoryRevision = 1;
+  let inventoryScan = 0;
+  const inventoryEpoch = randomUUID();
   const reader = inventoryReader(
     async (refresh) => {
       const revision = inventoryRevision;
+      const scan = ++inventoryScan;
       const snapshot = await localInventory({
         refresh,
         pluginHost,
@@ -153,7 +156,12 @@ export function catalogRoutes(options) {
           }).inventory,
         },
       });
-      return { ...snapshot, inventoryRevision: revision };
+      return {
+        ...snapshot,
+        inventoryRevision: revision,
+        inventoryEpoch,
+        inventoryScan: scan,
+      };
     },
     Date.now,
     inventoryComplete,
@@ -191,6 +199,7 @@ export function catalogRoutes(options) {
     invalidateInventory();
     services.get(options.current())?.value.invalidatePluginSync?.();
   });
+  options.ctx?.on?.('auriga/private-skills/changed', invalidateInventory);
   /** @param {any} runtime @param {ReturnType<typeof catalogIdentity>} who */
   function service(runtime, who) {
     checkInventoryIdentity(runtime);

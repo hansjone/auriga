@@ -49,6 +49,104 @@ function fixture() {
   };
 }
 afterEach(() => vi.useRealTimers());
+
+it.each([false, true])(
+  'keeps the newer native scan when an old ledger read settles last, host restarted=%s',
+  async (restart) => {
+    const identity = { ownerId: 'member', tenantId: 'tenant' };
+    const native = (name: string, scan: number, epoch: string) => ({
+      inventoryRevision: 1,
+      inventoryEpoch: epoch,
+      inventoryScan: scan,
+      localInventory: { plugins: 'available', skills: 'available' },
+      localResources: [
+        { id: 'skill:' + name, kind: 'skill', name, state: 'installed' },
+      ],
+    });
+    const before = native('old', 10, 'old-host');
+    let observed = before;
+    let reads = 0;
+    let finish!: (response: Response) => void;
+    const catalog = new DesktopCatalog(
+      async (path) => {
+        if (path === 'catalog/local-inventory') return Response.json(observed);
+        if (++reads === 1)
+          return Response.json({ identity, items: [], ...observed });
+        if (reads === 2)
+          return new Promise((resolve) => {
+            finish = resolve;
+          });
+        return new Promise(() => {});
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refreshMine();
+      const oldLedger = catalog.refreshMine();
+      await vi.waitFor(() => expect(reads).toBe(2));
+      observed = restart
+        ? native('fresh', 1, 'new-host')
+        : native('fresh', 11, 'old-host');
+      await catalog.checkNativeChanges(undefined, true);
+      expect(catalog.nativeInventory?.localResources?.[0].name).toBe('fresh');
+      finish(Response.json({ identity, items: [], ...before }));
+      await oldLedger;
+      expect(catalog.nativeInventory?.localResources?.[0].name).toBe('fresh');
+      expect(catalog.snapshot?.installations.localResources?.[0].name).toBe(
+        'fresh',
+      );
+    } finally {
+      catalog.dispose();
+    }
+  },
+);
+
+it('trails a throttled focus check and forces fresh inventory after a private skill edit', async () => {
+  vi.useFakeTimers();
+  const forced: string[] = [];
+  let name = 'before';
+  let scan = 0;
+  const catalog = new DesktopCatalog(
+    async (path, init) => {
+      const force = new Headers(init?.headers).get(
+        'x-auriga-inventory-refresh',
+      );
+      if (force) forced.push(force);
+      const currentName = force ? name : 'before';
+      return Response.json({
+        identity: { ownerId: 'member', tenantId: 'tenant' },
+        items: [],
+        inventoryEpoch: 'host',
+        inventoryRevision: name === 'before' ? 1 : 2,
+        inventoryScan: force ? ++scan : 1,
+        localInventory: { plugins: 'available', skills: 'available' },
+        localResources: [
+          {
+            id: 'skill:' + currentName,
+            kind: 'skill',
+            name: currentName,
+            state: 'installed',
+          },
+        ],
+      });
+    },
+    { ownerId: 'member' },
+  );
+  try {
+    await catalog.refreshMine();
+    await catalog.checkNativeChanges(undefined, true);
+    name = 'after';
+    await catalog.checkNativeChanges(undefined, true);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(forced).toEqual(['1']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(forced).toEqual(['1', '1']);
+    expect(catalog.nativeInventory?.localResources?.[0].name).toBe('after');
+  } finally {
+    catalog.dispose();
+  }
+});
+
 describe('desktop bounded synchronization', () => {
   it.each(['show', 'suspend', 'dispose'] as const)(
     'slow native read after cloud rejection: %s',

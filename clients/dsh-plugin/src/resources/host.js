@@ -1,5 +1,5 @@
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { parseStrictJson } from './json.js';
 import { tmpdir } from 'node:os';
 import { higherPluginVersion, marketPluginName } from './plugin-version.js';
@@ -8,18 +8,18 @@ import { higherPluginVersion, marketPluginName } from './plugin-version.js';
 const sourceCasing = (path) =>
   process.platform === 'win32' ? path.toLowerCase() : path;
 
-/** @param {string} path */
-function nativePath(path) {
-  try {
-    return resolve(realpathSync.native(path));
-  } catch {
-    return undefined;
-  }
+export function marketTarballRoot() {
+  return resolve(realpathSync.native(tmpdir()));
 }
 
-export function marketTarballRoot() {
-  const root = resolve(tmpdir());
-  return nativePath(root) ?? root;
+/** @param {string} path */
+function sourceEntry(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes(/** @type {any} */ (error).code))
+      throw error;
+  }
 }
 
 /** The native adapter resolves saved file specs to absolute local paths.
@@ -28,31 +28,26 @@ export function marketTarballSource(value) {
   if (typeof value !== 'string' || !value.startsWith('file:')) return;
   const path = value.slice(5);
   if (!isAbsolute(path)) return;
-  const normalized = sourceCasing(resolve(path));
-  const realRoot = marketTarballRoot();
-  const prefix = [realRoot, resolve(tmpdir())]
-    .map((root) => sourceCasing(join(root, sep)))
-    .find((root) => normalized.startsWith(root));
-  if (!prefix) return;
-  const [folder, file, extra] = normalized.slice(prefix.length).split(sep);
-  if (
-    !/^auriga-plugin-[a-zA-Z0-9]{6}$/.test(folder) ||
-    file !== 'payload.tgz' ||
-    extra !== undefined
-  )
+  const normalized = resolve(path);
+  const directory = dirname(normalized);
+  const folder = sourceCasing(basename(directory));
+  const file = sourceCasing(basename(normalized));
+  if (!/^auriga-plugin-[a-zA-Z0-9]{6}$/.test(folder) || file !== 'payload.tgz')
     return;
-  const canonical = sourceCasing(join(realRoot, folder, file));
-  // Saved native specs outlive the deleted download. While a target exists,
-  // require it and its directory to resolve to the same marketplace location.
-  const resolvedDirectory = nativePath(dirname(path));
-  const resolvedFile = nativePath(path);
-  if (
-    (resolvedDirectory &&
-      sourceCasing(resolvedDirectory) !== dirname(canonical)) ||
-    (resolvedFile && sourceCasing(resolvedFile) !== canonical)
-  )
-    return;
-  return 'file:' + canonical;
+  try {
+    const root = marketTarballRoot();
+    const candidateRoot = realpathSync.native(dirname(directory));
+    if (sourceCasing(candidateRoot) !== sourceCasing(root)) return;
+    // lstat recognizes dangling links. Only missing download components
+    // are compatible with a receipt whose staging directory was cleaned up.
+    const entry = sourceEntry(directory);
+    if (entry && !entry.isDirectory()) return;
+    const payload = entry && sourceEntry(normalized);
+    if (payload && !payload.isFile()) return;
+    return 'file:' + sourceCasing(join(root, folder, file));
+  } catch {
+    return undefined;
+  }
 }
 
 /** @param {unknown} a @param {unknown} b */
@@ -203,7 +198,13 @@ export function resourceHost(ctx) {
       }));
     const names = new Set(resources.map((row) => row.name));
     for (const [name, modules] of entriesByName) {
-      if (!personal(name) || names.has(name)) continue;
+      const bundle = byName.get(name);
+      if (
+        !personal(name) ||
+        names.has(name) ||
+        (bundle?.installed === false && bundle.availability === 'profile')
+      )
+        continue;
       const entry = modules.find(
         (/** @type {any} */ module) => !covered.has(module.entryId),
       );
@@ -221,6 +222,10 @@ export function resourceHost(ctx) {
     }
     return {
       resources,
+      unknownPlugins: [...native]
+        .filter(([name, value]) => personal(name) && value.state === 'unknown')
+        .map(([name]) => name)
+        .sort(),
       byName,
       /** @param {string} name @param {boolean} [authority] */
       lookup(name, authority = false) {
