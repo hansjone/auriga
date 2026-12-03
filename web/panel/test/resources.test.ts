@@ -330,7 +330,9 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   expect(w.findAll('article.resource-card')).toHaveLength(12);
   expect(w.get('.resource-card').text()).toContain('Resource 25');
   expect(pages).toEqual([1, 1, 2]);
-  expect(fetch.mock.calls).toHaveLength(4);
+  expect(
+    fetch.mock.calls.filter(([path]) => path !== 'catalog/local-inventory'),
+  ).toHaveLength(4);
 });
 
 it.each(['wrong-owner', '401', '403', 'manifest-403'])(
@@ -569,6 +571,72 @@ it.each(['skill', 'plugin'] as const)(
     expect(writes).toEqual([]);
   },
 );
+
+it.each([true, false])(
+  'merges local and platform rows only with host native identity (%s)',
+  async (linked) => {
+    const f = fixture('plugin');
+    const name = f.pack.name;
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (path === 'catalog/installations')
+          return json({
+            identity: desktopOwner,
+            items: [
+              {
+                ...f.row,
+                ...(linked ? { nativeResourceId: 'plugin:' + name } : {}),
+              },
+            ],
+            localInventory: { plugins: 'available', skills: 'available' },
+            localResources: [
+              {
+                id: 'plugin:' + name,
+                name,
+                kind: 'plugin',
+                state: 'installed',
+                version: '1.3.0',
+              },
+            ],
+          });
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Plugins');
+    expect(w.findAll('.cards .resource-card')).toHaveLength(linked ? 1 : 2);
+    expect(w.text()).toContain('1.3.0');
+  },
+);
+
+it('publishes independent local inventory while market and cloud ledger both hang', async () => {
+  const w = await render(
+    'plugin',
+    async (path) => {
+      if (path === 'catalog/local-inventory')
+        return json({
+          localInventory: { plugins: 'available', skills: 'available' },
+          localResources: [
+            {
+              id: 'plugin:@local/offline',
+              name: '@local/offline',
+              kind: 'plugin',
+              state: 'installed',
+              version: '1.3.0',
+            },
+          ],
+        });
+      return new Promise<Response>(() => {});
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'My resources');
+  await click(w, 'Plugins');
+  expect(w.text()).toContain('@local/offline');
+  expect(w.text()).toContain('1.3.0');
+});
 
 it('shows a skill found in this read even when the other local provider is unavailable', async () => {
   const f = desktopFixture();

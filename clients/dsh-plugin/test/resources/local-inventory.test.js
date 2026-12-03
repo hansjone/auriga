@@ -127,7 +127,7 @@ test('native inventory includes manual/market, disabled bundles and all third-pa
   );
   assert.equal(
     localObservation({ kind: 'plugin', name: 'cnms' }, snapshot).state,
-    'installed',
+    'unknown',
   );
 });
 test('legacy CNMS slug is not evidence of absence; exact manifest identity resolves the native version', () => {
@@ -266,6 +266,54 @@ test('startup scan feeds offline inventory and authenticated installations witho
     response(),
   );
   assert.equal(scans, 2);
+});
+
+test('independent native route returns while the cloud ledger never settles and without login', async (t) => {
+  const f = catalogFixture(t);
+  let ledgerStarted = false;
+  const route = catalogRoutes({
+    ...f,
+    ctx,
+    service: () => ({
+      list: () => {
+        ledgerStarted = true;
+        return new Promise(() => {});
+      },
+    }),
+  });
+  void route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/installations',
+      headers: {},
+    },
+    response(),
+  );
+  await Promise.resolve();
+  const res = response();
+  await route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/local-inventory',
+      headers: {},
+    },
+    res,
+  );
+  assert.equal(ledgerStarted, true);
+  assert.equal(res.status, 200);
+  assert.ok(res.value.localResources.some((row) => row.name === 'cnms'));
+  const offline = catalogRoutes({ ...f, ctx, current: () => undefined });
+  const offlineRes = response();
+  await offline(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/local-inventory',
+      headers: {},
+    },
+    offlineRes,
+  );
+  assert.equal(offlineRes.status, 200);
+  assert.ok(offlineRes.value.localResources.some((row) => row.name === 'cnms'));
 });
 
 test('installations adds native resources even when cloud ledger is empty/offline', async (t) => {

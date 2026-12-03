@@ -219,6 +219,8 @@ export function catalogService(options) {
         ? desktop?.read(who)
         : undefined;
       for (const row of items) {
+        if (row.resource.identity.kind !== 'plugin')
+          delete row.nativeResourceId;
         if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
           continue;
         const recorded = local?.installations.find(
@@ -230,6 +232,9 @@ export function catalogService(options) {
             canonicalize(i.resource.identity) ===
               canonicalize(row.resource.identity),
         );
+        if (recorded && ['applied', 'disabled'].includes(recorded.state))
+          row.nativeResourceId =
+            'skill:' + recorded.resource.envelope.statement.name;
         if (
           !recorded ||
           ![
@@ -488,6 +493,7 @@ export function catalogService(options) {
     for (const row of rows.filter(
       (r) => r.resource.identity.kind === 'plugin',
     )) {
+      delete row.nativeResourceId;
       if (
         !allowInstalling &&
         installingPlugins.has(row.resource.identity.packageId)
@@ -528,6 +534,8 @@ export function catalogService(options) {
         }
         if (typeof name === 'string' && options.pluginHost) {
           pluginNames.set(packageId, name);
+          // Exact manifest/native package identity, not a display-name claim.
+          row.nativeResourceId = 'plugin:' + name;
           actual = (await options.pluginHost.observe(
             name,
             !!nativeOutcome,
@@ -1058,11 +1066,9 @@ export function catalogService(options) {
       const rows = Array.isArray(value.items) ? value.items : [value];
       if (cloud || !options.home || !options.pluginHost) return;
       let versionPack;
-      let versionReceipt;
       if (versions === 'versions' && uuid(routePackageId)) {
         try {
-          versionReceipt = upgradeReceipt(routePackageId);
-          if (!versionReceipt || installingPlugins.has(routePackageId)) return;
+          if (installingPlugins.has(routePackageId)) return;
           versionPack = (await api.request(catalogBase + routePackageId)).value;
           if (!openMarketPackage(versionPack, routePackageId)) return;
         } catch {
@@ -1084,14 +1090,51 @@ export function catalogService(options) {
             installingPlugins.has(packageId)
           )
             continue;
-          const receipt = versionReceipt ?? upgradeReceipt(packageId);
-          if (!receipt) continue;
-          if (networkCandidates++ >= 12) break;
+          // Explicit npm identity can be observed without a version fetch or receipt.
+          const nativeName =
+            row.manifest?.plugin?.packageName ??
+            row.packageName ??
+            row.market?.packageName;
+          if (marketPluginName(nativeName)) {
+            const actual = await options.pluginHost.observe(nativeName);
+            if (actual) {
+              const { state, installed, version, enabled, active } = actual;
+              row.localObservation = {
+                state,
+                installed,
+                version,
+                enabled,
+                active,
+              };
+            }
+          }
+          if (!versions && networkCandidates++ >= 12) continue;
           const version = versions
             ? row
             : (await api.request(versionPath(packageId, versionId))).value;
           if (!openMarketVersion(version, packageId, versionId)) continue;
           const name = version.manifest.plugin.packageName;
+          row.packageName = name;
+          // Installation is a native fact. Provenance only gates the update below.
+          const actual = await options.pluginHost.observe(name);
+          if (actual) {
+            const {
+              state,
+              installed,
+              version: localVersion,
+              enabled,
+              active,
+            } = actual;
+            row.localObservation = {
+              state,
+              installed,
+              version: localVersion,
+              enabled,
+              active,
+            };
+          }
+          const receipt = upgradeReceipt(packageId);
+          if (!receipt) continue;
           const old = await upgradePrior(
             packageId,
             name,

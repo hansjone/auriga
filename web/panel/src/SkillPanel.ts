@@ -44,7 +44,7 @@ import type {
 } from './resources';
 
 type MyResource = { name: string } & (
-  | { source: 'local'; item: LocalResource }
+  | { source: 'local'; item: LocalResource; row?: Installation }
   | { source: 'platform'; row: Installation }
 );
 
@@ -2447,12 +2447,19 @@ export class SkillPanel {
     for (const item of this.desktop?.nativeInventory?.localResources ?? [])
       if (item.kind === this.kind)
         resources.push({ name: item.name, source: 'local', item });
-    for (const row of this.rows)
-      resources.push({
-        name: row.resource.envelope.statement.name,
-        source: 'platform',
-        row,
-      });
+    for (const row of this.rows) {
+      const local = resources.find(
+        (entry) =>
+          entry.source === 'local' && row.nativeResourceId === entry.item.id,
+      );
+      if (local?.source === 'local') local.row ??= row;
+      else
+        resources.push({
+          name: row.resource.envelope.statement.name,
+          source: 'platform',
+          row,
+        });
+    }
     // Names (even with matching versions) are not cross-source identities.
     const names = new Intl.Collator(this.zh ? 'zh-CN' : 'en', {
       numeric: true,
@@ -2481,7 +2488,7 @@ export class SkillPanel {
     card.setAttribute('role', 'listitem');
     const top = element('div', undefined, 'resource-card-top');
     const local = entry.source === 'local' ? entry.item : undefined;
-    const row = entry.source === 'platform' ? entry.row : undefined;
+    const row = entry.row;
     const version = local
       ? (local.version ?? this.text('未提供版本', 'Version not provided'))
       : this.kind === 'plugin'
@@ -2495,12 +2502,18 @@ export class SkillPanel {
 
     const labels = element('div', undefined, 'resource-meta');
     const source = local
-      ? this.text('本机资源', 'Local resource')
+      ? row
+        ? this.text('本机资源 · 已关联平台', 'Local resource · Platform linked')
+        : this.text('本机资源', 'Local resource')
       : this.text('平台管理资源', 'Platform-managed resource');
     const status = this.myResourceStatus(entry);
     labels.append(this.badge(source), this.badge(status));
     card.append(labels);
 
+    if (local && row?.state === 'pending_restart')
+      card.append(
+        this.badge(this.text('需要重启 DSH', 'Restart DSH required')),
+      );
     if (local?.description)
       card.append(element('p', local.description, 'resource-description'));
     if (local?.provider)

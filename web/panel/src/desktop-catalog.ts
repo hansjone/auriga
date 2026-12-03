@@ -398,10 +398,8 @@ export function needsNativeIdentity(
 ) {
   if (pack.kind !== 'plugin' || pack.packageName || pack.market?.packageName)
     return false;
-  const names = nativeIndex(inventory)?.pluginBasenames.get(
-    pack.name.split('/').pop()!,
-  );
-  return !!names && (names.size > 1 || !names.has(pack.name));
+  // Even an identical display name is not a native npm identity.
+  return !!nativeIndex(inventory)?.byName.plugin.size;
 }
 
 export function marketQueryKey(query: MarketListQuery) {
@@ -457,8 +455,11 @@ export class DesktopCatalog {
   }
   snapshot?: Snapshot;
   private busyNative?: BusyInventory['native'];
+  private observedNative?: BusyInventory['native'];
   get nativeInventory() {
-    return this.busyNative ?? this.snapshot?.installations;
+    return (
+      this.busyNative ?? this.observedNative ?? this.snapshot?.installations
+    );
   }
   private acceptBusy(error: unknown) {
     if (
@@ -785,7 +786,6 @@ export class DesktopCatalog {
       return;
     }
     if (isHardCatalogFailure(error)) {
-      this.busyNative = undefined;
       this.clearPreview();
     }
     this.stopSync();
@@ -808,7 +808,9 @@ export class DesktopCatalog {
   }
 
   private dropSnapshot() {
+    this.nativeRead++;
     this.busyNative = undefined;
+    this.observedNative = undefined;
     this.stopSkillPoll();
     this.stopPluginPoll();
     this.snapshot = undefined;
@@ -1056,6 +1058,52 @@ export class DesktopCatalog {
 
   private tenantId?: string;
 
+  private nativeRead = 0;
+  private async readNativeInventory() {
+    // Native discovery outlives an individual cloud read, but never its session.
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const read = ++this.nativeRead;
+    try {
+      const value = await this.get('local-inventory', signal);
+      const native = validateInstallations({ ...value, items: [] });
+      if (
+        signal.aborted ||
+        read !== this.nativeRead ||
+        !native.localInventory ||
+        !native.localResources
+      )
+        return;
+      const previous = this.nativeInventory;
+      const rows = new Map(native.localResources.map((row) => [row.id, row]));
+      for (const row of previous?.localResources ?? []) {
+        if (
+          native.localInventory[
+            row.kind === 'plugin' ? 'plugins' : 'skills'
+          ] === 'unknown' &&
+          !rows.has(row.id)
+        )
+          rows.set(row.id, { ...row, lastKnown: true });
+      }
+      const observation = {
+        localInventory: native.localInventory,
+        localResources: [...rows.values()],
+      };
+      if (
+        !sameCatalogValue(observation, {
+          localInventory: previous?.localInventory,
+          localResources: previous?.localResources,
+        })
+      ) {
+        this.observedNative = observation;
+        // Fresh native facts replace an older busy snapshot, not its write fence.
+        this.busyNative = undefined;
+        this.emit();
+      }
+    } catch {
+      // Local discovery failure is not an uninstall and cannot invalidate cloud identity.
+    }
+  }
+
   private async readInstallations(signal: AbortSignal) {
     const installations = validateInstallations(
       await this.get('installations', signal),
@@ -1089,10 +1137,7 @@ export class DesktopCatalog {
           installations.localInventory[provider] === 'unknown' &&
           !rows.has(row.id)
         )
-          rows.set(
-            row.id,
-            row.kind === 'skill' ? { ...row, lastKnown: true } : row,
-          );
+          rows.set(row.id, { ...row, lastKnown: true });
       }
       installations.localResources = [...rows.values()];
     }
@@ -1107,6 +1152,23 @@ export class DesktopCatalog {
           localResources: installations.localResources,
         });
       throw new ResourceDiagnosticError('host_busy');
+    }
+    // Publish native facts independently: market reads may never settle.
+    const native = {
+      localInventory: installations.localInventory,
+      localResources: installations.localResources,
+    };
+    const previousObservation = this.nativeInventory;
+    if (
+      native.localInventory &&
+      native.localResources &&
+      !sameCatalogValue(native, {
+        localInventory: previousObservation?.localInventory,
+        localResources: previousObservation?.localResources,
+      })
+    ) {
+      this.observedNative = native;
+      this.emit();
     }
     return installations;
   }
@@ -1354,6 +1416,9 @@ export class DesktopCatalog {
         ? this.previewNavigation
         : undefined;
     await this.run(async (signal) => {
+      // Independent host route: neither market nor cloud ledger can block native facts.
+      if (force || this.stale || !this.snapshot)
+        void this.readNativeInventory();
       const startMutationVersion = this.mutationVersion;
       if (query) this.lastQuery = query;
       const marketQuery =
@@ -1393,11 +1458,7 @@ export class DesktopCatalog {
             throw error;
           });
         const pair = await readInstallationsWithMarket(
-          !recheckInstallations
-            ? this.snapshot!.installations
-            : this.snapshot
-              ? inventory()
-              : list.then(inventory, inventory),
+          !recheckInstallations ? this.snapshot!.installations : inventory(),
           market,
         );
         if (signal.aborted || this.mutationVersion !== startMutationVersion)

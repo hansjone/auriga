@@ -18,6 +18,8 @@ Auriga owns cloud uploads, authorized downloads, artifact verification and statu
 
 A native uninstall is authoritative: report not installed, never reinstall from a cloud desired state or stale receipt. Failed or incomplete inventory queries mean unknown, not removed. Login changes, cloud revocation, startup, upgrade and old Guardian recovery must not disable, remove or reconstruct local plugins. Shared-skill content controls and hosted multi-user isolation remain separate concerns, not authority to manage a Desktop profile.
 
+Local resource discovery is independent of market requests and platform login: the owner-authenticated `local-inventory` route supplies native installation facts even while the market or its installation ledger is unavailable. Market metadata enriches those facts; provenance gates upgrades, not the display of an installed package. The combined list uses explicit native identities rather than display-name guesses. Failed discovery preserves last-known entries as unconfirmed instead of treating failure as uninstall.
+
 See the [integration boundary and regression requirements](../../docs/dev/plugin-management.md). Older lifecycle proposals are superseded for local plugins; cloud authorization still applies to new downloads and API access.
 
 ## Shell authentication migration status
@@ -30,6 +32,8 @@ ships no login HTML, password/TOTP form or plugin-owned browser session. Native
 DSH owner admission and local/personal-model use remain independent of the
 platform snapshot. Expired, revoked or mismatched shell identity fences platform
 operations immediately, including pending calls and buffered model output.
+
+Ordinary background platform failures have a 120-second monotonic grace window from the first failure, while recovery probes retain the 15-second cadence. A successful check resets the window. Explicit credential rejection, expiry, logout, forced-refresh failure and credential-rotation persistence failures retain their fail-closed behavior; the grace does not extend credential validity or make unavailable cloud operations succeed.
 
 The network runtime consumes the shell's identity-bound registration projection
 and stream. C owns device HTTP requests, tickets and the NATS connection. The

@@ -141,6 +141,22 @@ function setup(t, opts = {}) {
   };
 }
 
+for (const opts of [
+  { liveVersion: '1.3.0' },
+  { unproven: true },
+  { corruptCache: true },
+  { inventory: { source: 'registry:unrelated' } },
+])
+  test(`native installation stays visible without update eligibility ${JSON.stringify(opts)}`, async (t) => {
+    const f = setup(t, opts);
+    await f.service.annotatePluginUpgrades({ items: [f.pack] }, 'packages');
+    assert.equal(f.pack.localObservation.installed, true);
+    assert.equal(f.pack.localObservation.version, opts.liveVersion ?? '1.2.0');
+    assert.equal(f.pack.packageName, f.manifest.plugin.packageName);
+    assert.equal(f.pack.upgradeAvailable, undefined);
+    assert.equal(f.calls.length, 0);
+  });
+
 for (const enabled of [true, false])
   test(`upgrades signed 1.2.0 -> 1.3.0 in place; preserves enabled=${enabled}`, async (t) => {
     const f = setup(t, { enabled });
