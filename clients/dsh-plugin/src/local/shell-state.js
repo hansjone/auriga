@@ -128,8 +128,18 @@ export function createShellState(options) {
       !Number.isSafeInteger(value.revision) ||
       value.revision < 0 ||
       !states.has(value.state) ||
-      !(ttl > 0 && ttl <= 30000)
+      typeof value.expiresAt !== 'string' ||
+      !Number.isFinite(expiry)
     )
+      throw fail('common.validation_failed');
+    // Callers correlate events to the active IPC connection and request.
+    // A newer denial of the same authority still fences it after lease expiry.
+    const expiredDenial =
+      ttl <= 0 &&
+      value.shellEpoch === epoch &&
+      value.revision > lastRevision &&
+      ['signed_out', 'revoked', 'reauth_required'].includes(value.state);
+    if (!(ttl > 0 && ttl <= 30000) && !expiredDenial)
       throw fail('common.validation_failed');
     if (
       value.state === 'authenticated' &&

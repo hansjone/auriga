@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import { PlatformError } from '../../shell-auth/platform.mjs';
 import { fixture, login } from '../../shell-auth/test/fixtures.mjs';
 import { createShellState } from '../src/local/shell-state.js';
 
@@ -133,6 +134,65 @@ test('a newer revocation still clears authority after the same-expiry lease runs
   });
   assert.equal(f.state.authorization(), null);
   assert.equal(f.state.current(), undefined);
+});
+
+test('a newer producer denial clears old authority even when both lease deadlines have passed', async (t) => {
+  for (const state of ['revoked', 'signed_out', 'reauth_required']) {
+    await t.test(state, async (t) => {
+      const f = await setup(t, { platformLeaseMs: 30000 });
+      const initial = f.state.current();
+      const authority = f.state.authorization();
+      assert.ok(authority);
+      await f.advance(1000);
+
+      const emitted = Promise.withResolvers();
+      f.broker.once('changed', emitted.resolve);
+      if (state === 'revoked') {
+        f.broker.platform.profile = async () => {
+          throw new PlatformError(401, 'invalid_token');
+        };
+        await f.broker.check();
+      } else if (state === 'signed_out') {
+        await f.broker.logout();
+      } else {
+        f.broker.tokenMonoUntil = f.broker.mono();
+        f.broker.snapshot();
+      }
+      const denied = await emitted.promise;
+      assert.equal(denied.state, state);
+      assert.ok(denied.revision > initial.revision);
+
+      await f.advance(31001);
+      assert.ok(Date.parse(denied.expiresAt) < f.broker.now());
+      assert.equal(f.state.current(), undefined);
+      assert.equal(f.state.authorization(), authority);
+
+      if (state === 'revoked') {
+        f.push({ ...denied, shellEpoch: randomUUID() });
+        f.push({ ...denied, revision: initial.revision });
+        f.push({
+          ...denied,
+          state: 'authenticated',
+          identity: initial.identity,
+        });
+        assert.equal(f.state.current(), undefined);
+        assert.equal(f.state.authorization(), authority);
+      }
+
+      f.push(denied);
+      assert.equal(f.state.authorization(), null);
+      assert.equal(f.state.current(), undefined);
+      assert.ok(
+        f.invalidations.some(
+          (event) =>
+            event.kind === 'transition' &&
+            event.state === state &&
+            event.previousAuthorization === authority &&
+            event.authorization === null,
+        ),
+      );
+    });
+  }
 });
 
 test('a 4-second initial subscription lease can renew through a probe before hard expiry', async (t) => {

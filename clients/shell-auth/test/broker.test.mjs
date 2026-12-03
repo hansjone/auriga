@@ -4,7 +4,7 @@ import { Broker } from '../broker.mjs';
 import { OWNER, OTHER } from './fixtures.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PlatformError } from '../platform.mjs';
+import { createPlatform, PlatformError, trustedConfig } from '../platform.mjs';
 import { requireValid, valid } from '../schema.mjs';
 
 import { fixture, command, login } from './fixtures.mjs';
@@ -315,6 +315,40 @@ test('the grace timer publishes offline and a late rotation keeps only its durab
   assert.equal(f.saved.at(-1).tokens.refresh_token, next.refresh_token);
   assert.equal(f.saved.at(-1).tokens.access_token, f.tokens.access_token);
   assert.deepEqual(states, ['unreachable']);
+});
+
+test('production profile responses preserve the HTTP classification when the body is unusable', async (t) => {
+  const oversized = 'x'.repeat(2097153);
+  for (const [label, status, body] of [
+    ['503 with JSON null', 503, 'null'],
+    ['503 with an oversized body', 503, oversized],
+    ['408 with malformed JSON', 408, '{'],
+    ['429 with an oversized body', 429, oversized],
+    ['200 with an invalid profile', 200, '{}'],
+  ]) {
+    await t.test(label, async (t) => {
+      const f = clockedFixture();
+      t.after(() => f.broker.close());
+      await login(f);
+      const platform = createPlatform(
+        trustedConfig(f.platform.config),
+        async (url) => {
+          assert.equal(new URL(url).pathname, '/api/iam/v1/me/device-session');
+          return new Response(body, { status });
+        },
+      );
+      f.platform.profile = platform.profile;
+      await f.broker.pollHealth(true);
+      if (status === 200) {
+        assert.equal(f.broker.snapshot().state, 'unreachable');
+        assert.throws(() => f.broker.guard(), /common.unauthenticated/);
+      } else {
+        assert.equal(f.broker.linkHealth.state, 'degraded');
+        assert.equal(f.broker.snapshot().state, 'authenticated');
+        assert.doesNotThrow(() => f.broker.guard());
+      }
+    });
+  }
 });
 
 test('deterministic profile failures bypass the network grace on wake and during ordinary health checks', async (t) => {
