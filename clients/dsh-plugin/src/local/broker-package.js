@@ -604,10 +604,11 @@ export async function connectPackagedBroker(options = {}) {
     const ipc = launcherOwned
       ? createShellClientTransport(
           async (manualRetry) => {
-            // Two short attempts absorb the small window between DSH spawn and
-            // the launcher binding control-descriptor renegotiation.
+            // Keep a single attempt here: requestControlDescriptor()'s inter-attempt
+            // sleep is unref'd, which can let a stdio-ignore IPC child exit before
+            // the first snapshot settles (installer shell-owner windows coverage).
             const next = await requestControlDescriptor({
-              attempts: 2,
+              attempts: 1,
               manualRetry,
             });
             // Lazy connect runs on the first snapshot; report here so field
