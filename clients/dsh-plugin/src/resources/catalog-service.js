@@ -575,10 +575,22 @@ export function catalogService(options) {
       const nativeApplied =
         !!nativeOutcome &&
         nativeOutcome.sameProcess &&
-        !nativeOutcome.restartRequired &&
+        nativeOutcome.restartRequired === false &&
         owned === true &&
         source === nativeOutcome.source &&
         actual.version === nativeOutcome.version;
+      if (
+        nativeOutcome?.sameProcess &&
+        nativeOutcome.restartRequired === null &&
+        actual.enabled === true &&
+        matchesPluginRelease(nativeOutcome, actual)
+      ) {
+        // The bundle record is on disk, but the currently running fiber can
+        // still be the old version when the native reply was interrupted.
+        if (['failed', 'pending_restart'].includes(row.state))
+          row.state = 'applying';
+        continue;
+      }
       if (
         nativeOutcome &&
         !nativeApplied &&
@@ -829,11 +841,7 @@ export function catalogService(options) {
           origin: options.runtime.config.platformOrigin,
         };
         api.check();
-        await gate.stage({
-          ...market,
-          // An interrupted upgrade may still be running the old code.
-          restartRequired: upgrade?.prior.enabled !== false,
-        });
+        await gate.stage(market);
         const outcome = await pluginProgress(
           row,
           'installing_dependencies',

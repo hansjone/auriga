@@ -89,7 +89,11 @@ function setup(t, opts = {}) {
   const host = resourceHost({
     get: () => ({
       listBundles: async () => (target ? [target] : []),
-      listPlugins: async () => opts.manualRows ?? [],
+      listPlugins: async () =>
+        opts.manualRows ??
+        (opts.nativeActive && target?.rows.length
+          ? [{ entryId: 'managed', enabled: true, fiberPhase: 'active' }]
+          : []),
       installBundle: async (spec, native) => {
         calls.push({ spec, native });
         assert.deepEqual(readFileSync(spec.slice(5)), chosen.archive);
@@ -98,7 +102,12 @@ function setup(t, opts = {}) {
             error: { code: 'incompatible-version' },
             application: 'failed',
           };
-        target = { ...target, source: spec, version: chosen.manifest.version };
+        target = {
+          ...target,
+          source: spec,
+          version: chosen.manifest.version,
+          rows: opts.nativeActive ? [{ entryId: 'managed' }] : [],
+        };
         afterInstall?.();
         return {
           target: n,
@@ -356,6 +365,10 @@ for (const retryCurrent of [true, false])
       result.installation.pluginObservation.version,
       next.manifest.version,
     );
+    if (retryCurrent) {
+      assert.equal(result.installation.state, 'applied');
+      assert.equal(result.installation.nativeRestartRequired, undefined);
+    }
     assert.equal(f.calls.length, retryCurrent ? 1 : 2);
     const recovered = JSON.parse(readFileSync(ledger, 'utf8'));
     assert.equal(recovered.pending, undefined);
@@ -382,6 +395,19 @@ test('an interrupted upgrade cannot adopt a different installation of the same v
   await assert.rejects(f.openService().apply(f.input), {
     code: 'resource.state_conflict',
   });
+  assert.equal(f.calls.length, 1);
+});
+
+test('an interrupted native reply cannot infer that the new code is running or needs restart', async (t) => {
+  const f = setup(t, { nativeActive: true });
+  f.setAfterInstall(() => {
+    throw new Error('native result interrupted');
+  });
+  await assert.rejects(f.service.apply(f.input));
+  const result = await f.openService().apply(f.input);
+  assert.equal(result.installation.pluginObservation.active, true);
+  assert.equal(result.installation.state, 'applying');
+  assert.equal(result.installation.nativeRestartRequired, undefined);
   assert.equal(f.calls.length, 1);
 });
 

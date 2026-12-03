@@ -13,6 +13,10 @@ import { marketPluginName } from './plugin-version.js';
 const instanceKey = Symbol.for('auriga.catalog.plugin-process-instance');
 const processState = /** @type {any} */ (process);
 const instance = (processState[instanceKey] ??= randomUUID());
+// Keep a confirmed native answer available if the following atomic write fails.
+// A restart loses the cache, so inventory can only recover installation evidence.
+/** @type {Map<string,boolean>} */
+const uncommittedOutcomes = new Map();
 
 /** @param {{home?:string,who:any,packageId:string}} options */
 function releaseDirectory({ home, who, packageId }) {
@@ -70,7 +74,8 @@ function validateMarket(market) {
     typeof market.source !== 'string' ||
     typeof market.origin !== 'string' ||
     !uuid(market.instance) ||
-    typeof market.restartRequired !== 'boolean'
+    (market.restartRequired !== null &&
+      typeof market.restartRequired !== 'boolean')
   )
     refuse('resource.storage_unavailable');
 }
@@ -343,14 +348,14 @@ export async function openPluginReleaseLedger(
       previous: () => previous(state, tenantId, packageId),
       pending: () => pending(state, tenantId, packageId),
       /** Persist verified intent before letting the native manager change the profile.
-       * @param {{name:string,version:string,source:string,origin:string,restartRequired:boolean}} market */
+       * @param {{name:string,version:string,source:string,origin:string}} market */
       async stage(market) {
         if (!admitted) refuse('resource.signature_invalid');
         const next = {
           ...state,
           pending: {
             watermark: admitted,
-            market: { ...market, instance },
+            market: { ...market, instance, restartRequired: null },
           },
         };
         validateState(next);
@@ -368,14 +373,34 @@ export async function openPluginReleaseLedger(
           !matchesPluginRelease(intent.market, actual)
         )
           return;
-        await commitRelease(intent.watermark, intent.market);
+        const { source } = intent.market;
+        const restartRequired =
+          intent.market.instance === instance
+            ? (uncommittedOutcomes.get(source) ?? null)
+            : null;
+        await commitRelease(intent.watermark, {
+          ...intent.market,
+          restartRequired,
+        });
+        uncommittedOutcomes.delete(source);
         return previous(state, tenantId, packageId);
       },
       /** Commit the already verified release only after native success.
        * @param {{name:string,version:string,source:string,origin:string,restartRequired:boolean}} [market] */
       async admit(market) {
         if (!admitted) refuse('resource.signature_invalid');
-        await commitRelease(admitted, market && { ...market, instance });
+        try {
+          await commitRelease(admitted, market && { ...market, instance });
+        } catch (error) {
+          if (market) {
+            if (uncommittedOutcomes.size >= 128) {
+              const oldest = uncommittedOutcomes.keys().next();
+              if (!oldest.done) uncommittedOutcomes.delete(oldest.value);
+            }
+            uncommittedOutcomes.set(market.source, market.restartRequired);
+          }
+          throw error;
+        }
         admitted = undefined;
       },
       close: () => store.close(),
