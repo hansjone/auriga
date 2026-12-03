@@ -50,6 +50,121 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe('desktop bounded synchronization', () => {
+  it('publishes native observations during first-load and refresh contention, retaining only reconciled cloud rows', async () => {
+    vi.useFakeTimers();
+    const query = { page: 1, pageSize: 12, search: '', sort: '' as const };
+    const row = (revision: number) => ({
+      state: 'applied',
+      installationRevision: revision,
+      resource: { identity: { kind: 'skill', packageId: 'selected' } },
+    });
+    const native = (version: string) => ({
+      id: 'plugin:Tool',
+      kind: 'plugin',
+      name: 'Tool',
+      state: 'installed',
+      version,
+    });
+    let busy = true,
+      revision = 1,
+      version = '1.0.0';
+    const writes: string[] = [];
+    const catalog = new DesktopCatalog(
+      async (path, init) => {
+        if (init?.method === 'POST') {
+          writes.push(path);
+          return Response.json({ reason: 'host_busy' }, { status: 409 });
+        }
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            hostBusy: busy,
+            reportPending: busy,
+            items: [row(revision)],
+            localInventory: { plugins: 'available', skills: 'available' },
+            localResources: [native(version)],
+          });
+        return Response.json({ items: [], total: 0 });
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh(undefined, query);
+      expect(catalog.nativeInventory?.localResources).toEqual([
+        native(version),
+      ]);
+      expect(catalog.snapshot).toBeUndefined();
+      expect(catalog.syncReason).toBe('host_busy');
+      await expect(catalog.act(action, 'skill')).rejects.toThrow('host_busy');
+      await expect(catalog.act(action, 'plugin')).rejects.toThrow('host_busy');
+      expect(writes).toEqual([]);
+      busy = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(catalog.syncReason).toBeUndefined();
+      expect(catalog.snapshot?.installations.items).toEqual([row(1)]);
+      busy = true;
+      revision++;
+      version = '2.0.0';
+      await catalog.refresh(undefined, query);
+      expect(catalog.nativeInventory?.localResources).toEqual([
+        native(version),
+      ]);
+      expect(catalog.snapshot?.installations.items).toEqual([row(1)]);
+      await expect(catalog.act(action, 'skill')).rejects.toThrow('host_busy');
+      await expect(catalog.act(action, 'plugin')).rejects.toThrow('host_busy');
+      expect(writes).toEqual([]);
+      busy = false;
+      await catalog.refresh(undefined, query);
+      expect(catalog.syncReason).toBeUndefined();
+      expect(catalog.snapshot?.installations.items).toEqual([row(2)]);
+      expect(writes).toEqual([]);
+    } finally {
+      catalog.dispose();
+    }
+  });
+  it.each(['wrong-owner', 'denied'] as const)(
+    'withdraws first-load native-only busy inventory after %s',
+    async (failure) => {
+      vi.useFakeTimers();
+      let rejected = false;
+      const catalog = new DesktopCatalog(
+        async (path) => {
+          if (path !== 'catalog/installations')
+            return Response.json({ items: [], total: 0 });
+          if (rejected && failure === 'denied')
+            return Response.json({}, { status: 403 });
+          return Response.json({
+            identity: {
+              ownerId: rejected ? 'other' : 'member',
+              tenantId: 'tenant',
+            },
+            hostBusy: true,
+            localInventory: { plugins: 'available', skills: 'available' },
+            localResources: [
+              {
+                id: 'skill:mine',
+                name: 'mine',
+                kind: 'skill',
+                state: 'installed',
+              },
+            ],
+            items: [],
+          });
+        },
+        { ownerId: 'member' },
+      );
+      try {
+        await catalog.refresh();
+        expect(catalog.nativeInventory?.localResources).toHaveLength(1);
+        rejected = true;
+        await catalog.refresh();
+        expect(catalog.nativeInventory).toBeUndefined();
+        expect(catalog.snapshot).toBeUndefined();
+      } finally {
+        catalog.dispose();
+      }
+    },
+  );
   it('keeps authenticated local inventory when market returns 503', async () => {
     const native = {
       id: 'plugin:cnms',
@@ -411,7 +526,7 @@ describe('desktop bounded synchronization', () => {
     expect(f.catalog.stale).toBe(false);
     expect(
       f.host.mock.calls.filter(([p]) => p === 'catalog/actions'),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     f.catalog.dispose();
   });
   it('bounds backoff even when busy persists, without inventing a network error', async () => {
@@ -540,9 +655,10 @@ describe('desktop bounded synchronization', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.catalog.loading).toBe(false);
     expect(f.catalog.syncState).toBe('syncing');
-    await expect(f.catalog.act(action, 'plugin')).resolves.toEqual({
-      items: [],
-    });
+    await expect(f.catalog.act(action, 'plugin')).rejects.toThrow('host_busy');
+    expect(f.host.mock.calls.some(([path]) => path === 'catalog/actions')).toBe(
+      false,
+    );
     f.catalog.dispose();
     finish(
       Response.json({

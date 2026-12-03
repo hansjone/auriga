@@ -214,6 +214,19 @@ export function isCatalogAccessError(error: unknown) {
   return status === 401 || status === 403;
 }
 
+// The ledger is not reconciled, but the independently observed native rows
+// in the same authenticated response can still be presented read-only.
+class BusyInventory extends ResourceDiagnosticError {
+  constructor(
+    readonly native: Pick<
+      InstallationSnapshot,
+      'localInventory' | 'localResources'
+    >,
+  ) {
+    super('host_busy');
+  }
+}
+
 function isHostBusy(error: unknown) {
   return (
     error instanceof ResourceDiagnosticError && error.reason === 'host_busy'
@@ -355,7 +368,9 @@ const nativeIndexes = new WeakMap<
   LocalResource[],
   ReturnType<typeof indexNative>
 >();
-export function nativeIndex(inventory?: InstallationSnapshot) {
+export function nativeIndex(
+  inventory?: Pick<InstallationSnapshot, 'localResources'>,
+) {
   const rows = inventory?.localResources;
   if (!rows) return;
   let index = nativeIndexes.get(rows);
@@ -365,7 +380,7 @@ export function nativeIndex(inventory?: InstallationSnapshot) {
 // A matching basename prompts a manifest read; it never proves identity.
 export function needsNativeIdentity(
   pack: SkillPackage,
-  inventory?: InstallationSnapshot,
+  inventory?: Pick<InstallationSnapshot, 'localResources'>,
 ) {
   if (pack.kind !== 'plugin' || pack.packageName || pack.market?.packageName)
     return false;
@@ -427,6 +442,17 @@ export class DesktopCatalog {
     this.versionCachedAt.clear();
   }
   snapshot?: Snapshot;
+  private busyNative?: BusyInventory['native'];
+  get nativeInventory() {
+    return this.busyNative ?? this.snapshot?.installations;
+  }
+  private acceptBusy(error: unknown) {
+    if (
+      error instanceof BusyInventory &&
+      !sameCatalogValue(this.busyNative, error.native)
+    )
+      this.busyNative = error.native;
+  }
   error?: unknown;
   // Keep a successful same-session snapshot visible, but do not use it to
   // authorize actions. Only a successful refresh clears this state.
@@ -691,6 +717,7 @@ export class DesktopCatalog {
   }
 
   suspend() {
+    this.busyNative = undefined;
     this.clearPreview();
     this.suspended = true;
     this.session.abort();
@@ -736,7 +763,10 @@ export class DesktopCatalog {
       this.busy();
       return;
     }
-    if (isHardCatalogFailure(error)) this.clearPreview();
+    if (isHardCatalogFailure(error)) {
+      this.busyNative = undefined;
+      this.clearPreview();
+    }
     this.stopSync();
     this.error = error;
     // Failed reads (including sign-out/denial) are not resource deletions.
@@ -756,6 +786,7 @@ export class DesktopCatalog {
   }
 
   private dropSnapshot() {
+    this.busyNative = undefined;
     this.stopPluginPoll();
     this.snapshot = undefined;
     this.clearPreview();
@@ -879,6 +910,7 @@ export class DesktopCatalog {
         )
           this.rejectAccess(error);
         else if (isHostBusy(error) && !this.syncReason) {
+          this.acceptBusy(error);
           this.busy();
           this.emit();
         }
@@ -963,6 +995,7 @@ export class DesktopCatalog {
         )
           this.rejectAccess(error);
         else if (isHostBusy(error) && !this.syncReason) {
+          this.acceptBusy(error);
           this.busy();
           this.emit();
         }
@@ -993,17 +1026,17 @@ export class DesktopCatalog {
     }
     // A reconciliation-in-progress response is not a complete new snapshot.
     // Preserve the last complete result for display only; run() fences writes.
-    if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
     const previous = this.snapshot?.installations;
     if (installations.cloudUnavailable && previous)
       installations.items = previous.items;
     // A failed native provider is not an uninstall. Keep that provider's last
     // observation while exposing the unknown inventory state to the UI.
-    if (previous?.localResources && installations.localInventory) {
+    const previousNative = this.nativeInventory;
+    if (previousNative?.localResources && installations.localInventory) {
       const rows = new Map(
         (installations.localResources ?? []).map((row) => [row.id, row]),
       );
-      for (const row of previous.localResources) {
+      for (const row of previousNative.localResources) {
         const provider = row.kind === 'plugin' ? 'plugins' : 'skills';
         if (
           installations.localInventory[provider] === 'unknown' &&
@@ -1015,6 +1048,18 @@ export class DesktopCatalog {
           );
       }
       installations.localResources = [...rows.values()];
+    }
+    if (installations.hostBusy) {
+      if (
+        installations.identity &&
+        installations.localInventory &&
+        installations.localResources
+      )
+        throw new BusyInventory({
+          localInventory: installations.localInventory,
+          localResources: installations.localResources,
+        });
+      throw new ResourceDiagnosticError('host_busy');
     }
     return installations;
   }
@@ -1048,13 +1093,16 @@ export class DesktopCatalog {
     try {
       await work(signal);
       if (!signal.aborted && !this.stale) {
+        this.busyNative = undefined;
         this.error = undefined;
         this.stopSync();
       }
     } catch (error) {
       if (!signal.aborted) {
-        if (isHostBusy(error)) this.busy(work);
-        else this.recordFailure(error);
+        if (isHostBusy(error)) {
+          this.acceptBusy(error);
+          this.busy(work);
+        } else this.recordFailure(error);
       }
     } finally {
       operation.abort();
@@ -1700,6 +1748,8 @@ export class DesktopCatalog {
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     if (this.suspended || this.mutating || signal.aborted)
       throw new Error('unavailable');
+    if (this.syncReason === 'host_busy' || (this.stale && this.busyNative))
+      throw new ResourceDiagnosticError('host_busy');
     this.mutationVersion++;
     this.readOperation?.abort();
     this.mutating = true;

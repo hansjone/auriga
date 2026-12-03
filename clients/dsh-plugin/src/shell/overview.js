@@ -4,6 +4,10 @@
  * Keep presentation modular so future surfaces can opt into each block.
  */
 import { createAurigaIcons } from './icons.js';
+import {
+  platformConnectionView,
+  platformConnectionLabel,
+} from '../settings/ui.js';
 
 /**
  * @param {any} React
@@ -293,6 +297,8 @@ export function createOverviewUI(React) {
 
   return {
     OverviewPage,
+    platformConnectionView,
+    platformConnectionLabel,
     OverviewWelcome,
     OverviewStatus,
     OverviewStatusItem,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import * as overviewModule from '../src/shell/overview.js';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
 
@@ -72,9 +73,15 @@ async function fixture(http, options = {}) {
     },
   };
   vm.runInNewContext(
-    options.source ??
-      (await readFile(new URL('../src/client.js', import.meta.url), 'utf8')),
+    (
+      options.source ??
+      (await readFile(new URL('../src/client.js', import.meta.url), 'utf8'))
+    ).replaceAll(
+      "import(localURL('auriga/shell-ui/overview.js'))",
+      'Promise.resolve(overviewModule)',
+    ),
     {
+      overviewModule,
       window: dom.window,
       document: dom.window.document,
       URL,
@@ -214,6 +221,12 @@ async function fixture(http, options = {}) {
   };
   return {
     render,
+    async renderHomepage(props) {
+      const node = all(await this.renderMain()).find(
+        (node) => node.type?.name === 'OverviewHome',
+      );
+      return renderSurface('home', node.type, { ...node.props, ...props });
+    },
     renderOverview: (shell) =>
       renderSurface('overview', PlatformCard, {
         boot: { mode: 'connect' },
@@ -1868,6 +1881,75 @@ test('minimal login modal auto-starts company QR, toggles mutually exclusively, 
       )
       .props.onClick();
     assert.equal(await f.renderLogin(), null);
+  } finally {
+    f.close();
+  }
+});
+
+test('real overview distinguishes automatic recovery, local admission, and resident reconnect', async () => {
+  const calls = [];
+  const f = await fixture(async (url, init = {}) => {
+    if (init.body) calls.push(JSON.parse(init.body));
+    return { ok: true, json: async () => ({}) };
+  });
+  try {
+    for (const [snapshot, detail, action] of [
+      [{ platform: 'signed_out' }, /等待连接云平台/, 'retry_local_uac'],
+      [
+        { platform: 'unreachable', loginError: { code: 'common.unavailable' } },
+        /暂不可达/,
+        'retry_local_uac',
+      ],
+      [
+        { platform: 'unreachable', loggedIn: true, recovering: true },
+        /恢复已有连接/,
+        'reconnect',
+      ],
+      [{ platform: 'authenticating', localUacProof: true }, /正在连接/, null],
+      [
+        {
+          platform: 'unreachable',
+          localUacProof: true,
+          loginError: { code: 'common.unavailable' },
+        },
+        /自动重试身份验证/,
+        null,
+      ],
+      [
+        {
+          platform: 'unreachable',
+          localUacProof: true,
+          reason: 'rate_limited',
+          loginError: { code: 'common.rate_limited' },
+        },
+        /过于频繁.*自动重试/,
+        null,
+      ],
+      [
+        { platform: 'revoked', reason: 'member_disabled' },
+        /请联系团队管理员/,
+        null,
+      ],
+    ]) {
+      const tree = await f.renderHomepage({
+        shell: { csrf: 'csrf', loggedIn: false, ...snapshot },
+        uac: { available: true, state: 'authenticated' },
+        onLogin() {},
+        reloadShell() {},
+      });
+      const status = all(tree).find(
+        (node) => node.type?.name === 'OverviewStatus',
+      );
+      assert.match(
+        status.props.items.find((item) => item.id === 'cloud').detail,
+        detail,
+      );
+      const before = calls.length;
+      if (action) {
+        await status.props.actions[0].props.onClick();
+        assert.deepEqual(calls.slice(before), [{ action }]);
+      } else assert.equal(status.props.actions, null);
+    }
   } finally {
     f.close();
   }

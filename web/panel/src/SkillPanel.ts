@@ -165,6 +165,7 @@ export class SkillPanel {
     // need not serialize every resource and every previously opened detail.
     const view = [
       snapshot,
+      desktop.nativeInventory,
       !this.mine && !snapshot && desktop.pageFor(this.marketQuery()),
       this.selected && desktop.versions.get(this.selected.id),
       desktop.pendingPluginResult,
@@ -1379,7 +1380,7 @@ export class SkillPanel {
 
   private nativeObservation(pack: Package, version?: Version) {
     const kind = this.resourceKind(pack);
-    const inventory = this.desktop?.snapshot?.installations;
+    const inventory = this.desktop?.nativeInventory;
     const manifestName =
       version?.manifest?.kind === 'plugin'
         ? version.manifest.plugin?.packageName
@@ -1479,8 +1480,12 @@ export class SkillPanel {
     }
     const observed =
       kind === 'skill' ? this.nativeObservation(pack, version) : undefined;
+    const localMatch =
+      kind === 'skill' ? observed : this.nativeObservation(pack, version);
     const blockedLabel =
-      (this.desktop && !this.desktop.snapshot) ||
+      (this.desktop &&
+        !this.desktop.snapshot &&
+        localMatch?.state !== 'installed') ||
       (!row && observed?.state === 'unknown')
         ? this.text('状态待确认', 'Status unconfirmed')
         : kind === 'plugin'
@@ -1659,7 +1664,11 @@ export class SkillPanel {
     const busyError =
       this.desktopError instanceof ResourceDiagnosticError &&
       this.desktopError.reason === 'host_busy';
+    const nativeWhileBusy =
+      this.desktop?.syncReason === 'host_busy' &&
+      !!this.desktop.nativeInventory?.localInventory;
     const showingStale =
+      !nativeWhileBusy &&
       this.actionsBlocked &&
       (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
     const cloudOffline =
@@ -1706,6 +1715,7 @@ export class SkillPanel {
       this.failed,
       this.desktop?.stale,
       showingStale,
+      nativeWhileBusy,
       this.mine ? 'mine' : marketQueryKey(this.marketQuery()),
       this.zh,
     ]);
@@ -1726,7 +1736,13 @@ export class SkillPanel {
               '平台暂不可用，联网后请刷新。',
               'Platform unavailable. Refresh when the connection returns.',
             )
-          : this.notice;
+          : this.notice ||
+            (nativeWhileBusy
+              ? this.text(
+                  '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
+                  'Local inventory is visible. Resource changes are unavailable until shared resource synchronization completes.',
+                )
+              : undefined);
     if (message) {
       const notice = element(
         'div',
@@ -2322,7 +2338,7 @@ export class SkillPanel {
       this.root.append(cards);
       if (this.mine) {
         const local =
-          this.desktop?.snapshot?.installations.localResources?.filter(
+          this.desktop?.nativeInventory?.localResources?.filter(
             (item) => item.kind === this.kind,
           ) ?? [];
         if (local.length) {
@@ -2360,7 +2376,7 @@ export class SkillPanel {
           }
         }
         if (
-          this.desktop?.snapshot?.installations.localInventory?.[
+          this.desktop?.nativeInventory?.localInventory?.[
             this.kind === 'plugin' ? 'plugins' : 'skills'
           ] === 'unknown'
         )
@@ -2580,7 +2596,7 @@ export class SkillPanel {
         !(this.mine ? this.rows : this.packages).length &&
         !(
           this.mine &&
-          this.desktop?.snapshot?.installations.localResources?.some(
+          this.desktop?.nativeInventory?.localResources?.some(
             (item) => item.kind === this.kind,
           )
         ) &&

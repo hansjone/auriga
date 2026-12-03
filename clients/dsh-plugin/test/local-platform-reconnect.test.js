@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createConnectRuntime } from '../src/local/runtime.js';
@@ -127,6 +128,110 @@ test('the settings retry button rediscovers lost IPC and revalidates an already 
   assert.equal(restored.account.subject, before.subject);
   assert.equal(f.refreshes(), 1);
   assert.equal(f.platform.opened.length, 1);
+});
+
+test('first scan and immediate retry share one admission and preserve its MFA step', async (t) => {
+  const platform = fixture();
+  const connection = brokerFixture();
+  const transactionId = randomUUID();
+  let creates = 0,
+    offline = true,
+    elapsed = 0;
+  platform.broker.mono = () => elapsed;
+  platform.platform.loginSession = () => async (path) => {
+    if (offline) throw new Error('offline');
+    if (path.endsWith('/providers'))
+      return {
+        items: [
+          {
+            id: platform.identity.providerId,
+            connectorType: 'uac',
+            displayName: { en: 'UAC' },
+          },
+        ],
+      };
+    if (path.endsWith('/challenges')) {
+      creates++;
+      return {
+        id: randomUUID(),
+        transactionId,
+        state: 'verified',
+        expiresAt: new Date(Date.now() + 120000).toISOString(),
+        nativeDevice: {
+          deviceCode: 'synthetic',
+          expiresAt: new Date(Date.now() + 300000).toISOString(),
+        },
+      };
+    }
+    if (path.endsWith('/complete'))
+      return { transactionId, state: 'additional_step_required' };
+    return {
+      id: transactionId,
+      status: 'pending',
+      step: {
+        type: 'form',
+        formId: 'platform_totp',
+        fields: [{ name: 'otp', kind: 'otp', required: true }],
+      },
+    };
+  };
+  let unsubscribe,
+    notify,
+    credential = null;
+  connection.ipc.call = async (message) => {
+    if (message.action) return platform.broker.command(message, OWNER);
+    assert.equal(message.path, '/host/local-uac');
+    await platform.broker.localUac(message.body.credential, OWNER);
+    return {
+      body: { requestId: message.requestId, shellEpoch: platform.broker.epoch },
+    };
+  };
+  connection.ipc.subscribe = async (command, receive) => {
+    unsubscribe?.();
+    unsubscribe = platform.broker.subscribe(command, OWNER, receive);
+  };
+  const directory = await mkdtemp(join(tmpdir(), 'auriga-first-scan-'));
+  const runtime = await createConnectRuntime({
+    config: {},
+    directory,
+    connection,
+    ctx: { tools: { register: () => () => {} } },
+    localUac: {
+      proofCredentials: () => credential,
+      subscribe: (callback) => {
+        notify = callback;
+        return () => {};
+      },
+      status: () => ({ state: credential ? 'authenticated' : 'signed_out' }),
+    },
+  });
+  t.after(async () => {
+    await runtime.close();
+    unsubscribe?.();
+    await platform.broker.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  credential = {
+    generation: randomUUID(),
+    empNo: '001',
+    token: 'synthetic-proof',
+  };
+  notify();
+  const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
+  await runtime.command(req, 'retry_local_uac');
+  await Promise.all(platform.broker.inflight);
+  assert.equal(runtime.status(req).platform, 'unreachable');
+  assert.equal(runtime.status(req).localUacProof, true);
+  offline = false;
+  elapsed += 6000;
+  await runtime.command(req, 'retry_local_uac');
+  await Promise.all(platform.broker.inflight);
+  assert.equal(creates, 1);
+  assert.equal(
+    platform.broker.snapshot(OWNER).inlineLogin.step.formId,
+    'platform_totp',
+  );
+  assert.equal(runtime.status(req).connected, false);
 });
 
 test('revoked or signed-out platform session cannot be revived by reconnect', async (t) => {

@@ -366,6 +366,41 @@ export function createPrivateSkills({ home }) {
         refuse('common.validation_failed');
       return value;
     },
+    // Presentation-only scan. Do not initialize storage, recover editor files or
+    // read skill bodies to populate a startup inventory. The editing API below
+    // still performs its full snapshot validation before any management action.
+    async inventory() {
+      const rows = [];
+      for (const enabled of [true, false]) {
+        const parent = enabled ? root : join(hidden, 'disabled');
+        await safe(parent, true);
+        let entries;
+        try {
+          entries = await readdir(parent, { withFileTypes: true });
+        } catch (error) {
+          if (/** @type {any} */ (error).code === 'ENOENT') continue;
+          throw error;
+        }
+        if (entries.length > 1000) refuse('resource.storage_unavailable');
+        for (const entry of entries) {
+          if (
+            !entry.isDirectory() ||
+            entry.isSymbolicLink() ||
+            !namePattern.test(entry.name)
+          )
+            continue;
+          const manifest = join(parent, entry.name, 'SKILL.md');
+          try {
+            await safe(manifest);
+            if ((await lstat(manifest)).isFile())
+              rows.push({ name: entry.name, enabled });
+          } catch (error) {
+            if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+          }
+        }
+      }
+      return rows;
+    },
     async list() {
       await initialize();
       const result = [];

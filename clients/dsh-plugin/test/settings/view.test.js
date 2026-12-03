@@ -641,8 +641,8 @@ for (const locale of ['zh', 'en'])
         assert.match(
           text(tree),
           locale === 'zh'
-            ? /总部不可达，联网后自动恢复/
-            : /Platform unreachable; reconnects automatically/,
+            ? /平台暂不可达，正在恢复已有连接/
+            : /Platform temporarily unavailable; recovering the existing connection/,
         );
         assert.equal(
           button(tree, locale === 'zh' ? '登录' : 'Sign in'),
@@ -1085,3 +1085,43 @@ test('刷新后下载进度可见并可取消，强制更新不能关闭检查�
     fixture.dispose();
   }
 });
+
+for (const resident of [true, false])
+  test(`settings reconnect dispatches the correct command when resident=${resident}`, async (t) => {
+    const calls = [];
+    const f = harness(async (url, init) => {
+      if (url.endsWith('/uac/status'))
+        return Response.json({ available: true, state: 'authenticated' });
+      if (url.endsWith('/shell/command')) {
+        calls.push(JSON.parse(init.body));
+        return Response.json({});
+      }
+      if (url.endsWith('/shell/status'))
+        return Response.json({
+          platform: 'unreachable',
+          loggedIn: resident,
+          connected: false,
+          recovering: true,
+          csrf: 'test',
+          account: resident ? { subject: 'member' } : null,
+        });
+      return Response.json(settings);
+    }, 'en');
+    t.after(() => f.dispose());
+    f.render();
+    await setImmediate();
+    const tree = f.render();
+    assert.match(
+      text(tree),
+      resident
+        ? /recovering the existing connection/
+        : /connection not established/,
+    );
+    await button(
+      tree,
+      resident ? 'Reconnect' : 'Retry connection',
+    ).props.onClick();
+    assert.deepEqual(calls, [
+      { action: resident ? 'reconnect' : 'retry_local_uac' },
+    ]);
+  });

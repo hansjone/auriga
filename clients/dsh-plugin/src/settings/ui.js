@@ -5,6 +5,134 @@
  */
 import { createSettingsIcons } from './icons.js';
 
+const platformLabels = {
+  connectionUnknown: ['连接状态待确认', 'Connection status unknown'],
+  platformUnconfigured: ['未配置平台地址', 'Platform address not configured'],
+  platformVerification: ['等待完成平台验证', 'Platform verification required'],
+  platformConnecting: [
+    '正在连接并验证平台身份…',
+    'Connecting and verifying platform identity…',
+  ],
+  platformDisabled: [
+    '平台访问已停用，请联系团队管理员',
+    'Access disabled; contact your team administrator',
+  ],
+  platformRejected: [
+    '平台拒绝登录，请联系管理员核对客户端配置',
+    'Sign-in rejected; ask your administrator to check the client configuration',
+  ],
+  platformProofDenied: [
+    '平台无法验证本机身份。请重试，若仍失败请管理员核对身份配置',
+    'Local identity could not be verified. Retry, then ask an administrator to check the identity configuration if it persists',
+  ],
+  platformDenied: [
+    '身份验证失败，请检查登录信息后重试',
+    'Verification failed; check your sign-in details and retry',
+  ],
+  platformReauth: ['需要重新验证平台身份', 'Platform sign-in required again'],
+  platformLimited: [
+    '平台请求过于频繁，请稍后再试',
+    'Too many platform requests; try later',
+  ],
+  recovering: [
+    '平台暂不可达，正在恢复已有连接',
+    'Platform temporarily unavailable; recovering the existing connection',
+  ],
+  platformUnreachable: [
+    '平台暂不可达，尚未完成连接',
+    'Platform temporarily unavailable; connection not established',
+  ],
+  platformConnected: ['已连接', 'Connected'],
+  platformSignedIn: [
+    '已保留平台身份，连接未就绪',
+    'Platform identity retained; connection not ready',
+  ],
+  platformAwaiting: [
+    '本地已登录，等待连接云平台',
+    'Signed in locally; waiting for a platform connection',
+  ],
+  proofRetry: [
+    '平台暂不可达，将自动重试身份验证',
+    'Platform temporarily unavailable; verification will retry automatically',
+  ],
+  proofBackoff: [
+    '平台请求过于频繁，稍后将自动重试身份验证',
+    'Platform rate limit reached; verification will retry automatically after a delay',
+  ],
+  platformDisconnected: ['未连接', 'Disconnected'],
+};
+export const platformConnectionLabel = (key, locale) =>
+  platformLabels[key][locale?.startsWith('zh') ? 0 : 1];
+
+// Presentation only: a local login is not a platform authorization. In particular,
+// `recovering` alone does not imply that a refresh credential exists.
+export function platformConnectionView(shell, localSignedIn) {
+  if (!shell || shell.statusStale)
+    return { label: 'connectionUnknown', action: 'refresh' };
+  if (shell.configured === false)
+    return { label: 'platformUnconfigured', action: 'configure' };
+  if (shell.platform === 'authenticating') {
+    const form = shell.inlineLogin?.step?.type === 'form';
+    return {
+      label: form ? 'platformVerification' : 'platformConnecting',
+      action: form ? 'verify' : null,
+    };
+  }
+  if (
+    ['source_disabled', 'admin_disabled', 'member_disabled'].includes(
+      shell.reason,
+    )
+  )
+    return { label: 'platformDisabled', action: null };
+  const localRetry = localSignedIn || shell.canRetryLocalUac === true;
+  const loginAction = localRetry ? 'retry_local_uac' : 'login';
+  if (shell.reason === 'platform_rejected')
+    return { label: 'platformRejected', action: null };
+  if (shell.platform === 'unreachable' && shell.localUacProof === true)
+    return {
+      label: shell.reason === 'rate_limited' ? 'proofBackoff' : 'proofRetry',
+      action: null,
+    };
+  if (
+    [
+      'iam.uac_proof_subject_required',
+      'iam.uac_proof_rejected',
+      'iam.uac_proof_provider_required',
+    ].includes(shell.loginError?.code)
+  )
+    return { label: 'platformProofDenied', action: loginAction };
+  if (shell.reason === 'login_denied')
+    return { label: 'platformDenied', action: loginAction };
+  if (
+    ['revoked', 'reauth_required'].includes(shell.platform) ||
+    shell.models?.reauthenticationRequired
+  )
+    return { label: 'platformReauth', action: loginAction };
+  const resident = shell.loggedIn || shell.resumeAvailable === true;
+  if (shell.reason === 'rate_limited')
+    return { label: 'platformLimited', action: null };
+  if (
+    shell.recovering ||
+    shell.platform === 'unreachable' ||
+    (shell.resumeAvailable && !shell.loggedIn)
+  )
+    return {
+      label: resident ? 'recovering' : 'platformUnreachable',
+      action: resident
+        ? 'reconnect'
+        : localRetry
+          ? 'retry_local_uac'
+          : 'refresh',
+    };
+  if (shell.loggedIn && shell.connected)
+    return { label: 'platformConnected', action: null };
+  if (resident) return { label: 'platformSignedIn', action: 'reconnect' };
+  return {
+    label: localSignedIn ? 'platformAwaiting' : 'platformDisconnected',
+    action: loginAction,
+  };
+}
+
 export function createSettingsUI(React) {
   const h = React.createElement;
   const icons = createSettingsIcons(h);

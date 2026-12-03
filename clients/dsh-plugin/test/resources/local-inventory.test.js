@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  inventoryReader,
   localInventory,
   localObservation,
 } from '../../src/resources/local-inventory.js';
@@ -8,6 +9,37 @@ import { resourceHost } from '../../src/resources/host.js';
 import { catalogHost } from '../../src/resources/catalog-host.js';
 import { catalogRoutes } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
+
+test('host inventory coalesces scans, expires, and never caches incomplete or invalidated reads', async () => {
+  let clock = 0,
+    count = 0,
+    complete = true;
+  const reader = inventoryReader(
+    async () => ({
+      localResources: [++count],
+      localInventory: {
+        plugins: 'available',
+        skills: complete ? 'available' : 'unknown',
+      },
+    }),
+    () => clock,
+  );
+  const warm = reader.read();
+  assert.equal(reader.read(true), warm);
+  const first = await warm;
+  assert.equal(await reader.read(), first);
+  clock = 30000;
+  assert.notEqual(await reader.read(), first);
+  const stale = reader.read(true);
+  reader.invalidate();
+  await stale;
+  complete = false;
+  await reader.read();
+  complete = true;
+  await reader.read();
+  await reader.read();
+  assert.equal(count, 5);
+});
 
 const ctx = {
   pluginManager: {
@@ -197,6 +229,45 @@ const response = () => ({
     this.value = JSON.parse(body);
   },
 });
+test('startup scan feeds offline inventory and authenticated installations without a second discovery', async (t) => {
+  const f = catalogFixture(t);
+  let scans = 0;
+  const route = catalogRoutes({
+    ...f,
+    ctx: {
+      ...ctx,
+      skills: {
+        ...ctx.skills,
+        snapshot: () => {
+          scans++;
+          return ctx.skills.snapshot();
+        },
+      },
+    },
+    service: () => ({ list: async () => ({ items: [] }) }),
+  });
+  await route.warmInventory();
+  for (const path of ['local-inventory', 'installations']) {
+    const res = response();
+    await route(
+      { method: 'GET', url: '/auriga/resources/catalog/' + path, headers: {} },
+      res,
+    );
+    assert.equal(res.status, 200);
+    assert.ok(res.value.localResources.some((row) => row.name === 'handmade'));
+  }
+  assert.equal(scans, 1);
+  await route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/local-inventory',
+      headers: { 'x-auriga-inventory-refresh': '1' },
+    },
+    response(),
+  );
+  assert.equal(scans, 2);
+});
+
 test('installations adds native resources even when cloud ledger is empty/offline', async (t) => {
   const f = catalogFixture(t);
   for (const offline of [false, true]) {

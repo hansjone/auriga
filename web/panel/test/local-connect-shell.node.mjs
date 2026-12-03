@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   surfaceHost,
+  boot as managedBoot,
   flush,
   response,
   openSettings,
@@ -244,6 +245,208 @@ test('desktop login without opening the resource panel never triggers background
     launcher.close();
     host.dispose();
   } finally {
+    host.close();
+  }
+});
+
+const localInventoryPath = '/auriga/resources/catalog/local-inventory';
+const localSnapshot = {
+  localResources: [
+    {
+      id: 'plugin:lab-plugin',
+      kind: 'plugin',
+      name: 'lab-plugin',
+      version: '1.2.3',
+      state: 'installed',
+    },
+    {
+      id: 'skill:lab-skill',
+      kind: 'skill',
+      name: 'lab-skill',
+      state: 'installed',
+    },
+  ],
+  localInventory: { plugins: 'available', skills: 'available' },
+};
+
+const clickTab = async (main, name) => {
+  main.root.querySelector('#auriga-tab-' + name).click();
+  await flush();
+  return main.root.querySelector('#auriga-panel-' + name);
+};
+const buttonIn = (node, text) =>
+  [...node.querySelectorAll('button')].find(
+    (button) => button.textContent.trim() === text,
+  );
+
+// Use the real ModuleLoader slot on loopback. Both reads are independently
+// controlled: a pending bundle must not delay a native inventory observation.
+test('desktop startup prewarms local inventory before opening Mine, and offline Mine joins the read without a panel bundle', async () => {
+  const pending = deferred(),
+    requests = [],
+    cloudReads = [];
+  const host = surfaceHost(
+    async (url, init = {}) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === localInventoryPath) {
+        requests.push({ origin: parsed.origin, method: init.method ?? 'GET' });
+        return pending.promise;
+      }
+      if (parsed.pathname.endsWith('/bootstrap'))
+        return response(200, localBoot(false));
+      if (parsed.pathname.endsWith('/shell/status'))
+        return response(200, {
+          loggedIn: false,
+          connected: false,
+          platform: 'unreachable',
+        });
+      if (parsed.pathname.endsWith('/uac/status'))
+        return response(200, { available: false });
+      cloudReads.push(parsed.pathname);
+      return response(503, {});
+    },
+    {
+      defined: false,
+      accountLauncher: true,
+      url: 'http://127.0.0.1:12345/',
+      settingsFetch: async (url) =>
+        response(
+          200,
+          String(url).endsWith('/desktop')
+            ? { desktop: { enabled: true } }
+            : {},
+        ),
+    },
+  );
+  let launcher, main;
+  try {
+    launcher = host.mount('settings.launcher');
+    await flush();
+    assert.equal(
+      requests.length,
+      1,
+      'desktop launcher prewarms before user interaction',
+    );
+    assert.equal(
+      host.document.querySelector('script[data-auriga-panel]'),
+      null,
+    );
+    main = host.mount('main');
+    await flush();
+    await clickTab(main, 'mine');
+    pending.resolve(response(200, localSnapshot));
+    await flush();
+    const mine = main.root.querySelector('#auriga-panel-mine');
+    const inventory = mine.querySelector('.auriga-local-inventory');
+    assert.ok(inventory, 'local resource UI does not await the signed panel');
+    assert.match(inventory.textContent, /lab-plugin/);
+    assert.match(inventory.textContent, /1\.2\.3/);
+    assert.match(inventory.textContent, /lab-skill/);
+    assert.ok(
+      !buttonIn(mine, '平台资源管理') ||
+        buttonIn(mine, '平台资源管理').disabled,
+    );
+    await clickTab(main, 'overview');
+    await clickTab(main, 'mine');
+    assert.deepEqual(requests, [
+      { origin: 'http://127.0.0.1:12345', method: 'GET' },
+    ]);
+    assert.deepEqual(cloudReads, []);
+  } finally {
+    pending.resolve(response(503, {}));
+    main?.close();
+    launcher?.close();
+    host.dispose();
+    host.close();
+  }
+});
+
+test('after an inventory read fails, refreshing Mine recovers locally; subsequent cloud login restores signed management without remount', async () => {
+  let online = false,
+    reads = 0,
+    bootstraps = 0;
+  const host = surfaceHost(
+    async (url) => {
+      const path = new URL(url).pathname;
+      if (path === localInventoryPath)
+        return ++reads === 1 ? response(503, {}) : response(200, localSnapshot);
+      if (path.endsWith('/shell/status'))
+        return response(200, {
+          loggedIn: online,
+          connected: online,
+          platform: online ? 'authenticated' : 'unreachable',
+          account: online ? { subject: 'alice' } : null,
+        });
+      if (path.endsWith('/uac/status'))
+        return response(200, { available: false });
+      if (path.endsWith('/bootstrap')) {
+        bootstraps++;
+        return response(200, localBoot(false));
+      }
+      return response(503, {});
+    },
+    { url: 'http://127.0.0.1:12345/' },
+  );
+  let main;
+  try {
+    main = host.mount('main');
+    await flush();
+    const mine = await clickTab(main, 'mine');
+    assert.match(mine.textContent, /未能读取本机资源/);
+    const refresh = buttonIn(mine, '刷新');
+    assert.ok(refresh, 'failed local observation remains retryable');
+    refresh.click();
+    await flush();
+    assert.match(mine.textContent, /lab-plugin/);
+    assert.equal(reads, 2);
+    online = true;
+    host.expire(4000);
+    await flush();
+    const manage = buttonIn(mine, '平台资源管理');
+    assert.ok(manage && !manage.disabled);
+    manage.click();
+    await flush();
+    const panel = mine.querySelector('auriga-team-panel');
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.context.mode, 'connect');
+    assert.match(
+      mine.querySelector('.auriga-local-inventory').textContent,
+      /lab-plugin/,
+    );
+    assert.equal(bootstraps, 1);
+  } finally {
+    main?.close();
+    host.dispose();
+    host.close();
+  }
+});
+
+test('managed Mine stays on the signed resource panel and never requests desktop inventory, even on loopback', async () => {
+  const reads = [];
+  const host = surfaceHost(
+    async (url) => {
+      const path = new URL(url).pathname;
+      reads.push(path);
+      return response(200, managedBoot());
+    },
+    { url: 'http://127.0.0.1:12345/', accountLauncher: true },
+  );
+  let main, launcher;
+  try {
+    launcher = host.mount('settings.launcher');
+    main = host.mount('main');
+    await flush();
+    const mine = await clickTab(main, 'mine');
+    assert.equal(mine.querySelector('.auriga-local-inventory'), null);
+    assert.equal(
+      mine.querySelector('auriga-team-panel')?.context?.mode,
+      'managed',
+    );
+    assert.equal(reads.includes(localInventoryPath), false);
+  } finally {
+    main?.close();
+    launcher?.close();
+    host.dispose();
     host.close();
   }
 });
@@ -843,10 +1046,11 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
           connection: undefined,
         });
       },
-      { url: 'http://127.0.0.1:12345/' },
+      { url: 'http://127.0.0.1:12345/', accountLauncher: true },
     );
     try {
       const main = host.mount('main');
+      const launcher = host.mount('settings.launcher');
       const overlay = ensureOverlay(host);
       await flush();
       await flush();
@@ -855,13 +1059,14 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       assert.match(main.root.textContent, /未配置平台/);
       if (!configured) {
         assert.doesNotMatch(text(), /本机身份|获取二维码/);
+        launcher.close();
         main.close();
         overlay?.close();
         host.dispose();
         continue;
       }
-      const login = [...main.root.querySelectorAll('button')].find((button) =>
-        /登录平台|Sign in to platform/.test(button.textContent),
+      const login = launcher.root.querySelector(
+        'button[data-signed-out="true"]',
       );
       assert.ok(login, main.root.textContent);
       login.click();
@@ -923,13 +1128,14 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
           [...main.root.querySelectorAll('button')].some((button) =>
             (lastOutcome === 'revalidation_rejected'
               ? /公司扫码登录/
-              : /登录平台|Sign in to platform/
+              : /配置平台地址/
             ).test(button.textContent),
           ),
           main.root.textContent,
         );
         assert.equal(overlay.root.querySelector('svg[role="img"]'), null);
       }
+      launcher.close();
       main.close();
       overlay?.close();
       host.dispose();
@@ -1186,7 +1392,7 @@ test('Team availability follows the live authenticated shell without reloading b
     assertState(
       false,
       /已登录，平台连接不可用/,
-      /云平台.*已登录，平台连接不可用/,
+      /云平台.*已保留平台身份，连接未就绪/,
     );
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
@@ -1204,7 +1410,7 @@ test('Team availability follows the live authenticated shell without reloading b
     await update(
       response(200, { ...status, platform: 'revoked', connected: true }),
     );
-    assertState(false, /平台登录已过期/, /云平台.*登录已过期/);
+    assertState(false, /平台登录已过期/, /云平台.*需要重新验证平台身份/);
     assert.equal(
       overview.querySelector('.auriga-overview-welcome-avatar img'),
       null,

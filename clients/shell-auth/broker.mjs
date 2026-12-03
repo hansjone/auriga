@@ -320,7 +320,9 @@ export class Broker extends EventEmitter {
       state,
       expiresAt: new Date(expiry).toISOString(),
       ...(reason ? { reason } : {}),
-      ...(state === 'authenticating' && this.attempt?.proof
+      ...(this.attempt?.proof &&
+      (state === 'authenticating' ||
+        (state === 'unreachable' && this.attempt.retryAt !== undefined))
         ? { localUacProof: true }
         : {}),
       ...(this.loginError ? { loginError: this.loginError } : {}),
@@ -407,9 +409,18 @@ export class Broker extends EventEmitter {
       )
         await this.track(this.refreshTokens(true));
     } else if (command.action === 'retry_local_uac') {
-      if (this.attempt || this.record.tokens || !this.liveLocalSource(owner))
+      if (!this.liveLocalSource(owner)) throw conflict();
+      // Join only this owner's proof attempt. checkProof preserves busy,
+      // interactive input and server backoff gates.
+      if (this.attempt && (!this.attempt.proof || this.attempt.owner !== owner))
         throw conflict();
-      this.track(this.checkProof(true));
+      if (!this.attempt && this.record.tokens) {
+        // A resident session can be offline without needing another admission.
+        if (this.record.manualLoginRequired) throw conflict();
+        await this.track(this.refreshTokens(true));
+      } else {
+        this.track(this.checkProof(true));
+      }
     } else if (
       command.action === 'inline_login' ||
       command.action === 'inline_advance'
@@ -578,6 +589,7 @@ export class Broker extends EventEmitter {
       attempt = {
         owner: source.owner,
         proof: source.credential,
+        startedMono: this.mono(),
         generation: ++this.generation,
         controller: new AbortController(),
         correlationId: randomUUID(),
@@ -597,6 +609,14 @@ export class Broker extends EventEmitter {
       return;
     attempt.busy = true;
     if (!attempt.failures) this.transition('authenticating');
+    this.log({
+      stage: 'device_authorization',
+      phase: 'start',
+      result: 'requested',
+      chain: 'login',
+      correlationId: attempt.correlationId,
+      attempt: (attempt.failures ?? 0) + 1,
+    });
     try {
       await this.runInline(attempt);
     } finally {
@@ -658,6 +678,18 @@ export class Broker extends EventEmitter {
       this.attempt = undefined;
       this.acceptVerified(verified);
       this.transition('authenticated', undefined, verified.projection);
+      if (attempt.proof)
+        this.log({
+          stage: 'device_authorization',
+          phase: 'end',
+          result: 'success',
+          chain: 'login',
+          correlationId: attempt.correlationId,
+          durationMs: Math.max(
+            0,
+            Math.floor(this.mono() - attempt.startedMono),
+          ),
+        });
     } catch (error) {
       if (this.record.tokens === tokens) delete this.record.tokens;
       if (tokens) await this.queueRevoke(tokens).catch(() => {});

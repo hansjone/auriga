@@ -11,7 +11,11 @@ import { parseStrictJson, canonicalize } from './json.js';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { assertLocalPath } from './host-lock.js';
 import { createCatalogIdentityFence } from './identity-fence.js';
-import { localInventory, localObservation } from './local-inventory.js';
+import {
+  inventoryReader,
+  localInventory,
+  localObservation,
+} from './local-inventory.js';
 
 /** Owner identity changes must clear the old complete active view even without an HTTP request.
  * This is a content observer only; it neither runs a guardian nor recovers another writer's lock.
@@ -89,19 +93,23 @@ export function watchCatalogIdentity({
 }
 /** Native admission has already bound the request to this DSH owner.
  * Local routes never forward browser cookies, tokens, client IDs or filesystem roots.
- * @param {{current:()=>any,ctx?:any,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
+ * @param {{current:()=>any,ctx?:any,managed?:boolean,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
 export function catalogRoutes(options) {
   const services = new WeakMap();
   const host = catalogHost(options.ctx);
   const pluginHost = resourceHost(options.ctx);
-  const inventory = () =>
+  const reader = inventoryReader(() =>
     localInventory({
       pluginHost,
       host,
-      privateSkills: createPrivateSkills({
-        home: process.env.DSH_HOME || join(homedir(), '.dsh'),
-      }),
-    });
+      privateSkills: {
+        list: createPrivateSkills({
+          home: process.env.DSH_HOME || join(homedir(), '.dsh'),
+        }).inventory,
+      },
+    }),
+  );
+  const inventory = reader.read;
   /** @param {any} runtime @param {ReturnType<typeof catalogIdentity>} who */
   function service(runtime, who) {
     const key = canonicalize([who, runtime.catalogGeneration?.() ?? null]);
@@ -141,12 +149,16 @@ export function catalogRoutes(options) {
     // Local inventory is strictly local and must remain visible even when
     // cloud authentication or platform connectivity is unavailable.
     if (!write && path === 'local-inventory') {
-      const snapshot = await inventory();
+      if (options.managed || runtime?.resourceIdentity) return send(404, {});
+      const snapshot = await inventory(
+        req.headers?.['x-auriga-inventory-refresh'] === '1',
+      );
       return send(200, snapshot);
     }
     if (
       !write &&
       path === 'installations' &&
+      !options.managed &&
       !runtime?.resourceIdentity &&
       (!runtime || !runtime.resolve(req))
     ) {
@@ -293,26 +305,28 @@ export function catalogRoutes(options) {
         return send(200, { operation: s.pluginOperation?.() ?? null });
       }
       if (!write && path === 'installations') {
-        const snapshot = runtime.resourceIdentity
-          ? undefined
-          : await inventory();
-        let result;
-        try {
-          result = await s.list();
-        } catch (error) {
-          if (!snapshot) throw error;
-          result = {
-            identity: api.who,
-            cloud: false,
-            items: [],
-            offline: true,
-            sharedAvailable: false,
-            sharedUnavailableReason:
-              /** @type {any} */ (error)?.code === 'common.unauthenticated'
-                ? 'unauthenticated'
-                : 'platform_offline',
-          };
-        }
+        // A cold scan should not delay the independent platform ledger request.
+        const [snapshot, result] = await Promise.all([
+          runtime.resourceIdentity ? undefined : inventory(),
+          Promise.resolve()
+            .then(() => s.list())
+            .catch((error) => {
+              if (runtime.resourceIdentity) throw error;
+              return {
+                identity: api.who,
+                cloud: false,
+                items: [],
+                offline: true,
+                sharedAvailable: false,
+                sharedUnavailableReason:
+                  /** @type {any} */ (error)?.code === 'common.unauthenticated'
+                    ? 'unauthenticated'
+                    : 'platform_offline',
+              };
+            }),
+        ]);
+        // Both reads may outlive the platform session that started them.
+        api.check();
         return send(200, {
           ...result,
           ...(result.offline === true ? { cloudUnavailable: true } : {}),
@@ -359,9 +373,13 @@ export function catalogRoutes(options) {
             'key',
             'confirmation',
           ]))
-      )
-        result = await s.apply(input, true);
-      else if (path === 'observe' && exact(input, ['packageId', 'preset']))
+      ) {
+        try {
+          result = await s.apply(input, true);
+        } finally {
+          reader.invalidate();
+        }
+      } else if (path === 'observe' && exact(input, ['packageId', 'preset']))
         result = await s.observe(input.packageId, input.preset);
       else if (path === 'submission-targets' && exact(input, ['snapshotId']))
         result = await s.targets(input.snapshotId);
@@ -417,6 +435,7 @@ export function catalogRoutes(options) {
     }
   };
   return Object.assign(handle, {
+    warmInventory: inventory,
     /** Reuse the current member catalogue for desktop tools. @param {any} runtime */
     memberService(runtime) {
       if (options.current() !== runtime || runtime?.resourceIdentity)
@@ -425,6 +444,7 @@ export function catalogRoutes(options) {
     },
     /** @param {{changed?:boolean}} [event] */
     async reconcile(event) {
+      if (event?.changed) reader.invalidate();
       const runtime = options.current();
       if (!runtime || runtime.resourceIdentity) return;
       if (!runtime.identity?.()) {

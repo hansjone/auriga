@@ -21,10 +21,20 @@ test('L3: a legacy reserved temporary is retained outside discovery after the wr
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const skills = createPrivateSkills({ home }),
     source = '---\nname: example\ndescription: "Private"\n---\nOld body';
+  assert.deepEqual(await skills.inventory(), []);
+  assert.deepEqual(readdirSync(home), []);
   await skills.create(source);
   writeFileSync(
     join(home, 'skills/example/.auriga-019a0000-0000-7000-8000-000000000001'),
     'Uncommitted user edit',
+  );
+  assert.deepEqual(await skills.inventory(), [
+    { name: 'example', enabled: true },
+  ]);
+  assert.ok(
+    readdirSync(join(home, 'skills/example')).includes(
+      '.auriga-019a0000-0000-7000-8000-000000000001',
+    ),
   );
   assert.equal((await skills.read('example', true)).files['SKILL.md'], source);
   const temporary = join(home, 'auriga/private-skills/temporary');

@@ -106,7 +106,7 @@ test('the native sidebar and panel share desktop update polling until both unmou
 });
 
 for (const locale of ['zh-CN', 'en'])
-  test(`settings sign-in starts browser login and opens the Overview tab: ${locale}`, async () => {
+  test(`settings verification reopens the pending platform form without restarting login: ${locale}`, async () => {
     const commands = [];
     let authenticating = false;
     const localBoot = {
@@ -199,10 +199,10 @@ for (const locale of ['zh-CN', 'en'])
       await flush();
       await flush();
       assert.equal(settings.root.hidden, false);
-      // Account cloud action uses Connect / 连接 when signed out.
+      // The overlay already started an inline login. Reopen that same form.
       const signIn = button(
         settings.root,
-        locale === 'en' ? 'Connect' : '连接',
+        locale === 'en' ? 'Complete verification' : '完成平台验证',
       );
       assert.ok(signIn, settings.root.textContent);
       signIn.click();

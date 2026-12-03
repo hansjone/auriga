@@ -325,7 +325,7 @@ export async function createConnectRuntime({
   shellNow.current = () => broker.state.current();
   const stopLocalProof = installed?.ipc
     ? bindLocalUacProof({ identity: localUac, broker })
-    : () => {};
+    : Object.assign(() => {}, { flush: async () => {} });
   models = createNativeModelLifecycle({ broker });
   if (principal)
     void models.syncAuthority(broker.state.authorization?.() ?? null);
@@ -880,15 +880,20 @@ export async function createConnectRuntime({
         // The settings view can outlive its IPC lease. Rediscover the owner
         // before issuing an epoch-bound command; never reuse the old epoch.
         if (!broker.state.current()) await broker.state.connect(true);
-        if (
-          action === 'retry_local_uac' &&
-          broker.state.current()?.state !== 'authenticated'
-        ) {
-          await broker.state.command('retry_local_uac');
-          return this.status(req);
+        if (action === 'retry_local_uac') {
+          const admitted = broker.state.current()?.state === 'authenticated';
+          // Deliver even when an old account still has a platform session. The
+          // broker must observe a changed local identity before revalidating it.
+          if (!admitted || localUac?.status?.().state === 'authenticated') {
+            await stopLocalProof.flush();
+            if (broker.state.current()?.state !== 'authenticated') {
+              await broker.state.command('retry_local_uac');
+              return this.status(req);
+            }
+            // The scan itself just established this session; no refresh needed.
+            if (!admitted) return this.status(req);
+          }
         }
-        // A concurrent proof relay may have already completed login. Asking
-        // for another proof would conflict; revalidate the existing session.
         // Discovery only restores IPC. The fixed broker command must also force
         // platform credential refresh/revalidation without opening a new login.
         await broker.state.command('reconnect');

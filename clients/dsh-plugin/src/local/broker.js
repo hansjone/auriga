@@ -402,7 +402,7 @@ export async function createBroker({
   let uacSequence = 0;
   const broker = {
     state,
-    async localUac(/** @type {any} */ credential) {
+    async localUac(/** @type {any} */ credential, checkCurrent = () => {}) {
       const current = state.current();
       if (!ipc || closed || !current) throw unavailable();
       const command = {
@@ -414,13 +414,16 @@ export async function createBroker({
         credential,
       };
       validate('ShellAuthLocalUacCommand', command);
-      const event = await receive(() =>
-        ipc.call({
+      const event = await receive(() => {
+        // receive() defers dispatch. Logout or a newer scan may already have
+        // superseded this credential before the authenticated IPC call starts.
+        checkCurrent();
+        return ipc.call({
           requestId: command.requestId,
           path: '/host/local-uac',
           body: command,
-        }),
-      );
+        });
+      });
       const result = event?.body;
       if (
         result?.requestId !== command.requestId ||

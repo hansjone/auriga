@@ -400,6 +400,56 @@ it.each(['wrong-owner', '401', '403', 'manifest-403'])(
   },
 );
 
+it.each(['skill', 'plugin'] as const)(
+  'renders confirmed %s inventory in Market and My resources even on the first hostBusy read',
+  async (kind) => {
+    const f = fixture(kind);
+    const name = kind === 'skill' ? 'field-skill' : '@field/desktop-plugin';
+    const pack = {
+      ...f.pack,
+      name,
+      packageName: name,
+      market: { version: '1.0.0', tags: [] },
+    };
+    const localOnly = kind + '-not-in-market';
+    const writes: string[] = [];
+    const w = await render(
+      kind,
+      async (path, init) => {
+        if (init?.method === 'POST') writes.push(path);
+        if (path === 'catalog/installations')
+          return json({
+            identity: desktopOwner,
+            hostBusy: true,
+            reportPending: true,
+            cloud: false,
+            sharedAvailable: true,
+            items: [],
+            localInventory: { plugins: 'available', skills: 'available' },
+            localResources: [name, localOnly].map((name) => ({
+              id: kind + ':' + name,
+              name,
+              kind,
+              version: '1.0.0',
+              state: 'installed',
+            })),
+          });
+        if (path.includes('/versions')) return f.fetch(path, init);
+        return json({ items: [pack], total: 1 });
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    const action = w.get('.resource-card-action');
+    expect(action.text()).toBe('Installed');
+    expect(action.element.disabled).toBe(true);
+    action.element.click();
+    await click(w, 'My resources');
+    await click(w, kind === 'plugin' ? 'Plugins' : 'Skills');
+    expect(w.text()).toContain(localOnly);
+    expect(writes).toEqual([]);
+  },
+);
+
 it('shows a skill found in this read even when the other local provider is unavailable', async () => {
   const f = desktopFixture();
   const pack = {

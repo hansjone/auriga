@@ -2,6 +2,8 @@
 /** Native React settings. Status is supplied by the authenticated runtime. */
 import {
   createSettingsUI,
+  platformConnectionView,
+  platformConnectionLabel as describeConnection,
   readSettingsCategory,
   writeSettingsCategory,
 } from './ui.js';
@@ -90,6 +92,7 @@ const messages = {
     platformDisconnected: '未连接',
     reconnect: '重新连接',
     reauthenticate: '重新认证',
+    verifyPlatform: '完成平台验证',
     retryConnect: '重试连接',
     loginEntryUnavailable: '登录弹层暂未就绪，请稍后重试。',
     managed: '系统托管',
@@ -286,6 +289,7 @@ const messages = {
     platformDisconnected: 'Disconnected',
     reconnect: 'Reconnect',
     reauthenticate: 'Reauthenticate',
+    verifyPlatform: 'Complete verification',
     retryConnect: 'Retry connection',
     loginEntryUnavailable:
       'Sign-in overlay is not ready. Please try again shortly.',
@@ -398,7 +402,7 @@ const messages = {
   },
 };
 
-/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:()=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void}} ports */
+/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void}} ports */
 export function createSettingsView(
   React,
   {
@@ -1543,20 +1547,10 @@ export function createSettingsView(
     const localName = localSignedIn
       ? localUac.displayName || localUac.empNo || t.localSignedIn
       : '';
-    const recovering =
-      account?.recovering === true ||
-      (!loggedIn && account?.resumeAvailable === true);
+    const cloud = platformConnectionView(account, localSignedIn);
+    const recovering = cloud.label === 'recovering';
     const platformConnection =
-      statusError ||
-      (!account
-        ? t.localUnknown
-        : recovering
-          ? t.recovering
-          : loggedIn
-            ? account.connected
-              ? t.platformConnected
-              : t.platformSignedIn
-            : t.platformDisconnected);
+      statusError || describeConnection(cloud.label, locale);
     const network = account?.network;
     const ready = network?.connected === true;
     const name =
@@ -1570,13 +1564,7 @@ export function createSettingsView(
       : !account
         ? t.localUnknown
         : !loggedIn
-          ? recovering
-            ? t.recovering
-            : localSignedIn
-              ? t.platformDisconnected
-              : account?.models?.reauthenticationRequired
-                ? t.expired
-                : t.signedOut
+          ? platformConnection
           : network?.state === 'unconfigured' ||
               network?.reason === 'configuration_missing'
             ? t.unconfiguredNetwork
@@ -1654,9 +1642,12 @@ export function createSettingsView(
       );
       await reload();
     };
-    const enter = () =>
+    const enter = (/** @type {any} */ mode = undefined) =>
       run(async () => {
-        if (!openLogin || !openLogin()) {
+        if (
+          !openLogin ||
+          !openLogin(typeof mode === 'string' ? mode : undefined)
+        ) {
           setNotice(t.loginEntryUnavailable);
           return;
         }
@@ -1768,86 +1759,44 @@ export function createSettingsView(
             : loggedIn
               ? t.platformSignedIn
               : t.platformDisconnected
-      : statusError
-        ? statusError
-        : !account
-          ? t.localUnknown
-          : recovering
-            ? t.recovering
-            : loggedIn
-              ? account.connected
-                ? t.platformConnected
-                : t.platformSignedIn
-              : needsReauth
-                ? t.expired
-                : t.platformDisconnected;
-    const canRetryWithLocal =
-      localSignedIn &&
-      (!loggedIn || account?.canRetryLocalUac === true || needsReauth);
-    const cloudAction = managed
+      : platformConnection;
+    const cloudActionKind = managed
       ? null
       : statusError
+        ? 'refresh'
+        : !configured
+          ? 'configure'
+          : cloud.action;
+    /** @type {Record<string, [() => unknown, string]>} */
+    const cloudButtons = {
+      configure: [goConfigure, t.configure],
+      refresh: [reload, t.refresh],
+      login: [enter, needsReauth ? t.reauthenticate : t.connect],
+      verify: [() => enter('platform'), t.verifyPlatform],
+      retry_local_uac: [retryLocalConnect, t.retryConnect],
+      reconnect: [reconnectCloud, t.reconnect],
+    };
+    const cloudButton = cloudActionKind && cloudButtons[cloudActionKind];
+    const cloudAction = cloudButton
+      ? h(
+          SettingAction,
+          {
+            compact: true,
+            disabled:
+              busy ||
+              (['reconnect', 'retry_local_uac'].includes(cloudActionKind) &&
+                !account?.csrf),
+            onClick: cloudButton[0],
+          },
+          cloudButton[1],
+        )
+      : !managed && loggedIn && !localSignedIn
         ? h(
             SettingAction,
-            { compact: true, disabled: busy, onClick: reload },
-            t.retry,
+            { danger: true, compact: true, disabled: busy, onClick: logout },
+            t.logout,
           )
-        : !configured
-          ? h(
-              SettingAction,
-              { compact: true, disabled: busy, onClick: goConfigure },
-              t.configure,
-            )
-          : recovering
-            ? h(
-                SettingAction,
-                { compact: true, disabled: busy, onClick: reconnectCloud },
-                t.reconnect,
-              )
-            : canRetryWithLocal
-              ? h(
-                  SettingAction,
-                  {
-                    compact: true,
-                    disabled: busy,
-                    onClick: retryLocalConnect,
-                  },
-                  t.retryConnect,
-                )
-              : needsReauth
-                ? h(
-                    SettingAction,
-                    { compact: true, disabled: busy, onClick: enter },
-                    t.reauthenticate,
-                  )
-                : !loggedIn
-                  ? h(
-                      SettingAction,
-                      { compact: true, disabled: busy, onClick: enter },
-                      t.connect,
-                    )
-                  : loggedIn && !account?.connected
-                    ? h(
-                        SettingAction,
-                        {
-                          compact: true,
-                          disabled: busy,
-                          onClick: reconnectCloud,
-                        },
-                        t.reconnect,
-                      )
-                    : !localSignedIn
-                      ? h(
-                          SettingAction,
-                          {
-                            danger: true,
-                            compact: true,
-                            disabled: busy,
-                            onClick: logout,
-                          },
-                          t.logout,
-                        )
-                      : null;
+        : null;
     const cloudDescription =
       !managed &&
       !localSignedIn &&

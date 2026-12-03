@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { createBroker } from '../src/local/broker.js';
 import { bindLocalUacProof } from '../src/local/uac/platform-proof.js';
 
 test('backend local proof lease renews, changes immediately and withdraws on close without page exposure', async () => {
@@ -40,6 +41,7 @@ test('backend local proof lease renews, changes immediately and withdraws on clo
     },
   });
   assert.equal(sent.length, 1);
+  await stop.flush(); // shares the initial delivery; a later tick renews it
   tick();
   assert.equal(sent.length, 2);
   const original = credential.generation;
@@ -79,7 +81,198 @@ test('a disconnected platform never changes the valid local identity', async () 
   });
   tick();
   await Promise.resolve();
+  await assert.rejects(stop.flush(), { code: 'common.unavailable' });
   assert.equal(credential.empNo, '001Ab');
   stop();
   await Promise.resolve();
+});
+
+function signal() {
+  let resolve;
+  const promise = new Promise((r) => {
+    resolve = r;
+  });
+  return { resolve, promise };
+}
+
+// Real broker, subscription handshake and guarded IPC dispatch; no QR/UI timers.
+async function disconnectedFixture(acknowledge = () => {}) {
+  const epoch = randomUUID(),
+    subscribed = signal(),
+    allowSubscription = signal();
+  let discoveries = 0,
+    ready = false,
+    listener,
+    timer,
+    credential = null;
+  const calls = [];
+  const snapshot = () => ({
+    protocolVersion: 1,
+    shellEpoch: epoch,
+    revision: 0,
+    state: 'signed_out',
+    expiresAt: new Date(Date.now() + 25000).toISOString(),
+  });
+  const broker = await createBroker({
+    ipc: {
+      async call(command) {
+        if (command.action === 'snapshot') {
+          discoveries++;
+          if (!ready) throw Error('not ready');
+          return {
+            requestId: command.requestId,
+            type: 'snapshot',
+            snapshot: snapshot(),
+          };
+        }
+        assert.equal(command.path, '/host/local-uac');
+        calls.push(command.body);
+        await acknowledge(command.body.credential);
+        return { body: { requestId: command.requestId, shellEpoch: epoch } };
+      },
+      async subscribe(command, next) {
+        subscribed.resolve();
+        await allowSubscription.promise;
+        next({
+          requestId: command.requestId,
+          type: 'snapshot',
+          snapshot: snapshot(),
+        });
+      },
+      close() {},
+    },
+    validate() {},
+  });
+  const stop = bindLocalUacProof({
+    identity: {
+      proofCredentials: () => credential && { ...credential },
+      subscribe(fn) {
+        listener = fn;
+        return () => {};
+      },
+    },
+    broker,
+    setTimer(fn) {
+      timer = fn;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  ready = true;
+  return {
+    broker,
+    calls,
+    stop,
+    subscribed,
+    allowSubscription,
+    discoveries: () => discoveries,
+    tick: () => timer(),
+    set(next) {
+      credential = next;
+      listener();
+    },
+    close() {
+      stop();
+      broker.close();
+    },
+  };
+}
+const proof = () => ({
+  generation: randomUUID(),
+  empNo: '001Ab',
+  token: 'synthetic',
+});
+
+test('scan expedites discovery, shares one send with retry/ticks, and renews on a new peer', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  const fresh = proof();
+  f.set(fresh);
+  const explicit = f.stop.flush();
+  await f.subscribed.promise;
+  assert.equal(f.broker.state.ipcReady(), false);
+  f.tick();
+  f.set({ ...fresh });
+  assert.equal(f.calls.length, 0);
+  f.allowSubscription.resolve();
+  await explicit;
+  assert.deepEqual(
+    f.calls.map((x) => x.credential),
+    [fresh],
+  );
+  assert.equal(f.discoveries(), 2);
+  await f.broker.state.connect();
+  assert.deepEqual(
+    f.calls.map((x) => x.credential),
+    [fresh, fresh],
+  );
+  assert.ok(f.calls[1].sequence > f.calls[0].sequence);
+});
+
+test('logout while discovery is pending suppresses stale proof even after a later scan', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  f.set(proof());
+  const old = f.stop.flush();
+  await f.subscribed.promise;
+  f.set(null);
+  await assert.rejects(f.stop.flush(), { code: 'common.unauthenticated' });
+  const fresh = proof();
+  f.set(fresh);
+  const newest = f.stop.flush();
+  f.allowSubscription.resolve();
+  await assert.rejects(old, { code: 'common.conflict' });
+  await newest;
+  assert.deepEqual(
+    f.calls.map((x) => x.credential),
+    [null, fresh],
+  );
+});
+
+test('queued dispatch fenced on logout; explicit disconnect never becomes manual reconnect', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.set(proof());
+  const stale = f.stop.flush();
+  f.set(null);
+  await assert.rejects(stale, { code: 'common.conflict' });
+  assert.ok(f.calls.every((x) => x.credential === null));
+  f.broker.state.disconnect();
+  const discoveries = f.discoveries();
+  f.set(proof());
+  await assert.rejects(f.stop.flush(), { code: 'common.unavailable' });
+  assert.equal(f.discoveries(), discoveries);
+});
+
+test('logout withdraws without waiting for old acknowledgment; late success cannot satisfy retry', async (t) => {
+  const started = signal(),
+    ack = signal();
+  const first = proof();
+  const f = await disconnectedFixture((sent) => {
+    if (sent?.token !== first.token) return;
+    started.resolve();
+    return ack.promise;
+  });
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  f.set(first);
+  const stale = f.stop.flush();
+  await started.promise;
+  f.set(null);
+  await Promise.resolve(); // let receive() dispatch the withdrawal before the new scan
+  const fresh = { ...first, token: 'renewed' };
+  f.set(fresh);
+  await f.stop.flush();
+  assert.deepEqual(
+    f.calls.map((x) => x.credential),
+    [first, null, fresh],
+  );
+  assert.ok(
+    f.calls[0].sequence < f.calls[1].sequence &&
+      f.calls[1].sequence < f.calls[2].sequence,
+  );
+  ack.resolve();
+  await assert.rejects(stale, { code: 'common.conflict' });
 });
