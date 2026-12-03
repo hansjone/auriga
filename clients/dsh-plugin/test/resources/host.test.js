@@ -51,7 +51,13 @@ test('core install refuses before accessing manager; no lifecycle write methods 
   await assert.rejects(host.install(file, 'auriga-dsh'), {
     code: 'resource.apply_failed',
   });
-  assert.deepEqual(Object.keys(host).sort(), ['install', 'list', 'observe']);
+  assert.deepEqual(Object.keys(host).sort(), [
+    'install',
+    'invalidate',
+    'list',
+    'observe',
+    'snapshot',
+  ]);
 });
 
 test('native applied and restart-required outcomes are returned without activation writes', async () => {
