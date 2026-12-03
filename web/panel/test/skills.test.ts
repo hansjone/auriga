@@ -498,6 +498,34 @@ it('shows the restart action after enabling a shared skill without reloading or 
   }
 });
 
+it('reconciles an applying skill from a fresh post-restart snapshot', async () => {
+  const { DesktopCatalog } = await import('../src/desktop-catalog');
+  vi.useFakeTimers();
+  let reads = 0;
+  const fetch = vi.fn(async (path: string) =>
+    Response.json(
+      path === 'catalog/installations'
+        ? {
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [{ ...row, state: ++reads === 1 ? 'applying' : 'applied' }],
+          }
+        : { items: [], total: 0 },
+    ),
+  );
+  const desktop = new DesktopCatalog(fetch, { ownerId: 'member' });
+  try {
+    await desktop.refresh();
+    expect(desktop.snapshot?.installations.items[0].state).toBe('applying');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(desktop.snapshot?.installations.items[0].state).toBe('applied');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reads).toBe(2);
+  } finally {
+    desktop.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it('discards an old identity response after the panel context changes', async () => {
   let resolveOld: (v: Response) => void = () => {};
   const oldFetch = vi.fn(async (path: string) =>

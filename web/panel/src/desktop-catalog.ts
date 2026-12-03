@@ -877,15 +877,19 @@ export class DesktopCatalog {
   private skillPollUntil = 0;
   private skillPollTimer?: ReturnType<typeof setTimeout>;
 
-  private scheduleSkillPoll() {
-    if (this.skillPollTimer || !this.skillPollUntil) return;
-    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    const waiting = this.snapshot?.installations.items.some(
+  private get waitingForSkill() {
+    return this.snapshot?.installations.items.some(
       (row) =>
         row.resource.identity.kind === 'skill' &&
         row.state === 'applying' &&
         !row.activationRestart,
     );
+  }
+
+  private scheduleSkillPoll() {
+    if (this.skillPollTimer || !this.skillPollUntil) return;
+    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const waiting = this.waitingForSkill;
     if (signal.aborted || !waiting || Date.now() >= this.skillPollUntil) {
       this.stopSkillPoll();
       return;
@@ -1132,6 +1136,7 @@ export class DesktopCatalog {
       this.session.signal,
       operation.signal,
     ]);
+    const wasWaitingForSkill = this.waitingForSkill;
     this.emit();
     try {
       await work(signal);
@@ -1154,6 +1159,11 @@ export class DesktopCatalog {
       this.loading = false;
       this.scheduleSync();
       this.schedulePluginPoll();
+      // A fresh page after DSH restarts has no in-memory install request.
+      // An in-flight snapshot still needs the same bounded follow-up.
+      if (!wasWaitingForSkill && this.waitingForSkill && !this.skillPollUntil)
+        this.skillPollUntil = Date.now() + 30000;
+      this.scheduleSkillPoll();
       const next = this.queuedWork;
       this.queuedWork = undefined;
       if (!next || this.error) this.emit();

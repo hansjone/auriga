@@ -43,6 +43,13 @@ export function checkProductionCordis(yaml) {
       mergeSkillPatch(source, parse, process.cwd(), windows);
     assert.equal(merge(input), expected);
     assert.equal(merge(expected), expected);
+    const fold = (source) =>
+      source.replace(
+        "'auriga', 'skills-active'",
+        `'auriga',${newline}            'skills-active'`,
+      );
+    assert.equal(merge(fold(input)), fold(expected));
+    assert.equal(merge(fold(expected)), fold(expected));
     assert.equal(merge('- id: user-only'), '- id: user-only');
     assert.throws(() => merge(input.replace('watch: true', 'watch: false')));
     assert.throws(() =>

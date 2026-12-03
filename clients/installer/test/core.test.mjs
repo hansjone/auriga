@@ -995,6 +995,26 @@ test('launch environment: own data home, bundled Python, node and pnpm first on 
   assert.equal(env.Foo, '1');
 });
 
+test('only the explicit Windows supervisor boot sample reaches DSH', () => {
+  const dir = join(tmpdir(), 'v');
+  const base = { auriga_desktop_host_boot_id: 'inherited' };
+  const hostBootId = '2026-12-02T11:34:38.7948100Z';
+  const env = launchEnv(dir, dir, base, {
+    prepareUserPython: false,
+    hostBootId,
+  });
+  assert.equal(env.auriga_desktop_host_boot_id, undefined);
+  assert.equal(
+    env.AURIGA_DESKTOP_HOST_BOOT_ID,
+    process.platform === 'win32' ? hostBootId : undefined,
+  );
+  assert.equal(
+    launchEnv(dir, dir, base, { prepareUserPython: false })
+      .AURIGA_DESKTOP_HOST_BOOT_ID,
+    undefined,
+  );
+});
+
 test(
   'Linux DSH shell resolves its packaged Git before system PATH',
   { skip: process.platform !== 'linux' },
