@@ -340,7 +340,7 @@ it('separates Skill reads from legacy plugin APIs, installs the selected exact v
 });
 it.each([
   ['pending', '等待确认重启', '重启会断开当前会话'],
-  ['deferred', '待重启生效', '退出并重新打开 Auriga'],
+  ['deferred', '待重启生效', '重启会断开当前会话'],
 ])(
   'shows the %s restart choice without claiming activation',
   async (activationRestart, badge, hint) => {
@@ -351,13 +351,25 @@ it.each([
       {
         locale: 'zh-CN',
         fetch: async () =>
-          Response.json({ items: [{ ...row, activationRestart }] }),
+          Response.json({
+            items: [
+              {
+                ...row,
+                activationRestart,
+                activationRestartRequestId: packageId,
+              },
+            ],
+          }),
       },
       true,
     );
     try {
       await vi.waitFor(() => expect(root.textContent).toContain(badge));
       expect(root.textContent).toContain(hint);
+      expect(root.textContent).toContain('立即重启 DSH');
+      expect(root.textContent?.includes('稍后重启')).toBe(
+        activationRestart === 'pending',
+      );
       expect(root.textContent).not.toContain('已生效');
       expect(root.textContent).not.toContain('共享目录正在被占用');
     } finally {
@@ -365,6 +377,56 @@ it.each([
     }
   },
 );
+it('can defer and later request a restart from the English resource panel', async () => {
+  const { SkillPanel } = await import('../src/SkillPanel');
+  const root = document.createElement('div');
+  let activationRestart = 'pending';
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/skill-restart') {
+      if (JSON.parse(String(init?.body)).decision === 'later')
+        activationRestart = 'deferred';
+      return Response.json({ accepted: true }, { status: 202 });
+    }
+    return Response.json({
+      items: [
+        { ...row, activationRestart, activationRestartRequestId: packageId },
+      ],
+    });
+  });
+  const panel = new SkillPanel(root, { locale: 'en', fetch }, true);
+  const clickChoice = (label: string) => {
+    root.querySelectorAll('button').forEach((button) => {
+      if (button.textContent === label) button.click();
+    });
+  };
+  try {
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('Awaiting restart confirmation'),
+    );
+    expect(
+      fetch.mock.calls.every(([path]) => path !== 'catalog/skill-restart'),
+    ).toBe(true);
+    clickChoice('Restart later');
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('Restart deferred'),
+    );
+    clickChoice('Restart DSH now');
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('DSH restart requested.'),
+    );
+    expect(
+      fetch.mock.calls
+        .filter(([path]) => path === 'catalog/skill-restart')
+        .map(([, init]) => JSON.parse(String(init?.body))),
+    ).toEqual([
+      { decision: 'later', requestId: packageId },
+      { decision: 'restart', requestId: packageId },
+    ]);
+  } finally {
+    panel.dispose();
+  }
+});
+
 it('discards an old identity response after the panel context changes', async () => {
   let resolveOld: (v: Response) => void = () => {};
   const oldFetch = vi.fn(async (path: string) =>

@@ -26,6 +26,12 @@ import {
   resourceFailure,
 } from './diagnostics.js';
 import { validateArchive } from './archive.js';
+
+export const desktopSkillRestartAvailable = () =>
+  process.env.AURIGA_DESKTOP_SKILL_RESTART === '1' &&
+  process.connected === true &&
+  typeof process.send === 'function';
+
 /** Retry only a read-only availability probe before any selection write.
  * The finite attempts also bound fake/frozen clocks. Never recover/delete a lock here.
  * @param {()=>any} available @param {()=>void} check
@@ -918,6 +924,7 @@ export function catalogService(options) {
         personal ??= await enforcePersonalPolicy();
         const intent = typeof waiting === 'object' ? waiting : undefined;
         const restartIds = new Set(intent?.packageIds);
+        const restartAvailable = desktopSkillRestartAvailable();
         synchronized ??= {
           items: items.map((r) =>
             r.resource.identity.kind !== 'plugin' &&
@@ -927,7 +934,18 @@ export function catalogService(options) {
                   ...r,
                   state: 'applying',
                   ...(intent && restartIds.has(r.resource.identity.packageId)
-                    ? { activationRestart: intent.activationRestart }
+                    ? {
+                        activationRestart:
+                          intent.activationRestartRequestId && !restartAvailable
+                            ? 'unavailable'
+                            : intent.activationRestart,
+                        ...(restartAvailable
+                          ? {
+                              activationRestartRequestId:
+                                intent.activationRestartRequestId,
+                            }
+                          : {}),
+                      }
                     : {}),
                 }
               : r,

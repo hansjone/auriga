@@ -24,7 +24,6 @@ import {
 } from './resource-observer.mjs';
 import { canonicalize, parseStrictJson } from './json.mjs';
 import { requireSchema } from './schema.mjs';
-import { confirmActivationRestart } from './activation-restart.mjs';
 
 const sharedSkillEnabled = (i) =>
   i.resource.identity.kind === 'skill' && installationEnabled(i);
@@ -79,8 +78,6 @@ export class Supervisor {
       this.guardian.directory,
       'activation-restart.json',
     );
-    this.confirmActivationRestart =
-      options.confirmActivationRestart ?? confirmActivationRestart;
     this.startedAt = this.now();
     this.retryDelay = options.retryDelay ?? 25;
     this.authorizedLedger = join(
@@ -90,13 +87,31 @@ export class Supervisor {
     this.privateOnly = false;
   }
   clearRestartNotice() {
-    this.activationPrompt?.controller?.abort();
     this.activationPrompt = undefined;
     // Advisory only. A stale or unwritable notice must not prevent isolation.
     try {
       assertLocalPath(this.restartNotice);
       if (existsSync(this.restartNotice)) unlinkSync(this.restartNotice);
-    } catch {}
+    } catch {
+      // Stale advisory data cannot authorize a restart.
+    }
+  }
+  chooseActivationRestart({ requestId, decision, identity }) {
+    const request = this.activationPrompt;
+    if (
+      !request ||
+      request.notice.requestId !== requestId ||
+      !identity ||
+      !identityMatches(request.notice, identity) ||
+      request.state === 'approved'
+    )
+      return false;
+    if (decision === 'restart') request.state = 'approved';
+    else if (decision === 'later') {
+      durableJson(this.restartNotice, { ...request.notice, state: 'deferred' });
+      request.state = 'deferred';
+    } else return false;
+    return true;
   }
   activationConsented(ledger) {
     const scope = {
@@ -107,54 +122,28 @@ export class Supervisor {
       generation: ledger.generation,
     };
     const selection = canonicalize(scope);
+    const request = this.activationPrompt;
+    if (
+      request?.selection === selection &&
+      request.notice.ledgerRevision === ledger.revision
+    )
+      return request.state === 'approved';
+
     const notice = {
       schemaVersion: 1,
+      requestId: randomUUID(),
       ...scope,
       ledgerRevision: ledger.revision,
     };
-    let request = this.activationPrompt;
-    const previouslyDeferred =
-      request?.selection === selection && request.state === 'deferred';
-    if (
-      !request ||
-      request.selection !== selection ||
-      request.revision !== ledger.revision
-    ) {
-      request?.controller.abort();
-      request = this.activationPrompt = {
-        selection,
-        revision: ledger.revision,
-        state: previouslyDeferred ? 'deferred' : 'pending',
-        controller: new AbortController(),
-      };
-      const publish = () =>
-        durableJson(this.restartNotice, { ...notice, state: request.state });
-      // If we cannot present/report the request, leave the user's process alone.
-      publish();
-      if (!previouslyDeferred) {
-        Promise.resolve()
-          .then(() =>
-            this.confirmActivationRestart({
-              signal: request.controller.signal,
-            }),
-          )
-          .then(
-            (answer) => answer === true,
-            () => false,
-          )
-          .then((yes) => {
-            if (this.activationPrompt !== request) return;
-            request.state = yes ? 'approved' : 'deferred';
-            if (!yes) {
-              try {
-                publish();
-              } catch {}
-            }
-          });
-      }
-    }
-    // Decisions exist only in this launcher. Disk data never grants authority.
-    return request.state === 'approved';
+    const state =
+      request?.selection === selection && request.state === 'deferred'
+        ? 'deferred'
+        : 'pending';
+    // The panel reads the notice; only the running launcher records consent.
+    this.activationPrompt = undefined;
+    durableJson(this.restartNotice, { ...notice, state });
+    this.activationPrompt = { selection, notice, state };
+    return false;
   }
   marks() {
     return existsSync(this.watermarks)

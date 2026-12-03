@@ -76,7 +76,14 @@ export function validateInstallations(value: InstallationSnapshot) {
         (row.activationRestart !== undefined &&
           (row.resource.identity.kind !== 'skill' ||
             row.state !== 'applying' ||
-            !['pending', 'deferred'].includes(row.activationRestart))) ||
+            !['pending', 'deferred', 'unavailable'].includes(
+              row.activationRestart,
+            ))) ||
+        (row.activationRestartRequestId !== undefined &&
+          ((row.activationRestart !== 'pending' &&
+            row.activationRestart !== 'deferred') ||
+            typeof row.activationRestartRequestId !== 'string' ||
+            !/^[a-f0-9-]{36}$/.test(row.activationRestartRequestId))) ||
         (row.pluginObservation !== undefined &&
           (!row.pluginObservation ||
             !['installed', 'not_installed', 'unknown'].includes(

@@ -424,18 +424,65 @@ export class SkillPanel {
       return this.text('等待确认重启', 'Awaiting restart confirmation');
     if (row.activationRestart === 'deferred')
       return this.text('待重启生效', 'Restart deferred');
+    if (row.activationRestart === 'unavailable')
+      return this.text('重启确认暂不可用', 'Restart confirmation unavailable');
     return this.status(row.state);
   }
-  private restartHint(row: Installation) {
-    return row.activationRestart === 'deferred'
-      ? this.text(
-          '已推迟重启。准备好后，请保存工作，退出并重新打开 Auriga，再查看安装结果。',
-          'Restart deferred. When ready, save your work, quit and reopen Auriga, then check the installation result.',
-        )
-      : this.text(
-          '请在桌面提示中选择是否立即重启 DSH。重启会断开当前会话，也可以稍后重启。',
-          'Use the desktop prompt to restart DSH now or later. Restarting disconnects the current session.',
-        );
+  private restartPrompt(row: Installation) {
+    const prompt = element('div');
+    const requestId = row.activationRestartRequestId;
+    prompt.append(
+      element(
+        'p',
+        requestId
+          ? this.text(
+              '启用此技能需要重启 DSH。请保存工作，重启会断开当前会话。',
+              'Enabling this skill requires restarting DSH. Save your work before restarting, which disconnects the current session.',
+            )
+          : row.activationRestart === 'unavailable'
+            ? this.text(
+                '请保存工作，退出并重新打开更新后的 Auriga，再重试启用技能。',
+                'Save your work, quit and reopen the updated Auriga, then retry enabling the skill.',
+              )
+            : this.text(
+                '请在 Auriga 桌面提示中查看重启选项。',
+                'See the Auriga Desktop prompt for restart options.',
+              ),
+        'notice',
+      ),
+    );
+    if (!requestId) return prompt;
+    const actions = element('div', undefined, 'resource-actions');
+    actions.append(
+      this.button(
+        this.text('立即重启 DSH', 'Restart DSH now'),
+        () => this.chooseSkillRestart(requestId, 'restart'),
+        this.actionsBlocked,
+      ),
+    );
+    if (row.activationRestart === 'pending')
+      actions.append(
+        this.button(
+          this.text('稍后重启', 'Restart later'),
+          () => this.chooseSkillRestart(requestId, 'later'),
+          this.actionsBlocked,
+        ),
+      );
+    prompt.append(actions);
+    return prompt;
+  }
+  private chooseSkillRestart(requestId: string, decision: 'restart' | 'later') {
+    if (this.actionsBlocked) return;
+    void this.run(async () => {
+      await this.request('skill-restart', { requestId, decision });
+      if (this.controller?.signal.aborted) return;
+      if (decision === 'later') {
+        if (this.desktop) await this.desktop.refresh(this.selected);
+        else this.installationSnapshot(await this.request('installations'));
+      } else {
+        this.notice = this.text('已请求重启 DSH。', 'DSH restart requested.');
+      }
+    });
   }
   private skillProgress(pack: Package, row?: Installation) {
     if (
@@ -448,7 +495,7 @@ export class SkillPanel {
     slot.setAttribute('role', 'status');
     slot.setAttribute('aria-live', 'polite');
     if (row?.activationRestart) {
-      slot.append(element('span', this.restartHint(row)));
+      slot.append(this.restartPrompt(row));
       return slot;
     }
     const bar = document.createElement('progress');
@@ -806,8 +853,8 @@ export class SkillPanel {
           ? ''
           : kind === 'skill' && ['install', 'enable'].includes(action)
             ? this.text(
-                '已接受请求，正在等待安装结果。如需重启以启用技能，Auriga 桌面客户端会先询问；可以选择稍后重启。',
-                'Request accepted; waiting for the installation result. If activation requires a restart, Auriga Desktop will ask first. You can choose to restart later.',
+                '已接受请求，正在等待安装结果。如需重启以启用技能，资源页面会先询问；可以选择稍后重启。',
+                'Request accepted; waiting for the installation result. If activation requires a restart, the Resources page will ask first. You can choose to restart later.',
               )
             : this.text(
                 '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
@@ -2420,8 +2467,7 @@ export class SkillPanel {
                 : this.installationStatus(row),
             ),
           );
-          if (row.activationRestart)
-            card.append(element('p', this.restartHint(row), 'notice'));
+          if (row.activationRestart) card.append(this.restartPrompt(row));
           const actions = element('div', undefined, 'resource-actions');
           this.pluginFailure(card, row);
           for (const [action, zh, en] of this.kind === 'plugin'

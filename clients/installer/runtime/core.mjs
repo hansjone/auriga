@@ -1998,16 +1998,30 @@ async function launchLocked({
       session,
       notify: notifySharedRestart,
       attach: async (child) => {
-        if (control?.requestUpdateRestart) {
-          child.on('message', (message) => {
-            if (
-              message?.aurigaDesktop === 'update-restart' &&
-              !control.requested &&
-              existsSync(join(root, 'desktop-pending', 'release.json'))
-            )
-              control.requestUpdateRestart();
-          });
-        }
+        child.on('message', (message) => {
+          if (!child.connected || control?.requested) return;
+          if (message?.aurigaDesktop === 'skill-restart') {
+            let accepted = false;
+            try {
+              accepted = supervisor.chooseActivationRestart?.(message) === true;
+            } catch {
+              // A notice write failure must leave the running session alone.
+            }
+            child.send(
+              {
+                aurigaDesktop: 'skill-restart-result',
+                operationId: message.operationId,
+                accepted,
+              },
+              () => {},
+            );
+          } else if (
+            message?.aurigaDesktop === 'update-restart' &&
+            control?.requestUpdateRestart &&
+            existsSync(join(root, 'desktop-pending', 'release.json'))
+          )
+            control.requestUpdateRestart();
+        });
         await shellOwner?.attach(child);
       },
       start: () =>
@@ -2028,7 +2042,8 @@ async function launchLocked({
               control ? 'ignore' : 'inherit',
               'inherit',
               'inherit',
-              ...(control || shellOwner ? ['ignore', 'ipc'] : []),
+              'ignore',
+              'ipc',
             ],
             env: launchEnv(
               dir,
@@ -2037,6 +2052,7 @@ async function launchLocked({
                 ...env,
                 AURIGA_DESKTOP_AUTH_OWNER_PID: String(process.pid),
                 AURIGA_DESKTOP_ROOT: root,
+                AURIGA_DESKTOP_SKILL_RESTART: '1',
                 AURIGA_DESKTOP_RUNTIME: join(dir, 'auriga/runtime/update.mjs'),
                 AURIGA_DESKTOP_TRAY_UPDATE: control?.requestUpdateRestart
                   ? '1'

@@ -766,7 +766,10 @@ export function desktopSkills({ home, time = hostTime }) {
         : undefined;
       // E owns this advisory sidecar. It may delay an exact prepared snapshot,
       // never authorize bytes, extend a lease, or acknowledge an installation.
-      if (!state?.pendingIsolation && state?.guardian.state === 'private_only') {
+      if (
+        !state?.pendingIsolation &&
+        state?.guardian.state === 'private_only'
+      ) {
         const file = join(guardian, 'activation-restart.json');
         let intent;
         try {
@@ -794,7 +797,14 @@ export function desktopSkills({ home, time = hostTime }) {
             )
             .map((/** @type {any} */ r) => r.resource.identity.packageId);
           if (packageIds.length)
-            return { activationRestart: intent.state, packageIds };
+            return {
+              activationRestart: intent.state,
+              activationRestartRequestId:
+                typeof intent.requestId === 'string' && uuid(intent.requestId)
+                  ? intent.requestId
+                  : undefined,
+              packageIds,
+            };
         }
       }
       const waiting =

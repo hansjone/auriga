@@ -1,7 +1,11 @@
 import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { diagnoseResource } from './diagnostics.js';
-import { catalogService } from './catalog-service.js';
+import {
+  catalogService,
+  desktopSkillRestartAvailable,
+} from './catalog-service.js';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
 import { catalogHost } from './catalog-host.js';
 import { resourceHost } from './host.js';
@@ -91,6 +95,42 @@ export function watchCatalogIdentity({
     clearInterval(timer);
   };
 }
+/** @param {{requestId:string,decision:string,identity:ReturnType<typeof catalogIdentity>}} request */
+function requestSkillRestart(request) {
+  return new Promise((resolve) => {
+    const operationId = randomUUID();
+    const finish = (/** @type {boolean} */ accepted) => {
+      clearTimeout(timeout);
+      process.off('message', receive);
+      process.off('disconnect', disconnected);
+      resolve(accepted);
+    };
+    const disconnected = () => finish(false);
+    const receive = (/** @type {any} */ message) => {
+      if (
+        message?.aurigaDesktop === 'skill-restart-result' &&
+        message.operationId === operationId
+      )
+        finish(message.accepted === true);
+    };
+    const timeout = setTimeout(disconnected, 3000);
+    process.on('message', receive);
+    process.once('disconnect', disconnected);
+    try {
+      process.send?.(
+        { aurigaDesktop: 'skill-restart', operationId, ...request },
+        undefined,
+        undefined,
+        (error) => {
+          if (error) finish(false);
+        },
+      );
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 /** Native admission has already bound the request to this DSH owner.
  * Local routes never forward browser cookies, tokens, client IDs or filesystem roots.
  * @param {{current:()=>any,ctx?:any,managed?:boolean,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
@@ -341,6 +381,24 @@ export function catalogRoutes(options) {
         chunks.push(chunk);
       }
       const input = parseStrictJson(Buffer.concat(chunks));
+      if (path === 'skill-restart') {
+        if (options.managed || runtime.resourceIdentity) return send(404, {});
+        if (
+          !exact(input, ['requestId', 'decision']) ||
+          !uuid(input.requestId) ||
+          !['restart', 'later'].includes(input.decision)
+        )
+          refuse('common.validation_failed');
+        if (!desktopSkillRestartAvailable()) refuse('common.unavailable');
+        api.check();
+        const accepted = await requestSkillRestart({
+          requestId: input.requestId,
+          decision: input.decision,
+          identity: api.who,
+        });
+        if (!accepted) refuse('common.conflict');
+        return send(202, { accepted: true });
+      }
       const star = /^packages\/([a-f0-9-]{36})\/star$/.exec(path);
       if (star) {
         if (
