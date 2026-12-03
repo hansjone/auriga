@@ -3184,10 +3184,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const eligible =
             localLogin &&
             shell?.configured &&
+            !shell.statusStale &&
+            shell.brokerAvailable !== false &&
             !shell.loggedIn &&
             !shell.connected &&
             !shell.loginError &&
-            !['reauth_required', 'revoked'].includes(shell.platform) &&
+            !['unreachable', 'reauth_required', 'revoked'].includes(
+              shell.platform,
+            ) &&
             (shell.localUacProof ||
               (!shell.inlineLogin && !shell.deviceAttempt));
           if (!eligible) {
@@ -4091,6 +4095,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           if (boot?.mode === 'standalone' || shell?.configured === false)
             return { kind: 'unconfigured', tone: 'idle' };
           if (!shell) return { kind: 'unreachable', tone: 'warning' };
+          if (
+            !shell.loggedIn &&
+            (shell.statusStale || shell.brokerAvailable === false)
+          )
+            return { kind: 'unreachable', tone: 'warning' };
           if (
             shell.automaticPlatformLink ||
             shell.platform === 'authenticating'

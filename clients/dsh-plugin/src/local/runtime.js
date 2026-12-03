@@ -547,6 +547,7 @@ export async function createConnectRuntime({
         }
         team = candidate;
         teamVault = saved;
+        resetTeamRetry();
         communication = candidate.connected ? 'ready' : 'idle';
       } catch {
         candidate?.close();

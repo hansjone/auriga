@@ -432,7 +432,13 @@ test('local UAC silent SSO projects employee profile and injects DSH_AURIGA_ID/T
   }
 });
 
-for (const winner of ['qr', 'sso', 'logout', 'close'])
+for (const winner of [
+  'qr',
+  'qr then revalidation rejects',
+  'sso',
+  'logout',
+  'close',
+])
   test(
     'cold UAC status and QR start stay responsive during SSO: ' + winner,
     async (t) => {
@@ -441,6 +447,10 @@ for (const winner of ['qr', 'sso', 'logout', 'close'])
       const ssoDone = Promise.withResolvers();
       const qrEntered = Promise.withResolvers();
       const qrDone = Promise.withResolvers();
+      const rejectsRevalidation = winner === 'qr then revalidation rejects';
+      const qrEmployee = rejectsRevalidation ? 'A1001' : 'B2002';
+      let revalidate;
+      let rejectVerification = false;
       const identity = createLocalUacIdentity({
         directory,
         loadConfig: async () => ({
@@ -449,7 +459,7 @@ for (const winner of ['qr', 'sso', 'logout', 'close'])
             baseUrl: 'https://identity.example.com',
             systemCode: 'EXAMPLE',
           },
-          revalidation: { intervalSeconds: 7200 },
+          revalidation: { strategy: 'token-verify', intervalSeconds: 7200 },
         }),
         readBrowserCookies: async () =>
           new Map([
@@ -460,7 +470,7 @@ for (const winner of ['qr', 'sso', 'logout', 'close'])
           ...createUacAdapter(settings, provider),
           scan: async () => ({
             state: 'verified',
-            empNo: 'B2002',
+            empNo: qrEmployee,
             token: 'synthetic-qr',
           }),
           async verify({ empNo, token }) {
@@ -470,11 +480,16 @@ for (const winner of ['qr', 'sso', 'logout', 'close'])
             } else if (winner === 'sso') {
               qrEntered.resolve();
               await qrDone.promise;
+            } else if (rejectVerification) {
+              return { success: false, failureClass: 'rejected' };
             }
             return { success: true, empNo, token };
           },
           department: async () => ({ available: false }),
         }),
+        setTimer(fn) {
+          revalidate = fn;
+        },
       });
       t.after(async () => {
         ssoDone.resolve();
@@ -519,13 +534,23 @@ for (const winner of ['qr', 'sso', 'logout', 'close'])
       await request;
       const { id, qr } = await bounded(challenge);
       assert.ok(qr);
-      if (winner === 'qr') {
+      if (winner === 'qr' || rejectsRevalidation) {
         const result = await identity.poll(id);
         assert.equal(result.authMethod, 'qr');
-        assert.equal(result.empNo, 'B2002');
+        assert.equal(result.empNo, qrEmployee);
+        if (rejectsRevalidation) {
+          rejectVerification = true;
+          revalidate();
+          await nextTurn();
+          assert.equal(identity.status().lastOutcome, 'revalidation_rejected');
+          assert.equal(identity.status().state, 'signed_out');
+        }
         ssoDone.resolve();
         await nextTurn();
-        assert.equal(identity.proofCredentials().token, 'synthetic-qr');
+        if (rejectsRevalidation) {
+          assert.equal(identity.proofCredentials(), null);
+          assert.equal(identity.status().lastOutcome, 'revalidation_rejected');
+        } else assert.equal(identity.proofCredentials().token, 'synthetic-qr');
         assert.deepEqual(signedIn, ['qr']);
       } else if (winner === 'sso') {
         const poll = identity.poll(id);

@@ -1897,6 +1897,9 @@ for (const terminal of [
   'loginError',
   'reauth_required',
   'revoked',
+  'broker unavailable',
+  'stale status',
+  'unreachable',
   'timeout',
 ])
   test(
@@ -1983,18 +1986,33 @@ for (const terminal of [
               ? { loggedIn: true, connected: true, platform: 'authenticated' }
               : terminal === 'loginError'
                 ? { loginError: { code: 'iam.uac_proof_rejected' } }
-                : { platform: terminal }),
+                : terminal === 'broker unavailable'
+                  ? { brokerAvailable: false, platform: 'authenticating' }
+                  : terminal === 'stale status'
+                    ? { statusStale: true }
+                    : { platform: terminal }),
           };
           await fire(800);
         }
         assert.equal(timer(800), undefined);
         assert.equal(timer(12000), undefined);
         assert.ok(timer(4000));
-        const [final] = await cloudStatus();
+        const [final, recoveryActions] = await cloudStatus();
         assert.doesNotMatch(final, /Connecting to the platform automatically/);
         if (terminal === 'connected') assert.equal(final, 'Connected');
         if (terminal === 'loginError')
           assert.match(final, /could not be verified/);
+        if (
+          ['broker unavailable', 'stale status', 'unreachable'].includes(
+            terminal,
+          )
+        ) {
+          assert.match(final, /temporarily unavailable|status unknown/i);
+          assert.equal(recoveryActions.length, 1);
+          await recoveryActions[0].props.onClick();
+          if (terminal === 'stale status') assert.deepEqual(commands, []);
+          else assert.deepEqual(commands, [{ action: 'retry_local_uac' }]);
+        }
       } finally {
         f.close();
       }

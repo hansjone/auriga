@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+
 const fault = (/** @type {string} */ code) =>
   Object.assign(new Error(code), { code });
 const same = (/** @type {any} */ a, /** @type {any} */ b) =>
@@ -7,12 +9,13 @@ const same = (/** @type {any} */ a, /** @type {any} */ b) =>
 
 /** Relay only from the local backend to its OS-authenticated shell peer.
  * Credentials stay in memory and never pass through page status/commands.
- * @param {{identity:any,broker:any,setTimer?:typeof setInterval,clearTimer?:typeof clearInterval}} options */
+ * @param {{identity:any,broker:any,setTimer?:typeof setInterval,clearTimer?:typeof clearInterval,monotonic?:()=>number}} options */
 export function bindLocalUacProof({
   identity,
   broker,
   setTimer = setInterval,
   clearTimer = clearInterval,
+  monotonic = () => performance.now(),
 }) {
   if (!identity?.proofCredentials || !identity?.subscribe)
     return Object.assign(() => {}, {
@@ -21,7 +24,8 @@ export function bindLocalUacProof({
       },
     });
   let closed = false;
-  /** @type {{generation:string,empNo:string,token:string}|null|undefined} */ let delivered;
+  const proofTick = 10_000;
+  /** @type {{credential:{generation:string,empNo:string,token:string}|null,sentAt:number}|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
   function deliver(newPeer = false) {
     if (closed) return Promise.reject(fault('common.conflict'));
@@ -52,11 +56,15 @@ export function bindLocalUacProof({
           if (!broker.state.ipcReady()) throw fault('common.unavailable');
         }
         job.dispatched = true;
+        const sentAt = monotonic();
         await broker.localUac(credential, check);
         check();
         if (credential && broker.state && !broker.state.ipcReady())
           throw fault('common.unavailable');
-        delivered = credential ? { ...credential } : null;
+        delivered = {
+          credential: credential ? { ...credential } : null,
+          sentAt,
+        };
       } catch {
         check(); // Don't leak transport or validation error details.
         throw fault('common.unavailable');
@@ -75,16 +83,29 @@ export function bindLocalUacProof({
     delivered = undefined;
     if (!closed) void deliver(true).catch(() => {});
   });
+  const offTransition = broker.state?.subscribeTransition?.(
+    (/** @type {string} */ state, /** @type {string|undefined} */ previous) => {
+      if (
+        previous === 'authenticated' &&
+        state !== 'authenticated' &&
+        broker.state.ipcReady() &&
+        identity.proofCredentials()
+      )
+        publish();
+    },
+  );
   const timer = setTimer(() => {
     if (
-      delivered !== undefined &&
-      same(delivered, identity.proofCredentials()) &&
+      delivered &&
+      same(delivered.credential, identity.proofCredentials()) &&
       broker.state?.ipcReady() &&
-      broker.state.current()?.state === 'authenticated'
+      broker.state.current()?.state === 'authenticated' &&
+      // A successful send can skip one tick. Renew well before the peer's 30s lease.
+      (!delivered.credential || monotonic() - delivered.sentAt <= proofTick)
     )
       return;
     publish();
-  }, 10000);
+  }, proofTick);
   timer.unref?.();
   publish();
   return Object.assign(
@@ -96,6 +117,7 @@ export function bindLocalUacProof({
       clearTimer(timer);
       off();
       offReady?.();
+      offTransition?.();
       void broker.localUac(null).catch(() => {});
     },
     {

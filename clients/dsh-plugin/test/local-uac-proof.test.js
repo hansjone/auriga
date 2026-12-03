@@ -105,13 +105,23 @@ async function disconnectedFixture(acknowledge = () => {}) {
     ready = false,
     listener,
     timer,
+    pushSnapshot,
+    state = 'signed_out',
+    revision = 0,
     credential = null;
+  const identity = {
+    tenantId: randomUUID(),
+    memberId: randomUUID(),
+    deviceId: randomUUID(),
+    providerId: randomUUID(),
+  };
   const calls = [];
   const snapshot = () => ({
     protocolVersion: 1,
     shellEpoch: epoch,
-    revision: 0,
-    state: 'signed_out',
+    revision,
+    state,
+    ...(state === 'authenticated' ? { identity } : {}),
     expiresAt: new Date(Date.now() + 25000).toISOString(),
   });
   const broker = await createBroker({
@@ -134,11 +144,13 @@ async function disconnectedFixture(acknowledge = () => {}) {
       async subscribe(command, next) {
         subscribed.resolve();
         await allowSubscription.promise;
-        next({
-          requestId: command.requestId,
-          type: 'snapshot',
-          snapshot: snapshot(),
-        });
+        pushSnapshot = () =>
+          next({
+            requestId: command.requestId,
+            type: 'snapshot',
+            snapshot: snapshot(),
+          });
+        pushSnapshot();
       },
       close() {},
     },
@@ -168,6 +180,11 @@ async function disconnectedFixture(acknowledge = () => {}) {
     allowSubscription,
     discoveries: () => discoveries,
     tick: () => timer(),
+    transition(next) {
+      state = next;
+      revision++;
+      pushSnapshot();
+    },
     set(next) {
       credential = next;
       listener();
@@ -189,10 +206,11 @@ test('proof ticks skip an acknowledged credential only on the current authentica
   let listener, peerReady, tick;
   let state = 'authenticated';
   let reject = false;
+  let now = 0;
   const sent = [];
   const stop = bindLocalUacProof({
     identity: {
-      proofCredentials: () => ({ ...credential }),
+      proofCredentials: () => credential && { ...credential },
       subscribe(fn) {
         listener = fn;
         return () => {};
@@ -217,6 +235,7 @@ test('proof ticks skip an acknowledged credential only on the current authentica
       return { unref() {} };
     },
     clearTimer() {},
+    monotonic: () => now,
   });
   try {
     await nextTurn();
@@ -246,16 +265,61 @@ test('proof ticks skip an acknowledged credential only on the current authentica
     await nextTurn();
     assert.equal(sent.length, 6);
     assert.deepEqual(sent.at(-1), credential);
+    now = 10_000;
+    tick();
+    assert.equal(sent.length, 6, 'the first stable tick is skipped');
+    now = 20_000;
+    tick();
+    await nextTurn();
+    assert.equal(
+      sent.length,
+      7,
+      'proof is renewed before the 30s lease expires',
+    );
     state = 'signed_out';
     tick();
     assert.equal(
       sent.length,
-      7,
+      8,
       'proof is renewed when authentication is needed again',
+    );
+    credential = null;
+    listener();
+    await nextTurn();
+    assert.equal(sent.length, 9);
+    assert.equal(sent.at(-1), null);
+    state = 'authenticated';
+    now = 60_000;
+    tick();
+    assert.equal(
+      sent.length,
+      9,
+      'withdrawn credentials have no lease to renew',
     );
   } finally {
     stop();
   }
+});
+
+test('an authenticated peer leaving that state receives proof immediately without discovery', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  const credential = proof();
+  f.set(credential);
+  await f.stop.flush();
+  const discoveries = f.discoveries();
+  const before = f.calls.length;
+  f.transition('signed_out');
+  await nextTurn();
+  assert.equal(f.calls.length, before + 1);
+  assert.deepEqual(f.calls.at(-1).credential, credential);
+  f.transition('unreachable');
+  await nextTurn();
+  assert.equal(f.calls.length, before + 1);
+  assert.equal(f.discoveries(), discoveries);
 });
 
 test('scan expedites discovery, shares one send with retry/ticks, and renews on a new peer', async (t) => {

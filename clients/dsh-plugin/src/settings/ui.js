@@ -71,13 +71,18 @@ export const platformConnectionLabel = (key, locale) =>
 // Presentation only: a local login is not a platform authorization. In particular,
 // `recovering` alone does not imply that a refresh credential exists.
 export function platformConnectionView(shell, localSignedIn) {
-  if (shell?.automaticPlatformLink && shell.inlineLogin?.step?.type !== 'form')
-    return { label: 'automaticPlatformLink', action: null };
   if (!shell || shell.statusStale)
     return { label: 'connectionUnknown', action: 'refresh' };
   if (shell.configured === false)
     return { label: 'platformUnconfigured', action: 'configure' };
-  if (shell.platform === 'authenticating') {
+  if (
+    shell.automaticPlatformLink &&
+    shell.brokerAvailable !== false &&
+    shell.platform !== 'unreachable' &&
+    shell.inlineLogin?.step?.type !== 'form'
+  )
+    return { label: 'automaticPlatformLink', action: null };
+  if (shell.platform === 'authenticating' && shell.brokerAvailable !== false) {
     const form = shell.inlineLogin?.step?.type === 'form';
     return {
       label: form ? 'platformVerification' : 'platformConnecting',
@@ -119,6 +124,7 @@ export function platformConnectionView(shell, localSignedIn) {
     return { label: 'platformLimited', action: null };
   if (
     shell.recovering ||
+    shell.brokerAvailable === false ||
     shell.platform === 'unreachable' ||
     (shell.resumeAvailable && !shell.loggedIn)
   )
