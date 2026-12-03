@@ -45,7 +45,8 @@ export function brokerConnectFailureReason(error) {
   return 'broker_connect_failed';
 }
 
-/** Emit one fixed diagnosis line for field triage; never include secrets. */
+/** Emit one fixed diagnosis line for field triage; never include secrets.
+ * @param {string} reason */
 export function reportBrokerConnect(reason) {
   console.error(
     JSON.stringify({
@@ -60,6 +61,13 @@ export function reportBrokerConnect(reason) {
       timestamp: new Date().toISOString(),
     }),
   );
+}
+
+/** Wait for the IPC handshake so lazy launcher connects surface fixed reasons.
+ * @param {any} client */
+export async function awaitBrokerHandshake(client) {
+  if (client && typeof client.whenReady === 'function') await client.whenReady();
+  return client;
 }
 
 /** Verify all artifact bytes before importing executable code or starting helper.
@@ -607,10 +615,17 @@ export async function connectPackagedBroker(options = {}) {
             return next;
           },
           async (next) => {
+            let client;
             try {
-              return await openDescriptor(next);
+              client = await openDescriptor(next);
+              return await awaitBrokerHandshake(client);
             } catch (error) {
               reportBrokerConnect(brokerConnectFailureReason(error));
+              try {
+                client?.close?.();
+              } catch {
+                /* best effort */
+              }
               throw error;
             }
           },

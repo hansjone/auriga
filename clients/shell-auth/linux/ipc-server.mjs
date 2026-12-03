@@ -535,6 +535,7 @@ export function connectUnixIpc(descriptor) {
     }) + '\n',
   );
   return {
+    whenReady: () => ready,
     async call(command) {
       await ready;
       if (closed) throw new Error('shell IPC disconnected');

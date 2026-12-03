@@ -283,6 +283,10 @@ export function connectIpc(descriptor) {
   let current = openIpc(descriptor),
     disposed = false;
   return {
+    whenReady: () =>
+      typeof current.whenReady === 'function'
+        ? current.whenReady()
+        : Promise.resolve(),
     call: (...args) => current.call(...args),
     hostContext: (...args) => current.hostContext(...args),
     modelKey: (...args) => current.modelKey(...args),
@@ -369,6 +373,7 @@ function openIpc(descriptor) {
     JSON.stringify({ capability: descriptor.capability }) + '\n',
   );
   return {
+    whenReady: () => ready,
     async call(command) {
       await ready;
       if (closed) throw new Error('shell IPC disconnected');

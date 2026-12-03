@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
+  awaitBrokerHandshake,
   brokerConnectFailureReason,
   reportBrokerConnect,
   requestControlDescriptor,
@@ -47,7 +48,7 @@ test('broker connect failures collapse to fixed secret-free reasons', () => {
   );
 });
 
-test('lazy launcher transport reports descriptor discovery failures', async () => {
+test('lazy launcher discover path reports descriptor_unavailable', async () => {
   const lines = [];
   const original = console.error;
   console.error = (...args) => {
@@ -56,8 +57,9 @@ test('lazy launcher transport reports descriptor discovery failures', async () =
   try {
     const ipc = createShellClientTransport(
       async () => {
-        reportBrokerConnect('descriptor_unavailable');
-        return undefined;
+        const next = undefined;
+        if (!next) reportBrokerConnect('descriptor_unavailable');
+        return next;
       },
       async () => {
         throw new Error('open should not run');
@@ -71,8 +73,57 @@ test('lazy launcher transport reports descriptor discovery failures', async () =
     console.error = original;
   }
   assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).brokerConnect, 'descriptor_unavailable');
+});
+
+test('lazy launcher open path reports handshake failures', async () => {
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => {
+    lines.push(String(args[0] ?? ''));
+  };
+  try {
+    // Mirror the production launcherOwned open wrapper: discover succeeds,
+    // connect returns a client whose whenReady rejects after handshake.
+    const ipc = createShellClientTransport(
+      async () => ({
+        protocolVersion: 1,
+        pipe: '/tmp/auriga-shell-' + 'a'.repeat(32) + '.sock',
+        capability: 'A'.repeat(43),
+        transport: 'unix',
+        helperPath: null,
+      }),
+      async () => {
+        let client;
+        try {
+          client = {
+            whenReady: async () => {
+              throw new Error('shell IPC disconnected');
+            },
+            close() {},
+          };
+          return await awaitBrokerHandshake(client);
+        } catch (error) {
+          reportBrokerConnect(brokerConnectFailureReason(error));
+          try {
+            client?.close?.();
+          } catch {
+            /* best effort */
+          }
+          throw error;
+        }
+      },
+    );
+    await assert.rejects(
+      () => ipc.call({ action: 'snapshot', requestId: 'req' }),
+      /shell IPC disconnected/,
+    );
+  } finally {
+    console.error = original;
+  }
+  assert.equal(lines.length, 1);
   const event = JSON.parse(lines[0]);
-  assert.equal(event.brokerConnect, 'descriptor_unavailable');
+  assert.equal(event.brokerConnect, 'ipc_unavailable');
   assert.equal(event.service, 'dsh-plugin');
 });
 
