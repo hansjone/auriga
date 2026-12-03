@@ -106,6 +106,10 @@ export class SkillPanel {
   private searchTimer?: ReturnType<typeof setTimeout>;
   private searchSeq = 0;
   private paused = false;
+  private checkNativeChanges = () => {
+    if (!this.paused && document.visibilityState === 'visible')
+      void this.desktop?.checkNativeChanges(this.selected);
+  };
   private scrollPosition?: { key: string; top: number };
   private get scrollKey() {
     return this.selected?.id ?? this.renderedMarketKey ?? 'mine';
@@ -131,6 +135,8 @@ export class SkillPanel {
     if (desktop) {
       this.controller = new AbortController();
       desktop.listeners.add(this.syncDesktop);
+      document.addEventListener('visibilitychange', this.checkNativeChanges);
+      document.defaultView?.addEventListener('focus', this.checkNativeChanges);
       this.revalidate();
       this.syncDesktop();
     } else void this.load();
@@ -149,11 +155,14 @@ export class SkillPanel {
     this.revalidate();
   }
   revalidate() {
-    if (this.mine) void this.desktop?.prefetch();
+    this.checkNativeChanges();
+    if (this.mine) void this.desktop?.prefetch(true);
     else void this.desktop?.refresh(undefined, this.marketQuery(), false);
   }
   dispose() {
     this.root.removeEventListener('scroll', this.trackScroll, true);
+    document.removeEventListener('visibilitychange', this.checkNativeChanges);
+    document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
     this.desktop?.listeners.delete(this.syncDesktop);
     this.closeSortMenu(false);
     if (this.searchTimer) clearTimeout(this.searchTimer);
@@ -516,8 +525,10 @@ export class SkillPanel {
       await this.request('skill-restart', { requestId, decision });
       if (this.controller?.signal.aborted) return;
       if (decision === 'later') {
-        if (this.desktop) await this.desktop.refresh(this.selected);
-        else this.installationSnapshot(await this.request('installations'));
+        if (this.desktop) {
+          if (this.mine) await this.desktop.refreshMine(this.selected);
+          else await this.desktop.refresh(this.selected);
+        } else this.installationSnapshot(await this.request('installations'));
       } else {
         this.notice = this.text('已请求重启 DSH。', 'DSH restart requested.');
       }
@@ -648,7 +659,7 @@ export class SkillPanel {
       this.notice = '';
       this.failed = false;
       this.confirmation = undefined;
-      if (this.mine) await this.desktop.refresh(this.selected);
+      if (this.mine) await this.desktop.refreshMine(this.selected);
       else {
         await this.desktop.refresh(
           this.selected,
@@ -1496,6 +1507,8 @@ export class SkillPanel {
       if (kind === 'skill' && local && !local.lastKnown) return local;
       return { state: 'unknown' as const };
     }
+    if (kind === 'skill' && inventory?.localInventory?.skills === 'available')
+      return local ?? { state: 'not_installed' as const, installed: false };
     return local ?? version?.localObservation ?? pack.localObservation;
   }
 
@@ -1753,19 +1766,7 @@ export class SkillPanel {
     // matches a name. The latter must not hide the managed release or state.
     const managedSkill =
       kind === 'skill' && row && !['removed', 'superseded'].includes(row.state);
-    if (observed?.state === 'installed' && !managedSkill) {
-      const label = !observed.version
-        ? this.text('已安装 · 版本待确认', 'Installed · Version unconfirmed')
-        : observed.version !== (version?.version ?? pack.market?.version)
-          ? this.text('已安装 · 本地版本 ', 'Installed · Local version ') +
-            observed.version
-          : observed.enabled === false
-            ? this.text('已安装 · 已停用', 'Installed · Disabled')
-            : this.text('已安装', 'Installed');
-      const button = this.button(label, () => undefined, true);
-      button.className = 'secondary resource-card-action';
-      return button;
-    }
+    const sameNameSkill = observed?.state === 'installed' && !managedSkill;
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
     if (kind === 'plugin') {
@@ -1821,7 +1822,12 @@ export class SkillPanel {
             ? upgrade
               ? this.text('更新', 'Update')
               : this.text('切换版本', 'Switch version')
-            : this.text('安装', 'Install');
+            : sameNameSkill
+              ? this.text(
+                  '安装 · 本地有同名技能',
+                  'Install · Same-name skill on this device',
+                )
+              : this.text('安装', 'Install');
     const button = this.button(
       label,
       () =>

@@ -18,6 +18,8 @@ import type {
 type HostFetch = NonNullable<PanelContext['fetch']>;
 type CatalogScope = NonNullable<PanelContext['catalogSession']>;
 type Kind = 'plugin' | 'skill';
+const skillFastPollMs = 30_000;
+const skillPollBudgetMs = 300_000;
 type Action = {
   packageId: string;
   versionId: string;
@@ -44,6 +46,7 @@ export interface InstallationSnapshot {
   items: SkillInstallation[];
   cloudUnavailable?: boolean;
   localResources?: LocalResource[];
+  inventoryRevision?: number;
   localInventory?: {
     plugins: 'available' | 'unknown';
     skills: 'available' | 'unknown';
@@ -74,6 +77,9 @@ export function validateInstallations(value: InstallationSnapshot) {
         key in value &&
         typeof value[key as keyof InstallationSnapshot] !== 'boolean',
     ) ||
+    (value.inventoryRevision !== undefined &&
+      (!Number.isSafeInteger(value.inventoryRevision) ||
+        value.inventoryRevision < 1)) ||
     !Array.isArray(value.items) ||
     value.items.length > 10000 ||
     value.items.some(
@@ -155,6 +161,7 @@ export async function catalogRequest(
   body?: unknown,
   scope?: CatalogScope,
   summaryList = false,
+  inventoryRefresh = false,
 ) {
   const controller = new AbortController();
   let cancel: (() => void) | undefined;
@@ -183,6 +190,9 @@ export async function catalogRequest(
             headers: {
               accept: 'application/json',
               ...(summaryList ? { 'x-auriga-catalog-view': 'summary' } : {}),
+              ...(inventoryRefresh
+                ? { 'x-auriga-inventory-refresh': '1' }
+                : {}),
               ...(scope ? { 'x-auriga-catalog-owner': scope.ownerId } : {}),
               ...(scope?.generation
                 ? { 'x-auriga-catalog-generation': scope.generation }
@@ -431,6 +441,12 @@ type Snapshot = {
   market: Record<Kind, Listing>;
   marketPage?: MarketPage;
   installations: InstallationSnapshot;
+};
+
+type RefreshOptions = {
+  installationsOnly?: boolean;
+  nativeChecked?: boolean;
+  prefetch?: boolean;
 };
 
 export class DesktopCatalog {
@@ -717,18 +733,21 @@ export class DesktopCatalog {
     private scope: CatalogScope,
   ) {}
 
-  prefetch() {
+  prefetch(mine = false) {
     if (!this.started)
-      return this.refresh(
-        undefined,
-        {
-          page: 1,
-          pageSize: 12,
-          search: '',
-          sort: '',
-        },
-        false,
-      );
+      return mine
+        ? this.refreshMine()
+        : this.refresh(
+            undefined,
+            {
+              page: 1,
+              pageSize: 12,
+              search: '',
+              sort: '',
+            },
+            false,
+            { prefetch: true },
+          );
   }
 
   dispose() {
@@ -759,8 +778,9 @@ export class DesktopCatalog {
     if (this.suspended) {
       this.suspended = false;
       this.session = new AbortController();
+      if (this.waitingForSkill) this.startSkillPoll();
     }
-    return this.refresh(undefined, this.lastQuery);
+    return this.refreshMine();
   }
 
   rejectAccess(error: unknown) {
@@ -774,6 +794,7 @@ export class DesktopCatalog {
     clearTimeout(this.skillPollTimer);
     this.skillPollTimer = undefined;
     this.skillPollUntil = 0;
+    this.slowSkillPolls = 0;
   }
 
   private stopPluginPoll() {
@@ -817,6 +838,8 @@ export class DesktopCatalog {
     this.nativeRead++;
     this.busyNative = undefined;
     this.observedNative = undefined;
+    this.inventoryRevision = undefined;
+    this.nativeChangesPending = false;
     this.stopSkillPoll();
     this.stopPluginPoll();
     this.snapshot = undefined;
@@ -883,6 +906,7 @@ export class DesktopCatalog {
   }
 
   private skillPollUntil = 0;
+  private slowSkillPolls = 0;
   private skillPollTimer?: ReturnType<typeof setTimeout>;
 
   private get waitingForSkill() {
@@ -894,21 +918,41 @@ export class DesktopCatalog {
     );
   }
 
+  private startSkillPoll() {
+    this.stopSkillPoll();
+    this.skillPollUntil = Date.now() + skillPollBudgetMs;
+  }
+
   private scheduleSkillPoll() {
-    if (this.skillPollTimer || !this.skillPollUntil) return;
+    if (!this.skillPollUntil) return;
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    const waiting = this.waitingForSkill;
-    if (signal.aborted || !waiting || Date.now() >= this.skillPollUntil) {
+    const remaining = this.skillPollUntil - Date.now();
+    if (signal.aborted || !this.waitingForSkill || remaining <= 0) {
       this.stopSkillPoll();
       return;
     }
-    this.skillPollTimer = setTimeout(async () => {
-      await this.reconcileInstallations(signal);
-      if (!signal.aborted) {
-        this.skillPollTimer = undefined;
-        this.scheduleSkillPoll();
-      }
-    }, 1000);
+    if (this.skillPollTimer) return;
+    const fastRemaining = remaining - (skillPollBudgetMs - skillFastPollMs);
+    const interval =
+      fastRemaining > 0
+        ? Math.min(1000, fastRemaining)
+        : Math.min(15000, 5000 * (this.slowSkillPolls + 1));
+    const timer = setTimeout(
+      async () => {
+        if (Date.now() >= this.skillPollUntil) {
+          this.stopSkillPoll();
+          return;
+        }
+        if (interval >= 5000) this.slowSkillPolls++;
+        await this.reconcileInstallations(signal);
+        if (!signal.aborted && this.skillPollTimer === timer) {
+          this.skillPollTimer = undefined;
+          this.scheduleSkillPoll();
+        }
+      },
+      Math.min(interval, remaining),
+    );
+    this.skillPollTimer = timer;
   }
 
   private schedulePluginPoll() {
@@ -959,6 +1003,7 @@ export class DesktopCatalog {
           JSON.stringify(before.installations) !== JSON.stringify(installations)
         ) {
           this.snapshot = { ...before, installations };
+          if (!this.waitingForSkill) this.stopSkillPoll();
           this.emit();
         }
       }
@@ -1064,17 +1109,59 @@ export class DesktopCatalog {
 
   private tenantId?: string;
 
+  private inventoryRevision?: number;
+  private nativeChangesPending = false;
+  private nativeCheckedAt = -Infinity;
   private nativeRead = 0;
-  private async readNativeInventory() {
+
+  async checkNativeChanges(selected?: SkillPackage) {
+    if (
+      !this.snapshot ||
+      this.suspended ||
+      this.lifetime.signal.aborted ||
+      Date.now() - this.nativeCheckedAt < 1500
+    )
+      return;
+    this.nativeCheckedAt = Date.now();
+    const signal = this.session.signal;
+    await this.readNativeInventory();
+    if (
+      signal.aborted ||
+      this.lifetime.signal.aborted ||
+      !this.nativeChangesPending
+    )
+      return;
+    this.nativeChangesPending = false;
+    this.marketPages.clear();
+    await this.refresh(selected, undefined, true, {
+      installationsOnly: true,
+      nativeChecked: true,
+    });
+  }
+
+  private async readNativeInventory(force = false) {
     // Native discovery outlives an individual cloud read, but never its session.
     const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
     const read = ++this.nativeRead;
+    const previousRevision = this.inventoryRevision;
     try {
-      const value = await this.get('local-inventory', signal);
+      const value = await catalogRequest(
+        this.fetch,
+        'local-inventory',
+        signal,
+        undefined,
+        this.scope,
+        false,
+        force,
+      );
       const native = validateInstallations({ ...value, items: [] });
       if (
         signal.aborted ||
         read !== this.nativeRead ||
+        (native.inventoryRevision !== undefined &&
+          this.inventoryRevision !== undefined &&
+          previousRevision !== this.inventoryRevision &&
+          native.inventoryRevision < this.inventoryRevision) ||
         !native.localInventory ||
         !native.localResources
       )
@@ -1094,12 +1181,12 @@ export class DesktopCatalog {
         localInventory: native.localInventory,
         localResources: [...rows.values()],
       };
-      if (
-        !sameCatalogValue(observation, {
-          localInventory: previous?.localInventory,
-          localResources: previous?.localResources,
-        })
-      ) {
+      const changed = !sameCatalogValue(observation, {
+        localInventory: previous?.localInventory,
+        localResources: previous?.localResources,
+      });
+      this.noteNativeChange(native.inventoryRevision, changed);
+      if (changed || this.busyNative) {
         this.observedNative = observation;
         // Fresh native facts replace an older busy snapshot, not its write fence.
         this.busyNative = undefined;
@@ -1110,7 +1197,21 @@ export class DesktopCatalog {
     }
   }
 
+  private noteNativeChange(revision: number | undefined, changed: boolean) {
+    if (
+      this.snapshot &&
+      (changed ||
+        (revision !== undefined &&
+          this.inventoryRevision !== undefined &&
+          revision > this.inventoryRevision))
+    )
+      this.nativeChangesPending = true;
+    if (revision !== undefined) this.inventoryRevision = revision;
+  }
+
   private async readInstallations(signal: AbortSignal) {
+    const previousRevision = this.inventoryRevision;
+    const nativeRead = this.nativeRead;
     const installations = validateInstallations(
       await this.get('installations', signal),
     );
@@ -1133,6 +1234,18 @@ export class DesktopCatalog {
     // A failed native provider is not an uninstall. Keep that provider's last
     // observation while exposing the unknown inventory state to the UI.
     const previousNative = this.nativeInventory;
+    // A ledger request started before a new native scan can carry old host facts.
+    if (
+      installations.inventoryRevision !== undefined &&
+      this.inventoryRevision !== undefined &&
+      installations.inventoryRevision < this.inventoryRevision &&
+      (previousRevision !== this.inventoryRevision ||
+        nativeRead !== this.nativeRead)
+    ) {
+      installations.inventoryRevision = this.inventoryRevision;
+      installations.localInventory = previousNative?.localInventory;
+      installations.localResources = previousNative?.localResources;
+    }
     if (previousNative?.localResources && installations.localInventory) {
       const rows = new Map(
         (installations.localResources ?? []).map((row) => [row.id, row]),
@@ -1165,16 +1278,16 @@ export class DesktopCatalog {
       localResources: installations.localResources,
     };
     const previousObservation = this.nativeInventory;
-    if (
-      native.localInventory &&
-      native.localResources &&
-      !sameCatalogValue(native, {
+    if (native.localInventory && native.localResources && !signal.aborted) {
+      const changed = !sameCatalogValue(native, {
         localInventory: previousObservation?.localInventory,
         localResources: previousObservation?.localResources,
-      })
-    ) {
-      this.observedNative = native;
-      this.emit();
+      });
+      this.noteNativeChange(installations.inventoryRevision, changed);
+      if (changed) {
+        this.observedNative = native;
+        this.emit();
+      }
     }
     return installations;
   }
@@ -1234,7 +1347,7 @@ export class DesktopCatalog {
       // A fresh page after DSH restarts has no in-memory install request.
       // An in-flight snapshot still needs the same bounded follow-up.
       if (!wasWaitingForSkill && this.waitingForSkill && !this.skillPollUntil)
-        this.skillPollUntil = Date.now() + 30000;
+        this.startSkillPoll();
       this.scheduleSkillPoll();
       const next = this.queuedWork;
       this.queuedWork = undefined;
@@ -1369,11 +1482,23 @@ export class DesktopCatalog {
   private navigationKey?: string;
   private listRead?: AbortSignal;
 
-  refresh(selected?: SkillPackage, query?: MarketListQuery, force = true) {
+  refreshMine(selected?: SkillPackage) {
+    return this.refresh(selected, undefined, true, { installationsOnly: true });
+  }
+
+  refresh(
+    selected?: SkillPackage,
+    query?: MarketListQuery,
+    force = true,
+    options: RefreshOptions = {},
+  ) {
     const key = JSON.stringify([
       selected?.id,
       query && marketQueryKey(query),
       force,
+      options.installationsOnly,
+      options.nativeChecked,
+      options.prefetch,
     ]);
     if (!force && query && !selected) this.navigatePreview(query);
     if (!force && query && !selected && this.navigationKey !== key) {
@@ -1385,21 +1510,24 @@ export class DesktopCatalog {
     }
     const existing = this.refreshes.get(key);
     if (existing) return existing;
-    const task = this.performRefresh(selected, query, force).finally(() => {
-      if (this.refreshes.get(key) === task) this.refreshes.delete(key);
-    });
+    const task = this.performRefresh(selected, query, force, options).finally(
+      () => {
+        if (this.refreshes.get(key) === task) this.refreshes.delete(key);
+      },
+    );
     this.refreshes.set(key, task);
     return task;
   }
 
   private async performRefresh(
-    selected?: SkillPackage,
-    query?: MarketListQuery,
-    force = true,
+    selected: SkillPackage | undefined,
+    query: MarketListQuery | undefined,
+    force: boolean,
+    options: RefreshOptions,
   ) {
     if (this.lifetime.signal.aborted || this.suspended) return;
     this.started = true;
-    let silent = false;
+    let silent = options.nativeChecked ?? false;
     // A list navigation does not change installed resources. Initial and
     // explicit refreshes still load both snapshots atomically.
     if (
@@ -1413,7 +1541,7 @@ export class DesktopCatalog {
     ) {
       const cached = this.cachedPage(query, true);
       if (cached && this.snapshot) {
-        this.lastQuery = query;
+        if (!options.prefetch) this.lastQuery = query;
         if (cached !== this.snapshot.marketPage) {
           this.snapshot = { ...this.snapshot, marketPage: cached };
           this.emit();
@@ -1431,15 +1559,18 @@ export class DesktopCatalog {
         : undefined;
     const work = async (signal: AbortSignal) => {
       // Independent host route: neither market nor cloud ledger can block native facts.
-      if (force || this.stale || !this.snapshot)
+      if (!options.nativeChecked && (force || this.stale || !this.snapshot))
         void this.readNativeInventory();
       const startMutationVersion = this.mutationVersion;
-      if (query) this.lastQuery = query;
+      if (query && !options.prefetch) this.lastQuery = query;
       const marketQuery =
         query ??
-        (this.stale ? this.snapshot?.marketPage?.query : undefined) ??
+        (this.stale && !options.installationsOnly
+          ? this.snapshot?.marketPage?.query
+          : undefined) ??
         this.lastQuery;
       if (marketQuery) {
+        this.nativeChangesPending = false;
         const recheckInstallations = force || this.stale || !this.snapshot;
         if (!recheckInstallations && !selected && query) this.listRead = signal;
         const cached =
@@ -1559,6 +1690,25 @@ export class DesktopCatalog {
         this.readPluginSelection(installations);
         if (this.waitingForPlugin) this.observePlugin();
         if (versionError !== undefined) this.recordFailure(versionError);
+        return;
+      }
+      if (options.installationsOnly) {
+        const installations = await this.readInstallations(signal);
+        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+          return;
+        const next = {
+          ...(this.snapshot ?? {
+            market: {
+              plugin: { packages: [], summaries: new Map() },
+              skill: { packages: [], summaries: new Map() },
+            },
+          }),
+          installations,
+        };
+        this.stale = false;
+        if (!sameCatalogValue(this.snapshot, next)) this.snapshot = next;
+        this.readPluginSelection(installations);
+        if (this.waitingForPlugin) this.observePlugin();
         return;
       }
       const marketReads = await Promise.allSettled([
@@ -1835,13 +1985,14 @@ export class DesktopCatalog {
               throw new Error('invalid');
             this.updateInstallation(result.installation);
             this.readPluginSelection({ items: [result.installation] });
+            if (kind === 'skill') void this.readNativeInventory(true);
             if (
               kind === 'skill' &&
               ['install', 'enable'].includes(body.action ?? '') &&
               result.installation.state === 'applying' &&
               !result.installation.activationRestart
             )
-              this.skillPollUntil = Date.now() + 30000;
+              this.startSkillPoll();
           }
           if (kind === 'plugin' && result.confirmationRequired) {
             this.pendingPlugins.delete(body.packageId);

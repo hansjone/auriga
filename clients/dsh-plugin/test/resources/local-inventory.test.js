@@ -233,7 +233,7 @@ const response = () => ({
   },
 });
 test('startup scan feeds offline inventory and authenticated installations without a second discovery', async (t) => {
-  const f = catalogFixture(t);
+  const f = catalogFixture(t, undefined, { desktop: false });
   let scans = 0;
   const route = catalogRoutes({
     ...f,
@@ -257,6 +257,7 @@ test('startup scan feeds offline inventory and authenticated installations witho
       res,
     );
     assert.equal(res.status, 200);
+    assert.equal(res.value.inventoryRevision, 1);
     assert.ok(res.value.localResources.some((row) => row.name === 'handmade'));
   }
   assert.equal(scans, 1);
@@ -474,26 +475,28 @@ test('native writes and identity generation changes invalidate the shared batch'
       },
     },
   });
-  const read = async () => {
+  const read = async (path = 'local-inventory') => {
     const res = response();
     await route(
       {
         method: 'GET',
-        url: '/auriga/resources/catalog/local-inventory',
+        url: '/auriga/resources/catalog/' + path,
         headers: {},
       },
       res,
     );
     assert.equal(res.status, 200);
     assert.ok(res.value.localResources.some((row) => row.name === 'cnms'));
+    return res.value.inventoryRevision;
   };
-  await Promise.all([read(), read(), read()]);
-  await read();
+  assert.deepEqual(await Promise.all([read(), read(), read()]), [1, 1, 1]);
+  assert.equal(await read(), 1);
   assert.equal(batches, 1);
   changed();
-  await read();
+  assert.equal(await read(), 2);
+  assert.equal(await read('installations'), 2);
   assert.equal(batches, 2);
   generation = 'b';
-  await read();
+  assert.equal(await read(), 3);
   assert.equal(batches, 3);
 });

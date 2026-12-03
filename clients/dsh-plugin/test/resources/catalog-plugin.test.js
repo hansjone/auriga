@@ -108,6 +108,26 @@ test('unknown inventory does not report removed or trust an old installation cla
   assert.deepEqual(f.calls, []);
 });
 
+test('a natively removed plugin can reinstall the same admitted release', async (t) => {
+  const f = setup(t);
+  const installed = await f.service.apply(f.input);
+  assert.equal(installed.installation.state, 'applied');
+  f.setActual({ state: 'not_installed', installed: false });
+  await f.service.reconcile({ changed: true });
+  const {
+    items: [removed],
+  } = await f.service.list();
+  assert.equal(removed.state, 'removed');
+  assert.equal(f.getRow().report.state, 'removed');
+  const reinstalled = await f.service.apply({
+    ...f.input,
+    key: 'explicit-reinstall',
+    revision: removed.installationRevision,
+  });
+  assert.equal(reinstalled.installation.state, 'applied');
+  assert.deepEqual(f.calls, ['install', 'install']);
+});
+
 test('cloud policy and revoked selection never disable or remove native plugins', async (t) => {
   const f = setup(t, { allowPersonalPlugins: false });
   f.setActual({

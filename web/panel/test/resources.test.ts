@@ -136,6 +136,237 @@ async function render(
 }
 
 const desktopOwner = { ownerId: id(3), tenantId: id(1) };
+const availableInventory = { plugins: 'available', skills: 'available' };
+
+it.each(['card', 'detail'])(
+  'opens same-name private skill confirmation from the market %s',
+  async (surface) => {
+    const f = fixture('skill');
+    const writes: Record<string, unknown>[] = [];
+    const native = {
+      localInventory: availableInventory,
+      localResources: [
+        {
+          id: 'skill:' + f.pack.name,
+          name: f.pack.name,
+          kind: 'skill',
+          state: 'installed',
+          provider: 'private',
+        },
+      ],
+    };
+    const w = await render(
+      'skill',
+      async (path, init) => {
+        if (path === 'catalog/local-inventory') return json(native);
+        if (path === 'catalog/installations')
+          return json({ identity: desktopOwner, items: [], ...native });
+        if (path === 'catalog/actions') {
+          const input = JSON.parse(String(init?.body));
+          writes.push(input);
+          return json(
+            input.confirmation
+              ? { accepted: true, installation: { ...f.row, state: 'applied' } }
+              : {
+                  confirmationRequired: true,
+                  confirmation: 'exact-skill-proof',
+                  conflicts: [{ provider: 'private' }],
+                },
+            202,
+          );
+        }
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    if (surface === 'detail') {
+      await w.get('.resource-card').trigger('click');
+      await flushPromises();
+    }
+    const primary = w.get(
+      surface === 'card' ? '.resource-card-action' : '.resource-detail-action',
+    );
+    expect(primary.text()).toBe('Install · Same-name skill on this device');
+    expect(primary.element.disabled).toBe(false);
+    await primary.trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('A private or host skill has the same name');
+    expect(writes).toHaveLength(1);
+    await click(w, 'Install this exact version anyway');
+    expect(writes).toEqual([
+      expect.objectContaining({
+        packageId: f.pack.id,
+        versionId: f.version.id,
+      }),
+      { ...writes[0], confirmation: 'exact-skill-proof' },
+    ]);
+  },
+);
+
+it('removes the extra native skill card and stale market observation immediately after removing a skill', async () => {
+  const f = fixture('skill');
+  let removed = false;
+  const forcedInventory: string[] = [];
+  const local = {
+    id: 'skill:' + f.pack.name,
+    name: f.pack.name,
+    kind: 'skill',
+    state: 'installed',
+    provider: 'auriga-shared',
+  };
+  // The market can still hold inline observations from before the mutation.
+  Object.assign(f.pack, { localObservation: { state: 'installed' } });
+  const w = await render(
+    'skill',
+    async (path, init) => {
+      const native = {
+        inventoryRevision: removed ? 2 : 1,
+        localInventory: availableInventory,
+        localResources: removed ? [] : [local],
+      };
+      if (path === 'catalog/local-inventory') {
+        const header = new Headers(init?.headers).get(
+          'x-auriga-inventory-refresh',
+        );
+        if (header) forcedInventory.push(header);
+        return json(native);
+      }
+      const installation = { ...f.row, state: removed ? 'removed' : 'applied' };
+      if (path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          items: [installation],
+          ...native,
+        });
+      if (path === 'catalog/actions') {
+        expect(JSON.parse(String(init?.body)).action).toBe('remove');
+        removed = true;
+        return json(
+          { installation: { ...installation, state: 'removed' } },
+          202,
+        );
+      }
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'My resources');
+  expect(w.text()).toContain('Local resource');
+  await click(w, 'Remove');
+  expect(forcedInventory).toEqual(['1']);
+  expect(w.text()).not.toContain('Local resource');
+  await click(w, 'Resource market');
+  expect(w.get('.resource-card-action').text()).toBe('Install');
+  expect(w.get('.resource-card-action').element.disabled).toBe(false);
+});
+
+it.each([false, true])(
+  'refreshes My resources before opening the market using only inventory and installations, login prefetch=%s',
+  async (prefetch) => {
+    const paths: string[] = [];
+    const context = {
+      mode: 'connect',
+      protocol: 1,
+      locale: 'en',
+      catalogSession: { ownerId: desktopOwner.ownerId },
+      fetch: async (path: string) => {
+        paths.push(path);
+        return json({
+          identity: desktopOwner,
+          items: [],
+          total: 0,
+          localInventory: availableInventory,
+          localResources: [],
+        });
+      },
+    } as const;
+    const w = mountPanel();
+    wrappers.push(w);
+    w.element.setAttribute('tabs', 'host');
+    if (prefetch) await AurigaTeamPanel.prefetchCatalog(context);
+    w.element.context = context;
+    w.element.showTab('mine');
+    await flushPromises();
+    paths.length = 0;
+    await click(w, 'Refresh');
+    expect(paths.sort()).toEqual([
+      'catalog/installations',
+      'catalog/local-inventory',
+    ]);
+  },
+);
+
+it.each([true, false])(
+  'recognizes a native plugin change on return to the panel with revision-only change=%s',
+  async (revisionOnly) => {
+    const f = desktopFixture();
+    const name = '@example/npm-original';
+    let now = Date.now();
+    let revision = 1;
+    let enabled = true;
+    let hidden = false;
+    const paths: string[] = [];
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() =>
+      hidden ? 'hidden' : 'visible',
+    );
+    try {
+      const w = await render(
+        'plugin',
+        async (path, init) => {
+          paths.push(path);
+          const native = {
+            inventoryRevision: revision,
+            localInventory: availableInventory,
+            localResources: [
+              {
+                id: 'plugin:' + name,
+                name,
+                kind: 'plugin',
+                state: 'installed',
+                version: '1.0.0',
+                enabled,
+              },
+            ],
+          };
+          if (path === 'catalog/local-inventory') return json(native);
+          if (path === 'catalog/installations')
+            return json({ identity: desktopOwner, items: [], ...native });
+          return f.fetch(path, init);
+        },
+        { catalogSession: { ownerId: desktopOwner.ownerId } },
+      );
+      expect(w.get('.resource-card-action').text()).toBe('Installed');
+      paths.length = 0;
+      now += 1500;
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      expect(paths).toEqual([]);
+      if (revisionOnly) revision++;
+      else enabled = false;
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      await flushPromises();
+      expect(
+        paths.filter((path) => path === 'catalog/local-inventory'),
+      ).toHaveLength(1);
+      expect(
+        paths.filter((path) => path === 'catalog/installations'),
+      ).toHaveLength(1);
+      expect(paths.some((path) => /^catalog\/packages\?/.test(path))).toBe(
+        true,
+      );
+      expect(w.get('.resource-card-action').text()).toBe(
+        revisionOnly ? 'Installed' : 'Installed · Disabled',
+      );
+    } finally {
+      vi.restoreAllMocks();
+    }
+  },
+);
+
 function desktopFixture() {
   const f = fixture('plugin', { identity: desktopOwner });
   const fetch: NonNullable<PanelContext['fetch']> = (path, init) =>
@@ -568,7 +799,11 @@ it.each(['skill', 'plugin'] as const)(
       { catalogSession: { ownerId: desktopOwner.ownerId } },
     );
     const action = w.get('.resource-card-action');
-    expect(action.text()).toBe('Installed');
+    expect(action.text()).toBe(
+      kind === 'skill'
+        ? 'Install · Same-name skill on this device'
+        : 'Installed',
+    );
     expect(action.element.disabled).toBe(true);
     action.element.click();
     await click(w, 'My resources');
@@ -673,8 +908,10 @@ it('shows a skill found in this read even when the other local provider is unava
   const w = await render('skill', fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Installed');
-  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Install · Same-name skill on this device',
+  );
+  expect(w.get('.resource-card-action').element.disabled).toBe(false);
 });
 
 it.each([
@@ -2467,7 +2704,9 @@ it('reattaching the same market panel keeps search, scroll and the open detail',
     expect(search.element.value).toBe('Example');
     expect(w.get('.cards').element).toBe(cards);
     expect(cards.scrollTop).toBe(71);
-    expect(f.requests).toHaveLength(requests);
+    expect(f.requests.slice(requests).map(({ path }) => path)).toEqual([
+      'catalog/local-inventory',
+    ]);
 
     await w.get('.resource-card').trigger('click');
     await flushPromises();

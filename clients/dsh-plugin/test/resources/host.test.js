@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { resourceHost } from '../../src/resources/host.js';
+import {
+  marketTarballRoot,
+  marketTarballSource,
+  resourceHost,
+} from '../../src/resources/host.js';
 const file = join(tmpdir(), 'verified.tgz');
 
 test('list skips path-traversal module names instead of inventing packages', async () => {
@@ -111,6 +116,9 @@ test('shipped bundle is installed fact despite absent profile dependency; offere
     }),
   });
   assert.equal((await shipped.observe('example')).installed, true);
+  assert.deepEqual(await shipped.list(), [
+    { name: 'example', version: '1.0.0', enabled: false },
+  ]);
   await assert.rejects(shipped.install(file, 'example'), {
     code: 'resource.state_conflict',
   });
@@ -133,4 +141,68 @@ test('shipped bundle is installed fact despite absent profile dependency; offere
   });
   await offered.install(file, 'example');
   assert.equal(installs, 1);
+});
+
+test('profile residue is not installed inventory, even if the old bundle still has entries', async () => {
+  const host = resourceHost({
+    get: () => ({
+      listBundles: async () => [
+        {
+          name: 'example',
+          installed: false,
+          availability: 'profile',
+          enabled: false,
+          rows: [{ entryId: 'stale' }],
+        },
+      ],
+      listPlugins: async () => [
+        {
+          entryId: 'stale',
+          moduleName: 'example',
+          enabled: false,
+        },
+      ],
+    }),
+  });
+  assert.deepEqual(await host.list(), []);
+  assert.deepEqual(await host.observe('example'), { state: 'unknown' });
+});
+
+test('market sources accept temporary-root aliases without treating arbitrary local files as receipts', (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'auriga-source-'));
+  const real = join(fixture, 'real');
+  const alias = join(fixture, 'alias');
+  const outside = join(fixture, 'outside');
+  for (const root of [real, outside]) mkdirSync(root);
+  const directoryLink = process.platform === 'win32' ? 'junction' : 'dir';
+  symlinkSync(real, alias, directoryLink);
+  symlinkSync(outside, join(real, 'auriga-plugin-escape'), directoryLink);
+  for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
+    const previous = process.env[key];
+    process.env[key] = alias;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const from = (root, folder = 'auriga-plugin-AbCd03', ...tail) =>
+    'file:' + join(root, folder, 'payload.tgz', ...tail);
+  const canonical = marketTarballSource(from(marketTarballRoot()));
+  assert.ok(canonical);
+  assert.equal(marketTarballSource(from(alias)), canonical);
+  assert.equal(marketTarballSource(from(real)), canonical);
+  if (process.platform === 'win32')
+    assert.equal(
+      marketTarballSource('file:' + from(alias).slice(5).toUpperCase()),
+      canonical,
+    );
+  for (const invalid of [
+    from(outside),
+    from(real, 'auriga-plugin-short'),
+    from(real, 'auriga-plugin-escape'),
+    from(real, undefined, 'nested'),
+    'file:' + join(real, 'auriga-plugin-AbCd03', 'other.tgz'),
+  ])
+    assert.equal(marketTarballSource(invalid), undefined);
 });

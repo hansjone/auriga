@@ -1,8 +1,26 @@
-import { isAbsolute, join, resolve, sep } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
 import { parseStrictJson } from './json.js';
 import { tmpdir } from 'node:os';
 import { higherPluginVersion, marketPluginName } from './plugin-version.js';
+
+/** @param {string} path */
+const sourceCasing = (path) =>
+  process.platform === 'win32' ? path.toLowerCase() : path;
+
+/** @param {string} path */
+function nativePath(path) {
+  try {
+    return resolve(realpathSync.native(path));
+  } catch {
+    return undefined;
+  }
+}
+
+export function marketTarballRoot() {
+  const root = resolve(tmpdir());
+  return nativePath(root) ?? root;
+}
 
 /** The native adapter resolves saved file specs to absolute local paths.
  * @param {unknown} value */
@@ -10,19 +28,37 @@ export function marketTarballSource(value) {
   if (typeof value !== 'string' || !value.startsWith('file:')) return;
   const path = value.slice(5);
   if (!isAbsolute(path)) return;
-  const normalized = resolve(path);
-  const root = resolve(tmpdir()) + sep;
-  const casing = (/** @type {string} */ text) =>
-    process.platform === 'win32' ? text.toLowerCase() : text;
-  if (!casing(normalized).startsWith(casing(root))) return;
-  const [folder, file, extra] = normalized.slice(root.length).split(sep);
+  const normalized = sourceCasing(resolve(path));
+  const realRoot = marketTarballRoot();
+  const prefix = [realRoot, resolve(tmpdir())]
+    .map((root) => sourceCasing(join(root, sep)))
+    .find((root) => normalized.startsWith(root));
+  if (!prefix) return;
+  const [folder, file, extra] = normalized.slice(prefix.length).split(sep);
   if (
     !/^auriga-plugin-[a-zA-Z0-9]{6}$/.test(folder) ||
     file !== 'payload.tgz' ||
     extra !== undefined
   )
     return;
-  return 'file:' + casing(normalized);
+  const canonical = sourceCasing(join(realRoot, folder, file));
+  // Saved native specs outlive the deleted download. While a target exists,
+  // require it and its directory to resolve to the same marketplace location.
+  const resolvedDirectory = nativePath(dirname(path));
+  const resolvedFile = nativePath(path);
+  if (
+    (resolvedDirectory &&
+      sourceCasing(resolvedDirectory) !== dirname(canonical)) ||
+    (resolvedFile && sourceCasing(resolvedFile) !== canonical)
+  )
+    return;
+  return 'file:' + canonical;
+}
+
+/** @param {unknown} a @param {unknown} b */
+export function sameMarketTarballSource(a, b) {
+  const source = marketTarballSource(a);
+  return source !== undefined && source === marketTarballSource(b);
 }
 import { randomUUID } from 'node:crypto';
 import { refuse } from './trust.js';
@@ -155,8 +191,7 @@ export function resourceHost(ctx) {
           typeof row.name === 'string' &&
           personal(row.name) &&
           row.official !== true &&
-          (row.installed === true ||
-            ['installation', 'profile'].includes(row.availability)),
+          (row.installed === true || row.availability === 'installation'),
       )
       .map((row) => ({
         name: row.name,
