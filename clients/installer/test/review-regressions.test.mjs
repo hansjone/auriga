@@ -169,74 +169,98 @@ test('ordinary first shared activation authorizes staging without stopping the r
   assert.equal(f.s.guardian.cleared(), true); // Only C may commit the live view.
 });
 
-test('F4 real child is relaunched in the same session after private-only shared recovery', async (t) => {
-  const f = harness(t);
-  await f.s.prepare();
-  await f.s.guardian.disable('revoked');
-  const state = f.s.guardian.read(),
-    receipt = JSON.parse(
-      readFileSync(
-        join(
-          f.s.guardian.directory,
-          'disable-receipts',
-          state.lastDisableReceiptId + '.json',
+test(
+  'F4 delayed shared activation relaunches a real child in the same desktop session',
+  { timeout: 15000 },
+  async (t) => {
+    const f = harness(t);
+    await f.s.prepare();
+    await f.s.guardian.disable('revoked');
+    const state = f.s.guardian.read(),
+      receipt = JSON.parse(
+        readFileSync(
+          join(
+            f.s.guardian.directory,
+            'disable-receipts',
+            state.lastDisableReceiptId + '.json',
+          ),
         ),
-      ),
-    );
-  f.ledger.processedDisableReceiptIds.push(state.lastDisableReceiptId);
-  stage(f, true, join(f.home, receipt.quarantinePath, 'example-resource'));
-  f.s.startedAt = Date.now() - 10000;
-  let prompts = 0;
-  f.s.confirmActivationRestart = () => {
-    prompts++;
-    return true;
-  };
-  let child,
-    starts = 0,
-    notices = 0;
-  const exited = () => child.exitCode !== null || child.signalCode !== null;
-  f.tree.attach = () => {
-    f.tree.stopped = false;
-  };
-  f.tree.refresh = () => {};
-  f.tree.isStopped = async () => !child || exited();
-  f.tree.stopTree = async () => {
-    if (child && !exited()) {
-      const done = new Promise((ok) => child.once('exit', ok));
-      child.kill();
-      await done;
-    }
-    f.tree.stopped = true;
-  };
-  t.after(() => child?.kill());
-  await superviseDsh({
-    tree: f.tree,
-    supervisor: f.s,
-    session: { child() {} },
-    notify: () => {
-      notices++;
-    },
-    poll: () => delay(10),
-    start: () => {
-      starts++;
-      child = spawn(
-        process.execPath,
-        [
-          '-e',
-          starts === 1
-            ? 'setInterval(()=>{},1000)'
-            : 'setTimeout(()=>process.exit(0),80)',
-        ],
-        { stdio: 'ignore' },
       );
-      return child;
-    },
-  });
-  assert.equal(starts, 2);
-  assert.equal(prompts, 1);
-  assert.equal(notices, 1);
-  assert.equal(f.s.guardian.read().guardian.state, 'active');
-});
+    f.ledger.processedDisableReceiptIds.push(state.lastDisableReceiptId);
+    stage(f, true, join(f.home, receipt.quarantinePath, 'example-resource'));
+    f.s.startedAt = Date.now() - 10000;
+    let deferred = false,
+      restartRequested = false;
+    let child,
+      starts = 0,
+      notices = 0;
+    const exited = () => child.exitCode !== null || child.signalCode !== null;
+    f.tree.attach = () => {
+      f.tree.stopped = false;
+    };
+    f.tree.refresh = () => {};
+    f.tree.isStopped = async () => !child || exited();
+    f.tree.stopTree = async () => {
+      if (child && !exited()) {
+        const done = new Promise((ok) => child.once('exit', ok));
+        child.kill();
+        await done;
+      }
+      f.tree.stopped = true;
+    };
+    t.after(() => child?.kill());
+    await superviseDsh({
+      tree: f.tree,
+      supervisor: f.s,
+      session: { child() {} },
+      notify: () => {
+        notices++;
+      },
+      poll: async () => {
+        await delay(10);
+        if (restartRequested || !existsSync(f.s.restartNotice)) return;
+        const notice = JSON.parse(readFileSync(f.s.restartNotice));
+        const choice = { requestId: notice.requestId, identity: f.ledger };
+        assert.equal(starts, 1);
+        assert.equal(exited(), false);
+        if (deferred) {
+          assert.equal(notice.state, 'deferred');
+          assert.equal(
+            f.s.chooseActivationRestart({ ...choice, decision: 'restart' }),
+            true,
+          );
+          restartRequested = true;
+        } else {
+          assert.equal(notice.state, 'pending');
+          assert.equal(
+            f.s.chooseActivationRestart({ ...choice, decision: 'later' }),
+            true,
+          );
+          deferred = true;
+        }
+      },
+      start: () => {
+        starts++;
+        child = spawn(
+          process.execPath,
+          [
+            '-e',
+            starts === 1
+              ? 'setInterval(()=>{},1000)'
+              : 'setTimeout(()=>process.exit(0),80)',
+          ],
+          { stdio: 'ignore' },
+        );
+        return child;
+      },
+    });
+    assert.equal(starts, 2);
+    assert.equal(deferred, true);
+    assert.equal(restartRequested, true);
+    assert.equal(notices, 1);
+    assert.equal(f.s.guardian.read().guardian.state, 'active');
+  },
+);
 for (const desired of ['DISABLED', 'REMOVED', 'ENABLED'])
   test(`M4 K2 ${desired} takes precedence over enabled`, async (t) => {
     const f = harness(t);
