@@ -24,6 +24,7 @@ import { pythonUserFailureReason } from './python-user.mjs';
 import { BRAND_NAME } from './brand.mjs';
 import { classifyLaunchError } from './launch-log.mjs';
 import { formatProfileBackupDiagnostic } from './profile-backup.mjs';
+import { formatErrorChain, supportsSystemCa } from './update.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [command, ...rest] = process.argv.slice(2);
@@ -165,9 +166,10 @@ try {
       rootFlag < 0
         ? rest
         : [...rest.slice(0, rootFlag), ...rest.slice(rootFlag + 2)];
+    const nodeArgs = supportsSystemCa() ? ['--use-system-ca'] : [];
     const child = spawn(
       process.execPath,
-      [join(dir, DESKTOP_MEMWIKI_DIR, 'lib', 'cli.js'), ...args],
+      [...nodeArgs, join(dir, DESKTOP_MEMWIKI_DIR, 'lib', 'cli.js'), ...args],
       {
         env: launchEnv(dir, state.dataHome, {
           ...process.env,
@@ -222,7 +224,7 @@ try {
   } else if (command === 'python') {
     console.error(`Python 操作失败。[${pythonUserFailureReason(error)}]`);
   } else {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(formatErrorChain(error));
     const backupDiagnostic = formatProfileBackupDiagnostic(error);
     if (backupDiagnostic)
       console.error(`@@profile-backup-error ${backupDiagnostic}`);

@@ -167,19 +167,29 @@ function cleanupLegacyDownloads(root, stopped = false) {
       if (error.code !== 'ESRCH') return false;
     }
   }
-  rmSync(file, { force: true });
+  rmSync(file, { force: true, maxRetries: 10, retryDelay: 200 });
   for (const name of readdirSync(root))
     if (
       /^(?:\.desktop-download-[A-Za-z0-9-]+|desktop-pending\.replaced\.[a-f0-9-]+)$/.test(
         name,
       )
     )
-      rmSync(join(root, name), { recursive: true, force: true });
+      rmSync(join(root, name), {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
   const versionsDir = join(root, 'versions');
   if (existsSync(versionsDir)) {
     for (const name of readdirSync(versionsDir))
       if (name.endsWith('.staging'))
-        rmSync(join(versionsDir, name), { recursive: true, force: true });
+        rmSync(join(versionsDir, name), {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 200,
+        });
   }
   return true;
 }
@@ -219,6 +229,6 @@ function takeLegacyDownloadLock(root) {
       existsSync(file) &&
       JSON.parse(readFileSync(file, 'utf8')).token === token
     )
-      rmSync(file, { force: true });
+      rmSync(file, { force: true, maxRetries: 10, retryDelay: 200 });
   };
 }

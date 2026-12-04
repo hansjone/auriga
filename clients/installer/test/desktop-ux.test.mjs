@@ -542,21 +542,30 @@ test('platform status exposes only state and fixed reason codes', () => {
     assert.equal(shellAuthFailureReason(error), code);
 });
 
-test('idle transport is origin bound, omits credentials and forbids redirects', async () => {
+test('idle transport is origin bound, omits credentials and enforces controlled redirects', async () => {
   const seen = [];
   const request = idleRequest('https://example.com', {
     fetcher: async (url, init) => {
       seen.push([url, init]);
+      if (url === 'https://example.com/downgrade') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'http://cdn.example.com/pkg' },
+        });
+      }
       return new Response('{}', { status: 200 });
     },
   });
   await assert.rejects(request('https://elsewhere.example.com/x'), /untrusted/);
+  await assert.rejects(request('https://example.com/downgrade'), {
+    code: 'desktop.update_redirect_insecure',
+  });
   const response = await request('https://example.com/api', {});
   const chunks = [];
   for await (const chunk of response.body) chunks.push(chunk);
   assert.equal(Buffer.concat(chunks).toString(), '{}');
   assert.equal(seen[0][1].credentials, 'omit');
-  assert.equal(seen[0][1].redirect, 'error');
+  assert.equal(seen[0][1].redirect, 'manual');
 });
 
 test('idle transport aborts a stalled body after the idle window only', async (t) => {

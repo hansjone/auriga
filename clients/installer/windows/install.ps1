@@ -8,7 +8,7 @@ param(
   [string]$PlatformAccessMode,
   [string]$ConfirmPlatformOrigin,
   [string]$StartMenuDir = $(if ($env:AURIGA_START_MENU_DIR) { $env:AURIGA_START_MENU_DIR } else { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }),
-  [string]$DesktopDir = $(if ($env:AURIGA_DESKTOP_DIR) { $env:AURIGA_DESKTOP_DIR } else { [Environment]::GetFolderPath('Desktop') }),
+  [string]$DesktopDir = $env:AURIGA_DESKTOP_DIR,
   [string]$RegistryKey = $(if ($env:AURIGA_REGISTRY_KEY) { $env:AURIGA_REGISTRY_KEY } else { 'AurigaDesktop' }),
   [switch]$NoDesktopShortcut,
   [switch]$NoShortcuts,
@@ -22,29 +22,36 @@ param(
   [string]$CancelFile
 )
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
+if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
+  try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+}
 $BrandName = 'Auriga DSH'
 $payload = Join-Path $PSScriptRoot 'payload'
 . (Join-Path $payload 'auriga\launcher\shell-integration.ps1')
+if (-not $DesktopDir) { $DesktopDir = Get-DesktopUserDesktopDir }
+$payloadHelper = Join-Path $payload 'auriga\runtime\auriga-win-helper.exe'
+if (-not $env:AURIGA_WIN_HELPER -and (Test-Path -LiteralPath $payloadHelper -PathType Leaf)) {
+  $env:AURIGA_WIN_HELPER = $payloadHelper
+}
 function Resolve-ExistingDesktopInstall([string]$Key) {
   $uninstall = Join-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' $Key
   if (Test-Path -LiteralPath $uninstall) {
     $location = [string](Get-ItemProperty -LiteralPath $uninstall).InstallLocation
     if ($location -and (Test-Path -LiteralPath (Join-Path $location '.auriga-desktop-install'))) {
-      return [IO.Path]::GetFullPath($location)
+      return (Resolve-DesktopFullPath $location)
     }
   }
   if ($env:ProgramFiles) {
     $legacy = Join-Path $env:ProgramFiles 'Auriga DSH'
     if (Test-Path -LiteralPath (Join-Path $legacy '.auriga-desktop-install')) {
-      return [IO.Path]::GetFullPath($legacy)
+      return (Resolve-DesktopFullPath $legacy)
     }
   }
   return $null
 }
 # Without an explicit install root, keep a registered or previous Program Files
 # installation instead of falling through to the new per-user default.
-if (-not $PSBoundParameters.ContainsKey('InstallDir') -and -not $env:AURIGA_INSTALL_DIR) {
+if (-not ($PSBoundParameters.Keys -contains 'InstallDir') -and -not $env:AURIGA_INSTALL_DIR) {
   $existingInstall = Resolve-ExistingDesktopInstall $RegistryKey
   if ($existingInstall) { $InstallDir = $existingInstall }
 }
@@ -52,9 +59,9 @@ if (-not $PSBoundParameters.ContainsKey('InstallDir') -and -not $env:AURIGA_INST
 # as "D:\X\", or a Windows command line where a trailing backslash escaped the closing quote
 # and left it glued to the value). Strip quotes/whitespace and the trailing separator before
 # the path APIs see it, otherwise GetFullPath throws ArgumentException ("路径中具有非法字符").
-$InstallDir = [IO.Path]::GetFullPath((Format-DesktopPath $InstallDir))
-if ($InstallDir -ne [IO.Path]::GetPathRoot($InstallDir)) { $InstallDir = $InstallDir.TrimEnd('\') }
-$installArgs = $PSBoundParameters
+$InstallDir = Resolve-DesktopFullPath $InstallDir
+$installArgs = @{}
+foreach ($k in $PSBoundParameters.Keys) { $installArgs[$k] = $PSBoundParameters[$k] }
 Invoke-DesktopShellChange {
 $node = Join-Path $payload 'upstream\node\node.exe'
 $cli = Join-Path $payload 'auriga\runtime\cli.mjs'
@@ -68,10 +75,10 @@ if ($upgrading) {
     $oldShell = Get-Content -Raw -Encoding UTF8 -LiteralPath $previousShell | ConvertFrom-Json
   }
 }
-if ($upgrading -and -not $installArgs.ContainsKey('DataHome') -and -not $env:AURIGA_DATA_HOME) {
+if ($upgrading -and -not ($installArgs.Keys -contains 'DataHome') -and -not $env:AURIGA_DATA_HOME) {
   $DataHome = (Get-Content -Raw -Encoding UTF8 -LiteralPath $stateFile | ConvertFrom-Json).dataHome
 }
-if ($oldShell -and -not $installArgs.ContainsKey('NoDesktopShortcut')) {
+if ($oldShell -and -not ($installArgs.Keys -contains 'NoDesktopShortcut')) {
     $oldDesktop = @($oldShell.shortcuts | Where-Object {
       (Test-DesktopPath (Split-Path -Parent $_) $DesktopDir) -and
       (Test-Path -LiteralPath $_ -PathType Leaf) -and
@@ -99,18 +106,31 @@ if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
 # Inherited rules do not override the protected read-only ACL on versions\<id>\runtime\python.
 # Node install already repairs data-home writability before smoke; this post-step covers the tray.
 try {
-  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-  $isAdmin = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-  if ($isAdmin) {
-    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    $propagate = [Security.AccessControl.PropagationFlags]::None
-    $rule = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, 'Modify', $inherit, $propagate, 'Allow')
+  $installedStateForAcl = Get-Content -Raw -Encoding UTF8 -LiteralPath $stateFile | ConvertFrom-Json
+  $aclHelper = Join-Path $InstallDir "versions\$($installedStateForAcl.current)\auriga\runtime\auriga-win-helper.exe"
+  if (Test-Path -LiteralPath $aclHelper -PathType Leaf) {
+    $env:AURIGA_WIN_HELPER = $aclHelper
     foreach ($path in @($InstallDir, $DataHome)) {
       if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
-      $dirItem = Get-Item -LiteralPath $path
-      $acl = $dirItem.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
-      $acl.AddAccessRule($rule)
-      [IO.Directory]::SetAccessControl($path, $acl)
+      & $aclHelper 'grant-modify' $path 2>$null
+      if ($LASTEXITCODE -ne 0) {
+        Write-Warning "auriga-win-helper grant-modify returned $LASTEXITCODE for ${path}"
+      }
+    }
+  } elseif (-not (Test-DesktopConstrainedLanguage)) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $isAdmin = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($isAdmin) {
+      $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+      $propagate = [Security.AccessControl.PropagationFlags]::None
+      $rule = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, 'Modify', $inherit, $propagate, 'Allow')
+      foreach ($path in @($InstallDir, $DataHome)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+        $dirItem = Get-Item -LiteralPath $path
+        $acl = $dirItem.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
+        $acl.AddAccessRule($rule)
+        [IO.Directory]::SetAccessControl($path, $acl)
+      }
     }
   }
 } catch {
@@ -128,34 +148,38 @@ try {
   $removeTarget = Join-Path $InstallDir 'bin\uninstall.cmd'
   if ($oldShell) {
     $links += @($oldShell.shortcuts | Where-Object {
-      if (-not $_ -or -not $_.EndsWith('.lnk', [StringComparison]::OrdinalIgnoreCase) -or
+      if (-not $_ -or -not ($_ -like '*.lnk') -or
           -not (Test-Path -LiteralPath $_ -PathType Leaf)) { return $false }
       $target = Get-DesktopShortcutTarget $_
       (Test-DesktopPath $target $launcher) -or (Test-DesktopPath $target $removeTarget)
     })
   }
   if (-not $NoShortcuts) {
-    $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
-    if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
-    if (-not (Resolve-DesktopWinHelper)) { Initialize-DesktopShortcuts }
-    $ico = Join-Path $InstallDir 'bin\auriga.ico'
-    $shortcutDirs = @($StartMenuDir)
-    if (-not $NoDesktopShortcut) { $shortcutDirs += $DesktopDir }
-    foreach ($dir in $shortcutDirs) {
-      New-Item -ItemType Directory -Force -Path $dir | Out-Null
-      $path = Find-DesktopShortcutPath $dir $BrandName $launcher $suffix
-      Save-DesktopShortcut $path $launcher $InstallDir $BrandName $ico
-      $oldPath = Join-Path $dir 'Auriga Desktop.lnk'
-      if (Test-Path -LiteralPath $oldPath) {
-        if (Test-DesktopPath (Get-DesktopShortcutTarget $oldPath) $launcher) { Remove-Item -LiteralPath $oldPath -Force }
+    try {
+      $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
+      if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
+      if (-not (Resolve-DesktopWinHelper)) { Initialize-DesktopShortcuts }
+      $ico = Join-Path $InstallDir 'bin\auriga.ico'
+      $shortcutDirs = @($StartMenuDir)
+      if (-not $NoDesktopShortcut -and $DesktopDir) { $shortcutDirs += $DesktopDir }
+      foreach ($dir in $shortcutDirs) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $path = Find-DesktopShortcutPath $dir $BrandName $launcher $suffix
+        Save-DesktopShortcut $path $launcher $InstallDir $BrandName $ico
+        $oldPath = Join-Path $dir 'Auriga Desktop.lnk'
+        if (Test-Path -LiteralPath $oldPath) {
+          if (Test-DesktopPath (Get-DesktopShortcutTarget $oldPath) $launcher) { Remove-Item -LiteralPath $oldPath -Force }
+        }
+        if ($links -notcontains $path) { $links += $path }
       }
-      if ($links -notcontains $path) { $links += $path }
+      # Start menu uninstall entry (the Apps & features entry and bin\uninstall.cmd open the same uninstaller).
+      $removeLabel = Get-DesktopUninstallLabel $BrandName
+      $removeLink = Find-DesktopShortcutPath $StartMenuDir $removeLabel $removeTarget $suffix
+      Save-DesktopShortcut $removeLink $removeTarget (Get-DesktopSystemDirectory) $removeLabel $ico
+      if ($links -notcontains $removeLink) { $links += $removeLink }
+    } catch {
+      Write-Warning "Shortcut creation failed (non-fatal; continuing registration): $_"
     }
-    # Start menu uninstall entry (the Apps & features entry and bin\uninstall.cmd open the same uninstaller).
-    $removeLabel = Get-DesktopUninstallLabel $BrandName
-    $removeLink = Find-DesktopShortcutPath $StartMenuDir $removeLabel $removeTarget $suffix
-    Save-DesktopShortcut $removeLink $removeTarget ([Environment]::SystemDirectory) $removeLabel $ico
-    if ($links -notcontains $removeLink) { $links += $removeLink }
   }
   try {
     if ($oldShell -and $oldShell.registryKey -match '^[A-Za-z0-9._-]{1,64}$') { $RegistryKey = $oldShell.registryKey }
@@ -188,32 +212,54 @@ try {
       $bytes += [long]$manifest.size.afterTrim
     }
     if ($bytes -le 0) {
-      foreach ($file in [IO.Directory]::EnumerateFiles($installedVersionDir, '*', 'AllDirectories')) { $bytes += ([IO.FileInfo]$file).Length }
+      if (Test-DesktopConstrainedLanguage) {
+        $sum = (Get-ChildItem -LiteralPath $installedVersionDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        if ($sum) { $bytes = [long]$sum }
+      } else {
+        foreach ($file in [IO.Directory]::EnumerateFiles($installedVersionDir, '*', 'AllDirectories')) { $bytes += ([IO.FileInfo]$file).Length }
+      }
     }
     $values.EstimatedSize = [int]($bytes / 1024)
     $values.NoModify = 1
     $values.NoRepair = 1
     Set-DesktopRegistration $RegistryKey $values
     if ($Autostart) {
-      $runKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
-      try { $runKey.SetValue($RegistryKey, (Get-DesktopStartupCommand $InstallDir), [Microsoft.Win32.RegistryValueKind]::String) }
-      finally { $runKey.Dispose() }
+      $startupCmd = Get-DesktopStartupCommand $InstallDir
+      if (Test-DesktopConstrainedLanguage) {
+        $runPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        if (-not (Test-Path -LiteralPath $runPath)) { New-Item -Path $runPath -Force | Out-Null }
+        Set-ItemProperty -LiteralPath $runPath -Name $RegistryKey -Value $startupCmd
+      } else {
+        $runKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+        try { $runKey.SetValue($RegistryKey, $startupCmd, [Microsoft.Win32.RegistryValueKind]::String) }
+        finally { $runKey.Dispose() }
+      }
     } elseif ($NoAutostart) {
-      $runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
-      if ($runKey) {
-        try {
-          $existingAuto = $runKey.GetValue($RegistryKey, $null)
+      if (Test-DesktopConstrainedLanguage) {
+        $runPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        if (Test-Path -LiteralPath $runPath) {
+          $existingAuto = (Get-ItemProperty -LiteralPath $runPath -Name $RegistryKey -ErrorAction SilentlyContinue).$RegistryKey
           if ($existingAuto -and (Test-DesktopStartupCommand ([string]$existingAuto) $InstallDir)) {
-            $runKey.DeleteValue($RegistryKey, $false)
+            Remove-ItemProperty -LiteralPath $runPath -Name $RegistryKey -ErrorAction SilentlyContinue
           }
-        } finally { $runKey.Dispose() }
+        }
+      } else {
+        $runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
+        if ($runKey) {
+          try {
+            $existingAuto = $runKey.GetValue($RegistryKey, $null)
+            if ($existingAuto -and (Test-DesktopStartupCommand ([string]$existingAuto) $InstallDir)) {
+              $runKey.DeleteValue($RegistryKey, $false)
+            }
+          } finally { $runKey.Dispose() }
+        }
       }
     }
   } finally {
     @{ shortcuts = $links; registryKey = $RegistryKey } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallDir 'shell.json') -Encoding UTF8
   }
 } catch {
-  Write-Warning "Shell integration failed: $_"
+  Write-Warning "Shell integration failed (non-fatal; core install succeeded): $_"
 }
 Write-Host "Installed $BrandName to $InstallDir. Start with: $InstallDir\bin\auriga-desktop.cmd"
 }
