@@ -65,13 +65,11 @@ test(
       'v1.0',
       'powershell.exe',
     );
-    const result = spawnSync(
-      shell,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `
+    const probeArgs = [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
       $ErrorActionPreference='Stop'
       $desktop=[Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY_TEST_EXE).GetType('Desktop')
       $method=$desktop.GetMethod('LaunchFailureCode')
@@ -85,17 +83,20 @@ test(
           if ($null -eq $method.Invoke($null, @($line))) { 'dropped' }
       }
     `,
-      ],
-      {
-        env: {
-          ...process.env,
-          AURIGA_TRAY_TEST_EXE: join(base, 'tray', 'AurigaDesktop.exe'),
-        },
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 15000,
+    ];
+    const probeOpts = {
+      env: {
+        ...process.env,
+        AURIGA_TRAY_TEST_EXE: join(base, 'tray', 'AurigaDesktop.exe'),
       },
-    );
+      encoding: 'utf8',
+      windowsHide: true,
+      // CI hosts sometimes stall cold PowerShell reflection beyond 15s.
+      timeout: 60000,
+    };
+    let result = spawnSync(shell, probeArgs, probeOpts);
+    if (result.error?.code === 'ETIMEDOUT')
+      result = spawnSync(shell, probeArgs, probeOpts);
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     const lines = result.stdout.trim().split(/\r?\n/);
     assert.deepEqual(

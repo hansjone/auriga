@@ -500,7 +500,8 @@ test('launch stays quiet for unused and disabled shared skills', async (t) => {
     export function assertNTFS() {}
     export function processIdentity() { return null; }
     export function sameProcess() { return false; }
-    export function notifySharedRestart() {}`,
+    export let notices = 0;
+    export function notifySharedRestart() { notices++; }`,
   );
   writeFileSync(
     join(runtime, 'supervisor.mjs'),
@@ -520,13 +521,16 @@ test('launch stays quiet for unused and disabled shared skills', async (t) => {
     'export async function superviseDsh() { return 0; }',
   );
   const load = (path) => import(pathToFileURL(join(runtime, path)));
-  const [{ launch }, supervisor] = await Promise.all([
+  const [{ launch }, processTree, supervisor] = await Promise.all([
     load('core.mjs'),
+    load('process-tree.mjs'),
     load('supervisor.mjs'),
   ]);
 
   assert.equal(await launch({ root }), 0);
   assert.equal(await launch({ root }), 0);
+  assert.equal(processTree.notices, 0);
   supervisor.simulateDisable();
   assert.equal(await launch({ root }), 0);
+  assert.equal(processTree.notices, 0);
 });
