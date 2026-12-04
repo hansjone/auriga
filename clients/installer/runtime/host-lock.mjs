@@ -52,7 +52,12 @@ export function hostTime() {
               '-Command',
               "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')",
             ],
-            { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+            {
+              encoding: 'utf8',
+              windowsHide: true,
+              timeout: 10000,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            },
           )
     ).trim();
     if (!WIN_BOOT_ID_RE.test(result) || !Number.isFinite(Date.parse(result)))
@@ -103,6 +108,20 @@ export function assertLocalPath(path) {
         : canonical === current;
     if (!equal) throw new Error('guardian path alias');
   }
+}
+
+export const sameFileIdentity = (a, b) =>
+  Boolean(a && b && a.dev === b.dev && a.ino === b.ino);
+
+export function checkedLocalStat(path, expected) {
+  assertLocalPath(path);
+  const current = lstatSync(path, { throwIfNoEntry: false });
+  if (
+    current?.isSymbolicLink() ||
+    (expected && !sameFileIdentity(current, expected))
+  )
+    throw new Error('local path changed');
+  return current;
 }
 
 export function durableWrite(file, content) {

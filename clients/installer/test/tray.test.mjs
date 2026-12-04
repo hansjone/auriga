@@ -57,6 +57,49 @@ test(
       readFileSync(join(base, 'tray', 'AurigaDesktop.exe')).toString('utf8'),
       /level="asInvoker"/,
     );
+    const shell = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'SysWOW64',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const result = spawnSync(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+      $ErrorActionPreference='Stop'
+      $method=[Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY_TEST_EXE).GetType('Desktop').GetMethod('LaunchFailureCode')
+      $method.Invoke($null, @('Launch failed. [desktop.in_use]'))
+      $method.Invoke($null, @('Launch failed. [desktop.python_runtime_modified]'))
+      $method.Invoke($null, @('Auriga 已在运行，请先退出。'))
+      $method.Invoke($null, @('Python file modified. desktop.python_runtime_modified'))
+      $method.Invoke($null, @('Private ACL details [desktop.lock_access_denied]'))
+      if ($null -eq $method.Invoke($null, @('PRIVATE_RAW_STDERR'))) { 'dropped' }
+    `,
+      ],
+      {
+        env: {
+          ...process.env,
+          AURIGA_TRAY_TEST_EXE: join(base, 'tray', 'AurigaDesktop.exe'),
+        },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+      },
+    );
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+      'desktop.in_use',
+      'desktop.python_runtime_modified',
+      'desktop.in_use',
+      'desktop.python_runtime_modified',
+      'desktop.lock_access_denied',
+      'dropped',
+    ]);
   },
 );
 

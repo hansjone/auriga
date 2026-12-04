@@ -9,10 +9,18 @@ function requestStop(child) {
   return true;
 }
 
-function recordExit(finish, result, { forced, stopped, restartReason } = {}) {
+function recordExit(
+  finish,
+  result,
+  { forced, stopped, restartReason, spawnFailed } = {},
+) {
   if (!finish) return;
   if (result.error) {
-    finish('fail', classifyLaunchError(result.error, 'dsh_spawn'), result.at);
+    finish(
+      spawnFailed ? 'exit' : 'fail',
+      classifyLaunchError(result.error, 'dsh_spawn'),
+      result.at,
+    );
     return;
   }
   const code = result.code ?? 1;
@@ -23,7 +31,7 @@ function recordExit(finish, result, { forced, stopped, restartReason } = {}) {
   else if (result.signal) details.reason = 'dsh_signaled';
   else if (code !== 0) details.reason = 'dsh_nonzero_exit';
   else details.reason = stopped ? 'stop_requested' : 'dsh_exited';
-  finish(failure ? 'fail' : 'exit', details, result.at);
+  finish(failure && !spawnFailed ? 'fail' : 'exit', details, result.at);
 }
 
 // A supervisor-initiated stop is a restart within this same Desktop session,
@@ -78,7 +86,10 @@ export async function superviseDsh({
     } catch (error) {
       spawned?.('fail', classifyLaunchError(error, 'dsh_spawn'));
       // A fast exit can beat the process identity check during attachment.
-      if (lifetime) void exited.then((result) => recordExit(lifetime, result));
+      if (lifetime)
+        void exited.then((result) =>
+          recordExit(lifetime, result, { spawnFailed: true }),
+        );
       throw error;
     }
     let restartReason,
@@ -120,6 +131,7 @@ export async function superviseDsh({
       forced,
       stopped: lifetime && stopRequested(),
       restartReason,
+      spawnFailed: Boolean(result.error && !child.pid),
     });
     if (result.error) {
       if (!child.pid)

@@ -347,8 +347,10 @@ function configureSharedSkills(dataHome, target, patch, marker) {
       polling: process.platform === 'win32',
       existingOnly: Boolean(marker),
     });
-  } catch (error) {
-    console.error(`${BRAND_NAME} 共享技能配置未启用：${error.message}`);
+  } catch {
+    console.error(
+      `${BRAND_NAME} 共享技能配置未启用。[shared_skill_setup_failed]`,
+    );
   }
 }
 
@@ -1219,7 +1221,9 @@ function desktopWriters(root, dataHome) {
 export function openVersionSession(root, { dataHome, launching = false } = {}) {
   root = resolve(root);
   assertLocalPath(root);
-  const releaseRoot = pathOperationLock(root);
+  const lock = (path) =>
+    pathOperationLock(path, 'version', 0, { quiet: launching });
+  const releaseRoot = lock(root);
   let releaseData, legacy;
   try {
     const current = readState(root);
@@ -1231,7 +1235,7 @@ export function openVersionSession(root, { dataHome, launching = false } = {}) {
           '; moving data is not supported',
       );
     assertLocalPath(dataHome);
-    releaseData = pathOperationLock(dataHome);
+    releaseData = lock(dataHome);
     if (!launching) {
       const writers = desktopWriters(root, dataHome);
       if (existsSync(join(root, INSTALL_MARKER)))
@@ -1837,11 +1841,12 @@ export async function launch(options) {
   const complete = log.start('launch_complete');
   const fail = log.start('launch_failed');
   let failure;
-  const track = async (stage, run, { reason, exit } = {}) => {
+  const track = async (stage, run, { reason, exit, optional } = {}) => {
     const finish = log.start(stage, reason);
     try {
       const result = await run();
-      finish(exit ? 'exit' : 'ok', exit?.(result));
+      if (optional && !result) finish('exit', { reason: 'probe_skipped' });
+      else finish(exit ? 'exit' : 'ok', exit?.(result));
       return result;
     } catch (error) {
       failure = { error, details: classifyLaunchError(error, stage) };
@@ -1902,8 +1907,10 @@ async function launchLocked({
   log.setDataHome(initial.dataHome);
   // Run a single native startup probe (NTFS + bootId + process snapshot) and
   // concurrent manifest verification to avoid 10+ sequential PowerShell starts.
-  await track('ntfs_check', () =>
-    processTreeModule.primeStartupProbe?.(initial.dataHome),
+  await track(
+    'ntfs_check',
+    () => processTreeModule.primeStartupProbe?.(initial.dataHome),
+    { optional: true },
   );
   const initialManifest = await track('release_verify', async () => {
     const manifest = await verifyPackageAsync(
@@ -2172,7 +2179,7 @@ async function launchLocked({
             stdio: [
               control ? 'ignore' : 'inherit',
               'inherit',
-              'inherit',
+              control ? 'ignore' : 'inherit',
               'ignore',
               'ipc',
             ],

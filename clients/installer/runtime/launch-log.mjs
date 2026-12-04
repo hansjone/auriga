@@ -14,7 +14,11 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { assertLocalPath } from './host-lock.mjs';
+import {
+  assertLocalPath,
+  checkedLocalStat,
+  sameFileIdentity,
+} from './host-lock.mjs';
 import { acquireOperationLock } from './operation-lock.mjs';
 
 export const LAUNCH_LOG_MAX_BYTES = 1024 * 1024;
@@ -46,6 +50,7 @@ const codeReasons = new Map([
   ['desktop.lock_access_denied', 'permission_denied'],
   ['desktop.data_home_access_denied', 'permission_denied'],
   ['desktop.data_home_not_writable', 'permission_denied'],
+  ['desktop.python_runtime_modified', 'python_runtime_modified'],
   ['EBUSY', 'file_busy'],
   ['ENOENT', 'file_missing'],
   ['ENOTDIR', 'invalid_path'],
@@ -119,6 +124,7 @@ const reasons = new Set([
   ...stageFailures.values(),
   'unexpected_failure',
   'version_lock',
+  'probe_skipped',
   'update_applied',
   'no_update_applied',
   'update_rolled_back',
@@ -170,7 +176,10 @@ export function classifyLaunchError(error, stage) {
           : codeReasons.get(code);
       return { reason, code };
     }
-    return { reason: knownMessages.get(ownValue('message')) ?? fallback };
+    const reason = knownMessages.get(ownValue('message')) ?? fallback;
+    return reason === 'instance_running'
+      ? { reason, code: 'desktop.in_use' }
+      : { reason };
   } catch {
     return { reason: fallback };
   }
@@ -225,9 +234,8 @@ export function launchLogPath(dataHome) {
     : null;
 }
 
-function logStat(file) {
-  assertLocalPath(file);
-  const info = lstatSync(file, { throwIfNoEntry: false });
+function logStat(file, expected) {
+  const info = checkedLocalStat(file, expected);
   if (
     info &&
     (!info.isFile() ||
@@ -238,17 +246,12 @@ function logStat(file) {
   return info;
 }
 
-function checkedHandle(file, flags, action) {
+function checkedHandle(file, flags, action, expected) {
   const fd = openSync(file, flags | NO_FOLLOW, 0o600);
   try {
     const info = fstatSync(fd);
-    const current = logStat(file);
-    if (
-      !current ||
-      info.dev !== current.dev ||
-      info.ino !== current.ino ||
-      info.nlink !== 1
-    )
+    const current = logStat(file, expected);
+    if (!sameFileIdentity(info, current) || info.nlink !== 1)
       throw new Error('launch log changed');
     if (POSIX && flags & constants.O_EXCL && (info.mode & 0o777) !== 0o600)
       fchmodSync(fd, 0o600);
@@ -280,47 +283,100 @@ function prepareDirectory(directory) {
   if (!info.isDirectory() || (POSIX && info.uid !== process.getuid()))
     throw new Error('unsafe launch log directory');
   // Windows uses the data-home ACL inherited by the directory.
-  if (!POSIX || (info.mode & 0o777) === 0o700) return;
+  if (!POSIX || (info.mode & 0o777) === 0o700) return info;
   const fd = openSync(
     directory,
     constants.O_RDONLY | constants.O_DIRECTORY | NO_FOLLOW,
   );
   try {
     const opened = fstatSync(fd);
-    if (opened.dev !== info.dev || opened.ino !== info.ino)
+    if (!sameFileIdentity(opened, info))
       throw new Error('launch log directory changed');
     fchmodSync(fd, 0o700);
   } finally {
     closeSync(fd);
   }
+  return info;
+}
+
+function writeAll(fd, bytes) {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = writeSync(fd, bytes, offset, bytes.length - offset, null);
+    if (written <= 0) throw new Error('launch log write made no progress');
+    offset += written;
+  }
 }
 
 function appendRecord(file, record) {
   const directory = dirname(file);
-  prepareDirectory(directory);
+  const directoryInfo = prepareDirectory(directory);
+  const guard = () => {
+    if (!checkedLocalStat(directory, directoryInfo)?.isDirectory())
+      throw new Error('launch log directory changed');
+  };
   // A rejected launch may log concurrently with the running owner. Keep the
   // size check, rotation and append under one best-effort lock, without waits.
   const unlock = acquireOperationLock(
     join(directory, '.desktop-launch.lock'),
     0,
-    { bestEffort: true },
+    { bestEffort: true, expectedParent: directoryInfo },
   );
   try {
     const bytes = Buffer.from(JSON.stringify(record) + '\n');
     const backup = `${file}.1`;
     const current = logStat(file);
-    const previous = logStat(backup);
-    if (previous?.size > LAUNCH_LOG_MAX_BYTES) unlinkSync(backup);
-    let flags = constants.O_WRONLY | constants.O_APPEND;
-    if (!current || current.size + bytes.length > LAUNCH_LOG_MAX_BYTES) {
-      if (current?.size > LAUNCH_LOG_MAX_BYTES) unlinkSync(file);
-      else if (current) renameSync(file, backup);
-      flags |= constants.O_CREAT | constants.O_EXCL;
+    let previous = logStat(backup);
+    if (previous?.size > LAUNCH_LOG_MAX_BYTES) {
+      guard();
+      logStat(backup, previous);
+      unlinkSync(backup);
+      previous = undefined;
     }
-    checkedHandle(file, flags, (fd, info) => {
-      if (info.size + bytes.length <= LAUNCH_LOG_MAX_BYTES)
-        writeSync(fd, bytes);
-    });
+    if (current && current.size + bytes.length <= LAUNCH_LOG_MAX_BYTES) {
+      const appended = checkedHandle(
+        file,
+        constants.O_RDWR | constants.O_APPEND,
+        (fd, info) => {
+          const lastByte = Buffer.alloc(1, 10);
+          if (info.size && readSync(fd, lastByte, 0, 1, info.size - 1) !== 1)
+            throw new Error('launch log tail changed');
+          const separator = lastByte[0] !== 10;
+          if (
+            info.size + bytes.length + Number(separator) >
+            LAUNCH_LOG_MAX_BYTES
+          )
+            return false;
+          guard();
+          logStat(file, info);
+          if (separator) writeAll(fd, Buffer.from('\n'));
+          writeAll(fd, bytes);
+          return true;
+        },
+        current,
+      );
+      if (appended) return;
+    }
+    guard();
+    if (current) {
+      const beforeRotation = logStat(file, current);
+      if (beforeRotation.size > LAUNCH_LOG_MAX_BYTES) unlinkSync(file);
+      else {
+        if (logStat(backup, previous) && !previous)
+          throw new Error('launch log backup appeared');
+        renameSync(file, backup);
+      }
+    }
+    guard();
+    checkedHandle(
+      file,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+      (fd, info) => {
+        guard();
+        logStat(file, info);
+        writeAll(fd, bytes);
+      },
+    );
   } finally {
     unlock();
   }
@@ -376,69 +432,119 @@ export function createLaunchLogger() {
   };
 }
 
-function readTail(file) {
+function readableLog(file) {
   try {
-    if (!logStat(file)) return null;
-    return checkedHandle(file, constants.O_RDONLY, (fd, { size, dev, ino }) => {
-      const bytes = Buffer.alloc(Math.min(size, TAIL_BYTES));
-      const offset = size - bytes.length;
-      const read = readSync(fd, bytes, 0, bytes.length, offset);
-      const lines = bytes.toString('utf8', 0, read).split('\n');
-      lines.pop(); // Ignore incomplete records, including an interrupted append.
-      if (offset) lines.shift();
-      const records = [];
-      for (const line of lines) {
-        if (line[0] !== '{' || line.length > MAX_RECORD_CHARS) continue;
-        try {
-          const record = safeRecord(JSON.parse(line));
-          if (record) records.push(record);
-        } catch {
-          // A malformed record does not hide later complete records.
-        }
-      }
-      return { dev, ino, records };
-    });
+    return logStat(file) ?? null;
   } catch {
     return null;
   }
 }
 
+function readTail(file) {
+  try {
+    const expected = readableLog(file);
+    if (!expected) return null;
+    return checkedHandle(
+      file,
+      constants.O_RDONLY,
+      (fd, info) => {
+        const { size } = info;
+        const bytes = Buffer.alloc(Math.min(size, TAIL_BYTES));
+        const offset = size - bytes.length;
+        const read = readSync(fd, bytes, 0, bytes.length, offset);
+        const lines = bytes.toString('utf8', 0, read).split('\n');
+        lines.pop(); // Ignore incomplete records, including an interrupted append.
+        if (offset) lines.shift();
+        const records = [];
+        for (const line of lines) {
+          if (line[0] !== '{' || line.length > MAX_RECORD_CHARS) continue;
+          try {
+            const record = safeRecord(JSON.parse(line));
+            if (record) records.push(record);
+          } catch {
+            // A malformed record does not hide later complete records.
+          }
+        }
+        return { info, records };
+      },
+      expected,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function recentRecords(file) {
+  const backupPath = `${file}.1`;
+  let active, backup;
+  // A rotation can happen between opening the two files, or leave the active
+  // name absent for a moment. Retry the whole snapshot once in either case.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    backup = readTail(backupPath);
+    active = readTail(file);
+    const currentBackup = readableLog(backupPath);
+    if (
+      sameFileIdentity(active?.info, readableLog(file)) &&
+      (sameFileIdentity(backup?.info, currentBackup) ||
+        (!backup && !currentBackup))
+    )
+      break;
+  }
+  if (sameFileIdentity(backup?.info, active?.info)) backup = null;
+  return [...(backup?.records ?? []), ...(active?.records ?? [])];
+}
+
+function lastLaunchFailure(entries) {
+  let index = entries.findLastIndex(({ phase }) => phase === 'fail');
+  let failure = entries[index];
+  if (failure?.stage === 'launch_failed') {
+    const previous = entries.findLastIndex(
+      (entry, i) => i < index && entry.phase === 'fail',
+    );
+    const detail = entries[previous];
+    if (
+      detail &&
+      (failure.reason === detail.reason ||
+        (failure.reason === 'dsh_nonzero_exit' && detail.stage === 'dsh_exit'))
+    ) {
+      index = previous;
+      failure = detail;
+    }
+  }
+  if (failure?.stage === 'dsh_supervise') {
+    for (let i = index - 1; i >= 0; i--) {
+      const entry = entries[i];
+      if (entry.stage === 'dsh_supervise') break;
+      if (entry.phase !== 'fail') continue;
+      // Spawn and registration failures abort the current supervision call.
+      if (entry.stage === 'dsh_spawn') return entry;
+      if (
+        entry.stage === 'dsh_exit' &&
+        failure.code &&
+        entry.code === failure.code
+      )
+        return entry;
+    }
+  }
+  return failure;
+}
+
 export function readRecentLaunch(file) {
   if (!file) return null;
-  // Read the active name first so rotation during the read cannot hide its tail.
-  let active = readTail(file);
-  const backup = readTail(`${file}.1`);
-  if (
-    active &&
-    backup &&
-    active.dev === backup.dev &&
-    active.ino === backup.ino
-  )
-    active = readTail(file);
-  const records = [...(backup?.records ?? []), ...(active?.records ?? [])];
-  const latest =
-    records.findLast(
-      ({ stage, phase, reason }) =>
-        stage === 'singleton' && phase === 'start' && reason === 'version_lock',
-    ) ?? records.at(-1);
+  const attempts = new Map();
+  for (const entry of recentRecords(file)) {
+    const id = entry.launch_id;
+    if (!attempts.has(id)) attempts.set(id, []);
+    attempts.get(id).push(entry);
+  }
+  // Order attempts by their first surviving event, even if the lock start
+  // was dropped. Later events from an already observed attempt keep its order.
+  const latest = [...attempts].at(-1);
   if (!latest) return null;
-  const entries = records.filter(
-    ({ launch_id }) => launch_id === latest.launch_id,
-  );
-  const last = entries.findLast(({ phase }) => phase === 'fail');
-  const detail = entries.findLast(
-    ({ phase, stage }) => phase === 'fail' && stage !== 'launch_failed',
-  );
-  // Prefer the failed operation over the terminal echo of the same failure.
-  const failure =
-    last?.stage === 'launch_failed' &&
-    detail &&
-    (last.reason === detail.reason ||
-      (last.reason === 'dsh_nonzero_exit' && detail.stage === 'dsh_exit'))
-      ? detail
-      : last;
+  const [launchId, entries] = latest;
+  const failure = lastLaunchFailure(entries);
   return {
-    launch_id: latest.launch_id,
+    launch_id: launchId,
     stages: entries.slice(-MAX_SUMMARY_EVENTS),
     lastFailure: failure
       ? {

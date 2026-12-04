@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import {
+import { syncBuiltinESMExports } from 'node:module';
+import fs, {
+  constants,
   existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -20,6 +24,7 @@ import {
   readRecentLaunch,
 } from '../runtime/launch-log.mjs';
 import { superviseDsh } from '../runtime/desktop-supervision.mjs';
+import { acquireOperationLock } from '../runtime/operation-lock.mjs';
 import { tempBase } from './helpers.mjs';
 
 function fixture(t) {
@@ -27,6 +32,18 @@ function fixture(t) {
   const log = createLaunchLogger();
   log.setDataHome(home);
   return { home, log, file: launchLogPath(home) };
+}
+
+function replaceFs(t, name, replacement) {
+  const original = fs[name];
+  const mocked = t.mock.method(fs, name, (...args) =>
+    replacement(original, ...args),
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  });
 }
 
 test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) => {
@@ -106,6 +123,19 @@ test('launch sink refuses linked directories, logs and backups without touching 
   }
 });
 
+test('diagnostic unlock never removes an owner from a substituted lock directory', (t) => {
+  const home = tempBase(t);
+  const lock = join(home, 'launch.lock');
+  const unlock = acquireOperationLock(lock, 0, { bestEffort: true });
+  const owner = readdirSync(lock)[0];
+  renameSync(lock, lock + '.original');
+  mkdirSync(lock);
+  writeFileSync(join(lock, owner), 'replacement');
+  assert.throws(unlock, /local path changed/);
+  assert.equal(readFileSync(join(lock, owner), 'utf8'), 'replacement');
+  assert.ok(existsSync(join(lock + '.original', owner)));
+});
+
 test('diagnostic tail picks the newest attempt across interleaved launchers and filters disk contents', (t) => {
   const { home, log, file } = fixture(t);
   const first = log.start('singleton', 'version_lock');
@@ -135,6 +165,80 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   assert.equal(recent.stages.length, 3);
   assert.equal(recent.lastFailure.stage, 'singleton');
   assert.ok(!JSON.stringify(recent).includes('SECRET'));
+});
+
+test('a newer attempt without its lock start is recovered from the active log', (t) => {
+  const { home, log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const old = readRecentLaunch(file).launch_id;
+  renameSync(file, file + '.1');
+  const newer = createLaunchLogger();
+  newer.setDataHome(home);
+  newer.start('launch_failed')('fail', { reason: 'unexpected_failure' });
+  const recent = readRecentLaunch(file);
+  assert.notEqual(recent.launch_id, old);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'unexpected_failure',
+  });
+});
+
+for (const missing of [true, false]) {
+  test(`startup diagnosis rereads after a rotation with ${missing ? 'a missing' : 'a replaced'} active file`, (t) => {
+    const { log, file } = fixture(t);
+    log.start('singleton', 'version_lock')('ok');
+    const old = readRecentLaunch(file).launch_id;
+    const next = {
+      ...JSON.parse(readFileSync(file, 'utf8').split('\n')[0]),
+      launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
+      stage: 'launch_failed',
+      phase: 'fail',
+      reason: 'unexpected_failure',
+    };
+    let rotated = false;
+    replaceFs(t, 'openSync', (open, path, flags, ...args) => {
+      if (
+        !rotated &&
+        path === file &&
+        typeof flags === 'number' &&
+        !(flags & (constants.O_WRONLY | constants.O_RDWR))
+      ) {
+        rotated = true;
+        renameSync(file, file + '.1');
+        writeFileSync(file, JSON.stringify(next) + '\n', { mode: 0o600 });
+        if (missing)
+          throw Object.assign(new Error('rotation gap'), { code: 'ENOENT' });
+      }
+      return open(path, flags, ...args);
+    });
+    const recent = readRecentLaunch(file);
+    assert.equal(rotated, true);
+    assert.equal(recent.launch_id, next.launch_id);
+    assert.notEqual(recent.launch_id, old);
+    assert.equal(recent.stages.length, 1);
+  });
+}
+
+test('append completes short writes and separates a previously interrupted line', (t) => {
+  const { log, file } = fixture(t);
+  const finish = log.start('singleton', 'version_lock');
+  fs.appendFileSync(file, '{"interrupted":');
+  let shortWrites = 0;
+  replaceFs(t, 'writeSync', (write, fd, bytes, offset, length, position) => {
+    if (!Buffer.isBuffer(bytes) || length <= 9)
+      return write(fd, bytes, offset, length, position);
+    shortWrites++;
+    return write(fd, bytes, offset, 9, position);
+  });
+  finish('fail', { reason: 'instance_running', code: 'desktop.in_use' });
+  assert.ok(shortWrites > 1);
+  const lines = readFileSync(file, 'utf8').split('\n');
+  assert.equal(lines[1], '{"interrupted":');
+  assert.equal(JSON.parse(lines[2]).code, 'desktop.in_use');
+  assert.deepEqual(
+    readRecentLaunch(file).stages.map(({ phase }) => phase),
+    ['start', 'fail'],
+  );
 });
 
 test('launch error classification only returns known constants and never reads cause or getters', () => {

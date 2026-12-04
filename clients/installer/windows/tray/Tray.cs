@@ -23,6 +23,14 @@ static class Desktop
     public const string Brand = "Auriga DSH";
     public static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8388608 };
 
+    public static string LaunchFailureCode(string line)
+    {
+        if (line.Contains("[desktop.in_use]") || line.Contains("已在运行")) return "desktop.in_use";
+        if (line.Contains("desktop.python_runtime_modified")) return "desktop.python_runtime_modified";
+        if (line.Contains("[desktop.lock_access_denied]")) return "desktop.lock_access_denied";
+        return null;
+    }
+
     /// Names shared with the setup wizard: Local\AurigaDesktop-<16 hex of SHA-256(lower root)>.
     public static string Key(string root)
     {
@@ -635,6 +643,7 @@ sealed class TrayApp : ApplicationContext
     {
         if (launcher != null && !launcher.HasExited) return;
         dshUrl = null; platformState = null; platformReason = null;
+        lastError = null;
         var start = Desktop.NodeStart(root, "launch --root " + Desktop.Quote(root) + " --stdin-control -- --no-open --port 12721");
         start.RedirectStandardInput = true;
         // DSH output also reaches stdout. Only accept the launcher-owned event.
@@ -644,20 +653,30 @@ sealed class TrayApp : ApplicationContext
         {
             launcher = Process.Start(start);
         }
-        catch (Exception e)
+        catch (Exception)
         {
-            Log("launcher start failed: " + e.Message);
+            Log("launcher start failed");
             launcher = null;
             UpdateMenu();
             return;
         }
-        launcher.EnableRaisingEvents = true;
         var mine = launcher;
+        var errorsDrained = new ManualResetEventSlim();
         launcher.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) Post(delegate { OnLine(e.Data); }); };
-        launcher.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) Post(delegate { OnError(e.Data); }); };
-        launcher.Exited += delegate { Post(delegate { OnLauncherExit(mine); }); };
+        launcher.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) {
+            if (e.Data == null) errorsDrained.Set();
+            else Post(delegate { if (launcher == mine) OnError(e.Data); });
+        };
+        launcher.Exited += delegate {
+            ThreadPool.QueueUserWorkItem(delegate {
+                // Drain the terminal reason before choosing a notification, with a bound for older launchers.
+                errorsDrained.Wait(1000);
+                Post(delegate { OnLauncherExit(mine); });
+            });
+        };
         launcher.BeginOutputReadLine();
         launcher.BeginErrorReadLine();
+        launcher.EnableRaisingEvents = true;
         UpdateMenu();
     }
 
@@ -685,9 +704,10 @@ sealed class TrayApp : ApplicationContext
     string lastError;
     void OnError(string line)
     {
-        Log("[stderr] " + line);
-        if (line.Contains("已在运行")) lastError = "already-running";
-        if (line.Contains("desktop.python_runtime_modified")) lastError = "python-runtime-modified";
+        var code = Desktop.LaunchFailureCode(line);
+        if (code == null) return;
+        Log("[stderr] [" + code + "]");
+        lastError = code;
     }
 
     static string UpdateStageMessage(string phase, string stage)
@@ -886,9 +906,9 @@ sealed class TrayApp : ApplicationContext
         Log("launcher exited " + code);
         if (!exiting && !restarting)
         {
-            if (lastError == "already-running")
+            if (lastError == "desktop.in_use")
                 MessageBox.Show(Desktop.Brand + " 已在运行（可能是旧版窗口），请先关闭它后再从开始菜单打开。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else if (lastError == "python-runtime-modified")
+            else if (lastError == "desktop.python_runtime_modified")
                 icon.ShowBalloonTip(12000, Desktop.Brand, "Python 运行时校验失败。请退出客户端，重新运行同版本安装包修复。详情见日志目录。", ToolTipIcon.Error);
             else if (code != 0)
                 icon.ShowBalloonTip(5000, Desktop.Brand, "Auriga 已停止（代码 " + code + "）。点“打开 Auriga”重新启动，详情见日志目录。", ToolTipIcon.Warning);

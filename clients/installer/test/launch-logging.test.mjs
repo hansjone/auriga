@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { setImmediate as settleEvents } from 'node:timers/promises';
 import {
   cpSync,
   existsSync,
@@ -9,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { BRAND_NAME } from '../runtime/brand.mjs';
 import { diagnoseStartup, install, readState } from '../runtime/core.mjs';
@@ -232,7 +234,11 @@ test('launch correlates a Broker failure and a real superviseDsh nonzero child o
       refresh() {}
       async stopTree() {}
     }
-    export function assertNTFS() {}
+    export function primeStartupProbe() { return false; }
+    export function assertNTFS() {
+      if (process.env.AURIGA_TEST_PYTHON_MODIFIED === '1')
+        throw Object.assign(new Error('PRIVATE_PYTHON_PATH'), { code: 'desktop.python_runtime_modified' });
+    }
     export function processIdentity() { return null; }
     export function sameProcess() { return false; }
     export function notifyPrivateOnly() {}
@@ -260,12 +266,23 @@ test('launch correlates a Broker failure and a real superviseDsh nonzero child o
     `
     import { EventEmitter } from 'node:events';
     import { superviseDsh as supervise } from './real-supervision.mjs';
+    let scenario;
+    export function selectScenario(value) { scenario = value; }
     export const superviseDsh = (options) => supervise({
       ...options,
       poll: async () => {},
       start() {
+        if (scenario === 'sync')
+          throw new Error('PRIVATE_SYNC_SPAWN');
         const child = new EventEmitter();
+        if (scenario === 'async') {
+          setImmediate(() => child.emit('error', Object.assign(new Error('PRIVATE_ASYNC_SPAWN'), { code: 'ETIMEDOUT' })));
+          return child;
+        }
         child.pid = process.pid;
+        if (scenario === 'rapid') options.tree.attach = () => {
+          throw new Error('DSH exited before process identity was recorded');
+        };
         setImmediate(() => child.emit('exit', 42, null));
         return child;
       },
@@ -325,9 +342,64 @@ test('launch correlates a Broker failure and a real superviseDsh nonzero child o
     ),
   );
   assert.equal(entries.at(-1).stage, 'launch_failed');
+  const volume = entries.filter(({ stage }) => stage === 'ntfs_check');
+  assert.equal(volume.filter(({ phase }) => phase === 'ok').length, 1);
+  assert.ok(
+    volume.some(
+      ({ phase, reason }) => phase === 'exit' && reason === 'probe_skipped',
+    ),
+  );
+
+  const { selectScenario } = await import(
+    pathToFileURL(join(runtime, 'desktop-supervision.mjs'))
+  );
+  for (const [scenario, reason, code] of [
+    ['sync', 'dsh_spawn_failed'],
+    ['async', 'dsh_start_timeout', 'ETIMEDOUT'],
+    ['rapid', 'dsh_spawn_failed'],
+  ]) {
+    selectScenario(scenario);
+    await assert.rejects(launch({ root }));
+    await settleEvents();
+    const recent = (await diagnoseStartup(root)).recentLaunch;
+    assert.deepEqual(recent.lastFailure, {
+      stage: 'dsh_spawn',
+      reason,
+      ...(code && { code }),
+    });
+    if (scenario === 'rapid')
+      assert.ok(
+        recent.stages.some(
+          (event) => event.stage === 'dsh_exit' && event.exit_code === 42,
+        ),
+      );
+  }
+  selectScenario(undefined);
+  const cli = (env = {}) =>
+    spawnSync(
+      process.execPath,
+      [join(runtime, 'cli.mjs'), 'launch', '--root', root],
+      {
+        env: { ...process.env, ...env },
+        encoding: 'utf8',
+        timeout: 15000,
+      },
+    );
+  const python = cli({ AURIGA_TEST_PYTHON_MODIFIED: '1' });
+  assert.equal(python.status, 1, python.error?.message);
+  assert.equal(
+    python.stderr.trim(),
+    `${BRAND_NAME} 启动失败。[desktop.python_runtime_modified]`,
+  );
 
   const held = openVersionSession(root, { launching: true });
   try {
+    const duplicate = cli();
+    assert.equal(duplicate.status, 1, duplicate.error?.message);
+    assert.equal(
+      duplicate.stderr.trim(),
+      `${BRAND_NAME} 启动失败。[desktop.in_use]`,
+    );
     await assert.rejects(launch({ root }), { code: 'desktop.in_use' });
   } finally {
     held.close();
@@ -346,6 +418,71 @@ test('launch correlates a Broker failure and a real superviseDsh nonzero child o
   assert.equal(await launch({ root }), 42);
   recent = (await diagnoseStartup(root)).recentLaunch;
   assert.equal(recent, null);
+});
+
+test('launch CLI keeps lock access diagnostics and probe stderr off the terminal', (t) => {
+  const base = tempBase(t);
+  const root = join(base, 'app');
+  const dataHome = join(base, 'home');
+  const cli = fileURLToPath(new URL('../runtime/cli.mjs', import.meta.url));
+  const local = join(base, 'PRIVATE_LOCK_LOCATION');
+  const payload = buildPayload(base);
+  install({ payload: payload.dir, root, dataHome, smoke: () => {} });
+  mkdirSync(local);
+  const preload = join(base, 'fault.mjs');
+  writeFileSync(
+    preload,
+    `
+    import fs from 'node:fs';
+    import child from 'node:child_process';
+    import { basename } from 'node:path';
+    import { syncBuiltinESMExports } from 'node:module';
+    if (process.env.AURIGA_TEST_STARTUP_FAULT === 'lock') {
+      const mkdir = fs.mkdirSync;
+      fs.mkdirSync = (path, ...args) => {
+        if (basename(path).startsWith('auriga-lock-claim-'))
+          throw Object.assign(new Error('PRIVATE_ACCOUNT PRIVATE_ACL'), { code: 'EACCES' });
+        return mkdir(path, ...args);
+      };
+    } else {
+      const run = child.execFileSync;
+      child.execFileSync = (file, args, options) =>
+        file === 'powershell.exe'
+          ? run(process.execPath, ['-e', "console.error('PRIVATE_PROBE_STDERR'); process.exit(17)"], options)
+          : run(file, args, options);
+    }
+    syncBuiltinESMExports();
+  `,
+  );
+  const invoke = (fault) =>
+    spawnSync(
+      process.execPath,
+      ['--import', pathToFileURL(preload).href, cli, 'launch', '--root', root],
+      {
+        env: {
+          ...process.env,
+          AURIGA_TEST_STARTUP_FAULT: fault,
+          LOCALAPPDATA: local,
+          USERNAME: 'PRIVATE_ACCOUNT',
+        },
+        encoding: 'utf8',
+        timeout: 20000,
+      },
+    );
+  const locked = invoke('lock');
+  assert.equal(locked.status, 1, locked.error?.message);
+  assert.equal(
+    locked.stderr.trim(),
+    `${BRAND_NAME} 启动失败。[desktop.lock_access_denied]`,
+  );
+  if (process.platform === 'win32') {
+    const failedProbe = invoke('probe');
+    assert.equal(failedProbe.status, 1, failedProbe.error?.message);
+    assert.equal(
+      failedProbe.stderr.trim(),
+      `${BRAND_NAME} 启动失败。[unexpected_failure]`,
+    );
+  }
 });
 
 test('launch stays quiet for unused shared skills and warns for an actual disable', async (t) => {
