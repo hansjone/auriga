@@ -83,16 +83,26 @@ test(
   { skip: process.platform !== 'win32' },
   (t) => {
     const root = tempBase(t);
-    const short = execFileSync(
+    const outFile = join(root, 'short-path.txt');
+    execFileSync(
       'powershell.exe',
       [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `$ErrorActionPreference='Stop'; Add-Type -Namespace Native -Name Path -MemberDefinition '[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern int GetShortPathName(string p, System.Text.StringBuilder b, int n);'; $b=New-Object System.Text.StringBuilder 512; $n=[Native.Path]::GetShortPathName('${root.replaceAll("'", "''")}', $b, $b.Capacity); if ($n -eq 0) { throw (New-Object ComponentModel.Win32Exception) }; if ($n -gt $b.Capacity) { $b.EnsureCapacity($n); [Native.Path]::GetShortPathName('${root.replaceAll("'", "''")}', $b, $b.Capacity) | Out-Null }; $b.ToString()`,
+        "$ErrorActionPreference='Stop'; Add-Type -Namespace Native -Name Path -MemberDefinition '[DllImport(\"kernel32.dll\",CharSet=CharSet.Unicode,SetLastError=true)] public static extern int GetShortPathName(string p, System.Text.StringBuilder b, int n);'; $p=$env:AURIGA_GUARDIAN_PATH; $o=$env:AURIGA_GUARDIAN_OUT; $b=New-Object System.Text.StringBuilder 512; $n=[Native.Path]::GetShortPathName($p, $b, $b.Capacity); if ($n -eq 0) { throw (New-Object ComponentModel.Win32Exception) }; if ($n -gt $b.Capacity) { $b.EnsureCapacity($n); [Native.Path]::GetShortPathName($p, $b, $b.Capacity) | Out-Null }; [IO.File]::WriteAllText($o, $b.ToString(), (New-Object Text.UTF8Encoding $false))",
       ],
-      { encoding: 'utf8', windowsHide: true, timeout: 15000 },
-    ).trim();
+      {
+        windowsHide: true,
+        timeout: 15000,
+        env: {
+          ...process.env,
+          AURIGA_GUARDIAN_PATH: root,
+          AURIGA_GUARDIAN_OUT: outFile,
+        },
+      },
+    );
+    const short = readFileSync(outFile, 'utf8').trim();
     if (
       !short ||
       short.toLowerCase() === root.toLowerCase() ||

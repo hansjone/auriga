@@ -85,19 +85,25 @@ export function trustedClockTime() {
 function windowsReparsePoint(path) {
   const helperOut = execWinHelper(['ntfs-check', path], { timeout: 10000 });
   if (helperOut !== null) return Boolean(JSON.parse(helperOut).reparse);
-  const literal = "'" + path.replaceAll("'", "''") + "'";
-  return (
-    execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `if ((Get-Item -LiteralPath ${literal} -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { 'reparse' }`,
-      ],
-      { encoding: 'utf8', windowsHide: true, timeout: 10000 },
-    ).trim() === 'reparse'
-  );
+  // Pass the path via env so directory names cannot break -Command quoting.
+  const result = execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH; if (-not $p) { throw 'missing path' }; $a=(Get-Item -LiteralPath $p -Force).Attributes; if ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' } else { 'ok' }",
+    ],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10000,
+      env: { ...process.env, AURIGA_GUARDIAN_PATH: path },
+    },
+  ).trim();
+  if (result === 'reparse') return true;
+  if (result === 'ok') return false;
+  throw new Error('guardian path reparse probe failed');
 }
 
 export function assertLocalPath(path) {
