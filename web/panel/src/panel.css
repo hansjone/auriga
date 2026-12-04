@@ -1251,7 +1251,9 @@ button.resource-version-toggle:hover {
   transition: opacity 200ms ease;
 }
 
-.card.resource-card[data-package-id][tabindex='0']:not([aria-disabled='true']):hover {
+.card.resource-card[data-package-id][tabindex='0']:not(
+    [aria-disabled='true']
+  ):hover {
   transform: translateY(-2px);
   border-color: var(--resource-line-strong, currentColor);
   box-shadow:

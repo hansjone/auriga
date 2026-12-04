@@ -1198,9 +1198,17 @@ export function createSettingsView(
       (!!desktop.transferActive || (!!desktop.busy && !!availableVersion));
     const checking =
       checkingLocal ||
-      (!!desktop.busy && !downloading && !preparing && !restartRequired && !availableVersion);
+      (!!desktop.busy &&
+        !downloading &&
+        !preparing &&
+        !restartRequired &&
+        !availableVersion);
     const hasUpdate =
-      !!availableVersion && !restartRequired && !desktop.busy && !downloading && !preparing;
+      !!availableVersion &&
+      !restartRequired &&
+      !desktop.busy &&
+      !downloading &&
+      !preparing;
     const upToDate =
       checkedFresh &&
       !availableVersion &&
@@ -1605,9 +1613,7 @@ export function createSettingsView(
         }
       };
       const visibility =
-        typeof document !== 'undefined' && document
-          ? document
-          : undefined;
+        typeof document !== 'undefined' && document ? document : undefined;
       const onVisible = () => {
         if (!visibility?.hidden) void update();
       };
@@ -2744,16 +2750,25 @@ export function createSettingsView(
                   onClick: async () => {
                     const summary = {
                       timestamp: new Date().toISOString(),
-                      online: typeof navigator !== 'undefined' ? navigator.onLine : null,
-                      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
-                      desktop: desktop
+                      online:
+                        typeof navigator !== 'undefined'
+                          ? navigator.onLine
+                          : null,
+                      userAgent:
+                        typeof navigator !== 'undefined'
+                          ? navigator.userAgent
+                          : null,
+                      desktop: state?.desktop
                         ? {
-                            version: desktop.version ?? null,
-                            pendingVersion: desktop.pendingVersion ?? null,
-                            updateStage: desktop.stage ?? null,
-                            updateError: desktop.error ?? null,
-                            restartRequired: Boolean(desktop.restartRequired),
-                            canRestart: Boolean(desktop.canRestart),
+                            version: state.desktop.version ?? null,
+                            pendingVersion:
+                              state.desktop.pendingVersion ?? null,
+                            updateStage: state.desktop.stage ?? null,
+                            updateError: state.desktop.error ?? null,
+                            restartRequired: Boolean(
+                              state.desktop.restartRequired,
+                            ),
+                            canRestart: Boolean(state.desktop.canRestart),
                           }
                         : null,
                       connection: state
@@ -2778,7 +2793,12 @@ export function createSettingsView(
                         customMessage: t.copiedDiagnosticSummary,
                       });
                     } catch {
-                      const blob = new Blob([text], { type: 'application/json' });
+                      const BlobCtor = globalThis.Blob;
+                      if (typeof BlobCtor !== 'function')
+                        throw new Error('blobUnavailable');
+                      const blob = new BlobCtor([text], {
+                        type: 'application/json',
+                      });
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;

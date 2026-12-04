@@ -762,7 +762,11 @@ export async function build(args, expectedTools) {
       join(payload, 'auriga', 'tray'),
       { recursive: true },
     );
-    for (const name of ['auriga-desktop-tray', 'auriga-desktop-tray.mjs', 'auriga-tray-indicator.py']) {
+    for (const name of [
+      'auriga-desktop-tray',
+      'auriga-desktop-tray.mjs',
+      'auriga-tray-indicator.py',
+    ]) {
       const file = join(payload, 'auriga', 'tray', name);
       if (existsSync(file)) chmodSync(file, 0o755);
     }

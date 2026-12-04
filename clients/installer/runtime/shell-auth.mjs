@@ -16,7 +16,8 @@ export function shellAuthDetailReason(error) {
     return 'runtime_dir_owner_mismatch';
   if (/wrong directory owner/.test(message)) return 'dir_owner_mismatch';
   if (/vault key permissions/.test(message)) return 'vault_key_permissions';
-  if (/peer credentials unavailable/.test(message)) return 'peercred_unavailable';
+  if (/peer credentials unavailable/.test(message))
+    return 'peercred_unavailable';
   const code = String(error?.code ?? error?.cause?.code ?? '');
   if (
     [

@@ -25,7 +25,10 @@ export function skillFiles(archive) {
     const header = tar.subarray(offset, offset + 512);
     offset += 512;
     if (header.every((b) => b === 0)) {
-      if (offset + 512 > tar.length || tar.subarray(offset).some((b) => b !== 0))
+      if (
+        offset + 512 > tar.length ||
+        tar.subarray(offset).some((b) => b !== 0)
+      )
         throw new Error('unsafe Skill tar');
       ended = true;
       break;

@@ -302,7 +302,8 @@ function readTrayInfo(root) {
   try {
     const ver = currentVersion(root);
     const manifest = readJsonFile(join(root, 'versions', ver, 'manifest.json'));
-    if (typeof manifest?.bundleVersion === 'string') version = manifest.bundleVersion;
+    if (typeof manifest?.bundleVersion === 'string')
+      version = manifest.bundleVersion;
     if (typeof manifest?.product === 'string') product = manifest.product;
   } catch {
     /* ignore missing manifest */
@@ -674,9 +675,11 @@ async function runTray(root, dirs, socketPath, ownerFd) {
     else if (restartingForUpdate) statusLabel = '正在重启安装更新…';
     else if (busyAction === 'checking') statusLabel = '正在检查更新…';
     else if (busyAction === 'downloading') statusLabel = '正在下载更新…';
-    else if (busyAction === 'resetting-python') statusLabel = '正在重置 Python 环境…';
+    else if (busyAction === 'resetting-python')
+      statusLabel = '正在重置 Python 环境…';
     else if (busyAction === 'diagnosing') statusLabel = '正在诊断启动…';
-    else if (dshUrl) statusLabel = info.version ? `运行中 (v${info.version})` : '运行中';
+    else if (dshUrl)
+      statusLabel = info.version ? `运行中 (v${info.version})` : '运行中';
 
     let tooltip = info.version ? `${BRAND} — v${info.version}` : BRAND;
     if (info.restartRequired) {
@@ -840,7 +843,8 @@ async function runTray(root, dirs, socketPath, ownerFd) {
             60000,
           );
           const avail = result?.available?.version;
-          if (avail) notify(`发现新版本 v${avail}，可在托盘菜单点击“立即更新”。`);
+          if (avail)
+            notify(`发现新版本 v${avail}，可在托盘菜单点击“立即更新”。`);
           else notify('当前已是最新版本。');
         } catch {
           notify('检查更新失败，请检查网络连接或查看日志。');
@@ -1009,11 +1013,7 @@ async function runTray(root, dirs, socketPath, ownerFd) {
       'auriga-tray-indicator.py',
     );
     if (!customCmd && !existsSync(helperScript)) return;
-    if (
-      !customCmd &&
-      !process.env.DISPLAY &&
-      !process.env.WAYLAND_DISPLAY
-    )
+    if (!customCmd && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)
       return;
     try {
       const cmd = customCmd || 'python3';

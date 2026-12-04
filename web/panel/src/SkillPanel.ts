@@ -452,7 +452,10 @@ export class SkillPanel {
       return;
     }
     const local = this.pluginActionErrors.get(id);
-    if (!local || (versionId && local.versionId && local.versionId !== versionId))
+    if (
+      !local ||
+      (versionId && local.versionId && local.versionId !== versionId)
+    )
       return;
     card.append(
       this.badge(pluginFailureHeadline({ reason: local.reason }, !this.zh)),
@@ -467,7 +470,12 @@ export class SkillPanel {
 
   private appendCopyDiagnostic(
     card: HTMLElement,
-    info: { packageId: string; reason: string; stage?: string; trace_id?: string },
+    info: {
+      packageId: string;
+      reason: string;
+      stage?: string;
+      trace_id?: string;
+    },
   ) {
     if (typeof navigator?.clipboard?.writeText !== 'function') return;
     const copyBtn = this.button(
@@ -515,14 +523,17 @@ export class SkillPanel {
 
   private async exportDiagnosticsBundle() {
     try {
-      const response = await (this.context.fetch ?? fetch)('/auriga/settings/diagnostics/export', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-auriga-settings': '1',
+      const response = await (this.context.fetch ?? fetch)(
+        '/auriga/settings/diagnostics/export',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-auriga-settings': '1',
+          },
+          body: '{}',
         },
-        body: '{}',
-      });
+      );
       if (!response.ok) return;
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -539,14 +550,17 @@ export class SkillPanel {
   private async requestDesktopRestart(button: HTMLButtonElement) {
     button.disabled = true;
     try {
-      const response = await (this.context.fetch ?? fetch)('/auriga/settings/desktop', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-auriga-settings': '1',
+      const response = await (this.context.fetch ?? fetch)(
+        '/auriga/settings/desktop',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-auriga-settings': '1',
+          },
+          body: JSON.stringify({ action: 'restart' }),
         },
-        body: JSON.stringify({ action: 'restart' }),
-      });
+      );
       if (response.ok) {
         button.textContent = this.text('正在重启…', 'Restarting…');
         return;
@@ -593,14 +607,14 @@ export class SkillPanel {
         : isQueued
           ? this.text('排队等待安装', 'Queued for installation')
           : row?.state === 'pending_restart'
-          ? this.text(
-              '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
-              'Current changes require a DSH restart. Please restart DSH to apply. Save your work, quit and reopen the Auriga client; reloading the plugin is not sufficient.',
-            )
-          : this.text(
-              '正在确认安装结果，请稍候。',
-              'Confirming installation result, please wait.',
-            );
+            ? this.text(
+                '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
+                'Current changes require a DSH restart. Please restart DSH to apply. Save your work, quit and reopen the Auriga client; reloading the plugin is not sufficient.',
+              )
+            : this.text(
+                '正在确认安装结果，请稍候。',
+                'Confirming installation result, please wait.',
+              );
       const attempt = current?.attempt;
       const text =
         message +
@@ -3072,7 +3086,8 @@ export class SkillPanel {
         ? displayed.filter((pack) => {
             if (this.statusFilter === 'all') return true;
             const row = this.installation(pack.id);
-            const observed = this.nativeObservation(pack) ?? row?.pluginObservation;
+            const observed =
+              this.nativeObservation(pack) ?? row?.pluginObservation;
             if (this.statusFilter === 'upgradable')
               return (
                 pack.kind === 'plugin' &&
