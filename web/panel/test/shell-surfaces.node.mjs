@@ -66,7 +66,7 @@ test('the native sidebar and panel share desktop update polling until both unmou
     await flush();
     assert.equal(reads, 1);
     desktop = { available: { version: '2.0.0' }, required: true };
-    host.expire(2000);
+    host.expire(15000);
     await flush();
     assert.equal(reads, 2);
     assert.ok(button(sidebar.root, '需要更新'));
@@ -80,7 +80,8 @@ test('the native sidebar and panel share desktop update polling until both unmou
       totalBytes: 100,
       downloadedBytes: 40,
     };
-    host.expire(2000);
+    // Previous idle cadence was 15s; downloading only shortens the next schedule.
+    host.expire(15000);
     await flush();
     assert.equal(reads, 3);
     assert.equal(
@@ -94,7 +95,7 @@ test('the native sidebar and panel share desktop update polling until both unmou
     sidebar.close();
     assert.equal(pollingSignal.aborted, true);
     assert.equal(host.counts.timers.size, 0);
-    host.expire(2000);
+    host.expire(1000);
     await flush();
     assert.equal(reads, 3);
   } finally {
