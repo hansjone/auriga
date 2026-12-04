@@ -93,6 +93,7 @@ test(
       `using System;
 static class SummaryProbe {
     static int Main() {
+        Setup.ConfigurePaths();
         string combined = Setup.FormatFailureSummary("First line error", "Last line error", 7, 800);
         if (!combined.Contains("First line error") || !combined.Contains("Last line error"))
             throw new Exception("missing first/last: " + combined);
@@ -104,6 +105,16 @@ static class SummaryProbe {
         string capped = Setup.FormatFailureSummary(longFirst, longLast, 7, 800);
         if (capped.Length > 800 || !capped.StartsWith("AAAA") || !capped.EndsWith("ZZZZ"))
             throw new Exception("cap failed len=" + capped.Length);
+        string userTemp = System.IO.Path.GetTempPath().TrimEnd('\\\\');
+        bool rejectedUserTemp = false;
+        try {
+            Setup.CheckElevatedDirectory(userTemp, false);
+        } catch (System.IO.IOException ex) {
+            if (ex.Message.Contains("user profile") || ex.Message.Contains("Untrusted"))
+                rejectedUserTemp = true;
+        }
+        if (!rejectedUserTemp)
+            throw new Exception("expected CheckElevatedDirectory to reject user-profile TEMP: " + userTemp);
         Console.WriteLine("summary-probe-ok");
         return 0;
     }

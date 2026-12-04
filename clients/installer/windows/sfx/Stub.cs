@@ -781,11 +781,36 @@ static class Setup
             || trimmed.Equals(systemDrive + "\\ProgramData", StringComparison.OrdinalIgnoreCase);
     }
 
+    static bool IsUnderUserProfile(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        string trimmed = Path.GetFullPath(path).TrimEnd('\\', '/');
+        string systemDrive = Environment.GetEnvironmentVariable("SystemDrive");
+        if (string.IsNullOrEmpty(systemDrive)) systemDrive = "C:";
+        string[] userRoots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetEnvironmentVariable("USERPROFILE"),
+            systemDrive + "\\Users",
+        };
+        foreach (string r in userRoots)
+        {
+            if (string.IsNullOrEmpty(r)) continue;
+            string norm = Path.GetFullPath(r).TrimEnd('\\', '/');
+            if (trimmed.Equals(norm, StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith(norm + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Validate that elevated staging stays on a local fixed drive and is not placed inside
-    // a world-writable or untrusted user-owned directory, while tolerating enterprise dynamic
-    // volumes, VDI/ReFS layouts, default non-system drive root ACLs (e.g. D:\ Authenticated Users),
-    // and domain ops groups on ProgramData/Program Files.
-    static void CheckElevatedDirectory(string path, bool stagingLeaf)
+    // a user-profile directory or world-writable/untrusted directory, while tolerating
+    // enterprise dynamic volumes, VDI/ReFS layouts, default non-system drive root ACLs
+    // (e.g. D:\ Authenticated Users), and domain ops groups on ProgramData/Program Files.
+    internal static void CheckElevatedDirectory(string path, bool stagingLeaf)
     {
         string fullPath = Path.GetFullPath(path);
         string root = Path.GetPathRoot(fullPath);
@@ -813,6 +838,11 @@ static class Setup
             // Non-system fixed volume roots (e.g. D:\) default to Authenticated Users: Modify.
             // Skip ACL/owner enforcement on the volume root itself.
             if (isRoot) continue;
+
+            // Elevated staging should fall back to machine-scoped ProgramData/ProgramFiles
+            // rather than staging executable payloads under a user profile (e.g. user TEMP).
+            if (IsUnderUserProfile(fullPath))
+                throw new StagingPolicyException("Elevated setup does not stage under a user profile directory: " + fullPath);
 
             var acl = Directory.GetAccessControl(fsPath, AccessControlSections.Owner | AccessControlSections.Access);
             IdentityReference owner = acl.GetOwner(typeof(SecurityIdentifier));
