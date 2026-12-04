@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
   closeSync,
   constants,
@@ -18,9 +19,11 @@ import { performance } from 'node:perf_hooks';
 import {
   assertLocalPath,
   checkedLocalStat,
+  hostTime,
   sameFileIdentity,
 } from './host-lock.mjs';
 import { acquireOperationLock } from './operation-lock.mjs';
+import { systemTool } from './system-tools.mjs';
 
 export const LAUNCH_LOG_MAX_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -28,6 +31,7 @@ const MAX_SUMMARY_EVENTS = 64;
 const MAX_RECORD_CHARS = 1024;
 const LOCK_WAIT_MS = 150;
 const LOCK_POLL_MS = 10;
+const MAX_COUNTER_BYTES = 256;
 const lockWaitBuffer = new Int32Array(new SharedArrayBuffer(4));
 const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const POSIX = process.platform !== 'win32';
@@ -177,6 +181,10 @@ const isIsoTime = (value) =>
 const versionPattern =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/;
 const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
+const isBootId = (value) =>
+  typeof value === 'string' && /^[a-z0-9_.:-]{1,80}$/i.test(value);
+const isMonotonicNs = (value) =>
+  typeof value === 'string' && /^(?:0|[1-9]\d{0,19})$/.test(value);
 const isVersion = (value) =>
   typeof value === 'string' && value.length <= 64 && versionPattern.test(value);
 
@@ -209,6 +217,8 @@ function safeRecord(value) {
     started_at,
     launch_id,
     launch_seq,
+    boot_epoch,
+    started_mono_ns,
     stage,
     phase,
     duration_ms,
@@ -235,6 +245,9 @@ function safeRecord(value) {
     ...(isIsoTime(started_at) && { started_at }),
     launch_id,
     ...(Number.isSafeInteger(launch_seq) && launch_seq > 0 && { launch_seq }),
+    ...(nonnegative(boot_epoch) &&
+      boot_epoch > 0 &&
+      isMonotonicNs(started_mono_ns) && { boot_epoch, started_mono_ns }),
     stage,
     phase,
     duration_ms,
@@ -327,19 +340,25 @@ function writeAll(fd, bytes) {
   }
 }
 
-function highestRetainedSequence(file) {
-  let highest = 0;
+function retainedLaunchCounter(file) {
+  let seq = 0;
+  let epoch = 0;
   // Recovery scans both bounded files because old launchers can fill the tails
   // with lower sequences after a more recent attempt has stopped logging.
   for (const path of [file, `${file}.1`]) {
     const info = logStat(path);
     if (!info) continue;
-    for (const { launch_seq } of readLog(path, info, LAUNCH_LOG_MAX_BYTES, true)
-      .records) {
-      highest = Math.max(highest, launch_seq ?? 0);
+    for (const { launch_seq, boot_epoch } of readLog(
+      path,
+      info,
+      LAUNCH_LOG_MAX_BYTES,
+      true,
+    ).records) {
+      seq = Math.max(seq, launch_seq ?? 0);
+      epoch = Math.max(epoch, boot_epoch ?? 0);
     }
   }
-  return highest;
+  return { seq, epoch };
 }
 
 function acquireLaunchLogLock(path, expectedParent) {
@@ -357,7 +376,7 @@ function acquireLaunchLogLock(path, expectedParent) {
       if (
         remaining <= 0 ||
         (error.code !== 'desktop.in_use' &&
-          error.message !== 'diagnostic lock disappeared')
+          error.code !== 'desktop.lock_released')
       )
         throw error;
       Atomics.wait(lockWaitBuffer, 0, 0, Math.min(LOCK_POLL_MS, remaining));
@@ -387,31 +406,46 @@ function withLaunchLogLock(file, run) {
   }
 }
 
-function readSequence(file, expected) {
+function readLaunchCounter(file, expected) {
   if (!expected) return undefined;
   return checkedHandle(
     file,
     constants.O_RDONLY,
     (fd, { size }) => {
-      // A safe integer requires at most 16 decimal digits plus a newline.
-      if (!size || size > 17) return undefined;
-      const text = readBytes(fd, size, 0).toString('latin1');
-      if (!/^(?:0|[1-9]\d*)\n?$/.test(text)) return undefined;
-      const value = Number(text);
-      return Number.isSafeInteger(value) ? value : undefined;
+      if (!size || size > MAX_COUNTER_BYTES) return undefined;
+      const text = readBytes(fd, size, 0).toString('utf8');
+      let value;
+      try {
+        value = JSON.parse(text);
+      } catch {
+        return undefined;
+      }
+      // Older versions stored only the sequence as a decimal integer.
+      if (nonnegative(value)) return { seq: value };
+      if (
+        nonnegative(value?.seq) &&
+        nonnegative(value?.epoch) &&
+        value.epoch > 0 &&
+        (value.bootId === null || isBootId(value.bootId))
+      )
+        return { seq: value.seq, epoch: value.epoch, bootId: value.bootId };
+      return undefined;
     },
     expected,
   );
 }
 
-function allocateLaunchSequence(file) {
+function allocateLaunchOrder(file, bootId) {
   return withLaunchLogLock(file, (guard) => {
     const counter = join(dirname(file), 'desktop-launch.seq');
     const previous = logStat(counter);
-    const sequence =
-      (readSequence(counter, previous) ?? highestRetainedSequence(file)) + 1;
-    if (!Number.isSafeInteger(sequence))
-      throw new Error('launch sequence exhausted');
+    const stored = readLaunchCounter(counter, previous);
+    const last = stored?.epoch ? stored : retainedLaunchCounter(file);
+    const seq = Math.max(stored?.seq ?? 0, last.seq) + 1;
+    const epoch =
+      bootId !== null && bootId === last.bootId ? last.epoch : last.epoch + 1;
+    if (!Number.isSafeInteger(seq) || !Number.isSafeInteger(epoch))
+      throw new Error('launch order exhausted');
     // Close the fully written replacement before publishing it. An interrupted
     // write leaves the previous high-water mark readable.
     const temporary = `${counter}.${randomUUID()}.tmp`;
@@ -424,7 +458,10 @@ function allocateLaunchSequence(file) {
         (fd, info) => {
           staged = info;
           guard();
-          writeAll(fd, Buffer.from(`${sequence}\n`));
+          writeAll(
+            fd,
+            Buffer.from(JSON.stringify({ seq, bootId, epoch }) + '\n'),
+          );
           fsyncSync(fd);
         },
       );
@@ -434,7 +471,7 @@ function allocateLaunchSequence(file) {
         throw new Error('launch sequence file appeared');
       renameSync(temporary, counter);
       staged = undefined;
-      return sequence;
+      return { seq, epoch };
     } finally {
       if (staged) {
         guard();
@@ -517,16 +554,67 @@ function existingLogPath(dataHome) {
   return undefined;
 }
 
-export function createLaunchLogger(dataHome) {
+let cachedBootId;
+function systemBootId() {
+  if (cachedBootId) return cachedBootId;
+  if (process.platform === 'linux') return (cachedBootId = hostTime().bootId);
+
+  const options = {
+    encoding: 'utf8',
+    timeout: 150,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  };
+  if (process.platform === 'darwin')
+    return (cachedBootId = execFileSync(
+      '/usr/sbin/sysctl',
+      ['-n', 'kern.bootsessionuuid'],
+      options,
+    ).trim());
+  if (process.platform === 'win32') {
+    // The registry boot counter is independent of wall-clock adjustments.
+    const result = execFileSync(
+      systemTool('reg'),
+      [
+        'query',
+        'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters',
+        '/v',
+        'BootId',
+      ],
+      options,
+    );
+    const id = /^\s*BootId\s+REG_DWORD\s+0x([a-f\d]{1,8})\s*$/im.exec(
+      result,
+    )?.[1];
+    if (id) return (cachedBootId = `win-${id.toLowerCase()}`);
+  }
+  return undefined;
+}
+
+function getBootId(readBootId) {
+  try {
+    const id = readBootId();
+    return isBootId(id) ? id : null;
+  } catch {
+    // Without a boot identity the persistent counter provides a fresh epoch.
+    return null;
+  }
+}
+
+export function createLaunchLogger(
+  dataHome,
+  { monotonicNs = () => process.hrtime.bigint(), bootId = systemBootId } = {},
+) {
+  const startedMonoNs = monotonicNs().toString();
   const startedAt = new Date().toISOString();
   const initialFile = existingLogPath(dataHome);
   let launchId,
-    launchSeq,
+    order,
     file = initialFile,
     version;
   if (initialFile) {
     try {
-      launchSeq = allocateLaunchSequence(initialFile);
+      order = allocateLaunchOrder(initialFile, getBootId(bootId));
     } catch {
       // Without an allocated sequence this attempt stays silent.
     }
@@ -542,14 +630,16 @@ export function createLaunchLogger(dataHome) {
       const start = performance.now();
       const write = (phase, details, end = performance.now()) => {
         try {
-          if (!launchSeq || file !== initialFile) return;
+          if (!order || file !== initialFile) return;
           launchId ??= randomUUID();
           const { reason, code, exit_code, signal } = details ?? {};
           const record = safeRecord({
             ts: new Date().toISOString(),
             started_at: startedAt,
             launch_id: launchId,
-            launch_seq: launchSeq,
+            launch_seq: order.seq,
+            boot_epoch: order.epoch,
+            started_mono_ns: startedMonoNs,
             stage,
             phase,
             duration_ms: phase === 'start' ? 0 : Math.floor(end - start),
@@ -684,22 +774,42 @@ function lastLaunchFailure(entries) {
 }
 
 function launchOrder(id, events) {
+  let epoch = 0;
+  let monotonic = 0n;
   let seq = 0;
   let startedAt;
   let firstEvent = events[0].ts;
   for (const event of events) {
+    if (event.boot_epoch) {
+      const ns = BigInt(event.started_mono_ns);
+      if (
+        event.boot_epoch > epoch ||
+        (event.boot_epoch === epoch && ns > monotonic)
+      ) {
+        epoch = event.boot_epoch;
+        monotonic = ns;
+      }
+    }
     seq = Math.max(seq, event.launch_seq ?? 0);
     if (event.started_at && (!startedAt || event.started_at < startedAt))
       startedAt = event.started_at;
     if (event.ts < firstEvent) firstEvent = event.ts;
   }
-  return [seq, startedAt ?? firstEvent, id];
+  return [
+    epoch > 0 ? 1 : 0,
+    epoch,
+    monotonic,
+    seq,
+    Date.parse(startedAt ?? firstEvent),
+    id,
+  ];
 }
 
-function isLaterLaunch([seq, start, id], [otherSeq, otherStart, otherId]) {
-  if (seq !== otherSeq) return seq > otherSeq;
-  if (start !== otherStart) return start > otherStart;
-  return id > otherId;
+function isLaterLaunch(order, previous) {
+  for (let i = 0; i < order.length; i++) {
+    if (order[i] !== previous[i]) return order[i] > previous[i];
+  }
+  return false;
 }
 
 export function readRecentLaunch(file) {

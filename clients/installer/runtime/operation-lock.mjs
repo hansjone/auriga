@@ -32,6 +32,13 @@ export function processAlive(pid) {
 
 const ownerName = /^(\d+)-[0-9a-f-]{36}$/;
 const sleep = new Int32Array(new SharedArrayBuffer(4));
+const lockReleased = (cause) =>
+  Object.assign(
+    new Error('diagnostic lock released while checking its owner', { cause }),
+    {
+      code: 'desktop.lock_released',
+    },
+  );
 
 function retiredOwner(path, name, pid) {
   if (!processAlive(pid)) return true;
@@ -282,14 +289,17 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
       }
       assertLocalPath(path);
       const existing = directoryAt(path);
-      if (bestEffort && !existing)
-        throw new Error('diagnostic lock disappeared');
+      if (bestEffort && !existing) throw lockReleased();
       let entries;
       try {
         entries = readDir(path);
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;
         if (performance.now() - start < waitMs) continue;
+        if (bestEffort) {
+          directoryAt(path);
+          throw lockReleased(error);
+        }
         if (missingTargetRetries > 0) {
           missingTargetRetries--;
           Atomics.wait(sleep, 0, 0, 15);
