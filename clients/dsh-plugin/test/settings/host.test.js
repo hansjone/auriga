@@ -58,10 +58,12 @@ test('the settings probe feeds the desktop diagnostic export using the running D
   const origin = 'https://platform.example.com';
   const connection = brokerFixture();
   const call = connection.ipc.call;
+  const reconnect = Promise.withResolvers();
   let available = false,
     fail = false,
     probeCalls = 0;
   connection.ipc.call = async (command) => {
+    if (command.action === 'reconnect') reconnect.resolve();
     if (command.call?.operation !== 'provider_diagnostic') return call(command);
     probeCalls++;
     return {
@@ -116,6 +118,19 @@ test('the settings probe feeds the desktop diagnostic export using the running D
     reason: 'unavailable',
   });
   assert.equal(probeCalls, 0);
+
+  available = true;
+  connection.transition('unreachable');
+  const recovering = testOrigin(origin);
+  await reconnect.promise;
+  assert.equal(probeCalls, 0);
+  assert.equal(runtime.diagnostics().linkHealth, 'unavailable');
+  connection.transition('authenticated');
+  assert.deepEqual(await recovering, { reachable: true });
+  assert.equal(probeCalls, 1);
+  assert.equal((await exportSnapshot()).linkHealth, 'healthy');
+
+  available = false;
   assert.deepEqual(await testOrigin(origin), { reachable: true });
   const view = JSON.parse((await send(handler, request('state'))).body);
   assert.equal(view.linkHealth, 'degraded');
@@ -159,7 +174,7 @@ test('the settings probe feeds the desktop diagnostic export using the running D
     status: 503,
   });
   assert.equal((await exportSnapshot()).linkHealth, 'degraded');
-  assert.equal(probeCalls, 3);
+  assert.equal(probeCalls, 4);
 });
 
 test('settings diagnostics exposes a bounded summary and only downloads for an admitted same-origin write', async (t) => {

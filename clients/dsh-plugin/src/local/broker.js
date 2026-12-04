@@ -211,7 +211,7 @@ export async function createBroker({
   // Stop consumers immediately on shell invalidation even when the IPC producer
   // never settles. The producer still owns cancellation of its remote work.
   async function pending(
-    /** @type {()=>Promise<any>} */ work,
+    /** @type {(check:()=>void)=>Promise<any>} */ work,
     /** @type {string} */ action,
     /** @type {string} */ id,
     { allowRevisionAdvance = false } = {},
@@ -263,7 +263,7 @@ export async function createBroker({
         }, 30000);
         timer.unref();
         verify();
-        Promise.resolve(work()).then((result) => {
+        Promise.resolve(work(check)).then((result) => {
           try {
             verify();
             resolve(result);
@@ -513,7 +513,11 @@ export async function createBroker({
       )
         throw unavailable('common.conflict');
     },
-    async call(/** @type {string} */ operation, /** @type {any} */ input) {
+    async call(
+      /** @type {string} */ operation,
+      /** @type {any} */ input,
+      /** @type {{onDispatch?:(check:()=>void)=>void}} */ { onDispatch } = {},
+    ) {
       const action = actions.has(operation) ? operation : 'unknown';
       const started = performance.now();
       const anchor = await waitForAuthenticated();
@@ -528,7 +532,10 @@ export async function createBroker({
           command = { ...envelope(), call: { operation, input } };
         validate('ShellAuthBusinessCall', command);
         const result = await pending(
-          () => ipc.call(command),
+          (dispatchFence) => {
+            onDispatch?.(dispatchFence);
+            return ipc.call(command);
+          },
           action,
           command.requestId,
           {
