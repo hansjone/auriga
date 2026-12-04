@@ -842,7 +842,13 @@ async function runTray(root, dirs, socketPath, ownerFd) {
             ['update', 'check', '--root', root],
             60000,
           );
-          const avail = result?.available?.version;
+          const avail =
+            typeof result?.available === 'string' && result.available.trim()
+              ? result.available.trim()
+              : typeof result?.available?.version === 'string' &&
+                  result.available.version.trim()
+                ? result.available.version.trim()
+                : '';
           if (avail)
             notify(`发现新版本 v${avail}，可在托盘菜单点击“立即更新”。`);
           else notify('当前已是最新版本。');

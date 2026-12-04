@@ -25,8 +25,6 @@ const processStartedAt = new Date(
 let cachedBootId = '';
 const checkedDrives = new Set();
 
-/** Only the directly supervised DSH process inherits the launcher's sample.
- * @param {NodeJS.ProcessEnv} env @param {number} parentPid @param {boolean} ipc */
 /** Resolve the launcher-bundled Win32 helper when running under Auriga Desktop.
  * Uses the same trusted AURIGA_DESKTOP_RUNTIME ancestry rules as trust.js.
  * @param {string|undefined} [runtime] */
@@ -66,6 +64,8 @@ function execPackagedWinHelper(args) {
   }
 }
 
+/** Only the directly supervised DSH process inherits the launcher's sample.
+ * @param {NodeJS.ProcessEnv} env @param {number} parentPid @param {boolean} ipc */
 export function desktopHostBootId(env, parentPid, ipc) {
   const id = env.AURIGA_DESKTOP_HOST_BOOT_ID;
   return ipc &&

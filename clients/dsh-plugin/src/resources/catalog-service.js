@@ -1625,17 +1625,17 @@ export function catalogService(options) {
                 ? desktop?.read(who)
                 : (desktop?.readSnapshot?.(who) ?? desktop?.read(who))
             )?.installations.some(
-                (/** @type {any} */ r) =>
-                  desiredState(r.resource) === 'ENABLED' &&
-                  r.state === 'applying' &&
-                  (r.resource.identity.kind !== 'plugin' ||
-                    !items.some(
-                      (item) =>
-                        item.resource.identity.packageId ===
-                          r.resource.identity.packageId &&
-                        item.state !== 'applying',
-                    )),
-              );
+              (/** @type {any} */ r) =>
+                desiredState(r.resource) === 'ENABLED' &&
+                r.state === 'applying' &&
+                (r.resource.identity.kind !== 'plugin' ||
+                  !items.some(
+                    (item) =>
+                      item.resource.identity.packageId ===
+                        r.resource.identity.packageId &&
+                      item.state !== 'applying',
+                  )),
+            );
         } catch (error) {
           if (/** @type {any} */ (error).hostLockOccupied !== true) throw error;
           hostBusy = true;
@@ -1645,33 +1645,43 @@ export function catalogService(options) {
         const intent = typeof waiting === 'object' ? waiting : undefined;
         const restartIds = new Set(intent?.packageIds);
         const restartAvailable = desktopSkillRestartAvailable();
-        synchronized ??= {
-          items: items.map((r) =>
-            r.resource.identity.kind !== 'plugin' &&
-            desiredState(r.resource) === 'ENABLED' &&
-            !r.pluginFailure
-              ? {
-                  ...r,
-                  state: 'applying',
-                  ...(intent && restartIds.has(r.resource.identity.packageId)
-                    ? {
-                        activationRestart:
-                          intent.activationRestartRequestId && !restartAvailable
-                            ? 'unavailable'
-                            : intent.activationRestart,
-                        ...(restartAvailable
-                          ? {
-                              activationRestartRequestId:
-                                intent.activationRestartRequestId,
-                            }
-                          : {}),
-                      }
-                    : {}),
-                }
-              : r,
-          ),
-          reportPending: hostBusy,
-        };
+        // Only overlay "applying" when the host is contended or guardian wait is
+        // active. Lock-free reads (reconcile:false) must keep authoritative state.
+        if (synchronized == null) {
+          if (hostBusy || waiting) {
+            synchronized = {
+              items: items.map((r) =>
+                r.resource.identity.kind !== 'plugin' &&
+                desiredState(r.resource) === 'ENABLED' &&
+                !r.pluginFailure
+                  ? {
+                      ...r,
+                      state: 'applying',
+                      ...(intent &&
+                      restartIds.has(r.resource.identity.packageId)
+                        ? {
+                            activationRestart:
+                              intent.activationRestartRequestId &&
+                              !restartAvailable
+                                ? 'unavailable'
+                                : intent.activationRestart,
+                            ...(restartAvailable
+                              ? {
+                                  activationRestartRequestId:
+                                    intent.activationRestartRequestId,
+                                }
+                              : {}),
+                          }
+                        : {}),
+                    }
+                  : r,
+              ),
+              reportPending: hostBusy,
+            };
+          } else {
+            synchronized = { items, reportPending: false };
+          }
+        }
         // User-controlled waiting can last hours; explicit reads still refresh immediately.
         fastFollow = hostBusy || waiting === true || localApplying;
         // A contended writer is not progress: avoid hammering the guardian and

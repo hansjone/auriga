@@ -68,7 +68,10 @@ export function desktopSkills({ home, time = hostTime }) {
     const bytes = readFileSync(file);
     if (bytes[0] !== 123 || sha(bytes) !== 'sha256:' + name) {
       const entry = { stamp, kind: /** @type {'other'} */ ('other') };
-      if (cacheIndex.size >= 4096) cacheIndex.delete(cacheIndex.keys().next().value);
+      if (cacheIndex.size >= 4096) {
+        const oldest = cacheIndex.keys().next().value;
+        if (oldest !== undefined) cacheIndex.delete(oldest);
+      }
       cacheIndex.set(name, entry);
       return entry;
     }
@@ -77,21 +80,34 @@ export function desktopSkills({ home, time = hostTime }) {
       parsed = parseStrictJson(bytes, true);
     } catch {
       const entry = { stamp, kind: /** @type {'other'} */ ('other') };
-      if (cacheIndex.size >= 4096) cacheIndex.delete(cacheIndex.keys().next().value);
+      if (cacheIndex.size >= 4096) {
+        const oldest = cacheIndex.keys().next().value;
+        if (oldest !== undefined) cacheIndex.delete(oldest);
+      }
       cacheIndex.set(name, entry);
       return entry;
     }
     /** @type {'ledger'|'revocation'|'other'} */
     let kind = 'other';
-    if (schemaValid('unified', 'UnifiedLedgerFile', parsed) && same(who, parsed))
+    if (
+      schemaValid('unified', 'UnifiedLedgerFile', parsed) &&
+      same(who, parsed)
+    )
       kind = 'ledger';
     else if (
       schemaValid('signatures', 'RevocationList', parsed) &&
       parsed.tenantId === who.tenantId
     )
       kind = 'revocation';
-    const entry = { stamp, kind, ...(kind !== 'other' ? { value: parsed } : {}) };
-    if (cacheIndex.size >= 4096) cacheIndex.delete(cacheIndex.keys().next().value);
+    const entry = {
+      stamp,
+      kind,
+      ...(kind !== 'other' ? { value: parsed } : {}),
+    };
+    if (cacheIndex.size >= 4096) {
+      const oldest = cacheIndex.keys().next().value;
+      if (oldest !== undefined) cacheIndex.delete(oldest);
+    }
     cacheIndex.set(name, entry);
     return entry;
   }

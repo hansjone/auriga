@@ -3509,7 +3509,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 method: 'POST',
                 headers: {
                   'content-type': 'application/json',
-                  ...(currentShell.csrf ? { 'x-auriga-csrf': currentShell.csrf } : {}),
+                  ...(currentShell.csrf
+                    ? { 'x-auriga-csrf': currentShell.csrf }
+                    : {}),
                 },
                 body: JSON.stringify({ action: 'reconnect' }),
               })
@@ -6610,7 +6612,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   'div',
                   {
                     className: 'auriga-row',
-                    style: { justifyContent: 'space-between', flexWrap: 'wrap', marginTop: '8px' },
+                    style: {
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      marginTop: '8px',
+                    },
                   },
                   h(
                     'p',

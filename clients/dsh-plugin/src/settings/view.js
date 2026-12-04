@@ -2760,10 +2760,11 @@ export function createSettingsView(
                           : null,
                       desktop: state?.desktop
                         ? {
-                            version: state.desktop.version ?? null,
+                            currentVersion:
+                              state.desktop.currentVersion ?? null,
                             pendingVersion:
                               state.desktop.pendingVersion ?? null,
-                            updateStage: state.desktop.stage ?? null,
+                            updateStage: state.desktop.phase ?? null,
                             updateError: state.desktop.error ?? null,
                             restartRequired: Boolean(
                               state.desktop.restartRequired,

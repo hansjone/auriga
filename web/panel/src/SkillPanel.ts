@@ -447,16 +447,22 @@ export class SkillPanel {
     }
     const id = packageId ?? row?.resource.identity.packageId;
     if (!id) return;
-    if (row && row.state !== 'failed' && row.state !== 'applying') {
-      this.pluginActionErrors.delete(id);
-      return;
-    }
     const local = this.pluginActionErrors.get(id);
     if (
       !local ||
       (versionId && local.versionId && local.versionId !== versionId)
     )
       return;
+    // Keep upgrade/action failures until retry, success for that version, or
+    // the server itself reports failed — do not clear when the row stays applied.
+    if (
+      row &&
+      row.state === 'applied' &&
+      row.resource.identity.versionId === local.versionId
+    ) {
+      this.pluginActionErrors.delete(id);
+      return;
+    }
     card.append(
       this.badge(pluginFailureHeadline({ reason: local.reason }, !this.zh)),
     );
@@ -522,18 +528,19 @@ export class SkillPanel {
   }
 
   private async exportDiagnosticsBundle() {
+    // Resource-scoped context.fetch rewrites absolute settings paths under
+    // /auriga/resources/; use the page fetch for the settings host only.
+    const pageFetch = globalThis.fetch?.bind(globalThis);
+    if (!pageFetch) return;
     try {
-      const response = await (this.context.fetch ?? fetch)(
-        '/auriga/settings/diagnostics/export',
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-auriga-settings': '1',
-          },
-          body: '{}',
+      const response = await pageFetch('/auriga/settings/diagnostics/export', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-auriga-settings': '1',
         },
-      );
+        body: '{}',
+      });
       if (!response.ok) return;
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -545,30 +552,6 @@ export class SkillPanel {
     } catch {
       /* ignore transient export failures */
     }
-  }
-
-  private async requestDesktopRestart(button: HTMLButtonElement) {
-    button.disabled = true;
-    try {
-      const response = await (this.context.fetch ?? fetch)(
-        '/auriga/settings/desktop',
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-auriga-settings': '1',
-          },
-          body: JSON.stringify({ action: 'restart' }),
-        },
-      );
-      if (response.ok) {
-        button.textContent = this.text('正在重启…', 'Restarting…');
-        return;
-      }
-    } catch {
-      /* fallback to manual restart hint */
-    }
-    button.disabled = false;
   }
 
   private syncPluginProgress() {
@@ -625,21 +608,10 @@ export class SkillPanel {
       slot.querySelector('progress')!.hidden = isPendingRestart;
       const label = slot.querySelector('span')!;
       if (label.textContent !== text) label.textContent = text;
-      const existingRestart = slot.querySelector<HTMLButtonElement>(
-        '.resource-plugin-restart-btn',
-      );
-      if (isPendingRestart && this.desktop) {
-        if (!existingRestart) {
-          const btn = this.button(
-            this.text('立即重启生效', 'Restart now'),
-            () => void this.requestDesktopRestart(btn),
-          );
-          btn.className = 'secondary resource-plugin-restart-btn';
-          slot.append(btn);
-        }
-      } else {
-        existingRestart?.remove();
-      }
+      // Plugin pending_restart needs a full DSH relaunch; the desktop updater
+      // restart endpoint only accepts a pending Desktop package, so do not offer
+      // a button that calls the wrong capability.
+      slot.querySelector('.resource-plugin-restart-btn')?.remove();
     }
   }
 
@@ -1052,7 +1024,7 @@ export class SkillPanel {
     key: string = crypto.randomUUID(),
     kind: 'plugin' | 'skill' = this.kind,
     upgrade = false,
-  ) {
+  ): Promise<void> | undefined {
     if (this.pending || this.actionsBlocked) return;
     if (kind === 'plugin') {
       const row = this.installation(packageId);
@@ -1082,7 +1054,7 @@ export class SkillPanel {
     const trackSkill = kind === 'skill' && action === 'install';
     if (trackSkill) this.skillInstallRequest = packageId;
     if (kind === 'plugin') this.pluginActionErrors.delete(packageId);
-    void this.run(async () => {
+    return this.run(async () => {
       this.confirmation = undefined;
       const old = this.installation(packageId);
       const input = {
@@ -2832,7 +2804,7 @@ export class SkillPanel {
         : row?.resource.identity.version;
     top.append(
       resourceHeading(entry.name, this.kind, this.label, {
-        id: row?.resource.identity.id ?? local?.id ?? entry.name,
+        id: row?.resource.identity.packageId ?? local?.id ?? entry.name,
         category: local?.provider,
       }),
       element('span', version, 'resource-version-label'),
@@ -3141,9 +3113,10 @@ export class SkillPanel {
               `Update all (${upgradablePlugins.length})`,
             ),
             () => {
-              for (const pack of upgradablePlugins) {
-                if (pack.defaultVersionId)
-                  this.action(
+              void (async () => {
+                for (const pack of upgradablePlugins) {
+                  if (!pack.defaultVersionId) continue;
+                  await this.action(
                     pack.id,
                     pack.defaultVersionId,
                     'install',
@@ -3152,7 +3125,8 @@ export class SkillPanel {
                     'plugin',
                     true,
                   );
-              }
+                }
+              })();
             },
             this.actionsBlocked,
           );
