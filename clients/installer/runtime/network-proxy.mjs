@@ -29,12 +29,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import net, { BlockList, isIP } from 'node:net';
 import tls from 'node:tls';
 import { Readable } from 'node:stream';
+import { systemTool } from './system-tools.mjs';
 
 export const PROXY_SCHEMA_VERSION = 1;
 export const MAX_PROXY_RULES = 200;
@@ -405,8 +407,11 @@ export function validateProxyConfig(
   if (schemaVersion !== PROXY_SCHEMA_VERSION) {
     throw proxyError('invalidSettings', '不支持的代理配置版本');
   }
-  if (obj.mode !== 'direct' && obj.mode !== 'proxy') {
-    throw proxyError('invalidSettings', '代理模式必须为 direct 或 proxy');
+  if (obj.mode !== 'direct' && obj.mode !== 'proxy' && obj.mode !== 'system') {
+    throw proxyError(
+      'invalidSettings',
+      '代理模式必须为 direct、proxy 或 system',
+    );
   }
 
   const rawGlobal =
@@ -563,25 +568,215 @@ export function matchesPattern(targetHost, pattern) {
   return host === pattern;
 }
 
+// ------------------------------------------------------------ system proxy
+
+const WINDOWS_INTERNET_SETTINGS_KEY =
+  'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+const SYSTEM_PROXY_CACHE_TTL_MS = 5000;
+let systemProxyCache = { expiresAt: 0, value: null };
+
+function safeNormalizeSystemProxyUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `http://${trimmed}`;
+  try {
+    return normalizeProxyUrl(withScheme, { optional: true });
+  } catch {
+    return '';
+  }
+}
+
+export function parseWindowsProxyServer(raw) {
+  const result = { httpProxy: '', httpsProxy: '', globalProxy: '' };
+  if (typeof raw !== 'string' || !raw.trim()) return result;
+  const trimmed = raw.trim();
+  if (!trimmed.includes('=')) {
+    const normalized = safeNormalizeSystemProxyUrl(trimmed);
+    if (normalized) {
+      result.globalProxy = normalized;
+      result.httpProxy = normalized;
+      result.httpsProxy = normalized;
+    }
+    return result;
+  }
+  for (const part of trimmed.split(';')) {
+    const seg = part.trim();
+    if (!seg) continue;
+    const eq = seg.indexOf('=');
+    if (eq <= 0) continue;
+    const proto = seg.slice(0, eq).trim().toLowerCase();
+    const addr = seg.slice(eq + 1).trim();
+    const normalized = safeNormalizeSystemProxyUrl(addr);
+    if (!normalized) continue;
+    if (proto === 'http') result.httpProxy = normalized;
+    else if (proto === 'https') result.httpsProxy = normalized;
+  }
+  result.globalProxy = result.httpsProxy || result.httpProxy || '';
+  return result;
+}
+
+export function parseWindowsProxyOverride(raw) {
+  const noProxy = [];
+  let bypassLocal = false;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { noProxy, bypassLocal };
+  }
+  const seen = new Set();
+  for (const token of raw.split(/[;,]/)) {
+    const item = token.trim();
+    if (!item) continue;
+    if (item.toLowerCase() === '<local>') {
+      bypassLocal = true;
+      continue;
+    }
+    try {
+      const normalized = normalizeMatchPattern(item);
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        noProxy.push(normalized);
+      }
+    } catch {
+      /* ignore Windows-specific wildcard entries that cannot map to a pattern */
+    }
+  }
+  return { noProxy, bypassLocal };
+}
+
+function queryWindowsInternetSettings() {
+  const res = spawnSync(
+    systemTool('reg'),
+    ['query', WINDOWS_INTERNET_SETTINGS_KEY],
+    { encoding: 'utf8', windowsHide: true, timeout: 2000 },
+  );
+  if (res.error || res.status !== 0 || !res.stdout) return null;
+  let proxyEnable = false;
+  let proxyServer = '';
+  let proxyOverride = '';
+  for (const line of res.stdout.split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Za-z0-9_]+)\s+REG_[A-Z_]+\s+(.*)$/);
+    if (!m) continue;
+    const [, name, val] = m;
+    const lower = name.toLowerCase();
+    if (lower === 'proxyenable') {
+      const parsed = Number.parseInt(val.trim(), 16);
+      proxyEnable = Number.isFinite(parsed) ? parsed !== 0 : val.trim() === '1';
+    } else if (lower === 'proxyserver') {
+      proxyServer = val.trim();
+    } else if (lower === 'proxyoverride') {
+      proxyOverride = val.trim();
+    }
+  }
+  return { proxyEnable, proxyServer, proxyOverride };
+}
+
+function readEnvProxy(env) {
+  if (!env || typeof env !== 'object') return null;
+  const pick = (name) => {
+    for (const [k, v] of Object.entries(env)) {
+      if (k.toLowerCase() === name && typeof v === 'string' && v.trim()) {
+        return v.trim();
+      }
+    }
+    return '';
+  };
+  const httpsProxy = safeNormalizeSystemProxyUrl(pick('https_proxy'));
+  const httpProxy = safeNormalizeSystemProxyUrl(pick('http_proxy'));
+  const globalProxy = httpsProxy || httpProxy;
+  if (!globalProxy) return null;
+  const { noProxy, bypassLocal } = parseWindowsProxyOverride(pick('no_proxy'));
+  return {
+    enabled: true,
+    httpProxy: httpProxy || globalProxy,
+    httpsProxy: httpsProxy || globalProxy,
+    globalProxy,
+    noProxy,
+    bypassLocal,
+    source: 'env',
+  };
+}
+
+/**
+ * Read OS / environment proxy settings for `mode: 'system'`.
+ * On Windows, queries HKCU\...\Internet Settings (ProxyEnable/ProxyServer/ProxyOverride)
+ * and falls back to HTTP_PROXY/HTTPS_PROXY/NO_PROXY environment variables when enabled.
+ */
+export function readSystemProxy({
+  platform = process.platform,
+  env = process.env,
+  readRegistry,
+  allowEnvFallback = true,
+} = {}) {
+  if (platform === 'win32') {
+    let reg = null;
+    try {
+      reg = (readRegistry ?? queryWindowsInternetSettings)();
+    } catch {
+      reg = null;
+    }
+    if (reg && reg.proxyEnable) {
+      const parsed = parseWindowsProxyServer(reg.proxyServer);
+      if (parsed.globalProxy || parsed.httpProxy || parsed.httpsProxy) {
+        const { noProxy, bypassLocal } = parseWindowsProxyOverride(
+          reg.proxyOverride,
+        );
+        return {
+          enabled: true,
+          ...parsed,
+          noProxy,
+          bypassLocal,
+          source: 'windows_registry',
+        };
+      }
+    }
+  }
+  if (allowEnvFallback) {
+    const envProxy = readEnvProxy(env);
+    if (envProxy) return envProxy;
+  }
+  return {
+    enabled: false,
+    httpProxy: '',
+    httpsProxy: '',
+    globalProxy: '',
+    noProxy: [],
+    bypassLocal: false,
+    source: 'none',
+  };
+}
+
+function getCachedSystemProxy() {
+  const now = Date.now();
+  if (systemProxyCache.value && now < systemProxyCache.expiresAt) {
+    return systemProxyCache.value;
+  }
+  const value = readSystemProxy();
+  systemProxyCache = { expiresAt: now + SYSTEM_PROXY_CACHE_TTL_MS, value };
+  return value;
+}
+
 /**
  * Deterministic proxy resolution:
  *  1) Built-in loopback -> direct (cannot be overridden)
  *  2) mode === 'direct' -> direct
  *  3) rules (ordered, enabled only, first match wins)
  *  4) noProxy -> direct
- *  5) globalProxy -> proxy (if set) else direct
+ *  5) mode === 'system' -> OS / env proxy (respecting bypassLocal & system noProxy)
+ *  6) globalProxy -> proxy (if set) else direct
  *
  * @param {string} targetHost
  * @param {number | undefined} targetPort
  * @param {ReturnType<typeof validateProxyConfig>} config
- * @param {{ selfPort?: number }} [options]
+ * @param {{ selfPort?: number, protocol?: string, systemProxy?: ReturnType<typeof readSystemProxy> }} [options]
  * @returns {{ action: 'direct' | 'proxy', proxy: string, matchedBy: string, ruleId?: string }}
  */
 export function resolveProxy(
   targetHost,
   targetPort,
   config,
-  { selfPort } = {},
+  { selfPort, protocol = 'https:', systemProxy } = {},
 ) {
   const host = bareHost(targetHost).toLowerCase().replace(/\.+$/, '');
 
@@ -592,7 +787,7 @@ export function resolveProxy(
   if (isLoopbackHost(host)) {
     return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
   }
-  if (!config || config.mode !== 'proxy') {
+  if (!config || (config.mode !== 'proxy' && config.mode !== 'system')) {
     return { action: 'direct', proxy: '', matchedBy: 'mode_direct' };
   }
 
@@ -638,6 +833,38 @@ export function resolveProxy(
         matchedBy: `noProxy:${entry}`,
       };
     }
+  }
+
+  if (config.mode === 'system') {
+    const sys = systemProxy ?? getCachedSystemProxy();
+    if (!sys?.enabled) {
+      return { action: 'direct', proxy: '', matchedBy: 'system_direct' };
+    }
+    if (sys.bypassLocal && !host.includes('.') && !isIP(host)) {
+      return { action: 'direct', proxy: '', matchedBy: 'system_bypass_local' };
+    }
+    for (const entry of sys.noProxy ?? []) {
+      if (matchesPattern(host, entry)) {
+        return {
+          action: 'direct',
+          proxy: '',
+          matchedBy: `system_noProxy:${entry}`,
+        };
+      }
+    }
+    const isSecure = protocol === 'https:' || protocol === 'wss:';
+    const chosen = isSecure
+      ? sys.httpsProxy || sys.globalProxy || sys.httpProxy
+      : sys.httpProxy || sys.globalProxy || sys.httpsProxy;
+    if (chosen) {
+      checkLoop(chosen);
+      return {
+        action: 'proxy',
+        proxy: chosen,
+        matchedBy: 'systemProxy',
+      };
+    }
+    return { action: 'direct', proxy: '', matchedBy: 'system_direct' };
   }
 
   if (config.globalProxy) {
@@ -1052,6 +1279,7 @@ export async function startLocalProxyServer({
       try {
         decision = resolveProxy(targetHost, targetPort, getConfig(), {
           selfPort,
+          protocol: target.protocol,
         });
       } catch (err) {
         clientRes.writeHead(502, { 'content-type': 'text/plain' });
@@ -1181,6 +1409,7 @@ export async function startLocalProxyServer({
       try {
         decision = resolveProxy(targetHost, targetPort, getConfig(), {
           selfPort,
+          protocol: 'https:',
         });
       } catch {
         clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
@@ -1371,7 +1600,9 @@ export function resolveWsProxyAgent(urlStr, getConfig, tlsOpts = {}) {
   const parsed = new URL(urlStr);
   const isTls = parsed.protocol === 'wss:' || parsed.protocol === 'https:';
   const port = parsed.port ? Number(parsed.port) : isTls ? 443 : 80;
-  const decision = resolveProxy(bareHost(parsed.hostname), port, getConfig());
+  const decision = resolveProxy(bareHost(parsed.hostname), port, getConfig(), {
+    protocol: parsed.protocol,
+  });
   if (decision.action === 'direct') {
     return isTls
       ? createDirectHttpsAgent({
@@ -1512,7 +1743,9 @@ export function createControlledFetch(getConfig) {
       headers['content-length'] = String(bodyBuf.length);
     }
 
-    const decision = resolveProxy(targetHost, port, getConfig());
+    const decision = resolveProxy(targetHost, port, getConfig(), {
+      protocol: url.protocol,
+    });
 
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -1707,7 +1940,9 @@ export async function testProxyTarget(
       ? 443
       : 80;
   const config = getConfig();
-  const decision = resolveProxy(bareHost(url.hostname), port, config);
+  const decision = resolveProxy(bareHost(url.hostname), port, config, {
+    protocol: url.protocol,
+  });
   const redactedProxy = decision.proxy
     ? maskProxyUrl(decision.proxy).display
     : '';

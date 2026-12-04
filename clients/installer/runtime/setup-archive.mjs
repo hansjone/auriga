@@ -81,7 +81,7 @@ export function unpackSetup(file, output) {
     if (destination !== undefined) closeSync(destination);
     if (!verified && destination !== undefined) {
       try {
-        rmSync(output, { force: true });
+        rmSync(output, { force: true, maxRetries: 10, retryDelay: 200 });
       } catch {
         /* best effort cleanup of corrupt output */
       }

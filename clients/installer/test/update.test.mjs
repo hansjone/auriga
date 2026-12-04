@@ -34,6 +34,7 @@ import {
   platformUrl,
   applyPending,
   approvePending,
+  updateLogPath,
 } from '../runtime/update.mjs';
 import {
   install,
@@ -1140,8 +1141,8 @@ for (const failure of ['interrupted', 'temporary', 'persistent', 'smoke']) {
         saved.failure.code,
         failure === 'smoke' ? 'desktop.smoke_failed' : 'EPERM',
       );
-      const log = readFileSync(join(f.root, 'desktop-update.log'), 'utf8');
-      assert.doesNotMatch(log, /private|token=/);
+      const log = readFileSync(updateLogPath(f.root), 'utf8');
+      assert.doesNotMatch(log, /token=|private-content|private-user-path/);
       await applyPending(f.root, {
         ...options,
         smoke: () => {},
@@ -1498,17 +1499,21 @@ test('each extraction retry rechecks the durable archive hash', async (t) => {
   assert.equal(existsSync(join(f.root, 'desktop-pending')), false);
 });
 
-test('update diagnostics rotate at 256 KiB and uninstall removes both files', async (t) => {
+test('update diagnostics rotate at 256 KiB and uninstall removes legacy root logs', async (t) => {
   const f = fixture(t);
-  const log = join(f.root, 'desktop-update.log');
+  const log = updateLogPath(f.root);
+  mkdirSync(join(f.dataHome, 'auriga', 'logs'), { recursive: true });
   writeFileSync(log, 'x'.repeat(256 * 1024));
   await pausePending(f);
   assert.equal(readFileSync(log + '.1').length, 256 * 1024);
   assert.ok(readFileSync(log).length < 256 * 1024);
   assert.equal(existsSync(log + '.2'), false);
+  const rootLog = join(f.root, 'desktop-update.log');
+  writeFileSync(rootLog, 'legacy');
+  writeFileSync(rootLog + '.1', 'legacy-old');
   uninstall({ root: f.root });
-  assert.equal(existsSync(log), false);
-  assert.equal(existsSync(log + '.1'), false);
+  assert.equal(existsSync(rootLog), false);
+  assert.equal(existsSync(rootLog + '.1'), false);
 });
 
 test('defer queue rename retries transient EPERM and keeps resume if publish still fails', async (t) => {
@@ -1632,7 +1637,7 @@ test('resume cleanup failure preserves original error and releases the transfer 
   unlock();
   assert.equal(updater.status().busy, false);
   assert.match(
-    readFileSync(join(f.root, 'desktop-update.log'), 'utf8'),
+    readFileSync(updateLogPath(f.root), 'utf8'),
     /"phase":"cleanup-failed".*"code":"EPERM"/,
   );
 });

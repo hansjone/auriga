@@ -18,7 +18,12 @@ test('tray automatic download completion stays silent and schedules retry', () =
   assert.match(download, /if \(background\) ScheduleUpdateRetry\(\);/);
   assert.match(
     download,
-    /if \(notifyUser\) ShowPreparationFailure\(stage, code\);/,
+    /if \(notifyUser\) ShowPreparationFailure\(stage, code, error\);/,
+  );
+  assert.match(
+    download,
+    /new StringBuilder\(\)[\s\S]*?Desktop\.AppendBoundedError\(stderrBuf, e\.Data, 4096\)/,
+    'DownloadUpdate must accumulate bounded stderr via AppendBoundedError',
   );
   assert.match(download, /if \(notifyUser\) ShowPreparedUpdate\(\);/);
   assert.match(
@@ -38,6 +43,21 @@ test('tray automatic download completion stays silent and schedules retry', () =
     source,
     /if \(busy \|\| updateApplying \|\| restarting \|\| exiting\) return;\s*checkTimer\.Interval = 6 \* 3600 \* 1000;/,
   );
+  assert.match(
+    source,
+    /if \(readyShown\) return;/,
+    'ProgressForm.ShowReady must be idempotent',
+  );
+  assert.match(
+    source,
+    /bool hadRunningLauncher = launcher != null && !launcher\.HasExited;[\s\S]*?if \(!hadRunningLauncher\)/,
+    'RestartForUpdate must guard against racing freshly spawned launcher',
+  );
+  assert.match(
+    source,
+    /NodeSupportsSystemCa\(string nodePath\)[\s\S]*?--use-system-ca/,
+    'NodeStart must attach --use-system-ca for Node 24+',
+  );
 });
 
 // Compile the actual production methods, not JS translations. Infrastructure is
@@ -48,6 +68,14 @@ function method(name) {
   const next = source.indexOf('\n    void ', start + 1);
   assert.notEqual(next, -1, `missing next method after ${name}`);
   return source.slice(start, next);
+}
+
+function staticMethod(name) {
+  const start = source.indexOf(`    public static void ${name}(`);
+  assert.notEqual(start, -1, `missing production static method ${name}`);
+  const end = source.indexOf('\n    }', start + 1);
+  assert.notEqual(end, -1, `missing closing brace for ${name}`);
+  return source.slice(start, end + 6);
 }
 
 test(
@@ -62,6 +90,7 @@ test(
       `
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading;
 class Timer { public int Interval; }
 class ThreadPool {
@@ -76,6 +105,7 @@ class Desktop {
  public static bool Flag(Dictionary<string,object> d,string k) { return d != null && d.ContainsKey(k) && d[k] is bool && (bool)d[k]; }
  public static string Str(Dictionary<string,object> d,string k) { return d != null && d.ContainsKey(k) ? d[k] as string : null; }
  public static string Quote(string s) { return s; }
+ ${staticMethod('AppendBoundedError')}
  public static Dictionary<string,object> RunJson(string r,string a,out string e, Action start) { Workers++; start(); e = "stub failure"; return Result; }
 }
 enum MessageBoxButtons { OK, YesNo }
@@ -172,8 +202,22 @@ class Harness {
   Assert(h.downloadForm==progress && ProgressForm.Created==forms && progress.ReadyVersion=="2.0","completion must switch the existing window in place");
   progress.Close();
   Assert(h.Restarts==0,"deferring restart must not restart the app");
-  h.ShowPreparationFailure("extract","EPERM");
+  h.ShowPreparationFailure("extract","EPERM","tar failed: access denied");
   Assert(MessageBox.Last.Contains("EPERM / extract") && !MessageBox.Last.Contains("下载"),"extraction failure was reported as a download failure");
+  Assert(MessageBox.Last.Contains("tar failed: access denied") && MessageBox.Last.Contains("日志目录"),"failure dialog must include error detail and log directory");
+  // Regression: 4094/4095/4096-char stderr boundary must never throw ArgumentOutOfRangeException on CRLF.
+  var b4095 = new StringBuilder(new string('a', 4095));
+  Desktop.AppendBoundedError(b4095, "next line", 4096);
+  Assert(b4095.Length == 4095, "4095-char buffer must not overflow on newline");
+  var b4094 = new StringBuilder(new string('a', 4094));
+  Desktop.AppendBoundedError(b4094, "next line", 4096);
+  Assert(b4094.Length <= 4096, "4094-char buffer must stay within maxChars");
+  var b4093 = new StringBuilder(new string('a', 4093));
+  Desktop.AppendBoundedError(b4093, "abcdef", 4096);
+  Assert(b4093.Length == 4096 && b4093.ToString().EndsWith("a"), "4093-char buffer should truncate remaining text cleanly");
+  var b4096 = new StringBuilder(new string('a', 4096));
+  Desktop.AppendBoundedError(b4096, "overflow", 4096);
+  Assert(b4096.Length == 4096, "4096-char buffer must ignore extra lines");
   Console.WriteLine("PASS: retry cap; download reuse; manual intent; background policy; silent retry");
  }
 }
