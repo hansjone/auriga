@@ -715,6 +715,27 @@ test('an uncompleted confirmed launch leaves an earlier uncertain failure visibl
   });
 });
 
+test('a confirmed completion still supersedes an older uncertain failure after another launch starts', (t) => {
+  const home = tempBase(t);
+  const file = launchLogPath(home);
+  createLaunchLogger(home, { bootId: () => null }).start('launch_failed')(
+    'fail',
+    { reason: 'instance_running' },
+  );
+  createKnownLaunchLogger(home).start('launch_complete')('ok');
+  createKnownLaunchLogger(home).start('singleton', 'version_lock');
+  const latestStart = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+
+  assert.deepEqual(readRecentLaunch(file), {
+    launch_id: latestStart.launch_id,
+    stages: [latestStart],
+    lastFailure: null,
+    orderUncertain: true,
+  });
+});
+
 test('a completed launch supersedes an uncertain failure and retains its recovered stage failure', (t) => {
   const { home, log, file } = fixture(t);
   log.start('pending_update')('fail', { reason: 'update_failed' });

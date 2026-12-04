@@ -833,6 +833,7 @@ export function readRecentLaunch(file) {
   }
   let latestCertain, latestCertainFailure;
   let latestUncertain, latestUncertainFailure, latestLegacy;
+  let latestCertainCompletedIndex = -1;
   let hasUnknownBoot = false;
   for (const [id, attempt] of attempts) {
     const { entries, position, lastFailureIndex } = attempt;
@@ -840,6 +841,8 @@ export function readRecentLaunch(file) {
     const summary = { ...attempt, failure };
     const certainOrder = certainLaunchOrder(id, entries);
     if (certainOrder) {
+      if (attempt.completedIndex > latestCertainCompletedIndex)
+        latestCertainCompletedIndex = attempt.completedIndex;
       if (!latestCertain || isLaterLaunch(certainOrder, latestCertain.order))
         latestCertain = { ...summary, order: certainOrder };
       if (
@@ -877,8 +880,7 @@ export function readRecentLaunch(file) {
       (!latestCertainFailure ||
         latestUncertainFailure.lastFailureIndex >
           latestCertainFailure.lastFailureIndex) &&
-      latestUncertainFailure.lastFailureIndex >
-        (latestCertain?.completedIndex ?? -1)
+      latestUncertainFailure.lastFailureIndex > latestCertainCompletedIndex
         ? latestUncertainFailure
         : (latestCertain ?? latestUncertainFailure ?? latestUncertain);
   }
