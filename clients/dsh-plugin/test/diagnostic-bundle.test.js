@@ -35,6 +35,26 @@ async function fixture(t) {
   return { root, dirs };
 }
 
+test('bundle archives a tray startup failure on the first line after a UTF-8 BOM', async (t) => {
+  const { dirs } = await fixture(t);
+  await writeFile(
+    join(dirs.desktop, 'desktop-tray.log'),
+    '\uFEFF2026-12-04 09:01:00 launcher start failed: hidden-launch-details\r\n',
+  );
+  const { zip } = await createDiagnosticBundle({
+    directories: dirs,
+    snapshot: {},
+  });
+  const files = unzip(zip);
+  assert.deepEqual(JSON.parse(files.get('desktop-tray.log')), {
+    ts: '2026-12-04 09:01:00',
+    level: 'WARN',
+    event: 'launcher_error',
+    reason: 'start_failed',
+  });
+  assert.equal(zip.includes('hidden-launch-details'), false);
+});
+
 test('bundle archives bounded tails and rotations for multiple sources with valid ZIP and manifest hashes', async (t) => {
   const { dirs } = await fixture(t);
   const secrets = [

@@ -42,6 +42,57 @@ async function fixture(t, legacy = false, platformOrigin = '') {
   return { runtime, connection, req, directory };
 }
 
+test('provider diagnostics ignore a late success after the shell loses its connection', async (t) => {
+  for (const recover of [false, true]) {
+    await t.test(
+      recover
+        ? 'same session recovers before the reply'
+        : 'shell stays unreachable',
+      async (t) => {
+        const { runtime, connection } = await fixture(t);
+        const entered = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        const original = connection.ipc.call;
+        connection.ipc.call = async (command) => {
+          if (command.call?.operation !== 'provider_diagnostic')
+            return original(command);
+          entered.resolve();
+          await release.promise;
+          return {
+            requestId: command.requestId,
+            operation: command.call.operation,
+            output: { statusCode: 200, body: { available: true } },
+          };
+        };
+        const authorization = runtime.broker.state.authorization();
+        const pending = runtime.probeProvider();
+        await entered.promise;
+        connection.transition('unreachable');
+        if (recover) connection.transition('authenticated');
+        const expected = recover ? 'unverified' : 'unavailable';
+        assert.equal(runtime.broker.state.authorization(), authorization);
+        assert.equal(runtime.diagnostics().linkHealth, expected);
+        release.resolve();
+        assert.deepEqual(await pending, {
+          statusCode: 200,
+          body: { available: true },
+        });
+        assert.equal(runtime.diagnostics().linkHealth, expected);
+        assert.equal(runtime.baseTools.getState().reachable, null);
+        assert.equal(
+          runtime
+            .diagnostics()
+            .recentEvents.some(
+              (event) =>
+                event.stage === 'link_health' && event.state === 'healthy',
+            ),
+          false,
+        );
+      },
+    );
+  }
+});
+
 test('required Desktop updates block broker business and credentials while shell status and cleanup remain available', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'auriga-required-update-'));
   const savedRoot = process.env.AURIGA_DESKTOP_ROOT;

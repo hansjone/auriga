@@ -42,14 +42,19 @@ test('the settings probe feeds the desktop diagnostic export using the running D
     JSON.stringify({ current: 'desktop-new' }),
   );
   const manifest = join(running, 'manifest.json');
-  await writeFile(
-    manifest,
-    JSON.stringify({
-      bundleVersion: '1.2.3',
-      upstream: { name: '@deepseek-ai/dsh', version: '0.2.1-rc.3' },
-      plugin: { name: 'auriga-dsh', version: '0.1.17' },
-    }),
-  );
+  const manifestJson = JSON.stringify({
+    bundleVersion: '1.2.3',
+    upstream: { name: '@deepseek-ai/dsh', version: '0.2.1-rc.3' },
+    plugin: { name: 'auriga-dsh', version: '0.1.17' },
+    files: Object.fromEntries(
+      Array.from({ length: 4096 }, (_, i) => [
+        'upstream/node_modules/module-' + i + '/index.js',
+        'a'.repeat(64),
+      ]),
+    ),
+  });
+  assert.ok(Buffer.byteLength(manifestJson) > 256 * 1024);
+  await writeFile(manifest, manifestJson);
   const origin = 'https://platform.example.com';
   const connection = brokerFixture();
   const call = connection.ipc.call;

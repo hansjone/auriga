@@ -731,9 +731,22 @@ export async function createConnectRuntime({
   /** @param {{signal?:AbortSignal,check?:()=>void}} [options] */
   async function probeProvider({ signal, check } = {}) {
     const started = performance.now();
-    const authorization = broker.state.authorization?.();
-    const stillCurrent = () =>
-      !closed && broker.state.authorization?.() === authorization;
+    let probeFence = check;
+    try {
+      probeFence ??= broker.state.fence();
+    } catch {
+      // Settings probes can wait for broker recovery, but may only publish
+      // health for the authenticated shell generation they started in.
+    }
+    const stillCurrent = () => {
+      if (closed || !probeFence) return false;
+      try {
+        probeFence();
+        return true;
+      } catch {
+        return false;
+      }
+    };
     let result;
     try {
       result = await broker.call('provider_diagnostic', {});

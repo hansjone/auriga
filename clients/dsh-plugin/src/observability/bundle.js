@@ -109,7 +109,7 @@ export async function desktopDiagnosticVersions({
     const expected = await checkedPath(path, false);
     const { file, info } = await openChecked(path, expected);
     try {
-      if (info.size > 128 * 1024) return {};
+      if (info.size > 2 * MiB) return {};
       const buffer = Buffer.alloc(info.size);
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
       if (bytesRead !== buffer.length) return {};
@@ -164,6 +164,8 @@ async function readTail(path, expected, limit, tray) {
         inputBytes: Math.max(0, read - 1),
       };
     const lines = bytes.subarray(first, read).toString('utf8').split('\n');
+    if (tray && start === 0 && lines[0].startsWith('\uFEFF'))
+      lines[0] = lines[0].slice(1);
     let omittedRecords = Number(first > 1),
       size = 0;
     let truncated = start > 0 || read !== bytes.length;
