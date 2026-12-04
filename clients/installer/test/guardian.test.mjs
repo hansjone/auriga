@@ -6,12 +6,13 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   writeFileSync,
   symlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { tempBase } from './helpers.mjs';
 import { mergeSkillPatch } from '../runtime/skill-config.mjs';
 import {
@@ -76,6 +77,46 @@ test('test sandbox canonicalizes TEMP aliases while production still rejects the
   assert(output.trim().startsWith(target));
   assert.throws(() => assertLocalPath(alias), /link|alias/);
 });
+
+test(
+  'Windows assertLocalPath accepts native 8.3 spelling of the same inode',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const root = tempBase(t);
+    const outFile = join(root, 'short-path.txt');
+    execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "$ErrorActionPreference='Stop'; Add-Type -Namespace Native -Name Path -MemberDefinition '[DllImport(\"kernel32.dll\",CharSet=CharSet.Unicode,SetLastError=true)] public static extern int GetShortPathName(string p, System.Text.StringBuilder b, int n);'; $p=$env:AURIGA_GUARDIAN_PATH; $o=$env:AURIGA_GUARDIAN_OUT; $b=New-Object System.Text.StringBuilder 512; $n=[Native.Path]::GetShortPathName($p, $b, $b.Capacity); if ($n -eq 0) { throw (New-Object ComponentModel.Win32Exception) }; if ($n -gt $b.Capacity) { $b.EnsureCapacity($n); [Native.Path]::GetShortPathName($p, $b, $b.Capacity) | Out-Null }; [IO.File]::WriteAllText($o, $b.ToString(), (New-Object Text.UTF8Encoding $false))",
+      ],
+      {
+        windowsHide: true,
+        timeout: 15000,
+        env: {
+          ...process.env,
+          AURIGA_GUARDIAN_PATH: root,
+          AURIGA_GUARDIAN_OUT: outFile,
+        },
+      },
+    );
+    const short = readFileSync(outFile, 'utf8').trim();
+    if (
+      !short ||
+      short.toLowerCase() === root.toLowerCase() ||
+      !/~/.test(short)
+    ) {
+      t.skip('The temporary volume has no 8.3 alias for this directory.');
+      return;
+    }
+    assert.equal(existsSync(short), true);
+    assert.equal(realpathSync.native(short).toLowerCase(), root.toLowerCase());
+    assert.doesNotThrow(() => assertLocalPath(short));
+    assert.doesNotThrow(() => assertLocalPath(join(short, 'nested-missing')));
+  },
+);
 const fixtures = contract('cordis-upgrade-fixture.json');
 for (const item of fixtures.cases)
   test(`Cordis fixture: ${item.id}`, () => {

@@ -81,6 +81,31 @@ export function trustedClockTime() {
   };
 }
 
+/** True when Win32 attributes mark a reparse point (junction, mount, symlink). */
+function windowsReparsePoint(path) {
+  const helperOut = execWinHelper(['ntfs-check', path], { timeout: 10000 });
+  if (helperOut !== null) return Boolean(JSON.parse(helperOut).reparse);
+  // Pass the path via env so directory names cannot break -Command quoting.
+  const result = execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH; if (-not $p) { throw 'missing path' }; $a=(Get-Item -LiteralPath $p -Force).Attributes; if ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' } else { 'ok' }",
+    ],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10000,
+      env: { ...process.env, AURIGA_GUARDIAN_PATH: path },
+    },
+  ).trim();
+  if (result === 'reparse') return true;
+  if (result === 'ok') return false;
+  throw new Error('guardian path reparse probe failed');
+}
+
 export function assertLocalPath(path) {
   if (!isAbsolute(path) || path.startsWith('\\\\') || path.startsWith('//'))
     throw new Error('local absolute path required');
@@ -97,11 +122,21 @@ export function assertLocalPath(path) {
     }
     if (info.isSymbolicLink()) throw new Error('guardian path contains a link');
     const canonical = realpathSync.native(current);
-    const equal =
-      process.platform === 'win32'
-        ? canonical.toLowerCase() === current.toLowerCase()
-        : canonical === current;
-    if (!equal) throw new Error('guardian path alias');
+    // Windows casing and native 8.3 names (AURIGA~1, RUNNER~1) spell the same
+    // inode differently from realpath; only reject a different object. Volume
+    // mounts may be followed by lstat, so refuse any Win32 reparse first.
+    if (process.platform === 'win32') {
+      if (canonical.toLowerCase() !== current.toLowerCase()) {
+        if (windowsReparsePoint(current))
+          throw new Error('guardian path contains a link');
+        const left = lstatSync(current, { bigint: true });
+        const right = lstatSync(canonical, { bigint: true });
+        if (left.dev !== right.dev || left.ino !== right.ino)
+          throw new Error('guardian path alias');
+      }
+    } else if (canonical !== current) {
+      throw new Error('guardian path alias');
+    }
   }
 }
 
