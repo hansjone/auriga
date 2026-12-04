@@ -12,6 +12,10 @@ import {
   launch,
 } from '../runtime/core.mjs';
 import { verifyPackage } from '../runtime/verify.mjs';
+import {
+  createPythonDirectory,
+  protectPythonDirectory,
+} from '../runtime/python-protection.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
 import { systemTool } from '../runtime/system-tools.mjs';
 
@@ -260,3 +264,57 @@ test(
     }
   },
 );
+
+test('Windows Python protection degrades with clear warning on non-fatal ownership/ACL mismatch and still throws on fatal errors', (t) => {
+  const base = tempBase(t);
+  const version = join(base, 'ver');
+  const warnings = [];
+
+  const created = createPythonDirectory(version, {
+    platform: 'win32',
+    run: () => ({
+      status: 1,
+      stderr:
+        'Exception calling "Create": Attempted to perform an unauthorized operation (owner Administrators)',
+    }),
+    warn: (msg) => warnings.push(msg),
+  });
+  assert.equal(created.degraded, true);
+  assert.equal(existsSync(join(version, 'runtime/python')), true);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /降级/);
+  assert.match(warnings[0], /Administrators/);
+
+  const sealed = protectPythonDirectory(version, {
+    platform: 'win32',
+    run: () => ({
+      status: 1,
+      stderr:
+        'PrivilegeNotHeldException: The security identifier is not allowed to be the owner of this object',
+    }),
+    warn: (msg) => warnings.push(msg),
+  });
+  assert.equal(sealed.degraded, true);
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[1], /PrivilegeNotHeldException/);
+
+  assert.throws(
+    () =>
+      protectPythonDirectory(version, {
+        platform: 'win32',
+        run: () => ({
+          status: 1,
+          stderr: 'corrupted helper binary token=secret123',
+        }),
+        warn: (msg) => warnings.push(msg),
+      }),
+    (error) => {
+      assert.equal(error.code, 'desktop.python_runtime_protection_failed');
+      assert.equal(error.repair, 'reinstall');
+      assert.match(error.message, /corrupted helper binary/);
+      assert.match(error.message, /token=REDACTED/);
+      assert.doesNotMatch(error.message, /secret123/);
+      return true;
+    },
+  );
+});

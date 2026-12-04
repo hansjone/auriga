@@ -88,6 +88,7 @@ import {
 } from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
+import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import {
@@ -184,6 +185,26 @@ export function renameWithRetry(
   }
 }
 
+/** Retry transient Windows file/dir removal errors caused by AV/EDR or closing handles. */
+export function rmWithRetry(
+  target,
+  { rm = rmSync, retries = 10, retryDelay = 200, ...opts } = {},
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rm(target, opts);
+      return;
+    } catch (error) {
+      if (
+        !['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(error.code) ||
+        attempt >= retries
+      )
+        throw error;
+      Atomics.wait(sleepBuffer, 0, 0, retryDelay);
+    }
+  }
+}
+
 /** Write via a temp file and rename so readers never see a partial file. */
 export function writeAtomic(file, content, ops) {
   const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
@@ -192,7 +213,7 @@ export function writeAtomic(file, content, ops) {
     renameWithRetry(tmp, file, ops);
   } catch (error) {
     try {
-      rmSync(tmp, { force: true });
+      rmWithRetry(tmp, { force: true });
     } catch {
       /* Preserve the original rename error. */
     }
@@ -522,13 +543,13 @@ function syncPlugin(dir, dataHome) {
     if (entry.startsWith('@')) {
       for (const sub of readdirSync(join(source, entry))) {
         const target = join(modules, entry, sub);
-        rmSync(target, { recursive: true, force: true });
+        rmWithRetry(target, { recursive: true, force: true });
         mkdirSync(join(modules, entry), { recursive: true });
         copyTree(join(source, entry, sub), target);
       }
     } else {
       const target = join(modules, entry);
-      rmSync(target, { recursive: true, force: true });
+      rmWithRetry(target, { recursive: true, force: true });
       copyTree(join(source, entry), target);
     }
   }
@@ -658,7 +679,7 @@ export function defaultSmoke(dir, dataHome) {
       },
     );
   } finally {
-    if (smokeHome) rmSync(smokeHome, { recursive: true, force: true });
+    if (smokeHome) rmWithRetry(smokeHome, { recursive: true, force: true });
   }
   if (result.status !== 0) {
     const tail = (result.stderr || result.stdout || '')
@@ -705,7 +726,7 @@ export async function diagnoseStartup(root) {
   } catch {
     return { core: 'startup_failed', ...diagnostics };
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    rmWithRetry(scratch, { recursive: true, force: true });
   }
   const manifest = join(profileDir(state.dataHome), 'package.json');
   try {
@@ -735,8 +756,8 @@ function writeLaunchers(root, dir, fault) {
   const bin = join(root, 'bin');
   const prev = join(root, 'bin.prev');
   mkdirSync(bin, { recursive: true });
-  rmSync(`${prev}.partial`, { recursive: true, force: true });
-  rmSync(prev, { recursive: true, force: true });
+  rmWithRetry(`${prev}.partial`, { recursive: true, force: true });
+  rmWithRetry(prev, { recursive: true, force: true });
   mkdirSync(`${prev}.partial`);
   for (const name of readdirSync(bin))
     cpSync(join(bin, name), join(`${prev}.partial`, name));
@@ -773,12 +794,12 @@ function writeLaunchers(root, dir, fault) {
 
 function restoreLaunchers(root) {
   const prev = join(root, 'bin.prev');
-  rmSync(`${prev}.partial`, { recursive: true, force: true });
+  rmWithRetry(`${prev}.partial`, { recursive: true, force: true });
   if (!existsSync(prev)) return;
   const bin = join(root, 'bin');
   const old = new Set(readdirSync(prev));
   for (const name of existsSync(bin) ? readdirSync(bin) : [])
-    if (!old.has(name)) rmSync(join(bin, name), { force: true });
+    if (!old.has(name)) rmWithRetry(join(bin, name), { force: true });
   mkdirSync(bin, { recursive: true });
   for (const name of old) {
     const destination = join(bin, name);
@@ -799,23 +820,23 @@ function abort(root, dataHome, txn) {
   restoreLaunchers(root);
   // Never replay legacy profile backups: they may overwrite user-managed plugins.
   if (!txn.profileExisted)
-    rmSync(profileDir(dataHome), { recursive: true, force: true });
+    rmWithRetry(profileDir(dataHome), { recursive: true, force: true });
   if (txn.from) writeState(root, { dataHome, ...txn.from });
   else {
-    rmSync(join(root, 'install.json'), { force: true });
-    rmSync(join(root, 'current.txt'), { force: true });
-    rmSync(join(root, 'bin'), { recursive: true, force: true });
+    rmWithRetry(join(root, 'install.json'), { force: true });
+    rmWithRetry(join(root, 'current.txt'), { force: true });
+    rmWithRetry(join(root, 'bin'), { recursive: true, force: true });
   }
-  rmSync(join(root, 'bin.prev'), { recursive: true, force: true });
+  rmWithRetry(join(root, 'bin.prev'), { recursive: true, force: true });
   if (txn.freshVersion)
-    rmSync(versionDir(root, txn.to), { recursive: true, force: true });
-  rmSync(txnFile(root), { force: true });
+    rmWithRetry(versionDir(root, txn.to), { recursive: true, force: true });
+  rmWithRetry(txnFile(root), { force: true });
 }
 
 function finish(root) {
-  rmSync(join(root, 'bin.prev'), { recursive: true, force: true });
-  rmSync(join(root, 'bin.prev.partial'), { recursive: true, force: true });
-  rmSync(txnFile(root), { force: true });
+  rmWithRetry(join(root, 'bin.prev'), { recursive: true, force: true });
+  rmWithRetry(join(root, 'bin.prev.partial'), { recursive: true, force: true });
+  rmWithRetry(txnFile(root), { force: true });
   try {
     const state = readState(root);
     const keep = new Set([state.current, state.previous].filter(Boolean));
@@ -831,7 +852,10 @@ function finish(root) {
     }
     for (const entry of readdirSync(join(root, 'versions')))
       if (!keep.has(entry) && !entry.endsWith('.staging'))
-        rmSync(join(root, 'versions', entry), { recursive: true, force: true });
+        rmWithRetry(join(root, 'versions', entry), {
+          recursive: true,
+          force: true,
+        });
   } catch {
     // Pruning is best effort and happens after the change is final.
   }
@@ -1044,11 +1068,11 @@ export function stageVersionDir({
       protectPythonDirectory(target);
       return target;
     } catch {
-      rmSync(target, { recursive: true, force: true });
+      rmWithRetry(target, { recursive: true, force: true });
     }
   }
   const staging = `${target}.staging`;
-  rmSync(staging, { recursive: true, force: true });
+  rmWithRetry(staging, { recursive: true, force: true });
   let moved = false;
   try {
     moved = movePayloadToStaging(payload, staging, () => {});
@@ -1068,7 +1092,7 @@ export function stageVersionDir({
     renameWithRetry(staging, target);
     return target;
   } catch (error) {
-    rmSync(staging, { recursive: true, force: true });
+    rmWithRetry(staging, { recursive: true, force: true });
     throw error;
   }
 }
@@ -1083,17 +1107,17 @@ function cleanupFreshInstall(root, dataHome, created) {
     }
   };
   for (const entry of OWNED_ENTRIES)
-    rmSync(join(root, entry), { recursive: true, force: true });
-  rmSync(join(root, INSTALL_MARKER), { force: true });
+    rmWithRetry(join(root, entry), { recursive: true, force: true });
+  rmWithRetry(join(root, INSTALL_MARKER), { force: true });
   if (created.root) removeEmpty(root);
   if (created.profile) {
-    rmSync(join(backupsDir(dataHome), DATA_MARKER), { force: true });
+    rmWithRetry(join(backupsDir(dataHome), DATA_MARKER), { force: true });
     removeEmpty(backupsDir(dataHome));
     removeEmpty(dirname(backupsDir(dataHome)));
     removeEmpty(dirname(profileDir(dataHome)));
   }
   if (created.dataHome) {
-    rmSync(join(dataHome, DATA_OWNER), { force: true });
+    rmWithRetry(join(dataHome, DATA_OWNER), { force: true });
     removeEmpty(dataHome);
   }
 }
@@ -1131,7 +1155,7 @@ function revokeForeignDataClaim(root, dataHome, token) {
     (previous.root !== norm(root) || previous.token !== token) &&
     previous.identity === dataIdentity(dataHome)
   )
-    rmSync(join(dataHome, DATA_OWNER));
+    rmWithRetry(join(dataHome, DATA_OWNER));
 }
 
 function ownsDataHome(root, dataHome, token) {
@@ -1162,12 +1186,27 @@ function readDataOwner(dataHome) {
 
 const versionSessions = new WeakMap();
 
-function desktopWriters(root, dataHome) {
+function defaultProbeProcess(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return 'alive';
+  try {
+    process.kill(pid, 0);
+    return 'alive';
+  } catch (error) {
+    if (error.code === 'ESRCH') return 'dead';
+    if (error.code === 'EPERM') return 'eperm';
+    return 'alive';
+  }
+}
+
+export function desktopWriters(root, dataHome, ops = {}) {
+  const getIdentity = ops.processIdentity ?? processIdentity;
+  const probe = ops.probeProcess ?? defaultProbeProcess;
+  const platform = ops.platform ?? process.platform;
   const file = join(dataHome, 'auriga', 'guardian', 'process.json');
   const record = existsSync(file) ? new ProcessTree(dataHome).record : null;
   const identities = new Map();
   const current = (pid) => {
-    if (!identities.has(pid)) identities.set(pid, processIdentity(pid));
+    if (!identities.has(pid)) identities.set(pid, getIdentity(pid));
     return identities.get(pid);
   };
   const recorded = record
@@ -1178,16 +1217,44 @@ function desktopWriters(root, dataHome) {
     : [];
   if (record?.launcher && existsSync(join(dirname(file), 'supervisor.lock.d')))
     active.push(record.launcher);
+  const activeDetail = () => {
+    for (const entry of active) {
+      const initial = probe(entry.pid);
+      if (initial === 'dead') continue;
+      if (platform !== 'win32') {
+        return {
+          pid: entry.pid,
+          reason:
+            initial === 'eperm'
+              ? '进程存在但无权探测（EPERM）'
+              : '写入进程仍在运行',
+        };
+      }
+      const actual = current(entry.pid);
+      if (!actual) {
+        // Re-probe via kill(pid, 0): processIdentity(pid) returns null both when
+        // the process just exited and when identity lookup fails/is denied.
+        const recheck = probe(entry.pid);
+        if (recheck === 'dead') continue;
+        return {
+          pid: entry.pid,
+          reason:
+            recheck === 'eperm'
+              ? '进程存在但无权读取身份（EPERM）'
+              : '进程仍在运行但无法读取身份',
+        };
+      }
+      if (sameProcess(actual, entry)) {
+        return { pid: entry.pid, reason: '写入进程仍在运行' };
+      }
+    }
+    return null;
+  };
   return {
-    active: () =>
-      active.some((entry) => {
-        if (!processAlive(entry.pid)) return false;
-        if (process.platform !== 'win32') return true;
-        const actual = current(entry.pid);
-        return !actual || sameProcess(actual, entry);
-      }),
+    active: () => Boolean(activeDetail()),
+    activeDetail,
     staleSession({ pid, createdAt }) {
-      if (process.platform !== 'win32') return false;
+      if (platform !== 'win32') return false;
       const actual = current(pid);
       if (!actual) return false;
       if (Number.isFinite(Date.parse(createdAt)))
@@ -1212,11 +1279,16 @@ function desktopWriters(root, dataHome) {
 
 // Both the installation root and the separate data directory are locked.
 // The old launcher also observes desktop-session.json during bridge upgrades.
-export function openVersionSession(root, { dataHome, launching = false } = {}) {
+export function openVersionSession(
+  root,
+  { dataHome, launching = false, waitMs = 8000 } = {},
+) {
   root = resolve(root);
   assertLocalPath(root);
+  const deadline = performance.now() + Math.max(0, waitMs);
+  const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()));
   const lock = (path) =>
-    pathOperationLock(path, 'version', 0, { quiet: launching });
+    pathOperationLock(path, 'version', remaining(), { quiet: launching });
   const releaseRoot = lock(root);
   let releaseData, legacy;
   try {
@@ -1234,10 +1306,17 @@ export function openVersionSession(root, { dataHome, launching = false } = {}) {
       const writers = desktopWriters(root, dataHome);
       if (existsSync(join(root, INSTALL_MARKER)))
         legacy = desktopSession(root, writers.staleSession);
-      if (writers.active())
+      const activeWriter = writers.activeDetail();
+      if (activeWriter)
         throw Object.assign(
-          new Error('Auriga DSH 的数据仍在使用，请先退出。'),
-          { code: 'desktop.in_use' },
+          new Error(
+            `Auriga DSH 的数据仍在使用（PID ${activeWriter.pid}：${activeWriter.reason}），请先退出。`,
+          ),
+          {
+            code: 'desktop.in_use',
+            pid: activeWriter.pid,
+            reason: activeWriter.reason,
+          },
         );
     }
   } catch (error) {
@@ -1270,14 +1349,17 @@ export function openVersionSession(root, { dataHome, launching = false } = {}) {
   return session;
 }
 
-function useVersionSession(root, dataHome, session, run) {
+function useVersionSession(root, dataHome, session, run, waitMs) {
   if (session) {
     const held = versionSessions.get(session);
     if (held?.root !== norm(root) || held.dataHome !== norm(dataHome))
       throw new Error('installation session ownership lost');
     return run();
   }
-  const own = openVersionSession(root, { dataHome });
+  const own = openVersionSession(root, {
+    dataHome,
+    ...(waitMs !== undefined && { waitMs }),
+  });
   try {
     return run();
   } finally {
@@ -1294,29 +1376,35 @@ function useVersionSession(root, dataHome, session, run) {
  * leaves no installation behind; an upgrade is rolled back to the old version.
  */
 export function install(options) {
-  const { root, dataHome, session, transfer } = options;
+  const { root, dataHome, session, transfer, lockWaitMs } = options;
   assertLayout(resolve(root), resolve(dataHome));
-  return useVersionSession(root, dataHome, session, () => {
-    if (transfer && !holdsTransfer(root, transfer))
-      throw new Error('installer update ownership lost');
-    const release = transfer ? null : transferLock(root);
-    try {
-      const result = installStopped(options);
-      if (!transfer && existsSync(join(root, 'desktop-update.json'))) {
-        try {
-          const active = readJson(
-            join(versionDir(root, result.id), 'manifest.json'),
-          );
-          clearSupersededUpdateFailure(root, active.bundleVersion);
-        } catch {
-          // An advisory updater record cannot undo a committed installation.
+  return useVersionSession(
+    root,
+    dataHome,
+    session,
+    () => {
+      if (transfer && !holdsTransfer(root, transfer))
+        throw new Error('installer update ownership lost');
+      const release = transfer ? null : transferLock(root);
+      try {
+        const result = installStopped(options);
+        if (!transfer && existsSync(join(root, 'desktop-update.json'))) {
+          try {
+            const active = readJson(
+              join(versionDir(root, result.id), 'manifest.json'),
+            );
+            clearSupersededUpdateFailure(root, active.bundleVersion);
+          } catch {
+            // An advisory updater record cannot undo a committed installation.
+          }
         }
+        return result;
+      } finally {
+        release?.();
       }
-      return result;
-    } finally {
-      release?.();
-    }
-  });
+    },
+    lockWaitMs,
+  );
 }
 
 function installStopped({
@@ -1448,14 +1536,14 @@ function installStopped({
         try {
           verifyPackage(target);
         } catch {
-          rmSync(target, { recursive: true, force: true });
+          rmWithRetry(target, { recursive: true, force: true });
           fresh = true;
         }
       }
     }
     if (fresh) {
       const staging = `${target}.partial`;
-      rmSync(staging, { recursive: true, force: true });
+      rmWithRetry(staging, { recursive: true, force: true });
       let moved = false;
       try {
         if (movePayload) {
@@ -1492,10 +1580,10 @@ function installStopped({
           try {
             renameWithRetry(staging, payload, { retries: 2 });
           } catch {
-            rmSync(staging, { recursive: true, force: true });
+            rmWithRetry(staging, { recursive: true, force: true });
           }
         } else {
-          rmSync(staging, { recursive: true, force: true });
+          rmWithRetry(staging, { recursive: true, force: true });
         }
         throw error;
       }
@@ -1678,7 +1766,7 @@ function uninstallStopped(root, purgeData) {
   const dataKept = !purgeData || !removeDedicatedData(root, state);
   const result = { dataKept, dataHome: state.dataHome, pending: [] };
   try {
-    rmSync(trash, { recursive: true, force: true, maxRetries: 3 });
+    rmWithRetry(trash, { recursive: true, force: true });
     return result;
   } catch {
     // Only the unique program quarantine is eligible for delayed cleanup.
@@ -1740,7 +1828,7 @@ function removeDedicatedData(root, { dataHome, dataOwner }) {
     detached = quarantine;
     if (!ownsDataHome(root, detached, dataOwner))
       throw new Error('data ownership changed during removal');
-    rmSync(detached, { recursive: true, force: true, maxRetries: 3 });
+    rmWithRetry(detached, { recursive: true, force: true });
     return true;
   } catch {
     // Never give the remaining data path to a deferred cleanup job.
@@ -1778,7 +1866,7 @@ export function desktopSession(root, staleSession = () => false) {
         },
         close() {
           if (existsSync(file) && readJson(file).token === token)
-            rmSync(file, { force: true });
+            rmWithRetry(file, { force: true });
         },
       };
     } catch (error) {
@@ -1792,7 +1880,7 @@ export function desktopSession(root, staleSession = () => false) {
         (!processAlive(pid) || staleSession(record)) &&
         readFileSync(file, 'utf8') === previous
       ) {
-        rmSync(file);
+        rmWithRetry(file);
         continue;
       }
       throw Object.assign(new Error(`${BRAND_NAME} 已在运行，请先退出。`), {

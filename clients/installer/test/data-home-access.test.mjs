@@ -176,3 +176,53 @@ test(
     );
   },
 );
+
+test('ensureDataHomeWritable surfaces sanitized probe and grant error summaries in error.message', (t) => {
+  const base = tempBase(t);
+  const dataHome = join(base, 'home');
+  mkdirSync(dataHome, { recursive: true });
+
+  const deniedOpen = () => {
+    const err = new Error(
+      'EACCES: permission denied token=super-secret-value Bearer abc123xyz',
+    );
+    err.code = 'EACCES';
+    throw err;
+  };
+
+  assert.throws(
+    () =>
+      ensureDataHomeWritable(dataHome, {
+        platform: 'linux',
+        open: deniedOpen,
+      }),
+    (error) => {
+      assert.equal(error.code, 'desktop.data_home_not_writable');
+      assert.match(error.message, /EACCES/);
+      assert.match(error.message, /token=REDACTED/);
+      assert.match(error.message, /Bearer REDACTED/);
+      assert.doesNotMatch(error.message, /super-secret-value|abc123xyz/);
+      return true;
+    },
+  );
+
+  assert.throws(
+    () =>
+      ensureDataHomeWritable(dataHome, {
+        platform: 'win32',
+        open: deniedOpen,
+        grant: () => ({
+          status: 1,
+          stderr:
+            'SetAccessControl failed: Access to the path is denied. password=topsecret',
+        }),
+      }),
+    (error) => {
+      assert.equal(error.code, 'desktop.data_home_access_denied');
+      assert.match(error.message, /SetAccessControl failed/);
+      assert.match(error.message, /password=REDACTED/);
+      assert.doesNotMatch(error.message, /topsecret/);
+      return true;
+    },
+  );
+});

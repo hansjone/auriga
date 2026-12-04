@@ -65,32 +65,57 @@ function clearReadOnly(file) {
   }
 }
 
-function grantCurrentUserModify(directory) {
-  const result =
-    spawnWinHelper(['grant-modify', directory], { timeout: 60000 }) ??
-    spawnSync(
-      systemTool('WindowsPowerShell/v1.0/powershell'),
-      ['-NoProfile', '-NonInteractive', '-Command', grantScript],
-      {
-        env: { ...process.env, AURIGA_DATA_HOME_PATH: directory },
-        windowsHide: true,
-        encoding: 'utf8',
-        timeout: 60000,
-      },
-    );
-  if (result.status !== 0)
+export function summarizeFailure(raw, maxLength = 240) {
+  const text = String(raw ?? '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(
+      /\b(token|password|passwd|secret|api[_-]?key)\s*[:=]\s*\S+/gi,
+      '$1=REDACTED',
+    )
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 REDACTED')
+    .trim();
+  if (!text) return 'unknown error';
+  return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
+}
+
+function grantCurrentUserModify(directory, ops = {}) {
+  const runGrant =
+    ops.grant ??
+    ((dir) =>
+      spawnWinHelper(['grant-modify', dir], { timeout: 60000 }) ??
+      spawnSync(
+        systemTool('WindowsPowerShell/v1.0/powershell'),
+        ['-NoProfile', '-NonInteractive', '-Command', grantScript],
+        {
+          env: { ...process.env, AURIGA_DATA_HOME_PATH: dir },
+          windowsHide: true,
+          encoding: 'utf8',
+          timeout: 60000,
+        },
+      ));
+  const result = runGrant(directory);
+  if (result.status !== 0) {
+    const rawDetail =
+      result.error?.message ||
+      result.stderr ||
+      result.stdout ||
+      `exit ${result.status}`;
+    const detail = summarizeFailure(rawDetail);
     throw Object.assign(
       new Error(
-        `无法修复用户数据目录写权限，请关闭占用程序后重试，或检查杀软/受控文件夹访问。[desktop.data_home_access_denied]`,
+        `无法修复用户数据目录写权限（${detail}），请关闭占用程序后重试，或检查杀软/受控文件夹访问。[desktop.data_home_access_denied]`,
       ),
       {
         code: 'desktop.data_home_access_denied',
         cause: result.error || new Error(result.stderr || 'grant failed'),
       },
     );
+  }
 }
 
-function probeRewrite(file) {
+function probeRewrite(file, ops = {}) {
+  const openFile = ops.open ?? openSync;
   mkdirSync(dirname(file), { recursive: true });
   assertLocalPath(file);
   clearReadOnly(file);
@@ -98,12 +123,15 @@ function probeRewrite(file) {
   // Prefer opening for write like upstream writeFileSync(cordis.yml).
   let fd;
   try {
-    fd = openSync(file, existed ? 'r+' : 'wx');
+    fd = openFile(file, existed ? 'r+' : 'wx');
     if (!existed) writeFileSync(fd, '# auriga desktop writability probe\n');
   } catch (error) {
+    const detail = summarizeFailure(
+      [error?.code, error?.message].filter(Boolean).join(': '),
+    );
     throw Object.assign(
       new Error(
-        `保留的用户数据目录无法写入（例如 cordis.yml 只读或 ACL 拒绝）。请关闭占用该目录的程序后重试；若仍失败，检查杀软或受控文件夹访问。[desktop.data_home_not_writable]`,
+        `保留的用户数据目录无法写入（${detail}）。请关闭占用该目录的程序后重试；若仍失败，检查杀软或受控文件夹访问。[desktop.data_home_not_writable]`,
       ),
       {
         code: 'desktop.data_home_not_writable',
@@ -127,7 +155,7 @@ function probeRewrite(file) {
  * Probe effective access before any ACL repair. Modify includes ordinary
  * writes but not the permission to change an administrator-owned ACL.
  */
-export function ensureDataHomeWritable(dataHome) {
+export function ensureDataHomeWritable(dataHome, ops = {}) {
   dataHome = resolve(dataHome);
   assertLocalPath(dataHome);
   if (!existsSync(dataHome)) return { repaired: false };
@@ -154,21 +182,21 @@ export function ensureDataHomeWritable(dataHome) {
   }
 
   const checkAccess = () => {
-    probeRewrite(join(dataHome, `auriga-write-probe-${randomUUID()}`));
-    if (hadProfile) probeRewrite(join(profile, 'cordis.yml'));
+    probeRewrite(join(dataHome, `auriga-write-probe-${randomUUID()}`), ops);
+    if (hadProfile) probeRewrite(join(profile, 'cordis.yml'), ops);
   };
   try {
     checkAccess();
     return { repaired: true };
   } catch (error) {
     if (
-      process.platform !== 'win32' ||
+      (ops.platform ?? process.platform) !== 'win32' ||
       error.code !== 'desktop.data_home_not_writable'
     )
       throw error;
     // Preserve the existing repair path for a genuinely inaccessible kept
     // home, but never require WRITE_DAC to use a healthy one.
-    grantCurrentUserModify(dataHome);
+    grantCurrentUserModify(dataHome, ops);
     checkAccess();
     return { repaired: true };
   }
