@@ -2312,6 +2312,36 @@ it.each([
   },
 );
 
+it('keeps plugin retry after switching Skills then All', async () => {
+  const f = desktopFixture();
+  const failed = f.row as typeof f.row & {
+    pluginFailure: { reason: string; trace_id: string; stage: string };
+    pluginObservation: { state: 'unknown' };
+  };
+  failed.state = 'failed';
+  failed.pluginFailure = {
+    reason: 'signature_invalid',
+    trace_id: 'a'.repeat(32),
+    stage: 'verification',
+  };
+  failed.pluginObservation = { state: 'unknown' };
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+    locale: 'en',
+  });
+  expect(w.get('.resource-card-action').text()).toBe('Retry');
+  await click(w, 'Skills');
+  await flushPromises();
+  await click(w, 'All');
+  await flushPromises();
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Retry');
+  expect((action.element as HTMLButtonElement).disabled).toBe(false);
+  await action.trigger('click');
+  await flushPromises();
+  expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(true);
+});
+
 it('keeps a desktop snapshot on authorization blips and fences an old login during account change', async () => {
   const f = desktopFixture();
   const catalogSession = { ownerId: desktopOwner.ownerId };

@@ -1638,12 +1638,15 @@ export class SkillPanel {
     version?: Version,
   ): { label: string; help?: true } | undefined {
     // Failed installs keep Retry free; badge/notice carry the stage headline.
+    // Always pass 'plugin': this helper is plugin-only, and this.kind may be
+    // 'skill' while the market filter is "all" after visiting the Skills tab.
     if (
       row?.state === 'failed' &&
       row.pluginFailure &&
       this.retryPluginInstall(
         row,
         version?.id ?? pack.defaultVersionId ?? row.resource.identity.versionId,
+        'plugin',
       )
     )
       return undefined;
