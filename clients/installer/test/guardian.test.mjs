@@ -76,6 +76,49 @@ test('test sandbox canonicalizes TEMP aliases while production still rejects the
   assert(output.trim().startsWith(target));
   assert.throws(() => assertLocalPath(alias), /link|alias/);
 });
+
+test(
+  'Windows assertLocalPath accepts native 8.3 spelling of the same inode',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const root = tempBase(t);
+    const script = join(root, 'short-path.js');
+    writeFileSync(
+      script,
+      'var fs = new ActiveXObject("Scripting.FileSystemObject");\n' +
+        'WScript.Echo(fs.GetFolder(WScript.Arguments(0)).ShortPath);\n',
+    );
+    const short = await new Promise((resolve, reject) => {
+      const child = spawn(
+        'cscript.exe',
+        ['//nologo', '//E:JScript', script, root],
+        { windowsHide: true },
+      );
+      let out = '',
+        err = '';
+      child.stdout.on('data', (b) => {
+        out += b;
+      });
+      child.stderr.on('data', (b) => {
+        err += b;
+      });
+      child.once('error', reject);
+      child.once('exit', (code) =>
+        code === 0 ? resolve(out.trim()) : reject(new Error(err || out)),
+      );
+    });
+    if (
+      !short ||
+      short.toLowerCase() === root.toLowerCase() ||
+      !/~/.test(short)
+    ) {
+      t.skip('The temporary volume has no 8.3 alias for this directory.');
+      return;
+    }
+    assert.doesNotThrow(() => assertLocalPath(short));
+    assert.doesNotThrow(() => assertLocalPath(join(short, 'nested-missing')));
+  },
+);
 const fixtures = contract('cordis-upgrade-fixture.json');
 for (const item of fixtures.cases)
   test(`Cordis fixture: ${item.id}`, () => {

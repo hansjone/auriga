@@ -97,11 +97,18 @@ export function assertLocalPath(path) {
     }
     if (info.isSymbolicLink()) throw new Error('guardian path contains a link');
     const canonical = realpathSync.native(current);
-    const equal =
-      process.platform === 'win32'
-        ? canonical.toLowerCase() === current.toLowerCase()
-        : canonical === current;
-    if (!equal) throw new Error('guardian path alias');
+    // Windows casing and native 8.3 names (AURIGA~1, RUNNER~1) spell the same
+    // inode differently from realpath; only reject a different object.
+    if (process.platform === 'win32') {
+      if (canonical.toLowerCase() !== current.toLowerCase()) {
+        const left = lstatSync(current, { bigint: true });
+        const right = lstatSync(canonical, { bigint: true });
+        if (left.dev !== right.dev || left.ino !== right.ino)
+          throw new Error('guardian path alias');
+      }
+    } else if (canonical !== current) {
+      throw new Error('guardian path alias');
+    }
   }
 }
 

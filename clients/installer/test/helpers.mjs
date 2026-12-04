@@ -152,7 +152,7 @@ export function buildPayload(base, options = {}) {
 
 export function tempBase(t) {
   // Windows CI TEMP can use an 8.3 name (RUNNER~1). Feed the same canonical
-  // absolute path to every contender; the production alias gate stays strict.
+  // absolute path to every contender so fixtures stay stable across spellings.
   const base = realpathSync.native(
     mkdtempSync(join(tmpdir(), 'auriga-installer-')),
   );
