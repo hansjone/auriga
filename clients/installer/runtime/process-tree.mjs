@@ -304,9 +304,6 @@ export function processIdentity(pid) {
 export const sameProcess = (a, b) =>
   a && b && a.pid === b.pid && a.createdAt === b.createdAt;
 const same = sameProcess;
-export function notifyPrivateOnly() {
-  notifyDesktop('共享技能已停用，建议新建会话。');
-}
 export function notifySharedRestart() {
   notifyDesktop('共享技能状态已更新，Desktop 正在重新启动，建议新建会话。');
 }

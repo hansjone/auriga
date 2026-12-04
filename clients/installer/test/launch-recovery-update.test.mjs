@@ -78,7 +78,6 @@ for (const tampered of [false, true])
         export function assertNTFS() {}
         export function processIdentity() { return null; }
         export function sameProcess() { return false; }
-        export function notifyPrivateOnly() {}
         export function notifySharedRestart() {}`,
     );
     writeFileSync(

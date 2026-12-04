@@ -27,7 +27,7 @@ for (const scenario of ['no-update', 'update-failed', 'writers-alive']) {
       `
       export class ProcessTree { record={children:[]}; singleton(){return ()=>{};} async stopTree(){} }
       export function assertNTFS(){} export function processIdentity(){return null;}
-      export function sameProcess(){return false;} export function notifyPrivateOnly(){}
+      export function sameProcess(){return false;}
       export function notifySharedRestart(){}`,
     );
     writeFileSync(

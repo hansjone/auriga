@@ -53,7 +53,6 @@ for (const code of [
       export function assertNTFS() {}
       export function processIdentity() { return null; }
       export function sameProcess() { return false; }
-      export function notifyPrivateOnly() {}
       export function notifySharedRestart() {}`,
     );
     writeFileSync(
@@ -161,7 +160,6 @@ test('launch stops after initial apply when control already requested stop', asy
     export function assertNTFS() {}
     export function processIdentity() { return null; }
     export function sameProcess() { return false; }
-    export function notifyPrivateOnly() {}
     export function notifySharedRestart() {}`,
   );
   writeFileSync(
@@ -241,7 +239,6 @@ test('launch correlates a Broker failure and a real superviseDsh nonzero child o
     }
     export function processIdentity() { return null; }
     export function sameProcess() { return false; }
-    export function notifyPrivateOnly() {}
     export function notifySharedRestart() {}
   `,
   );
@@ -485,7 +482,7 @@ test('launch CLI keeps lock access diagnostics and probe stderr off the terminal
   }
 });
 
-test('launch stays quiet for unused shared skills and warns for an actual disable', async (t) => {
+test('launch stays quiet for unused and disabled shared skills', async (t) => {
   const base = tempBase(t),
     root = join(base, 'app'),
     dataHome = join(base, 'home'),
@@ -504,8 +501,7 @@ test('launch stays quiet for unused shared skills and warns for an actual disabl
     export function processIdentity() { return null; }
     export function sameProcess() { return false; }
     export let notices = 0;
-    export function notifyPrivateOnly() { notices++; }
-    export function notifySharedRestart() {}`,
+    export function notifySharedRestart() { notices++; }`,
   );
   writeFileSync(
     join(runtime, 'supervisor.mjs'),
@@ -536,5 +532,5 @@ test('launch stays quiet for unused shared skills and warns for an actual disabl
   assert.equal(processTree.notices, 0);
   supervisor.simulateDisable();
   assert.equal(await launch({ root }), 0);
-  assert.equal(processTree.notices, 1);
+  assert.equal(processTree.notices, 0);
 });
