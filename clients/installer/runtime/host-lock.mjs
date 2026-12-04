@@ -81,6 +81,25 @@ export function trustedClockTime() {
   };
 }
 
+/** True when Win32 attributes mark a reparse point (junction, mount, symlink). */
+function windowsReparsePoint(path) {
+  const helperOut = execWinHelper(['ntfs-check', path], { timeout: 10000 });
+  if (helperOut !== null) return Boolean(JSON.parse(helperOut).reparse);
+  const literal = "'" + path.replaceAll("'", "''") + "'";
+  return (
+    execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `if ((Get-Item -LiteralPath ${literal} -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { 'reparse' }`,
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+    ).trim() === 'reparse'
+  );
+}
+
 export function assertLocalPath(path) {
   if (!isAbsolute(path) || path.startsWith('\\\\') || path.startsWith('//'))
     throw new Error('local absolute path required');
@@ -98,9 +117,12 @@ export function assertLocalPath(path) {
     if (info.isSymbolicLink()) throw new Error('guardian path contains a link');
     const canonical = realpathSync.native(current);
     // Windows casing and native 8.3 names (AURIGA~1, RUNNER~1) spell the same
-    // inode differently from realpath; only reject a different object.
+    // inode differently from realpath; only reject a different object. Volume
+    // mounts may be followed by lstat, so refuse any Win32 reparse first.
     if (process.platform === 'win32') {
       if (canonical.toLowerCase() !== current.toLowerCase()) {
+        if (windowsReparsePoint(current))
+          throw new Error('guardian path contains a link');
         const left = lstatSync(current, { bigint: true });
         const right = lstatSync(canonical, { bigint: true });
         if (left.dev !== right.dev || left.ino !== right.ino)

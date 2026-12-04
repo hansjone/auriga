@@ -6,12 +6,13 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   writeFileSync,
   symlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { tempBase } from './helpers.mjs';
 import { mergeSkillPatch } from '../runtime/skill-config.mjs';
 import {
@@ -80,33 +81,18 @@ test('test sandbox canonicalizes TEMP aliases while production still rejects the
 test(
   'Windows assertLocalPath accepts native 8.3 spelling of the same inode',
   { skip: process.platform !== 'win32' },
-  async (t) => {
+  (t) => {
     const root = tempBase(t);
-    const script = join(root, 'short-path.js');
-    writeFileSync(
-      script,
-      'var fs = new ActiveXObject("Scripting.FileSystemObject");\n' +
-        'WScript.Echo(fs.GetFolder(WScript.Arguments(0)).ShortPath);\n',
-    );
-    const short = await new Promise((resolve, reject) => {
-      const child = spawn(
-        'cscript.exe',
-        ['//nologo', '//E:JScript', script, root],
-        { windowsHide: true },
-      );
-      let out = '',
-        err = '';
-      child.stdout.on('data', (b) => {
-        out += b;
-      });
-      child.stderr.on('data', (b) => {
-        err += b;
-      });
-      child.once('error', reject);
-      child.once('exit', (code) =>
-        code === 0 ? resolve(out.trim()) : reject(new Error(err || out)),
-      );
-    });
+    const short = execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$ErrorActionPreference='Stop'; Add-Type -Namespace Native -Name Path -MemberDefinition '[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern int GetShortPathName(string p, System.Text.StringBuilder b, int n);'; $b=New-Object System.Text.StringBuilder 512; $n=[Native.Path]::GetShortPathName('${root.replaceAll("'", "''")}', $b, $b.Capacity); if ($n -eq 0) { throw (New-Object ComponentModel.Win32Exception) }; if ($n -gt $b.Capacity) { $b.EnsureCapacity($n); [Native.Path]::GetShortPathName('${root.replaceAll("'", "''")}', $b, $b.Capacity) | Out-Null }; $b.ToString()`,
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 15000 },
+    ).trim();
     if (
       !short ||
       short.toLowerCase() === root.toLowerCase() ||
@@ -115,6 +101,11 @@ test(
       t.skip('The temporary volume has no 8.3 alias for this directory.');
       return;
     }
+    assert.equal(existsSync(short), true);
+    assert.equal(
+      realpathSync.native(short).toLowerCase(),
+      root.toLowerCase(),
+    );
     assert.doesNotThrow(() => assertLocalPath(short));
     assert.doesNotThrow(() => assertLocalPath(join(short, 'nested-missing')));
   },
