@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
+import { Worker } from 'node:worker_threads';
 import fs, {
   constants,
   existsSync,
@@ -42,6 +43,54 @@ function replaceFs(t, name, replacement) {
     mocked.mock.restore();
     syncBuiltinESMExports();
   });
+}
+
+async function launchAfterBriefContention(t, home, file) {
+  const lock = join(dirname(file), '.desktop-launch.lock');
+  // The launch path is synchronous. A worker can release the real lock while
+  // the other launcher waits, even with the test's wall clock frozen.
+  const holder = new Worker(
+    `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.module).then(({ acquireOperationLock }) => {
+      const release = acquireOperationLock(workerData.lock, 0, { bestEffort: true });
+      parentPort.once('message', () => {
+        setTimeout(() => { release(); parentPort.close(); }, 25);
+      });
+      parentPort.postMessage('ready');
+    });
+  `,
+    {
+      eval: true,
+      workerData: {
+        lock,
+        module: new URL('../runtime/operation-lock.mjs', import.meta.url).href,
+      },
+    },
+  );
+  const finished = once(holder, 'exit');
+  void finished.catch(() => {});
+  try {
+    assert.deepEqual(await once(holder, 'message'), ['ready']);
+    let contended = false;
+    replaceFs(t, 'renameSync', (rename, source, target) => {
+      try {
+        return rename(source, target);
+      } catch (error) {
+        if (target === lock && !contended) {
+          contended = true;
+          holder.postMessage('release');
+        }
+        throw error;
+      }
+    });
+    const contender = createLaunchLogger(home);
+    assert.ok(contended);
+    assert.deepEqual(await finished, [0]);
+    return contender;
+  } finally {
+    await holder.terminate();
+  }
 }
 
 test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) => {
@@ -112,6 +161,7 @@ test('launch sink refuses linked directories, logs and backups without touching 
   assert.deepEqual(readdirSync(outside), []);
   rmSync(dirname(file));
   mkdirSync(dirname(file), { mode: 0o700 });
+  const active = createLaunchLogger(home);
 
   const target = join(outside, 'untouched');
   writeFileSync(target, 'unchanged');
@@ -119,7 +169,7 @@ test('launch sink refuses linked directories, logs and backups without touching 
     // Windows can create hard links without Developer Mode or elevation.
     if (process.platform === 'win32') linkSync(target, name);
     else symlinkSync(target, name);
-    assert.doesNotThrow(() => log.start('ntfs_check')('ok'));
+    assert.doesNotThrow(() => active.start('ntfs_check')('ok'));
     assert.equal(readRecentLaunch(file), null);
     assert.equal(readFileSync(target, 'utf8'), 'unchanged');
     if (name !== file) assert.equal(existsSync(file), false);
@@ -127,11 +177,12 @@ test('launch sink refuses linked directories, logs and backups without touching 
   }
 
   const counter = join(dirname(file), 'desktop-launch.seq');
+  rmSync(counter);
   if (process.platform === 'win32') linkSync(target, counter);
   else symlinkSync(target, counter);
   createLaunchLogger(home).start('ntfs_check')('ok');
   assert.equal(readFileSync(target, 'utf8'), 'unchanged');
-  assert.equal(readRecentLaunch(file).stages[0].launch_seq, undefined);
+  assert.equal(readRecentLaunch(file), null);
 });
 
 test('diagnostic unlock never removes an owner from a substituted lock directory', (t) => {
@@ -275,7 +326,7 @@ test('same-millisecond launches keep sequence order when the older start leaves 
   });
 });
 
-test('a counter allocation skipped at startup is never retried by subsequent events', (t) => {
+test('a launch that exhausts the lock wait stays silent after the lock is released', (t) => {
   const start = Date.parse('2026-12-04T00:00:00.000Z');
   t.mock.timers.enable({ apis: ['Date'], now: start });
   const home = tempBase(t);
@@ -304,12 +355,8 @@ test('a counter allocation skipped at startup is never retried by subsequent eve
   assert.equal(failed.launch_seq, 1);
   older.setDataHome(home);
   finish('ok');
-  const latestEvent = JSON.parse(
-    readFileSync(file, 'utf8').trim().split('\n').at(-1),
-  );
-  assert.equal(latestEvent.phase, 'ok');
-  assert.notEqual(latestEvent.launch_id, failed.launch_id);
-  assert.equal(Object.hasOwn(latestEvent, 'launch_seq'), false);
+  older.start('launch_failed')('fail', { reason: 'lock_busy' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), failed);
   assert.equal(
     readFileSync(join(directory, 'desktop-launch.seq'), 'utf8'),
     '1\n',
@@ -322,54 +369,114 @@ test('a counter allocation skipped at startup is never retried by subsequent eve
   });
 });
 
-for (const contended of ['newer', 'older']) {
-  test(`diagnosis picks the newer failure when the ${contended} attempt misses sequence allocation`, (t) => {
-    const start = Date.parse('2026-12-04T00:00:00.000Z');
-    t.mock.timers.enable({ apis: ['Date'], now: start });
-    const home = tempBase(t);
-    const file = launchLogPath(home);
-    const directory = dirname(file);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
+test('a briefly contended launch gets the next sequence after a clock rollback', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: Date.parse('2026-12-04T01:00:00.000Z'),
+  });
+  const { home, log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const older = readRecentLaunch(file).stages[0];
 
-    const create = (attempt) => {
-      if (attempt !== contended) return createLaunchLogger(home);
-      const release = acquireOperationLock(
-        join(directory, '.desktop-launch.lock'),
-        0,
-        { bestEffort: true },
-      );
-      try {
-        return createLaunchLogger(home);
-      } finally {
-        release();
-      }
-    };
+  t.mock.timers.setTime(Date.parse('2026-12-04T00:00:00.000Z'));
+  const contender = await launchAfterBriefContention(t, home, file);
+  contender.start('singleton', 'version_lock')('fail', {
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
+  const failed = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  log.start('dsh_exit')('exit', { reason: 'dsh_restart' });
 
-    const finishOlder = create('older').start('singleton', 'version_lock');
-    const older = JSON.parse(readFileSync(file, 'utf8'));
-    t.mock.timers.setTime(start + 1);
-    create('newer').start('singleton', 'version_lock')('fail', {
-      reason: 'instance_running',
-      code: 'desktop.in_use',
-    });
-    const failed = JSON.parse(
-      readFileSync(file, 'utf8').trim().split('\n').at(-1),
-    );
-    t.mock.timers.setTime(start + 2);
-    finishOlder('ok');
+  assert.ok(failed.started_at < older.started_at);
+  assert.equal(failed.launch_seq, older.launch_seq + 1);
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, failed.launch_id);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'singleton',
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
+});
 
-    assert.ok(older.started_at < failed.started_at);
-    assert.equal(older.launch_seq, contended === 'older' ? undefined : 1);
-    assert.equal(failed.launch_seq, contended === 'newer' ? undefined : 1);
-    const recent = readRecentLaunch(file);
-    assert.equal(recent.launch_id, failed.launch_id);
-    assert.deepEqual(recent.lastFailure, {
+test('a briefly contended same-millisecond launch wins after the older start leaves the tail', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: Date.parse('2026-12-04T00:00:00.000Z'),
+  });
+  const { home, log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const older = readRecentLaunch(file).stages[0];
+  fs.appendFileSync(file, '\n'.repeat(LAUNCH_LOG_MAX_BYTES / 2));
+  assert.equal(readRecentLaunch(file), null);
+
+  const contender = await launchAfterBriefContention(t, home, file);
+  contender.start('launch_failed')('fail', { reason: 'lock_busy' });
+  const failed = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  log.start('dsh_exit')('exit', { reason: 'dsh_restart' });
+
+  assert.equal(failed.started_at, older.started_at);
+  assert.equal(failed.launch_seq, older.launch_seq + 1);
+  const recent = readRecentLaunch(file);
+  assert.deepEqual(recent.stages, [failed]);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'lock_busy',
+  });
+});
+
+test('mixed launch attempts select the same failure in all six visible orders', (t) => {
+  const { log, file } = fixture(t);
+  log.start('singleton', 'version_lock');
+  const first = JSON.parse(readFileSync(file, 'utf8'));
+  const olderTime = '2026-12-04T02:00:00.000Z';
+  const newerTime = '2026-12-04T00:00:00.000Z';
+  const legacyTime = '2026-12-04T01:00:00.000Z';
+  const older = { ...first, ts: olderTime, started_at: olderTime };
+  const newer = {
+    ...first,
+    launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
+    launch_seq: first.launch_seq + 1,
+    ts: newerTime,
+    started_at: newerTime,
+    phase: 'fail',
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  };
+  const legacy = {
+    ...first,
+    launch_id: 'baf6286b-655c-4c92-8ba0-9275d1c1247e',
+    ts: legacyTime,
+    started_at: legacyTime,
+  };
+  delete legacy.launch_seq;
+  const expected = {
+    launch_id: newer.launch_id,
+    stages: [newer],
+    lastFailure: {
       stage: 'singleton',
       reason: 'instance_running',
       code: 'desktop.in_use',
-    });
-  });
-}
+    },
+  };
+  for (const order of [
+    [older, newer, legacy],
+    [older, legacy, newer],
+    [newer, older, legacy],
+    [newer, legacy, older],
+    [legacy, older, newer],
+    [legacy, newer, older],
+  ]) {
+    writeFileSync(
+      file,
+      order.map((row) => JSON.stringify(row) + '\n').join(''),
+    );
+    assert.deepEqual(readRecentLaunch(file), expected);
+  }
+});
 
 test('the counter survives two rotations that evict a paused launcher', (t) => {
   const { home, log, file } = fixture(t);

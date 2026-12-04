@@ -26,6 +26,9 @@ export const LAUNCH_LOG_MAX_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
 const MAX_SUMMARY_EVENTS = 64;
 const MAX_RECORD_CHARS = 1024;
+const LOCK_WAIT_MS = 150;
+const LOCK_POLL_MS = 10;
+const lockWaitBuffer = new Int32Array(new SharedArrayBuffer(4));
 const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const POSIX = process.platform !== 'win32';
 
@@ -339,6 +342,30 @@ function highestRetainedSequence(file) {
   return highest;
 }
 
+function acquireLaunchLogLock(path, expectedParent) {
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      return acquireOperationLock(path, 0, {
+        bestEffort: true,
+        expectedParent,
+      });
+    } catch (error) {
+      const remaining = deadline - performance.now();
+      // The target can disappear between the rename and its identity check
+      // when the other process releases the lock.
+      if (
+        remaining <= 0 ||
+        (error.code !== 'desktop.in_use' &&
+          error.message !== 'diagnostic lock disappeared')
+      )
+        throw error;
+      Atomics.wait(lockWaitBuffer, 0, 0, Math.min(LOCK_POLL_MS, remaining));
+      if (performance.now() >= deadline) throw error;
+    }
+  }
+}
+
 function withLaunchLogLock(file, run) {
   const directory = dirname(file);
   const directoryInfo = prepareDirectory(directory);
@@ -346,12 +373,11 @@ function withLaunchLogLock(file, run) {
     if (!checkedLocalStat(directory, directoryInfo)?.isDirectory())
       throw new Error('launch log directory changed');
   };
-  // A rejected launch may log concurrently with the running owner. Keep the
-  // size check, rotation and append under one best-effort lock, without waits.
-  const unlock = acquireOperationLock(
+  // A rejected launch can log alongside the current owner. Use the same lock
+  // for sequence allocation, rotation and append.
+  const unlock = acquireLaunchLogLock(
     join(directory, '.desktop-launch.lock'),
-    0,
-    { bestEffort: true, expectedParent: directoryInfo },
+    directoryInfo,
   );
   try {
     guard();
@@ -502,7 +528,7 @@ export function createLaunchLogger(dataHome) {
     try {
       launchSeq = allocateLaunchSequence(initialFile);
     } catch {
-      // A busy or unavailable counter leaves this attempt unsequenced.
+      // Without an allocated sequence this attempt stays silent.
     }
   }
   return {
@@ -516,14 +542,14 @@ export function createLaunchLogger(dataHome) {
       const start = performance.now();
       const write = (phase, details, end = performance.now()) => {
         try {
-          if (!file) return;
+          if (!launchSeq || file !== initialFile) return;
           launchId ??= randomUUID();
           const { reason, code, exit_code, signal } = details ?? {};
           const record = safeRecord({
             ts: new Date().toISOString(),
             started_at: startedAt,
             launch_id: launchId,
-            launch_seq: file === initialFile ? launchSeq : undefined,
+            launch_seq: launchSeq,
             stage,
             phase,
             duration_ms: phase === 'start' ? 0 : Math.floor(end - start),
@@ -657,6 +683,25 @@ function lastLaunchFailure(entries) {
   return failure;
 }
 
+function launchOrder(id, events) {
+  let seq = 0;
+  let startedAt;
+  let firstEvent = events[0].ts;
+  for (const event of events) {
+    seq = Math.max(seq, event.launch_seq ?? 0);
+    if (event.started_at && (!startedAt || event.started_at < startedAt))
+      startedAt = event.started_at;
+    if (event.ts < firstEvent) firstEvent = event.ts;
+  }
+  return [seq, startedAt ?? firstEvent, id];
+}
+
+function isLaterLaunch([seq, start, id], [otherSeq, otherStart, otherId]) {
+  if (seq !== otherSeq) return seq > otherSeq;
+  if (start !== otherStart) return start > otherStart;
+  return id > otherId;
+}
+
 export function readRecentLaunch(file) {
   if (!file) return null;
   const attempts = new Map();
@@ -665,18 +710,11 @@ export function readRecentLaunch(file) {
     if (!attempts.has(id)) attempts.set(id, []);
     attempts.get(id).push(entry);
   }
-  let latestSeq = 0,
-    latestStart = '',
-    entries;
-  for (const events of attempts.values()) {
-    const seq = events.find((event) => event.launch_seq)?.launch_seq ?? 0;
-    const start =
-      events.find((event) => event.started_at)?.started_at ?? events[0].ts;
-    // When either attempt missed sequence allocation, compare its recorded
-    // start. Iteration in first-visible order gives ties to the later attempt.
-    if (seq && latestSeq ? seq >= latestSeq : start >= latestStart) {
-      latestSeq = seq;
-      latestStart = start;
+  let latestOrder, entries;
+  for (const [id, events] of attempts) {
+    const order = launchOrder(id, events);
+    if (!latestOrder || isLaterLaunch(order, latestOrder)) {
+      latestOrder = order;
       entries = events;
     }
   }
