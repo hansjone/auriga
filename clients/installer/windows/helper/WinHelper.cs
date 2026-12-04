@@ -3,13 +3,16 @@
 // Win32 / .NET API calls (~10-20ms each). Compiled with Windows' built-in
 // .NET Framework 4 csc.exe (zero external dependencies).
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Management;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 static class WinHelper
@@ -17,8 +20,15 @@ static class WinHelper
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 33554432 };
 
     const uint DRIVE_FIXED = 3;
+    const uint DRIVE_REMOTE = 4;
     const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
     const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+    const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    const uint FILE_SHARE_READ = 1;
+    const uint FILE_SHARE_WRITE = 2;
+    const uint FILE_SHARE_DELETE = 4;
+    const uint OPEN_EXISTING = 3;
+    const uint VOLUME_NAME_DOS = 0x0;
     const uint TH32CS_SNAPPROCESS = 0x00000002;
     const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
@@ -36,6 +46,26 @@ static class WinHelper
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern uint GetFileAttributesW(string lpFileName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandleW(
+        IntPtr hFile,
+        StringBuilder lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
+
+    [DllImport("kernel32.dll")]
+    static extern ulong GetTickCount64();
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
@@ -77,10 +107,12 @@ static class WinHelper
     [STAThread]
     static int Main(string[] args)
     {
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save> ...");
+            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save|list-zip|extract-zip> ...");
             return 2;
         }
         try
@@ -116,6 +148,12 @@ static class WinHelper
                     if (args.Length < 5) return 2;
                     Auriga.Windows.DesktopShortcut.Save(args[1], args[2], args[3], args[4], args.Length >= 6 ? args[5] : "");
                     return 0;
+                case "list-zip":
+                    if (args.Length < 2) return 2;
+                    return ListZip(args[1]);
+                case "extract-zip":
+                    if (args.Length < 3) return 2;
+                    return ExtractZip(args[1], args[2]);
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -135,36 +173,103 @@ static class WinHelper
         return full.StartsWith("\\\\") ? "\\\\?\\UNC\\" + full.Substring(2) : "\\\\?\\" + full;
     }
 
+    static string ResolveFinalPath(string path)
+    {
+        IntPtr handle = CreateFileW(
+            LongPath(path),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            IntPtr.Zero);
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return null;
+        try
+        {
+            var buf = new StringBuilder(1024);
+            uint len = GetFinalPathNameByHandleW(handle, buf, (uint)buf.Capacity, VOLUME_NAME_DOS);
+            if (len == 0) return null;
+            if (len >= buf.Capacity)
+            {
+                buf = new StringBuilder((int)len + 1);
+                len = GetFinalPathNameByHandleW(handle, buf, (uint)buf.Capacity, VOLUME_NAME_DOS);
+                if (len == 0 || len >= buf.Capacity) return null;
+            }
+            return buf.ToString(0, (int)len);
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    static bool IsLocalFixedFinalPath(string finalPath)
+    {
+        if (string.IsNullOrEmpty(finalPath)) return false;
+        if (finalPath.StartsWith("\\\\?\\UNC\\", StringComparison.OrdinalIgnoreCase)) return false;
+        string normalized = finalPath.StartsWith("\\\\?\\", StringComparison.Ordinal) ? finalPath.Substring(4) : finalPath;
+        if (normalized.StartsWith("\\\\", StringComparison.Ordinal)) return false;
+        if (normalized.Length < 3 || normalized[1] != ':' || normalized[2] != '\\') return false;
+        return GetDriveTypeW(normalized.Substring(0, 3)) == DRIVE_FIXED;
+    }
+
+    static bool IsStandardSystemRedirectDir(string path)
+    {
+        string trimmed = path.TrimEnd('\\', '/');
+        string systemDrive = Environment.GetEnvironmentVariable("SystemDrive");
+        if (string.IsNullOrEmpty(systemDrive)) systemDrive = "C:";
+        return trimmed.Equals(systemDrive + "\\Users", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals(systemDrive + "\\ProgramData", StringComparison.OrdinalIgnoreCase);
+    }
+
     static Dictionary<string, object> CheckNtfsData(string path)
     {
+        if (string.IsNullOrEmpty(path) || path.StartsWith("\\\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
+            throw new ArgumentException("invalid local drive");
         string full = Path.GetFullPath(path);
         string root = Path.GetPathRoot(full);
         if (string.IsNullOrEmpty(root) || root.Length < 3 || root[1] != ':' || root[2] != '\\')
             throw new ArgumentException("invalid local drive");
         uint driveType = GetDriveTypeW(root);
+        if (driveType == DRIVE_REMOTE)
+            throw new ArgumentException("remote network drive rejected");
         var fsBuf = new StringBuilder(64);
         uint serial, maxComp, flags;
-        string fs = "";
+        string actualFs = "";
         if (GetVolumeInformationW(root, null, 0, out serial, out maxComp, out flags, fsBuf, fsBuf.Capacity))
-            fs = fsBuf.ToString();
+            actualFs = fsBuf.ToString();
+        // Treat ReFS on a local fixed volume as compatible with NTFS checks while exposing actualFs.
+        string fs = (driveType == DRIVE_FIXED && actualFs.Equals("ReFS", StringComparison.OrdinalIgnoreCase))
+            ? "NTFS"
+            : actualFs;
 
         bool reparse = false;
         string reparsePath = null;
+        string ancestorReparsePath = null;
         string tail = full.Substring(root.Length);
         string[] parts = tail.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
         string current = root;
         for (int i = 0; i < parts.Length; i++)
         {
             current = Path.Combine(current, parts[i]);
+            bool isAncestor = i < parts.Length - 1;
             uint attr = GetFileAttributesW(LongPath(current));
             if (attr == INVALID_FILE_ATTRIBUTES)
             {
                 int err = Marshal.GetLastWin32Error();
                 if (err == 2 || err == 3) continue; // ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND
+                if (isAncestor && (err == 5 || err == 32)) continue; // restricted enterprise ancestor dir
                 throw new IOException("GetFileAttributesW failed (" + err + ") for " + current);
             }
             if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             {
+                string finalPath = ResolveFinalPath(current);
+                bool localTarget = IsLocalFixedFinalPath(finalPath);
+                if (localTarget && (isAncestor || IsStandardSystemRedirectDir(current)))
+                {
+                    if (ancestorReparsePath == null) ancestorReparsePath = current;
+                    continue;
+                }
                 reparse = true;
                 reparsePath = current;
                 break;
@@ -175,8 +280,10 @@ static class WinHelper
         {
             { "type", (int)driveType },
             { "fs", fs },
+            { "actualFs", actualFs },
             { "reparse", reparse },
             { "reparsePath", reparsePath },
+            { "ancestorReparsePath", ancestorReparsePath },
         };
     }
 
@@ -186,25 +293,44 @@ static class WinHelper
         return 0;
     }
 
+    static string FallbackBootId()
+    {
+        ulong uptimeMs = GetTickCount64();
+        DateTime approxBoot = DateTime.UtcNow.AddMilliseconds(-(double)uptimeMs);
+        // Round to nearest 10-second boundary so consecutive calls produce a stable bootId
+        // despite Windows system-clock / tick-count resolution jitter.
+        long bucketTicks = 10L * TimeSpan.TicksPerSecond;
+        long roundedTicks = ((approxBoot.Ticks + (bucketTicks / 2)) / bucketTicks) * bucketTicks;
+        return new DateTime(roundedTicks, DateTimeKind.Utc).ToString("o");
+    }
+
     static string QueryBootId()
     {
         // Query Win32_OperatingSystem.LastBootUpTime directly via WMI COM (no PowerShell
         // cold start) so the value is byte-identical to the plugin's host-lock bootId.
-        using (var searcher = new ManagementObjectSearcher("SELECT LastBootUpTime FROM Win32_OperatingSystem"))
-        using (var results = searcher.Get())
+        // Fall back to GetTickCount64() when WMI is broken or access-denied on enterprise hosts.
+        try
         {
-            foreach (ManagementBaseObject item in results)
+            using (var searcher = new ManagementObjectSearcher("SELECT LastBootUpTime FROM Win32_OperatingSystem"))
+            using (var results = searcher.Get())
             {
-                using (item)
+                foreach (ManagementBaseObject item in results)
                 {
-                    object raw = item["LastBootUpTime"];
-                    if (raw == null) continue;
-                    DateTime boot = ManagementDateTimeConverter.ToDateTime(raw.ToString()).ToUniversalTime();
-                    return boot.ToString("o");
+                    using (item)
+                    {
+                        object raw = item["LastBootUpTime"];
+                        if (raw == null) continue;
+                        DateTime boot = ManagementDateTimeConverter.ToDateTime(raw.ToString()).ToUniversalTime();
+                        return boot.ToString("o");
+                    }
                 }
             }
         }
-        throw new InvalidOperationException("unable to read LastBootUpTime");
+        catch (Exception)
+        {
+            // Fall through to Win32 GetTickCount64() fallback below.
+        }
+        return FallbackBootId();
     }
 
     static int BootId()
@@ -306,6 +432,165 @@ static class WinHelper
         return 0;
     }
 
+    static void RetryTransientIo(Action action, int maxAttempts = 6)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                action();
+                return;
+            }
+            catch (Exception ex)
+            {
+                bool transient = ex is IOException || ex is UnauthorizedAccessException;
+                if (!transient || attempt >= maxAttempts - 1) throw;
+                Thread.Sleep(100 << Math.Min(attempt, 4));
+            }
+        }
+    }
+
+    static IDisposable OpenZipRead(string zipPath)
+    {
+        var fsAsm = Assembly.Load("System.IO.Compression.FileSystem, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+        Type zipFileType = fsAsm.GetType("System.IO.Compression.ZipFile", true);
+        MethodInfo openRead = zipFileType.GetMethod("OpenRead", new[] { typeof(string) });
+        if (openRead == null)
+            throw new InvalidOperationException("System.IO.Compression.ZipFile.OpenRead is unavailable");
+        try
+        {
+            return (IDisposable)openRead.Invoke(null, new object[] { LongPath(zipPath) });
+        }
+        catch (TargetInvocationException tex)
+        {
+            if (tex.InnerException != null) throw tex.InnerException;
+            throw;
+        }
+    }
+
+    static int ListZip(string zipPath)
+    {
+        var names = new List<string>();
+        using (var archive = OpenZipRead(zipPath))
+        {
+            var entries = (IEnumerable)archive.GetType().GetProperty("Entries").GetValue(archive, null);
+            PropertyInfo fullNameProp = null;
+            foreach (object entry in entries)
+            {
+                if (fullNameProp == null) fullNameProp = entry.GetType().GetProperty("FullName");
+                string fullName = (string)fullNameProp.GetValue(entry, null);
+                if (fullName == null) continue;
+                names.Add(fullName.Replace('\\', '/'));
+            }
+        }
+        Console.WriteLine(Json.Serialize(names));
+        return 0;
+    }
+
+    static string ValidateZipEntryPath(string fullName, string destFull, string destRoot, out bool isDirectory)
+    {
+        string normalized = (fullName ?? "").Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+            normalized = normalized.Substring(2);
+        if (normalized.StartsWith("/", StringComparison.Ordinal)
+            || normalized.IndexOf(':') >= 0
+            || Array.IndexOf(normalized.Split('/'), "..") >= 0)
+        {
+            throw new IOException("unsafe zip entry (ZipSlip): " + fullName);
+        }
+        isDirectory = normalized.Length == 0 || normalized.EndsWith("/", StringComparison.Ordinal);
+        if (normalized.Length == 0) return destFull;
+        string trimmed = isDirectory ? normalized.TrimEnd('/') : normalized;
+        if (trimmed.Length == 0) return destFull;
+        string target = Path.GetFullPath(Path.Combine(destFull, trimmed.Replace('/', '\\')));
+        if (isDirectory)
+        {
+            if (!target.Equals(destFull.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
+                && !target.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("unsafe zip entry (ZipSlip): " + fullName);
+            }
+            return target;
+        }
+        if (!target.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("unsafe zip entry (ZipSlip): " + fullName);
+        return target;
+    }
+
+    static int ExtractZip(string zipPath, string destDir)
+    {
+        string destFull = Path.GetFullPath(destDir);
+        string destRoot = destFull.TrimEnd('\\', '/') + "\\";
+        Directory.CreateDirectory(LongPath(destFull));
+        using (var archive = OpenZipRead(zipPath))
+        {
+            var entries = (IEnumerable)archive.GetType().GetProperty("Entries").GetValue(archive, null);
+            PropertyInfo fullNameProp = null;
+            MethodInfo openMethod = null;
+            var entryList = new List<object>();
+            var targets = new List<string>();
+            var dirs = new List<bool>();
+            var names = new List<string>();
+            // Pre-validate every entry for ZipSlip before writing any file.
+            foreach (object entry in entries)
+            {
+                if (fullNameProp == null)
+                {
+                    fullNameProp = entry.GetType().GetProperty("FullName");
+                    openMethod = entry.GetType().GetMethod("Open", Type.EmptyTypes);
+                }
+                string fullName = (string)fullNameProp.GetValue(entry, null) ?? "";
+                bool isDir;
+                string target = ValidateZipEntryPath(fullName, destFull, destRoot, out isDir);
+                entryList.Add(entry);
+                targets.Add(target);
+                dirs.Add(isDir);
+                names.Add(fullName);
+            }
+
+            var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < entryList.Count; i++)
+            {
+                string fullName = names[i];
+                string target = targets[i];
+                try
+                {
+                    if (dirs[i])
+                    {
+                        if (createdDirs.Add(target))
+                            RetryTransientIo(() => Directory.CreateDirectory(LongPath(target)));
+                        continue;
+                    }
+                    string parent = Path.GetDirectoryName(target);
+                    if (!string.IsNullOrEmpty(parent) && createdDirs.Add(parent))
+                        RetryTransientIo(() => Directory.CreateDirectory(LongPath(parent)));
+                    string fsTarget = LongPath(target);
+                    object currentEntry = entryList[i];
+                    RetryTransientIo(() =>
+                    {
+                        using (var output = new FileStream(fsTarget, FileMode.Create, FileAccess.Write, FileShare.None))
+                        using (var source = (Stream)openMethod.Invoke(currentEntry, null))
+                        {
+                            source.CopyTo(output);
+                        }
+                    });
+                }
+                catch (TargetInvocationException tex)
+                {
+                    Exception inner = tex.InnerException ?? tex;
+                    Console.Error.WriteLine("extract-zip failed at entry \"" + fullName + "\": " + inner.GetType().Name + ": " + inner.Message);
+                    return 1;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("extract-zip failed at entry \"" + fullName + "\": " + ex.GetType().Name + ": " + ex.Message);
+                    return 1;
+                }
+            }
+        }
+        return 0;
+    }
+
     static int ProtectPython(string directory, string mode)
     {
         if (mode != "create" && mode != "seal")
@@ -313,48 +598,109 @@ static class WinHelper
             Console.Error.WriteLine("invalid protect-python mode");
             return 2;
         }
+        string fsDir = LongPath(directory);
         var sid = WindowsIdentity.GetCurrent().User;
-        var acl = new DirectorySecurity();
-        acl.SetAccessRuleProtection(true, false);
         var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         var propagate = PropagationFlags.None;
         var system = new SecurityIdentifier("S-1-5-18");
-        acl.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit, propagate, AccessControlType.Allow));
         if (mode == "create")
         {
-            acl.SetOwner(sid);
-            if (Directory.Exists(directory))
+            if (Directory.Exists(fsDir))
             {
                 Console.Error.WriteLine("Python runtime directory already exists");
                 return 1;
             }
+            var acl = new DirectorySecurity();
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit, propagate, AccessControlType.Allow));
             acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit, propagate, AccessControlType.Allow));
-            new DirectoryInfo(directory).Create(acl);
+            acl.SetOwner(sid);
+            try
+            {
+                RetryTransientIo(() => new DirectoryInfo(fsDir).Create(acl));
+            }
+            catch (Exception ex)
+            {
+                // Elevated installs or restricted enterprise policies can reject explicit SetOwner;
+                // fall back to applying the DACL without forcing ownership change.
+                if (ex is UnauthorizedAccessException || ex is PrivilegeNotHeldException || ex is InvalidOperationException)
+                {
+                    var daclOnly = new DirectorySecurity();
+                    daclOnly.SetAccessRuleProtection(true, false);
+                    daclOnly.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit, propagate, AccessControlType.Allow));
+                    daclOnly.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit, propagate, AccessControlType.Allow));
+                    try
+                    {
+                        RetryTransientIo(() => new DirectoryInfo(fsDir).Create(daclOnly));
+                    }
+                    catch (Exception fallbackEx)
+                    {
+                        Console.Error.WriteLine("protect-python create failed for \"" + directory + "\": " + fallbackEx.GetType().Name + ": " + fallbackEx.Message);
+                        return 1;
+                    }
+                }
+                else
+                {
+                    Console.Error.WriteLine("protect-python create failed for \"" + directory + "\": " + ex.GetType().Name + ": " + ex.Message);
+                    return 1;
+                }
+            }
         }
         else
         {
-            var dirInfo = new DirectoryInfo(directory);
-            var existingOwner = dirInfo.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
-            if (!sid.Equals(existingOwner)) acl.SetOwner(sid);
+            var dirInfo = new DirectoryInfo(fsDir);
+            var acl = new DirectorySecurity();
+            acl.SetAccessRuleProtection(true, false);
+            acl.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit, propagate, AccessControlType.Allow));
             var rights = FileSystemRights.ReadAndExecute | FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.WriteAttributes;
             acl.AddAccessRule(new FileSystemAccessRule(sid, rights, inherit, propagate, AccessControlType.Allow));
             var denyWrite = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes;
             acl.AddAccessRule(new FileSystemAccessRule(sid, denyWrite, inherit, propagate, AccessControlType.Deny));
-            dirInfo.SetAccessControl(acl);
+
+            try
+            {
+                RetryTransientIo(() => dirInfo.SetAccessControl(acl));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("protect-python seal DACL failed for \"" + directory + "\": " + ex.GetType().Name + ": " + ex.Message);
+                return 1;
+            }
+
+            // Best-effort owner alignment: elevated installs often leave Administrators as owner,
+            // which must not hard-fail seal once the read-only DACL is already in place.
+            try
+            {
+                var existingOwner = dirInfo.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+                if (existingOwner != null && !sid.Equals(existingOwner))
+                {
+                    var ownerAcl = new DirectorySecurity();
+                    ownerAcl.SetOwner(sid);
+                    RetryTransientIo(() => dirInfo.SetAccessControl(ownerAcl), 2);
+                }
+            }
+            catch (Exception)
+            {
+                // Ignore non-fatal owner reassignment failure when DACL protection succeeded.
+            }
         }
         return 0;
     }
 
     static int GrantModify(string directory)
     {
-        if (!Directory.Exists(directory)) return 0;
+        string fsDir = LongPath(directory);
+        if (!Directory.Exists(fsDir)) return 0;
         var identity = WindowsIdentity.GetCurrent();
-        var dirInfo = new DirectoryInfo(directory);
-        var acl = dirInfo.GetAccessControl(AccessControlSections.Access);
-        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        var propagate = PropagationFlags.None;
-        acl.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.Modify, inherit, propagate, AccessControlType.Allow));
-        Directory.SetAccessControl(directory, acl);
+        RetryTransientIo(() =>
+        {
+            var dirInfo = new DirectoryInfo(fsDir);
+            var acl = dirInfo.GetAccessControl(AccessControlSections.Access);
+            var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            var propagate = PropagationFlags.None;
+            acl.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.Modify, inherit, propagate, AccessControlType.Allow));
+            dirInfo.SetAccessControl(acl);
+        });
         return 0;
     }
 }
