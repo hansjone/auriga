@@ -819,45 +819,52 @@ export function readRecentLaunch(file) {
   for (const [position, entry] of recentRecords(file).entries()) {
     const id = entry.launch_id;
     if (!attempts.has(id))
-      attempts.set(id, { entries: [], lastFailureIndex: -1 });
+      attempts.set(id, {
+        entries: [],
+        lastFailureIndex: -1,
+        completedIndex: -1,
+      });
     const attempt = attempts.get(id);
     attempt.entries.push(entry);
     attempt.position = position;
     if (entry.phase === 'fail') attempt.lastFailureIndex = position;
+    if (entry.stage === 'launch_complete' && entry.phase === 'ok')
+      attempt.completedIndex = position;
   }
   let latestCertain, latestCertainFailure;
   let latestUncertain, latestUncertainFailure, latestLegacy;
   let hasUnknownBoot = false;
-  for (const [id, { entries, position, lastFailureIndex }] of attempts) {
+  for (const [id, attempt] of attempts) {
+    const { entries, position, lastFailureIndex } = attempt;
     const failure = lastLaunchFailure(entries);
-    const attempt = { entries, position, failure, lastFailureIndex };
+    const summary = { ...attempt, failure };
     const certainOrder = certainLaunchOrder(id, entries);
     if (certainOrder) {
       if (!latestCertain || isLaterLaunch(certainOrder, latestCertain.order))
-        latestCertain = { ...attempt, order: certainOrder };
+        latestCertain = { ...summary, order: certainOrder };
       if (
         failure &&
         (!latestCertainFailure ||
           lastFailureIndex > latestCertainFailure.lastFailureIndex)
       )
-        latestCertainFailure = attempt;
+        latestCertainFailure = summary;
       continue;
     }
     if (!latestUncertain || position > latestUncertain.position)
-      latestUncertain = attempt;
+      latestUncertain = summary;
     if (
       failure &&
       (!latestUncertainFailure ||
         lastFailureIndex > latestUncertainFailure.lastFailureIndex)
     )
-      latestUncertainFailure = attempt;
+      latestUncertainFailure = summary;
     // A monotonic sample without an epoch identifies a new-format unknown boot.
     if (entries.some((entry) => entry.started_mono_ns !== undefined)) {
       hasUnknownBoot = true;
     } else {
       const order = legacyLaunchOrder(id, entries);
       if (!latestLegacy || isLaterLaunch(order, latestLegacy.order))
-        latestLegacy = { ...attempt, order };
+        latestLegacy = { ...summary, order };
     }
   }
   const orderUncertain = Boolean(
@@ -870,9 +877,8 @@ export function readRecentLaunch(file) {
       (!latestCertainFailure ||
         latestUncertainFailure.lastFailureIndex >
           latestCertainFailure.lastFailureIndex) &&
-      (!latestCertain ||
-        latestCertain.failure ||
-        latestUncertainFailure.lastFailureIndex > latestCertain.position)
+      latestUncertainFailure.lastFailureIndex >
+        (latestCertain?.completedIndex ?? -1)
         ? latestUncertainFailure
         : (latestCertain ?? latestUncertainFailure ?? latestUncertain);
   }

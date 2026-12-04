@@ -696,6 +696,51 @@ test('a confirmed success supersedes older failures when boot order is uncertain
   assert.equal(recent.orderUncertain, true);
 });
 
+test('an uncompleted confirmed launch leaves an earlier uncertain failure visible', (t) => {
+  const home = tempBase(t);
+  const file = launchLogPath(home);
+  createLaunchLogger(home, { bootId: () => null }).start('launch_failed')(
+    'fail',
+    { reason: 'instance_running' },
+  );
+  const failed = JSON.parse(readFileSync(file, 'utf8'));
+
+  createKnownLaunchLogger(home).start('singleton', 'version_lock');
+
+  assert.deepEqual(readRecentLaunch(file), {
+    launch_id: failed.launch_id,
+    stages: [failed],
+    lastFailure: { stage: 'launch_failed', reason: 'instance_running' },
+    orderUncertain: true,
+  });
+});
+
+test('a completed launch supersedes an uncertain failure and retains its recovered stage failure', (t) => {
+  const { home, log, file } = fixture(t);
+  log.start('pending_update')('fail', { reason: 'update_failed' });
+  const stageFailure = { stage: 'pending_update', reason: 'update_failed' };
+  const confirmedId = readRecentLaunch(file).launch_id;
+  const failUncertain = createLaunchLogger(home, { bootId: () => null }).start(
+    'launch_failed',
+  );
+  const uncertainFailure = {
+    stage: 'launch_failed',
+    reason: 'instance_running',
+  };
+  failUncertain('fail', { reason: uncertainFailure.reason });
+  assert.deepEqual(readRecentLaunch(file)?.lastFailure, uncertainFailure);
+
+  log.start('launch_complete')('ok');
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, confirmedId);
+  assert.equal(recent.orderUncertain, true);
+  assert.deepEqual(recent.lastFailure, stageFailure);
+
+  failUncertain('fail', { reason: uncertainFailure.reason });
+  log.start('dsh_spawn')('ok');
+  assert.deepEqual(readRecentLaunch(file)?.lastFailure, uncertainFailure);
+});
+
 test('diagnosis follows persisted launch order after the wall clock rolls back', (t) => {
   t.mock.timers.enable({
     apis: ['Date'],
