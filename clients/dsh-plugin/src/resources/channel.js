@@ -4,6 +4,10 @@ import { resourceRequest } from './broker-transport.js';
 import { catalogRoutes, watchCatalogIdentity } from './catalog-routes.js';
 import { installBundledSkill } from './bundled-skill.js';
 import { installSubmissionTools } from './submission-tools.js';
+import { assertLocalPath, hostTime } from './host-lock.js';
+import { readResourceRoots } from './trust.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 const prefix = '/auriga/resources';
 const uuid =
   '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
@@ -266,8 +270,16 @@ export function installResourceChannel(ctx, options) {
   const handler = createResourceHandler({ ...options, ctx });
   if (options.desktopSubmission) {
     installBundledSkill(ctx, 'auriga-resource-submit');
-    // Desktop only. Start discovery without delaying host activation or cloud login.
+    // Desktop only. Pre-warm local inventory, host clock/drive checks and trust roots
+    // in the background at startup so interactive views and first install open immediately.
     void handler.warmInventory().catch(() => {});
+    void Promise.resolve()
+      .then(() => {
+        hostTime();
+        assertLocalPath(process.env.DSH_HOME || join(homedir(), '.dsh'));
+        return readResourceRoots(process.env.AURIGA_RESOURCE_TRUST_FILE);
+      })
+      .catch(() => {});
     installSubmissionTools(ctx, {
       current: options.current,
       service: handler.memberService,

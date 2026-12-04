@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Linux Desktop tray substitute. Owns `cli.mjs launch --stdin-control` the same
- * way the Windows WinForms tray does: open the local DSH UI, forward stop /
- * login-fallback, and exit cleanly. Uses notify-send instead of a system tray
- * icon until a native indicator is added.
+ * Linux Desktop tray. Owns `cli.mjs launch --stdin-control` the same way the
+ * Windows WinForms tray does: native system tray icon + menu via
+ * auriga-tray-indicator.py (with automatic notify-send fallback when no
+ * graphical indicator toolkit is present), local DSH UI, updates, and clean exit.
  */
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import {
@@ -25,10 +25,15 @@ import { createInterface } from 'node:readline';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { createConnection, createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { clearTimeout, setTimeout } from 'node:timers';
+import {
+  clearInterval,
+  clearTimeout,
+  setInterval,
+  setTimeout,
+} from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const BRAND = 'Auriga DSH';
@@ -252,6 +257,206 @@ function cliPath(root) {
   );
 }
 
+function readPendingVersion(root) {
+  try {
+    const raw = readFileSync(
+      join(root, 'desktop-pending', 'release.json'),
+      'utf8',
+    );
+    const parsed = JSON.parse(raw);
+    return typeof parsed?.version === 'string' && parsed.version.trim()
+      ? parsed.version.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function approvePendingUpdate(root) {
+  try {
+    const { stdout } = await query(
+      nodeBin(root),
+      [cliPath(root), 'update', 'approve', '--root', root],
+      { timeout: 15000, maxBuffer: 65536 },
+    );
+    const parsed = JSON.parse(stdout);
+    return Boolean(parsed?.approved);
+  } catch {
+    return false;
+  }
+}
+
+function readJsonFile(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function readTrayInfo(root) {
+  let version = null;
+  let product = BRAND;
+  let dataHome = null;
+  let logsDir = root;
+  try {
+    const ver = currentVersion(root);
+    const manifest = readJsonFile(join(root, 'versions', ver, 'manifest.json'));
+    if (typeof manifest?.bundleVersion === 'string') version = manifest.bundleVersion;
+    if (typeof manifest?.product === 'string') product = manifest.product;
+  } catch {
+    /* ignore missing manifest */
+  }
+  const install = readJsonFile(join(root, 'install.json'));
+  if (typeof install?.dataHome === 'string' && install.dataHome) {
+    dataHome = install.dataHome;
+    logsDir = join(install.dataHome, 'logs');
+  }
+  const binding = readJsonFile(join(root, 'desktop-origin.json'));
+  const origin =
+    typeof binding?.origin === 'string' && binding.origin.trim()
+      ? binding.origin.trim()
+      : null;
+  const update = readJsonFile(join(root, 'desktop-update.json')) || {};
+  const updateEnabled =
+    typeof update.enabled === 'boolean' ? update.enabled : true;
+  const autoDownload =
+    typeof update.autoDownload === 'boolean' ? update.autoDownload : true;
+  const availableVersion =
+    typeof update?.available?.version === 'string' &&
+    update.available.version.trim()
+      ? update.available.version.trim()
+      : null;
+  const pendingVersion = readPendingVersion(root);
+  return {
+    product,
+    version,
+    dataHome,
+    logsDir,
+    origin,
+    updateEnabled,
+    autoDownload,
+    availableVersion,
+    pendingVersion,
+    restartRequired: Boolean(pendingVersion),
+  };
+}
+
+function platformText(state, reason) {
+  switch (state) {
+    case 'authenticated':
+      return '平台已连接';
+    case 'login_required':
+      return '需要登录平台';
+    case 'connecting':
+      return '正在连接平台…';
+    case 'unconfigured':
+      return '平台未配置';
+    case 'error':
+      return `平台连接异常（${reason || 'unknown'}）`;
+    default:
+      return reason ? `平台连接暂不可用（${reason}）` : '平台连接状态未知';
+  }
+}
+
+function autostartDesktopPath(root) {
+  const digest = createHash('sha256').update(root).digest('hex').slice(0, 16);
+  const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
+  return join(configHome, 'autostart', `auriga-desktop-${digest}.desktop`);
+}
+
+function isAutostartEnabled(root) {
+  return existsSync(autostartDesktopPath(root));
+}
+
+function setAutostartEnabled(root, enabled) {
+  const file = autostartDesktopPath(root);
+  if (!enabled) {
+    rmSync(file, { force: true });
+    return false;
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  const launcherBin = join(root, 'bin', 'auriga-desktop');
+  const icon = join(root, 'bin', 'auriga.png');
+  const content = [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Version=1.0',
+    `Name=${BRAND}`,
+    'Comment=Auriga DSH desktop client',
+    `Exec="${launcherBin}"`,
+    `Icon=${icon}`,
+    'Terminal=false',
+    'Categories=Development;Office;',
+    'StartupNotify=false',
+    '',
+  ].join('\n');
+  writeFileSync(file, content, 'utf8');
+  return true;
+}
+
+async function runCliJson(root, cliArgs, timeoutMs = 120000) {
+  const { stdout } = await query(nodeBin(root), [cliPath(root), ...cliArgs], {
+    timeout: timeoutMs,
+    maxBuffer: 1024 * 1024,
+  });
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    try {
+      return JSON.parse(lines[i]);
+    } catch {
+      /* scan earlier line */
+    }
+  }
+  return null;
+}
+
+function copyTextToClipboard(text) {
+  for (const [cmd, cmdArgs] of [
+    ['wl-copy', []],
+    ['xclip', ['-selection', 'clipboard']],
+    ['xsel', ['--clipboard', '--input']],
+  ]) {
+    const res = spawnSync(cmd, cmdArgs, {
+      input: text,
+      encoding: 'utf8',
+      stdio: ['pipe', 'ignore', 'ignore'],
+      timeout: 2000,
+    });
+    if (res.status === 0) return true;
+  }
+  return false;
+}
+
+function openPathWithDesktop(targetPath) {
+  try {
+    mkdirSync(targetPath, { recursive: true });
+  } catch {
+    /* ignore */
+  }
+  try {
+    const child = spawn('xdg-open', [targetPath], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch {
+    /* ignore */
+  }
+}
+
+function resolveTrayIcon(root) {
+  const candidates = [
+    join(dirname(fileURLToPath(import.meta.url)), 'auriga.png'),
+    join(root, 'bin', 'auriga.png'),
+  ];
+  return candidates.find(existsSync) || '';
+}
+
 function protectedParent(path) {
   if (!path || !isAbsolute(path) || !existsSync(path)) return;
   const real = realpathSync(path);
@@ -423,8 +628,18 @@ async function runTray(root, dirs, socketPath, ownerFd) {
   if (!existsSync(join(root, 'install.json')))
     throw new Error('desktop installation missing');
   let launcher;
+  let indicator;
+  let indicatorReady = false;
   let stopping = false;
+  let restartingForUpdate = false;
+  let busyAction = null;
   let killTimer;
+  let pendingTimer;
+  let notifiedPendingVersion = null;
+  let appliedVersion = null;
+  let pendingTargetVersion = null;
+  let versionBeforeRestart = null;
+  let platformReason = null;
   const stopClients = new Set();
   const handoffs = new Set();
   const initializedDirs = new Set();
@@ -436,14 +651,408 @@ async function runTray(root, dirs, socketPath, ownerFd) {
       if (error.code !== 'ESRCH') throw error;
     }
   }
+  function armKillTimer(ms) {
+    clearTimeout(killTimer);
+    killTimer = setTimeout(killGroup, ms);
+    killTimer.unref();
+  }
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
+    pushTrayState();
     launcher?.stdin.end('stop\n');
     // The runtime owns normal shutdown (5s DSH grace + 5s tree cleanup).
     // Only a stuck launcher and its isolated group need this final fallback.
-    killTimer = setTimeout(killGroup, 30000);
-    killTimer.unref();
+    armKillTimer(30000);
+  };
+  const pushTrayState = () => {
+    if (!indicatorReady || !indicator || indicator.killed) return;
+    const info = readTrayInfo(root);
+    const busy = Boolean(busyAction || restartingForUpdate || stopping);
+    let statusLabel = '正在启动…';
+    if (stopping) statusLabel = '正在退出…';
+    else if (restartingForUpdate) statusLabel = '正在重启安装更新…';
+    else if (busyAction === 'checking') statusLabel = '正在检查更新…';
+    else if (busyAction === 'downloading') statusLabel = '正在下载更新…';
+    else if (busyAction === 'resetting-python') statusLabel = '正在重置 Python 环境…';
+    else if (busyAction === 'diagnosing') statusLabel = '正在诊断启动…';
+    else if (dshUrl) statusLabel = info.version ? `运行中 (v${info.version})` : '运行中';
+
+    let tooltip = info.version ? `${BRAND} — v${info.version}` : BRAND;
+    if (info.restartRequired) {
+      tooltip = `${BRAND} — 新版本 v${info.pendingVersion} 已就绪，点击重启更新`;
+    } else if (info.availableVersion) {
+      tooltip = `${BRAND} — 发现新版本 v${info.availableVersion}`;
+    }
+
+    const menu = [
+      { id: 'open', label: '打开 Auriga', enabled: !stopping, bold: true },
+      {
+        id: 'fallback-login',
+        label: '浏览器登录（备用）',
+        visible: platformState !== 'authenticated',
+        enabled: Boolean(launcher && !stopping && !restartingForUpdate),
+      },
+      { label: statusLabel, enabled: false },
+      { label: platformText(platformState, platformReason), enabled: false },
+      { type: 'separator' },
+      { id: 'check-update', label: '检查更新', enabled: !busy },
+      {
+        id: 'download-update',
+        label: info.availableVersion
+          ? `立即更新 (v${info.availableVersion})`
+          : '立即更新',
+        visible: Boolean(info.availableVersion && !info.restartRequired),
+        enabled: !busy,
+      },
+      {
+        id: 'restart-update',
+        label: info.pendingVersion
+          ? `立即重启并更新 (v${info.pendingVersion})`
+          : '重启以完成更新',
+        visible: info.restartRequired,
+        enabled: !stopping && !restartingForUpdate && !busyAction,
+        bold: true,
+      },
+      { type: 'separator' },
+      {
+        label: '设置',
+        enabled: !stopping,
+        submenu: [
+          {
+            id: 'toggle-autostart',
+            label: '开机自动启动',
+            checked: isAutostartEnabled(root),
+            enabled: !stopping,
+          },
+          {
+            id: 'toggle-auto-check',
+            label: '自动检查更新',
+            checked: info.updateEnabled,
+            enabled: !busy,
+          },
+          {
+            id: 'toggle-auto-download',
+            label: '自动下载并预备更新（重启生效）',
+            checked: info.autoDownload,
+            enabled: !busy,
+          },
+          { type: 'separator' },
+          {
+            id: 'copy-origin',
+            label: `平台地址：${info.origin || '未配置'}`,
+            enabled: Boolean(info.origin),
+          },
+          {
+            id: 'reset-python',
+            label: '重置个人 Python 环境',
+            enabled: !busy,
+          },
+        ],
+      },
+      { id: 'diagnose-startup', label: '诊断客户端启动', enabled: !busy },
+      { id: 'open-logs', label: '打开日志目录', enabled: !stopping },
+      { id: 'about', label: `关于 ${BRAND}`, enabled: true },
+      { type: 'separator' },
+      { id: 'exit', label: '退出', enabled: !stopping },
+    ];
+
+    try {
+      indicator.stdin.write(
+        JSON.stringify({
+          type: 'state',
+          icon: resolveTrayIcon(root),
+          tooltip,
+          menu,
+        }) + '\n',
+      );
+    } catch {
+      /* ignore closed pipe */
+    }
+  };
+
+  const checkPendingNotification = () => {
+    if (stopping || restartingForUpdate) return;
+    const pendingVersion = readPendingVersion(root);
+    pushTrayState();
+    if (!pendingVersion) {
+      notifiedPendingVersion = null;
+      return;
+    }
+    if (pendingVersion !== notifiedPendingVersion) {
+      notifiedPendingVersion = pendingVersion;
+      notify(
+        `新版本 v${pendingVersion} 已准备就绪，请在托盘菜单或客户端内点击“立即重启并更新”完成升级。`,
+      );
+    }
+  };
+  const triggerUpdateRestart = async (currentLauncher) => {
+    pendingTargetVersion = readPendingVersion(root);
+    try {
+      versionBeforeRestart = currentVersion(root);
+    } catch {
+      versionBeforeRestart = null;
+    }
+    pushTrayState();
+    notify('正在重启以完成 Auriga 更新…');
+    const approved = await approvePendingUpdate(root);
+    if (stopping || launcher !== currentLauncher) return;
+    if (!approved) {
+      restartingForUpdate = false;
+      pushTrayState();
+      notify('无法确认待安装的更新，请稍后重试。');
+      return;
+    }
+    currentLauncher.stdin.end('stop\n');
+    // Applying a pending update during shutdown may extract and verify files.
+    armKillTimer(180000);
+  };
+
+  const handleTrayAction = async (actionId) => {
+    if (stopping) return;
+    switch (actionId) {
+      case 'open':
+        openRequested = true;
+        maybeOpen();
+        return;
+      case 'fallback-login':
+        launcher?.stdin.write('login-fallback\n');
+        return;
+      case 'restart-update':
+        if (
+          !restartingForUpdate &&
+          !busyAction &&
+          launcher &&
+          existsSync(join(root, 'desktop-pending', 'release.json'))
+        ) {
+          restartingForUpdate = true;
+          void triggerUpdateRestart(launcher);
+        }
+        return;
+      case 'check-update':
+        if (busyAction || restartingForUpdate) return;
+        busyAction = 'checking';
+        pushTrayState();
+        try {
+          const result = await runCliJson(
+            root,
+            ['update', 'check', '--root', root],
+            60000,
+          );
+          const avail = result?.available?.version;
+          if (avail) notify(`发现新版本 v${avail}，可在托盘菜单点击“立即更新”。`);
+          else notify('当前已是最新版本。');
+        } catch {
+          notify('检查更新失败，请检查网络连接或查看日志。');
+        } finally {
+          busyAction = null;
+          pushTrayState();
+        }
+        return;
+      case 'download-update':
+        if (busyAction || restartingForUpdate) return;
+        busyAction = 'downloading';
+        pushTrayState();
+        notify('正在后台下载并校验更新包…');
+        try {
+          await runCliJson(
+            root,
+            ['update', 'download', '--root', root],
+            600000,
+          );
+          const readyVer = readPendingVersion(root);
+          if (readyVer) {
+            notifiedPendingVersion = readyVer;
+            notify(`新版本 v${readyVer} 已准备就绪，请点击“立即重启并更新”。`);
+          } else {
+            notify('更新包下载完成。');
+          }
+        } catch {
+          notify('下载更新失败，请稍后重试。');
+        } finally {
+          busyAction = null;
+          pushTrayState();
+        }
+        return;
+      case 'toggle-autostart':
+        try {
+          const next = setAutostartEnabled(root, !isAutostartEnabled(root));
+          notify(next ? '已开启开机自动启动' : '已关闭开机自动启动');
+        } catch {
+          notify('无法修改开机自动启动配置。');
+        }
+        pushTrayState();
+        return;
+      case 'toggle-auto-check': {
+        if (busyAction || restartingForUpdate) return;
+        const info = readTrayInfo(root);
+        busyAction = 'checking';
+        pushTrayState();
+        try {
+          await runCliJson(
+            root,
+            [
+              'update',
+              'configure',
+              '--root',
+              root,
+              '--enabled',
+              info.updateEnabled ? 'false' : 'true',
+            ],
+            30000,
+          );
+        } catch {
+          notify('修改自动检查更新设置失败。');
+        } finally {
+          busyAction = null;
+          pushTrayState();
+        }
+        return;
+      }
+      case 'toggle-auto-download': {
+        if (busyAction || restartingForUpdate) return;
+        const info = readTrayInfo(root);
+        busyAction = 'checking';
+        pushTrayState();
+        try {
+          await runCliJson(
+            root,
+            [
+              'update',
+              'configure',
+              '--root',
+              root,
+              '--auto-download',
+              info.autoDownload ? 'false' : 'true',
+            ],
+            30000,
+          );
+        } catch {
+          notify('修改自动下载更新设置失败。');
+        } finally {
+          busyAction = null;
+          pushTrayState();
+        }
+        return;
+      }
+      case 'copy-origin': {
+        const info = readTrayInfo(root);
+        if (info.origin) {
+          const copied = copyTextToClipboard(info.origin);
+          notify(
+            copied
+              ? `已复制平台地址：${info.origin}`
+              : `平台地址：${info.origin}`,
+          );
+        }
+        return;
+      }
+      case 'reset-python':
+        if (busyAction || restartingForUpdate) return;
+        busyAction = 'resetting-python';
+        pushTrayState();
+        notify('正在重置个人 Python 环境…');
+        try {
+          await runCliJson(root, ['python', 'reset', '--root', root], 180000);
+          notify('个人 Python 环境已重置。');
+        } catch {
+          notify('重置个人 Python 环境失败，请查看日志。');
+        } finally {
+          busyAction = null;
+          pushTrayState();
+        }
+        return;
+      case 'diagnose-startup':
+        if (busyAction || restartingForUpdate) return;
+        busyAction = 'diagnosing';
+        pushTrayState();
+        try {
+          const diag = await runCliJson(
+            root,
+            ['diagnostics', 'startup', '--root', root],
+            30000,
+          );
+          notify(
+            diag?.ok === false
+              ? `启动诊断发现异常：${diag.summary || diag.code || '请查看日志'}`
+              : '客户端启动诊断正常。',
+          );
+        } catch {
+          notify('启动诊断执行失败，请查看日志。');
+        } finally {
+          busyAction = null;
+          pushTrayState();
+        }
+        return;
+      case 'open-logs':
+        openPathWithDesktop(readTrayInfo(root).logsDir);
+        return;
+      case 'about': {
+        const info = readTrayInfo(root);
+        notify(
+          `${info.product} ${info.version ? 'v' + info.version : ''}${info.dataHome ? '\n数据目录：' + info.dataHome : ''}`,
+        );
+        return;
+      }
+      case 'exit':
+        shutdown();
+        return;
+      default:
+        return;
+    }
+  };
+
+  const startIndicator = () => {
+    const customCmd = process.env.AURIGA_LINUX_TRAY_INDICATOR;
+    const helperScript = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'auriga-tray-indicator.py',
+    );
+    if (!customCmd && !existsSync(helperScript)) return;
+    if (
+      !customCmd &&
+      !process.env.DISPLAY &&
+      !process.env.WAYLAND_DISPLAY
+    )
+      return;
+    try {
+      const cmd = customCmd || 'python3';
+      const cmdArgs = customCmd ? [] : [helperScript, resolveTrayIcon(root)];
+      const child = spawn(cmd, cmdArgs, {
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      indicator = child;
+      child.stdin.on('error', () => {});
+      child.on('error', () => {
+        if (indicator === child) {
+          indicatorReady = false;
+          indicator = undefined;
+        }
+      });
+      child.on('exit', () => {
+        if (indicator === child) {
+          indicatorReady = false;
+          indicator = undefined;
+        }
+      });
+      const out = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      out.on('line', (line) => {
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (msg?.event === 'ready') {
+          indicatorReady = true;
+          pushTrayState();
+        } else if (msg?.event === 'action' && typeof msg.id === 'string') {
+          void handleTrayAction(msg.id);
+        }
+      });
+    } catch {
+      /* gracefully fall back to notify-send */
+    }
   };
 
   let platformState;
@@ -482,75 +1091,152 @@ async function runTray(root, dirs, socketPath, ownerFd) {
   await once(server, 'listening');
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  startIndicator();
+  pendingTimer = setInterval(checkPendingNotification, 15000);
+  pendingTimer.unref();
   try {
-    launcher = spawn(
-      nodeBin(root),
-      [
-        cliPath(root),
-        'launch',
-        '--root',
-        root,
-        '--stdin-control',
-        '--',
-        '--no-open',
-        '--port',
-        String(PORT),
-      ],
-      // A crashed tray closes stdin. The launcher retains the same flock until
-      // its finally blocks release both installation and data-directory locks.
-      { detached: true, stdio: ['pipe', 'pipe', 'pipe', ownerFd] },
-    );
-    launcher.stdin.on('error', () => {}); // EPIPE if the runtime already exited.
-    const lines = createInterface({
-      input: launcher.stdout,
-      crlfDelay: Infinity,
-    });
-    lines.on('line', (line) => {
-      if (line.startsWith('@@auriga ')) {
-        let event;
-        try {
-          event = JSON.parse(line.slice('@@auriga '.length));
-        } catch {
-          return;
-        }
-        if (event?.event === 'platform' && typeof event.state === 'string') {
-          platformState = event.state;
-          maybeOpen();
-        }
-        if (event?.event === 'fallback-login' && event.opened)
-          notify('已打开平台登录页');
-      } else {
-        const url = authorizationUrl(line);
-        if (url) {
-          dshUrl = url;
-          maybeOpen();
-        }
-      }
-    });
-
-    const errors = createInterface({
-      input: launcher.stderr,
-      crlfDelay: Infinity,
-    });
-    errors.on('line', (line) => {
-      const safe = stripVTControlCharacters(line).replace(
-        /token=\S+/gi,
-        'token=[已隐藏]',
+    for (;;) {
+      const updateRestartKey = randomBytes(16).toString('hex');
+      const currentLauncher = spawn(
+        nodeBin(root),
+        [
+          cliPath(root),
+          'launch',
+          '--root',
+          root,
+          '--stdin-control',
+          '--',
+          '--no-open',
+          '--port',
+          String(PORT),
+        ],
+        // A crashed tray closes stdin. The launcher retains the same flock until
+        // its finally blocks release both installation and data-directory locks.
+        {
+          detached: true,
+          stdio: ['pipe', 'pipe', 'pipe', ownerFd],
+          env: {
+            ...process.env,
+            AURIGA_TRAY_UPDATE_RESTART_KEY: updateRestartKey,
+          },
+        },
       );
-      process.stderr.write(safe + '\n');
-    });
+      launcher = currentLauncher;
+      currentLauncher.stdin.on('error', () => {}); // EPIPE if the runtime already exited.
+      checkPendingNotification();
+      const lines = createInterface({
+        input: currentLauncher.stdout,
+        crlfDelay: Infinity,
+      });
+      lines.on('line', (line) => {
+        if (line.startsWith('@@auriga ')) {
+          let event;
+          try {
+            event = JSON.parse(line.slice('@@auriga '.length));
+          } catch {
+            return;
+          }
+          if (event?.event === 'platform' && typeof event.state === 'string') {
+            platformState = event.state;
+            platformReason =
+              typeof event.reason === 'string' ? event.reason : null;
+            pushTrayState();
+            maybeOpen();
+          }
+          if (event?.event === 'fallback-login' && event.opened)
+            notify('已打开平台登录页');
+          if (
+            event?.event === 'update-restart' &&
+            event.key === updateRestartKey &&
+            !stopping &&
+            !restartingForUpdate &&
+            existsSync(join(root, 'desktop-pending', 'release.json'))
+          ) {
+            restartingForUpdate = true;
+            void triggerUpdateRestart(currentLauncher);
+          }
+          if (event?.event === 'update') {
+            if (restartingForUpdate) armKillTimer(180000);
+            if (event.phase === 'applied' && typeof event.version === 'string')
+              appliedVersion = event.version;
+            else if (event.phase === 'failed')
+              notify('更新安装失败，已保留当前版本。');
+          }
+        } else {
+          const url = authorizationUrl(line);
+          if (url) {
+            dshUrl = url;
+            pushTrayState();
+            maybeOpen();
+          }
+        }
+      });
 
-    // Descendants may still own stdout/stderr after a launcher failure.
-    const [code] = await once(launcher, 'exit');
-    killGroup();
-    launcher.stdout.destroy();
-    launcher.stderr.destroy();
-    if (!stopping) {
-      notify(`Desktop 已退出 (${code ?? 'signal'})`);
-      process.exitCode = code ?? 1;
+      const errors = createInterface({
+        input: currentLauncher.stderr,
+        crlfDelay: Infinity,
+      });
+      errors.on('line', (line) => {
+        const safe = stripVTControlCharacters(line).replace(
+          /token=\S+/gi,
+          'token=[已隐藏]',
+        );
+        process.stderr.write(safe + '\n');
+      });
+
+      // Descendants may still own stdout/stderr after a launcher failure.
+      const [code] = await once(currentLauncher, 'exit');
+      clearTimeout(killTimer);
+      killTimer = undefined;
+      killGroup();
+      currentLauncher.stdout.destroy();
+      currentLauncher.stderr.destroy();
+      if (restartingForUpdate && !stopping) {
+        restartingForUpdate = false;
+        platformState = undefined;
+        dshUrl = undefined;
+        openRequested = true;
+        notifiedPendingVersion = null;
+        let versionAfterRestart = null;
+        try {
+          versionAfterRestart = currentVersion(root);
+        } catch {
+          versionAfterRestart = null;
+        }
+        const upgradedVersion =
+          appliedVersion ||
+          (versionBeforeRestart &&
+          versionAfterRestart &&
+          versionAfterRestart !== versionBeforeRestart
+            ? pendingTargetVersion
+            : null);
+        appliedVersion = null;
+        pendingTargetVersion = null;
+        versionBeforeRestart = null;
+        if (upgradedVersion) notify(`Auriga 已更新至 v${upgradedVersion}`);
+        continue;
+      }
+      if (!stopping) {
+        notify(`Desktop 已退出 (${code ?? 'signal'})`);
+        process.exitCode = code ?? 1;
+      }
+      break;
     }
   } finally {
+    clearInterval(pendingTimer);
     clearTimeout(killTimer);
+    if (indicator && !indicator.killed) {
+      try {
+        indicator.stdin.end(JSON.stringify({ type: 'quit' }) + '\n');
+      } catch {
+        /* ignore */
+      }
+      try {
+        indicator.kill('SIGTERM');
+      } catch {
+        /* ignore */
+      }
+    }
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
     const closed = new Promise((resolve) => server.close(resolve));

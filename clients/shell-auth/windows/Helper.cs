@@ -170,8 +170,9 @@ public static class Helper {
     }
   }
   static void Secure(string path) {
-    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("reparse");
+    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("secure:reparse");
     var user = new SecurityIdentifier(Sid);
+    var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
     var security = new DirectorySecurity(); security.SetAccessRuleProtection(true, false);
     // Writing the owner needs WRITE_OWNER, which a Modify-only parent grant (common on
     // non-profile drives) does not give. Only take ownership when it is not ours already;
@@ -179,12 +180,23 @@ public static class Helper {
     if (!user.Equals(Directory.GetAccessControl(path, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)))) security.SetOwner(user);
     security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
     Directory.SetAccessControl(path, security);
-    // Fail closed unless the result is exactly: owner = user, protected, a single full-control ACE for the user.
+    // Fail closed unless owner = user, ACL inheritance is disabled, current user has explicit
+    // FullControl, and no other user or group (except optional LocalSystem) has access.
     var result = Directory.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access);
     var rules = result.GetAccessRules(true, true, typeof(SecurityIdentifier));
-    if (!user.Equals(result.GetOwner(typeof(SecurityIdentifier))) || !result.AreAccessRulesProtected || rules.Count != 1) throw new IOException("acl");
-    var rule = (FileSystemAccessRule)rules[0];
-    if (!user.Equals(rule.IdentityReference) || rule.AccessControlType != AccessControlType.Allow || (rule.FileSystemRights & FileSystemRights.FullControl) != FileSystemRights.FullControl || rule.IsInherited) throw new IOException("acl");
+    if (!user.Equals(result.GetOwner(typeof(SecurityIdentifier)))) throw new IOException("secure:owner_mismatch");
+    if (!result.AreAccessRulesProtected) throw new IOException("secure:acl_unprotected");
+    bool hasUserFullControl = false;
+    foreach (FileSystemAccessRule rule in rules) {
+      if (rule.IsInherited) throw new IOException("secure:acl_inherited");
+      if (rule.AccessControlType != AccessControlType.Allow) throw new IOException("secure:acl_deny");
+      if (user.Equals(rule.IdentityReference)) {
+        if ((rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl) hasUserFullControl = true;
+      } else if (!systemSid.Equals(rule.IdentityReference)) {
+        throw new IOException("secure:acl_extra_sid");
+      }
+    }
+    if (!hasUserFullControl) throw new IOException("secure:acl_missing_user");
   }
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool MoveFileEx(string source, string target, uint flags);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint GetFileAttributes(string path);
@@ -261,6 +273,19 @@ public static class Helper {
         Output.WriteLine(Convert.ToBase64String(result)); Array.Clear(value, 0, value.Length); Array.Clear(result, 0, result.Length);
       } else return 2;
       return 0;
+    } catch (IOException ex) {
+      if (args.Length == 2 && args[0] == "secure" && ex.Message != null && ex.Message.StartsWith("secure:", StringComparison.Ordinal)) {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+      }
+      Console.Error.WriteLine("shell helper unavailable");
+      return 1;
+    } catch (PrivilegeNotHeldException) {
+      Console.Error.WriteLine(args.Length == 2 && args[0] == "secure" ? "secure:privilege_denied" : "shell helper unavailable");
+      return 1;
+    } catch (UnauthorizedAccessException) {
+      Console.Error.WriteLine(args.Length == 2 && args[0] == "secure" ? "secure:access_denied" : "shell helper unavailable");
+      return 1;
     } catch { Console.Error.WriteLine("shell helper unavailable"); return 1; }
   }
 }

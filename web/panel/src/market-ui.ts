@@ -98,26 +98,176 @@ export function refreshCwIcon(size = 16) {
   return lucideIcon('refresh-cw', size);
 }
 
-export function resourceIcon(
+export interface ResourceIconOptions {
+  id?: string;
+  name?: string;
+  category?: string;
+  tags?: readonly string[];
+  icon?: string;
+}
+
+const DOMAIN_ICONS: ReadonlyArray<[RegExp, string]> = [
+  [
+    /\b(git|github|gitlab|code|dev|repo|lint|review|ide|sdk|typescript|python|java|rust|go)\b|代码|研发|仓库|开发/i,
+    'M16 18l6-6-6-6M8 6l-6 6 6 6',
+  ],
+  [
+    /\b(sql|db|database|mysql|postgres|redis|data|sheet|excel|csv|table|bi)\b|数据|数据库|表格|报表/i,
+    'M12 3c-4.97 0-9 1.34-9 3v12c0 1.66 4.03 3 9 3s9-1.34 9-3V6c0-1.66-4.03-3-9-3Zm0 6c-4.97 0-9-1.34-9-3m18 6c0 1.66-4.03 3-9 3s-9-1.34-9-3',
+  ],
+  [
+    /\b(doc|docs|pdf|word|ppt|slide|markdown|wiki|note|write|writing|copy|report)\b|文档|写作|报告|笔记|知识|总结/i,
+    'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Zm0 0v6h6M8 13h8M8 17h5',
+  ],
+  [
+    /\b(terminal|shell|bash|ops|devops|docker|k8s|kube|ssh|linux|deploy|ci|cd)\b|运维|终端|部署|容器|命令/i,
+    'M4 17l6-6-6-6M12 19h8',
+  ],
+  [
+    /\b(ai|llm|agent|model|prompt|rag|spark|smart|copilot|assistant|mcp)\b|智能|助手|模型|分析/i,
+    'M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z',
+  ],
+  [
+    /\b(search|find|query|browse|web|crawl|fetch|http|url)\b|搜索|检索|网页|浏览/i,
+    'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-4.35-4.35',
+  ],
+  [
+    /\b(mail|email|chat|im|slack|feishu|lark|dingtalk|wecom|teams|message|notify|inbox)\b|邮件|消息|沟通|飞书|钉钉|企微|通知/i,
+    'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10Z',
+  ],
+  [
+    /\b(calendar|schedule|meeting|task|todo|jira|linear|ticket|approval|workflow|oa)\b|日程|会议|审批|待办|流程|任务/i,
+    'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z',
+  ],
+  [
+    /\b(security|auth|audit|vault|secret|iam|sso|crypto|guard|shield)\b|安全|认证|权限|审计|加密/i,
+    'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
+  ],
+  [
+    /\b(chart|metric|monitor|trace|log|observability|finance|kpi|dashboard)\b|监控|图表|指标|日志|财务/i,
+    'M3 3v18h18M7 14l4-4 4 3 5-6',
+  ],
+  [
+    /\b(image|photo|design|figma|ui|ux|video|audio|media|draw|svg)\b|图像|设计|视频|音频|画图/i,
+    'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3.5 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM21 15l-5-5L5 21',
+  ],
+  [
+    /\b(translate|i18n|lang|locale|english|chinese)\b|翻译|多语言/i,
+    'M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6',
+  ],
+  [
+    /\b(cloud|api|sync|network|proxy|webhook|integration)\b|云|接口|同步|集成/i,
+    'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z',
+  ],
+];
+
+function iconTone(seed: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return String(Math.abs(hash) % 8);
+}
+
+function safeIconSrc(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 131072) return undefined;
+  if (/^data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/i.test(trimmed))
+    return trimmed;
+  if (/^\/[A-Za-z0-9._\-/]+\.(?:png|webp|jpe?g|svg)$/i.test(trimmed))
+    return trimmed;
+  return undefined;
+}
+
+function monogramFor(name?: string): string | undefined {
+  const clean = String(name ?? '').trim();
+  if (!clean) return undefined;
+  const cjk = clean.match(/[\u4e00-\u9fff]/);
+  if (cjk) return cjk[0];
+  const words = clean
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return undefined;
+}
+
+function matchDomainIcon(options?: ResourceIconOptions): string | undefined {
+  if (!options) return undefined;
+  const corpus = [
+    options.category ?? '',
+    ...(options.tags ?? []),
+    options.name ?? '',
+    options.id ?? '',
+  ]
+    .join(' ')
+    .trim();
+  if (!corpus) return undefined;
+  for (const [pattern, pathD] of DOMAIN_ICONS) {
+    if (pattern.test(corpus)) return pathD;
+  }
+  return undefined;
+}
+
+function renderFallbackGraphic(
+  container: HTMLElement,
   kind: 'plugin' | 'skill',
-  className = 'resource-icon',
+  options?: ResourceIconOptions,
 ) {
-  const icon = element('span', undefined, className);
-  icon.setAttribute('aria-hidden', 'true');
+  const domainPath = matchDomainIcon(options);
+  if (!domainPath && options?.name) {
+    const mono = monogramFor(options.name);
+    if (mono) {
+      container.append(element('span', mono, 'resource-icon-monogram'));
+      return;
+    }
+  }
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-width', '1.7');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
   const path = document.createElementNS(svg.namespaceURI, 'path');
   path.setAttribute(
     'd',
-    kind === 'skill'
-      ? 'M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4V4Zm9 3a3 3 0 0 1 3-3h4v15h-3a4 4 0 0 0-4 2M7 8h3M7 11h3'
-      : 'M9 4H4v5a3 3 0 1 1 0 6v5h5a3 3 0 1 1 6 0h5v-5a3 3 0 1 1 0-6V4h-5a3 3 0 1 0-6 0Z',
+    domainPath ??
+      (kind === 'skill'
+        ? 'M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4V4Zm9 3a3 3 0 0 1 3-3h4v15h-3a4 4 0 0 0-4 2M7 8h3M7 11h3'
+        : 'M9 4H4v5a3 3 0 1 1 0 6v5h5a3 3 0 1 1 6 0h5v-5a3 3 0 1 1 0-6V4h-5a3 3 0 1 0-6 0Z'),
   );
   svg.append(path);
-  icon.append(svg);
+  container.append(svg);
+}
+
+export function resourceIcon(
+  kind: 'plugin' | 'skill',
+  className = 'resource-icon',
+  options?: ResourceIconOptions,
+) {
+  const icon = element('span', undefined, className);
+  icon.setAttribute('aria-hidden', 'true');
+  icon.dataset.kind = kind;
+  const seed = options?.id || options?.name || kind;
+  icon.dataset.tone = iconTone(seed);
+  const customSrc = safeIconSrc(options?.icon);
+  if (customSrc) {
+    const img = document.createElement('img');
+    img.src = customSrc;
+    img.alt = '';
+    img.className = 'resource-icon-img';
+    img.onerror = () => {
+      img.remove();
+      renderFallbackGraphic(icon, kind, options);
+    };
+    icon.append(img);
+    return icon;
+  }
+  renderFallbackGraphic(icon, kind, options);
   return icon;
 }
 
@@ -125,11 +275,15 @@ export function resourceHeading(
   name: string,
   kind: 'plugin' | 'skill',
   label: string,
+  options?: ResourceIconOptions,
 ) {
   const header = element('header', undefined, 'resource-heading');
   const title = element('div');
   title.append(element('h3', name), element('span', label, 'resource-kind'));
-  header.append(resourceIcon(kind), title);
+  header.append(
+    resourceIcon(kind, 'resource-icon', { ...options, name }),
+    title,
+  );
   return header;
 }
 

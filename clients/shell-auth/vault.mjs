@@ -24,6 +24,17 @@ export function safePath(path) {
   }
   return path;
 }
+function secureHelperCode(error) {
+  const stderr =
+    typeof error?.stderr === 'string'
+      ? error.stderr
+      : Buffer.isBuffer(error?.stderr)
+        ? error.stderr.toString('utf8')
+        : '';
+  const match = /\b(secure:[a-z_]+)\b/.exec(stderr);
+  return match ? match[1] : null;
+}
+
 export function privateDirectory(path, helper) {
   safePath(path);
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -31,10 +42,17 @@ export function privateDirectory(path, helper) {
   if (process.platform === 'win32') {
     if (!helper || !existsSync(helper))
       throw new Error('Windows shell helper required');
-    execFileSync(helper, ['secure', path], {
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    try {
+      execFileSync(helper, ['secure', path], {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      const code = secureHelperCode(error);
+      if (code === 'secure:reparse') throw new Error('reparse path rejected');
+      if (code) throw new Error(`secure failed (${code})`);
+      throw error;
+    }
   } else if (process.platform === 'linux') {
     chmodSync(path, 0o700);
     if (lstatSync(path).uid !== process.getuid())
@@ -45,6 +63,36 @@ export function privateDirectory(path, helper) {
       throw new Error('wrong directory owner');
   }
   return path;
+}
+
+/**
+ * Harden the primary private directory; if that location cannot be protected
+ * (for example, non-NTFS volume, OneDrive reparse point, or admin-owned folder
+ * on a custom drive), fall back to a per-user local NTFS directory that still
+ * passes the exact same fail-closed ACL hardening.
+ */
+export function resolvePrivateDirectory(primaryPath, helper, fallbackPaths) {
+  const primary = resolve(primaryPath);
+  try {
+    return privateDirectory(primary, helper);
+  } catch (error) {
+    if (/Windows shell helper required/.test(String(error?.message ?? '')))
+      throw error;
+    const candidates = (
+      Array.isArray(fallbackPaths) ? fallbackPaths : [fallbackPaths]
+    )
+      .filter(Boolean)
+      .map((candidate) => resolve(candidate))
+      .filter((candidate) => candidate !== primary);
+    for (const candidate of candidates) {
+      try {
+        return privateDirectory(candidate, helper);
+      } catch {
+        /* try next fallback */
+      }
+    }
+    throw error;
+  }
 }
 
 const LINUX_SEAL_PREFIX = Buffer.from('auriga.shell-auth.aes.v1\0');

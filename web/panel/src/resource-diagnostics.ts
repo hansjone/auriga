@@ -93,6 +93,26 @@ const hints: Record<string, [string, string]> = {
     'DSH 未确认插件加载，请查看日志。',
     'DSH could not confirm plugin activation.',
   ],
+  archive_invalid_format: [
+    '插件包格式无效：需为标准 USTAR .tgz，且大小与压缩比不超限。',
+    'Invalid plugin archive format: must be a strict USTAR .tgz within size and ratio limits.',
+  ],
+  archive_manifest_mismatch: [
+    '插件包内 package.json 与发布版本不一致，或缺少 dsh.bundle.patch。',
+    'Plugin package.json does not match release metadata or is missing dsh.bundle.patch.',
+  ],
+  archive_scripts_disallowed: [
+    '插件包或其依赖的 package.json 包含禁止的 scripts 或构建钩子。',
+    'Plugin package.json or a bundled dependency contains disallowed scripts or build hooks.',
+  ],
+  archive_unbundled_dependency: [
+    '插件包存在未打包进 bundledDependencies / node_modules 的外部依赖。',
+    'Plugin declares a dependency that is not bundled inside node_modules.',
+  ],
+  archive_peer_disallowed: [
+    '插件包声明了不支持的 peerDependencies（仅允许 @deepseek-ai/dsh*）。',
+    'Plugin declares an unsupported peerDependency (only @deepseek-ai/dsh* is allowed).',
+  ],
   internal_error: [
     '操作未完成。请刷新确认状态；仍失败请将关联编号交给管理员查客户端日志。',
     'Operation did not complete. Refresh its state; if it persists, give the trace ID to an admin for client logs.',
@@ -174,7 +194,8 @@ export function pluginFailureHeadline(
       ? 0
       : r === 'signature_invalid' ||
           r === 'trust_roots_missing' ||
-          r === 'trust_roots_invalid'
+          r === 'trust_roots_invalid' ||
+          r.startsWith('archive_')
         ? 1
         : r && r !== 'internal_error'
           ? 2

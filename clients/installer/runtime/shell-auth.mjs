@@ -7,6 +7,34 @@ import { classifyLaunchError } from './launch-log.mjs';
  * Fixed, secret-free reason codes for the tray status. Raw exception text can
  * contain configuration, so only our own well-known messages are classified.
  */
+/** Secret-free fine-grained sub-reason for field troubleshooting logs. */
+export function shellAuthDetailReason(error) {
+  const message = String(error?.message ?? '');
+  const secureMatch = /\b(secure:[a-z_]+)\b/.exec(message);
+  if (secureMatch) return secureMatch[1];
+  if (/runtime directory owner mismatch/.test(message))
+    return 'runtime_dir_owner_mismatch';
+  if (/wrong directory owner/.test(message)) return 'dir_owner_mismatch';
+  if (/vault key permissions/.test(message)) return 'vault_key_permissions';
+  if (/peer credentials unavailable/.test(message)) return 'peercred_unavailable';
+  const code = String(error?.code ?? error?.cause?.code ?? '');
+  if (
+    [
+      'CERT_HAS_EXPIRED',
+      'DEPTH_ZERO_SELF_SIGNED_CERT',
+      'SELF_SIGNED_CERT_IN_CHAIN',
+      'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      'ERR_TLS_CERT_ALTNAME_INVALID',
+    ].includes(code)
+  )
+    return 'tls_certificate_error';
+  if (['ENOTFOUND', 'EAI_AGAIN'].includes(code)) return 'dns_error';
+  if (code === 'ECONNREFUSED') return 'connection_refused';
+  if (code === 'ETIMEDOUT') return 'timeout';
+  if (['EACCES', 'EPERM'].includes(code)) return code.toLowerCase();
+  return undefined;
+}
+
 export function shellAuthFailureReason(error) {
   const message = String(error?.message ?? '');
   if (/trusted HTTPS platform origin required|invalid issuer/.test(message))
@@ -16,9 +44,10 @@ export function shellAuthFailureReason(error) {
     (error?.code === 'ENOENT' && /shell-helper\.exe/i.test(error?.path ?? ''))
   )
     return 'helper_missing';
+  if (/reparse path rejected|secure:reparse/.test(message))
+    return 'reparse_rejected';
   if (/\bsecure\b/.test(message) || error?.cmd?.includes?.(' secure '))
     return 'acl_failed';
-  if (/reparse path rejected/.test(message)) return 'reparse_rejected';
   if (
     /wrong directory owner|vault key permissions/.test(message) ||
     ['EACCES', 'EPERM'].includes(error?.code)
@@ -116,8 +145,9 @@ export async function startShellAuth({
         }),
       );
     }
+    const detail = shellAuthDetailReason(error);
     console.error(
-      `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}]`,
+      `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}${detail ? '/' + detail : ''}]`,
     );
     return undefined;
   }

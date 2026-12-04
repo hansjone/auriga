@@ -16,29 +16,40 @@ export function inventoryComplete(snapshot) {
 export function inventoryReader(load, now = Date.now, cacheable = () => true) {
   /** @type {Promise<T> | undefined} */ let pending;
   /** @type {T | undefined} */ let value;
+  /** @type {T | undefined} */ let stale;
   let expires = 0;
+  /** @param {boolean} refresh */
+  const start = (refresh) => {
+    const read = Promise.resolve()
+      .then(() => load(refresh))
+      .then((snapshot) => {
+        if (pending === read && cacheable(snapshot)) {
+          value = stale = snapshot;
+          expires = now() + inventoryTtl;
+        }
+        return snapshot;
+      })
+      .finally(() => {
+        if (pending === read) pending = undefined;
+      });
+    pending = read;
+    return read;
+  };
   return {
-    read(refresh = false) {
-      if (pending) return pending;
+    /** @param {boolean} [refresh] @param {{staleWhileRevalidate?:boolean}} [options] */
+    read(refresh = false, options = {}) {
       if (!refresh && value && now() < expires) return Promise.resolve(value);
+      if (!refresh && options.staleWhileRevalidate && stale) {
+        if (!pending) void start(false).catch(() => {});
+        return Promise.resolve(stale);
+      }
+      if (pending) return pending;
       value = undefined;
-      const read = Promise.resolve()
-        .then(() => load(refresh))
-        .then((snapshot) => {
-          if (pending === read && cacheable(snapshot)) {
-            value = snapshot;
-            expires = now() + inventoryTtl;
-          }
-          return snapshot;
-        })
-        .finally(() => {
-          if (pending === read) pending = undefined;
-        });
-      pending = read;
-      return read;
+      return start(refresh);
     },
     invalidate() {
-      value = pending = undefined;
+      value = stale = pending = undefined;
+      expires = 0;
     },
   };
 }

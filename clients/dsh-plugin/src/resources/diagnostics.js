@@ -43,6 +43,11 @@ const reasons = new Set([
   'plugin_install_incompatible',
   'plugin_install_cancelled',
   'plugin_not_active',
+  'archive_invalid_format',
+  'archive_manifest_mismatch',
+  'archive_scripts_disallowed',
+  'archive_unbundled_dependency',
+  'archive_peer_disallowed',
   'internal_error',
 ]);
 const nativeInstallReasons = new Map([

@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -1163,8 +1164,66 @@ static class Setup
         return Regex.IsMatch(command, "^\"(" + versions + "\\\\[A-Za-z0-9._-]+\\\\auriga\\\\tray\\\\AurigaDesktop\\.exe)\" /autostart$", RegexOptions.IgnoreCase);
     }
 
+    public static bool DefaultUseEnglish()
+    {
+        try
+        {
+            string envLang = Environment.GetEnvironmentVariable("AURIGA_SETUP_LANG");
+            if (!string.IsNullOrEmpty(envLang))
+            {
+                if (envLang.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return true;
+                if (envLang.StartsWith("zh", StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            foreach (string arg in Environment.GetCommandLineArgs())
+            {
+                if (string.Equals(arg, "--lang=en", StringComparison.OrdinalIgnoreCase) || string.Equals(arg, "/LANG=en", StringComparison.OrdinalIgnoreCase)) return true;
+                if (string.Equals(arg, "--lang=zh", StringComparison.OrdinalIgnoreCase) || string.Equals(arg, "/LANG=zh", StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception) { return false; }
+    }
+
     public static string LicenseAndNoticeText()
     {
+        return LicenseAndNoticeText(false);
+    }
+
+    public static string LicenseAndNoticeText(bool en)
+    {
+        if (en)
+        {
+            return string.Join("\r\n", new[]
+            {
+                "Auriga DSH Software License Agreement & Usage Notice",
+                "============================================================",
+                "",
+                "Please read the following license agreement and product notice carefully before installing or using the Auriga DSH desktop client (the \"Software\"). Selecting \"I accept the agreement\" and continuing indicates that you have read, understood, and agree to these terms.",
+                "",
+                "1. Software License",
+                "1) Auriga is dual-licensed:",
+                "   - The Auriga core codebase is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0);",
+                "   - The client plugin (auriga-dsh) is licensed under the MIT License;",
+                "   - For commercial closed-source integration or custom delivery, please contact the copyright holder for a commercial license.",
+                "2) Embedded third-party runtimes and components (including Node.js, the read-only Python runtime, and the DSH runtime) are governed by their respective open-source licenses, deployed alongside the installation.",
+                "",
+                "2. Permissions & System Changes",
+                "1) Setup runs as the current user by default and installs into your user application directory; existing writable installations can be upgraded in place. System-protected locations require an administrator according to organizational policy.",
+                "2) During installation, Setup will:",
+                "   - Deploy application files and bundled runtimes to the selected folder and grant the current user maintenance access (the bundled Python runtime remains read-only for integrity);",
+                "   - Create Start Menu shortcuts (including Uninstall), and optionally create a Desktop shortcut or enable launch at sign-in;",
+                "   - Register an uninstall entry in Windows \"Apps & features\" for clean removal at any time.",
+                "3) The Software does not modify the system PATH or overwrite your existing ~/.dsh directory; personal settings, sessions, and credentials are stored separately in the user data directory.",
+                "",
+                "3. Data Ownership, Network Communication & Update Security",
+                "1) Local workspace settings and session data are stored in your local user data directory and preserved by default on uninstall.",
+                "2) The Software only contacts your configured enterprise/team platform origin when you sign in or check for updates.",
+                "3) Online update packages are verified with the bundled Ed25519 release public key for integrity and authenticity, rejecting tampered packages and version rollbacks.",
+                "",
+                "4. Disclaimer",
+                "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDERS AND CONTRIBUTORS SHALL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES ARISING FROM THE USE OF THIS SOFTWARE."
+            });
+        }
         return string.Join("\r\n", new[]
         {
             "Auriga DSH 软件许可协议与使用声明",
@@ -1245,7 +1304,8 @@ sealed class Wizard : Form
 
     readonly Panel footerLine = new Panel { Left = 0, Top = H - FooterH, Width = W, Height = 1, BackColor = BorderGray };
     readonly Panel footerPanel = new Panel { Left = 0, Top = H - FooterH + 1, Width = W, Height = FooterH - 1, BackColor = FooterBg };
-    readonly Label footerBrand = new Label { Left = 20, Top = 18, Width = 240, Height = 20, ForeColor = Color.FromArgb(140, 148, 160), Font = new Font("Microsoft YaHei UI", 8.5f), Text = Setup.Brand + " 安装向导" };
+    readonly Label footerBrand = new Label { Left = 20, Top = 18, Width = 175, Height = 20, ForeColor = Color.FromArgb(140, 148, 160), Font = new Font("Microsoft YaHei UI", 8.5f), Text = Setup.Brand + " 安装向导" };
+    readonly LinkLabel langToggle = new LinkLabel { Left = 200, Top = 18, AutoSize = true, Font = new Font("Microsoft YaHei UI", 8.5f), LinkBehavior = LinkBehavior.HoverUnderline, Text = "English" };
     readonly Button back = new Button { Text = "< 上一步(&B)", Width = 98, Height = 29, FlatStyle = FlatStyle.System };
     readonly Button next = new Button { Text = "下一步(&N) >", Width = 98, Height = 29, FlatStyle = FlatStyle.System };
     readonly Button cancel = new Button { Text = "取消", Width = 88, Height = 29, FlatStyle = FlatStyle.System };
@@ -1321,11 +1381,43 @@ sealed class Wizard : Form
     readonly object logLock = new object();
     StreamWriter logWriter;
     int page;
+    bool en = Setup.DefaultUseEnglish();
     string version = "?", existingRoot, existingVersion = "", logFile, cancelFile, temp;
     long unpackedBytes;
     volatile bool cancelRequested, canCancel = true;
     bool installing, succeeded;
     string lastDetailStage;
+    int lastFinishCode;
+    string lastFinishFailure;
+
+    string T(string zh, string enText) { return en ? enText : zh; }
+
+    void ApplyLocale()
+    {
+        Text = Setup.Brand + T(" 安装程序", " Setup");
+        sideVersion.Text = T("版本 ", "Version ") + version;
+        sideDesc.Text = T(
+            "桌面工作空间与插件运行时\n\n· 独立运行环境\n· 签名校验与安全更新\n· 原子安装与自动回滚",
+            "Desktop workspace & plugin runtime\n\n· Isolated runtime environment\n· Signed & verified updates\n· Atomic install with rollback");
+        footerBrand.Text = Setup.Brand + T(" 安装向导", " Setup Wizard");
+        langToggle.Text = en ? "简体中文" : "English";
+        langToggle.Enabled = !installing;
+        back.Text = T("< 上一步(&B)", "< &Back");
+        cancel.Text = T("取消", "Cancel");
+        acceptLicense.Text = T("我已阅读并同意上述许可协议与使用声明(&A)", "I &accept the license agreement and usage notice");
+        declineLicense.Text = T("我不同意此协议(&D)", "I &do not accept the agreement");
+        browse.Text = T("浏览(&R)…", "B&rowse...");
+        tasksShortcutHeading.Text = T("快捷方式：", "Shortcuts:");
+        startMenuLink.Text = T("创建开始菜单快捷方式及卸载入口（默认启用）", "Create Start Menu shortcuts and Uninstall entry (default)");
+        tasksStartupHeading.Text = T("启动选项：", "Startup Options:");
+        autostartBox.Text = T("开机时自动启动 " + Setup.Brand + "(&S)", "&Start " + Setup.Brand + " automatically at sign-in");
+        recoverPluginsBox.Text = T("离线恢复启动（备份并停用业务插件）", "Offline recovery start (back up and disable business plugins)");
+        launch.Text = T("立即启动 " + Setup.Brand + "(&L)", "&Launch " + Setup.Brand + " now");
+        openLog.Text = T("打开安装日志", "Open setup log");
+        licenseBox.Text = Setup.LicenseAndNoticeText(en);
+        if (page == PageFinish) UpdateFinishText();
+        Show(page);
+    }
 
     public Wizard()
     {
@@ -1354,7 +1446,7 @@ sealed class Wizard : Form
         back.Location = new Point(W - 322, 12);
         next.Location = new Point(W - 214, 12);
         cancel.Location = new Point(W - 106, 12);
-        footerPanel.Controls.AddRange(new Control[] { footerBrand, back, next, cancel });
+        footerPanel.Controls.AddRange(new Control[] { footerBrand, langToggle, back, next, cancel });
 
         for (int i = 0; i < pagePanels.Length; i++)
         {
@@ -1381,6 +1473,7 @@ sealed class Wizard : Form
         back.Click += delegate { if (page > PageWelcome && page <= PageReady) Show(page - 1); };
         next.Click += delegate { Next(); };
         cancel.Click += delegate { Cancel(); };
+        langToggle.LinkClicked += delegate { if (!installing) { en = !en; ApplyLocale(); } };
 
         acceptLicense.CheckedChanged += delegate { if (page == PageLicense) next.Enabled = acceptLicense.Checked; };
         declineLicense.CheckedChanged += delegate { if (page == PageLicense) next.Enabled = acceptLicense.Checked; };
@@ -1389,7 +1482,7 @@ sealed class Wizard : Form
         folder.TextChanged += delegate { if (page == PageLocation) UpdateSpaceInfo(); };
         browse.Click += delegate
         {
-            using (var dialog = new FolderBrowserDialog { Description = "选择 " + Setup.Brand + " 的安装位置", ShowNewFolderButton = true })
+            using (var dialog = new FolderBrowserDialog { Description = T("选择 " + Setup.Brand + " 的安装位置", "Select the destination folder for " + Setup.Brand), ShowNewFolderButton = true })
             {
                 string current = folder.Text.Trim();
                 dialog.SelectedPath = Directory.Exists(current)
@@ -1419,12 +1512,12 @@ sealed class Wizard : Form
 
         ReadPackage();
         DetectExisting();
-        sideVersion.Text = "版本 " + version;
         folder.Text = existingRoot ?? Setup.DefaultInstallDir();
 
         ResumeLayout(false);
         PerformLayout();
-        Show(PageWelcome);
+        page = PageWelcome;
+        ApplyLocale();
     }
 
     void ReadPackage()
@@ -1575,45 +1668,47 @@ sealed class Wizard : Form
                     bool enough = drive.AvailableFreeSpace >= neededBytes;
                     spaceInfo.ForeColor = enough ? MutedText : DangerText;
                     spaceInfo.Text = string.Format(
-                        "至少需要可用磁盘空间：约 {0:0} MB\n目标磁盘（{1}）当前可用空间：{2:0.00} GB{3}",
-                        requiredMb, root.TrimEnd('\\'), availGb, enough ? "" : "（空间不足）");
+                        T(
+                            "至少需要可用磁盘空间：约 {0:0} MB\n目标磁盘（{1}）当前可用空间：{2:0.00} GB{3}",
+                            "At least ~{0:0} MB of free disk space is required.\nAvailable space on {1}: {2:0.00} GB{3}"),
+                        requiredMb, root.TrimEnd('\\'), availGb, enough ? "" : T("（空间不足）", " (insufficient space)"));
                     return;
                 }
             }
         }
         catch (Exception) { }
         spaceInfo.ForeColor = MutedText;
-        spaceInfo.Text = string.Format("至少需要可用磁盘空间：约 {0:0} MB", requiredMb);
+        spaceInfo.Text = string.Format(T("至少需要可用磁盘空间：约 {0:0} MB", "At least ~{0:0} MB of free disk space is required."), requiredMb);
     }
 
     string BuildSummary()
     {
         var lines = new List<string>();
-        lines.Add("安装模式：");
+        lines.Add(T("安装模式：", "Setup Mode:"));
         lines.Add(existingRoot != null
-            ? "    升级现有安装（" + (existingVersion.Length > 0 ? existingVersion + " -> " : "") + version + "）"
-            : "    全新安装 " + Setup.Brand + " " + version);
+            ? T("    升级现有安装（", "    Upgrade existing installation (") + (existingVersion.Length > 0 ? existingVersion + " -> " : "") + version + T("）", ")")
+            : T("    全新安装 ", "    Fresh install ") + Setup.Brand + " " + version);
         lines.Add("");
-        lines.Add("目标位置：");
+        lines.Add(T("目标位置：", "Destination Folder:"));
         lines.Add("    " + folder.Text.Trim());
         lines.Add("");
-        lines.Add("用户数据目录（配置、会话与登录状态）：");
+        lines.Add(T("用户数据目录（配置、会话与登录状态）：", "User Data Directory (settings, sessions, and sign-in state):"));
         lines.Add("    " + Setup.DefaultDataHome());
         lines.Add("");
-        lines.Add("附加任务：");
-        lines.Add("    · 创建开始菜单快捷方式及卸载入口");
+        lines.Add(T("附加任务：", "Additional Tasks:"));
+        lines.Add(T("    · 创建开始菜单快捷方式及卸载入口", "    - Create Start Menu shortcuts and Uninstall entry"));
         if (existingRoot != null)
-            lines.Add("    · 桌面快捷方式：沿用现有设置");
+            lines.Add(T("    · 桌面快捷方式：沿用现有设置", "    - Desktop shortcut: keep existing setting"));
         else if (desktopLink.Checked)
-            lines.Add("    · 创建桌面快捷方式");
+            lines.Add(T("    · 创建桌面快捷方式", "    - Create a Desktop shortcut"));
         else
-            lines.Add("    · 不创建桌面快捷方式");
+            lines.Add(T("    · 不创建桌面快捷方式", "    - Do not create a Desktop shortcut"));
         lines.Add(autostartBox.Checked
-            ? "    · 开机时自动启动 " + Setup.Brand
-            : "    · 不开启开机自动启动");
-        if (recoverPluginsBox.Checked) lines.Add("    · 备份业务插件并离线恢复启动");
+            ? T("    · 开机时自动启动 ", "    - Launch at sign-in: ") + Setup.Brand
+            : T("    · 不开启开机自动启动", "    - Do not launch automatically at sign-in"));
+        if (recoverPluginsBox.Checked) lines.Add(T("    · 备份业务插件并离线恢复启动", "    - Back up business plugins and start in offline recovery mode"));
         lines.Add("");
-        lines.Add(string.Format("至少需要可用磁盘空间：约 {0:0} MB", Math.Max(1.0, RequiredBytes() / 1048576.0)));
+        lines.Add(string.Format(T("至少需要可用磁盘空间：约 {0:0} MB", "At least ~{0:0} MB of free disk space is required."), Math.Max(1.0, RequiredBytes() / 1048576.0)));
         return string.Join("\r\n", lines.ToArray());
     }
 
@@ -1630,68 +1725,88 @@ sealed class Wizard : Form
         for (int i = 0; i < pagePanels.Length; i++)
             pagePanels[i].Visible = (i == page);
 
+        langToggle.Enabled = !installing;
         if (page == PageWelcome)
         {
-            welcomeTitle.Text = existingRoot != null ? "欢迎升级 " + Setup.Brand : "欢迎使用 " + Setup.Brand + " 安装向导";
+            welcomeTitle.Text = existingRoot != null
+                ? T("欢迎升级 " + Setup.Brand, "Welcome to " + Setup.Brand + " Upgrade")
+                : T("欢迎使用 " + Setup.Brand + " 安装向导", "Welcome to the " + Setup.Brand + " Setup Wizard");
             welcomeIntro.Text = existingRoot != null
-                ? "检测到您的计算机已安装 " + Setup.Brand + (existingVersion.Length > 0 ? " " + existingVersion : "") + "。\n\n本向导将把现有安装升级至 " + version + "，并完整保留您的个人配置、历史会话和登录状态。安装开始前会自动安全退出正在运行的 " + Setup.Brand + "。"
-                : "本向导将在您的计算机上安装 " + Setup.Brand + " " + version + "。\n\n" + Setup.Brand + " 内置本地 DSH 工作空间、Auriga 插件、Node.js 以及只读保护的 Python 运行环境，安装完成后可通过开始菜单、桌面快捷方式或系统托盘启动。";
-            welcomeHint.Text = "建议在继续之前关闭其他正在运行的 " + Setup.Brand + " 窗口。\n\n单击“下一步”继续，或单击“取消”退出安装向导。";
-            next.Text = "下一步(&N) >";
+                ? T(
+                    "检测到您的计算机已安装 " + Setup.Brand + (existingVersion.Length > 0 ? " " + existingVersion : "") + "。\n\n本向导将把现有安装升级至 " + version + "，并完整保留您的个人配置、历史会话和登录状态。安装开始前会自动安全退出正在运行的 " + Setup.Brand + "。",
+                    "An existing installation of " + Setup.Brand + (existingVersion.Length > 0 ? " " + existingVersion : "") + " was detected on your computer.\n\nThis wizard will upgrade it to " + version + " while preserving your settings, session history, and sign-in state. Any running " + Setup.Brand + " instance will be closed safely before upgrading.")
+                : T(
+                    "本向导将在您的计算机上安装 " + Setup.Brand + " " + version + "。\n\n" + Setup.Brand + " 内置本地 DSH 工作空间、Auriga 插件、Node.js 以及只读保护的 Python 运行环境，安装完成后可通过开始菜单、桌面快捷方式或系统托盘启动。",
+                    "This wizard will install " + Setup.Brand + " " + version + " on your computer.\n\n" + Setup.Brand + " bundles the local DSH workspace, Auriga plugin, Node.js, and a read-only Python runtime. Once installed, you can launch it from the Start Menu, Desktop shortcut, or system tray.");
+            welcomeHint.Text = T(
+                "建议在继续之前关闭其他正在运行的 " + Setup.Brand + " 窗口。\n\n单击“下一步”继续，或单击“取消”退出安装向导。",
+                "It is recommended to close other " + Setup.Brand + " windows before continuing.\n\nClick Next to continue, or Cancel to exit Setup.");
+            next.Text = T("下一步(&N) >", "&Next >");
         }
         else if (page == PageLicense)
         {
-            Header("许可协议与使用声明", "在继续安装前，请仔细阅读以下重要信息。");
-            next.Text = "下一步(&N) >";
+            Header(T("许可协议与使用声明", "License Agreement & Notice"), T("在继续安装前，请仔细阅读以下重要信息。", "Please read the following important information before continuing."));
+            next.Text = T("下一步(&N) >", "&Next >");
             next.Enabled = acceptLicense.Checked;
         }
         else if (page == PageLocation)
         {
-            Header("选择目标位置", existingRoot != null
-                ? "升级将沿用当前安装位置，以保持配置与快捷方式一致。"
-                : "选择 " + Setup.Brand + " 的安装目录，支持安装在系统盘或其他本地磁盘。");
+            Header(T("选择目标位置", "Select Destination Location"), existingRoot != null
+                ? T("升级将沿用当前安装位置，以保持配置与快捷方式一致。", "Upgrading keeps the existing installation folder to preserve shortcuts and configuration.")
+                : T("选择 " + Setup.Brand + " 的安装目录，支持安装在系统盘或其他本地磁盘。", "Choose where " + Setup.Brand + " should be installed on your local drive."));
             locationPrompt.Text = existingRoot != null
-                ? "将升级以下位置的现有安装："
-                : "将 " + Setup.Brand + " 安装到以下文件夹（点击“浏览”可选择其他盘符或目录）：";
+                ? T("将升级以下位置的现有安装：", "The existing installation at the following folder will be upgraded:")
+                : T("将 " + Setup.Brand + " 安装到以下文件夹（点击“浏览”可选择其他盘符或目录）：", "Install " + Setup.Brand + " into the following folder (click Browse to choose another folder):");
             folder.Enabled = browse.Enabled = existingRoot == null;
             UpdateSpaceInfo();
-            dataHomeInfo.Text = "用户数据目录：" + Setup.DefaultDataHome()
-                + "\n（个人配置、会话与登录凭据独立存放于此，不与程序目录混淆，卸载时默认保留。）";
-            next.Text = "下一步(&N) >";
+            dataHomeInfo.Text = T(
+                "用户数据目录：" + Setup.DefaultDataHome() + "\n（个人配置、会话与登录凭据独立存放于此，不与程序目录混淆，卸载时默认保留。）",
+                "User data directory: " + Setup.DefaultDataHome() + "\n(Settings, sessions, and sign-in credentials are stored here separately and preserved on uninstall.)");
+            next.Text = T("下一步(&N) >", "&Next >");
         }
         else if (page == PageTasks)
         {
-            Header("选择附加任务", "选择安装 " + Setup.Brand + " 时希望同时执行的附加选项。");
+            Header(T("选择附加任务", "Select Additional Tasks"), T("选择安装 " + Setup.Brand + " 时希望同时执行的附加选项。", "Select the additional options you would like Setup to perform."));
             desktopLink.Enabled = existingRoot == null;
             recoverPluginsBox.Visible = existingRoot != null;
             tasksHint.Text = existingRoot != null
-                ? "仅在业务插件配置损坏或无法离线重建时使用恢复。配置、会话和登录状态保留，插件备份存于用户数据目录。"
-                : "以上启动选项在安装完成后可通过系统托盘调整。";
-            desktopLink.Text = existingRoot != null ? "桌面快捷方式（升级时沿用现有设置）" : "创建桌面快捷方式(&D)";
-            next.Text = "下一步(&N) >";
+                ? T(
+                    "仅在业务插件配置损坏或无法离线重建时使用恢复。配置、会话和登录状态保留，插件备份存于用户数据目录。",
+                    "Use recovery only if business plugin configuration is damaged or cannot rebuild offline. Settings, sessions, and sign-in state are preserved.")
+                : T(
+                    "以上启动选项在安装完成后可通过系统托盘调整。",
+                    "You can change startup options anytime later from the system tray.");
+            desktopLink.Text = existingRoot != null
+                ? T("桌面快捷方式（升级时沿用现有设置）", "Desktop shortcut (kept as-is during upgrade)")
+                : T("创建桌面快捷方式(&D)", "Create a &Desktop shortcut");
+            next.Text = T("下一步(&N) >", "&Next >");
         }
         else if (page == PageReady)
         {
-            Header("准备安装", "安装向导现已准备好在您的计算机上" + (existingRoot != null ? "升级" : "安装") + " " + Setup.Brand + "。");
-            readyPrompt.Text = "请确认以下安装设置。单击“" + (existingRoot != null ? "升级" : "安装") + "”开始，或单击“上一步”修改设置：";
+            Header(T("准备安装", "Ready to Install"), existingRoot != null
+                ? T("安装向导现已准备好在您的计算机上升级 " + Setup.Brand + "。", "Setup is now ready to upgrade " + Setup.Brand + " on your computer.")
+                : T("安装向导现已准备好在您的计算机上安装 " + Setup.Brand + "。", "Setup is now ready to install " + Setup.Brand + " on your computer."));
+            readyPrompt.Text = existingRoot != null
+                ? T("请确认以下安装设置。单击“升级”开始，或单击“上一步”修改设置：", "Review your settings below. Click Upgrade to begin, or Back to make changes:")
+                : T("请确认以下安装设置。单击“安装”开始，或单击“上一步”修改设置：", "Review your settings below. Click Install to begin, or Back to make changes:");
             summaryBox.Text = BuildSummary();
-            next.Text = existingRoot != null ? "升级(&U)" : "安装(&I)";
+            next.Text = existingRoot != null ? T("升级(&U)", "&Upgrade") : T("安装(&I)", "&Install");
         }
         else if (page == PageProgress)
         {
-            Header(existingRoot != null ? "正在升级" : "正在安装", "请稍候，安装向导正在将 " + Setup.Brand + " 部署到您的计算机。");
+            Header(existingRoot != null ? T("正在升级", "Upgrading") : T("正在安装", "Installing"), T("请稍候，安装向导正在将 " + Setup.Brand + " 部署到您的计算机。", "Please wait while Setup deploys " + Setup.Brand + " on your computer."));
             back.Visible = false;
             next.Enabled = false;
-            next.Text = "下一步(&N) >";
+            next.Text = T("下一步(&N) >", "&Next >");
         }
         else
         {
             finishTitle.Text = succeeded
-                ? "已完成 " + Setup.Brand + " 安装向导"
-                : (ExitCode == 2 ? "安装已取消" : "安装未能完成");
+                ? T("已完成 " + Setup.Brand + " 安装向导", "Completing the " + Setup.Brand + " Setup Wizard")
+                : (ExitCode == 2 ? T("安装已取消", "Setup Cancelled") : T("安装未能完成", "Setup Could Not Complete"));
             openLog.Visible = !succeeded && ExitCode != 2 && !string.IsNullOrEmpty(logFile) && File.Exists(logFile);
             launch.Visible = succeeded;
-            next.Text = "完成(&F)";
+            next.Text = T("完成(&F)", "&Finish");
             next.Enabled = true;
             cancel.Enabled = false;
             back.Visible = false;
@@ -1732,23 +1847,23 @@ sealed class Wizard : Form
         string path = folder.Text.Trim();
         try
         {
-            if (path.Length == 0 || !Path.IsPathRooted(path)) return Fail("请选择一个完整的本机安装路径。");
-            if (path.StartsWith("\\\\")) return Fail("不支持网络路径，请选择本机磁盘上的文件夹。");
+            if (path.Length == 0 || !Path.IsPathRooted(path)) return Fail(T("请选择一个完整的本机安装路径。", "Please select a full local installation path."));
+            if (path.StartsWith("\\\\")) return Fail(T("不支持网络路径，请选择本机磁盘上的文件夹。", "Network paths are not supported. Please choose a folder on a local drive."));
             path = Path.GetFullPath(path);
-            if (path.StartsWith("\\\\")) return Fail("不支持网络路径，请选择本机磁盘上的文件夹。");
+            if (path.StartsWith("\\\\")) return Fail(T("不支持网络路径，请选择本机磁盘上的文件夹。", "Network paths are not supported. Please choose a folder on a local drive."));
             if (Path.GetPathRoot(path).TrimEnd('\\').Equals(path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-                return Fail("不能直接安装到磁盘根目录，请选择或输入一个子文件夹（例如 D:\\Auriga DSH）。");
+                return Fail(T("不能直接安装到磁盘根目录，请选择或输入一个子文件夹（例如 D:\\Auriga DSH）。", "Cannot install directly to a drive root. Please choose a subfolder (for example, D:\\Auriga DSH)."));
 
             var drive = new DriveInfo(Path.GetPathRoot(path));
             if (drive.DriveType == DriveType.Network)
-                return Fail("不支持网络映射盘，请选择本机固定磁盘上的文件夹。");
+                return Fail(T("不支持网络映射盘，请选择本机固定磁盘上的文件夹。", "Mapped network drives are not supported. Please choose a local fixed drive."));
 
             if (Directory.Exists(path) && Directory.GetFileSystemEntries(path).Length > 0 && !File.Exists(Path.Combine(path, ".auriga-desktop-install")))
-                return Fail("该文件夹不是空的，也不是 " + Setup.Brand + " 的安装位置。请选择空文件夹或新文件夹。");
+                return Fail(T("该文件夹不是空的，也不是 " + Setup.Brand + " 的安装位置。请选择空文件夹或新文件夹。", "This folder is not empty and is not an existing " + Setup.Brand + " installation. Please choose an empty or new folder."));
 
             string driveRoot = Path.GetPathRoot(path);
             if (string.IsNullOrEmpty(driveRoot) || !Directory.Exists(driveRoot))
-                return Fail("目标驱动器不存在或不可访问，请检查路径是否正确。");
+                return Fail(T("目标驱动器不存在或不可访问，请检查路径是否正确。", "The destination drive does not exist or is inaccessible. Please verify the path."));
 
             // Do not write a synthetic dot-file probe from the unsigned setup stub:
             // enterprise EDR / controlled-folder policies often block unsigned stubs from
@@ -1756,15 +1871,15 @@ sealed class Wizard : Form
             // install.ps1 (PowerShell + signed Node) transactional install to succeed.
             long needed = RequiredBytes();
             if (drive.AvailableFreeSpace < needed)
-                return Fail(string.Format("目标磁盘空间不足：至少需要 {0:0} MB 可用空间。", needed / 1048576.0));
+                return Fail(string.Format(T("目标磁盘空间不足：至少需要 {0:0} MB 可用空间。", "Insufficient free disk space: at least {0:0} MB is required."), needed / 1048576.0));
         }
         catch (UnauthorizedAccessException e)
         {
             return Fail(Setup.IsElevated()
-                ? "当前已以管理员身份运行，但无法访问目标位置：" + path + "\n\n（" + e.Message + "）请检查目录权限或更换其他路径。"
-                : "当前用户无法访问目标位置：" + path + "\n\n新安装请选择个人可写目录；升级现有安装请保留原路径并联系管理员处理权限。");
+                ? T("当前已以管理员身份运行，但无法访问目标位置：" + path + "\n\n（" + e.Message + "）请检查目录权限或更换其他路径。", "Running as administrator, but cannot access: " + path + "\n\n(" + e.Message + ") Please check folder permissions or choose another path.")
+                : T("当前用户无法访问目标位置：" + path + "\n\n新安装请选择个人可写目录；升级现有安装请保留原路径并联系管理员处理权限。", "Current user cannot access: " + path + "\n\nFor a new install, choose a user-writable folder; for an upgrade, keep the original folder and contact your administrator."));
         }
-        catch (Exception e) { return Fail("无法使用该安装位置：" + e.Message); }
+        catch (Exception e) { return Fail(T("无法使用该安装位置：", "Cannot use this destination folder: ") + e.Message); }
 
         folder.Text = path;
         // A legacy installation may lack this user's shell registration.
@@ -1780,15 +1895,15 @@ sealed class Wizard : Form
     bool StopExistingForUpgrade()
     {
         if (existingRoot == null) return true;
-        const string retry = "请先从托盘菜单选择“退出”（旧版本请关闭其命令行窗口），再点击“升级”。";
+        string retry = T("请先从托盘菜单选择“退出”（旧版本请关闭其命令行窗口），再点击“升级”。", "Please choose Exit from the system tray menu (or close its console window for older versions), then click Upgrade again.");
         try
         {
             if (Setup.StopRunning(existingRoot, 120)) return true;
-            return Fail(Setup.Brand + " 正在运行，无法自动退出。" + retry);
+            return Fail(Setup.Brand + T(" 正在运行，无法自动退出。", " is currently running and could not be closed automatically. ") + retry);
         }
         catch (UnauthorizedAccessException)
         {
-            return Fail("安装程序没有权限请求 " + Setup.Brand + " 退出。" + retry);
+            return Fail(T("安装程序没有权限请求 " + Setup.Brand + " 退出。", "Setup does not have permission to ask " + Setup.Brand + " to exit. ") + retry);
         }
     }
 
@@ -1810,7 +1925,7 @@ sealed class Wizard : Form
             stepLabel.Text = step;
             int value = (int)Math.Round(Math.Max(0, Math.Min(1, fraction)) * 1000);
             if (value > bar.Value) bar.Value = value;
-            percentLabel.Text = "总进度：" + (bar.Value / 10) + "%";
+            percentLabel.Text = T("总进度：", "Progress: ") + (bar.Value / 10) + "%";
         });
     }
 
@@ -1847,6 +1962,18 @@ sealed class Wizard : Form
         { "profile", "正在配置用户环境与 Auriga 插件…" }, { "smoke", "正在进行启动自检…" }, { "commit", "正在提交安装事务…" },
         { "done", "正在创建快捷方式并登记到“应用和功能”…" },
     };
+    static readonly Dictionary<string, string> StageTextEn = new Dictionary<string, string>
+    {
+        { "verify", "Verifying package signature manifest and checksums..." }, { "copy", "Copying application files..." }, { "verify-copy", "Verifying copied files..." },
+        { "profile", "Configuring user environment and Auriga plugin..." }, { "smoke", "Running startup self-check..." }, { "commit", "Committing installation transaction..." },
+        { "done", "Creating shortcuts and registering in Apps & features..." },
+    };
+    string StageLabel(string stage)
+    {
+        string text;
+        if (en && StageTextEn.TryGetValue(stage, out text)) return text;
+        return StageText.TryGetValue(stage, out text) ? text : stage;
+    }
 
     void StartInstall()
     {
@@ -1868,8 +1995,8 @@ sealed class Wizard : Form
         {
             Log("staging aborted: " + Setup.DescribeFailure(e));
             CloseLog();
-            string where = logFile ?? ("（未能创建日志文件）" + Environment.NewLine + string.Join(Environment.NewLine, logFailures.ToArray()));
-            Fail("无法准备临时安装目录：\n" + e.Message + "\n\n安装日志：" + where);
+            string where = logFile ?? (T("（未能创建日志文件）", "(Could not create log file)") + Environment.NewLine + string.Join(Environment.NewLine, logFailures.ToArray()));
+            Fail(T("无法准备临时安装目录：\n", "Could not prepare temporary staging folder:\n") + e.Message + T("\n\n安装日志：", "\n\nSetup log: ") + where);
             return;
         }
         if (temp == null)
@@ -1882,8 +2009,8 @@ sealed class Wizard : Form
         lastDetailStage = null;
         progressDetail.Clear();
         Show(PageProgress);
-        AppendDetail("开始" + (existingRoot != null ? "升级" : "安装") + " " + Setup.Brand + " " + version);
-        AppendDetail("目标位置：" + folder.Text);
+        AppendDetail((existingRoot != null ? T("开始升级 ", "Starting upgrade of ") : T("开始安装 ", "Starting installation of ")) + Setup.Brand + " " + version);
+        AppendDetail(T("目标位置：", "Destination: ") + folder.Text);
 
         string root = folder.Text;
         bool desktop = desktopLink.Checked;
@@ -1899,7 +2026,7 @@ sealed class Wizard : Form
                 string package = Path.Combine(temp, "pkg");
                 Directory.CreateDirectory(Setup.FileSystemPath(package));
                 Log("setup " + version + " -> " + root + (upgrade ? " (upgrade)" : ""));
-                AppendDetail("正在校验安装包完整性…");
+                AppendDetail(T("正在校验安装包完整性…", "Verifying package integrity..."));
                 FileStream file;
                 byte[] expectedSha256;
                 bool archiveVerified = false;
@@ -1909,12 +2036,12 @@ sealed class Wizard : Form
                     if (expectedSha256 != null)
                     {
                         Log("stage: verify-payload");
-                        Report("正在校验安装包完整性…", 0.02);
+                        Report(T("正在校验安装包完整性…", "Verifying package integrity..."), 0.02);
                         Setup.VerifyPayloadHash(payload, expectedSha256, () => cancelRequested);
                         archiveVerified = true;
                     }
                     Log("stage: extract-payload");
-                    AppendDetail("正在解包安装文件…");
+                    AppendDetail(T("正在解包安装文件…", "Extracting installation files..."));
                     using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
                     {
                         long lastReportTicks = 0;
@@ -1925,7 +2052,7 @@ sealed class Wizard : Form
                             long prev = Interlocked.Read(ref lastReportTicks);
                             if (done < unpackedBytes && now - prev < ReportIntervalTicks) return;
                             if (Interlocked.CompareExchange(ref lastReportTicks, now, prev) != prev && done < unpackedBytes) return;
-                            Report("正在解包安装文件… " + Path.GetFileName(name), 0.03 + 0.32 * done / Math.Max(1, unpackedBytes));
+                            Report(T("正在解包安装文件… ", "Extracting files... ") + Path.GetFileName(name), 0.03 + 0.32 * done / Math.Max(1, unpackedBytes));
                         });
                     }
                 }
@@ -1957,9 +2084,9 @@ sealed class Wizard : Form
                         if (lastDetailStage != stage)
                         {
                             lastDetailStage = stage;
-                            AppendDetail(StageText[stage]);
+                            AppendDetail(StageLabel(stage));
                         }
-                        Report(StageText[stage] + (stage == "copy" ? " " + (int)(fraction * 100) + "%" : ""), range[0] + (range[1] - range[0]) * fraction);
+                        Report(StageLabel(stage) + (stage == "copy" ? " " + (int)(fraction * 100) + "%" : ""), range[0] + (range[1] - range[0]) * fraction);
                     }
                     else if (line.StartsWith("[stderr] ") && line.Trim().Length > 9)
                     {
@@ -1982,8 +2109,8 @@ sealed class Wizard : Form
                     failure = Setup.FormatFailureSummary(firstError ?? fallbackError, lastError, code, 800);
                 else
                 {
-                    AppendDetail("安装完成。");
-                    Report("安装完成", 1);
+                    AppendDetail(T("安装完成。", "Installation complete."));
+                    Report(T("安装完成", "Installation complete"), 1);
                 }
             }
             catch (OperationCanceledException) { code = 2; }
@@ -1998,27 +2125,38 @@ sealed class Wizard : Form
         worker.Start();
     }
 
+    void UpdateFinishText()
+    {
+        if (lastFinishCode == 2)
+            finishText.Text = T(
+                "安装已取消，已回滚所有更改" + (existingRoot != null ? "，原版本保持可用" : "") + "。",
+                "Setup was cancelled and all changes were rolled back" + (existingRoot != null ? ". Your previous version remains usable." : "."));
+        else if (!succeeded)
+        {
+            // Show where the log actually is; an empty path left the user with nothing to send us.
+            string where = string.IsNullOrEmpty(logFile) ? T("（未能创建日志文件）", "(Could not create log file)") : logFile;
+            finishText.Text = T("安装失败：", "Setup failed: ") + (string.IsNullOrEmpty(lastFinishFailure) ? T("未知错误", "Unknown error") : lastFinishFailure)
+                + T("\n\n已自动回滚，" + (existingRoot != null ? "原版本保持可用，数据未受影响。" : "没有留下半装的文件。"),
+                    "\n\nChanges were automatically rolled back. " + (existingRoot != null ? "Your previous version and data remain intact." : "No partial files were left behind."))
+                + T("\n安装日志：", "\nSetup log: ") + where;
+            openLog.Visible = !string.IsNullOrEmpty(logFile) && File.Exists(logFile);
+        }
+        else
+            finishText.Text = Setup.Brand + " " + version + (existingRoot != null ? T(" 已升级到：\n", " has been upgraded at:\n") : T(" 已安装到：\n", " has been installed to:\n")) + folder.Text
+                + T("\n\n您可从开始菜单或桌面快捷方式启动 " + Setup.Brand + "；运行时右下角系统托盘图标提供打开、检查更新、设置和退出功能。",
+                    "\n\nYou can launch " + Setup.Brand + " from the Start Menu or Desktop shortcut. While running, the system tray icon provides Open, Check for Updates, Settings, and Exit.");
+    }
+
     void Finished(int code, string failure)
     {
         installing = false;
         ExitCode = code;
+        lastFinishCode = code;
+        lastFinishFailure = failure;
         succeeded = code == 0;
         Log("exit " + code);
         CloseLog();
-        if (code == 2)
-            finishText.Text = "安装已取消，已回滚所有更改" + (existingRoot != null ? "，原版本保持可用" : "") + "。";
-        else if (!succeeded)
-        {
-            // Show where the log actually is; an empty path left the user with nothing to send us.
-            string where = string.IsNullOrEmpty(logFile) ? "（未能创建日志文件）" : logFile;
-            finishText.Text = "安装失败：" + (string.IsNullOrEmpty(failure) ? "未知错误" : failure)
-                + "\n\n已自动回滚，" + (existingRoot != null ? "原版本保持可用，数据未受影响。" : "没有留下半装的文件。")
-                + "\n安装日志：" + where;
-            openLog.Visible = !string.IsNullOrEmpty(logFile) && File.Exists(logFile);
-        }
-        else
-            finishText.Text = Setup.Brand + " " + version + " 已" + (existingRoot != null ? "升级" : "安装") + "到：\n" + folder.Text
-                + "\n\n您可从开始菜单或桌面快捷方式启动 " + Setup.Brand + "；运行时右下角系统托盘图标提供打开、检查更新、设置和退出功能。";
+        UpdateFinishText();
         Show(PageFinish);
     }
 
@@ -2026,8 +2164,8 @@ sealed class Wizard : Form
     {
         if (!installing) { ExitCode = 2; Close(); return; }
         if (cancelRequested) return;
-        if (!canCancel) { MessageBox.Show(this, "正在完成最后的步骤，无法取消，请稍候。", Setup.Brand); return; }
-        if (MessageBox.Show(this, "确定要取消安装吗？已完成的步骤会被回滚。", Setup.Brand, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (!canCancel) { MessageBox.Show(this, T("正在完成最后的步骤，无法取消，请稍候。", "Finishing the final steps. Setup cannot be cancelled right now—please wait."), Setup.Brand); return; }
+        if (MessageBox.Show(this, T("确定要取消安装吗？已完成的步骤会被回滚。", "Are you sure you want to cancel Setup? Completed steps will be rolled back."), Setup.Brand, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
             using (File.Open(cancelFile, FileMode.CreateNew, FileAccess.Write)) { }
@@ -2035,22 +2173,22 @@ sealed class Wizard : Form
         catch (Exception e)
         {
             string message = !canCancel || File.Exists(cancelFile)
-                ? "正在完成最后的步骤，无法取消，请稍候。"
-                : "未能提交取消请求：" + e.Message;
+                ? T("正在完成最后的步骤，无法取消，请稍候。", "Finishing the final steps. Setup cannot be cancelled right now—please wait.")
+                : T("未能提交取消请求：", "Could not submit cancellation request: ") + e.Message;
             MessageBox.Show(this, message, Setup.Brand);
             return;
         }
         cancelRequested = true;
         cancel.Enabled = false;
-        stepLabel.Text = "正在取消并回滚，请稍候…";
-        AppendDetail("用户取消安装，正在回滚…");
+        stepLabel.Text = T("正在取消并回滚，请稍候…", "Cancelling and rolling back, please wait...");
+        AppendDetail(T("用户取消安装，正在回滚…", "Setup cancelled by user; rolling back..."));
     }
 
     void OpenLog()
     {
         if (string.IsNullOrEmpty(logFile) || !File.Exists(logFile)) return;
         try { Process.Start(new ProcessStartInfo(logFile) { UseShellExecute = true }); }
-        catch (Exception e) { MessageBox.Show(this, "未能打开日志：" + e.Message + "\n\n请手动打开：\n" + logFile, Setup.Brand); }
+        catch (Exception e) { MessageBox.Show(this, T("未能打开日志：", "Could not open setup log: ") + e.Message + T("\n\n请手动打开：\n", "\n\nPlease open it manually:\n") + logFile, Setup.Brand); }
     }
 
     static void LaunchInstalled(string root)

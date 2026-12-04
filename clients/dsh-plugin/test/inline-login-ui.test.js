@@ -1121,7 +1121,13 @@ test('desktop updates stay in the sidebar as availability, byte progress, restar
     );
   const refresh = async (value) => {
     desktop = value;
-    await [...f.intervals.values()].find(({ ms }) => ms === 2000).fn();
+    const entry = [...f.timeouts.entries()].find(
+      ([, timer]) => timer.ms === 15000,
+    );
+    assert.ok(entry, 'desktop poller schedules the idle 15s cadence');
+    const [id, timer] = entry;
+    f.timeouts.delete(id);
+    await timer.fn();
   };
   try {
     assert.equal(await update(), undefined);
@@ -1741,7 +1747,7 @@ test('minimal login modal auto-starts company QR, toggles mutually exclusively, 
     );
     assert.equal(text(skipBtn), '暂不登录');
     assert.match(f.styleText(), /\.auriga-login-ttl\{/);
-    assert.match(f.styleText(), /width:min\(320px/);
+    assert.match(f.styleText(), /width:min\(368px/);
 
     const localCardNode = all(modal).find(
       (n) => n.type?.name === 'LocalIdentityCard',
