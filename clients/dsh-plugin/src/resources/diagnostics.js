@@ -77,14 +77,6 @@ export function nativePluginFailure(outcome, phase, requestId) {
   );
 }
 
-/** @param {any} value */
-export function validPluginDiagnostic(value) {
-  return (
-    !!value &&
-    reasons.has(value.reason) &&
-    /^[a-f0-9]{32}$/.test(value.trace_id ?? '')
-  );
-}
 const stages = new Set([
   'catalog',
   'policy_cache',
@@ -97,6 +89,19 @@ const stages = new Set([
   'runtime',
   'apply',
 ]);
+/** @param {any} value */
+export function isResourceStage(value) {
+  return stages.has(value);
+}
+/** @param {any} value */
+export function validPluginDiagnostic(value) {
+  return (
+    !!value &&
+    reasons.has(value.reason) &&
+    /^[a-f0-9]{32}$/.test(value.trace_id ?? '') &&
+    (value.stage === undefined || stages.has(value.stage))
+  );
+}
 const errorNames = new Set([
   'Error',
   'TypeError',

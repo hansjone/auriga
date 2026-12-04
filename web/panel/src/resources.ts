@@ -46,7 +46,7 @@ export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   nativeResourceId?: string;
   activationRestart?: 'pending' | 'deferred' | 'unavailable';
   activationRestartRequestId?: string;
-  pluginFailure?: { reason: string; trace_id: string };
+  pluginFailure?: { reason: string; trace_id: string; stage?: string };
   pluginObservation?: {
     state: 'installed' | 'not_installed' | 'unknown';
     installed?: boolean;

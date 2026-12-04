@@ -20,6 +20,7 @@ import {
   resourceIcon,
 } from './market-ui';
 import {
+  pluginFailureHeadline,
   resourceErrorMessage,
   ResourceDiagnosticError,
 } from './resource-diagnostics';
@@ -407,14 +408,16 @@ export class SkillPanel {
       !row.pluginFailure
     )
       return;
-    const { reason, trace_id } = row.pluginFailure;
+    const { reason, trace_id, stage } = row.pluginFailure;
+    const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
+    const detail = resourceErrorMessage(
+      new ResourceDiagnosticError(reason, trace_id),
+      !this.zh,
+    );
     card.append(
       element(
         'p',
-        resourceErrorMessage(
-          new ResourceDiagnosticError(reason, trace_id),
-          !this.zh,
-        ),
+        this.zh ? `${headline}：${detail}` : `${headline}: ${detail}`,
         'notice',
       ),
     );
@@ -1003,8 +1006,11 @@ export class SkillPanel {
     return row.pluginObservation?.state === 'not_installed';
   }
   private pluginStatus(row?: Installation) {
+    if (row?.state === 'failed' && row.pluginFailure)
+      return pluginFailureHeadline(row.pluginFailure, !this.zh);
     const observation = row?.pluginObservation;
-    if (observation?.state === 'unknown') return this.text('未知', 'Unknown');
+    if (observation?.state === 'unknown')
+      return this.text('本机状态待确认', 'Local status unconfirmed');
     if (observation?.state === 'not_installed')
       return this.text('未安装', 'Not installed');
     if (observation?.state === 'installed')
@@ -1013,7 +1019,7 @@ export class SkillPanel {
         : observation.enabled === false
           ? this.text('已停用', 'Disabled')
           : this.text('已安装', 'Installed');
-    return this.text('未知', 'Unknown');
+    return this.text('本机状态待确认', 'Local status unconfirmed');
   }
   private installation(packageId: string) {
     return this.installationsByPackage.get(packageId);
@@ -1629,6 +1635,8 @@ export class SkillPanel {
     row?: Installation,
     version?: Version,
   ): { label: string; help?: true } | undefined {
+    if (row?.state === 'failed' && row.pluginFailure)
+      return { label: pluginFailureHeadline(row.pluginFailure, !this.zh) };
     const observed =
       this.nativeObservation(pack, version) ?? row?.pluginObservation;
     if (
@@ -1637,9 +1645,7 @@ export class SkillPanel {
         (pack.upgradeAvailable === true || version?.upgradeAvailable === true))
     )
       return {
-        label: row
-          ? this.text('未知', 'Unknown')
-          : this.text('状态待确认', 'Status unconfirmed'),
+        label: this.text('本机状态待确认', 'Local status unconfirmed'),
       };
     if (observed?.state !== 'installed')
       return this.canInstallPlugin(row)
@@ -1750,6 +1756,33 @@ export class SkillPanel {
             : 'primary resource-card-action',
         );
     }
+    if (
+      kind === 'plugin' &&
+      defaultId &&
+      this.retryPluginInstall(row, defaultId, kind)
+    ) {
+      const button = this.button(
+        this.text('重试', 'Retry'),
+        () =>
+          this.action(
+            pack.id,
+            defaultId,
+            'install',
+            undefined,
+            undefined,
+            kind,
+          ),
+        this.actionsBlocked ||
+          !!this.pluginInProgress(pack.id, row, defaultId, kind) ||
+          (version && version.state !== 'published'),
+      );
+      button.className = options?.emphasize
+        ? 'primary resource-detail-action'
+        : 'secondary resource-card-action';
+      if (row?.pluginFailure)
+        button.title = pluginFailureHeadline(row.pluginFailure, !this.zh);
+      return button;
+    }
     const localMatch = this.nativeObservation(pack, version);
     const observed = kind === 'skill' ? localMatch : undefined;
     const blocked =
@@ -1757,7 +1790,7 @@ export class SkillPanel {
         !this.desktop.snapshot &&
         localMatch?.state !== 'installed') ||
       (!row && observed?.state === 'unknown')
-        ? { label: this.text('状态待确认', 'Status unconfirmed') }
+        ? { label: this.text('本机状态待确认', 'Local status unconfirmed') }
         : kind === 'plugin'
           ? this.pluginMarketStatus(pack, row, version)
           : undefined;
@@ -2334,8 +2367,13 @@ export class SkillPanel {
       toggle.className = 'resource-version-toggle';
       // Plugin lifecycle follows native observation: not_installed can reinstall
       // even if a stale selection row still points at this versionId.
+      const retry =
+        kind === 'plugin' &&
+        this.retryPluginInstall(installed, version.id, kind);
       const blocked =
-        kind === 'plugin' && this.pluginMarketStatus(pack, installed, version);
+        !retry &&
+        kind === 'plugin' &&
+        this.pluginMarketStatus(pack, installed, version);
       const upgrade =
         kind === 'plugin' &&
         this.pluginUpgrade(pack, installed, version.id, version);
@@ -2362,7 +2400,7 @@ export class SkillPanel {
           kind !== 'plugin' &&
           installed?.resource.identity.versionId === version.id;
         const install = this.button(
-          this.retryPluginInstall(installed, version.id, kind)
+          retry
             ? this.text('重试', 'Retry')
             : currentVersion && installed?.state === 'applied'
               ? this.text('已安装', 'Installed')
@@ -2387,6 +2425,11 @@ export class SkillPanel {
             !!currentVersion,
         );
         install.className = 'secondary resource-version-install';
+        if (retry && installed?.pluginFailure)
+          install.title = pluginFailureHeadline(
+            installed.pluginFailure,
+            !this.zh,
+          );
         actions.append(install, toggle);
       }
       head.append(identity, actions);
@@ -2520,8 +2563,8 @@ export class SkillPanel {
         : this.installationStatus(entry.row);
     if (entry.item.lastKnown)
       return this.text(
-        '最后已知 · 状态待确认',
-        'Last known · Status unconfirmed',
+        '最后已知 · 本机状态待确认',
+        'Last known · Local status unconfirmed',
       );
     return entry.item.enabled === false
       ? this.text('已安装 · 已停用', 'Installed · Disabled')

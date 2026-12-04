@@ -324,10 +324,16 @@ export function catalogService(options) {
       ? { errorCode: 'resource.apply_failed' }
       : {}),
   });
-  /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string}} value @param {boolean} [recorded] */
+  /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string,stage?:string}} value @param {boolean} [recorded] */
   async function recordPluginFailure(row, phase, value, recorded = false) {
     api.check();
-    const diagnostic = { reason: value.reason, trace_id: value.trace_id };
+    const diagnostic = {
+      reason: value.reason,
+      trace_id: value.trace_id,
+      ...(typeof value.stage === 'string' && value.stage
+        ? { stage: value.stage }
+        : {}),
+    };
     if (!recorded && plugins) {
       try {
         await plugins.writeFailure(row, phase, diagnostic);

@@ -151,3 +151,54 @@ export function resourceErrorMessage(error: unknown, english: boolean) {
       : '')
   );
 }
+
+const stageHeadlines: Record<string, [string, string]> = {
+  download: ['下载失败', 'Download failed'],
+  verification: ['校验失败', 'Verification failed'],
+  trust_roots: ['信任根不可用', 'Trust roots unavailable'],
+  plugin: ['安装失败', 'Install failed'],
+  apply: ['安装失败', 'Install failed'],
+  platform: ['平台同步失败', 'Platform sync failed'],
+  storage: ['本机存储失败', 'Local storage failed'],
+  runtime: ['运行时未就绪', 'Runtime not ready'],
+  catalog: ['目录请求失败', 'Catalog request failed'],
+  policy_cache: ['策略缓存失败', 'Policy cache failed'],
+};
+
+const reasonHeadlines: Record<string, [string, string]> = {
+  platform_unreachable: ['下载失败', 'Download failed'],
+  signature_invalid: ['校验失败', 'Verification failed'],
+  trust_roots_missing: ['信任根不可用', 'Trust roots unavailable'],
+  trust_roots_invalid: ['信任根不可用', 'Trust roots unavailable'],
+  state_conflict: ['状态冲突', 'State conflict'],
+  plugin_install_network: ['安装失败', 'Install failed'],
+  plugin_install_timeout: ['安装失败', 'Install failed'],
+  plugin_install_dependency: ['安装失败', 'Install failed'],
+  plugin_install_disk_full: ['安装失败', 'Install failed'],
+  plugin_install_permission: ['安装失败', 'Install failed'],
+  plugin_install_build_blocked: ['安装失败', 'Install failed'],
+  plugin_install_incompatible: ['安装失败', 'Install failed'],
+  plugin_install_cancelled: ['安装已取消', 'Install cancelled'],
+  plugin_not_active: ['安装失败', 'Install failed'],
+  apply_failed: ['安装失败', 'Install failed'],
+  installer_unavailable: ['安装失败', 'Install failed'],
+  host_busy: ['宿主忙碌', 'Host busy'],
+  storage_unavailable: ['本机存储失败', 'Local storage failed'],
+};
+
+/** Short card/status headline for a recorded plugin install failure. */
+export function pluginFailureHeadline(
+  failure: { reason: string; stage?: string },
+  english: boolean,
+): string {
+  const byStage =
+    failure.stage && Object.hasOwn(stageHeadlines, failure.stage)
+      ? stageHeadlines[failure.stage]
+      : undefined;
+  const byReason = Object.hasOwn(reasonHeadlines, failure.reason)
+    ? reasonHeadlines[failure.reason]
+    : undefined;
+  return (byStage ?? byReason ?? (['安装失败', 'Install failed'] as const))[
+    english ? 1 : 0
+  ];
+}

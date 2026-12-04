@@ -536,7 +536,7 @@ it('keeps a profile plugin residue off My resources and fences installation from
     },
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
-  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
   await click(w, 'My resources');
   expect(w.find('.resource-card').exists()).toBe(false);
@@ -727,7 +727,7 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   wrappers.push(w);
   await flushPromises();
   expect(w.findAll('article.resource-card')).toHaveLength(12);
-  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(pages).toEqual([1]);
   await click(w, 'Skills');
@@ -1096,7 +1096,7 @@ it.each([
   [undefined, 'available', 'Installed · Version unconfirmed'],
   ['dev', 'available', 'Installed · Local version dev'],
   ['01.2.0', 'available', 'Installed · Local version 01.2.0'],
-  ['1.2.0', 'unknown', 'Status unconfirmed'],
+  ['1.2.0', 'unknown', 'Local status unconfirmed'],
   ['1.2.0', 'available', 'Installed · Local version 1.2.0', 'draft'],
 ])(
   'checks signed CNMS identity without writing: %s/%s → %s',
@@ -1190,7 +1190,7 @@ it.each([
 
 it.each([
   ['@other/cnms-file-assistant', 'Install'],
-  [undefined, 'Status unconfirmed'],
+  [undefined, 'Local status unconfirmed'],
 ])(
   'does not infer CNMS ownership from a basename: %s',
   async (manifestName, expected) => {
@@ -1896,7 +1896,7 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await flushPromises();
     expect(w.find('.resource-read-notice').exists()).toBe(false);
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.get('.resource-card-action').text()).toBe('Unknown');
+    expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
     expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
       false,
     );
@@ -1911,9 +1911,9 @@ it('offers a working retry after background busy recovery is exhausted', async (
 });
 
 it.each([
-  ['applied', 'Unknown'],
-  ['disabled', 'Unknown'],
-  ['overridden', 'Unknown'],
+  ['applied', 'Local status unconfirmed'],
+  ['disabled', 'Local status unconfirmed'],
+  ['overridden', 'Local status unconfirmed'],
 ])(
   'labels same-version %s without offering an update',
   async (state, label) => {
@@ -1930,11 +1930,11 @@ it.each([
 );
 
 it.each([
-  ['0.9.0', 'Unknown'],
-  ['1.0.0', 'Unknown'],
-  ['2.0.0', 'Unknown'],
-  ['unknown', 'Unknown'],
-  ['1.0.0-rc.10', 'Unknown'],
+  ['0.9.0', 'Local status unconfirmed'],
+  ['1.0.0', 'Local status unconfirmed'],
+  ['2.0.0', 'Local status unconfirmed'],
+  ['unknown', 'Local status unconfirmed'],
+  ['1.0.0-rc.10', 'Local status unconfirmed'],
 ])(
   'never offers update or version switching for installed %s',
   async (current, label) => {
@@ -1958,7 +1958,7 @@ it.each(['DISABLED', 'REMOVED'])(
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    expect(w.get('.resource-card-action').text()).toBe('Unknown');
+    expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -2004,7 +2004,7 @@ it('shows an installed restart-required result without offering another install'
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Unknown');
+  expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -2261,11 +2261,46 @@ it('does not label an uncompleted plugin installation as an update', async () =>
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Unknown');
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Local status unconfirmed',
+  );
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
 });
+
+it.each([
+  ['verification', 'signature_invalid', 'Verification failed'],
+  ['download', 'platform_unreachable', 'Download failed'],
+  [undefined, 'signature_invalid', 'Verification failed'],
+])(
+  'shows %s/%s install failure on the card instead of unknown and offers retry',
+  async (stage, reason, headline) => {
+    const f = desktopFixture();
+    f.row.state = 'failed';
+    f.row.pluginFailure = {
+      reason,
+      trace_id: 'a'.repeat(32),
+      ...(stage ? { stage } : {}),
+    };
+    f.row.pluginObservation = { state: 'unknown' };
+    const w = await render('plugin', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+      locale: 'en',
+    });
+    expect(w.text()).toContain(headline);
+    expect(w.text()).toContain(
+      reason === 'signature_invalid'
+        ? 'Signature, digest, revocation or expiry checks failed'
+        : 'Cannot reach the platform',
+    );
+    const action = w.get('.resource-card-action');
+    expect(action.text()).toBe('Retry');
+    expect((action.element as HTMLButtonElement).disabled).toBe(false);
+    expect(action.text()).not.toBe('Local status unconfirmed');
+    expect(action.text()).not.toBe('Unknown');
+  },
+);
 
 it('keeps a desktop snapshot on authorization blips and fences an old login during account change', async () => {
   const f = desktopFixture();
@@ -2454,7 +2489,7 @@ it('updates the shared installation snapshot when an action completes on another
   complete!(json({ accepted: true, installation: f.row }, 202));
   await flushPromises();
   expect(w.text()).toContain(f.pack.name);
-  expect(w.text()).toContain('Unknown');
+  expect(w.text()).toContain('Local status unconfirmed');
 });
 for (const kind of ['plugin', 'skill'] as const)
   describe('unified ' + kind, () => {
@@ -2490,7 +2525,7 @@ for (const kind of ['plugin', 'skill'] as const)
       });
       expect(r.init?.headers).toMatchObject({ 'x-auriga-catalog': '1' });
       expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Unknown' : 'Installing…',
+        kind === 'plugin' ? 'Local status unconfirmed' : 'Installing…',
       );
       expect(w.text()).not.toContain('Select version');
     });
@@ -2503,7 +2538,7 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).not.toContain('Not installed');
       expect(w.text()).not.toContain('未安装');
       expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Unknown' : 'Installing…',
+        kind === 'plugin' ? 'Local status unconfirmed' : 'Installing…',
       );
     });
     it.each(['required', 'default', 'optional'])(
@@ -2776,7 +2811,7 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
         ? 'Installed'
         : state === 'not_installed'
           ? 'Install'
-          : 'Unknown',
+          : 'Local status unconfirmed',
     );
     expect((button.element as HTMLButtonElement).disabled).toBe(
       state !== 'not_installed',
@@ -2796,7 +2831,7 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
         ? 'Installed'
         : state === 'not_installed'
           ? 'Not installed'
-          : 'Unknown',
+          : 'Local status unconfirmed',
     );
     expect(
       w
@@ -2821,7 +2856,7 @@ it.each([
     observation: { state: 'installed', version: '9.0.0', enabled: false },
     label: 'Disabled',
   },
-  { state: 'removed', observation: undefined, label: 'Unknown' },
+  { state: 'removed', observation: undefined, label: 'Local status unconfirmed' },
 ])(
   'uses native version/status and never offers lifecycle writes: $label',
   async ({ state, observation, label }) => {

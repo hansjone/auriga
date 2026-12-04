@@ -84,6 +84,27 @@ test('byte proof survives a real Node restart but the pending-operation process 
   assert.throws(() => state.read(row, name));
 });
 
+test('plugin failure diagnostics keep optional stage and still read legacy records', async (t) => {
+  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const store = pluginState({ home: f.home, who: f.who });
+  const row = f.getRow();
+  const withStage = {
+    reason: 'signature_invalid',
+    stage: 'verification',
+    trace_id: 'a'.repeat(32),
+  };
+  await store.writeFailure(row, 'prepare', withStage);
+  assert.deepEqual(store.readFailure(row).diagnostic, withStage);
+  assert.deepEqual(store.failure(store.readFailure(row), row), withStage);
+  const legacy = {
+    reason: 'platform_unreachable',
+    trace_id: 'b'.repeat(32),
+  };
+  await store.writeFailure(row, 'prepare', legacy);
+  assert.deepEqual(store.readFailure(row).diagnostic, legacy);
+  assert.equal(store.readFailure(row).diagnostic.stage, undefined);
+});
+
 test('proof writes briefly retry contention but never recover or remove another writer lock', async (t) => {
   const f = catalogFixture(t, undefined, { kind: 'plugin' });
   const store = pluginState({ home: f.home, who: f.who });
