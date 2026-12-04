@@ -321,9 +321,12 @@ it('separates Skill reads from legacy plugin APIs, installs the selected exact v
   expect(panel.shadowRoot!.querySelector('img')).toBeNull();
   click(panel, '安装');
   await vi.waitFor(() =>
-    expect(panel.shadowRoot!.textContent).toContain('已接受请求'),
+    expect(
+      panel.shadowRoot!.querySelector('.resource-card')?.textContent,
+    ).toContain('正在安装技能…'),
   );
-  expect(panel.shadowRoot!.textContent).toContain('可以选择稍后重启');
+  await settle();
+  expect(panel.shadowRoot!.querySelector('.resource-read-notice')).toBeNull();
   expect(panel.shadowRoot!.textContent).not.toContain('关闭或卸载后');
   expect(panel.shadowRoot!.textContent).not.toContain('applied');
   click(panel, '我的资源');
@@ -471,10 +474,14 @@ it('shows the restart action after enabling a shared skill without reloading or 
     enable!.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(accepted).toBe(true);
+    expect(root.querySelector('.resource-read-notice')).toBeNull();
     expect(root.textContent).not.toContain('立即重启 DSH');
     noticeReady = true;
     await vi.advanceTimersByTimeAsync(1000);
-    expect(root.textContent).toContain('立即重启 DSH');
+    expect(root.querySelector('.resource-card')?.textContent).toContain(
+      '立即重启 DSH',
+    );
+    expect(root.querySelector('.resource-read-notice')).toBeNull();
     const reads = fetch.mock.calls.filter(
       ([path]) => path === 'catalog/installations',
     ).length;

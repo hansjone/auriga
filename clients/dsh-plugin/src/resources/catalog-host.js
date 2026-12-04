@@ -3,6 +3,24 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { refuse } from './trust.js';
 import { createHash } from 'node:crypto';
+
+function resolveScopeModule() {
+  // Keep the running CLI's scope instance for separately installed plugins.
+  // Desktop's launcher is outside upstream/app, but its bundled plugin is not.
+  const entry = process.argv[1];
+  if (entry) {
+    try {
+      return createRequire(resolve(entry)).resolve('@deepseek-ai/dsh-scope');
+    } catch (error) {
+      if (
+        /** @type {NodeJS.ErrnoException} */ (error).code !== 'MODULE_NOT_FOUND'
+      )
+        throw error;
+    }
+  }
+  return createRequire(import.meta.url).resolve('@deepseek-ai/dsh-scope');
+}
+
 /** Explicit new-session observation uses public DSH services and scopeOf export.
  * A missing capability cannot be turned into a successful installation report.
  * @param {any} ctx */
@@ -79,13 +97,11 @@ export function catalogHost(ctx) {
         !sessionController?.create ||
         !sessionController?.resolveAgent ||
         !skills?.list ||
-        !skills?.get ||
-        !process.argv[1]
+        !skills?.get
       )
         refuse('resource.apply_failed');
-      const require = createRequire(resolve(process.argv[1]));
       const { scopeOf } = await import(
-        pathToFileURL(require.resolve('@deepseek-ai/dsh-scope')).href
+        pathToFileURL(resolveScopeModule()).href
       );
       const session = await sessionController.create({
         cwd: process.cwd(),

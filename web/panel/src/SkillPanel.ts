@@ -913,18 +913,16 @@ export class SkillPanel {
             .join('；');
         return;
       }
-      this.notice =
-        kind === 'plugin' && this.desktop
-          ? ''
-          : kind === 'skill' && ['install', 'enable'].includes(action)
-            ? this.text(
-                '已接受请求，正在等待安装结果。如需重启以启用技能，资源页面会先询问；可以选择稍后重启。',
-                'Request accepted; waiting for the installation result. If activation requires a restart, the Resources page will ask first. You can choose to restart later.',
-              )
-            : this.text(
-                '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
-                'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
-              );
+      // Skill installation/activation progress and restart choices are shown
+      // on the affected resource, not repeated in a page-wide receipt.
+      if (
+        !(kind === 'plugin' && this.desktop) &&
+        !(kind === 'skill' && ['install', 'enable'].includes(action))
+      )
+        this.notice = this.text(
+          '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
+          'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
+        );
       if (!this.desktop && result.installation) {
         this.replaceRows([
           ...this.rows.filter(

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { catalogHost } from '../../src/resources/catalog-host.js';
 
 function createStrictCordisContext() {
@@ -77,4 +81,77 @@ test('catalogHost binds Cordis skills via inject and tracks load/dispose lifecyc
     { provider: 'unknown' },
   ]);
   await assert.rejects(() => host.list(), { code: 'resource.apply_failed' });
+});
+
+test('catalogHost observes skills with the Desktop launcher outside the app module tree', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'auriga-catalog-host-'));
+  const originalEntry = process.argv[1];
+  try {
+    const modules = join(root, 'upstream', 'app', 'node_modules');
+    const scopeDir = join(modules, '@deepseek-ai', 'dsh-scope');
+    const resources = join(modules, 'auriga-dsh', 'src', 'resources');
+    await mkdir(scopeDir, { recursive: true });
+    await mkdir(resources, { recursive: true });
+    await writeFile(
+      join(scopeDir, 'package.json'),
+      JSON.stringify({ exports: './index.mjs' }),
+    );
+    await writeFile(
+      join(scopeDir, 'index.mjs'),
+      'export const scopeOf = ctx => ctx.scope;',
+    );
+    await writeFile(
+      join(modules, 'auriga-dsh', 'package.json'),
+      '{"type":"module"}',
+    );
+    for (const name of ['catalog-host.js', 'trust.js', 'json.js'])
+      await copyFile(
+        new URL(`../../src/resources/${name}`, import.meta.url),
+        join(resources, name),
+      );
+    const { catalogHost: desktopHost } = await import(
+      pathToFileURL(join(resources, 'catalog-host.js')).href
+    );
+    const scope = {};
+    process.argv[1] = join(root, 'auriga', 'runtime', 'desktop-dsh.mjs');
+    const skill = {
+      name: 'auriga-icenter',
+      provider: 'auriga-shared',
+      path: join(root, 'auriga-icenter', 'SKILL.md'),
+    };
+    const host = desktopHost({
+      skills: {
+        list(options) {
+          assert.equal(options.scope, scope);
+          return [skill];
+        },
+        get(name, options) {
+          assert.equal(name, skill.name);
+          assert.equal(options.scope, scope);
+          return { content: 'hello' };
+        },
+      },
+      sessionController: {
+        create({ agentPreset }) {
+          assert.equal(agentPreset, 'standard');
+          return { sessionId: 'new-session' };
+        },
+        resolveAgent(id) {
+          assert.equal(id, 'new-session');
+          return { agent: { ctx: { scope } } };
+        },
+      },
+    });
+    assert.deepEqual(await host.observe(skill.name), {
+      state: 'observed',
+      provider: skill.provider,
+      path: skill.path,
+      sessionId: 'new-session',
+      contentDigest:
+        'sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+    });
+  } finally {
+    process.argv[1] = originalEntry;
+    await rm(root, { recursive: true, force: true });
+  }
 });

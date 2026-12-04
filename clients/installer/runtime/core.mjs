@@ -110,6 +110,7 @@ import {
   pythonUserFailureStage,
 } from './python-user.mjs';
 import { ensureDataHomeWritable } from './data-home-access.mjs';
+import { snapshotProfileBackup } from './profile-backup.mjs';
 
 export const PROFILE = 'auriga';
 /** Fixed loopback port for the published Auriga desktop DSH web UI. */
@@ -499,17 +500,10 @@ const copyTree = (from, to) =>
  * marker exists and the directory has its final name.
  */
 function snapshotProfile(dataHome, label) {
-  const dir = profileDir(dataHome);
-  const base = backupsDir(dataHome);
-  const finalDir = join(base, label);
-  const partial = `${finalDir}.partial`;
-  mkdirSync(base, { recursive: true });
-  writeFileSync(join(base, DATA_MARKER), 'Auriga Desktop backups\n');
-  rmSync(partial, { recursive: true, force: true });
-  copyTree(dir, join(partial, 'profile'));
-  writeFileSync(join(partial, '.complete'), label);
-  rmSync(finalDir, { recursive: true, force: true });
-  renameWithRetry(partial, finalDir);
+  snapshotProfileBackup(
+    { profile: profileDir(dataHome), base: backupsDir(dataHome), label },
+    { rename: renameWithRetry },
+  );
 }
 
 /** Copy the plugin closure into the profile. */

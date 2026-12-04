@@ -29,7 +29,9 @@ export const LAUNCH_LOG_MAX_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
 const MAX_SUMMARY_EVENTS = 64;
 const MAX_RECORD_CHARS = 1024;
-const LOCK_WAIT_MS = 150;
+// A single Win32 path-identity check and lock cleanup can consume 150 ms.
+// Keep retries bounded while allowing short-lived Windows holders to release.
+const LOCK_WAIT_MS = process.platform === 'win32' ? 500 : 150;
 const LOCK_POLL_MS = 10;
 const MAX_COUNTER_BYTES = 256;
 const lockWaitBuffer = new Int32Array(new SharedArrayBuffer(4));

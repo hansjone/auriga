@@ -149,6 +149,16 @@ clients/installer/
 <DataHome>\profile-backups\auriga\<上一版id>\   升级前的 profile 备份
 ```
 
+#### Windows profile 快照的链接表示
+
+Windows 快照不再要求进程具备创建符号链接权限：普通文件与目录复制到快照的 `profile/`，所有符号链接（包括 junction）只读取链接目标文字，记录到同级 `profile-snapshot-tree.manifest.json`（版本化清单），不跟随链接、不读取外部目标、不在备份中重建链接。必须将整个快照目录一起保留；单独复制其 `profile/` 不构成完整备份。Linux 保留原有复制行为。
+
+`restoreProfileBackup(snapshotDirectory, destination)` 先检查最终快照目录和匹配的 `.complete` 标记，再调用底层 `restoreProfileSnapshotTree(snapshotProfile, destination)`；未发布的 `.partial` 不允许恢复。该接口仅支持新的 Windows 清单格式，不支持旧快照或 Linux 直接复制格式；完成标记不是防篡改签名。它是显式恢复辅助接口，不接入安装失败自动恢复或版本回滚；当前核心禁止自动回放旧 profile，以免覆盖用户管理的插件。恢复仅写入全新的目录，并先验证清单、路径和链接关系。当前支持的恢复策略为内部目录链接：Windows 将其建立为指向**恢复目录内**目标的 junction，不指向原 profile 或备份 `.partial`。恢复目录必须就是预定最终位置；完成后移动目录会使绝对 junction 目标失效。合法 pnpm 目录依赖环可恢复；外部、断开、无法解析至实体目录的纯链接环及文件链接的原始信息仍保存在快照中，但该受限恢复接口会拒绝不支持的链接，不能将“信息已保存”表述为所有 profile 均可无特权恢复运行。
+
+验证边界：包内 Node 24.21 在测试中读取真实自指 junction 时出现长时间不返回，尚未解决；对应纯链接环解析测试使用注入链接目标，不代表原生自指 junction 已兼容。现场已知的正常 pnpm 目录链接及目录依赖环测试不依赖该注入。
+
+快照仍只有在复制和清单写入全部成功、写出 `.complete` 并发布最终目录后才算完成；拒绝权限错误、特殊文件和不安全目录关系，不跳过插件或放宽 ACL。此格式与旧版直接可浏览的链接树不同，不应让旧工具把新快照的 `profile/` 当作完整可运行 profile。
+
 安全与完整性：构建期校验 Node zip 的 SHA-256（`SHASUMS256.txt` 或 `upstream.json` 钉死值）；上游 `npm ci --ignore-scripts` 以提交的锁安装，并断言锁中 `@deepseek-ai/dsh` 的版本与完整性等于注册表值（非默认版本则记录 `pinnedInRepo:false`）；`engines.dsh` 门槛不满足则构建失败；`manifest.json` 对我们的每个文件给 SHA-256，并扫描 PEM 私钥、`sk-`、JWT、`Bearer`、`AURIGA_*TOKEN=` 与 `.env/*.pem/*.key` 文件名，命中即构建失败。
 
 ### 3.1 第 2 轮补齐项

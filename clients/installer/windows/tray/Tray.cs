@@ -746,6 +746,8 @@ sealed class TrayApp : ApplicationContext
             return "正在重试：" + UpdateStageDetail(stage) + "（请稍候）";
         if (phase == "verifying" || phase == "downloading")
             return UpdateDownloadMessage(phase, stage);
+        if (phase == "installing" && (stage == "verify-package" || stage == "verify"))
+            return "正在复核待安装文件…";
         return UpdateStageDetail(stage);
     }
 
@@ -1016,7 +1018,7 @@ sealed class TrayApp : ApplicationContext
         {
             // Observing an automatic download must not turn it into a cancellable
             // foreground job or change its failure/approval policy.
-            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, false);
+            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, false, true);
             downloadForm.ControlBox = true; // Closing this observer never cancels the worker.
             downloadForm.Show();
         }
@@ -1040,6 +1042,11 @@ sealed class TrayApp : ApplicationContext
         if (busy) return;
         if (!Desktop.Flag(info, "updatesConfigured")) return;
         if (!manual && !updateEnabled) return;
+        if (manual && restartRequired && downloadForm != null && !downloadForm.IsDisposed)
+        {
+            downloadForm.Activate();
+            return;
+        }
         checkingUpdate = true;
         manualCheckPending = manual;
         busy = true; UpdateMenu();
@@ -1067,7 +1074,9 @@ sealed class TrayApp : ApplicationContext
                 {
                     availableVersion = Desktop.Str(result, "available");
                     restartRequired = Desktop.Flag(result, "restartRequired");
-                    pendingVersion = Desktop.Str(result, "pendingVersion");
+                    string checkedPending = Desktop.Str(result, "pendingVersion");
+                    if (!restartRequired || checkedPending != pendingVersion) CloseDownloadProgress();
+                    pendingVersion = checkedPending;
                     if (availableVersion == null)
                     {
                         updateRetryFailures = 0;
@@ -1089,7 +1098,7 @@ sealed class TrayApp : ApplicationContext
                     }
                     else if (restartRequired && manual)
                     {
-                        ConfirmPreparedUpdate();
+                        ShowPreparedUpdate();
                     }
                     else if (manual)
                     {
@@ -1106,6 +1115,7 @@ sealed class TrayApp : ApplicationContext
     void DownloadUpdate(bool background, bool manual = false)
     {
         if (busy) return;
+        CloseDownloadProgress();
         manualDownloadPending = manual || !background;
         downloadingUpdate = true;
         downloadDetail = "正在下载更新包…";
@@ -1113,7 +1123,7 @@ sealed class TrayApp : ApplicationContext
         busy = true; UpdateMenu();
         if (!background)
         {
-            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, true);
+            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, true, true);
             downloadForm.Cancelled += delegate { StopUpdateWorker(); };
             downloadForm.Show();
         }
@@ -1122,6 +1132,7 @@ sealed class TrayApp : ApplicationContext
         {
             Dictionary<string, object> last = null;
             Dictionary<string, object> failure = null;
+            string lastProgressStage = null;
             bool workerSucceeded = false;
             string error = null;
             try
@@ -1140,11 +1151,15 @@ sealed class TrayApp : ApplicationContext
                         Dictionary<string, object> value;
                         try { value = Desktop.Json.Deserialize<Dictionary<string, object>>(line); } catch (Exception) { continue; }
                         if (Desktop.Flag(value, "updateFailure")) { failure = value; continue; }
-                        last = value;
+                        if (!Desktop.Flag(value, "progress")) { last = value; continue; }
+                        string phase = Desktop.Str(value, "phase");
+                        // Terminal state has no stage. Only the worker's final queued
+                        // result may switch the window to the restart actions.
+                        if (phase != "downloading" && phase != "verifying") continue;
                         long done = Convert.ToInt64(value.ContainsKey("downloadedBytes") ? value["downloadedBytes"] : 0);
                         long total = Convert.ToInt64(value.ContainsKey("totalBytes") ? value["totalBytes"] : 0);
-                        string phase = Desktop.Str(value, "phase");
                         string stage = Desktop.Str(value, "stage");
+                        lastProgressStage = stage ?? lastProgressStage;
                         Post(delegate
                         {
                             string detail = UpdateDownloadMessage(phase, stage);
@@ -1166,13 +1181,7 @@ sealed class TrayApp : ApplicationContext
                 bool notifyUser = manualDownloadPending;
                 manualDownloadPending = false;
                 bool cancelled = downloadForm != null && downloadForm.WasCancelled;
-                if (downloadForm != null)
-                {
-                    if (!downloadForm.IsDisposed) downloadForm.Close();
-                    downloadForm.Dispose();
-                    downloadForm = null;
-                }
-                if (exiting) return;
+                if (exiting) { CloseDownloadProgress(); return; }
                 if (workerSucceeded && Desktop.Flag(last, "queued"))
                 {
                     updateRetryFailures = 0;
@@ -1181,26 +1190,45 @@ sealed class TrayApp : ApplicationContext
                     availableVersion = null;
                     pendingVersion = Desktop.Str(last, "pendingVersion") ?? pendingVersion;
                     UpdateMenu();
-                    if (notifyUser) ConfirmPreparedUpdate();
+                    if (notifyUser) ShowPreparedUpdate();
+                    else CloseDownloadProgress();
                 }
-                else if (!cancelled)
+                else
                 {
-                    string stage = Desktop.Str(failure, "stage") ?? Desktop.Str(last, "stage");
-                    string code = Desktop.Str(failure, "code") ?? "updateFailed";
-                    Log("update preparation failed stage=" + (stage ?? "unknown") + " code=" + code + ": " + error);
-                    if (background) ScheduleUpdateRetry();
-                    if (notifyUser) ShowPreparationFailure(stage, code);
+                    CloseDownloadProgress();
+                    if (!cancelled)
+                    {
+                        string stage = Desktop.Str(failure, "stage") ?? Desktop.Str(last, "stage") ?? lastProgressStage;
+                        string code = Desktop.Str(failure, "code") ?? "updateFailed";
+                        Log("update preparation failed stage=" + (stage ?? "unknown") + " code=" + code + ": " + error);
+                        if (background) ScheduleUpdateRetry();
+                        if (notifyUser) ShowPreparationFailure(stage, code);
+                    }
                 }
                 UpdateMenu();
             });
         });
     }
 
-    void ConfirmPreparedUpdate()
+    void CloseDownloadProgress()
     {
-        string ver = string.IsNullOrEmpty(pendingVersion) ? "" : (" " + pendingVersion);
-        if (MessageBox.Show("新版本" + ver + " 已准备就绪。现在重启 Auriga 完成更新吗？\n选择“否”可稍后从托盘菜单重启。", Desktop.Brand, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-            RestartForUpdate();
+        var form = downloadForm;
+        downloadForm = null;
+        if (form == null || form.IsDisposed) return;
+        form.Close();
+        form.Dispose();
+    }
+
+    void ShowPreparedUpdate()
+    {
+        if (downloadForm == null || downloadForm.IsDisposed)
+        {
+            downloadForm = new ProgressForm("更新已准备就绪", "", false, true);
+            downloadForm.ShowReady(pendingVersion, RestartForUpdate);
+            downloadForm.Show();
+        }
+        else downloadForm.ShowReady(pendingVersion, RestartForUpdate);
+        downloadForm.Activate();
     }
 
     void ShowPreparationFailure(string stage, string code)
@@ -1241,11 +1269,13 @@ sealed class TrayApp : ApplicationContext
         }
         if (!File.Exists(Path.Combine(root, "desktop-pending", "release.json")))
         {
+            CloseDownloadProgress();
             restartRequired = false;
             UpdateMenu();
             MessageBox.Show("没有待安装的更新。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
+        CloseDownloadProgress();
         restarting = true; busy = true; UpdateMenu();
         string before = Desktop.Current(root);
         ShowOrUpdateProgress("正在准备安装更新，请稍候…");
@@ -1523,6 +1553,7 @@ sealed class TrayApp : ApplicationContext
 
     void Quit()
     {
+        CloseDownloadProgress();
         CloseUpdateProgress();
         checkTimer.Stop();
         pendingTimer.Stop();
@@ -1545,12 +1576,12 @@ sealed class ProgressForm : Form
     public event EventHandler Cancelled;
     public bool WasCancelled { get; private set; }
 
-    public ProgressForm(string title, string text, bool cancellable)
+    public ProgressForm(string title, string text, bool cancellable, bool roomForActions = false)
     {
         Text = title;
         Icon = Desktop.AppIcon();
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(420, cancellable ? 142 : 108);
+        ClientSize = new Size(420, cancellable || roomForActions ? 142 : 108);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false; ControlBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -1564,6 +1595,24 @@ sealed class ProgressForm : Form
             cancel.Click += delegate { WasCancelled = true; cancel.Enabled = false; label.Text = "正在取消…（已下载部分保留，下次可续传）"; if (Cancelled != null) Cancelled(this, EventArgs.Empty); };
             Controls.Add(cancel);
         }
+    }
+
+    public void ShowReady(string version, Action restart)
+    {
+        Text = "更新已准备就绪";
+        label.Text = (string.IsNullOrEmpty(version) ? "新版本" : "新版本 " + version)
+            + " 已准备就绪。重启 Auriga 后生效。\n也可稍后从托盘菜单重启。";
+        bar.Style = ProgressBarStyle.Continuous;
+        bar.Visible = false;
+        cancel.Visible = false;
+        ControlBox = true;
+        var later = new Button { Text = "稍后", Left = 310, Top = 104, Width = 90, DialogResult = DialogResult.Cancel };
+        var apply = new Button { Text = "立即重启", Left = 208, Top = 104, Width = 90 };
+        later.Click += delegate { Close(); };
+        apply.Click += delegate { restart(); };
+        Controls.AddRange(new Control[] { apply, later });
+        CancelButton = later;
+        ActiveControl = later;
     }
 
     public void Report(string text, int percent)
