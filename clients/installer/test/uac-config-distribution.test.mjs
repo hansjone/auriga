@@ -54,7 +54,7 @@ async function launchFixture(t, bundled = true) {
     join(runtime, 'process-tree.mjs'),
     `export class ProcessTree { record = {children:[]}; singleton(){return ()=>{};} async stopTree(){} }
     export function assertNTFS(){} export function processIdentity(){return null;} export function sameProcess(){return false;}
-    export function notifyPrivateOnly(){} export function notifySharedRestart(){}`,
+    export function notifySharedRestart(){}`,
   );
   writeFileSync(
     join(runtime, 'supervisor.mjs'),

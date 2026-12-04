@@ -17,7 +17,6 @@ const {
   processIdentity,
   sameProcess,
   assertNTFS,
-  notifyPrivateOnly,
   notifySharedRestart,
 } = processTreeModule;
 import { Supervisor, packagedTrust } from './supervisor.mjs';
@@ -2206,10 +2205,8 @@ async function launchLocked({
       !sharedSkills?.sharedSkillsUnused &&
       (supervisor.privateOnly ||
         supervisor.guardian.read()?.guardian.state === 'private_only')
-    ) {
+    )
       log.start('guardian_prepare')('ok', { reason: 'guardian_isolated' });
-      notifyPrivateOnly();
-    }
     const supervision = {
       stopRequested: () => Boolean(control?.requested),
       stopSignal: control?.signal,

@@ -164,7 +164,7 @@ CI 日志与 `desktop-build.json.resourceTrustSha256` 记录包内 `resource-roo
 
 仅支持本地固定 NTFS 卷，拒绝网络盘、映射盘、UNC 与重解析路径。持久化以同目录临时文件、fsync、rename 为前提。已知陈旧锁必须在停止全部受管写者、复核 lockId 后回收；未知锁保留并失败封闭。进程崩溃后的下次启动先根据可信账本停止旧树并恢复隔离；高水位与停用证据放在独立 DSH_HOME，不随应用回滚删除。存在未隔离共享状态时禁止退回不带 guardian 的旧版本。
 
-第 2 轮决定允许隔离后以 `private_only` 正常重启。启动器显示“共享技能已停用，建议新建会话”，原历史保留，也允许恢复旧会话；已载入旧上下文的影响是已知残余风险。guardian 崩溃至下次启动期间，DSH 可能继续运行。正常配置和预置技能均保留；本提交未经 NAS 部署，Linux 争锁、C 的真实安装联调及完整页面验收由 F 线执行。
+第 2 轮决定允许隔离后以 `private_only` 正常重启。原历史保留，也允许恢复旧会话；已载入旧上下文的影响是已知残余风险。guardian 崩溃至下次启动期间，DSH 可能继续运行。正常配置和预置技能均保留；本提交未经 NAS 部署，Linux 争锁、C 的真实安装联调及完整页面验收由 F 线执行。
 
 本机 Windows 实测：先按 installer 锁在 `target/dsh` 安装隔离的 DSH，再在仓库根执行 `node clients/installer/scripts/guardian-real-dsh.mjs`；它只使用临时 DSH_HOME、随机端口，并在结束时停止自己的进程。缓存摘要目录内应有唯一匹配摘要的原字节文件；签名撤销表也以内容摘要缓存。prepared 内容位于 `staging/<transactionId>/<manifest.name>/`，applied 回执按 K 路径布局。C 只能在 E 许可的身份、代次和完整集合完全一致时切换 current，停用回执须先对账后才能重新申请共享。
 
