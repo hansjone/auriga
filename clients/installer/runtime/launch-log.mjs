@@ -670,18 +670,12 @@ export function readRecentLaunch(file) {
     entries;
   for (const events of attempts.values()) {
     const seq = events.find((event) => event.launch_seq)?.launch_seq ?? 0;
-    if (seq) {
-      if (seq >= latestSeq) {
-        latestSeq = seq;
-        entries = events;
-      }
-      continue;
-    }
-    if (latestSeq) continue;
-    // Legacy attempts use their start time or first surviving event.
     const start =
       events.find((event) => event.started_at)?.started_at ?? events[0].ts;
-    if (start >= latestStart) {
+    // When either attempt missed sequence allocation, compare its recorded
+    // start. Iteration in first-visible order gives ties to the later attempt.
+    if (seq && latestSeq ? seq >= latestSeq : start >= latestStart) {
+      latestSeq = seq;
       latestStart = start;
       entries = events;
     }

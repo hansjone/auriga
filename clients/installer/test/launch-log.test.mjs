@@ -276,6 +276,8 @@ test('same-millisecond launches keep sequence order when the older start leaves 
 });
 
 test('a counter allocation skipped at startup is never retried by subsequent events', (t) => {
+  const start = Date.parse('2026-12-04T00:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now: start });
   const home = tempBase(t);
   const file = launchLogPath(home);
   const directory = dirname(file);
@@ -294,6 +296,7 @@ test('a counter allocation skipped at startup is never retried by subsequent eve
     release();
   }
 
+  t.mock.timers.setTime(start + 1);
   createLaunchLogger(home).start('launch_failed')('fail', {
     reason: 'lock_busy',
   });
@@ -318,6 +321,55 @@ test('a counter allocation skipped at startup is never retried by subsequent eve
     reason: 'lock_busy',
   });
 });
+
+for (const contended of ['newer', 'older']) {
+  test(`diagnosis picks the newer failure when the ${contended} attempt misses sequence allocation`, (t) => {
+    const start = Date.parse('2026-12-04T00:00:00.000Z');
+    t.mock.timers.enable({ apis: ['Date'], now: start });
+    const home = tempBase(t);
+    const file = launchLogPath(home);
+    const directory = dirname(file);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+
+    const create = (attempt) => {
+      if (attempt !== contended) return createLaunchLogger(home);
+      const release = acquireOperationLock(
+        join(directory, '.desktop-launch.lock'),
+        0,
+        { bestEffort: true },
+      );
+      try {
+        return createLaunchLogger(home);
+      } finally {
+        release();
+      }
+    };
+
+    const finishOlder = create('older').start('singleton', 'version_lock');
+    const older = JSON.parse(readFileSync(file, 'utf8'));
+    t.mock.timers.setTime(start + 1);
+    create('newer').start('singleton', 'version_lock')('fail', {
+      reason: 'instance_running',
+      code: 'desktop.in_use',
+    });
+    const failed = JSON.parse(
+      readFileSync(file, 'utf8').trim().split('\n').at(-1),
+    );
+    t.mock.timers.setTime(start + 2);
+    finishOlder('ok');
+
+    assert.ok(older.started_at < failed.started_at);
+    assert.equal(older.launch_seq, contended === 'older' ? undefined : 1);
+    assert.equal(failed.launch_seq, contended === 'newer' ? undefined : 1);
+    const recent = readRecentLaunch(file);
+    assert.equal(recent.launch_id, failed.launch_id);
+    assert.deepEqual(recent.lastFailure, {
+      stage: 'singleton',
+      reason: 'instance_running',
+      code: 'desktop.in_use',
+    });
+  });
+}
 
 test('the counter survives two rotations that evict a paused launcher', (t) => {
   const { home, log, file } = fixture(t);
