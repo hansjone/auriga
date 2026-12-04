@@ -180,9 +180,49 @@ static class Desktop
 
     public static string Quote(string value) { return "\"" + value.Replace("\"", "\\\"") + "\""; }
 
+    public static void AppendBoundedError(StringBuilder buf, string line, int maxChars = 4096)
+    {
+        if (buf == null || line == null || maxChars <= 0 || buf.Length >= maxChars) return;
+        if (buf.Length > 0)
+        {
+            if (buf.Length + Environment.NewLine.Length >= maxChars) return;
+            buf.AppendLine();
+        }
+        int remain = maxChars - buf.Length;
+        if (remain <= 0) return;
+        buf.Append(line.Length > remain ? line.Substring(0, remain) : line);
+    }
+
+    static readonly object NodeCaCacheLock = new object();
+    static readonly Dictionary<string, bool> NodeCaSupportCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+    public static bool NodeSupportsSystemCa(string nodePath)
+    {
+        if (string.IsNullOrEmpty(nodePath)) return false;
+        lock (NodeCaCacheLock)
+        {
+            bool cached;
+            if (NodeCaSupportCache.TryGetValue(nodePath, out cached)) return cached;
+        }
+        bool supported = false;
+        try
+        {
+            if (File.Exists(nodePath))
+            {
+                var ver = FileVersionInfo.GetVersionInfo(nodePath);
+                supported = ver.FileMajorPart >= 24;
+            }
+        }
+        catch (Exception) { supported = false; }
+        lock (NodeCaCacheLock) NodeCaSupportCache[nodePath] = supported;
+        return supported;
+    }
+
     public static ProcessStartInfo NodeStart(string root, string arguments)
     {
-        return new ProcessStartInfo(Node(root), Quote(Cli(root)) + " " + arguments)
+        string nodePath = Node(root);
+        string caFlag = NodeSupportsSystemCa(nodePath) ? "--use-system-ca " : "";
+        return new ProcessStartInfo(nodePath, caFlag + Quote(Cli(root)) + " " + arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -848,7 +888,8 @@ sealed class TrayApp : ApplicationContext
                 if (!restarting) CloseUpdateProgress();
                 restartRequired = File.Exists(Path.Combine(root, "desktop-pending", "release.json"));
                 restartItem.Text = "重试更新（" + (code ?? "updateFailed") + "/" + (stage ?? "unknown") + "）";
-                icon.ShowBalloonTip(8000, Desktop.Brand, "更新失败，原版本已保留。" + (code ?? "updateFailed") + " / " + stage + "。详情见安装目录 desktop-update.log。", ToolTipIcon.Warning);
+                string logsDir = Desktop.Str(info, "logs") ?? root;
+                icon.ShowBalloonTip(8000, Desktop.Brand, "更新失败，原版本已保留。" + (code ?? "updateFailed") + " / " + (stage ?? "unknown") + "。详情见日志目录：" + logsDir, ToolTipIcon.Warning);
             }
             else if (phase == "installed")
             {
@@ -1068,7 +1109,14 @@ sealed class TrayApp : ApplicationContext
                 {
                     ScheduleUpdateRetry();
                     Log("update check failed: " + error);
-                    if (manual) MessageBox.Show("检查更新失败：无法连接平台或发行信息无效。请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (manual)
+                    {
+                        string logsDir = Desktop.Str(info, "logs") ?? root;
+                        string summary = (error ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                        if (summary.Length > 240) summary = summary.Substring(0, 237) + "...";
+                        string reasonLine = string.IsNullOrEmpty(summary) ? "" : "\n原因：" + summary;
+                        MessageBox.Show("检查更新失败（阶段：check）：无法连接平台或发行信息无效。" + reasonLine + "\n日志目录：" + logsDir + "\n请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                 }
                 else
                 {
@@ -1144,7 +1192,13 @@ sealed class TrayApp : ApplicationContext
                     {
                         try { child.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { }
                     }
-                    child.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) error = e.Data; };
+                    var stderrBuf = new StringBuilder();
+                    var stderrLock = new object();
+                    child.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data == null) return;
+                        lock (stderrLock) Desktop.AppendBoundedError(stderrBuf, e.Data, 4096);
+                    };
                     child.BeginErrorReadLine();
                     for (string line; (line = child.StandardOutput.ReadLine()) != null;)
                     {
@@ -1171,6 +1225,10 @@ sealed class TrayApp : ApplicationContext
                     }
                     child.WaitForExit();
                     workerSucceeded = child.ExitCode == 0;
+                    lock (stderrLock)
+                    {
+                        if (stderrBuf.Length > 0) error = stderrBuf.ToString().Trim();
+                    }
                 }
             }
             catch (Exception e) { error = e.Message; last = null; }
@@ -1202,7 +1260,7 @@ sealed class TrayApp : ApplicationContext
                         string code = Desktop.Str(failure, "code") ?? "updateFailed";
                         Log("update preparation failed stage=" + (stage ?? "unknown") + " code=" + code + ": " + error);
                         if (background) ScheduleUpdateRetry();
-                        if (notifyUser) ShowPreparationFailure(stage, code);
+                        if (notifyUser) ShowPreparationFailure(stage, code, error);
                     }
                 }
                 UpdateMenu();
@@ -1231,7 +1289,7 @@ sealed class TrayApp : ApplicationContext
         downloadForm.Activate();
     }
 
-    void ShowPreparationFailure(string stage, string code)
+    void ShowPreparationFailure(string stage, string code, string errorDetail = null)
     {
         string detail;
         switch (stage)
@@ -1249,7 +1307,11 @@ sealed class TrayApp : ApplicationContext
         }
         if (code == "EPERM" || code == "EACCES" || code == "EBUSY")
             detail += " 本地文件访问被拒绝或文件正被占用。";
-        MessageBox.Show(detail + "\n当前版本仍可继续使用，请稍后重试。\n错误：" + code + " / " + (stage ?? "unknown") + "。详情见安装目录 desktop-update.log。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        string logsDir = Desktop.Str(info, "logs") ?? root;
+        string summary = (errorDetail ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+        if (summary.Length > 240) summary = summary.Substring(0, 237) + "...";
+        string reasonLine = string.IsNullOrEmpty(summary) ? "" : "\n原因：" + summary;
+        MessageBox.Show(detail + "\n当前版本仍可继续使用，请稍后重试。\n错误：" + code + " / " + (stage ?? "unknown") + reasonLine + "\n日志目录：" + logsDir, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     void RestartForUpdate()
@@ -1301,8 +1363,12 @@ sealed class TrayApp : ApplicationContext
                         ShowOrUpdateProgress(updateStageText ?? "正在安装更新，请稍候…");
                         return;
                     }
+                    string logsDir = Desktop.Str(info, "logs") ?? root;
+                    string summary = (error ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                    if (summary.Length > 240) summary = summary.Substring(0, 237) + "...";
+                    string reasonLine = string.IsNullOrEmpty(summary) ? "" : "\n原因：" + summary;
                     MessageBox.Show(
-                        "当前无法启动更新安装（可能已有更新操作正在进行，或待安装更新已被清理）。请稍候再试或检查日志目录。",
+                        "当前无法启动更新安装（阶段：approve，可能已有更新操作正在进行，或待安装更新已被清理）。" + reasonLine + "\n日志目录：" + logsDir + "\n请稍候再试。",
                         Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 });
                 return;
@@ -1310,13 +1376,44 @@ sealed class TrayApp : ApplicationContext
             Post(delegate
             {
                 if (exiting) { CloseUpdateProgress(); busy = false; restarting = false; return; }
-                ShowOrUpdateProgress("正在停止 Auriga 并安装更新，请稍候…");
-                if (launcher == null || launcher.HasExited) StartLauncher();
+                bool hadRunningLauncher = launcher != null && !launcher.HasExited;
+                ShowOrUpdateProgress(hadRunningLauncher
+                    ? "正在停止 Auriga 并安装更新，请稍候…"
+                    : "正在启动更新程序并安装更新，请稍候…");
+                if (!hadRunningLauncher) StartLauncher();
+                var targetLauncher = launcher;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    // Keep the progress window open: applyPending reports stages over stdout while stopping.
-                    // Idle/max must stay wide: extract/copy may report a stage only once without heartbeat.
-                    bool stopped = StopLauncher(120, 300, 1800);
+                    bool stopped;
+                    if (!hadRunningLauncher)
+                    {
+                        // Old launcher was already stopped. Give the freshly spawned launcher
+                        // time to run startup applyPending before sending "stop" / closing stdin.
+                        if (targetLauncher == null)
+                        {
+                            stopped = false;
+                        }
+                        else
+                        {
+                            DateTime waitDeadline = DateTime.UtcNow.AddSeconds(30);
+                            while (!targetLauncher.HasExited && DateTime.UtcNow < waitDeadline)
+                            {
+                                string cur = null;
+                                try { cur = Desktop.Current(root); } catch (Exception) { }
+                                if (cur != null && cur != before) break;
+                                if (updateApplying || dshUrl != null) break;
+                                if (!File.Exists(Path.Combine(root, "desktop-pending", "release.json"))) break;
+                                Thread.Sleep(150);
+                            }
+                            stopped = StopLauncher(120, 300, 1800);
+                        }
+                    }
+                    else
+                    {
+                        // Keep the progress window open: applyPending reports stages over stdout while stopping.
+                        // Idle/max must stay wide: extract/copy may report a stage only once without heartbeat.
+                        stopped = StopLauncher(120, 300, 1800);
+                    }
                     Post(delegate
                     {
                         busy = false;
@@ -1366,9 +1463,14 @@ sealed class TrayApp : ApplicationContext
                             restarting = false;
                             RefreshInfo();
                             if (stopped) StartLauncher();
+                            var updateObj = Desktop.Obj(info, "update");
+                            var failObj = Desktop.Obj(updateObj, "failure");
+                            string failStage = Desktop.Str(failObj, "stage") ?? Desktop.Str(updateObj, "stage") ?? "apply";
+                            string failCode = Desktop.Str(failObj, "code") ?? (stopped ? "updateFailed" : "timeout");
+                            string logsDir = Desktop.Str(info, "logs") ?? root;
                             string reason = stopped
-                                ? "更新安装失败，已保留原版本。详情见日志目录。"
-                                : "更新或停止 Auriga 超时，本次未完成更新。请检查日志后重新打开。";
+                                ? "更新安装失败，已保留原版本。\n错误：" + failCode + " / " + failStage + "\n日志目录：" + logsDir
+                                : "更新或停止 Auriga 超时（或更新程序未能启动），本次未完成更新。\n错误：" + failCode + " / " + failStage + "\n日志目录：" + logsDir;
                             MessageBox.Show(reason, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                         UpdateMenu();
@@ -1573,6 +1675,10 @@ sealed class ProgressForm : Form
     readonly Label label = new Label { Left = 20, Top = 18, Width = 380, Height = 48 };
     readonly ProgressBar bar = new ProgressBar { Left = 20, Top = 72, Width = 380, Height = 18, Style = ProgressBarStyle.Marquee };
     readonly Button cancel = new Button { Text = "取消", Left = 310, Top = 104, Width = 90 };
+    bool readyShown;
+    Button applyButton;
+    Button laterButton;
+    Action readyRestart;
     public event EventHandler Cancelled;
     public bool WasCancelled { get; private set; }
 
@@ -1602,17 +1708,20 @@ sealed class ProgressForm : Form
         Text = "更新已准备就绪";
         label.Text = (string.IsNullOrEmpty(version) ? "新版本" : "新版本 " + version)
             + " 已准备就绪。重启 Auriga 后生效。\n也可稍后从托盘菜单重启。";
+        readyRestart = restart;
+        if (readyShown) return;
+        readyShown = true;
         bar.Style = ProgressBarStyle.Continuous;
         bar.Visible = false;
         cancel.Visible = false;
         ControlBox = true;
-        var later = new Button { Text = "稍后", Left = 310, Top = 104, Width = 90, DialogResult = DialogResult.Cancel };
-        var apply = new Button { Text = "立即重启", Left = 208, Top = 104, Width = 90 };
-        later.Click += delegate { Close(); };
-        apply.Click += delegate { restart(); };
-        Controls.AddRange(new Control[] { apply, later });
-        CancelButton = later;
-        ActiveControl = later;
+        laterButton = new Button { Text = "稍后", Left = 310, Top = 104, Width = 90, DialogResult = DialogResult.Cancel };
+        applyButton = new Button { Text = "立即重启", Left = 208, Top = 104, Width = 90 };
+        laterButton.Click += delegate { Close(); };
+        applyButton.Click += delegate { if (readyRestart != null) readyRestart(); };
+        Controls.AddRange(new Control[] { applyButton, laterButton });
+        CancelButton = laterButton;
+        ActiveControl = laterButton;
     }
 
     public void Report(string text, int percent)

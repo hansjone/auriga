@@ -23,10 +23,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Buffer } from 'node:buffer';
 import { randomUUID, createHash } from 'node:crypto';
+import * as winHelper from './win-helper.mjs';
 import { verifyRelease, releaseDigest } from './release.mjs';
 import {
   verifyPackageAsync,
@@ -75,17 +76,184 @@ function stagedPackagePath(rootOrDir) {
   return join(rootOrDir, desktopHost().stagedPackageName);
 }
 
-function logUpdate(root, entry) {
-  const file = join(root, 'desktop-update.log');
-  try {
-    if (existsSync(file) && statSync(file).size >= 256 * 1024) {
-      rmSync(file + '.1', { force: true });
-      renameSync(file, file + '.1');
-    }
-    appendFileSync(
-      file,
-      JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n',
+const RM_RETRY = { force: true, maxRetries: 10, retryDelay: 200 };
+const RM_DIR_RETRY = {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 200,
+};
+const UPDATE_ERROR_CODE_RE = /^(?:E[A-Z0-9_]{1,30}|desktop\.[a-z_]{1,40})$/;
+
+export function supportsSystemCa(nodeVersion = process.versions.node) {
+  if (
+    typeof process.allowedNodeEnvironmentFlags?.has === 'function' &&
+    process.allowedNodeEnvironmentFlags.has('--use-system-ca')
+  )
+    return true;
+  const major = Number(String(nodeVersion ?? '').split('.')[0]);
+  return Number.isInteger(major) && major >= 24;
+}
+
+/** Redact secrets/tokens/URL credentials while keeping actionable error context. */
+export function sanitizeDiagnosticText(value, maxLen = 512) {
+  if (value === undefined || value === null) return '';
+  let text = String(value);
+  // Redact URL embedded credentials for any scheme: scheme://user:pass@host -> scheme://user:***@host
+  text = text.replace(
+    /([a-z][a-z0-9+.-]*:\/\/)([^:@/\s]+):([^@/\s]+)@/gi,
+    '$1$2:***@',
+  );
+  // Redact Authorization / Proxy-Authorization headers
+  text = text.replace(
+    /\b((?:proxy-)?authorization)\s*[:=]\s*[^\r\n]+/gi,
+    '$1: REDACTED',
+  );
+  // Redact Bearer tokens
+  text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer REDACTED');
+  // Redact token/password/secret/api_key key=value and JSON/quoted pairs (strip key too so secret markers never leak)
+  text = text.replace(
+    /(["']?)(?:access_?|refresh_?|id_?)?(?:token|password|passwd|secret|api[_-]?key)\1\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&;,\]"'<>]+)/gi,
+    'REDACTED',
+  );
+  let cleaned = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    cleaned +=
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      code === 0x7f
+        ? ' '
+        : text[i];
+  }
+  text = cleaned.trim();
+  if (text.length > maxLen) {
+    text = text.slice(0, Math.max(0, maxLen - 3)) + '...';
+  }
+  return text;
+}
+
+export function describeUpdateError(error) {
+  const info = {};
+  if (!error) return info;
+  const message = sanitizeDiagnosticText(
+    error instanceof Error ? error.message : String(error),
+    512,
+  );
+  if (message) info.message = message;
+  if (Number.isInteger(error.httpStatus)) info.httpStatus = error.httpStatus;
+  const cause = error.cause;
+  if (cause && typeof cause === 'object') {
+    if (typeof cause.code === 'string' && cause.code)
+      info.causeCode = sanitizeDiagnosticText(cause.code, 64);
+    const causeMessage = sanitizeDiagnosticText(
+      cause instanceof Error ? cause.message : String(cause),
+      512,
     );
+    if (causeMessage && causeMessage !== message)
+      info.causeMessage = causeMessage;
+  } else if (typeof cause === 'string' && cause) {
+    const causeMessage = sanitizeDiagnosticText(cause, 512);
+    if (causeMessage && causeMessage !== message)
+      info.causeMessage = causeMessage;
+  }
+  const rawDetail = error.detail ?? error.stderr;
+  if (typeof rawDetail === 'string' && rawDetail.trim()) {
+    info.detail = sanitizeDiagnosticText(rawDetail, 1024);
+  }
+  return info;
+}
+
+export function formatErrorChain(error) {
+  if (!(error instanceof Error)) return sanitizeDiagnosticText(error, 1024);
+  const parts = [];
+  let cur = error;
+  for (let depth = 0; cur && depth < 4; depth += 1) {
+    const prefix = [];
+    if (typeof cur.code === 'string' && cur.code) prefix.push(cur.code);
+    if (Number.isInteger(cur.httpStatus)) prefix.push(`HTTP ${cur.httpStatus}`);
+    const msg = sanitizeDiagnosticText(cur.message || String(cur), 512);
+    const head = prefix.length ? `[${prefix.join(' ')}] ${msg}` : msg;
+    if (head && !parts.includes(head)) parts.push(head);
+    cur = cur.cause instanceof Error ? cur.cause : null;
+  }
+  const rawDetail = error.detail ?? error.stderr;
+  const detail =
+    typeof rawDetail === 'string' && rawDetail.trim()
+      ? sanitizeDiagnosticText(rawDetail, 512)
+      : '';
+  const summary = parts.join(' <- ');
+  return detail && !summary.includes(detail)
+    ? `${summary} | detail: ${detail}`
+    : summary;
+}
+
+function normalizeUpdateErrorCode(error) {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  if (UPDATE_ERROR_CODE_RE.test(code)) return code;
+  const causeCode =
+    typeof error?.cause?.code === 'string' ? error.cause.code : '';
+  if (UPDATE_ERROR_CODE_RE.test(causeCode)) return causeCode;
+  return 'updateFailed';
+}
+
+function httpStatusError(message, status) {
+  return Object.assign(new Error(`${message} (HTTP ${status})`), {
+    code: 'desktop.update_http_error',
+    httpStatus: status,
+  });
+}
+
+function sanitizeLogEntry(entry) {
+  const out = {};
+  for (const [key, value] of Object.entries(entry ?? {})) {
+    if (value === undefined) continue;
+    if (typeof value === 'string') {
+      const limit = key === 'detail' || key === 'stderr' ? 1024 : 512;
+      out[key] = sanitizeDiagnosticText(value, limit);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+export function updateLogPath(root) {
+  try {
+    const state = readState(root);
+    if (state?.dataHome && typeof state.dataHome === 'string') {
+      return join(state.dataHome, 'auriga', 'logs', 'desktop-update.log');
+    }
+  } catch {
+    /* fall back to install root when state cannot be read */
+  }
+  return join(root, 'desktop-update.log');
+}
+
+function writeLogLine(file, payload) {
+  mkdirSync(dirname(file), { recursive: true });
+  if (existsSync(file) && statSync(file).size >= 256 * 1024) {
+    rmSync(file + '.1', RM_RETRY);
+    renameSync(file, file + '.1');
+  }
+  appendFileSync(file, payload);
+}
+
+function logUpdate(root, entry) {
+  const primary = updateLogPath(root);
+  const fallback = join(root, 'desktop-update.log');
+  const payload =
+    JSON.stringify({
+      at: new Date().toISOString(),
+      ...sanitizeLogEntry(entry),
+    }) + '\n';
+  try {
+    writeLogLine(primary, payload);
+    return;
+  } catch {
+    if (primary === fallback) return;
+  }
+  try {
+    writeLogLine(fallback, payload);
   } catch {
     /* diagnostics must not replace the operation's result */
   }
@@ -125,12 +293,7 @@ function cleanupPreparedVersion(root, packageId) {
     const dir = resolve(versionDir(root, packageId));
     if (!dir.startsWith(versionsRoot + sep)) return;
     if (existsSync(dir)) {
-      rmSync(dir, {
-        recursive: true,
-        force: true,
-        maxRetries: 3,
-        retryDelay: 200,
-      });
+      rmSync(dir, RM_DIR_RETRY);
     }
   } catch {
     /* best-effort cleanup of superseded/unactivated version */
@@ -155,12 +318,7 @@ function discardIncompletePending(root) {
     if (!existsSync(join(root, '.auriga-desktop-install')) || !readState(root))
       throw new Error('desktop installation missing');
     const oldPreparedId = readPendingInfo(root)?.prepared?.packageId;
-    rmSync(queued, {
-      recursive: true,
-      force: true,
-      maxRetries: 3,
-      retryDelay: 200,
-    });
+    rmSync(queued, RM_DIR_RETRY);
     cleanupPreparedVersion(root, oldPreparedId);
     const failure = {
       stage: 'verify-input',
@@ -236,14 +394,48 @@ function isGzipDesktopPackage(archive) {
   return desktopHost().packageMedia === 'tar.gz';
 }
 
-/** GNU tar cannot read ZIP; Windows/bsdtar can. Fall back to python3 zipfile. */
+function formatSpawnFailure(tool, res) {
+  const parts = [];
+  if (res?.error?.message) parts.push(`${tool} error: ${res.error.message}`);
+  if (typeof res?.status === 'number' && res.status !== 0)
+    parts.push(`${tool} exit=${res.status}`);
+  if (typeof res?.stderr === 'string' && res.stderr.trim())
+    parts.push(`${tool} stderr: ${res.stderr.trim()}`);
+  return parts.join('; ');
+}
+
+/** Prefer native WinHelper on Windows when exported; otherwise tar -> python3 zipfile. */
 function listZipEntries(zip) {
+  const diagnostics = [];
+  if (
+    process.platform === 'win32' &&
+    typeof winHelper.listZipEntriesViaHelper === 'function'
+  ) {
+    try {
+      const res = winHelper.listZipEntriesViaHelper(zip);
+      if (Array.isArray(res)) {
+        return { status: 0, stdout: res.join('\n'), stderr: '' };
+      }
+      if (res && Array.isArray(res.entries)) {
+        return { status: 0, stdout: res.entries.join('\n'), stderr: '' };
+      }
+      if (res && typeof res.status === 'number') {
+        if (res.status === 0) return res;
+        diagnostics.push(formatSpawnFailure('win-helper', res));
+      }
+    } catch (error) {
+      diagnostics.push(
+        `win-helper error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
   const listed = spawnSync(systemTool('tar'), ['-tf', zip], {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 ** 2,
   });
-  if (listed.status === 0) return listed;
-  return spawnSync(
+  if (!listed.error && listed.status === 0) return listed;
+  diagnostics.push(formatSpawnFailure('tar', listed));
+  const py = spawnSync(
     'python3',
     [
       '-c',
@@ -252,17 +444,62 @@ function listZipEntries(zip) {
     ],
     { encoding: 'utf8', maxBuffer: 32 * 1024 ** 2 },
   );
+  if (!py.error && py.status === 0) return py;
+  diagnostics.push(formatSpawnFailure('python3', py));
+  return {
+    ...py,
+    status: py.status ?? 1,
+    stderr: diagnostics.filter(Boolean).join(' | '),
+  };
 }
 
-function extractZipArchive(zip, directory, excludeArgs = []) {
+function extractZipArchive(
+  zip,
+  directory,
+  excludeArgs = [],
+  excludePrefixes = [],
+) {
+  const diagnostics = [];
+  if (
+    process.platform === 'win32' &&
+    typeof winHelper.extractZipViaHelper === 'function'
+  ) {
+    try {
+      const res =
+        excludePrefixes.length > 0
+          ? winHelper.extractZipViaHelper(zip, directory, {
+              exclude: excludePrefixes,
+            })
+          : winHelper.extractZipViaHelper(zip, directory);
+      if (res === undefined || res === true) {
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      if (res && typeof res.status === 'number') {
+        if (res.status === 0) return res;
+        diagnostics.push(formatSpawnFailure('win-helper', res));
+      } else if (res) {
+        return { status: 0, stdout: '', stderr: '' };
+      }
+    } catch (error) {
+      diagnostics.push(
+        `win-helper error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
   const withTar = spawnSync(
     systemTool('tar'),
     ['-xf', zip, '-C', directory, ...excludeArgs],
     { encoding: 'utf8' },
   );
   if (!withTar.error && withTar.status === 0) return withTar;
-  if (excludeArgs.length) return withTar;
-  return spawnSync(
+  diagnostics.push(formatSpawnFailure('tar', withTar));
+  if (excludeArgs.length) {
+    return {
+      ...withTar,
+      stderr: diagnostics.filter(Boolean).join(' | '),
+    };
+  }
+  const py = spawnSync(
     'python3',
     [
       '-c',
@@ -272,6 +509,13 @@ function extractZipArchive(zip, directory, excludeArgs = []) {
     ],
     { encoding: 'utf8' },
   );
+  if (!py.error && py.status === 0) return py;
+  diagnostics.push(formatSpawnFailure('python3', py));
+  return {
+    ...py,
+    status: py.status ?? 1,
+    stderr: diagnostics.filter(Boolean).join(' | '),
+  };
 }
 
 export function extractArchive(archive, directory, { reuse = null } = {}) {
@@ -299,21 +543,37 @@ export function extractArchive(archive, directory, { reuse = null } = {}) {
         p.includes(':') ||
         p.split('/').includes('..'),
     )
-  )
-    throw Object.assign(new Error('unsafe update archive'), {
-      code: 'desktop.extract_failed',
-    });
+  ) {
+    const detail = sanitizeDiagnosticText(
+      listed.status !== 0
+        ? listed.stderr || listed.error?.message || `exit=${listed.status}`
+        : 'archive contains unsafe path entry',
+      1024,
+    );
+    throw Object.assign(
+      new Error(
+        detail ? `unsafe update archive (${detail})` : 'unsafe update archive',
+      ),
+      {
+        code: 'desktop.extract_failed',
+        stderr: detail,
+        detail,
+      },
+    );
+  }
 
   const payloadDir = join(directory, 'payload');
   const reusable = reuse?.subtrees?.length ? reuse.subtrees : [];
   let extracted = false;
   if (reusable.length) {
     const excludeArgs = [];
+    const excludePrefixes = [];
     for (const sub of reusable) {
       excludeArgs.push('--exclude', `payload/${sub}`);
       excludeArgs.push('--exclude', `payload/${sub}/*`);
       excludeArgs.push('--exclude', `./payload/${sub}`);
       excludeArgs.push('--exclude', `./payload/${sub}/*`);
+      excludePrefixes.push(`payload/${sub}`);
     }
     const partial = gzip
       ? spawnSync(
@@ -321,19 +581,19 @@ export function extractArchive(archive, directory, { reuse = null } = {}) {
           ['-xzf', zip, '-C', directory, ...excludeArgs],
           { encoding: 'utf8' },
         )
-      : extractZipArchive(zip, directory, excludeArgs);
+      : extractZipArchive(zip, directory, excludeArgs, excludePrefixes);
     if (!partial.error && partial.status === 0) {
       try {
         for (const sub of reusable) {
           const src = join(reuse.sourceDir, ...sub.split('/'));
           const dst = join(payloadDir, ...sub.split('/'));
-          rmSync(dst, { recursive: true, force: true });
+          rmSync(dst, RM_DIR_RETRY);
           linkTreeSync(src, dst);
         }
         extracted = true;
       } catch {
         // Cross-volume or ACL mismatch: fall back cleanly to full extraction.
-        rmSync(payloadDir, { recursive: true, force: true });
+        rmSync(payloadDir, RM_DIR_RETRY);
       }
     }
   }
@@ -343,14 +603,38 @@ export function extractArchive(archive, directory, { reuse = null } = {}) {
           encoding: 'utf8',
         })
       : extractZipArchive(zip, directory);
-    if (result.error) throw result.error;
-    if (result.status !== 0)
-      throw Object.assign(new Error('update archive extraction failed'), {
-        code: 'desktop.extract_failed',
-      });
+    if (result.error) {
+      const detail = sanitizeDiagnosticText(
+        result.stderr || result.error.message,
+        1024,
+      );
+      if (detail) {
+        result.error.stderr = detail;
+        result.error.detail = detail;
+      }
+      throw result.error;
+    }
+    if (result.status !== 0) {
+      const detail = sanitizeDiagnosticText(
+        result.stderr || `exit=${result.status}`,
+        1024,
+      );
+      throw Object.assign(
+        new Error(
+          detail
+            ? `update archive extraction failed (${detail})`
+            : 'update archive extraction failed',
+        ),
+        {
+          code: 'desktop.extract_failed',
+          stderr: detail,
+          detail,
+        },
+      );
+    }
   }
   // Only remove the intermediate ZIP peeled from a Windows setup archive.
-  if (zip !== archive) rmSync(zip);
+  if (zip !== archive) rmSync(zip, RM_RETRY);
   return payloadDir;
 }
 
@@ -402,12 +686,7 @@ async function publishPendingQueue(
     throw error;
   }
   try {
-    rmSync(backup, {
-      recursive: true,
-      force: true,
-      maxRetries: 3,
-      retryDelay: 200,
-    });
+    rmSync(backup, RM_DIR_RETRY);
   } catch {
     /* best-effort cleanup of replaced backup */
   }
@@ -579,14 +858,35 @@ export function createUpdater({
         }
         const observed = load();
         const channel = observed.channel ?? 'stable';
-        const response = await request(
-          platformUrl(origin, latestPath(channel), binding),
-          {
-            redirect: 'error',
-          },
-        );
+        let response;
+        try {
+          response = await request(
+            platformUrl(origin, latestPath(channel), binding),
+            {},
+          );
+        } catch (error) {
+          logUpdate(root, {
+            phase: 'check-failed',
+            stage: 'check',
+            code: normalizeUpdateErrorCode(error),
+            ...describeUpdateError(error),
+          });
+          throw error;
+        }
         const missing = response.status === 404;
-        if (!response.ok && !missing) throw new Error('release check failed');
+        if (!response.ok && !missing) {
+          const httpErr = httpStatusError(
+            'release check failed',
+            response.status,
+          );
+          logUpdate(root, {
+            phase: 'check-failed',
+            stage: 'check',
+            code: httpErr.code,
+            ...describeUpdateError(httpErr),
+          });
+          throw httpErr;
+        }
         const envelope = missing
           ? null
           : JSON.parse((await bounded(response, 32768)).toString('utf8'));
@@ -617,12 +917,7 @@ export function createUpdater({
                     return { ...state, lastCheckedAt: now() };
                 }
                 // A signed replacement or withdrawal retires the paused input.
-                rmSync(queued, {
-                  recursive: true,
-                  force: true,
-                  maxRetries: 3,
-                  retryDelay: 200,
-                });
+                rmSync(queued, RM_DIR_RETRY);
                 cleanupPreparedVersion(root, oldPreparedId);
                 state = {
                   ...state,
@@ -635,12 +930,7 @@ export function createUpdater({
                 if (missing) {
                   if (observed.checkId !== state.checkId) return;
                   // Server withdrew the release while user had not restarted yet.
-                  rmSync(queued, {
-                    recursive: true,
-                    force: true,
-                    maxRetries: 3,
-                    retryDelay: 200,
-                  });
+                  rmSync(queued, RM_DIR_RETRY);
                   cleanupPreparedVersion(root, oldPreparedId);
                   return {
                     ...state,
@@ -687,12 +977,7 @@ export function createUpdater({
               pendingDigest !== null && releaseDigest(body) === pendingDigest;
             if (installed && existsSync(queued)) {
               const oldPreparedId = readPendingInfo(root)?.prepared?.packageId;
-              rmSync(queued, {
-                recursive: true,
-                force: true,
-                maxRetries: 3,
-                retryDelay: 200,
-              });
+              rmSync(queued, RM_DIR_RETRY);
               cleanupPreparedVersion(root, oldPreparedId);
             }
             const bucket =
@@ -754,13 +1039,7 @@ export function createUpdater({
         prestagedTargetId = null;
       let installStage = 'staging',
         previousId;
-      const cleanResume = (dir) =>
-        removeResume(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 3,
-          retryDelay: 200,
-        });
+      const cleanResume = (dir) => removeResume(dir, RM_DIR_RETRY);
       controller = new AbortController();
       try {
         unlock = downloadLock(root);
@@ -921,7 +1200,7 @@ export function createUpdater({
           } catch (error) {
             if (!reuse) throw error;
             // Old reusable subtree may have been damaged on disk; retry full extract.
-            rmSync(unpackedDir, { recursive: true, force: true });
+            rmSync(unpackedDir, RM_DIR_RETRY);
             payload = await extract(archive, unpackedDir, { reuse: null });
             manifest = verifyPackageManifest(payload);
           }
@@ -952,7 +1231,7 @@ export function createUpdater({
               (smoke ?? defaultSmoke)(stagedTarget, smokeHome);
               smokeVerified = true;
             } finally {
-              rmSync(smokeHome, { recursive: true, force: true });
+              rmSync(smokeHome, RM_DIR_RETRY);
             }
           }
           preparedMeta = {
@@ -984,13 +1263,17 @@ export function createUpdater({
         // A withdrawn or replaced release must not be queued after a long transfer.
         const latestResponse = await request(
           platformUrl(origin, latestPath(body.channel), binding),
-          { redirect: 'error', signal: controller.signal },
+          { signal: controller.signal },
         );
         if (latestResponse.status === 404) {
           retain = false;
           throw new Error('release withdrawn');
         }
-        if (!latestResponse.ok) throw new Error('release check unavailable');
+        if (!latestResponse.ok)
+          throw httpStatusError(
+            'release check unavailable',
+            latestResponse.status,
+          );
         const latest = verifyRelease(
           JSON.parse((await bounded(latestResponse, 32768)).toString('utf8')),
           { publicKey, now: now(), channel: body.channel },
@@ -1014,11 +1297,10 @@ export function createUpdater({
               { mode: 0o600 },
             );
           }
-          if (!preparedMeta)
-            rmSync(join(temporary, 'prepared.json'), { force: true });
+          if (!preparedMeta) rmSync(join(temporary, 'prepared.json'), RM_RETRY);
           const approval = join(temporary, 'approval-required');
           if (requireApproval) writeFileSync(approval, '', { mode: 0o600 });
-          else rmSync(approval, { force: true });
+          else rmSync(approval, RM_RETRY);
           await publishPendingQueue(temporary, queued, {
             rename,
             ...(queueRenameDelays ? { delays: queueRenameDelays } : {}),
@@ -1064,15 +1346,13 @@ export function createUpdater({
         };
       } catch (error) {
         if (prestagedTargetId) cleanupPreparedVersion(root, prestagedTargetId);
-        const code = error.code ?? '';
         const failure = {
           stage: installStage,
-          code: /^(?:E[A-Z0-9_]{1,30}|desktop\.[a-z_]{1,40})$/.test(code)
-            ? code
-            : 'updateFailed',
+          code: normalizeUpdateErrorCode(error),
         };
+        const diag = describeUpdateError(error);
         error.updateFailure = failure;
-        logUpdate(root, { phase: 'prepare-failed', ...failure });
+        logUpdate(root, { phase: 'prepare-failed', ...failure, ...diag });
         try {
           if (previousId)
             finishUpdateAttempt(
@@ -1100,7 +1380,8 @@ export function createUpdater({
           logUpdate(root, {
             phase: 'cleanup-failed',
             stage: 'staging',
-            code: error.code ?? 'updateFailed',
+            code: normalizeUpdateErrorCode(error),
+            ...describeUpdateError(error),
           });
         } finally {
           try {
@@ -1117,8 +1398,13 @@ export function createUpdater({
       const tick = async () => {
         try {
           await api.check();
-        } catch {
-          /* retry next interval */
+        } catch (error) {
+          logUpdate(root, {
+            phase: 'background-check-failed',
+            stage: 'check',
+            code: normalizeUpdateErrorCode(error),
+            ...describeUpdateError(error),
+          });
         }
         if (!stopped) {
           timer = schedule(tick, (4 + random() * 4) * 60 * 60 * 1000);
@@ -1159,7 +1445,7 @@ export async function downloadPackage(
     signal?.throwIfAborted();
     let offset = existsSync(file) ? statSync(file).size : 0;
     if (offset > expected) {
-      rmSync(file);
+      rmSync(file, RM_RETRY);
       offset = 0;
     }
     onProgress(offset);
@@ -1167,11 +1453,11 @@ export async function downloadPackage(
     let response;
     try {
       response = await request(url, {
-        redirect: 'error',
         signal,
         headers: offset ? { Range: `bytes=${offset}-` } : {},
       });
-      if (!response.ok) throw new Error('package download failed');
+      if (!response.ok)
+        throw httpStatusError('package download failed', response.status);
       if (response.status === 206) {
         const range = response.headers.get('content-range');
         if (range !== `bytes ${offset}-${expected - 1}/${expected}`)
@@ -1221,7 +1507,7 @@ export function approvePending(root) {
     const queued = join(root, 'desktop-pending');
     if (!existsSync(join(queued, 'release.json')))
       throw new Error('no pending update');
-    rmSync(join(queued, 'approval-required'), { force: true });
+    rmSync(join(queued, 'approval-required'), RM_RETRY);
     changeUpdateState(root, (state) => ({
       ...state,
       applyRetry: null,
@@ -1393,7 +1679,7 @@ async function applyPendingLocked(
     note('check-release');
     const response = await request(
       platformUrl(binding.origin, latestPath(body.channel), binding),
-      { redirect: 'error', signal: AbortSignal.timeout(15000) },
+      { signal: AbortSignal.timeout(15000) },
     );
     if (response.status === 404) {
       retain = false;
@@ -1401,7 +1687,11 @@ async function applyPendingLocked(
         code: 'desktop.release_withdrawn',
       });
     }
-    if (!response.ok) throw new Error('queued release check unavailable');
+    if (!response.ok)
+      throw httpStatusError(
+        'queued release check unavailable',
+        response.status,
+      );
     const activeText = (await bounded(response, 32768)).toString('utf8');
     const active = rejectInvalid(() => JSON.parse(activeText));
     const activeBody = rejectInvalid(() => {
@@ -1520,7 +1810,7 @@ async function applyPendingLocked(
         note('extract');
         // The signed archive is the durable input. Rebuild scratch output after
         // interruption or failed extraction, while holding the transfer lock.
-        rmSync(unpacked, { recursive: true, force: true });
+        rmSync(unpacked, RM_DIR_RETRY);
         usedReuse = false;
         if (useRealExtract) {
           let reuse = null;
@@ -1549,10 +1839,10 @@ async function applyPendingLocked(
           // Fall back to a clean full extraction from the verified archive before
           // declaring the pending update package invalid.
           note('extract');
-          rmSync(unpacked, { recursive: true, force: true });
+          rmSync(unpacked, RM_DIR_RETRY);
           payload = await retry(async () => {
             checkArchive();
-            rmSync(unpacked, { recursive: true, force: true });
+            rmSync(unpacked, RM_DIR_RETRY);
             return await extract(archive, unpacked, { reuse: null });
           });
           note('verify-package');
@@ -1594,7 +1884,7 @@ async function applyPendingLocked(
           (retrying || !existsSync(join(payload, 'manifest.json')))
         ) {
           checkArchive();
-          rmSync(unpacked, { recursive: true, force: true });
+          rmSync(unpacked, RM_DIR_RETRY);
           payload = await extract(archive, unpacked, { reuse: null });
           verifyPackageManifest(payload);
         }
@@ -1663,9 +1953,7 @@ async function applyPendingLocked(
     );
     const failure = {
       stage,
-      code: /^(?:E[A-Z_]+|desktop\.[a-z_]+)$/.test(error.code ?? '')
-        ? error.code
-        : 'updateFailed',
+      code: normalizeUpdateErrorCode(error),
       pathCategory: ['verify-release', 'check-release'].includes(stage)
         ? 'release'
         : ['verify-archive', 'extract', 'verify-package'].includes(stage)
@@ -1676,7 +1964,11 @@ async function applyPendingLocked(
     };
     error.updateFailure = failure;
     error.updateRolledBack = rolledBack;
-    logUpdate(root, failure);
+    logUpdate(root, {
+      phase: rolledBack ? 'rolled-back' : 'apply-failed',
+      ...failure,
+      ...describeUpdateError(error),
+    });
     const updated = changeUpdateState(root, (state) => {
       let applyRetry = retain ? state.applyRetry : null;
       const deterministic =
@@ -1707,12 +1999,7 @@ async function applyPendingLocked(
       const discardedId =
         preparedPackageId ?? readPendingInfo(root)?.prepared?.packageId;
       try {
-        rmSync(queued, {
-          recursive: true,
-          force: true,
-          maxRetries: 3,
-          retryDelay: 200,
-        });
+        rmSync(queued, RM_DIR_RETRY);
       } catch (error) {
         // Cleanup must not turn a committed update into an apparent rollback,
         // or hide the original trust/installation error. A leftover queue is
@@ -1725,7 +2012,7 @@ async function applyPendingLocked(
             : 'updateFailed',
           pathCategory: 'pending',
         };
-        logUpdate(root, cleanup);
+        logUpdate(root, { ...cleanup, ...describeUpdateError(error) });
         onState(cleanup);
       }
       cleanupPreparedVersion(root, discardedId);
@@ -1733,13 +2020,46 @@ async function applyPendingLocked(
   }
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function isAllowedRedirect(fromUrl, toUrl) {
+  if (!['http:', 'https:'].includes(toUrl.protocol)) return false;
+  // Never downgrade https -> http.
+  if (fromUrl.protocol === 'https:' && toUrl.protocol !== 'https:')
+    return false;
+  // Allow any https redirect (CDN/object storage/enterprise artifact proxy)
+  // or same-origin redirect (e.g. http LAN origin redirecting within itself).
+  if (toUrl.protocol === 'https:') return true;
+  return toUrl.origin === fromUrl.origin;
+}
+
+function stripCrossOriginHeaders(headers) {
+  const out = {};
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    const lower = key.toLowerCase();
+    if (
+      lower === 'authorization' ||
+      lower === 'proxy-authorization' ||
+      lower === 'cookie'
+    )
+      continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 /**
- * Origin-bound transport for launcher/tray commands: no redirects, no
- * credentials, and an idle (not total) timeout that each received chunk renews.
+ * Origin-bound transport for launcher/tray commands: controlled redirects
+ * (up to maxRedirects hops, HTTPS or same-origin only, never https->http downgrade),
+ * no credentials, and an idle (not total) timeout that each received chunk renews.
  */
-export function idleRequest(origin, { idleMs = 60_000, fetcher = fetch } = {}) {
+export function idleRequest(
+  origin,
+  { idleMs = 60_000, fetcher = fetch, maxRedirects = 5 } = {},
+) {
   return async (url, init = {}) => {
-    if (new URL(url).origin !== origin)
+    const initialUrl = new URL(url);
+    if (initialUrl.origin !== origin)
       throw new Error('untrusted desktop download');
     const controller = new AbortController();
     let timer;
@@ -1751,17 +2071,62 @@ export function idleRequest(origin, { idleMs = 60_000, fetcher = fetch } = {}) {
       );
     };
     reset();
+    let currentUrl = initialUrl;
+    let currentHeaders = { Accept: 'application/json', ...init.headers };
+    let currentMethod = init.method;
     let response;
     try {
-      response = await fetcher(url, {
-        ...init,
-        credentials: 'omit',
-        redirect: 'error',
-        headers: { Accept: 'application/json', ...init.headers },
-        signal: init.signal
-          ? AbortSignal.any([init.signal, controller.signal])
-          : controller.signal,
-      });
+      for (let hops = 0; ; hops += 1) {
+        reset();
+        response = await fetcher(currentUrl.href, {
+          ...init,
+          ...(currentMethod ? { method: currentMethod } : {}),
+          credentials: 'omit',
+          redirect: 'manual',
+          headers: currentHeaders,
+          signal: init.signal
+            ? AbortSignal.any([init.signal, controller.signal])
+            : controller.signal,
+        });
+        const location = response.headers?.get?.('location');
+        if (!REDIRECT_STATUSES.has(response.status) || !location) break;
+        await response.body?.cancel?.().catch(() => {});
+        if (hops >= maxRedirects) {
+          throw Object.assign(
+            new Error(`too many redirects (limit ${maxRedirects})`),
+            {
+              code: 'desktop.update_redirect_limit',
+              httpStatus: response.status,
+            },
+          );
+        }
+        let nextUrl;
+        try {
+          nextUrl = new URL(location, currentUrl);
+        } catch {
+          throw Object.assign(new Error('invalid redirect location'), {
+            code: 'desktop.update_redirect_invalid',
+            httpStatus: response.status,
+          });
+        }
+        if (!isAllowedRedirect(currentUrl, nextUrl)) {
+          throw Object.assign(
+            new Error(
+              `disallowed redirect from ${currentUrl.protocol} to ${nextUrl.protocol}`,
+            ),
+            {
+              code: 'desktop.update_redirect_insecure',
+              httpStatus: response.status,
+            },
+          );
+        }
+        if (nextUrl.origin !== currentUrl.origin) {
+          currentHeaders = stripCrossOriginHeaders(currentHeaders);
+        }
+        if (response.status === 303 && currentMethod && currentMethod !== 'GET')
+          currentMethod = 'GET';
+        currentUrl = nextUrl;
+      }
     } catch (error) {
       clearTimeout(timer);
       throw error;
