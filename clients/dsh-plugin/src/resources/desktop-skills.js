@@ -308,8 +308,10 @@ export function desktopSkills({ home, time = hostTime }) {
           if (/~[0-9]/i.test(path)) refuse('common.validation_failed');
           unpacked.set(path, bytes);
         }
-        if (unpackedCache.size >= 64)
-          unpackedCache.delete(unpackedCache.keys().next().value);
+        if (unpackedCache.size >= 64) {
+          const oldest = unpackedCache.keys().next().value;
+          if (oldest !== undefined) unpackedCache.delete(oldest);
+        }
         unpackedCache.set(cacheKey, unpacked);
       }
       for (const [path, bytes] of unpacked)
