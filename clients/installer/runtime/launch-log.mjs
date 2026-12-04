@@ -435,15 +435,16 @@ function readLaunchCounter(file, expected) {
   );
 }
 
-function allocateLaunchOrder(file, bootId) {
+function allocateLaunchOrder(file, currentBootId) {
   return withLaunchLogLock(file, (guard) => {
     const counter = join(dirname(file), 'desktop-launch.seq');
     const previous = logStat(counter);
     const stored = readLaunchCounter(counter, previous);
     const last = stored?.epoch ? stored : retainedLaunchCounter(file);
     const seq = Math.max(stored?.seq ?? 0, last.seq) + 1;
+    const bootId = currentBootId ?? last.bootId ?? null;
     const epoch =
-      bootId !== null && bootId === last.bootId ? last.epoch : last.epoch + 1;
+      last.bootId && bootId !== last.bootId ? last.epoch + 1 : last.epoch || 1;
     if (!Number.isSafeInteger(seq) || !Number.isSafeInteger(epoch))
       throw new Error('launch order exhausted');
     // Close the fully written replacement before publishing it. An interrupted
@@ -596,7 +597,7 @@ function getBootId(readBootId) {
     const id = readBootId();
     return isBootId(id) ? id : null;
   } catch {
-    // Without a boot identity the persistent counter provides a fresh epoch.
+    // A failed probe leaves the persisted boot identity and epoch intact.
     return null;
   }
 }

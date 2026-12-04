@@ -203,33 +203,76 @@ test('diagnostic unlock never removes an owner from a substituted lock directory
   assert.ok(existsSync(join(lock + '.original', owner)));
 });
 
-test('launch retries when the owner releases the lock before readdir', (t) => {
-  const home = tempBase(t);
-  const file = launchLogPath(home);
-  const directory = dirname(file);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const lock = join(directory, '.desktop-launch.lock');
-  const release = acquireOperationLock(lock, 0, { bestEffort: true });
-  let released = false;
-  replaceFs(t, 'readdirSync', (readDir, path, ...args) => {
-    if (path === lock && !released) {
-      release();
-      released = true;
-    }
-    return readDir(path, ...args);
-  });
+for (const releaseBeforeRead of [true, false]) {
+  const timing = releaseBeforeRead
+    ? 'before readdir'
+    : 'before owner inspection';
+  test(`launch retries when the owner releases the lock ${timing}`, (t) => {
+    const home = tempBase(t);
+    const file = launchLogPath(home);
+    const directory = dirname(file);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const lock = join(directory, '.desktop-launch.lock');
+    const release = acquireOperationLock(lock, 0, { bestEffort: true });
+    let elapsed = 0;
+    t.mock.method(performance, 'now', () => elapsed++);
+    let released = false;
+    replaceFs(t, 'readdirSync', (readDir, path, ...args) => {
+      const releaseLock = path === lock && !released;
+      if (releaseLock && releaseBeforeRead) {
+        release();
+        released = true;
+      }
+      const entries = readDir(path, ...args);
+      if (releaseLock && !releaseBeforeRead) {
+        assert.equal(entries.length, 1);
+        release();
+        released = true;
+      }
+      return entries;
+    });
 
+    try {
+      createLaunchLogger(home).start('launch_failed')('fail', {
+        reason: 'lock_busy',
+      });
+      assert.ok(released);
+      const recent = readRecentLaunch(file);
+      assert.ok(recent);
+      assert.equal(recent.stages[0].launch_seq, 1);
+      assert.deepEqual(recent.lastFailure, {
+        stage: 'launch_failed',
+        reason: 'lock_busy',
+      });
+    } finally {
+      if (!released) release();
+    }
+  });
+}
+
+test('diagnostic lock does not retry ENOENT while a replacement directory exists', (t) => {
+  const lock = join(tempBase(t), 'launch.lock');
+  const release = acquireOperationLock(lock, 0, { bestEffort: true });
+  const replacement = join(lock, 'replacement');
+  let released = false;
   try {
-    createLaunchLogger(home).start('launch_failed')('fail', {
-      reason: 'lock_busy',
-    });
-    assert.ok(released);
-    const recent = readRecentLaunch(file);
-    assert.equal(recent.stages[0].launch_seq, 1);
-    assert.deepEqual(recent.lastFailure, {
-      stage: 'launch_failed',
-      reason: 'lock_busy',
-    });
+    assert.throws(
+      () =>
+        acquireOperationLock(lock, 0, {
+          bestEffort: true,
+          readdirSync() {
+            release();
+            released = true;
+            mkdirSync(lock);
+            writeFileSync(replacement, 'untouched');
+            throw Object.assign(new Error('lock vanished during readdir'), {
+              code: 'ENOENT',
+            });
+          },
+        }),
+      { code: 'ENOENT' },
+    );
+    assert.equal(readFileSync(replacement, 'utf8'), 'untouched');
   } finally {
     if (!released) release();
   }
@@ -298,65 +341,123 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   assert.equal(recent.stages.at(-1).started_mono_ns, undefined);
 });
 
-test('a newer contender outranks an earlier initializer even when it gets the lock first', (t) => {
+for (const olderBootId of ['boot-a', null]) {
+  const scenario = olderBootId
+    ? 'with both boot IDs known'
+    : 'with an earlier boot ID timeout';
+  test(`a newer contender outranks an earlier initializer when it gets the lock first ${scenario}`, (t) => {
+    const home = tempBase(t);
+    const file = launchLogPath(home);
+    const directory = dirname(file);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const lock = join(directory, '.desktop-launch.lock');
+    const release = acquireOperationLock(lock, 0, { bestEffort: true });
+    const bootId = () => 'boot-a';
+    const wait = Atomics.wait;
+    // The injected contender runs synchronously during the first wait, including its disk writes.
+    let elapsed = 0;
+    t.mock.method(performance, 'now', () => elapsed++);
+    let sampledOlder = false;
+    let newer;
+    let released = false;
+    t.mock.method(Atomics, 'wait', (...args) => {
+      if (!released) {
+        assert.ok(
+          sampledOlder,
+          'sample the first start before waiting for the lock',
+        );
+        release();
+        released = true;
+        createLaunchLogger(home, { bootId, monotonicNs: () => 2000n }).start(
+          'singleton',
+          'version_lock',
+        )('fail', { reason: 'instance_running', code: 'desktop.in_use' });
+        newer = JSON.parse(
+          readFileSync(file, 'utf8').trim().split('\n').at(-1),
+        );
+        return 'timed-out';
+      }
+      return wait(...args);
+    });
+    try {
+      const earlier = createLaunchLogger(home, {
+        bootId: () => olderBootId,
+        monotonicNs: () => {
+          sampledOlder = true;
+          return 1000n;
+        },
+      });
+      earlier.start('singleton', 'version_lock')('ok');
+      const older = JSON.parse(
+        readFileSync(file, 'utf8').trim().split('\n').at(-1),
+      );
+      assert.equal(newer.launch_seq, 1);
+      assert.equal(older.launch_seq, 2);
+      assert.equal(newer.boot_epoch, 1);
+      assert.equal(older.boot_epoch, newer.boot_epoch);
+      assert.deepEqual(
+        JSON.parse(readFileSync(join(directory, 'desktop-launch.seq'), 'utf8')),
+        {
+          seq: 2,
+          bootId: 'boot-a',
+          epoch: 1,
+        },
+      );
+      assert.equal(newer.started_mono_ns, '2000');
+      assert.equal(older.started_mono_ns, '1000');
+      const recent = readRecentLaunch(file);
+      assert.equal(recent.launch_id, newer.launch_id);
+      assert.deepEqual(recent.lastFailure, {
+        stage: 'singleton',
+        reason: 'instance_running',
+        code: 'desktop.in_use',
+      });
+    } finally {
+      if (!released) release();
+    }
+  });
+}
+
+test('the first known boot ID fills the existing epoch after a timeout', (t) => {
   const home = tempBase(t);
   const file = launchLogPath(home);
-  const directory = dirname(file);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const lock = join(directory, '.desktop-launch.lock');
-  const release = acquireOperationLock(lock, 0, { bestEffort: true });
-  const bootId = () => 'boot-a';
-  const wait = Atomics.wait;
-  // The injected contender runs synchronously during the first wait, including its disk writes.
-  let elapsed = 0;
-  t.mock.method(performance, 'now', () => elapsed++);
-  let sampledOlder = false;
-  let newer;
-  let released = false;
-  t.mock.method(Atomics, 'wait', (...args) => {
-    if (!released) {
-      assert.ok(
-        sampledOlder,
-        'sample the first start before waiting for the lock',
-      );
-      release();
-      released = true;
-      createLaunchLogger(home, { bootId, monotonicNs: () => 2000n }).start(
-        'singleton',
-        'version_lock',
-      )('fail', { reason: 'instance_running', code: 'desktop.in_use' });
-      newer = JSON.parse(readFileSync(file, 'utf8').trim().split('\n').at(-1));
-      return 'timed-out';
-    }
-    return wait(...args);
+  const counter = join(dirname(file), 'desktop-launch.seq');
+  const earlier = createLaunchLogger(home, {
+    bootId: () => null,
+    monotonicNs: () => 1000n,
   });
-  try {
-    const earlier = createLaunchLogger(home, {
-      bootId,
-      monotonicNs: () => {
-        sampledOlder = true;
-        return 1000n;
-      },
-    });
-    earlier.start('singleton', 'version_lock')('ok');
-    const older = JSON.parse(
-      readFileSync(file, 'utf8').trim().split('\n').at(-1),
-    );
-    assert.equal(newer.launch_seq, 1);
-    assert.equal(older.launch_seq, 2);
-    assert.equal(newer.boot_epoch, older.boot_epoch);
-    assert.equal(newer.started_mono_ns, '2000');
-    assert.equal(older.started_mono_ns, '1000');
-    const recent = readRecentLaunch(file);
-    assert.equal(recent.launch_id, newer.launch_id);
-    assert.deepEqual(recent.lastFailure, {
-      stage: 'singleton',
-      reason: 'instance_running',
-      code: 'desktop.in_use',
-    });
-  } finally {
-    if (!released) release();
-  }
+  earlier.start('singleton', 'version_lock')('ok');
+  assert.deepEqual(JSON.parse(readFileSync(counter, 'utf8')), {
+    seq: 1,
+    bootId: null,
+    epoch: 1,
+  });
+
+  createLaunchLogger(home, {
+    bootId: () => 'boot-a',
+    monotonicNs: () => 2000n,
+  }).start('singleton', 'version_lock')('fail', {
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
+  const newer = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  earlier.start('dsh_exit')('exit', { reason: 'dsh_restart' });
+
+  assert.equal(newer.boot_epoch, 1);
+  assert.deepEqual(JSON.parse(readFileSync(counter, 'utf8')), {
+    seq: 2,
+    bootId: 'boot-a',
+    epoch: 1,
+  });
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, newer.launch_id);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'singleton',
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
 });
 
 test('a new boot advances the epoch even after the monotonic clock resets', (t) => {

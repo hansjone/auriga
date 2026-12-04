@@ -16,7 +16,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { assertLocalPath, checkedLocalStat } from './host-lock.mjs';
+import {
+  assertLocalPath,
+  checkedLocalStat,
+  sameFileIdentity,
+} from './host-lock.mjs';
 import { processIdentity, sameProcess } from './process-tree.mjs';
 import { systemTool } from './system-tools.mjs';
 
@@ -39,6 +43,15 @@ const lockReleased = (cause) =>
       code: 'desktop.lock_released',
     },
   );
+
+function existingLockStat(path, expected) {
+  const info = checkedLocalStat(path);
+  if (!info)
+    throw Object.assign(new Error('local path changed'), { code: 'ENOENT' });
+  if (expected && !sameFileIdentity(info, expected))
+    throw new Error('local path changed');
+  return info;
+}
 
 function retiredOwner(path, name, pid) {
   if (!processAlive(pid)) return true;
@@ -195,16 +208,23 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   const directoryAt = (target, expected) => {
     if (!bestEffort) return;
     checkedLocalStat(lockDir, parent);
-    const info = checkedLocalStat(target, expected);
+    const info = expected
+      ? existingLockStat(target, expected)
+      : checkedLocalStat(target);
     if (info && !info.isDirectory())
       throw new Error('invalid diagnostic lock directory');
     return info;
   };
+  const rethrowInspectionError = (error) => {
+    if (bestEffort && error.code === 'ENOENT' && !directoryAt(path))
+      throw lockReleased(error);
+    throw error;
+  };
   const ownerAt = (target, name, directory, expected) => {
     if (!bestEffort) return;
     directoryAt(target, directory);
-    const info = checkedLocalStat(join(target, name), expected);
-    if (!info?.isFile() || info.nlink !== 1)
+    const info = existingLockStat(join(target, name), expected);
+    if (!info.isFile() || info.nlink !== 1)
       throw new Error('invalid diagnostic lock owner');
     return info;
   };
@@ -275,7 +295,11 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
     for (let attempt = 0; ; attempt++) {
       if (bestEffort && attempt > 2) throw new Error('diagnostic lock changed');
       ownerAt(claim, owner, claimInfo, ownerInfo);
-      directoryAt(path);
+      try {
+        directoryAt(path);
+      } catch (error) {
+        rethrowInspectionError(error);
+      }
       try {
         renameDir(claim, path);
         published = true;
@@ -287,46 +311,46 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error.code))
           throw error;
       }
-      assertLocalPath(path);
-      const existing = directoryAt(path);
-      if (bestEffort && !existing) throw lockReleased();
-      let entries;
       try {
-        entries = readDir(path);
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        if (performance.now() - start < waitMs) continue;
-        if (bestEffort) {
-          directoryAt(path);
-          throw lockReleased(error);
-        }
-        if (missingTargetRetries > 0) {
-          missingTargetRetries--;
-          Atomics.wait(sleep, 0, 0, 15);
-          continue;
-        }
-        throw error;
-      }
-      if (entries.length === 0) {
-        removeDirectory(path, existing);
-        if (!existsSync(path)) continue;
-      } else if (entries.length === 1) {
-        const previous = ownerName.exec(entries[0]);
-        const retired = previous && ownerAt(path, entries[0], existing);
-        if (
-          previous &&
-          (bestEffort
-            ? !processAlive(Number(previous[1]))
-            : retiredOwner(path, entries[0], Number(previous[1])))
-        ) {
-          try {
-            removeOwner(path, entries[0], existing, retired);
-          } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
+        if (!bestEffort) assertLocalPath(path);
+        const existing = directoryAt(path);
+        if (bestEffort && !existing) throw lockReleased();
+        let entries;
+        try {
+          entries = readDir(path);
+        } catch (error) {
+          if (bestEffort || error.code !== 'ENOENT') throw error;
+          if (performance.now() - start < waitMs) continue;
+          if (missingTargetRetries > 0) {
+            missingTargetRetries--;
+            Atomics.wait(sleep, 0, 0, 15);
+            continue;
           }
-          removeDirectory(path, existing);
-          continue;
+          throw error;
         }
+        if (entries.length === 0) {
+          removeDirectory(path, existing);
+          if (!existsSync(path)) continue;
+        } else if (entries.length === 1) {
+          const previous = ownerName.exec(entries[0]);
+          const retired = previous && ownerAt(path, entries[0], existing);
+          if (
+            previous &&
+            (bestEffort
+              ? !processAlive(Number(previous[1]))
+              : retiredOwner(path, entries[0], Number(previous[1])))
+          ) {
+            try {
+              removeOwner(path, entries[0], existing, retired);
+            } catch (error) {
+              if (error.code !== 'ENOENT') throw error;
+            }
+            removeDirectory(path, existing);
+            continue;
+          }
+        }
+      } catch (error) {
+        rethrowInspectionError(error);
       }
       if (performance.now() - start >= waitMs)
         throw Object.assign(
