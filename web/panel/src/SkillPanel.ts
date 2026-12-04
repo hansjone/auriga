@@ -866,8 +866,11 @@ export class SkillPanel {
           : versionId !== pack.defaultVersionId) ||
         (upgrade
           ? !this.pluginUpgrade(pack, row, versionId, version)
-          : !this.canInstallPlugin(row) ||
-            !!this.pluginMarketStatus(pack, row, version))
+          : !(
+              this.retryPluginInstall(row, versionId, kind) ||
+              (this.canInstallPlugin(row) &&
+                !this.pluginMarketStatus(pack, row, version))
+            ))
       )
         return;
     }

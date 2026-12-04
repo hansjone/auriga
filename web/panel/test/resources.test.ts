@@ -536,7 +536,9 @@ it('keeps a profile plugin residue off My resources and fences installation from
     },
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
-  expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Local status unconfirmed',
+  );
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
   await click(w, 'My resources');
   expect(w.find('.resource-card').exists()).toBe(false);
@@ -727,7 +729,9 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   wrappers.push(w);
   await flushPromises();
   expect(w.findAll('article.resource-card')).toHaveLength(12);
-  expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Local status unconfirmed',
+  );
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(pages).toEqual([1]);
   await click(w, 'Skills');
@@ -1896,7 +1900,9 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await flushPromises();
     expect(w.find('.resource-read-notice').exists()).toBe(false);
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
+    expect(w.get('.resource-card-action').text()).toBe(
+      'Local status unconfirmed',
+    );
     expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
       false,
     );
@@ -1958,7 +1964,9 @@ it.each(['DISABLED', 'REMOVED'])(
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
+    expect(w.get('.resource-card-action').text()).toBe(
+      'Local status unconfirmed',
+    );
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -2004,7 +2012,9 @@ it('shows an installed restart-required result without offering another install'
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Local status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Local status unconfirmed',
+  );
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -2273,32 +2283,44 @@ it.each([
   ['verification', 'signature_invalid', 'Verification failed'],
   ['download', 'platform_unreachable', 'Download failed'],
   [undefined, 'signature_invalid', 'Verification failed'],
+  ['verification', 'state_conflict', 'State conflict'],
 ])(
   'shows %s/%s install failure on the card instead of unknown and offers retry',
   async (stage, reason, headline) => {
     const f = desktopFixture();
-    f.row.state = 'failed';
-    f.row.pluginFailure = {
+    const failed = f.row as typeof f.row & {
+      pluginFailure: { reason: string; trace_id: string; stage?: string };
+      pluginObservation: { state: 'unknown' };
+    };
+    failed.state = 'failed';
+    failed.pluginFailure = {
       reason,
       trace_id: 'a'.repeat(32),
       ...(stage ? { stage } : {}),
     };
-    f.row.pluginObservation = { state: 'unknown' };
+    failed.pluginObservation = { state: 'unknown' };
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
       locale: 'en',
     });
     expect(w.text()).toContain(headline);
-    expect(w.text()).toContain(
-      reason === 'signature_invalid'
-        ? 'Signature, digest, revocation or expiry checks failed'
-        : 'Cannot reach the platform',
-    );
+    if (reason === 'signature_invalid')
+      expect(w.text()).toContain(
+        'Signature, digest, revocation or expiry checks failed',
+      );
+    else if (reason === 'platform_unreachable')
+      expect(w.text()).toContain('Cannot reach the platform');
+    else expect(w.text()).toContain('installation state changed');
     const action = w.get('.resource-card-action');
     expect(action.text()).toBe('Retry');
     expect((action.element as HTMLButtonElement).disabled).toBe(false);
     expect(action.text()).not.toBe('Local status unconfirmed');
     expect(action.text()).not.toBe('Unknown');
+    await action.trigger('click');
+    await flushPromises();
+    expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
+      true,
+    );
   },
 );
 
@@ -2856,7 +2878,11 @@ it.each([
     observation: { state: 'installed', version: '9.0.0', enabled: false },
     label: 'Disabled',
   },
-  { state: 'removed', observation: undefined, label: 'Local status unconfirmed' },
+  {
+    state: 'removed',
+    observation: undefined,
+    label: 'Local status unconfirmed',
+  },
 ])(
   'uses native version/status and never offers lifecycle writes: $label',
   async ({ state, observation, label }) => {

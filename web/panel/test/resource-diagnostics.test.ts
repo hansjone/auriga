@@ -3,7 +3,11 @@ import { pluginFailureHeadline } from '../src/resource-diagnostics';
 
 describe('pluginFailureHeadline', () => {
   it.each([
-    [{ stage: 'download', reason: 'internal_error' }, '下载失败', 'Download failed'],
+    [
+      { stage: 'download', reason: 'internal_error' },
+      '下载失败',
+      'Download failed',
+    ],
     [
       { stage: 'verification', reason: 'signature_invalid' },
       '校验失败',
@@ -13,6 +17,11 @@ describe('pluginFailureHeadline', () => {
       { stage: 'trust_roots', reason: 'trust_roots_missing' },
       '信任根不可用',
       'Trust roots unavailable',
+    ],
+    [
+      { stage: 'verification', reason: 'state_conflict' },
+      '状态冲突',
+      'State conflict',
     ],
     [{ reason: 'signature_invalid' }, '校验失败', 'Verification failed'],
     [{ reason: 'platform_unreachable' }, '下载失败', 'Download failed'],

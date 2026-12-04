@@ -191,14 +191,16 @@ export function pluginFailureHeadline(
   failure: { reason: string; stage?: string },
   english: boolean,
 ): string {
+  // Prefer an exact reason label over a broad prepare-stage bucket so that
+  // e.g. state_conflict during verification still reads as a state conflict.
+  const byReason = Object.hasOwn(reasonHeadlines, failure.reason)
+    ? reasonHeadlines[failure.reason]
+    : undefined;
   const byStage =
     failure.stage && Object.hasOwn(stageHeadlines, failure.stage)
       ? stageHeadlines[failure.stage]
       : undefined;
-  const byReason = Object.hasOwn(reasonHeadlines, failure.reason)
-    ? reasonHeadlines[failure.reason]
-    : undefined;
-  return (byStage ?? byReason ?? (['安装失败', 'Install failed'] as const))[
+  return (byReason ?? byStage ?? (['安装失败', 'Install failed'] as const))[
     english ? 1 : 0
   ];
 }
