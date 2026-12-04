@@ -623,6 +623,35 @@ test('a reboot with wall clock rollback and boot ID timeout preserves the new fa
   });
 });
 
+test('diagnosis compares failure writes when older attempts append later successes', (t) => {
+  const { home, log: olderCertain, file } = fixture(t);
+  olderCertain.start('launch_failed')('fail', { reason: 'unexpected_failure' });
+  const olderUncertain = createLaunchLogger(home, { bootId: () => null });
+  olderUncertain.start('launch_failed')('fail', {
+    reason: 'unexpected_failure',
+  });
+  createLaunchLogger(home, { bootId: () => null }).start('launch_failed')(
+    'fail',
+    {
+      reason: 'lock_busy',
+    },
+  );
+  const newestFailure = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  const expected = {
+    launch_id: newestFailure.launch_id,
+    stages: [newestFailure],
+    orderUncertain: true,
+    lastFailure: { stage: 'launch_failed', reason: 'lock_busy' },
+  };
+
+  olderCertain.start('dsh_spawn')('ok');
+  assert.deepEqual(readRecentLaunch(file), expected);
+  olderUncertain.start('dsh_spawn')('ok');
+  assert.deepEqual(readRecentLaunch(file), expected);
+});
+
 test('diagnosis follows persisted launch order after the wall clock rolls back', (t) => {
   t.mock.timers.enable({
     apis: ['Date'],
@@ -825,7 +854,7 @@ test('launch attempts select the same failure in all six visible orders with or 
     ...first,
     launch_id: 'baf6286b-655c-4c92-8ba0-9275d1c1247e',
     launch_seq: 2,
-    started_mono_ns: '3000',
+    started_mono_ns: '2000',
     ts: middleTime,
     started_at: middleTime,
   };
@@ -860,6 +889,34 @@ test('launch attempts select the same failure in all six visible orders with or 
         orderUncertain: third === legacy,
       });
     }
+  }
+});
+
+test('the launch sequence breaks a tie between identical epoch and monotonic time', (t) => {
+  const { log, file } = fixture(t);
+  log.start('launch_failed')('fail', { reason: 'lock_busy' });
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  const earlier = {
+    ...record,
+    launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
+    launch_seq: 1,
+  };
+  const later = {
+    ...record,
+    launch_id: 'baf6286b-655c-4c92-8ba0-9275d1c1247e',
+    launch_seq: 2,
+  };
+  for (const order of [
+    [earlier, later],
+    [later, earlier],
+  ]) {
+    writeFileSync(
+      file,
+      order.map((row) => JSON.stringify(row) + '\n').join(''),
+    );
+    const recent = readRecentLaunch(file);
+    assert.equal(recent.orderUncertain, false);
+    assert.deepEqual(recent.stages, [later]);
   }
 });
 
