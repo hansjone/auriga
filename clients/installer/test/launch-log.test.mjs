@@ -59,6 +59,7 @@ test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) =
   assert.equal(event.phase, 'start');
   assert.ok(Number.isSafeInteger(event.duration_ms) && event.duration_ms >= 0);
   assert.equal(new Date(event.ts).toISOString(), event.ts);
+  assert.equal(new Date(event.started_at).toISOString(), event.started_at);
   if (process.platform !== 'win32') {
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.equal(statSync(dirname(file)).mode & 0o777, 0o700);
@@ -79,6 +80,7 @@ test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) =
   assert.ok(statSync(file).size < LAUNCH_LOG_MAX_BYTES);
   const line = readFileSync(file, 'utf8');
   assert.equal(JSON.parse(line).phase, 'ok');
+  assert.equal(JSON.parse(line).started_at, event.started_at);
   assert.ok(!line.includes('SECRET') && !line.includes('exfiltration'));
   const recent = readRecentLaunch(file);
   assert.equal(recent.launch_id, event.launch_id);
@@ -136,6 +138,31 @@ test('diagnostic unlock never removes an owner from a substituted lock directory
   assert.ok(existsSync(join(lock + '.original', owner)));
 });
 
+for (const bestEffort of [false, true]) {
+  test(`operation lock cleans up after a partial owner write (bestEffort=${bestEffort})`, (t) => {
+    const home = tempBase(t);
+    const lock = join(home, 'launch.lock');
+    let failNextWrite = true;
+    replaceFs(t, 'writeFileSync', (write, fd, data, ...options) => {
+      if (failNextWrite && typeof fd === 'number') {
+        failNextWrite = false;
+        write(fd, data.slice(0, 3), ...options);
+        throw Object.assign(new Error('forced partial owner write'), {
+          code: 'ENOSPC',
+        });
+      }
+      return write(fd, data, ...options);
+    });
+    assert.throws(() => acquireOperationLock(lock, 0, { bestEffort }), {
+      code: 'ENOSPC',
+    });
+    assert.deepEqual(readdirSync(home), []);
+    const unlock = acquireOperationLock(lock, 0, { bestEffort });
+    unlock();
+    assert.deepEqual(readdirSync(home), []);
+  });
+}
+
 test('diagnostic tail picks the newest attempt across interleaved launchers and filters disk contents', (t) => {
   const { home, log, file } = fixture(t);
   const first = log.start('singleton', 'version_lock');
@@ -151,6 +178,7 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   first('exit');
   const tampered = JSON.stringify({
     ...record,
+    started_at: 'PRIVATE_START',
     reason: 'SECRET',
     code: 'desktop.SECRET',
     url: 'http://SECRET',
@@ -165,6 +193,74 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   assert.equal(recent.stages.length, 3);
   assert.equal(recent.lastFailure.stage, 'singleton');
   assert.ok(!JSON.stringify(recent).includes('SECRET'));
+  assert.equal(recent.stages.at(-1).started_at, undefined);
+});
+
+test('a running older attempt with an expired start record cannot hide a newer failure', (t) => {
+  const { log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const first = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]);
+  const old = {
+    ...first,
+    ts: '2026-12-04T00:00:00.000Z',
+    started_at: '2026-12-04T00:00:00.000Z',
+  };
+  const fresh = {
+    ...old,
+    launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
+    ts: '2026-12-04T00:01:01.000Z',
+    started_at: '2026-12-04T00:01:00.000Z',
+    phase: 'fail',
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  };
+  const restart = {
+    ...old,
+    ts: '2026-12-04T00:02:00.000Z',
+    stage: 'dsh_exit',
+    phase: 'exit',
+    reason: 'dsh_restart',
+  };
+  writeFileSync(
+    file,
+    [
+      JSON.stringify(old),
+      '\n'.repeat(LAUNCH_LOG_MAX_BYTES / 2),
+      JSON.stringify(fresh),
+      JSON.stringify(restart),
+      '',
+    ].join('\n'),
+  );
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, fresh.launch_id);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'singleton',
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
+  assert.deepEqual(recent.stages, [fresh]);
+});
+
+test('startup diagnosis still orders records from launchers without started_at', (t) => {
+  const { log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const first = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]);
+  delete first.started_at;
+  const current = {
+    ...first,
+    launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
+    ts: '2026-12-04T00:01:00.000Z',
+    phase: 'fail',
+    reason: 'lock_busy',
+  };
+  first.ts = '2026-12-04T00:00:00.000Z';
+  const late = { ...first, ts: '2026-12-04T00:02:00.000Z', phase: 'ok' };
+  writeFileSync(
+    file,
+    [first, current, late].map((entry) => JSON.stringify(entry)).join('\n') +
+      '\n',
+  );
+  assert.deepEqual(readRecentLaunch(file).stages, [current]);
 });
 
 test('a newer attempt without its lock start is recovered from the active log', (t) => {

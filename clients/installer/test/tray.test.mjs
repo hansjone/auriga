@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { compileStub, compileTray } from '../scripts/make-exe.mjs';
+import { LAUNCH_FAILURE_CODES } from '../runtime/launch-log.mjs';
 import { tempBase } from './helpers.mjs';
 
 const windows = process.platform === 'win32';
@@ -72,13 +73,17 @@ test(
         '-Command',
         `
       $ErrorActionPreference='Stop'
-      $method=[Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY_TEST_EXE).GetType('Desktop').GetMethod('LaunchFailureCode')
-      $method.Invoke($null, @('Launch failed. [desktop.in_use]'))
-      $method.Invoke($null, @('Launch failed. [desktop.python_runtime_modified]'))
+      $desktop=[Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY_TEST_EXE).GetType('Desktop')
+      $method=$desktop.GetMethod('LaunchFailureCode')
+      foreach ($code in $desktop.GetField('LaunchFailureCodes', 'Static, NonPublic').GetValue($null)) {
+          $method.Invoke($null, @("Auriga DSH 启动失败。[$code]"))
+      }
+      $method.Invoke($null, @('[unsafe_path]'))
       $method.Invoke($null, @('Auriga 已在运行，请先退出。'))
-      $method.Invoke($null, @('Python file modified. desktop.python_runtime_modified'))
-      $method.Invoke($null, @('Private ACL details [desktop.lock_access_denied]'))
-      if ($null -eq $method.Invoke($null, @('PRIVATE_RAW_STDERR'))) { 'dropped' }
+      $method.Invoke($null, @('desktop.python_runtime_modified：Python运行时校验失败（PRIVATE_PATH）。请退出客户端，重新运行同版本安装包修复受管运行时。'))
+      foreach ($line in @('PRIVATE_RAW_STDERR', 'Private ACL details [desktop.lock_access_denied]', '[PRIVATE_CODE]', 'Auriga DSH 启动失败。[private_reason]')) {
+          if ($null -eq $method.Invoke($null, @($line))) { 'dropped' }
+      }
     `,
       ],
       {
@@ -92,12 +97,18 @@ test(
       },
     );
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-    assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+    const lines = result.stdout.trim().split(/\r?\n/);
+    assert.deepEqual(
+      lines.slice(0, -7).sort(),
+      [...LAUNCH_FAILURE_CODES].sort(),
+    );
+    assert.deepEqual(lines.slice(-7), [
+      'unsafe_path',
       'desktop.in_use',
       'desktop.python_runtime_modified',
-      'desktop.in_use',
-      'desktop.python_runtime_modified',
-      'desktop.lock_access_denied',
+      'dropped',
+      'dropped',
+      'dropped',
       'dropped',
     ]);
   },
@@ -172,6 +183,7 @@ test(
     );
     const journal = join(base, 'journal.log');
     const opened = join(base, 'opened.log');
+    const trayLog = join(base, 'home', 'logs', 'desktop-tray.log');
     const env = { ...process.env, AURIGA_TEST_OPEN_LOG: opened };
     // Stand-in for runtime/cli.mjs: status, and a launcher speaking the control protocol.
     writeFileSync(
@@ -183,8 +195,11 @@ if (command === 'status') {
   console.log(JSON.stringify({ version: '9.9.9', dataHome: ${JSON.stringify(join(base, 'home'))}, logs: ${JSON.stringify(join(base, 'home', 'logs'))}, platformOrigin: null, updatesConfigured: false, update: { enabled: true, available: null }, components: {} }));
 } else if (command === 'launch') {
   log('launch ' + process.pid + ' ' + process.argv.slice(2).join(' '));
-  console.log('DSH ready at http://127.0.0.1:1/?token=abcdefgh');
-  console.log('@@auriga ' + JSON.stringify({ event: 'platform', state: 'signed_out' }));
+  console.log(${JSON.stringify('User path C:\\Users\\PRIVATE_STDOUT_PATH\\profile')});
+  console.log('DSH ready at http://127.0.0.1:1/?source=PRIVATE_URL_QUERY&token=abcdefgh');
+  console.log('@@auriga ' + JSON.stringify({ event: 'platform', state: 'signed_out', reason: 'PRIVATE_EVENT_REASON' }));
+  console.error('Auriga DSH 启动失败。[unsafe_path]');
+  console.error('PRIVATE_RAW_STDERR [ntfs_required]');
   let buffer = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => {
@@ -237,7 +252,15 @@ if (command === 'status') {
     // Both starts hand DSH to the browser, recorded instead of really opened.
     assert.match(
       readFileSync(opened, 'utf8'),
-      /^http:\/\/127\.0\.0\.1:1\/\?token=abcdefgh/m,
+      /^http:\/\/127\.0\.0\.1:1\/\?source=PRIVATE_URL_QUERY&token=abcdefgh/m,
+    );
+    const logText = readFileSync(trayLog, 'utf8');
+    assert.match(logText, /\[stdout\] launch_url_detected/);
+    assert.match(logText, /\[stdout\] platform_event/);
+    assert.match(logText, /\[stderr\] \[unsafe_path\]/);
+    assert.doesNotMatch(
+      logText,
+      /PRIVATE_|ntfs_required|http:\/\/127\.0\.0\.1|abcdefgh/,
     );
   },
 );

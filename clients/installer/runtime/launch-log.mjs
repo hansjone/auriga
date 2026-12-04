@@ -118,11 +118,24 @@ const stageFailures = new Map([
   ['dsh_spawn', 'dsh_spawn_failed'],
   ['dsh_supervise', 'dsh_supervision_failed'],
 ]);
-const reasons = new Set([
+const failureReasons = new Set([
   ...codeReasons.values(),
   ...knownMessages.values(),
   ...stageFailures.values(),
   'unexpected_failure',
+  'lock_access_denied',
+  'dsh_start_timeout',
+  'dsh_stop_timeout',
+  'dsh_nonzero_exit',
+  'dsh_signaled',
+]);
+// Tray.test verifies that Tray.cs accepts the same finite vocabulary.
+export const LAUNCH_FAILURE_CODES = Object.freeze([
+  ...codeReasons.keys(),
+  ...failureReasons,
+]);
+const reasons = new Set([
+  ...failureReasons,
   'version_lock',
   'probe_skipped',
   'update_applied',
@@ -131,10 +144,6 @@ const reasons = new Set([
   'guardian_isolated',
   'broker_not_configured',
   'stop_requested',
-  'dsh_start_timeout',
-  'dsh_stop_timeout',
-  'dsh_nonzero_exit',
-  'dsh_signaled',
   'dsh_exited',
   'dsh_restart',
   'dsh_isolation_restart',
@@ -157,6 +166,10 @@ const signals = new Set([
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isoTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+const isIsoTime = (value) =>
+  typeof value === 'string' &&
+  isoTime.test(value) &&
+  Number.isFinite(Date.parse(value));
 const versionPattern =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/;
 const nonnegative = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -189,6 +202,7 @@ function safeRecord(value) {
   if (!value || typeof value !== 'object') return null;
   const {
     ts,
+    started_at,
     launch_id,
     stage,
     phase,
@@ -201,9 +215,7 @@ function safeRecord(value) {
     pid,
   } = value;
   if (
-    typeof ts !== 'string' ||
-    !isoTime.test(ts) ||
-    !Number.isFinite(Date.parse(ts)) ||
+    !isIsoTime(ts) ||
     typeof launch_id !== 'string' ||
     !uuid.test(launch_id) ||
     !stages.has(stage) ||
@@ -215,6 +227,7 @@ function safeRecord(value) {
     return null;
   return {
     ts,
+    ...(isIsoTime(started_at) && { started_at }),
     launch_id,
     stage,
     phase,
@@ -383,6 +396,7 @@ function appendRecord(file, record) {
 }
 
 export function createLaunchLogger() {
+  const startedAt = new Date().toISOString();
   let launchId, file, version;
   return {
     setDataHome(dataHome) {
@@ -409,6 +423,7 @@ export function createLaunchLogger() {
           const { reason, code, exit_code, signal } = details ?? {};
           const record = safeRecord({
             ts: new Date().toISOString(),
+            started_at: startedAt,
             launch_id: launchId,
             stage,
             phase,
@@ -537,14 +552,21 @@ export function readRecentLaunch(file) {
     if (!attempts.has(id)) attempts.set(id, []);
     attempts.get(id).push(entry);
   }
-  // Order attempts by their first surviving event, even if the lock start
-  // was dropped. Later events from an already observed attempt keep its order.
-  const latest = [...attempts].at(-1);
-  if (!latest) return null;
-  const [launchId, entries] = latest;
+  let latestStart = '',
+    entries;
+  for (const events of attempts.values()) {
+    // Older files lack started_at. Use their first surviving event as before.
+    const start =
+      events.find((event) => event.started_at)?.started_at ?? events[0].ts;
+    if (start >= latestStart) {
+      latestStart = start;
+      entries = events;
+    }
+  }
+  if (!entries) return null;
   const failure = lastLaunchFailure(entries);
   return {
-    launch_id: launchId,
+    launch_id: entries[0].launch_id,
     stages: entries.slice(-MAX_SUMMARY_EVENTS),
     lastFailure: failure
       ? {

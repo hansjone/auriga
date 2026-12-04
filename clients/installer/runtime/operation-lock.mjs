@@ -2,9 +2,12 @@ import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -249,12 +252,14 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
         : null;
     directoryAt(claim, claimInfo);
     if (bestEffort) assertLocalPath(join(claim, owner));
-    writeFileSync(
-      join(claim, owner),
-      JSON.stringify(identity ?? { pid: process.pid }),
-      { flag: 'wx', mode: 0o600 },
-    );
-    ownerInfo = ownerAt(claim, owner, claimInfo);
+    const fd = openSync(join(claim, owner), 'wx', 0o600);
+    try {
+      ownerInfo = fstatSync(fd);
+      ownerAt(claim, owner, claimInfo, ownerInfo);
+      writeFileSync(fd, JSON.stringify(identity ?? { pid: process.pid }));
+    } finally {
+      closeSync(fd);
+    }
     const start = performance.now();
     // On Windows (e.g. LTSC / endpoint filter drivers scanning the newly written
     // owner file inside claim), the initial directory rename can transiently fail
@@ -325,8 +330,10 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   } finally {
     if (!published && existsSync(claim)) {
       try {
-        if (!bestEffort || ownerInfo)
+        if (ownerInfo) {
+          if (!bestEffort) checkedLocalStat(join(claim, owner), ownerInfo);
           removeOwner(claim, owner, claimInfo, ownerInfo);
+        }
         removeDirectory(claim, claimInfo);
       } catch {
         /* A failed unpublished claim cannot block acquisitions. */

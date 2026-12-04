@@ -23,11 +23,41 @@ static class Desktop
     public const string Brand = "Auriga DSH";
     public static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8388608 };
 
+    // The compiled tray test compares this with LAUNCH_FAILURE_CODES in launch-log.mjs.
+    static readonly HashSet<string> LaunchFailureCodes = new HashSet<string>(StringComparer.Ordinal) {
+        "desktop.in_use", "EEXIST", "EACCES", "EPERM", "desktop.lock_access_denied",
+        "desktop.data_home_access_denied", "desktop.data_home_not_writable", "desktop.python_runtime_modified",
+        "EBUSY", "ENOENT", "ENOTDIR", "ELOOP", "ENOSPC", "EROFS", "EADDRINUSE", "EADDRNOTAVAIL",
+        "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENOTFOUND", "ECONNREFUSED", "ECONNRESET",
+        "EPIPE", "ETIMEDOUT", "ERR_MODULE_NOT_FOUND", "desktop.pending_incomplete", "desktop.release_invalid",
+        "desktop.archive_invalid", "desktop.package_invalid", "desktop.extract_failed", "desktop.release_withdrawn",
+        "desktop.release_replaced", "desktop.update_unconfigured", "desktop.smoke_failed",
+        "instance_running", "lock_busy", "permission_denied", "python_runtime_modified", "file_busy", "file_missing",
+        "invalid_path", "unsafe_path", "disk_full", "read_only_filesystem", "port_in_use", "address_unavailable",
+        "network_unavailable", "connection_refused", "connection_reset", "connection_closed", "timeout",
+        "component_missing", "update_incomplete", "update_invalid", "update_extract_failed", "update_withdrawn",
+        "update_replaced", "update_not_configured", "update_smoke_failed", "lock_invalid", "local_volume_required",
+        "ntfs_required", "guardian_state_invalid", "guardian_isolation_failed", "guardian_writers_alive",
+        "dsh_spawn_failed", "volume_check_failed", "release_invalid", "update_failed", "guardian_prepare_failed",
+        "broker_start_failed", "dsh_supervision_failed", "unexpected_failure", "lock_access_denied",
+        "dsh_start_timeout", "dsh_stop_timeout", "dsh_nonzero_exit", "dsh_signaled",
+    };
+
     public static string LaunchFailureCode(string line)
     {
-        if (line.Contains("[desktop.in_use]") || line.Contains("已在运行")) return "desktop.in_use";
-        if (line.Contains("desktop.python_runtime_modified")) return "desktop.python_runtime_modified";
-        if (line.Contains("[desktop.lock_access_denied]")) return "desktop.lock_access_denied";
+        const string prefix = Brand + " 启动失败。";
+        if (line.StartsWith(prefix, StringComparison.Ordinal)) line = line.Substring(prefix.Length);
+        if (line.Length > 2 && line[0] == '[' && line[line.Length - 1] == ']')
+        {
+            string code = line.Substring(1, line.Length - 2);
+            return LaunchFailureCodes.Contains(code) ? code : null;
+        }
+        // The two existing user prompts also support older installed launchers.
+        if (line == "Auriga 已在运行，请先退出。" || line == Brand + " 已在运行，请先退出。" ||
+            line == Brand + " 已在运行或正在更改，请先退出或稍后重试。") return "desktop.in_use";
+        if (line.StartsWith("desktop.python_runtime_modified：Python运行时校验失败（", StringComparison.Ordinal) &&
+            line.EndsWith("）。请退出客户端，重新运行同版本安装包修复受管运行时。", StringComparison.Ordinal))
+            return "desktop.python_runtime_modified";
         return null;
     }
 
@@ -692,11 +722,11 @@ sealed class TrayApp : ApplicationContext
             OnEvent(e);
             return;
         }
-        Log(line);
         var match = UrlPattern.Match(line);
         if (match.Success && dshUrl == null)
         {
             dshUrl = match.Groups[1].Value;
+            Log("[stdout] launch_url_detected");
             MaybeOpen();
         }
     }
@@ -801,7 +831,7 @@ sealed class TrayApp : ApplicationContext
         {
             string phase = Desktop.Str(e, "phase"), stage = Desktop.Str(e, "stage"), code = Desktop.Str(e, "code");
             Interlocked.Exchange(ref lastUpdateActivityTicks, DateTime.UtcNow.Ticks);
-            Log("update " + phase + " stage=" + stage + " code=" + code + " category=" + Desktop.Str(e, "pathCategory"));
+            Log("[stdout] update_event");
             if (phase == "installing" || phase == "retrying")
             {
                 updateApplying = true;
@@ -840,7 +870,7 @@ sealed class TrayApp : ApplicationContext
             string previous = platformState;
             platformState = Desktop.Str(e, "state");
             platformReason = Desktop.Str(e, "reason");
-            Log("platform " + platformState + (platformReason != null ? " " + platformReason : ""));
+            Log("[stdout] platform_event");
             if (platformState == "authenticated" && previous != null && previous != "authenticated")
                 icon.ShowBalloonTip(4000, Desktop.Brand, "已登录 Auriga 平台。", ToolTipIcon.Info);
             MaybeOpen();
