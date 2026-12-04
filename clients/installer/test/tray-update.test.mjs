@@ -28,7 +28,10 @@ test('tray automatic download completion stays silent and schedules retry', () =
   );
   assert.match(download, /manualDownloadPending = manual \|\| !background;/);
   assert.match(download, /downloadForm = null;/);
-  assert.match(source, /phase == "installing" && \(stage == "verify-package" \|\| stage == "verify"\)\)\s*return "正在复核待安装文件…"/);
+  assert.match(
+    source,
+    /phase == "installing" && \(stage == "verify-package" \|\| stage == "verify"\)\)\s*return "正在复核待安装文件…"/,
+  );
   assert.match(download, /downloadingUpdate = false;/);
   assert.match(download, /updateRetryFailures = 0;/);
   assert.match(
