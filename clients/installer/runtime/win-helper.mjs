@@ -71,3 +71,65 @@ export function spawnWinHelper(args, { timeout = 60000 } = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
+
+function runZipHelper(subcommand, args, options = {}) {
+  const helper = options.helper ?? winHelperPath();
+  if (!helper) {
+    const err = new Error(
+      `auriga-win-helper.exe ${subcommand}: helper unavailable`,
+    );
+    err.code = 'ENOENT';
+    err.stderr = 'auriga-win-helper.exe unavailable';
+    throw err;
+  }
+  const run = options.run ?? spawnSync;
+  const timeout =
+    options.timeout ?? (subcommand === 'extract-zip' ? 300000 : 60000);
+  const result = run(helper, [subcommand, ...args], {
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stderr = (result.stderr ?? '').trim();
+  if (result.error || result.status !== 0 || result.signal) {
+    const code = result.error?.code ?? result.status ?? result.signal ?? 1;
+    const detail = stderr || result.error?.message || `exit ${code}`;
+    const err = new Error(
+      `auriga-win-helper.exe ${subcommand} failed: ${detail}`,
+    );
+    err.code = code;
+    err.stderr = stderr || (result.error?.message ?? '');
+    throw err;
+  }
+  return result.stdout ?? '';
+}
+
+export function listZipEntriesViaHelper(zipPath, options = {}) {
+  const stdout = runZipHelper('list-zip', [zipPath], options);
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch (cause) {
+    const err = new Error(
+      `auriga-win-helper.exe list-zip returned invalid JSON: ${cause.message}`,
+    );
+    err.code = 'EPROTO';
+    err.stderr = stdout.slice(0, 512);
+    throw err;
+  }
+  if (!Array.isArray(parsed)) {
+    const err = new Error(
+      'auriga-win-helper.exe list-zip did not return an array',
+    );
+    err.code = 'EPROTO';
+    err.stderr = stdout.slice(0, 512);
+    throw err;
+  }
+  return parsed;
+}
+
+export function extractZipViaHelper(zipPath, destDir, options = {}) {
+  runZipHelper('extract-zip', [zipPath, destDir], options);
+}

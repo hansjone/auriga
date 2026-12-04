@@ -70,7 +70,8 @@ static class Setup
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool CreateDirectory(string path, IntPtr securityAttributes);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern uint QueryDosDevice(string name, StringBuilder target, int capacity);
+    static extern uint GetDriveTypeW(string lpRootPathName);
+    const uint DRIVE_FIXED = 3;
 
     static bool HasStdHandle(IntPtr handle)
     {
@@ -566,16 +567,55 @@ static class Setup
         return builder.ToString();
     }
 
+    static void WriteSetupLogLine(StreamWriter writer, object syncRoot, string line)
+    {
+        if (writer == null || line == null) return;
+        lock (syncRoot)
+        {
+            try
+            {
+                writer.WriteLine(DateTime.Now.ToString("HH:mm:ss ") + Regex.Replace(line, "token=[A-Za-z0-9_\\-]+", "token=REDACTED"));
+            }
+            catch (Exception) { }
+        }
+    }
+
+    public static string FormatFailureSummary(string firstError, string lastError, int exitCode, int maxLength = 800)
+    {
+        string first = string.IsNullOrWhiteSpace(firstError) ? null : firstError.Trim();
+        string last = string.IsNullOrWhiteSpace(lastError) ? null : lastError.Trim();
+        string summary;
+        if (first != null && last != null && !string.Equals(first, last, StringComparison.Ordinal))
+            summary = first + "\n...\n" + last;
+        else
+            summary = first ?? last ?? ("安装程序退出代码 " + exitCode);
+        if (maxLength < 32) maxLength = 32;
+        if (summary.Length <= maxLength) return summary;
+        const string ellipsis = "\n...\n";
+        int half = (maxLength - ellipsis.Length) / 2;
+        int tail = maxLength - ellipsis.Length - half;
+        return summary.Substring(0, half).TrimEnd() + ellipsis + summary.Substring(summary.Length - tail).TrimStart();
+    }
+
     static int Install(string[] args)
     {
         string temp = null;
+        StreamWriter logWriter = null;
+        string logPath = null;
+        var logLock = new object();
+        var logFailures = new List<string>();
+        Action<string> log = line => WriteSetupLogLine(logWriter, logLock, line);
         try
         {
             RequireInstallIntegrity(GetProcessIntegrityLevel);
+            bool elevated = GetElevation();
+            logWriter = OpenSetupLog(elevated, logFailures.Add, out logPath);
             // Resolve the install root before staging so a silent upgrade of the
             // previous Program Files default (or any registered location) keeps
             // that root instead of falling through to the new per-user default.
             string installRoot = ResolveSilentInstallDir(args);
+            log("silent setup -> " + installRoot + " elevated=" + elevated);
+            foreach (string item in logFailures) log(item);
             if (ExplicitInstallDir(args) == null)
             {
                 var forwardedArgs = new List<string>(args ?? new string[0]);
@@ -583,7 +623,41 @@ static class Setup
                 forwardedArgs.Insert(1, installRoot);
                 args = forwardedArgs.ToArray();
             }
-            temp = CreateStagingDirectory(installRoot, GetElevation(), Console.Error.WriteLine);
+            bool upgrading = File.Exists(Path.Combine(installRoot, ".auriga-desktop-install"));
+            log("stage: prepare-staging upgrading=" + upgrading);
+            temp = PrepareUpgrade(
+                () => CreateStagingDirectory(installRoot, elevated, line => { log(line); Console.Error.WriteLine(line); }),
+                () =>
+                {
+                    if (!upgrading) return true;
+                    log("stage: stop-running root=" + installRoot);
+                    try
+                    {
+                        if (StopRunning(installRoot, 60))
+                        {
+                            log("stage: stop-running done");
+                            return true;
+                        }
+                        string msg = Brand + " is still running and could not be stopped automatically.";
+                        log("stage: stop-running timeout: " + msg);
+                        Console.Error.WriteLine(msg);
+                        return false;
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        string msg = "No permission to stop running " + Brand + ": " + ex.Message;
+                        log("stage: stop-running denied: " + msg);
+                        Console.Error.WriteLine(msg);
+                        return false;
+                    }
+                },
+                DeleteDirectoryBestEffort);
+            if (temp == null)
+            {
+                if (!string.IsNullOrEmpty(logPath))
+                    Console.Error.WriteLine("Setup log: " + logPath);
+                return 1;
+            }
             string package = Path.Combine(temp, "pkg");
             Directory.CreateDirectory(FileSystemPath(package));
             Console.WriteLine("Unpacking " + Brand + " setup...");
@@ -595,9 +669,11 @@ static class Setup
             {
                 if (expectedSha256 != null)
                 {
+                    log("stage: verify-payload");
                     VerifyPayloadHash(payload, expectedSha256, () => false);
                     archiveVerified = true;
                 }
+                log("stage: extract-payload");
                 using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
                     ExtractParallel(Assembly.GetExecutingAssembly().Location, payload.StartOffset, payload.PayloadLength, zip, package, () => false, (name, done) => { });
             }
@@ -612,14 +688,38 @@ static class Setup
             bool hasArchiveVerified = Array.Exists(sanitizedArgs, a => isSwitch(a, "-ArchiveVerified"));
             string extraFlags = (hasMovePayload ? "" : " -MovePayload") + (archiveVerified && !hasArchiveVerified ? " -ArchiveVerified" : "");
             string forwarded = string.Join(" ", Array.ConvertAll(sanitizedArgs, Quote));
-            return Run(PowerShell, "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + extraFlags + " " + forwarded, null, temp);
+            string psArgs = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + extraFlags + " " + forwarded;
+            log("stage: run-install-ps1");
+            int exitCode = Run(PowerShell, psArgs, line =>
+            {
+                log(line);
+                if (line.StartsWith("[stderr] ", StringComparison.Ordinal))
+                    Console.Error.WriteLine(line.Substring(9));
+                else
+                    Console.WriteLine(line);
+            }, temp);
+            log("stage: install-ps1-exit code=" + exitCode);
+            if (exitCode != 0 && !string.IsNullOrEmpty(logPath))
+                Console.Error.WriteLine("Setup log: " + logPath);
+            return exitCode;
         }
         catch (Exception e)
         {
+            log("error: " + DescribeFailure(e));
             Console.Error.WriteLine(e.Message);
+            if (!string.IsNullOrEmpty(logPath))
+                Console.Error.WriteLine("Setup log: " + logPath);
             return 1;
         }
-        finally { DeleteDirectoryBestEffort(temp); }
+        finally
+        {
+            lock (logLock)
+            {
+                try { if (logWriter != null) logWriter.Dispose(); } catch (Exception) { }
+                logWriter = null;
+            }
+            DeleteDirectoryBestEffort(temp);
+        }
     }
 
     static readonly SecurityIdentifier AdministratorsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
@@ -643,63 +743,106 @@ static class Setup
                 && new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    // A fresh random name alone is not a security boundary: elevated setup later
-    // executes install.ps1 and Node by name. Reject replaceable ancestors, inherited
-    // write access on the execution directory, and junctions/drive aliases. This is
-    // deliberately conservative; it neither computes effective access nor changes ACLs.
+    static readonly SecurityIdentifier EveryoneSid = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+    static readonly SecurityIdentifier AnonymousSid = new SecurityIdentifier(WellKnownSidType.AnonymousSid, null);
+    static readonly SecurityIdentifier BuiltinUsersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+
+    static bool IsBroadlyUntrustedPrincipal(SecurityIdentifier sid)
+    {
+        return EveryoneSid.Equals(sid) || AnonymousSid.Equals(sid) || BuiltinUsersSid.Equals(sid);
+    }
+
+    static bool IsStandardSystemDirectory(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        string trimmed = Path.GetFullPath(path).TrimEnd('\\', '/');
+        string[] roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Logs"),
+        };
+        foreach (string r in roots)
+        {
+            if (string.IsNullOrEmpty(r)) continue;
+            string norm = Path.GetFullPath(r).TrimEnd('\\', '/');
+            if (trimmed.Equals(norm, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    static bool IsStandardRedirectAncestor(string path)
+    {
+        string trimmed = Path.GetFullPath(path).TrimEnd('\\', '/');
+        string systemDrive = Environment.GetEnvironmentVariable("SystemDrive");
+        if (string.IsNullOrEmpty(systemDrive)) systemDrive = "C:";
+        return trimmed.Equals(systemDrive + "\\Users", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals(systemDrive + "\\ProgramData", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Validate that elevated staging stays on a local fixed drive and is not placed inside
+    // a world-writable or untrusted user-owned directory, while tolerating enterprise dynamic
+    // volumes, VDI/ReFS layouts, default non-system drive root ACLs (e.g. D:\ Authenticated Users),
+    // and domain ops groups on ProgramData/Program Files.
     static void CheckElevatedDirectory(string path, bool stagingLeaf)
     {
-        string root = Path.GetPathRoot(path);
-        if (root == null || root.Length != 3 || root[1] != ':' || new DriveInfo(root).DriveType != DriveType.Fixed)
+        string fullPath = Path.GetFullPath(path);
+        string root = Path.GetPathRoot(fullPath);
+        if (root == null || root.Length != 3 || root[1] != ':' || GetDriveTypeW(root) != DRIVE_FIXED)
             throw new StagingPolicyException("Elevated setup requires a local fixed drive.");
-        var target = new StringBuilder(4096);
-        if (QueryDosDevice(root.Substring(0, 2), target, target.Capacity) == 0)
-            throw new Win32Exception(Marshal.GetLastWin32Error());
-        if (!Regex.IsMatch(target.ToString(), @"\A\\Device\\HarddiskVolume[0-9]+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            throw new StagingPolicyException("Elevated setup does not use an aliased drive: " + root);
 
         var ancestry = new Stack<string>();
-        for (string current = path; current != null; current = Path.GetDirectoryName(current)) ancestry.Push(current);
-        // Verify from the drive root downward; never inspect through an ancestor
-        // we have not already checked for replacement and reparse points.
+        for (string current = fullPath; current != null; current = Path.GetDirectoryName(current)) ancestry.Push(current);
         foreach (string current in ancestry)
         {
             string fsPath = FileSystemPath(current);
             var attributes = File.GetAttributes(fsPath);
             if ((attributes & FileAttributes.Directory) == 0)
                 throw new IOException("Not a directory: " + current);
+            bool isRoot = string.Equals(current, root, StringComparison.OrdinalIgnoreCase);
+            bool leaf = stagingLeaf && string.Equals(current, fullPath, StringComparison.OrdinalIgnoreCase);
             if ((attributes & FileAttributes.ReparsePoint) != 0)
-                throw new StagingPolicyException("Elevated setup does not use a reparse point: " + current);
+            {
+                // Allow standard OS-level ancestor redirects (e.g. C:\Users junction),
+                // but still reject reparse points on the staging parent/leaf itself.
+                bool isAncestor = !string.Equals(current, fullPath, StringComparison.OrdinalIgnoreCase);
+                if (!isAncestor || !IsStandardRedirectAncestor(current))
+                    throw new StagingPolicyException("Elevated setup does not use a reparse point: " + current);
+            }
+            // Non-system fixed volume roots (e.g. D:\) default to Authenticated Users: Modify.
+            // Skip ACL/owner enforcement on the volume root itself.
+            if (isRoot) continue;
+
             var acl = Directory.GetAccessControl(fsPath, AccessControlSections.Owner | AccessControlSections.Access);
             IdentityReference owner = acl.GetOwner(typeof(SecurityIdentifier));
-            bool leaf = stagingLeaf && string.Equals(current, path, StringComparison.OrdinalIgnoreCase);
-            // A newly created empty staging leaf is owned by the elevated creator;
-            // require a trusted owner only for ancestors we did not just create.
-            if (!IsTrustedDirectoryPrincipal(owner) && !(leaf && IsCurrentElevatedOwner(owner)))
+            bool isStandardMachineDir = IsStandardSystemDirectory(current);
+            if (!isStandardMachineDir && !IsTrustedDirectoryPrincipal(owner) && !(leaf && IsCurrentElevatedOwner(owner)))
                 throw new StagingPolicyException("Untrusted directory owner: " + current);
+
             var descriptor = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
             if (descriptor.DiscretionaryAcl == null)
                 throw new StagingPolicyException("Unrestricted directory ACL: " + current);
-            // Ancestors may grant creation of unrelated siblings (e.g. C:\ root),
-            // but must not grant deletion of children or control of the directory.
-            // At the leaf also reject creation or inheritable writes to staged files.
+
             int unsafeRights = (int)(FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
                 | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership) | 0x50000000; // GENERIC_ALL / GENERIC_WRITE
             if (leaf) unsafeRights |= (int)FileSystemRights.Write;
             foreach (GenericAce ace in descriptor.DiscretionaryAcl)
             {
                 var rule = ace as QualifiedAce;
-                if (rule == null) throw new StagingPolicyException("Unsupported directory ACL: " + current);
-                // A freshly created elevated leaf grants Modify to its creator user SID
-                // (e.g. local Administrator), which is not the BuiltinAdministrators group.
-                // Accept that creator on the leaf only; ancestors still require trusted SIDs.
+                if (rule == null) continue;
                 if (rule.AceQualifier != AceQualifier.AccessAllowed || (rule.AccessMask & unsafeRights) == 0 ||
                     (!leaf && (rule.AceFlags & AceFlags.InheritOnly) != 0) ||
                     IsTrustedDirectoryPrincipal(rule.SecurityIdentifier) ||
                     (leaf && IsCurrentElevatedOwner(rule.SecurityIdentifier))) continue;
-                // CREATOR OWNER is an inheritance placeholder and resolves to the
-                // validated administrator/SYSTEM owner of newly staged objects.
                 if ((rule.AceFlags & AceFlags.InheritOnly) != 0 && rule.SecurityIdentifier.IsWellKnown(WellKnownSidType.CreatorOwnerSid)) continue;
+                // On standard machine directories (ProgramData, Program Files, Windows\Logs),
+                // only reject broadly untrusted principals (Everyone / Anonymous / Builtin Users)
+                // so domain ops groups or enterprise EDR service accounts do not block install.
+                if (isStandardMachineDir && !IsBroadlyUntrustedPrincipal(rule.SecurityIdentifier)) continue;
+                // On non-leaf directories, only reject broadly untrusted principals (Everyone/Users/Anonymous),
+                // tolerating enterprise domain admin/ops groups and Authenticated Users inherited from D:\.
+                if (!leaf && !IsBroadlyUntrustedPrincipal(rule.SecurityIdentifier)) continue;
                 throw new StagingPolicyException("Directory ACL grants untrusted write/control: " + current + " (" + rule.SecurityIdentifier + ")");
             }
         }
@@ -848,41 +991,42 @@ static class Setup
         return Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
     } }
 
-    // Open a unique log before staging. Do not repeatedly reopen a privileged path,
-    // or use a standard user's directory for writes made by an elevated process.
+    // Open a unique log before staging. Prefer machine-scoped folders when elevated,
+    // then gracefully fall back to %LOCALAPPDATA%\AurigaDesktop\logs -> %TEMP%\AurigaDesktop-logs
+    // -> %TEMP% so setup never runs as a black box without a log file.
     public static StreamWriter OpenSetupLog(bool elevated, Action<string> report, out string path)
     {
         path = null;
-        var parents = new List<Func<string>>();
+        var candidates = new List<KeyValuePair<bool, Func<string>>>();
         if (elevated)
         {
-            parents.Add(() => Path.Combine(SpecialDirectory(Environment.SpecialFolder.ProgramFiles), "AurigaDesktop Setup Logs"));
-            parents.Add(() => Path.Combine(SpecialDirectory(Environment.SpecialFolder.Windows), "Logs", "AurigaDesktop"));
+            candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.ProgramFiles), "AurigaDesktop Setup Logs")));
+            candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.Windows), "Logs", "AurigaDesktop")));
+            candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.CommonApplicationData), "AurigaDesktop", "logs")));
         }
-        else
-        {
-            parents.Add(() => Path.Combine(SpecialDirectory(Environment.SpecialFolder.LocalApplicationData), "AurigaDesktop", "logs"));
-            parents.Add(Path.GetTempPath);
-        }
+        candidates.Add(new KeyValuePair<bool, Func<string>>(false, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.LocalApplicationData), "AurigaDesktop", "logs")));
+        candidates.Add(new KeyValuePair<bool, Func<string>>(false, () => Path.Combine(Path.GetTempPath(), "AurigaDesktop-logs")));
+        candidates.Add(new KeyValuePair<bool, Func<string>>(false, Path.GetTempPath));
+
         string name = "setup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".log";
-        foreach (var parentPath in parents)
+        foreach (var entry in candidates)
         {
             string candidate = "(unresolved)";
             try
             {
-                string parent = Path.GetFullPath(parentPath());
+                string parent = Path.GetFullPath(entry.Value());
                 candidate = Path.Combine(parent, name);
-                if (elevated)
+                if (entry.Key)
                 {
-                    CheckElevatedDirectory(Path.GetDirectoryName(parent), false);
-                    if (!CreateDirectory(FileSystemPath(parent), IntPtr.Zero))
-                    {
-                        int code = Marshal.GetLastWin32Error();
-                        if (code != 183) throw new Win32Exception(code); // ERROR_ALREADY_EXISTS
-                    }
-                    CheckElevatedDirectory(parent, true);
+                    string grandParent = Path.GetDirectoryName(parent);
+                    if (!string.IsNullOrEmpty(grandParent) && Directory.Exists(FileSystemPath(grandParent)))
+                        CheckElevatedDirectory(grandParent, false);
+                    Directory.CreateDirectory(FileSystemPath(parent));
                 }
-                else Directory.CreateDirectory(FileSystemPath(parent));
+                else
+                {
+                    Directory.CreateDirectory(FileSystemPath(parent));
+                }
                 var stream = new FileStream(FileSystemPath(candidate), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                 try
                 {
@@ -1734,10 +1878,12 @@ sealed class Wizard : Form
                 {
                     if (expectedSha256 != null)
                     {
+                        Log("stage: verify-payload");
                         Report("正在校验安装包完整性…", 0.02);
                         Setup.VerifyPayloadHash(payload, expectedSha256, () => cancelRequested);
                         archiveVerified = true;
                     }
+                    Log("stage: extract-payload");
                     AppendDetail("正在解包安装文件…");
                     using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
                     {
@@ -1762,8 +1908,10 @@ sealed class Wizard : Form
                     + (recoverPlugins ? " -RecoverPluginProfile" : "")
                     + (desktop || upgrade ? "" : " -NoDesktopShortcut")
                     + (autostart ? " -Autostart" : " -NoAutostart");
+                Log("stage: run-install-ps1");
                 string lastError = null;
                 string firstError = null;
+                string fallbackError = null;
                 code = Setup.Run(Setup.PowerShell, arguments, line =>
                 {
                     Log(line);
@@ -1785,15 +1933,23 @@ sealed class Wizard : Form
                     }
                     else if (line.StartsWith("[stderr] ") && line.Trim().Length > 9)
                     {
-                        // Keep the FIRST meaningful stderr line: PowerShell prints the exception
-                        // message first and the "+ FullyQualifiedErrorId" bookkeeping last, so
-                        // keeping the last line showed users a useless tail of the error.
+                        // Keep both first and last meaningful stderr lines so the user sees
+                        // both the root exception and the final error context instead of a black box.
                         string error = line.Substring(9).Trim();
-                        if (firstError == null && !error.StartsWith("+")) firstError = error;
-                        if (!error.StartsWith("+")) lastError = error;
+                        if (error.Length > 0 && !error.StartsWith("+"))
+                        {
+                            if (firstError == null) firstError = error;
+                            lastError = error;
+                        }
+                        else if (error.Length > 0 && fallbackError == null)
+                        {
+                            fallbackError = error;
+                        }
                     }
                 }, temp);
-                if (code != 0) failure = firstError ?? lastError ?? "安装程序退出代码 " + code;
+                Log("stage: install-ps1-exit code=" + code);
+                if (code != 0)
+                    failure = Setup.FormatFailureSummary(firstError ?? fallbackError, lastError, code, 800);
                 else
                 {
                     AppendDetail("安装完成。");

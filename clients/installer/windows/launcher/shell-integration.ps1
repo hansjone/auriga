@@ -1,5 +1,54 @@
 # Shared shell integration rules. Functions are side-effect-free until called.
 
+function Test-DesktopConstrainedLanguage {
+  return ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage')
+}
+
+function Get-DesktopSystemDirectory {
+  if (-not (Test-DesktopConstrainedLanguage)) {
+    try { return [Environment]::SystemDirectory } catch { }
+  }
+  if ($env:SystemRoot) { return (Join-Path $env:SystemRoot 'System32') }
+  return 'C:\Windows\System32'
+}
+
+function Get-DesktopUserDesktopDir {
+  if (-not (Test-DesktopConstrainedLanguage)) {
+    try {
+      $d = [Environment]::GetFolderPath('Desktop')
+      if ($d) { return $d }
+    } catch { }
+  }
+  try {
+    $shellFolders = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders'
+    if (Test-Path -LiteralPath $shellFolders) {
+      $val = (Get-ItemProperty -LiteralPath $shellFolders -Name Desktop -ErrorAction SilentlyContinue).Desktop
+      if ($val) { return [string]$val }
+    }
+  } catch { }
+  if ($env:USERPROFILE) { return (Join-Path $env:USERPROFILE 'Desktop') }
+  return ''
+}
+
+function Resolve-DesktopFullPath([string]$Path) {
+  $clean = Format-DesktopPath $Path
+  if (-not $clean) { return $clean }
+  if (-not (Test-DesktopConstrainedLanguage)) {
+    $full = [IO.Path]::GetFullPath($clean)
+    if ($full -ne [IO.Path]::GetPathRoot($full)) { return $full.TrimEnd('\') }
+    return $full
+  }
+  $normalized = $clean.Replace('/', '\')
+  if ($normalized -match '^[A-Za-z]:\\?$' -or $normalized -match '^\\\\[^\\]+\\[^\\]+\\?$') {
+    if ($normalized -match '^[A-Za-z]:$') { return ($normalized + '\') }
+    return $normalized
+  }
+  if ($normalized -notmatch '^[A-Za-z]:\\' -and -not $normalized.StartsWith('\\')) {
+    $normalized = Join-Path (Get-Location).ProviderPath $normalized
+  }
+  return $normalized.TrimEnd('\')
+}
+
 # Normalizes a path that arrived from outside the process: environment variables, command
 # lines and dialogs can carry wrapping quotes and a trailing separator. Both make the .NET
 # path APIs throw ArgumentException, so strip them before use. Keeps a drive/UNC root intact.
@@ -12,21 +61,29 @@ function Format-DesktopPath([string]$Path) {
   $value = $value.Trim('"').Trim("'").Trim()
   if (-not $value) { return $value }
   # Only strip separators that are not the root itself (C:\ and \\server\share stay whole).
-  $root = [IO.Path]::GetPathRoot($value)
-  if ($root -and $root.Length -ge $value.Length) { return $value }
+  if ($value -match '^[A-Za-z]:[\\/]?$' -or $value -match '^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?$') {
+    return $value
+  }
   return $value.TrimEnd('\', '/')
 }
 
 function Test-DesktopPath([string]$First, [string]$Second) {
   if (-not $First -or -not $Second) { return $false }
   try {
-    if (-not [IO.Path]::IsPathRooted($First) -or -not [IO.Path]::IsPathRooted($Second)) { return $false }
-    return [IO.Path]::GetFullPath($First).TrimEnd('\') -eq [IO.Path]::GetFullPath($Second).TrimEnd('\')
+    if (-not (Test-DesktopConstrainedLanguage)) {
+      if (-not [IO.Path]::IsPathRooted($First) -or -not [IO.Path]::IsPathRooted($Second)) { return $false }
+      return [IO.Path]::GetFullPath($First).TrimEnd('\') -eq [IO.Path]::GetFullPath($Second).TrimEnd('\')
+    }
+    $a = Format-DesktopPath $First
+    $b = Format-DesktopPath $Second
+    if (($a -notmatch '^[A-Za-z]:\\' -and -not $a.StartsWith('\\')) -or
+        ($b -notmatch '^[A-Za-z]:\\' -and -not $b.StartsWith('\\'))) { return $false }
+    return ($a.Replace('/', '\').TrimEnd('\') -eq $b.Replace('/', '\').TrimEnd('\'))
   } catch { return $false }
 }
 
 function Get-DesktopStartupCommand([string]$Root) {
-  $ps = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+  $ps = Join-Path (Get-DesktopSystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
   $entry = Join-Path $Root 'bin\auriga-autostart.ps1'
   return ('"{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}"' -f $ps, $entry)
 }
@@ -41,11 +98,22 @@ function Test-DesktopStartupCommand([string]$Command, [string]$Root) {
 }
 
 function Get-DesktopRootSuffix([string]$Root) {
-  $hash = [Security.Cryptography.SHA256]::Create()
-  try {
-    $canonical = [IO.Path]::GetFullPath($Root).TrimEnd('\').ToLowerInvariant()
-    return [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)),0,8).Replace('-','')
-  } finally { $hash.Dispose() }
+  $canonical = (Resolve-DesktopFullPath $Root).TrimEnd('\').ToLowerInvariant()
+  if (-not (Test-DesktopConstrainedLanguage)) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+      return [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)),0,8).Replace('-','')
+    } finally { $hash.Dispose() }
+  }
+  # CLM-safe deterministic 16-hex fallback when System.Security.Cryptography.SHA256 is blocked.
+  [uint32]$h1 = 2166136261
+  [uint32]$h2 = 33554467
+  foreach ($ch in $canonical.ToCharArray()) {
+    [uint32]$code = [int]$ch
+    $h1 = [uint32](((([uint64]($h1 -bxor $code)) * 16777619) % 4294967296))
+    $h2 = [uint32](((([uint64]($h2 -bxor ($code + 31))) * 16777619) % 4294967296))
+  }
+  return ($h1.ToString('X8') + $h2.ToString('X8'))
 }
 
 function Resolve-DesktopWinHelper {
@@ -74,9 +142,13 @@ function Get-DesktopUninstallLabel([string]$Name) {
 function Get-DesktopShortcutTarget([string]$Path) {
   $helper = Resolve-DesktopWinHelper
   if ($helper) {
-    $prevEncoding = [Console]::OutputEncoding
+    $prevEncoding = $null
+    $canSetEncoding = -not (Test-DesktopConstrainedLanguage)
+    if ($canSetEncoding) {
+      try { $prevEncoding = [Console]::OutputEncoding } catch { $canSetEncoding = $false }
+    }
     try {
-      [Console]::OutputEncoding = [Text.Encoding]::UTF8
+      if ($canSetEncoding) { [Console]::OutputEncoding = [Text.Encoding]::UTF8 }
       $out = & $helper 'shortcut-get' $Path 2>$null
       if ($LASTEXITCODE -eq 0) {
         return ([string]($out -join "`n")).Trim()
@@ -84,8 +156,14 @@ function Get-DesktopShortcutTarget([string]$Path) {
     } catch {
       # Fall through to Add-Type fallback below.
     } finally {
-      [Console]::OutputEncoding = $prevEncoding
+      if ($canSetEncoding -and $prevEncoding) {
+        try { [Console]::OutputEncoding = $prevEncoding } catch { }
+      }
     }
+  }
+  if (Test-DesktopConstrainedLanguage) {
+    Write-Warning "Skipping shortcut target read under ConstrainedLanguageMode without auriga-win-helper.exe: $Path"
+    return ''
   }
   Import-DesktopShortcutType
   return [Auriga.Windows.DesktopShortcut]::GetTarget($Path)
@@ -102,6 +180,9 @@ function Save-DesktopShortcut([string]$Path, [string]$Target, [string]$Directory
     } catch {
       # Fall through to Add-Type fallback below.
     }
+  }
+  if (Test-DesktopConstrainedLanguage) {
+    throw "Cannot create shortcut under ConstrainedLanguageMode without auriga-win-helper.exe: $Path"
   }
   Import-DesktopShortcutType
   [Auriga.Windows.DesktopShortcut]::Save($Path, $Target, $Directory, $Description, $Icon)
@@ -135,9 +216,17 @@ function Remove-DesktopOwnedShortcuts([string]$Root, [string[]]$Shortcuts) {
   }
 }
 
-# Use the native user hive API. A clean Windows user may have no Uninstall key.
+# Use the native user hive API (or HKCU: provider under CLM). A clean Windows user may have no Uninstall key.
 # Opening or creating the exact leaf does not replace existing values.
 function Get-DesktopRegistrationLocation([string]$Name) {
+  if (Test-DesktopConstrainedLanguage) {
+    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$Name"
+    if (Test-Path -LiteralPath $regPath) {
+      $props = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue
+      return @{ InstallLocation = $props.InstallLocation }
+    }
+    return $null
+  }
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\$Name")
   if ($key) {
     try { return @{ InstallLocation = $key.GetValue('InstallLocation') } }
@@ -146,6 +235,16 @@ function Get-DesktopRegistrationLocation([string]$Name) {
 }
 
 function Set-DesktopRegistration([string]$Name, [hashtable]$Values) {
+  if (Test-DesktopConstrainedLanguage) {
+    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$Name"
+    if (-not (Test-Path -LiteralPath $regPath)) {
+      New-Item -Path $regPath -Force | Out-Null
+    }
+    foreach ($property in $Values.Keys) {
+      Set-ItemProperty -LiteralPath $regPath -Name $property -Value $Values[$property]
+    }
+    return
+  }
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\$Name")
   try {
     foreach ($property in $Values.Keys) { $key.SetValue($property, $Values[$property]) }
@@ -153,6 +252,12 @@ function Set-DesktopRegistration([string]$Name, [hashtable]$Values) {
 }
 
 function Invoke-DesktopShellChange([ScriptBlock]$Action) {
+  if (Test-DesktopConstrainedLanguage) {
+    # Mutex / WindowsIdentity constructors are blocked under PowerShell CLM;
+    # run the action directly so core installation is never blocked by CLM.
+    & $Action
+    return
+  }
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $mutex = [Threading.Mutex]::new($false, "Global\AurigaDesktop-ShellIntegration-$sid")
   $held = $false

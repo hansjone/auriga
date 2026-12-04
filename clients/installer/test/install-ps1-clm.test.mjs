@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { compileHelper } from '../scripts/make-exe.mjs';
+import { tempBase } from './helpers.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const windows = process.platform === 'win32';
+
+test(
+  'shell-integration.ps1 and install.ps1 succeed under PowerShell ConstrainedLanguageMode',
+  { skip: !windows, timeout: 90000 },
+  (t) => {
+    const base = tempBase(t);
+    const stage = join(base, 'stage');
+    const payload = join(stage, 'payload');
+    const nodeDir = join(payload, 'upstream', 'node');
+    const runtimeDir = join(payload, 'auriga', 'runtime');
+    const launcherDir = join(payload, 'auriga', 'launcher');
+    for (const dir of [nodeDir, runtimeDir, launcherDir]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    copyFileSync(
+      resolve(here, '../windows/install.ps1'),
+      join(stage, 'install.ps1'),
+    );
+    copyFileSync(
+      resolve(here, '../windows/launcher/shell-integration.ps1'),
+      join(launcherDir, 'shell-integration.ps1'),
+    );
+    // Copy current node.exe and compiled auriga-win-helper.exe into payload fixture.
+    copyFileSync(process.execPath, join(nodeDir, 'node.exe'));
+    const helper = compileHelper(join(runtimeDir, 'auriga-win-helper.exe'));
+    assert.ok(existsSync(helper));
+
+    // Stub cli.mjs writes minimal install.json + manifest.json + bin files so install.ps1
+    // exercises post-install ACL, shortcuts, and registry registration under CLM.
+    writeFileSync(
+      join(runtimeDir, 'cli.mjs'),
+      `import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+const root = args[args.indexOf('--root') + 1];
+const dataHome = args[args.indexOf('--data-home') + 1];
+const payload = args[args.indexOf('--payload') + 1];
+const verDir = join(root, 'versions', '1.0.0-clm');
+mkdirSync(join(verDir, 'auriga', 'runtime'), { recursive: true });
+mkdirSync(join(root, 'bin'), { recursive: true });
+mkdirSync(dataHome, { recursive: true });
+copyFileSync(
+  join(payload, 'auriga', 'runtime', 'auriga-win-helper.exe'),
+  join(verDir, 'auriga', 'runtime', 'auriga-win-helper.exe'),
+);
+writeFileSync(join(root, '.auriga-desktop-install'), 'clm-test\\n');
+writeFileSync(join(root, 'install.json'), JSON.stringify({ current: '1.0.0-clm', dataHome }));
+writeFileSync(join(verDir, 'manifest.json'), JSON.stringify({ bundleVersion: '1.0.0-clm', files: [{ size: 2048 }] }));
+writeFileSync(join(root, 'bin', 'auriga-desktop.cmd'), '@echo off\\r\\n');
+writeFileSync(join(root, 'bin', 'uninstall.cmd'), '@echo off\\r\\n');
+writeFileSync(join(root, 'bin', 'auriga.ico'), '');
+`,
+    );
+
+    const installDir = join(base, 'installed-app');
+    const dataHome = join(base, 'data-home');
+    const startMenu = join(base, 'start-menu');
+    const desktop = join(base, 'desktop');
+    const regKey = `AurigaClmTest-${Date.now()}`;
+    t.after(() => {
+      spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Remove-Item -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${regKey}' -Recurse -Force -ErrorAction SilentlyContinue; ` +
+            `Remove-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '${regKey}' -ErrorAction SilentlyContinue`,
+        ],
+        { encoding: 'utf8', windowsHide: true },
+      );
+    });
+
+    const clmRunner = join(base, 'run-clm.ps1');
+    writeFileSync(
+      clmRunner,
+      `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
+& $env:TEST_INSTALL_PS1 -InstallDir $env:TEST_INSTALL_DIR -DataHome $env:TEST_DATA_HOME -StartMenuDir $env:TEST_START_MENU -DesktopDir $env:TEST_DESKTOP -RegistryKey $env:TEST_REG_KEY -Autostart
+exit $LASTEXITCODE
+`,
+    );
+
+    const res = spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
+      {
+        encoding: 'utf8',
+        timeout: 60000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          TEST_INSTALL_PS1: join(stage, 'install.ps1'),
+          TEST_INSTALL_DIR: installDir,
+          TEST_DATA_HOME: dataHome,
+          TEST_START_MENU: startMenu,
+          TEST_DESKTOP: desktop,
+          TEST_REG_KEY: regKey,
+        },
+      },
+    );
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.ok(
+      existsSync(join(installDir, 'install.json')),
+      res.stdout + res.stderr,
+    );
+    assert.ok(
+      existsSync(join(installDir, 'shell.json')),
+      res.stdout + res.stderr,
+    );
+    const shell = JSON.parse(
+      readFileSync(join(installDir, 'shell.json'), 'utf8').replace(
+        /^\uFEFF/,
+        '',
+      ),
+    );
+    assert.equal(shell.registryKey, regKey);
+    assert.ok(
+      existsSync(join(desktop, 'Auriga DSH.lnk')),
+      'desktop shortcut should be created via auriga-win-helper.exe under CLM',
+    );
+  },
+);
