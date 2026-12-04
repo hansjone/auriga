@@ -102,10 +102,7 @@ test(
       return;
     }
     assert.equal(existsSync(short), true);
-    assert.equal(
-      realpathSync.native(short).toLowerCase(),
-      root.toLowerCase(),
-    );
+    assert.equal(realpathSync.native(short).toLowerCase(), root.toLowerCase());
     assert.doesNotThrow(() => assertLocalPath(short));
     assert.doesNotThrow(() => assertLocalPath(join(short, 'nested-missing')));
   },
