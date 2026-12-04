@@ -97,6 +97,8 @@ export function buildPayload(base, options = {}) {
     '{}',
   );
   put(dir, 'auriga/runtime/core.mjs', coreContent);
+  if (options.shellAuth)
+    put(dir, 'auriga/shell-auth/desktop.mjs', options.shellAuth);
   put(dir, 'auriga/launcher/auriga-desktop.cmd', `rem ${name}`);
   put(dir, 'auriga/launcher/rollback.cmd', `rem rollback ${name}`);
   for (const [file, content] of Object.entries(options.launchers ?? {}))

@@ -2,9 +2,12 @@ import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -13,7 +16,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { assertLocalPath } from './host-lock.mjs';
+import {
+  assertLocalPath,
+  checkedLocalStat,
+  sameFileIdentity,
+} from './host-lock.mjs';
 import { processIdentity, sameProcess } from './process-tree.mjs';
 import { systemTool } from './system-tools.mjs';
 
@@ -29,6 +36,22 @@ export function processAlive(pid) {
 
 const ownerName = /^(\d+)-[0-9a-f-]{36}$/;
 const sleep = new Int32Array(new SharedArrayBuffer(4));
+const lockReleased = (cause) =>
+  Object.assign(
+    new Error('diagnostic lock released while checking its owner', { cause }),
+    {
+      code: 'desktop.lock_released',
+    },
+  );
+
+function existingLockStat(path, expected) {
+  const info = checkedLocalStat(path);
+  if (!info)
+    throw Object.assign(new Error('local path changed'), { code: 'ENOENT' });
+  if (expected && !sameFileIdentity(info, expected))
+    throw new Error('local path changed');
+  return info;
+}
 
 function retiredOwner(path, name, pid) {
   if (!processAlive(pid)) return true;
@@ -95,6 +118,7 @@ function inspectLockDirectory(lockDir) {
           encoding: 'utf8',
           windowsHide: true,
           timeout: 3000,
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
         if (acl.status === 0 && acl.stdout) {
           details.acl = acl.stdout
@@ -132,7 +156,17 @@ function mkdirWithRetry(
   }
 }
 
-function lockAccessError(stage, lockDir, error, { diagnose = true } = {}) {
+function lockAccessError(
+  stage,
+  lockDir,
+  error,
+  { diagnose = true, quiet } = {},
+) {
+  if (quiet)
+    return Object.assign(new Error('desktop.lock_access_denied'), {
+      code: 'desktop.lock_access_denied',
+      errno: error.code,
+    });
   const diag = diagnose ? inspectLockDirectory(lockDir) : { lockDir };
   const payload = {
     code: 'desktop.lock_access_denied',
@@ -140,7 +174,6 @@ function lockAccessError(stage, lockDir, error, { diagnose = true } = {}) {
     errno: error.code ?? 'UNKNOWN',
     ...diag,
   };
-  console.error(`[desktop.lock_access_denied] ${JSON.stringify(payload)}`);
   const hint =
     payload.localAppDataMatchesProfile === false
       ? `检测到提权账号（${payload.user}）与 LOCALAPPDATA 所属用户目录不一致，请使用当前登录账号权限重试。`
@@ -164,19 +197,73 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   const renameDir = ops.renameSync ?? renameSync;
   const readDir = ops.readdirSync ?? readdirSync;
   const makeDir = ops.mkdirSync ?? mkdirSync;
-  const mkdirDelays = ops.mkdirRetryDelays ?? [50, 150, 300, 600];
+  const bestEffort = ops.bestEffort === true;
+  const mkdirDelays =
+    ops.mkdirRetryDelays ?? (bestEffort ? [] : [50, 150, 300, 600]);
   assertLocalPath(path);
   const lockDir = dirname(path);
+  const parent = bestEffort && checkedLocalStat(lockDir, ops.expectedParent);
+  if (bestEffort && !parent?.isDirectory())
+    throw new Error('diagnostic lock parent missing');
+  const directoryAt = (target, expected) => {
+    if (!bestEffort) return;
+    checkedLocalStat(lockDir, parent);
+    const info = expected
+      ? existingLockStat(target, expected)
+      : checkedLocalStat(target);
+    if (info && !info.isDirectory())
+      throw new Error('invalid diagnostic lock directory');
+    return info;
+  };
+  const rethrowInspectionError = (error, ownerDirectory) => {
+    if (bestEffort && error.code === 'ENOENT') {
+      const current = directoryAt(path);
+      if (!current) throw lockReleased(error);
+      if (sameFileIdentity(current, ownerDirectory)) {
+        let entries;
+        try {
+          entries = readDir(path);
+        } catch (readError) {
+          if (readError.code !== 'ENOENT') throw readError;
+        }
+        const verified = directoryAt(path);
+        if (
+          !verified ||
+          (entries?.length === 0 && sameFileIdentity(verified, ownerDirectory))
+        )
+          throw lockReleased(error);
+      }
+    }
+    throw error;
+  };
+  const ownerAt = (target, name, directory, expected) => {
+    if (!bestEffort) return;
+    directoryAt(target, directory);
+    const info = existingLockStat(join(target, name), expected);
+    if (!info.isFile() || info.nlink !== 1)
+      throw new Error('invalid diagnostic lock owner');
+    return info;
+  };
+  const removeOwner = (target, name, directory, expected) => {
+    ownerAt(target, name, directory, expected);
+    unlinkSync(join(target, name));
+  };
+  const removeDirectory = (target, expected) => {
+    directoryAt(target, expected);
+    removeEmpty(target);
+  };
   try {
-    mkdirWithRetry(
-      lockDir,
-      { recursive: true },
-      { mkdir: makeDir, delays: mkdirDelays },
-    );
+    if (!bestEffort)
+      mkdirWithRetry(
+        lockDir,
+        { recursive: true },
+        { mkdir: makeDir, delays: mkdirDelays },
+      );
   } catch (error) {
-    if (['EPERM', 'EACCES'].includes(error.code))
+    if (!bestEffort && ['EPERM', 'EACCES'].includes(error.code))
       throw lockAccessError('mkdir-parent', lockDir, error, {
         diagnose: ops.diagnose !== false,
+        quiet: ops.quiet,
       });
     throw error;
   }
@@ -186,66 +273,102 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   // often block unsigned/temp installers from creating dot-prefixed entries.
   const claim = join(lockDir, `auriga-lock-claim-${token}`);
   try {
+    if (directoryAt(claim)) throw new Error('diagnostic lock claim exists');
     mkdirWithRetry(claim, undefined, { mkdir: makeDir, delays: mkdirDelays });
   } catch (error) {
-    if (['EPERM', 'EACCES'].includes(error.code))
+    if (!bestEffort && ['EPERM', 'EACCES'].includes(error.code))
       throw lockAccessError('mkdir-claim', lockDir, error, {
         diagnose: ops.diagnose !== false,
+        quiet: ops.quiet,
       });
     throw error;
   }
+  const claimInfo = directoryAt(claim);
+  if (bestEffort && !claimInfo)
+    throw new Error('diagnostic lock claim missing');
+  let ownerInfo,
+    published = false;
   try {
     const identity =
-      process.platform === 'win32' ? processIdentity(process.pid) : null;
-    writeFileSync(
-      join(claim, owner),
-      JSON.stringify(identity ?? { pid: process.pid }),
-      { flag: 'wx', mode: 0o600 },
-    );
+      !bestEffort && process.platform === 'win32'
+        ? processIdentity(process.pid)
+        : null;
+    directoryAt(claim, claimInfo);
+    if (bestEffort) assertLocalPath(join(claim, owner));
+    const fd = openSync(join(claim, owner), 'wx', 0o600);
+    try {
+      ownerInfo = fstatSync(fd);
+      ownerAt(claim, owner, claimInfo, ownerInfo);
+      writeFileSync(fd, JSON.stringify(identity ?? { pid: process.pid }));
+    } finally {
+      closeSync(fd);
+    }
     const start = performance.now();
     // On Windows (e.g. LTSC / endpoint filter drivers scanning the newly written
     // owner file inside claim), the initial directory rename can transiently fail
     // with EPERM/EACCES even when the target lock directory does not exist yet.
-    let missingTargetRetries = 20;
-    for (;;) {
+    let missingTargetRetries = bestEffort ? 0 : 20;
+    for (let attempt = 0; ; attempt++) {
+      if (bestEffort && attempt > 2) throw new Error('diagnostic lock changed');
+      ownerAt(claim, owner, claimInfo, ownerInfo);
+      try {
+        directoryAt(path);
+      } catch (error) {
+        rethrowInspectionError(error);
+      }
       try {
         renameDir(claim, path);
+        published = true;
         return () => {
-          unlinkSync(join(path, owner));
-          removeEmpty(path);
+          removeOwner(path, owner, claimInfo, ownerInfo);
+          removeDirectory(path, claimInfo);
         };
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error.code))
           throw error;
       }
-      assertLocalPath(path);
-      let entries;
+      let ownerDirectory;
       try {
-        entries = readDir(path);
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        if (performance.now() - start < waitMs) continue;
-        if (missingTargetRetries > 0) {
-          missingTargetRetries--;
-          Atomics.wait(sleep, 0, 0, 15);
-          continue;
-        }
-        throw error;
-      }
-      if (entries.length === 0) {
-        removeEmpty(path);
-        if (!existsSync(path)) continue;
-      } else if (entries.length === 1) {
-        const previous = ownerName.exec(entries[0]);
-        if (previous && retiredOwner(path, entries[0], Number(previous[1]))) {
-          try {
-            unlinkSync(join(path, entries[0]));
-          } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
+        if (!bestEffort) assertLocalPath(path);
+        const existing = directoryAt(path);
+        if (bestEffort && !existing) throw lockReleased();
+        let entries;
+        try {
+          entries = readDir(path);
+        } catch (error) {
+          if (bestEffort || error.code !== 'ENOENT') throw error;
+          if (performance.now() - start < waitMs) continue;
+          if (missingTargetRetries > 0) {
+            missingTargetRetries--;
+            Atomics.wait(sleep, 0, 0, 15);
+            continue;
           }
-          removeEmpty(path);
-          continue;
+          throw error;
         }
+        if (entries.length === 0) {
+          removeDirectory(path, existing);
+          if (!existsSync(path)) continue;
+        } else if (entries.length === 1) {
+          const previous = ownerName.exec(entries[0]);
+          if (previous) ownerDirectory = existing;
+          const retired = previous && ownerAt(path, entries[0], existing);
+          if (
+            previous &&
+            (bestEffort
+              ? !processAlive(Number(previous[1]))
+              : retiredOwner(path, entries[0], Number(previous[1])))
+          ) {
+            try {
+              removeOwner(path, entries[0], existing, retired);
+            } catch (error) {
+              if (error.code !== 'ENOENT') throw error;
+            }
+            removeDirectory(path, existing);
+            continue;
+          }
+        }
+      } catch (error) {
+        rethrowInspectionError(error, ownerDirectory);
       }
       if (performance.now() - start >= waitMs)
         throw Object.assign(
@@ -257,10 +380,13 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
       Atomics.wait(sleep, 0, 0, 15);
     }
   } finally {
-    if (existsSync(claim)) {
+    if (!published && existsSync(claim)) {
       try {
-        unlinkSync(join(claim, owner));
-        removeEmpty(claim);
+        if (ownerInfo) {
+          if (!bestEffort) checkedLocalStat(join(claim, owner), ownerInfo);
+          removeOwner(claim, owner, claimInfo, ownerInfo);
+        }
+        removeDirectory(claim, claimInfo);
       } catch {
         /* A failed unpublished claim cannot block acquisitions. */
       }
@@ -284,7 +410,7 @@ function hasActiveLockOwner(lockPath) {
   }
 }
 
-export function pathOperationLock(path, scope = 'version', waitMs = 0) {
+export function pathOperationLock(path, scope = 'version', waitMs = 0, ops) {
   path = resolve(path);
   const key = process.platform === 'win32' ? path.toLowerCase() : path;
   const hash = createHash('sha256').update(key).digest('hex').slice(0, 24);
@@ -310,5 +436,6 @@ export function pathOperationLock(path, scope = 'version', waitMs = 0) {
   return acquireOperationLock(
     join(directory, `auriga-desktop-${scope}-${hash}.lock`),
     waitMs,
+    ops,
   );
 }

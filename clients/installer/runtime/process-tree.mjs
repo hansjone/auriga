@@ -31,7 +31,12 @@ const ps = (code) =>
       '-Command',
       '$ErrorActionPreference="Stop"; ' + code,
     ],
-    { encoding: 'utf8', timeout: 15000, windowsHide: true },
+    {
+      encoding: 'utf8',
+      timeout: 15000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
   );
 
 let cachedNtfs = null;
@@ -83,6 +88,7 @@ function linuxClockTicks() {
       execFileSync('getconf', ['CLK_TCK'], {
         encoding: 'utf8',
         timeout: 5000,
+        stdio: ['ignore', 'pipe', 'pipe'],
       }).trim(),
     );
     if (Number.isFinite(value) && value > 0) return value;
@@ -442,7 +448,12 @@ export class ProcessTree {
       const result = spawnSync(
         'taskkill.exe',
         ['/PID', String(owned.pid), '/T', '/F'],
-        { encoding: 'utf8', windowsHide: true, timeout: 15000 },
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 15000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
       );
       if (
         result.status !== 0 &&

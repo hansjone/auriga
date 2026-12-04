@@ -1654,9 +1654,10 @@ async function applyPendingLocked(
     });
     return true;
   } catch (error) {
+    const rolledBack = updateWasRolledBack(root, previousId, stage);
     finishUpdateAttempt(
       root,
-      updateWasRolledBack(root, previousId, stage) ? 'rolled_back' : 'failed',
+      rolledBack ? 'rolled_back' : 'failed',
       stage,
       error.code,
     );
@@ -1674,6 +1675,7 @@ async function applyPendingLocked(
             : 'installation',
     };
     error.updateFailure = failure;
+    error.updateRolledBack = rolledBack;
     logUpdate(root, failure);
     const updated = changeUpdateState(root, (state) => {
       let applyRetry = retain ? state.applyRetry : null;

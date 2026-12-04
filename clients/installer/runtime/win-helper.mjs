@@ -19,7 +19,10 @@ export function winHelperPath() {
 // Log only process metadata: the probe's arguments and output can contain
 // local paths and process command lines (including credentials).
 export function runStartupProbe(helper, args, options, run = spawnSync) {
-  const { error, pid, status, signal, stdout } = run(helper, args, options);
+  const { error, pid, status, signal, stdout } = run(helper, args, {
+    ...options,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   if (!error && status === 0 && !signal) return stdout;
   const childPid = Number.isInteger(pid) && pid > 0 ? pid : null;
   const outcome =
@@ -51,6 +54,7 @@ export function execWinHelper(args, { timeout = 15000 } = {}) {
     timeout,
     windowsHide: true,
     maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
   };
   return args[0] === 'startup-probe'
     ? runStartupProbe(helper, args, options)
@@ -64,5 +68,6 @@ export function spawnWinHelper(args, { timeout = 60000 } = {}) {
     encoding: 'utf8',
     timeout,
     windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
