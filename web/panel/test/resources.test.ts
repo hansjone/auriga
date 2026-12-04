@@ -536,9 +536,7 @@ it('keeps a profile plugin residue off My resources and fences installation from
     },
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
-  expect(w.get('.resource-card-action').text()).toBe(
-    'Status unconfirmed',
-  );
+  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
   await click(w, 'My resources');
   expect(w.find('.resource-card').exists()).toBe(false);
@@ -729,9 +727,7 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   wrappers.push(w);
   await flushPromises();
   expect(w.findAll('article.resource-card')).toHaveLength(12);
-  expect(w.get('.resource-card-action').text()).toBe(
-    'Status unconfirmed',
-  );
+  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(pages).toEqual([1]);
   await click(w, 'Skills');
@@ -1900,9 +1896,7 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await flushPromises();
     expect(w.find('.resource-read-notice').exists()).toBe(false);
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.get('.resource-card-action').text()).toBe(
-      'Status unconfirmed',
-    );
+    expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
     expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
       false,
     );
@@ -1964,9 +1958,7 @@ it.each(['DISABLED', 'REMOVED'])(
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    expect(w.get('.resource-card-action').text()).toBe(
-      'Status unconfirmed',
-    );
+    expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -2012,9 +2004,7 @@ it('shows an installed restart-required result without offering another install'
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe(
-    'Status unconfirmed',
-  );
+  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -2271,9 +2261,7 @@ it('does not label an uncompleted plugin installation as an update', async () =>
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe(
-    'Status unconfirmed',
-  );
+  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);

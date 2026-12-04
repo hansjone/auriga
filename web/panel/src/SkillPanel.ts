@@ -409,9 +409,7 @@ export class SkillPanel {
     )
       return;
     const { reason, trace_id, stage } = row.pluginFailure;
-    card.append(
-      this.badge(pluginFailureHeadline({ reason, stage }, !this.zh)),
-    );
+    card.append(this.badge(pluginFailureHeadline({ reason, stage }, !this.zh)));
     card.append(
       element(
         'p',
