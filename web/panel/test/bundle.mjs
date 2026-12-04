@@ -62,7 +62,7 @@ assert.equal(
 );
 for (const [status, message] of [
   [401, 'Your sign-in expired'],
-  [403, 'Your account or device is not authorized to access resources'],
+  [403, 'Your account or device is not authorized for resources'],
 ]) {
   let hostRequests = 0;
   panel.context = {

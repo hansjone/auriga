@@ -15,17 +15,17 @@ describe('pluginFailureHeadline', () => {
     ],
     [
       { stage: 'trust_roots', reason: 'trust_roots_missing' },
-      '信任根不可用',
-      'Trust roots unavailable',
+      '校验失败',
+      'Verification failed',
     ],
     [
       { stage: 'verification', reason: 'state_conflict' },
-      '状态冲突',
-      'State conflict',
+      '安装失败',
+      'Install failed',
     ],
     [{ reason: 'signature_invalid' }, '校验失败', 'Verification failed'],
     [{ reason: 'platform_unreachable' }, '下载失败', 'Download failed'],
-    [{ reason: 'state_conflict' }, '状态冲突', 'State conflict'],
+    [{ reason: 'state_conflict' }, '安装失败', 'Install failed'],
     [{ reason: 'plugin_install_network' }, '安装失败', 'Install failed'],
     [{ reason: 'internal_error' }, '安装失败', 'Install failed'],
   ] as const)('maps %j', (failure, zh, en) => {

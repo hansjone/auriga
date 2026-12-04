@@ -409,15 +409,16 @@ export class SkillPanel {
     )
       return;
     const { reason, trace_id, stage } = row.pluginFailure;
-    const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
-    const detail = resourceErrorMessage(
-      new ResourceDiagnosticError(reason, trace_id),
-      !this.zh,
+    card.append(
+      this.badge(pluginFailureHeadline({ reason, stage }, !this.zh)),
     );
     card.append(
       element(
         'p',
-        this.zh ? `${headline}：${detail}` : `${headline}: ${detail}`,
+        resourceErrorMessage(
+          new ResourceDiagnosticError(reason, trace_id),
+          !this.zh,
+        ),
         'notice',
       ),
     );
@@ -1013,7 +1014,7 @@ export class SkillPanel {
       return pluginFailureHeadline(row.pluginFailure, !this.zh);
     const observation = row?.pluginObservation;
     if (observation?.state === 'unknown')
-      return this.text('本机状态待确认', 'Local status unconfirmed');
+      return this.text('状态待确认', 'Status unconfirmed');
     if (observation?.state === 'not_installed')
       return this.text('未安装', 'Not installed');
     if (observation?.state === 'installed')
@@ -1022,7 +1023,7 @@ export class SkillPanel {
         : observation.enabled === false
           ? this.text('已停用', 'Disabled')
           : this.text('已安装', 'Installed');
-    return this.text('本机状态待确认', 'Local status unconfirmed');
+    return this.text('状态待确认', 'Status unconfirmed');
   }
   private installation(packageId: string) {
     return this.installationsByPackage.get(packageId);
@@ -1638,6 +1639,16 @@ export class SkillPanel {
     row?: Installation,
     version?: Version,
   ): { label: string; help?: true } | undefined {
+    // Failed installs keep Retry free; badge/notice carry the stage headline.
+    if (
+      row?.state === 'failed' &&
+      row.pluginFailure &&
+      this.retryPluginInstall(
+        row,
+        version?.id ?? pack.defaultVersionId ?? row.resource.identity.versionId,
+      )
+    )
+      return undefined;
     if (row?.state === 'failed' && row.pluginFailure)
       return { label: pluginFailureHeadline(row.pluginFailure, !this.zh) };
     const observed =
@@ -1648,7 +1659,7 @@ export class SkillPanel {
         (pack.upgradeAvailable === true || version?.upgradeAvailable === true))
     )
       return {
-        label: this.text('本机状态待确认', 'Local status unconfirmed'),
+        label: this.text('状态待确认', 'Status unconfirmed'),
       };
     if (observed?.state !== 'installed')
       return this.canInstallPlugin(row)
@@ -1759,33 +1770,6 @@ export class SkillPanel {
             : 'primary resource-card-action',
         );
     }
-    if (
-      kind === 'plugin' &&
-      defaultId &&
-      this.retryPluginInstall(row, defaultId, kind)
-    ) {
-      const button = this.button(
-        this.text('重试', 'Retry'),
-        () =>
-          this.action(
-            pack.id,
-            defaultId,
-            'install',
-            undefined,
-            undefined,
-            kind,
-          ),
-        this.actionsBlocked ||
-          !!this.pluginInProgress(pack.id, row, defaultId, kind) ||
-          (version && version.state !== 'published'),
-      );
-      button.className = options?.emphasize
-        ? 'primary resource-detail-action'
-        : 'secondary resource-card-action';
-      if (row?.pluginFailure)
-        button.title = pluginFailureHeadline(row.pluginFailure, !this.zh);
-      return button;
-    }
     const localMatch = this.nativeObservation(pack, version);
     const observed = kind === 'skill' ? localMatch : undefined;
     const blocked =
@@ -1793,7 +1777,7 @@ export class SkillPanel {
         !this.desktop.snapshot &&
         localMatch?.state !== 'installed') ||
       (!row && observed?.state === 'unknown')
-        ? { label: this.text('本机状态待确认', 'Local status unconfirmed') }
+        ? { label: this.text('状态待确认', 'Status unconfirmed') }
         : kind === 'plugin'
           ? this.pluginMarketStatus(pack, row, version)
           : undefined;
@@ -1811,8 +1795,9 @@ export class SkillPanel {
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
     if (kind === 'plugin') {
+      const retry = this.retryPluginInstall(row, defaultId, kind);
       const button = this.button(
-        this.text('安装', 'Install'),
+        retry ? this.text('重试', 'Retry') : this.text('安装', 'Install'),
         () =>
           this.action(
             pack.id,
@@ -1826,7 +1811,9 @@ export class SkillPanel {
           !!this.pluginInProgress(pack.id, row, defaultId, kind) ||
           (version && version.state !== 'published'),
       );
-      button.className = 'secondary resource-card-action';
+      button.className = options?.emphasize
+        ? 'primary resource-detail-action'
+        : 'secondary resource-card-action';
       return button;
     }
     // A selection/transaction row is not proof of a successful installation.
@@ -2428,11 +2415,6 @@ export class SkillPanel {
             !!currentVersion,
         );
         install.className = 'secondary resource-version-install';
-        if (retry && installed?.pluginFailure)
-          install.title = pluginFailureHeadline(
-            installed.pluginFailure,
-            !this.zh,
-          );
         actions.append(install, toggle);
       }
       head.append(identity, actions);
@@ -2566,8 +2548,8 @@ export class SkillPanel {
         : this.installationStatus(entry.row);
     if (entry.item.lastKnown)
       return this.text(
-        '最后已知 · 本机状态待确认',
-        'Last known · Local status unconfirmed',
+        '最后已知 · 状态待确认',
+        'Last known · Status unconfirmed',
       );
     return entry.item.enabled === false
       ? this.text('已安装 · 已停用', 'Installed · Disabled')
@@ -2748,18 +2730,20 @@ export class SkillPanel {
       this.root.append(
         element(
           'p',
-          this.text(
-            this.sharedReason === 'platform_offline'
-              ? '平台离线，共享资源状态待联网确认。本机插件请前往 DSH 管理。'
-              : this.sharedReason === 'local_storage_path'
-                ? '共享路径不可用：请使用本机文件系统的真实绝对路径；不支持短文件名、目录联接或符号链接。'
-                : '当前宿主尚无可信 guardian，共享安装暂不可用。请通过 Auriga 桌面启动器打开 DSH 后刷新。',
-            this.sharedReason === 'platform_offline'
-              ? 'The platform is offline; shared resource status awaits an online refresh. Manage local plugins in DSH.'
-              : this.sharedReason === 'local_storage_path'
-                ? 'Shared storage requires a real absolute local filesystem path; short names, junctions and symbolic links are not supported.'
-                : 'Shared installation is unavailable until a trusted guardian is present. Open DSH through the Auriga desktop launcher, then refresh.',
-          ),
+          this.sharedReason === 'platform_offline'
+            ? this.text(
+                '平台离线，共享资源状态待联网确认。本机插件请前往 DSH 管理。',
+                'The platform is offline; shared resource status awaits an online refresh. Manage local plugins in DSH.',
+              )
+            : this.sharedReason === 'local_storage_path'
+              ? this.text(
+                  '共享路径不可用：请使用本机文件系统的真实绝对路径；不支持短文件名、目录联接或符号链接。',
+                  'Shared storage requires a real absolute local filesystem path; short names, junctions and symbolic links are not supported.',
+                )
+              : resourceErrorMessage(
+                  new ResourceDiagnosticError('guardian_missing'),
+                  !this.zh,
+                ),
           'notice',
         ),
       );
