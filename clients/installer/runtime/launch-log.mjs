@@ -245,9 +245,10 @@ function safeRecord(value) {
     ...(isIsoTime(started_at) && { started_at }),
     launch_id,
     ...(Number.isSafeInteger(launch_seq) && launch_seq > 0 && { launch_seq }),
-    ...(nonnegative(boot_epoch) &&
-      boot_epoch > 0 &&
-      isMonotonicNs(started_mono_ns) && { boot_epoch, started_mono_ns }),
+    ...(isMonotonicNs(started_mono_ns) && {
+      started_mono_ns,
+      ...(nonnegative(boot_epoch) && boot_epoch > 0 && { boot_epoch }),
+    }),
     stage,
     phase,
     duration_ms,
@@ -428,51 +429,24 @@ function readLaunchCounter(file, expected) {
         value.epoch > 0 &&
         (value.bootId === null || isBootId(value.bootId))
       )
-        return {
-          seq: value.seq,
-          epoch: value.epoch,
-          bootId: value.bootId,
-          ...(isMonotonicNs(value.maxMonoNs) && { maxMonoNs: value.maxMonoNs }),
-          ...(Number.isSafeInteger(value.lastStartedAtMs) && {
-            lastStartedAtMs: value.lastStartedAtMs,
-          }),
-        };
+        return { seq: value.seq, epoch: value.epoch, bootId: value.bootId };
       return undefined;
     },
     expected,
   );
 }
 
-function allocateLaunchOrder(file, currentBootId, startedMonoNs, startedAtMs) {
+function allocateLaunchOrder(file, bootId) {
   return withLaunchLogLock(file, (guard) => {
     const counter = join(dirname(file), 'desktop-launch.seq');
     const previous = logStat(counter);
     const stored = readLaunchCounter(counter, previous);
     const last = stored?.epoch ? stored : retainedLaunchCounter(file);
     const seq = Math.max(stored?.seq ?? 0, last.seq) + 1;
-    const startedMono = BigInt(startedMonoNs);
-    const previousMaxMono = BigInt(last.maxMonoNs ?? startedMonoNs);
-    const previousStartedAtMs = last.lastStartedAtMs ?? startedAtMs;
-    // An earlier initializer can take the lock later. Its captured wall time
-    // normally precedes the newer launch, even though its sequence is higher.
-    const inferredReboot =
-      currentBootId === null &&
-      startedMono < previousMaxMono &&
-      startedAtMs > previousStartedAtMs;
-    const reboot =
-      inferredReboot ||
-      (currentBootId !== null && last.bootId && currentBootId !== last.bootId);
-    const bootId = inferredReboot
-      ? null
-      : (currentBootId ?? last.bootId ?? null);
-    const epoch = reboot ? last.epoch + 1 : last.epoch || 1;
+    const epoch =
+      last.bootId && bootId !== last.bootId ? last.epoch + 1 : last.epoch || 1;
     if (!Number.isSafeInteger(seq) || !Number.isSafeInteger(epoch))
       throw new Error('launch order exhausted');
-    const maxMonoNs =
-      !reboot && startedMono < previousMaxMono ? last.maxMonoNs : startedMonoNs;
-    const lastStartedAtMs = reboot
-      ? startedAtMs
-      : Math.max(previousStartedAtMs, startedAtMs);
     // Close the fully written replacement before publishing it. An interrupted
     // write leaves the previous high-water mark readable.
     const temporary = `${counter}.${randomUUID()}.tmp`;
@@ -487,15 +461,7 @@ function allocateLaunchOrder(file, currentBootId, startedMonoNs, startedAtMs) {
           guard();
           writeAll(
             fd,
-            Buffer.from(
-              JSON.stringify({
-                seq,
-                bootId,
-                epoch,
-                maxMonoNs,
-                lastStartedAtMs,
-              }) + '\n',
-            ),
+            Buffer.from(JSON.stringify({ seq, bootId, epoch }) + '\n'),
           );
           fsyncSync(fd);
         },
@@ -631,7 +597,6 @@ function getBootId(readBootId) {
     const id = readBootId();
     return isBootId(id) ? id : null;
   } catch {
-    // The counter can infer an epoch from the clocks when the probe fails.
     return null;
   }
 }
@@ -641,8 +606,7 @@ export function createLaunchLogger(
   { monotonicNs = () => process.hrtime.bigint(), bootId = systemBootId } = {},
 ) {
   const startedMonoNs = monotonicNs().toString();
-  const startedAtMs = Date.now();
-  const startedAt = new Date(startedAtMs).toISOString();
+  const startedAt = new Date().toISOString();
   const initialFile = existingLogPath(dataHome);
   let launchId,
     order,
@@ -650,12 +614,12 @@ export function createLaunchLogger(
     version;
   if (initialFile && isMonotonicNs(startedMonoNs)) {
     try {
-      order = allocateLaunchOrder(
-        initialFile,
-        getBootId(bootId),
-        startedMonoNs,
-        startedAtMs,
-      );
+      const currentBootId = getBootId(bootId);
+      // An unknown boot can log without claiming a persistent sequence or epoch.
+      order =
+        currentBootId === null
+          ? {}
+          : allocateLaunchOrder(initialFile, currentBootId);
     } catch {
       // Without an allocated sequence this attempt stays silent.
     }
@@ -814,36 +778,34 @@ function lastLaunchFailure(entries) {
   return failure;
 }
 
-function launchOrder(id, events) {
+function certainLaunchOrder(id, events) {
   let epoch = 0;
   let monotonic = 0n;
+  for (const event of events) {
+    if (!event.boot_epoch) continue;
+    const ns = BigInt(event.started_mono_ns);
+    if (
+      event.boot_epoch > epoch ||
+      (event.boot_epoch === epoch && ns > monotonic)
+    ) {
+      epoch = event.boot_epoch;
+      monotonic = ns;
+    }
+  }
+  return epoch > 0 ? [epoch, monotonic, id] : undefined;
+}
+
+function legacyLaunchOrder(id, events) {
   let seq = 0;
   let startedAt;
   let firstEvent = events[0].ts;
   for (const event of events) {
-    if (event.boot_epoch) {
-      const ns = BigInt(event.started_mono_ns);
-      if (
-        event.boot_epoch > epoch ||
-        (event.boot_epoch === epoch && ns > monotonic)
-      ) {
-        epoch = event.boot_epoch;
-        monotonic = ns;
-      }
-    }
     seq = Math.max(seq, event.launch_seq ?? 0);
     if (event.started_at && (!startedAt || event.started_at < startedAt))
       startedAt = event.started_at;
     if (event.ts < firstEvent) firstEvent = event.ts;
   }
-  return [
-    epoch > 0 ? 1 : 0,
-    epoch,
-    monotonic,
-    seq,
-    Date.parse(startedAt ?? firstEvent),
-    id,
-  ];
+  return [seq, Date.parse(startedAt ?? firstEvent), id];
 }
 
 function isLaterLaunch(order, previous) {
@@ -856,24 +818,58 @@ function isLaterLaunch(order, previous) {
 export function readRecentLaunch(file) {
   if (!file) return null;
   const attempts = new Map();
-  for (const entry of recentRecords(file)) {
+  for (const [position, entry] of recentRecords(file).entries()) {
     const id = entry.launch_id;
-    if (!attempts.has(id)) attempts.set(id, []);
-    attempts.get(id).push(entry);
+    if (!attempts.has(id)) attempts.set(id, { entries: [] });
+    const attempt = attempts.get(id);
+    attempt.entries.push(entry);
+    attempt.position = position;
   }
-  let latestOrder, entries;
-  for (const [id, events] of attempts) {
-    const order = launchOrder(id, events);
-    if (!latestOrder || isLaterLaunch(order, latestOrder)) {
-      latestOrder = order;
-      entries = events;
+  let latestCertain, latestUncertain, latestUncertainFailure, latestLegacy;
+  let hasUnknownBoot = false;
+  for (const [id, { entries, position }] of attempts) {
+    const failure = lastLaunchFailure(entries);
+    const certainOrder = certainLaunchOrder(id, entries);
+    if (certainOrder) {
+      if (!latestCertain || isLaterLaunch(certainOrder, latestCertain.order))
+        latestCertain = { entries, position, failure, order: certainOrder };
+      continue;
+    }
+    const attempt = { entries, position, failure };
+    if (!latestUncertain || position > latestUncertain.position)
+      latestUncertain = attempt;
+    if (
+      failure &&
+      (!latestUncertainFailure || position > latestUncertainFailure.position)
+    )
+      latestUncertainFailure = attempt;
+    // A monotonic sample without an epoch identifies a new-format unknown boot.
+    if (entries.some((entry) => entry.started_mono_ns !== undefined)) {
+      hasUnknownBoot = true;
+    } else {
+      const order = legacyLaunchOrder(id, entries);
+      if (!latestLegacy || isLaterLaunch(order, latestLegacy.order))
+        latestLegacy = { ...attempt, order };
     }
   }
-  if (!entries) return null;
-  const failure = lastLaunchFailure(entries);
+  const orderUncertain = Boolean(
+    latestUncertain && (latestCertain || hasUnknownBoot),
+  );
+  let selected = latestCertain ?? latestLegacy;
+  if (orderUncertain) {
+    selected =
+      latestUncertainFailure &&
+      (!latestCertain?.failure ||
+        latestUncertainFailure.position > latestCertain.position)
+        ? latestUncertainFailure
+        : (latestCertain ?? latestUncertain);
+  }
+  if (!selected) return null;
+  const { entries, failure } = selected;
   return {
     launch_id: entries[0].launch_id,
     stages: entries.slice(-MAX_SUMMARY_EVENTS),
+    orderUncertain,
     lastFailure: failure
       ? {
           stage: failure.stage,
