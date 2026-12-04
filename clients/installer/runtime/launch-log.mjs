@@ -204,6 +204,7 @@ function safeRecord(value) {
     ts,
     started_at,
     launch_id,
+    launch_seq,
     stage,
     phase,
     duration_ms,
@@ -229,6 +230,7 @@ function safeRecord(value) {
     ts,
     ...(isIsoTime(started_at) && { started_at }),
     launch_id,
+    ...(Number.isSafeInteger(launch_seq) && launch_seq > 0 && { launch_seq }),
     stage,
     phase,
     duration_ms,
@@ -321,7 +323,34 @@ function writeAll(fd, bytes) {
   }
 }
 
-function appendRecord(file, record) {
+function nextLaunchSequence(file, current, backup, previous, launchId) {
+  let highest = 0,
+    existing;
+  // An older running launcher can fill both tails with lower numbers. Scan
+  // the bounded files before rotation can discard the highest retained one.
+  for (const [path, info] of [
+    [file, current],
+    [backup, previous],
+  ]) {
+    if (!info) continue;
+    for (const { launch_id, launch_seq } of readLog(
+      path,
+      info,
+      LAUNCH_LOG_MAX_BYTES,
+      true,
+    ).records) {
+      if (launch_seq === undefined) continue;
+      highest = Math.max(highest, launch_seq);
+      if (launch_id === launchId) existing = launch_seq;
+    }
+  }
+  const sequence = existing ?? highest + 1;
+  if (!Number.isSafeInteger(sequence))
+    throw new Error('launch sequence exhausted');
+  return sequence;
+}
+
+function appendRecord(file, record, bindSequence) {
   const directory = dirname(file);
   const directoryInfo = prepareDirectory(directory);
   const guard = () => {
@@ -336,10 +365,19 @@ function appendRecord(file, record) {
     { bestEffort: true, expectedParent: directoryInfo },
   );
   try {
-    const bytes = Buffer.from(JSON.stringify(record) + '\n');
     const backup = `${file}.1`;
     const current = logStat(file);
     let previous = logStat(backup);
+    const sequence =
+      record.launch_seq ??
+      nextLaunchSequence(file, current, backup, previous, record.launch_id);
+    const bytes = Buffer.from(
+      JSON.stringify({ ...record, launch_seq: sequence }) + '\n',
+    );
+    const writeRecord = (fd) => {
+      writeAll(fd, bytes);
+      bindSequence(sequence);
+    };
     if (previous?.size > LAUNCH_LOG_MAX_BYTES) {
       guard();
       logStat(backup, previous);
@@ -363,7 +401,7 @@ function appendRecord(file, record) {
           guard();
           logStat(file, info);
           if (separator) writeAll(fd, Buffer.from('\n'));
-          writeAll(fd, bytes);
+          writeRecord(fd);
           return true;
         },
         current,
@@ -387,7 +425,7 @@ function appendRecord(file, record) {
       (fd, info) => {
         guard();
         logStat(file, info);
-        writeAll(fd, bytes);
+        writeRecord(fd);
       },
     );
   } finally {
@@ -397,7 +435,10 @@ function appendRecord(file, record) {
 
 export function createLaunchLogger() {
   const startedAt = new Date().toISOString();
-  let launchId, file, version;
+  let launchId, launchSeq, file, version;
+  const bindSequence = (sequence) => {
+    launchSeq = sequence;
+  };
   return {
     setDataHome(dataHome) {
       file = undefined;
@@ -425,6 +466,7 @@ export function createLaunchLogger() {
             ts: new Date().toISOString(),
             started_at: startedAt,
             launch_id: launchId,
+            launch_seq: launchSeq,
             stage,
             phase,
             duration_ms: phase === 'start' ? 0 : Math.floor(end - start),
@@ -435,7 +477,7 @@ export function createLaunchLogger() {
             version,
             pid: process.pid,
           });
-          if (record) appendRecord(file, record);
+          if (record) appendRecord(file, record, bindSequence);
         } catch {
           // Logging must never replace a launch result or exception.
         }
@@ -455,35 +497,51 @@ function readableLog(file) {
   }
 }
 
+function readLog(file, expected, limit, includeUnterminated = false) {
+  return checkedHandle(
+    file,
+    constants.O_RDONLY,
+    (fd, info) => {
+      const { size } = info;
+      const bytes = Buffer.alloc(Math.min(size, limit));
+      const offset = size - bytes.length;
+      let read = 0;
+      while (read < bytes.length) {
+        const count = readSync(
+          fd,
+          bytes,
+          read,
+          bytes.length - read,
+          offset + read,
+        );
+        if (!count) throw new Error('launch log changed during read');
+        read += count;
+      }
+      const lines = bytes.toString('utf8').split('\n');
+      // The writer also reserves sequences from complete JSON at EOF: a
+      // subsequent append may repair its missing final newline.
+      if (!includeUnterminated) lines.pop();
+      if (offset) lines.shift();
+      const records = [];
+      for (const line of lines) {
+        if (line[0] !== '{' || line.length > MAX_RECORD_CHARS) continue;
+        try {
+          const record = safeRecord(JSON.parse(line));
+          if (record) records.push(record);
+        } catch {
+          // A malformed record does not hide later complete records.
+        }
+      }
+      return { info, records };
+    },
+    expected,
+  );
+}
+
 function readTail(file) {
   try {
     const expected = readableLog(file);
-    if (!expected) return null;
-    return checkedHandle(
-      file,
-      constants.O_RDONLY,
-      (fd, info) => {
-        const { size } = info;
-        const bytes = Buffer.alloc(Math.min(size, TAIL_BYTES));
-        const offset = size - bytes.length;
-        const read = readSync(fd, bytes, 0, bytes.length, offset);
-        const lines = bytes.toString('utf8', 0, read).split('\n');
-        lines.pop(); // Ignore incomplete records, including an interrupted append.
-        if (offset) lines.shift();
-        const records = [];
-        for (const line of lines) {
-          if (line[0] !== '{' || line.length > MAX_RECORD_CHARS) continue;
-          try {
-            const record = safeRecord(JSON.parse(line));
-            if (record) records.push(record);
-          } catch {
-            // A malformed record does not hide later complete records.
-          }
-        }
-        return { info, records };
-      },
-      expected,
-    );
+    return expected ? readLog(file, expected, TAIL_BYTES) : null;
   } catch {
     return null;
   }
@@ -552,10 +610,20 @@ export function readRecentLaunch(file) {
     if (!attempts.has(id)) attempts.set(id, []);
     attempts.get(id).push(entry);
   }
-  let latestStart = '',
+  let latestSeq = 0,
+    latestStart = '',
     entries;
   for (const events of attempts.values()) {
-    // Older files lack started_at. Use their first surviving event as before.
+    const seq = events.find((event) => event.launch_seq)?.launch_seq ?? 0;
+    if (seq) {
+      if (seq >= latestSeq) {
+        latestSeq = seq;
+        entries = events;
+      }
+      continue;
+    }
+    if (latestSeq) continue;
+    // Legacy attempts use their start time or first surviving event.
     const start =
       events.find((event) => event.started_at)?.started_at ?? events[0].ts;
     if (start >= latestStart) {

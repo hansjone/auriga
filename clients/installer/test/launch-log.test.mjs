@@ -54,6 +54,7 @@ test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) =
   const original = readFileSync(file, 'utf8');
   const event = JSON.parse(original);
   assert.match(event.launch_id, /^[\da-f-]{36}$/);
+  assert.equal(event.launch_seq, 1);
   assert.equal(event.pid, process.pid);
   assert.equal(event.version, '1.8.2-rc.1');
   assert.equal(event.phase, 'start');
@@ -81,6 +82,7 @@ test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) =
   const line = readFileSync(file, 'utf8');
   assert.equal(JSON.parse(line).phase, 'ok');
   assert.equal(JSON.parse(line).started_at, event.started_at);
+  assert.equal(JSON.parse(line).launch_seq, event.launch_seq);
   assert.ok(!line.includes('SECRET') && !line.includes('exfiltration'));
   const recent = readRecentLaunch(file);
   assert.equal(recent.launch_id, event.launch_id);
@@ -179,6 +181,7 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   const tampered = JSON.stringify({
     ...record,
     started_at: 'PRIVATE_START',
+    launch_seq: 'PRIVATE_SEQ',
     reason: 'SECRET',
     code: 'desktop.SECRET',
     url: 'http://SECRET',
@@ -194,12 +197,85 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   assert.equal(recent.lastFailure.stage, 'singleton');
   assert.ok(!JSON.stringify(recent).includes('SECRET'));
   assert.equal(recent.stages.at(-1).started_at, undefined);
+  assert.equal(recent.stages.at(-1).launch_seq, undefined);
+});
+
+test('diagnosis follows persisted launch order after the wall clock rolls back', (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: Date.parse('2026-12-04T01:00:00.000Z'),
+  });
+  const { home, log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const first = readRecentLaunch(file).stages[0];
+
+  t.mock.timers.setTime(Date.parse('2026-12-04T00:00:00.000Z'));
+  const contender = createLaunchLogger();
+  contender.setDataHome(home);
+  contender.start('singleton', 'version_lock')('fail', {
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
+  const failed = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  log.start('dsh_exit')('exit', { reason: 'dsh_restart' });
+
+  assert.ok(failed.started_at < first.started_at);
+  assert.equal(failed.launch_seq, first.launch_seq + 1);
+  const rows = readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  for (const row of rows) {
+    const attempt = row.launch_id === first.launch_id ? first : failed;
+    assert.equal(row.launch_seq, attempt.launch_seq);
+  }
+  assert.equal(rows.at(-1).launch_id, first.launch_id);
+  assert.equal(rows.at(-1).reason, 'dsh_restart');
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, failed.launch_id);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'singleton',
+    reason: 'instance_running',
+    code: 'desktop.in_use',
+  });
+});
+
+test('same-millisecond launches keep sequence order when the older start leaves the tail', (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: Date.parse('2026-12-04T00:00:00.000Z'),
+  });
+  const { home, log, file } = fixture(t);
+  log.start('singleton', 'version_lock')('ok');
+  const old = readRecentLaunch(file).stages[0];
+  fs.appendFileSync(file, '\n'.repeat(LAUNCH_LOG_MAX_BYTES / 2));
+  assert.equal(readRecentLaunch(file), null);
+
+  const contender = createLaunchLogger();
+  contender.setDataHome(home);
+  contender.start('launch_failed')('fail', { reason: 'lock_busy' });
+  const failed = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  log.start('dsh_exit')('exit', { reason: 'dsh_restart' });
+
+  assert.equal(failed.started_at, old.started_at);
+  assert.equal(failed.launch_seq, old.launch_seq + 1);
+  const recent = readRecentLaunch(file);
+  assert.deepEqual(recent.stages, [failed]);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'lock_busy',
+  });
 });
 
 test('a running older attempt with an expired start record cannot hide a newer failure', (t) => {
   const { log, file } = fixture(t);
   log.start('singleton', 'version_lock')('ok');
   const first = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]);
+  delete first.launch_seq;
   const old = {
     ...first,
     ts: '2026-12-04T00:00:00.000Z',
@@ -246,6 +322,7 @@ test('startup diagnosis still orders records from launchers without started_at',
   log.start('singleton', 'version_lock')('ok');
   const first = JSON.parse(readFileSync(file, 'utf8').split('\n')[0]);
   delete first.started_at;
+  delete first.launch_seq;
   const current = {
     ...first,
     launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
@@ -273,6 +350,7 @@ test('a newer attempt without its lock start is recovered from the active log', 
   newer.start('launch_failed')('fail', { reason: 'unexpected_failure' });
   const recent = readRecentLaunch(file);
   assert.notEqual(recent.launch_id, old);
+  assert.equal(recent.stages[0].launch_seq, 2);
   assert.deepEqual(recent.lastFailure, {
     stage: 'launch_failed',
     reason: 'unexpected_failure',
@@ -287,6 +365,7 @@ for (const missing of [true, false]) {
     const next = {
       ...JSON.parse(readFileSync(file, 'utf8').split('\n')[0]),
       launch_id: 'f951db43-1541-493d-97c4-9494adcbc877',
+      launch_seq: 2,
       stage: 'launch_failed',
       phase: 'fail',
       reason: 'unexpected_failure',
