@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Readable } from 'node:stream';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { request, send } from './http-fixture.js';
+import fs, { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer, request as httpRequest } from 'node:http';
@@ -12,6 +13,149 @@ import {
 import { createSettingsStore } from '../../src/settings/store.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
 import { createConnectionDiagnostics } from '../../src/local/diagnostic-events.js';
+import { createConnectRuntime } from '../../src/local/runtime.js';
+import { brokerFixture } from '../broker-fixture.js';
+import { unzip } from '../diagnostic-zip-fixture.js';
+
+test('the settings probe feeds the desktop diagnostic export using the running DSH version', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-probe-export-'));
+  const env = ['DSH_VERSION', 'DSH_CLIENT_VERSION'].map((name) => [
+    name,
+    process.env[name],
+  ]);
+  t.after(async () => {
+    for (const [name, value] of env) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  for (const [name] of env) delete process.env[name];
+  const desktopRoot = join(dir, 'installed');
+  const running = join(desktopRoot, 'versions', 'desktop-old');
+  const runtimeDir = join(running, 'auriga', 'runtime');
+  await mkdir(runtimeDir, { recursive: true });
+  const desktopRuntime = join(runtimeDir, 'update.mjs');
+  await writeFile(desktopRuntime, '');
+  await writeFile(
+    join(desktopRoot, 'install.json'),
+    JSON.stringify({ current: 'desktop-new' }),
+  );
+  const manifest = join(running, 'manifest.json');
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      bundleVersion: '1.2.3',
+      upstream: { name: '@deepseek-ai/dsh', version: '0.2.1-rc.3' },
+      plugin: { name: 'auriga-dsh', version: '0.1.17' },
+    }),
+  );
+  const origin = 'https://platform.example.com';
+  const connection = brokerFixture();
+  const call = connection.ipc.call;
+  let available = false,
+    fail = false,
+    probeCalls = 0;
+  connection.ipc.call = async (command) => {
+    if (command.call?.operation !== 'provider_diagnostic') return call(command);
+    probeCalls++;
+    return {
+      requestId: command.requestId,
+      operation: command.call.operation,
+      ...(fail
+        ? {
+            error: {
+              code: 'common.unavailable',
+              retryable: true,
+              upstreamStatus: 503,
+            },
+          }
+        : { output: { statusCode: 200, body: { available } } }),
+    };
+  };
+  const runtime = await createConnectRuntime({
+    config: { platformOrigin: origin },
+    directory: join(dir, 'runtime'),
+    connection,
+    ctx: {},
+  });
+  t.after(() => runtime.close());
+  const handler = createSettingsHandler({
+    store: await createSettingsStore(join(dir, 'settings')),
+    auth: { requestRejection() {} },
+    activeOrigin: origin,
+    diagnosticRuntime: () => runtime,
+    diagnosticPaths: {
+      plugin: join(dir, 'logs'),
+      dataHome: dir,
+      desktopRoot,
+      desktopRuntime,
+    },
+  });
+  const post = (path, body) =>
+    request(path, {
+      method: 'POST',
+      origin: 'http://localhost:3000',
+      body,
+      headers: { 'content-type': 'application/json', 'x-auriga-settings': '1' },
+    });
+  const testOrigin = async (platformOrigin) =>
+    JSON.parse((await send(handler, post('test', { platformOrigin }))).body);
+  const exportSnapshot = async () => {
+    const download = await send(handler, post('diagnostics/export', {}));
+    assert.equal(download.status, 200);
+    return JSON.parse(unzip(download.body).get('diagnostics-snapshot.json'));
+  };
+  assert.deepEqual(await testOrigin('https://different.example.com'), {
+    reachable: false,
+    reason: 'unavailable',
+  });
+  assert.equal(probeCalls, 0);
+  assert.deepEqual(await testOrigin(origin), { reachable: true });
+  const view = JSON.parse((await send(handler, request('state'))).body);
+  assert.equal(view.linkHealth, 'degraded');
+  assert.equal(view.lastFailure.reason, 'provider_not_ready');
+  const opened = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const open = fs.open;
+  let held = false;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    if (path === manifest && !held) {
+      held = true;
+      opened.resolve();
+      await release.promise;
+    }
+    return open(path, ...args);
+  });
+  syncBuiltinESMExports();
+  const previousDownload = exportSnapshot();
+  let freshDownload;
+  try {
+    await opened.promise;
+    available = true;
+    assert.deepEqual(await testOrigin(origin), { reachable: true });
+    freshDownload = exportSnapshot();
+  } finally {
+    release.resolve();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  const degraded = await previousDownload;
+  assert.equal(degraded.linkHealth, 'degraded');
+  assert.equal(degraded.lastFailure.reason, 'provider_not_ready');
+  assert.equal(degraded.lastFailure.correlation_id, view.lastFailure.traceId);
+  assert.equal(degraded.versions.client, '0.2.1-rc.3');
+  assert.equal(degraded.versions.desktop, '1.2.3');
+  assert.equal((await freshDownload).linkHealth, 'healthy');
+  fail = true;
+  assert.deepEqual(await testOrigin(origin), {
+    reachable: false,
+    reason: 'http',
+    status: 503,
+  });
+  assert.equal((await exportSnapshot()).linkHealth, 'degraded');
+  assert.equal(probeCalls, 3);
+});
 
 test('settings diagnostics exposes a bounded summary and only downloads for an admitted same-origin write', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-diagnostics-'));
@@ -479,37 +623,6 @@ test('plain HTTP ingress accepts trusted external HTTPS origin, never forwarded 
   }
 });
 
-function request(path, { method = 'GET', origin, body, headers = {} } = {}) {
-  const req = Readable.from(
-    body === undefined ? [] : [Buffer.from(JSON.stringify(body))],
-  );
-  Object.assign(req, {
-    method,
-    url: '/auriga/settings/' + path,
-    headers: {
-      host: 'localhost:3000',
-      ...(origin ? { origin } : {}),
-      ...headers,
-    },
-  });
-  req.rawHeaders = Object.entries(req.headers).flat();
-  return req;
-}
-async function send(handler, req) {
-  const res = {
-    status: 0,
-    body: '',
-    writeHead(code, headers) {
-      this.status = code;
-      this.headers = headers;
-    },
-    end(body) {
-      this.body = body;
-    },
-  };
-  await handler(req, res);
-  return res;
-}
 test('settings route rejects missing native capability, unauthenticated, cross-origin and non-JSON writes', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-route-'));
   try {

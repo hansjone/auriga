@@ -2,11 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createShellState } from './shell-state.js';
-import {
-  createConnectionDiagnostics,
-  diagnosticId,
-  elapsedMs,
-} from './diagnostic-events.js';
+import { createConnectionDiagnostics, elapsedMs } from './diagnostic-events.js';
 import { localFailureDiagnostic } from './diagnostic.js';
 
 const unavailable = (code = 'common.unavailable') =>
@@ -545,13 +541,6 @@ export async function createBroker({
           result.operation !== operation
         )
           throw unavailable('common.conflict');
-        const trace = diagnosticId(result.error?.trace_id ?? result.trace_id);
-        const correlation =
-          diagnosticId(
-            result.error?.correlation_id ??
-              result.error?.correlationId ??
-              result.correlation_id,
-          ) ?? command.requestId;
         if (result.error)
           diagnostics.record(
             'WARN',
@@ -564,8 +553,7 @@ export async function createBroker({
               status: result.error.upstreamStatus,
               retryable: result.error.retryable === true,
               duration_ms: elapsedMs(started),
-              trace_id: trace,
-              correlation_id: correlation,
+              correlation_id: command.requestId,
             },
             30000,
           );
@@ -604,8 +592,7 @@ export async function createBroker({
           throw Object.assign(unavailable(result.error.code), {
             status: result.error.upstreamStatus,
             retryable: result.error.retryable,
-            traceId: trace,
-            correlationId: correlation,
+            correlationId: command.requestId,
             ...(result.error.rule ? { rule: result.error.rule } : {}),
           });
         return result.output;

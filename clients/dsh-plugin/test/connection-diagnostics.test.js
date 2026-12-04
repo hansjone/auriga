@@ -9,6 +9,12 @@ import { createBroker } from '../src/local/broker.js';
 import { createConnectionDiagnostics } from '../src/local/diagnostic-events.js';
 import { createShellState } from '../src/local/shell-state.js';
 import { bindLocalUacProof } from '../src/local/uac/platform-proof.js';
+import { createSettingsHandler } from '../src/settings/host.js';
+import { createSettingsStore } from '../src/settings/store.js';
+import { operations, validate } from './broker-fixture.js';
+import { request, send } from './settings/http-fixture.js';
+import { harness, nodes, text } from './settings/view-fixture.js';
+import { unzip } from './diagnostic-zip-fixture.js';
 import {
   installObservability,
   logDirectory,
@@ -52,26 +58,28 @@ test('broker emits IPC lifecycle, transition, timeouts and server failures witho
   const diagnostics = createConnectionDiagnostics();
   const snapshot = snapshots();
   const correlation = randomUUID();
-  const trace = 'cafe'.repeat(8);
   const secret = 'fixture-private-value';
   let reply = snapshot(),
     listener,
     subscribeId,
+    businessRequestId,
     timeout = false;
   const broker = await createBroker({
     diagnostics,
-    operations: [{ operation: 'provider_diagnostic' }],
-    validate() {},
+    operations,
+    validate,
     ipc: {
       async call(command) {
         if (command.action === 'snapshot')
           return {
+            protocolVersion: 1,
             requestId: command.requestId,
             type: 'snapshot',
             snapshot: reply,
           };
         if (timeout)
           throw Object.assign(new Error(secret), { code: 'ETIMEDOUT' });
+        businessRequestId ??= command.requestId;
         return {
           requestId: command.requestId,
           operation: command.call.operation,
@@ -79,28 +87,79 @@ test('broker emits IPC lifecycle, transition, timeouts and server failures witho
             code: 'common.unavailable',
             retryable: true,
             upstreamStatus: 503,
-            trace_id: trace,
-            correlation_id: correlation,
-            body: secret,
           },
         };
       },
       subscribe(command, fn) {
         subscribeId = command.requestId;
         listener = fn;
-        fn({ requestId: subscribeId, type: 'snapshot', snapshot: reply });
+        fn({
+          protocolVersion: 1,
+          requestId: subscribeId,
+          type: 'snapshot',
+          snapshot: reply,
+        });
       },
       close() {},
     },
   });
   t.after(() => broker.close());
   for (let i = 0; i < 3; i++)
-    await assert.rejects(
-      broker.call('provider_diagnostic', { token: secret }),
-      { code: 'common.unavailable' },
-    );
+    await assert.rejects(broker.call('provider_diagnostic', {}), {
+      code: 'common.unavailable',
+    });
+  const handler = createSettingsHandler({
+    store: await createSettingsStore(join(root, 'settings')),
+    auth: { requestRejection() {} },
+    activeOrigin: '',
+    diagnosticRuntime: () => ({
+      diagnostics: () => ({
+        authState: 'authenticated',
+        linkHealth: 'degraded',
+        ...diagnostics.snapshot(),
+      }),
+      reportHandoff() {},
+    }),
+    diagnosticPaths: {
+      plugin: logDirectory(),
+      dataHome: root,
+      desktopRoot: '',
+    },
+  });
+  const response = await send(handler, request('state'));
+  assert.equal(response.status, 200);
+  assert.equal(
+    JSON.parse(response.body).lastFailure.traceId,
+    businessRequestId,
+  );
+  const view = harness(async (url) => {
+    if (url.endsWith('/settings/state')) return new Response(response.body);
+    if (url.endsWith('/shell/status'))
+      return Response.json({ loggedIn: false });
+    return Response.json({ available: false });
+  }, 'en');
+  t.after(() => view.dispose());
+  view.render();
+  await nextTurn();
+  const panel = nodes(view.render()).find(
+    (node) => node.props['aria-label'] === 'Diagnostics',
+  );
+  assert.ok(text(panel).includes(businessRequestId));
+  const download = await send(
+    handler,
+    request('diagnostics/export', {
+      method: 'POST',
+      origin: 'http://localhost:3000',
+      headers: { 'content-type': 'application/json', 'x-auriga-settings': '1' },
+    }),
+  );
+  assert.equal(download.status, 200);
+  const exported = JSON.parse(
+    unzip(download.body).get('diagnostics-snapshot.json'),
+  );
+  assert.equal(exported.lastFailure.correlation_id, businessRequestId);
   timeout = true;
-  await assert.rejects(broker.call(secret, {}), { code: 'ETIMEDOUT' });
+  await assert.rejects(broker.call('profile_read', {}), { code: 'ETIMEDOUT' });
   timeout = false;
   reply = {
     ...snapshot('unreachable', 2),
@@ -108,7 +167,12 @@ test('broker emits IPC lifecycle, transition, timeouts and server failures witho
     loginError: { code: secret, correlationId: correlation },
   };
   for (let i = 0; i < 3; i++)
-    listener({ requestId: subscribeId, type: 'changed', snapshot: reply });
+    listener({
+      protocolVersion: 1,
+      requestId: subscribeId,
+      type: 'changed',
+      snapshot: reply,
+    });
   listener(null);
   reply = snapshot('authenticated', 3);
   await broker.state.connect();
@@ -149,17 +213,30 @@ test('broker emits IPC lifecycle, transition, timeouts and server failures witho
       errors[0].action,
       errors[0].status,
       errors[0].retryable,
-      errors[0].trace_id,
+      errors[0].correlation_id,
     ],
-    ['provider_diagnostic', 503, true, trace],
+    ['provider_diagnostic', 503, true, businessRequestId],
   );
   assert.ok(Number.isInteger(errors[0].duration_ms));
+  assert.throws(
+    () =>
+      validate('ShellAuthBusinessResult', {
+        requestId: businessRequestId,
+        operation: 'provider_diagnostic',
+        error: {
+          code: 'common.unavailable',
+          retryable: true,
+          correlation_id: businessRequestId,
+        },
+      }),
+    { code: 'common.validation_failed' },
+  );
   assert.ok(
     records.some(
       (event) =>
         event.stage === 'ipc_request' &&
         event.reason === 'timeout' &&
-        event.action === 'unknown',
+        event.action === 'profile_read',
     ),
   );
   assert.ok(

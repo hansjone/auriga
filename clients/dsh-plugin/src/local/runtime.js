@@ -16,7 +16,11 @@ import { desktopUpdater, desktopStartupFailure } from './desktop.js';
 import { createVault } from './vault.js';
 import { revokeLegacyCredentials } from './legacy-revocation.js';
 import { createBroker } from './broker.js';
-import { BrokerStartupError, localFailureDiagnostic } from './diagnostic.js';
+import {
+  BrokerStartupError,
+  diagnosticStatus,
+  localFailureDiagnostic,
+} from './diagnostic.js';
 import {
   createConnectionDiagnostics,
   elapsedMs,
@@ -724,6 +728,80 @@ export async function createConnectRuntime({
         'auriga: enterprise task lifetime',
       );
     });
+  /** @param {{signal?:AbortSignal,check?:()=>void}} [options] */
+  async function probeProvider({ signal, check } = {}) {
+    const started = performance.now();
+    const authorization = broker.state.authorization?.();
+    const stillCurrent = () =>
+      !closed && broker.state.authorization?.() === authorization;
+    let result;
+    try {
+      result = await broker.call('provider_diagnostic', {});
+    } catch (error) {
+      signal?.throwIfAborted();
+      check?.();
+      if (stillCurrent()) {
+        const { category, code } = localFailureDiagnostic(error);
+        const failure =
+          /** @type {{status?:number,correlationId?:string}|null} */ (error);
+        const status = diagnosticStatus(failure?.status);
+        const health = status ? 'degraded' : 'unavailable';
+        observeLink(health);
+        if (status)
+          probeEvidence = {
+            reachable: true,
+            lastSuccessAt: new Date().toISOString(),
+          };
+        diagnostics.record(
+          'WARN',
+          'runtime',
+          'provider_diagnostic',
+          {
+            state: health,
+            reason: category,
+            code,
+            status,
+            correlation_id: failure?.correlationId,
+            duration_ms: elapsedMs(started),
+          },
+          30000,
+        );
+      }
+      throw error;
+    }
+    check?.();
+    signal?.throwIfAborted();
+    if (!stillCurrent()) return result;
+    const status = diagnosticStatus(result.statusCode);
+    const available = result.body?.available;
+    const reason =
+      !status || status < 200 || status >= 300
+        ? 'provider_http_error'
+        : typeof available !== 'boolean'
+          ? 'provider_invalid_response'
+          : !available
+            ? 'provider_not_ready'
+            : undefined;
+    probeEvidence = {
+      reachable: true,
+      lastSuccessAt: new Date().toISOString(),
+    };
+    observeLink(reason ? 'degraded' : 'healthy');
+    if (reason)
+      diagnostics.record(
+        'WARN',
+        'runtime',
+        'provider_diagnostic',
+        {
+          state: 'degraded',
+          reason,
+          status,
+          duration_ms: elapsedMs(started),
+        },
+        30000,
+      );
+    return result;
+  }
   const runtime = {
     baseTools: {
       generation: () => key,
@@ -765,30 +843,9 @@ export async function createConnectRuntime({
         signal.throwIfAborted();
         if (path !== DIAGNOSTIC_PATH) return refuse('common.validation_failed');
         const check = broker.state.fence();
-        const started = performance.now();
         try {
-          const result = await broker.call('provider_diagnostic', {});
-          check();
-          signal.throwIfAborted();
-          probeEvidence = {
-            reachable: true,
-            lastSuccessAt: new Date().toISOString(),
-          };
-          const available = result.body.available === true;
-          observeLink(available ? 'healthy' : 'degraded');
-          if (!available)
-            diagnostics.record(
-              'WARN',
-              'runtime',
-              'provider_diagnostic',
-              {
-                state: 'degraded',
-                reason: 'provider_not_ready',
-                status: result.statusCode,
-                duration_ms: elapsedMs(started),
-              },
-              30000,
-            );
+          const result = await probeProvider({ signal, check });
+          const available = result.body?.available === true;
           return {
             httpStatus: result.statusCode,
             apiReady: available,
@@ -796,35 +853,12 @@ export async function createConnectRuntime({
           };
         } catch (error) {
           signal.throwIfAborted();
-          const { category, code } = localFailureDiagnostic(error);
-          const { status, traceId, correlationId } = /** @type {any} */ (
-            error ?? {}
-          );
-          const health = Number.isInteger(status) ? 'degraded' : 'unavailable';
-          diagnostics.record(
-            'WARN',
-            'runtime',
-            'provider_diagnostic',
-            {
-              state: health,
-              reason: category,
-              code,
-              status,
-              trace_id: traceId,
-              correlation_id: correlationId,
-              duration_ms: elapsedMs(started),
-            },
-            30000,
-          );
           check();
-          observeLink(health);
-          if (!Number.isInteger(status) || status < 100 || status > 599)
-            throw error;
+          const status = diagnosticStatus(
+            /** @type {{status?:number}} */ (error)?.status,
+          );
+          if (!status) throw error;
           const reason = connectionReason(error);
-          probeEvidence = {
-            reachable: true,
-            lastSuccessAt: new Date().toISOString(),
-          };
           return {
             httpStatus: status,
             apiReady: false,
@@ -836,6 +870,7 @@ export async function createConnectRuntime({
     config,
     broker,
     desktop,
+    probeProvider,
     diagnostics() {
       const s = broker.state.current();
       return {

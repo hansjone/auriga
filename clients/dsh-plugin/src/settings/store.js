@@ -47,14 +47,19 @@ export function normalizeOrigin(input) {
 
 /** Probe only the current shell installation through its fixed operation.
  * A provider response proves reachability, without granting platform authority.
- * @param {string} origin @param {{origin?:string,broker?:any}} [connection] */
+ * @param {string} origin @param {{origin?:string,broker?:any,probeProvider?:()=>Promise<any>}} [connection] */
 export async function probe(origin, connection = {}) {
   const platform = normalizeOrigin(origin);
-  if (platform !== connection.origin || !connection.broker)
+  if (
+    platform !== connection.origin ||
+    !(connection.probeProvider || connection.broker)
+  )
     return { reachable: false, reason: 'unavailable' };
-  const { broker } = connection;
+  const { broker, probeProvider } = connection;
   try {
-    const response = await broker.call('provider_diagnostic', {});
+    const response = await (probeProvider
+      ? probeProvider()
+      : broker.call('provider_diagnostic', {}));
     if (response.statusCode < 200 || response.statusCode >= 300)
       return { reachable: false, reason: 'http', status: response.statusCode };
     return typeof response.body?.available === 'boolean'

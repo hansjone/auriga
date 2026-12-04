@@ -8,19 +8,15 @@ import { createPrivateSkills } from '../resources/private-skills.js';
 import {
   createDiagnosticBundle,
   diagnosticDirectories,
+  desktopDiagnosticVersions,
 } from '../observability/bundle.js';
+import { diagnosticVersion } from '../observability/bundle-record.js';
 import { mask } from '../observability/index.js';
 import { handoffReasons } from '../local/diagnostic-events.js';
 const pkg = createRequire(import.meta.url)('../../package.json');
 
-/** @typedef {Pick<Awaited<ReturnType<typeof import('../local/runtime.js').createConnectRuntime>>, 'diagnostics'|'reportHandoff'>} DiagnosticRuntime */
-
-/** @param {unknown} value */
-const version = (value) =>
-  typeof value === 'string' &&
-  /^v?\d{1,5}(?:\.\d{1,5}){1,3}(?:[-+][a-z\d.-]{1,32})?$/i.test(value)
-    ? value
-    : null;
+/** @typedef {Awaited<ReturnType<typeof import('../local/runtime.js').createConnectRuntime>>} ConnectRuntime */
+/** @typedef {Pick<ConnectRuntime, 'diagnostics'|'reportHandoff'> & Partial<Pick<ConnectRuntime, 'probeProvider'>>} DiagnosticRuntime */
 
 /** Only installation/renderer configuration may supply this value, never a request
  * header or saved platform preference. Reject normalization and non-origin URLs.
@@ -165,7 +161,7 @@ export function createSettingsHandler({
     durationMs: duration_ms,
   });
   const snapshot = () => {
-    const { recentEvents, lastFailure } = liveDiagnostics();
+    const { linkHealth, recentEvents, lastFailure } = liveDiagnostics();
     return {
       ...store.snapshot(),
       ...(desktop?.() ? { desktop: desktop().status() } : {}),
@@ -175,6 +171,7 @@ export function createSettingsHandler({
         typeof activeOrigin === 'function' ? activeOrigin() : activeOrigin,
       deviceName,
       logDirectory,
+      linkHealth,
       recentEvents: recentEvents.slice(0, 10).map(summary),
       lastFailure: lastFailure ? summary(lastFailure) : null,
       exportAvailable: true,
@@ -185,7 +182,7 @@ export function createSettingsHandler({
         : {}),
     };
   };
-  /** @type {ReturnType<typeof createDiagnosticBundle>|undefined} */ let exportFlight;
+  /** @type {{key:string, bundle:ReturnType<typeof createDiagnosticBundle>}|undefined} */ let exportFlight;
   return async (
     /** @type {import('node:http').IncomingMessage} */ req,
     /** @type {import('node:http').ServerResponse} */ res,
@@ -294,24 +291,44 @@ export function createSettingsHandler({
           diagnosticRuntime?.()?.reportHandoff(handoff);
           return json(200, {});
         }
-        exportFlight ??= createDiagnosticBundle({
-          directories,
-          snapshot: {
-            ...liveDiagnostics(),
-            versions: {
-              plugin: pkg.version,
-              client: version(process.env.DSH_VERSION),
-              desktop: version(desktop?.()?.status().currentVersion),
-              node: process.version,
-            },
-            platform: process.platform,
-            arch: process.arch,
-            mode,
-          },
-        }).finally(() => {
-          exportFlight = undefined;
-        });
-        const { zip, bundleId, filename } = await exportFlight;
+        // Keep one archive build in flight. A probe that changed the snapshot
+        // must not reuse a download that was already being assembled.
+        const current = liveDiagnostics();
+        const key = JSON.stringify(current);
+        while (exportFlight && exportFlight.key !== key)
+          await exportFlight.bundle.catch(() => {});
+        exportFlight ??= {
+          key,
+          bundle: desktopDiagnosticVersions(directories)
+            .then((installed) =>
+              createDiagnosticBundle({
+                directories,
+                snapshot: {
+                  ...current,
+                  versions: {
+                    plugin: pkg.version,
+                    client:
+                      diagnosticVersion(process.env.DSH_VERSION) ??
+                      diagnosticVersion(process.env.DSH_CLIENT_VERSION) ??
+                      installed.client ??
+                      null,
+                    desktop:
+                      installed.desktop ??
+                      diagnosticVersion(desktop?.()?.status().currentVersion) ??
+                      null,
+                    node: process.version,
+                  },
+                  platform: process.platform,
+                  arch: process.arch,
+                  mode,
+                },
+              }),
+            )
+            .finally(() => {
+              exportFlight = undefined;
+            }),
+        };
+        const { zip, bundleId, filename } = await exportFlight.bundle;
         res.writeHead(200, {
           'content-type': 'application/zip',
           'content-disposition': `attachment; filename="${filename}"`,
@@ -535,6 +552,7 @@ export function createSettingsHandler({
                 ? activeOrigin()
                 : activeOrigin,
             broker: broker?.(),
+            probeProvider: diagnosticRuntime?.()?.probeProvider,
           }),
         );
       }

@@ -1,56 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { crc32 } from 'node:zlib';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { unzip } from './diagnostic-zip-fixture.js';
+import fs, {
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createDiagnosticBundle,
   diagnosticDirectories,
 } from '../src/observability/bundle.js';
-
-function unzip(zip) {
-  const end = zip.length - 22;
-  assert.equal(zip.readUInt32LE(end), 0x06054b50);
-  const directory = zip.readUInt32LE(end + 16);
-  assert.equal(directory + zip.readUInt32LE(end + 12), end);
-  const count = zip.readUInt16LE(end + 10);
-  assert.equal(zip.readUInt16LE(end + 8), count);
-  const entries = new Map();
-  let offset = directory;
-  for (let i = 0; i < count; i++) {
-    assert.equal(zip.readUInt32LE(offset), 0x02014b50);
-    const local = zip.readUInt32LE(offset + 42);
-    assert.equal(zip.readUInt32LE(local), 0x04034b50);
-    assert.equal(zip.readUInt16LE(local + 8), 0);
-    const nameLength = zip.readUInt16LE(offset + 28);
-    const filename = zip.toString(
-      'ascii',
-      offset + 46,
-      offset + 46 + nameLength,
-    );
-    assert.equal(
-      zip.toString('ascii', local + 30, local + 30 + nameLength),
-      filename,
-    );
-    assert.equal(zip.readUInt16LE(local + 26), nameLength);
-    const size = zip.readUInt32LE(offset + 24);
-    assert.equal(size, zip.readUInt32LE(local + 22));
-    assert.equal(size, zip.readUInt32LE(offset + 20));
-    const body = zip.subarray(
-      local + 30 + nameLength,
-      local + 30 + nameLength + size,
-    );
-    assert.equal(crc32(body), zip.readUInt32LE(local + 14));
-    assert.equal(crc32(body), zip.readUInt32LE(offset + 16));
-    assert.ok(!entries.has(filename));
-    entries.set(filename, body);
-    offset += 46 + nameLength;
-  }
-  assert.equal(offset, end);
-  return entries;
-}
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'auriga-diag-bundle-'));
@@ -81,10 +47,19 @@ test('bundle archives bounded tails and rotations for multiple sources with vali
     'hidden-upstream',
     'hidden-stack',
     'eyJhbGciOiJIUzI1NiJ9.fixture.signature',
+    'k4BzT9P4YWL6Q7',
+    'hidden-relative-credential',
+    'hidden-opaque-payload',
   ];
   const record =
     JSON.stringify({
       message: `tail marker ${secrets[8]} Bearer ${secrets[1]}\nCookie: sid=${secrets[2]}\n-----BEGIN PRIVATE KEY-----\n${secrets[4]}\n-----END PRIVATE KEY-----`,
+      ts: '2026-12-04T08:30:00.000Z',
+      stage: 'ipc_business',
+      state: 'unavailable',
+      action: secrets[9],
+      reason: '/api/check?auth=' + secrets[10],
+      phase: { response: { data: secrets[11] } },
       password: secrets[0],
       accessToken: secrets[3],
       detail: `https://test.invalid/path?arg=${secrets[5]}`,
@@ -95,15 +70,29 @@ test('bundle archives bounded tails and rotations for multiple sources with vali
   await Promise.all([
     writeFile(
       join(dirs.plugin, 'auriga-dsh-0.jsonl'),
-      '{"message":"old-marker"}\n' + filler.repeat(220) + record,
+      '{"stage":"broker_ready"}\n' + filler.repeat(220) + record,
     ),
     writeFile(
       join(dirs.plugin, 'auriga-dsh-0.jsonl.1'),
-      '{"message":"rotated-plugin"}\n',
+      '{"message":"Cloud connection diagnostic","stage":"ipc_connection"}\n',
     ),
     writeFile(
       join(dirs.desktop, 'desktop-launch.jsonl'),
-      '{"message":"desktop-started"}\n',
+      '{"event":"launcher_started"}\n',
+    ),
+    writeFile(
+      join(dirs.desktop, 'desktop-tray.log'),
+      '2026-12-04 09:01:00 launcher start failed: C:\\Users\\secret-tray\\launcher.exe\n' +
+        '2026-12-04 09:01:01 [stderr] Bearer hidden-tray-token\n' +
+        '2026-12-04 09:01:02 http://127.0.0.1:12721/?token=hidden-tray-url\n',
+    ),
+    writeFile(
+      join(dirs.desktop, 'desktop-tray.log.1'),
+      '2026-12-04 08:59:00 launcher exited 37\n',
+    ),
+    writeFile(
+      join(dirs.desktop, 'desktop-tray.log.old'),
+      '2026-12-04 08:00:00 platform authenticated hidden-platform-reason\n',
     ),
     writeFile(
       join(dirs.desktopRoot, 'desktop-update.log.1'),
@@ -136,19 +125,58 @@ test('bundle archives bounded tails and rotations for multiple sources with vali
     assert.ok(bytes <= 2 * 1024 * 1024);
   }
   const plugin = files.get('plugin-logs/auriga-dsh-0.jsonl').toString();
-  assert.match(plugin, /tail marker/);
-  assert.doesNotMatch(plugin, /old-marker/);
-  plugin
-    .trim()
-    .split('\n')
-    .forEach((line) => JSON.parse(line));
+  assert.deepEqual(JSON.parse(plugin), {
+    ts: '2026-12-04T08:30:00.000Z',
+    stage: 'ipc_business',
+    state: 'unavailable',
+  });
   for (const [name, content] of [
-    ['plugin-logs/auriga-dsh-0.jsonl.1', 'rotated-plugin'],
-    ['desktop-launch.jsonl', 'desktop-started'],
+    ['plugin-logs/auriga-dsh-0.jsonl.1', 'ipc_connection'],
+    ['desktop-launch.jsonl', 'launcher_started'],
     ['desktop-update.log.1', 'prepare-failed'],
     ['uac-steps/auriga-shell-auth.jsonl', 'token_verify'],
   ])
     assert.ok(files.get(name).toString().includes(content));
+  const parseTray = (name) =>
+    files.get(name).toString().trim().split('\n').map(JSON.parse);
+  assert.deepEqual(parseTray('desktop-tray.log'), [
+    {
+      ts: '2026-12-04 09:01:00',
+      level: 'WARN',
+      event: 'launcher_error',
+      reason: 'start_failed',
+    },
+    {
+      ts: '2026-12-04 09:01:01',
+      level: 'WARN',
+      event: 'launcher_error',
+      reason: 'stderr',
+    },
+    {
+      ts: '2026-12-04 09:01:02',
+      level: 'INFO',
+      event: 'launcher_started',
+    },
+  ]);
+  assert.deepEqual(parseTray('desktop-tray.log.1'), [
+    {
+      ts: '2026-12-04 08:59:00',
+      level: 'WARN',
+      event: 'launcher_exited',
+      exit_code: 37,
+    },
+  ]);
+  assert.deepEqual(parseTray('desktop-tray.log.old'), [
+    { ts: '2026-12-04 08:00:00', event: 'platform', state: 'authenticated' },
+  ]);
+  assert.ok(
+    [
+      'secret-tray',
+      'hidden-tray-token',
+      'hidden-tray-url',
+      'hidden-platform-reason',
+    ].every((secret) => !bundle.zip.includes(secret)),
+  );
   assert.ok(secrets.every((secret) => !bundle.zip.includes(secret)));
   const snapshot = JSON.parse(files.get('diagnostics-snapshot.json'));
   assert.equal(snapshot.authState, 'authenticated');
@@ -183,7 +211,7 @@ test('bundle omits incomplete records and reports absent and linked sources', as
   }
   await writeFile(
     join(dirs.plugin, 'auriga-dsh-1.jsonl'),
-    '{"stage":"good"}\n{"password":"truncated-private',
+    '{"stage":"ipc_connection"}\n{"password":"truncated-private',
   );
   const files = unzip(
     (await createDiagnosticBundle({ directories: dirs, snapshot: {} })).zip,
@@ -204,7 +232,7 @@ test('bundle omits incomplete records and reports absent and linked sources', as
   );
   assert.equal(
     files.get('plugin-logs/auriga-dsh-1.jsonl').toString(),
-    '{"stage":"good"}\n',
+    '{"stage":"ipc_connection"}\n',
   );
   assert.equal(files.has('desktop-launch.jsonl'), false);
   assert.ok(
@@ -214,4 +242,37 @@ test('bundle omits incomplete records and reports absent and linked sources', as
         !entry.includes('truncated-private'),
     ),
   );
+});
+
+test('bundle rejects a different regular file substituted during the open', async (t) => {
+  const { dirs } = await fixture(t);
+  const target = join(dirs.plugin, 'auriga-dsh-0.jsonl');
+  const substitute = join(dirs.plugin, 'substitute');
+  await writeFile(target, '{"stage":"ipc_connection"}\n');
+  await writeFile(substitute, '{"stage":"provider_diagnostic"}\n');
+  const original = fs.open;
+  let swapped = false;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    if (path === target && !swapped) {
+      swapped = true;
+      await rename(target, join(dirs.plugin, 'previous'));
+      await rename(substitute, target);
+    }
+    return original(path, ...args);
+  });
+  syncBuiltinESMExports();
+  let bundle;
+  try {
+    bundle = await createDiagnosticBundle({ directories: dirs, snapshot: {} });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(swapped, true);
+  const files = unzip(bundle.zip);
+  assert.equal(files.has('plugin-logs/auriga-dsh-0.jsonl'), false);
+  const source = JSON.parse(files.get('manifest.json')).sources.find(
+    ({ source }) => source === 'plugin-logs',
+  );
+  assert.equal(source.status, 'rejected');
 });
