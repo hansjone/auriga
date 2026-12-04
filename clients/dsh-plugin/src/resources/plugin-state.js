@@ -164,7 +164,10 @@ export function pluginState({ home, who }) {
         !revisions.every(
           (key) => Number.isSafeInteger(value[key]) && value[key] >= 0,
         ) ||
-        !exact(value.diagnostic, ['reason', 'trace_id']) ||
+        !(
+          exact(value.diagnostic, ['reason', 'trace_id']) ||
+          exact(value.diagnostic, ['reason', 'stage', 'trace_id'])
+        ) ||
         !validPluginDiagnostic(value.diagnostic)
       )
         refuse('resource.storage_unavailable');
@@ -176,7 +179,7 @@ export function pluginState({ home, who }) {
     failure(value, row) {
       return sameRevision(value, row) ? value.diagnostic : undefined;
     },
-    /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string}} diagnostic */
+    /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string,stage?:string}} diagnostic */
     async writeFailure(row, phase, diagnostic) {
       const packageId = row.resource.identity.packageId;
       const record = {

@@ -1,55 +1,55 @@
 const hints: Record<string, [string, string]> = {
   guardian_missing: [
-    '当前宿主尚无可信 guardian，共享安装暂不可用。请通过 Auriga 桌面启动器打开 DSH 后刷新。',
-    'Shared installation is unavailable until a trusted guardian is present. Open DSH through the Auriga desktop launcher, then refresh.',
+    '当前宿主尚无可信 guardian，共享安装暂不可用。请用 Auriga 桌面启动器打开 DSH 后刷新。',
+    'Shared install needs a trusted guardian. Open DSH via the Auriga desktop launcher, then refresh.',
   ],
   trust_roots_missing: [
-    '签名信任根缺失或不可读。请更新 Auriga 客户端，或请管理员检查资源签名配置后刷新。',
-    'Signature trust roots are missing or unreadable. Update Auriga, or ask an administrator to check resource signing configuration.',
+    '签名信任根缺失或不可读。请更新 Auriga，或请管理员检查资源签名配置后刷新。',
+    'Signature trust roots are missing or unreadable. Update Auriga, or ask an admin to check signing config.',
   ],
   trust_roots_invalid: [
-    '签名信任根配置无效。请联系管理员检查文件格式、kid 是否重复及公钥内容，修复后刷新。',
-    'Signature trust root configuration is invalid. Ask an administrator to check the file format, duplicate key IDs and public keys, then refresh after correcting it.',
+    '签名信任根配置无效。请联系管理员检查格式、kid 与公钥，修复后刷新。',
+    'Signature trust roots are invalid. Ask an admin to check format, key IDs and public keys, then refresh.',
   ],
   signature_invalid: [
-    '资源签名、摘要、撤销或有效期校验失败。请检查本机时间，并联系管理员重新发布或续签此版本。',
-    'Signature, digest, revocation or expiry checks failed. Check your clock and ask an administrator to publish or renew this version.',
+    '资源签名、摘要、撤销或有效期校验失败。请检查本机时间，并联系管理员重新发布或续签。',
+    'Signature, digest, revocation or expiry checks failed. Check your clock and ask an admin to publish or renew.',
   ],
   platform_unreachable: [
-    '平台不可达。请检查平台连接后刷新；安装结果以刷新后的本机状态为准。',
-    'Cannot reach the platform. Check the connection, then refresh to confirm the local installation state.',
+    '平台不可达。请检查连接后刷新；安装结果以刷新后的本机状态为准。',
+    'Cannot reach the platform. Check the connection, then refresh to confirm local state.',
   ],
   storage_unavailable: [
-    '本机资源目录不可用。请确认目录可写且使用本机真实路径，然后刷新。',
-    'Local resource storage is unavailable. Check write access and use a real local filesystem path, then refresh.',
+    '本机资源目录不可用。请确认可写且为真实本机路径，然后刷新。',
+    'Local resource storage is unavailable. Check write access and a real local path, then refresh.',
   ],
   host_busy: [
-    '客户端正在同步共享资源。同步完成后请先确认资源状态，再手动操作；请勿重复提交安装。',
-    'The client is synchronizing shared resources. Check the resource state after synchronization before acting manually; do not repeatedly submit installation.',
+    '客户端正在同步共享资源。完成后先确认状态再操作，请勿重复提交安装。',
+    'The client is syncing shared resources. Confirm state after sync before acting; do not resubmit installs.',
   ],
   state_conflict: [
-    '资源版本或安装状态已变化。请刷新并重新选择要操作的精确版本。',
+    '资源版本或安装状态已变化。请刷新并重新选择精确版本。',
     'The resource version or installation state changed. Refresh and select the exact version again.',
   ],
   runtime_unavailable: [
-    '平台连接尚未就绪。请前往概览完成登录或重新连接后刷新。',
-    'The platform connection is not ready. Sign in or reconnect in Overview, then refresh.',
+    '平台连接尚未就绪。请在概览登录或重连后刷新。',
+    'Platform connection is not ready. Sign in or reconnect in Overview, then refresh.',
   ],
   installer_unavailable: [
     '本机安装组件尚未就绪。请更新客户端并重新打开 Auriga 后刷新。',
-    'The local installer is not ready. Update the client and reopen Auriga, then refresh.',
+    'Local installer is not ready. Update the client, reopen Auriga, then refresh.',
   ],
   unauthenticated: [
     '登录已失效，请重新登录后刷新。',
     'Your sign-in expired. Sign in again, then refresh.',
   ],
   forbidden: [
-    '当前账号或设备没有资源访问权限。请刷新登录凭据后重试，仍失败请联系管理员检查权限和设备状态。',
-    'Your account or device is not authorized to access resources. Refresh your sign-in credentials and retry. If access is still denied, contact an administrator to check permissions and device status.',
+    '当前账号或设备没有资源访问权限。请刷新凭据后重试，仍失败请联系管理员。',
+    'Your account or device is not authorized for resources. Refresh sign-in and retry, or ask an admin.',
   ],
   validation_failed: [
-    '资源数据或请求格式无效。请刷新，仍失败请联系管理员检查客户端与平台版本。',
-    'The resource data or request is invalid. Refresh; if this persists, ask an administrator to check client and platform versions.',
+    '资源数据或请求格式无效。请刷新；仍失败请联系管理员检查版本。',
+    'Resource data or request is invalid. Refresh; if it persists, ask an admin to check versions.',
   ],
   not_found: [
     '此资源或版本已不可用，请刷新资源市场。',
@@ -60,8 +60,8 @@ const hints: Record<string, [string, string]> = {
     'Too many requests. Wait, then refresh manually.',
   ],
   apply_failed: [
-    '本机应用资源失败。请刷新确认安装状态，并检查客户端诊断日志。',
-    'The resource could not be applied locally. Refresh its state and check client diagnostic logs.',
+    '本机应用资源失败。请刷新确认状态，并检查客户端诊断日志。',
+    'Could not apply the resource locally. Refresh its state and check client diagnostic logs.',
   ],
   plugin_install_network: [
     '依赖下载失败，请检查安装源和代理。',
@@ -94,8 +94,8 @@ const hints: Record<string, [string, string]> = {
     'DSH could not confirm plugin activation.',
   ],
   internal_error: [
-    '操作未完成。请刷新确认状态；若仍失败，请将关联编号提供给管理员查询客户端日志。',
-    'The operation did not complete. Refresh its state; if this persists, give the trace ID to an administrator to check client logs.',
+    '操作未完成。请刷新确认状态；仍失败请将关联编号交给管理员查客户端日志。',
+    'Operation did not complete. Refresh its state; if it persists, give the trace ID to an admin for client logs.',
   ],
 };
 export class ResourceDiagnosticError extends Error {
@@ -150,4 +150,38 @@ export function resourceErrorMessage(error: unknown, english: boolean) {
       ? (english ? ' Trace ID: ' : ' 关联编号：') + error.trace
       : '')
   );
+}
+
+/** Card/status headlines: download / verify / install only (gzip budget). */
+const HL = [
+  ['下载失败', 'Download failed'],
+  ['校验失败', 'Verification failed'],
+  ['安装失败', 'Install failed'],
+] as const;
+
+/** Short card/status headline for a recorded plugin install failure. */
+export function pluginFailureHeadline(
+  failure: { reason: string; stage?: string },
+  english: boolean,
+): string {
+  // Prefer reason over prepare-stage so e.g. signature_invalid stays verify
+  // even without stage; unmatched reasons fall through to stage / install.
+  const r = failure.reason;
+  const s = failure.stage;
+  // Distinctive reasons beat stage; internal_error defers to stage.
+  const i =
+    r === 'platform_unreachable'
+      ? 0
+      : r === 'signature_invalid' ||
+          r === 'trust_roots_missing' ||
+          r === 'trust_roots_invalid'
+        ? 1
+        : r && r !== 'internal_error'
+          ? 2
+          : s === 'download'
+            ? 0
+            : s === 'verification' || s === 'trust_roots'
+              ? 1
+              : 2;
+  return HL[i][english ? 1 : 0];
 }
