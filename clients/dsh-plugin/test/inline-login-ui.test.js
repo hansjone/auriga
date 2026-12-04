@@ -1918,10 +1918,19 @@ for (const terminal of [
         platform: 'signed_out',
         csrf: 'shell-csrf',
       };
-      const commands = [];
+      const commands = [],
+        handoffReports = [];
       let shellReads = 0;
       const f = await fixture(
         async (url, init = {}) => {
+          const handoff = String(url).split('/auriga/settings/handoff/')[1];
+          if (handoff) {
+            assert.equal(init.method, 'POST');
+            assert.equal(init.headers['x-auriga-settings'], '1');
+            assert.deepEqual(JSON.parse(init.body), {});
+            handoffReports.push(handoff);
+            return { ok: true };
+          }
           if (String(url).endsWith('/auriga/uac/poll')) {
             uac = {
               ...uac,
@@ -1997,6 +2006,15 @@ for (const terminal of [
         assert.equal(timer(800), undefined);
         assert.equal(timer(12000), undefined);
         assert.ok(timer(4000));
+        assert.deepEqual(handoffReports, [
+          terminal === 'connected'
+            ? 'exchange_completed'
+            : terminal === 'timeout'
+              ? 'followup_elapsed'
+              : terminal === 'stale status'
+                ? 'followup_cancelled'
+                : 'exchange_failed',
+        ]);
         const [final, recoveryActions] = await cloudStatus();
         assert.doesNotMatch(final, /Connecting to the platform automatically/);
         if (terminal === 'connected') assert.equal(final, 'Connected');

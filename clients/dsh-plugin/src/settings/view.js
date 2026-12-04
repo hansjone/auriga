@@ -22,6 +22,17 @@ const messages = {
     navConsent: '同意策略',
     navDiagnostics: '诊断信息',
     diagnosticsHint: '用于排查连接与运行状态的只读信息',
+    pluginLogDirectory: '插件日志目录',
+    desktopLogDirectory: '桌面日志目录',
+    lastConnectionFailure: '最近故障',
+    noConnectionFailure: '暂无异常',
+    recentConnectionEvents: '最近连接事件',
+    noConnectionEvents: '暂无连接事件',
+    diagnosticTraceId: '关联编号 / Trace ID',
+    exportDiagnostics: '导出诊断包',
+    exportingDiagnostics: '正在生成诊断包…',
+    exportedDiagnostics: '已开始下载，包编号',
+    exportDiagnosticsFailed: '诊断包导出失败，请重试。',
     copy: '复制',
     copyAll: '复制全部',
     copied: '已复制',
@@ -214,6 +225,18 @@ const messages = {
     navDiagnostics: 'Diagnostics',
     diagnosticsHint:
       'Read-only details for connection and runtime troubleshooting',
+    pluginLogDirectory: 'Plugin log directory',
+    desktopLogDirectory: 'Desktop log directory',
+    lastConnectionFailure: 'Latest failure',
+    noConnectionFailure: 'No failures recorded',
+    recentConnectionEvents: 'Recent connection events',
+    noConnectionEvents: 'No connection events recorded',
+    diagnosticTraceId: 'Correlation / Trace ID',
+    exportDiagnostics: 'Export diagnostic bundle',
+    exportingDiagnostics: 'Preparing diagnostic bundle…',
+    exportedDiagnostics: 'Download started. Bundle ID',
+    exportDiagnosticsFailed:
+      'Could not export the diagnostic bundle. Try again.',
     copy: 'Copy',
     copyAll: 'Copy all',
     copied: 'Copied',
@@ -630,7 +653,7 @@ export function createSettingsView(
   async function call(
     /** @type {string} */ path,
     /** @type {any} */ body = undefined,
-    /** @type {{ timeoutMs?: number | null, csrf?: string }} */ options = {},
+    /** @type {{ timeoutMs?: number | null, csrf?: string, download?: boolean }} */ options = {},
   ) {
     const response = await fetcher(localURL(path), {
       method: body === undefined ? 'GET' : 'POST',
@@ -671,6 +694,7 @@ export function createSettingsView(
             : reason || 'statusHttp:' + response.status,
       );
     }
+    if (options.download) return response;
     try {
       const value = await response.json();
       if (
@@ -1371,6 +1395,9 @@ export function createSettingsView(
     );
     const [controlReceipt, setControlReceipt] = React.useState(null);
     const [busy, setBusy] = React.useState(false);
+    const [exporting, setExporting] = React.useState(false);
+    const [exportResult, setExportResult] = React.useState(null);
+    const exportInFlight = useRef(false);
     const [revision, reloadSettings] = React.useReducer(
       (/** @type {number} */ n) => n + 1,
       0,
@@ -1563,6 +1590,47 @@ export function createSettingsView(
         setNotice(explain(error));
       } finally {
         setBusy(false);
+      }
+    };
+    const exportDiagnostics = async () => {
+      if (exportInFlight.current) return;
+      exportInFlight.current = true;
+      setExporting(true);
+      setExportResult(null);
+      try {
+        const response = await call(
+          'auriga/settings/diagnostics/export',
+          {},
+          { download: true },
+        );
+        const bundleId = response.headers.get('x-auriga-bundle-id');
+        const filename =
+          /^attachment; filename="(auriga-diagnostics-[0-9TZ-]+\.zip)"$/.exec(
+            response.headers.get('content-disposition') ?? '',
+          )?.[1];
+        if (
+          !filename ||
+          !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(bundleId ?? '') ||
+          response.headers.get('content-type') !== 'application/zip'
+        )
+          throw new Error('invalidState');
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        try {
+          link.href = url;
+          link.download = filename;
+          document.body.append(link);
+          link.click();
+        } finally {
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        setExportResult({ bundleId });
+      } catch {
+        setExportResult({ failed: true });
+      } finally {
+        exportInFlight.current = false;
+        setExporting(false);
       }
     };
     const configured = managed || !!state?.platformOrigin;
@@ -1927,6 +1995,16 @@ export function createSettingsView(
         label: t.reason,
         value: reasonValue,
       },
+      {
+        key: 'pluginLogDirectory',
+        label: t.pluginLogDirectory,
+        value: state?.logDirectory?.plugin,
+      },
+      {
+        key: 'desktopLogDirectory',
+        label: t.desktopLogDirectory,
+        value: state?.logDirectory?.desktop,
+      },
     ].map((field) => {
       const provided =
         field.provided === true ||
@@ -1937,6 +2015,34 @@ export function createSettingsView(
         display: provided ? field.value : t.notProvided,
       };
     });
+    /** @param {any} event */
+    const eventDescription = (event) => {
+      const ts = Date.parse(event.ts);
+      const descriptions = [
+        event.stage,
+        event.state,
+        event.reason,
+        event.code,
+      ].filter(Boolean);
+      return h(
+        'div',
+        { style: { overflowWrap: 'anywhere' } },
+        Number.isFinite(ts) &&
+          h(
+            'time',
+            { dateTime: event.ts },
+            new Date(ts).toLocaleString(locale),
+          ),
+        h('div', null, descriptions.join(' / ')),
+        event.traceId &&
+          h(
+            'div',
+            null,
+            t.diagnosticTraceId + ' ',
+            h('code', null, event.traceId),
+          ),
+      );
+    };
     /** @param {string} value @param {string} [key] */
     const copyText = async (value, key) => {
       try {
@@ -2507,6 +2613,57 @@ export function createSettingsView(
                 : undefined,
             }),
           ),
+          h(SettingRow, {
+            label: t.lastConnectionFailure,
+            description: state?.lastFailure
+              ? eventDescription(state.lastFailure)
+              : t.noConnectionFailure,
+          }),
+          h(SettingRow, {
+            label: t.recentConnectionEvents,
+            description: state?.recentEvents?.length
+              ? h(
+                  'ol',
+                  {
+                    style: {
+                      display: 'grid',
+                      gap: '8px',
+                      margin: 0,
+                      padding: 0,
+                      listStyle: 'none',
+                    },
+                  },
+                  ...state.recentEvents.map(
+                    (/** @type {any} */ event, /** @type {number} */ i) =>
+                      h(
+                        'li',
+                        { key: `${event.ts}-${event.stage}-${i}` },
+                        eventDescription(event),
+                      ),
+                  ),
+                )
+              : t.noConnectionEvents,
+          }),
+          h(SettingRow, {
+            action: h(
+              SettingAction,
+              {
+                icon: 'Download',
+                disabled: exporting || state?.exportAvailable !== true,
+                onClick: exportDiagnostics,
+              },
+              exporting ? t.exportingDiagnostics : t.exportDiagnostics,
+            ),
+            status:
+              exportResult &&
+              h(
+                SettingStatus,
+                { tone: exportResult.failed ? 'error' : 'success' },
+                exportResult.failed
+                  ? t.exportDiagnosticsFailed
+                  : `${t.exportedDiagnostics} ${exportResult.bundleId}`,
+              ),
+          }),
         ),
       ),
     );

@@ -117,6 +117,7 @@ export async function apply(ctx, config) {
           desktop: () => binding?.runtime.desktop,
           proxy: () => proxyController,
           broker: () => binding?.runtime.broker,
+          diagnosticRuntime: () => binding?.runtime,
           networkControl: () => binding?.runtime.networkControl,
           nativeAuth: localNativeAuth,
         },

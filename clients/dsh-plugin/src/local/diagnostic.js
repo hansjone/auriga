@@ -23,9 +23,17 @@ const networkCodes = new Set([
 ]);
 const platformCodes = new Set([
   'common.forbidden',
+  'common.unauthenticated',
+  'common.not_found',
+  'common.conflict',
+  'common.precondition_failed',
+  'common.rate_limited',
   'common.validation_failed',
   'common.internal',
   'common.unavailable',
+  'resource.digest_mismatch',
+  'resource.signature_invalid',
+  'resource.storage_unavailable',
   'invalid_client',
   'invalid_request',
   'unauthorized_client',
@@ -34,6 +42,55 @@ const platformCodes = new Set([
   'invalid_scope',
   'not_found',
 ]);
+const filesystemCodes = new Map([
+  ['EACCES', 'permission_denied'],
+  ['EPERM', 'permission_denied'],
+  ['ENOENT', 'installation_missing'],
+  ['ERR_MODULE_NOT_FOUND', 'component_missing'],
+  ['EPIPE', 'connection'],
+  ['ERR_IPC_CHANNEL_CLOSED', 'connection'],
+  ['EBUSY', 'busy'],
+]);
+const loginCodes = new Set([
+  'unsupported_grant_type',
+  'access_denied',
+  'invalid_grant',
+  'expired_token',
+  'invalid_token',
+  'login_tx_expired',
+  'device_expired',
+  'iam.uac_proof_subject_required',
+  'iam.uac_proof_rejected',
+  'iam.uac_proof_provider_required',
+  'iam.uac_proof_unavailable',
+  'iam.provider_disabled',
+  'iam.rate_limited',
+]);
+
+/** @param {unknown} value */
+export const diagnosticCode = (value) =>
+  typeof value === 'string' &&
+  (platformCodes.has(value) ||
+    loginCodes.has(value) ||
+    filesystemCodes.has(value) ||
+    networkCodes.has(value) ||
+    tlsCodes.has(value) ||
+    [
+      ...nativeMessages.values(),
+      'attempt_busy',
+      'team_provider_unavailable',
+    ].includes(value))
+    ? value
+    : undefined;
+
+/** @param {unknown} value */
+export const diagnosticStatus = (value) =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 100 &&
+  value < 600
+    ? value
+    : undefined;
 const nativeMessages = new Map([
   ['native login response incomplete', 'native_response_incomplete'],
   ['native login not complete', 'native_not_complete'],
@@ -76,17 +133,16 @@ export function localFailureDiagnostic(error, level = 0) {
       error.status <= 599
         ? { status: error.status }
         : {}),
-      ...(typeof error.code === 'string' && platformCodes.has(error.code)
-        ? { code: error.code }
-        : {}),
+      ...(diagnosticCode(error.code) ? { code: error.code } : {}),
     };
   let current = error;
   for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
     if (current instanceof AggregateError)
       return localFailureDiagnostic(current, level + depth + 1);
-    const value = /** @type {Error & {code?:string,cause?:unknown}} */ (
-      current
-    );
+    const value =
+      /** @type {Error & {code?:string,cause?:unknown,status?:number}} */ (
+        current
+      );
     if (typeof value.code === 'string' && tlsCodes.has(value.code))
       return { category: 'tls', code: value.code };
     if (typeof value.code === 'string' && networkCodes.has(value.code))
@@ -103,10 +159,75 @@ export function localFailureDiagnostic(error, level = 0) {
         code: value.code,
       };
     if (value.name === 'TimeoutError') return { category: 'timeout' };
+    if (value.message === 'shell IPC timeout') return { category: 'timeout' };
+    if (
+      ['shell IPC unavailable', 'shell IPC disconnected'].includes(
+        value.message,
+      )
+    )
+      return { category: 'connection' };
     if (value.name === 'AbortError') return { category: 'cancelled' };
+    if (value.code && filesystemCodes.has(value.code))
+      return {
+        category: filesystemCodes.get(value.code) ?? 'unexpected',
+        code: value.code,
+      };
+    if (value.code && platformCodes.has(value.code))
+      return {
+        category: 'platform',
+        code: value.code,
+        status: diagnosticStatus(value.status),
+      };
     current = value.cause;
   }
   if (error instanceof Error && nativeMessages.has(error.message))
     return { category: 'native_step', code: nativeMessages.get(error.message) };
   return { category: 'unexpected' };
+}
+
+const startupStages = new Set([
+  'validate_args',
+  'verify_package',
+  'load_desktop_auth',
+  'start_desktop_auth',
+  'attach_ipc',
+]);
+const startupReasons = new Set([
+  'package_invalid',
+  'installation_missing',
+  'permission_denied',
+  'component_missing',
+  'ipc_attach_failed',
+  'timeout',
+  'unexpected',
+]);
+
+export class BrokerStartupError extends Error {
+  /** @param {unknown} stage @param {unknown} reason */
+  constructor(stage, reason) {
+    super('broker startup unavailable');
+    this.stage =
+      typeof stage === 'string' && startupStages.has(stage)
+        ? stage
+        : 'attach_ipc';
+    this.reason =
+      typeof reason === 'string' && startupReasons.has(reason)
+        ? reason
+        : 'unexpected';
+  }
+  /** @param {string} stage @param {unknown} error */
+  static classify(stage, error) {
+    if (error instanceof BrokerStartupError) return error;
+    const { category } = localFailureDiagnostic(error);
+    return new BrokerStartupError(
+      stage,
+      category !== 'unexpected' && startupReasons.has(category)
+        ? category
+        : stage === 'verify_package'
+          ? 'package_invalid'
+          : stage === 'attach_ipc'
+            ? 'ipc_attach_failed'
+            : 'unexpected',
+    );
+  }
 }
