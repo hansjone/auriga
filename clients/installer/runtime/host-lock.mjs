@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { execWinHelper } from './win-helper.mjs';
 
 const processStartedAt = new Date(
@@ -86,10 +86,25 @@ export function trustedClockTime() {
   };
 }
 
-/** True when Win32 attributes mark a reparse point (junction, mount, symlink). */
+function isNetworkPath(path) {
+  if (typeof path !== 'string') return false;
+  if (/^\\\\\?\\UNC\\/i.test(path)) return true;
+  if (/^\\\\\?\\/.test(path)) return false;
+  return path.startsWith('\\\\') || path.startsWith('//');
+}
+
+/** True when Win32 attributes mark a reparse point on `path` itself (junction, mount, symlink). */
 function windowsReparsePoint(path) {
   const helperOut = execWinHelper(['ntfs-check', path], { timeout: 10000 });
-  if (helperOut !== null) return Boolean(JSON.parse(helperOut).reparse);
+  if (helperOut !== null) {
+    const data = JSON.parse(helperOut);
+    if (!data.reparse) return false;
+    if (data.reparsePath)
+      return (
+        resolve(data.reparsePath).toLowerCase() === resolve(path).toLowerCase()
+      );
+    return true;
+  }
   // Pass the path via env so directory names cannot break -Command quoting.
   const result = execFileSync(
     'powershell.exe',
@@ -112,35 +127,55 @@ function windowsReparsePoint(path) {
 }
 
 export function assertLocalPath(path) {
-  if (!isAbsolute(path) || path.startsWith('\\\\') || path.startsWith('//'))
-    throw new Error('local absolute path required');
-  let current = parse(resolve(path)).root;
-  for (const part of resolve(path).slice(current.length).split(/[\\/]/)) {
-    if (!part) continue;
-    current = join(current, part);
-    let info;
-    try {
-      info = lstatSync(current);
-    } catch (error) {
-      if (error.code === 'ENOENT') continue;
-      throw error;
+  if (!isAbsolute(path) || isNetworkPath(path))
+    throw new Error(`local absolute path required: ${path}`);
+  const resolved = resolve(path);
+  let targetInfo = null;
+  try {
+    targetInfo = lstatSync(resolved);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (targetInfo) {
+    if (targetInfo.isSymbolicLink())
+      throw new Error(`guardian path contains a link: ${resolved}`);
+    const canonical = realpathSync.native(resolved);
+    if (isNetworkPath(canonical))
+      throw new Error(
+        `local absolute path required (resolved to network share: ${canonical})`,
+      );
+    // Allow legitimate local ancestor redirections (e.g. enterprise C:\Users -> D:\Users
+    // junctions or FSLogix/OneDrive volume mounts) while still rejecting a target that
+    // is itself a reparse point or different object.
+    if (
+      process.platform === 'win32' &&
+      canonical.toLowerCase() !== resolved.toLowerCase()
+    ) {
+      if (windowsReparsePoint(resolved))
+        throw new Error(`guardian path contains a link: ${resolved}`);
+      const left = lstatSync(resolved, { bigint: true });
+      const right = lstatSync(canonical, { bigint: true });
+      if (left.dev !== right.dev || left.ino !== right.ino)
+        throw new Error(`guardian path alias: ${resolved}`);
     }
-    if (info.isSymbolicLink()) throw new Error('guardian path contains a link');
-    const canonical = realpathSync.native(current);
-    // Windows casing and native 8.3 names (AURIGA~1, RUNNER~1) spell the same
-    // inode differently from realpath; only reject a different object. Volume
-    // mounts may be followed by lstat, so refuse any Win32 reparse first.
-    if (process.platform === 'win32') {
-      if (canonical.toLowerCase() !== current.toLowerCase()) {
-        if (windowsReparsePoint(current))
-          throw new Error('guardian path contains a link');
-        const left = lstatSync(current, { bigint: true });
-        const right = lstatSync(canonical, { bigint: true });
-        if (left.dev !== right.dev || left.ino !== right.ino)
-          throw new Error('guardian path alias');
-      }
-    } else if (canonical !== current) {
-      throw new Error('guardian path alias');
+    return;
+  }
+  // Target does not exist yet: verify the deepest existing ancestor resolves locally
+  // rather than to a UNC network share.
+  let probe = dirname(resolved);
+  while (true) {
+    try {
+      const canonical = realpathSync.native(probe);
+      if (isNetworkPath(canonical))
+        throw new Error(
+          `local absolute path required (resolved to network share: ${canonical})`,
+        );
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const parent = dirname(probe);
+      if (parent === probe) return;
+      probe = parent;
     }
   }
 }

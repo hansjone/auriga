@@ -191,6 +191,51 @@ function lockAccessError(
   );
 }
 
+function probePidStatus(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return '无效 PID';
+  try {
+    process.kill(pid, 0);
+    return '进程存活';
+  } catch (error) {
+    if (error.code === 'EPERM') return '进程存活但无权探测（EPERM）';
+    if (error.code === 'ESRCH') return '进程已退出（ESRCH）';
+    return `探测异常（${error.code ?? error.message}）`;
+  }
+}
+
+function lockTimeoutError(lockPath, readDir = readdirSync) {
+  let holderPid;
+  let detail = '持锁者未知';
+  try {
+    const entries = readDir(lockPath);
+    if (entries.length === 0) {
+      detail = '锁目录为空但未能移除';
+    } else if (entries.length === 1) {
+      const match = ownerName.exec(entries[0]);
+      if (match) {
+        holderPid = Number(match[1]);
+        detail = `持锁进程 PID ${holderPid}（${probePidStatus(holderPid)}）`;
+      } else {
+        detail = `锁目录含未识别条目（${entries[0]}）`;
+      }
+    } else {
+      detail = `锁目录含多个条目（${entries.slice(0, 3).join(', ')}）`;
+    }
+  } catch (error) {
+    detail = `无法读取持锁者（${error.code ?? error.message}）`;
+  }
+  return Object.assign(
+    new Error(
+      `Auriga DSH 已在运行或正在更改，请先退出或稍后重试。（锁路径：${lockPath}；${detail}）`,
+    ),
+    {
+      code: 'desktop.in_use',
+      lockPath,
+      ...(holderPid ? { holderPid } : {}),
+    },
+  );
+}
+
 /** Publish a nonempty lock directory atomically. Only the exact retired owner
  * file may be removed, and a newly published nonempty directory cannot be removed. */
 export function acquireOperationLock(path, waitMs = 0, ops = {}) {
@@ -371,12 +416,7 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
         rethrowInspectionError(error, ownerDirectory);
       }
       if (performance.now() - start >= waitMs)
-        throw Object.assign(
-          new Error('Auriga DSH 已在运行或正在更改，请先退出或稍后重试。'),
-          {
-            code: 'desktop.in_use',
-          },
-        );
+        throw lockTimeoutError(path, readDir);
       Atomics.wait(sleep, 0, 0, 15);
     }
   } finally {
@@ -426,10 +466,7 @@ export function pathOperationLock(path, scope = 'version', waitMs = 0, ops) {
   const legacyDeadline = performance.now() + waitMs;
   while (hasActiveLockOwner(legacyLock)) {
     if (performance.now() >= legacyDeadline) {
-      throw Object.assign(
-        new Error('Auriga DSH 已在运行或正在更改，请先退出或稍后重试。'),
-        { code: 'desktop.in_use' },
-      );
+      throw lockTimeoutError(legacyLock);
     }
     Atomics.wait(sleep, 0, 0, 15);
   }

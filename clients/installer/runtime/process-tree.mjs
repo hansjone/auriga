@@ -11,7 +11,7 @@ import {
   realpathSync,
   unlinkSync,
 } from 'node:fs';
-import { join, parse, resolve } from 'node:path';
+import { basename, dirname, join, parse, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,10 +42,36 @@ const ps = (code) =>
 let cachedNtfs = null;
 let cachedStartupProcesses = null;
 
-function validateNtfsInfo(info) {
+function resolveRealWindowsPath(target) {
+  let probe = resolve(target);
+  const missing = [];
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) return resolve(target);
+    missing.unshift(basename(probe));
+    probe = parent;
+  }
+  const realBase = realpathSync
+    .native(probe)
+    .replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+  return missing.length ? join(realBase, ...missing) : realBase;
+}
+
+function validateNtfsInfo(info, targetPath, driveRoot = '') {
   if (info.type !== 3 || info.fs !== 'NTFS')
-    throw new Error('only local fixed NTFS volumes are supported');
-  if (info.reparse) throw new Error('reparse point rejected');
+    throw new Error(
+      `only local fixed NTFS volumes are supported (drive=${driveRoot || 'unknown'}, type=${info.type}, fs=${info.fs || 'unknown'})`,
+    );
+  if (info.reparse) {
+    if (
+      !info.reparsePath ||
+      resolve(info.reparsePath).toLowerCase() ===
+        resolve(targetPath).toLowerCase()
+    )
+      throw new Error(
+        `reparse point rejected: ${info.reparsePath || targetPath}`,
+      );
+  }
 }
 
 /**
@@ -56,12 +82,13 @@ function validateNtfsInfo(info) {
 export function primeStartupProbe(home) {
   if (process.platform !== 'win32') return false;
   assertLocalPath(home);
-  const raw = execWinHelper(['startup-probe', home], { timeout: 15000 });
+  const realHome = resolveRealWindowsPath(home);
+  const raw = execWinHelper(['startup-probe', realHome], { timeout: 15000 });
   if (raw === null) return false;
   const data = JSON.parse(raw);
   if (data.ntfs) {
-    validateNtfsInfo(data.ntfs);
-    cachedNtfs = { home: home.toLowerCase(), at: performance.now() };
+    validateNtfsInfo(data.ntfs, realHome, parse(realHome).root);
+    cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
   }
   if (data.bootId) seedBootId(data.bootId);
   if (Array.isArray(data.processes)) {
@@ -140,17 +167,20 @@ export function assertNTFS(home) {
     throw new Error(
       'Desktop guardian requires local Windows NTFS or Linux volume',
     );
+  const realHome = resolveRealWindowsPath(home);
   if (
     cachedNtfs &&
-    cachedNtfs.home === home.toLowerCase() &&
+    cachedNtfs.home === realHome.toLowerCase() &&
     performance.now() - cachedNtfs.at < 5000
   )
     return;
-  const root = parse(home).root;
-  if (!/^[A-Za-z]:\\$/.test(root)) throw new Error('invalid local drive');
-  const helperOut = execWinHelper(['ntfs-check', home], { timeout: 15000 });
+  const root = parse(realHome).root;
+  if (!/^[A-Za-z]:\\$/.test(root))
+    throw new Error(`invalid local drive: ${realHome}`);
+  const helperOut = execWinHelper(['ntfs-check', realHome], { timeout: 15000 });
   if (helperOut !== null) {
-    validateNtfsInfo(JSON.parse(helperOut));
+    validateNtfsInfo(JSON.parse(helperOut), realHome, root);
+    cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
     return;
   }
   const drive = root[0];
@@ -160,21 +190,21 @@ export function assertNTFS(home) {
     ),
   );
   if (info.type !== 3 || info.fs !== 'NTFS')
-    throw new Error('only local fixed NTFS volumes are supported');
-  // FileAttributes.ReparsePoint also catches mount points that Node does not label symlinks.
-  let path = root;
-  for (const part of home.slice(root.length).split(/[\\/]/).filter(Boolean)) {
-    path = join(path, part);
-    if (!existsSync(path)) continue;
-    // Pass the path as JSON-encoded PowerShell single-quoted literal, without interpolation.
-    const literal = "'" + path.replaceAll("'", "''") + "'";
+    throw new Error(
+      `only local fixed NTFS volumes are supported (drive=${root}, type=${info.type}, fs=${info.fs || 'unknown'})`,
+    );
+  // Allow legitimate local ancestor redirections (e.g. C:\Users -> D:\Users);
+  // only reject when the target directory itself is a reparse point.
+  if (existsSync(realHome)) {
+    const literal = "'" + realHome.replaceAll("'", "''") + "'";
     if (
       ps(
         `if ((Get-Item -LiteralPath ${literal} -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { 'reparse' }`,
       ).trim()
     )
-      throw new Error('reparse point rejected');
+      throw new Error(`reparse point rejected: ${realHome}`);
   }
+  cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
 }
 
 function parseLinuxStat(pid) {

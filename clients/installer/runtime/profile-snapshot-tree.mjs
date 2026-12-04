@@ -50,7 +50,7 @@ function prepare(fs, source, destination) {
   )
     fail('source and destination overlap');
   if (exists(fs, destination)) fail('destination must not exist');
-  return { source, destination };
+  return { source, realSource, destination };
 }
 // Use a portable, unambiguous path subset, including on POSIX: snapshots must
 // not acquire alternate streams, device names or case aliases on Windows.
@@ -162,7 +162,7 @@ export function copyProfileSnapshotTree(profile, destination, options = {}) {
     format: FORMAT,
     version: 1,
     sourcePlatform: process.platform,
-    sourceRoot: source,
+    sourceRoot: prepared.realSource,
     links,
   };
   const serialized = `${JSON.stringify(manifest, null, 2)}\n`;

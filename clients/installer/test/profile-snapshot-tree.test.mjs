@@ -379,3 +379,59 @@ test('Windows junction injection uses restored root exclusively', (t) => {
     [path.join(f.restored, 'dir'), path.join(f.restored, 'link'), 'junction'],
   ]);
 });
+
+test('Windows 8.3 short source path normalizes manifest.sourceRoot to realSource so internal junctions restore cleanly', (t) => {
+  const f = fixture(t);
+  write(f.source, 'node_modules/.pnpm/pkg@1/node_modules/pkg/index.js', 'ok');
+  const realSource = fs.realpathSync(f.source);
+  const shortAlias = path.win32.join(
+    'C:\\Users\\RUNNER~1\\AppData\\Local',
+    'original',
+  );
+  const canonicalSource = path.win32.join(
+    'C:\\Users\\runneradmin\\AppData\\Local',
+    'original',
+  );
+  const longJunctionTarget = path.win32.join(
+    canonicalSource,
+    'node_modules\\.pnpm\\pkg@1\\node_modules\\pkg',
+  );
+  // Real fixture uses ordinary files + an injected internal junction target whose
+  // path spelling uses the canonical long form while source is passed as 8.3 short form.
+  link(f.source, 'node_modules/pkg', '.pnpm/pkg@1/node_modules/pkg');
+  const originalLinkPath = path.join(f.source, 'node_modules/pkg');
+
+  copyProfileSnapshotTree(f.source, f.snapshot, {
+    fs: {
+      realpathSync(name) {
+        const resolved = path.resolve(name);
+        if (resolved === path.resolve(f.source)) {
+          return process.platform === 'win32' ? canonicalSource : realSource;
+        }
+        return fs.realpathSync(name);
+      },
+      readlinkSync(name) {
+        if (
+          process.platform === 'win32' &&
+          path.resolve(name) === path.resolve(originalLinkPath)
+        ) {
+          return longJunctionTarget;
+        }
+        return fs.readlinkSync(name);
+      },
+    },
+  });
+
+  const manifest = JSON.parse(fs.readFileSync(f.manifest, 'utf8'));
+  assert.equal(
+    manifest.sourceRoot,
+    process.platform === 'win32' ? canonicalSource : realSource,
+  );
+  assert.notEqual(manifest.sourceRoot, shortAlias);
+
+  restoreProfileSnapshotTree(f.snapshot, f.restored);
+  assert.equal(
+    fs.readFileSync(path.join(f.restored, 'node_modules/pkg/index.js'), 'utf8'),
+    'ok',
+  );
+});
