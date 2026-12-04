@@ -23,6 +23,7 @@ import { createControl } from './tray-control.mjs';
 import { pythonUserFailureReason } from './python-user.mjs';
 import { BRAND_NAME } from './brand.mjs';
 import { classifyLaunchError } from './launch-log.mjs';
+import { formatProfileBackupDiagnostic } from './profile-backup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [command, ...rest] = process.argv.slice(2);
@@ -220,6 +221,11 @@ try {
     console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
   } else if (command === 'python') {
     console.error(`Python 操作失败。[${pythonUserFailureReason(error)}]`);
-  } else console.error(error instanceof Error ? error.message : String(error));
+  } else {
+    console.error(error instanceof Error ? error.message : String(error));
+    const backupDiagnostic = formatProfileBackupDiagnostic(error);
+    if (backupDiagnostic)
+      console.error(`@@profile-backup-error ${backupDiagnostic}`);
+  }
   process.exitCode = error instanceof CancelledError ? 2 : 1;
 }

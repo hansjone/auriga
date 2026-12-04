@@ -20,9 +20,18 @@ test('tray automatic download completion stays silent and schedules retry', () =
     download,
     /if \(notifyUser\) ShowPreparationFailure\(stage, code\);/,
   );
-  assert.match(download, /if \(notifyUser\) ConfirmPreparedUpdate\(\);/);
+  assert.match(download, /if \(notifyUser\) ShowPreparedUpdate\(\);/);
+  assert.match(
+    download,
+    /if \(!Desktop.Flag\(value, "progress"\)\) \{ last = value; continue; \}[\s\S]*?if \(phase != "downloading" && phase != "verifying"\) continue;[\s\S]*?downloadForm\.Report/,
+    'summary and terminal progress must not render as another check',
+  );
   assert.match(download, /manualDownloadPending = manual \|\| !background;/);
   assert.match(download, /downloadForm = null;/);
+  assert.match(
+    source,
+    /phase == "installing" && \(stage == "verify-package" \|\| stage == "verify"\)\)\s*return "正在复核待安装文件…"/,
+  );
   assert.match(download, /downloadingUpdate = false;/);
   assert.match(download, /updateRetryFailures = 0;/);
   assert.match(
@@ -83,11 +92,16 @@ class Icon { public void ShowBalloonTip(int a,string b,string c,ToolTipIcon d) {
 class ProgressForm {
  public static int Created;
  public bool IsDisposed, Cancellable, ControlBox;
- public int Reports, Activations;
- public ProgressForm(string title,string detail,bool cancellable) { Created++; Cancellable=cancellable; }
+ public int Reports, Activations, ReadyCalls;
+ public string ReadyVersion;
+ public Action Restart;
+ public ProgressForm(string title,string detail,bool cancellable,bool roomForActions=false) { Created++; Cancellable=cancellable; }
  public void Show() {}
  public void Report(string s,int n) { Reports++; }
  public void Activate() { Activations++; }
+ public void Close() { IsDisposed=true; }
+ public void Dispose() { IsDisposed=true; }
+ public void ShowReady(string version, Action restart) { ReadyCalls++; ReadyVersion=version; Restart=restart; }
 }
 class Harness {
  bool exiting,restarting,updateApplying,downloadingUpdate,checkingUpdate,manualCheckPending,manualDownloadPending,busy;
@@ -106,7 +120,8 @@ class Harness {
  int Restarts;
  void RestartForUpdate() { Restarts++; }
  void DownloadUpdate(bool background, bool manual=false) { Downloads++; LastBackground=background; manualDownloadPending=manual || !background; downloadingUpdate=true; busy=true; }
- ${method('ConfirmPreparedUpdate')}
+ ${method('CloseDownloadProgress')}
+ ${method('ShowPreparedUpdate')}
  ${method('ShowPreparationFailure')}
  ${method('ScheduleUpdateRetry')}
  ${method('ShowDownloadProgress')}
@@ -144,10 +159,19 @@ class Harness {
   Desktop.Result=new Dictionary<string,object>(); h.CheckUpdate(false); ThreadPool.Run();
   Assert(h.updateRetryFailures==0 && h.checkTimer.Interval==6*3600000,"successful empty check did not reset retry cadence");
   h=new Harness(); Desktop.Result=new Dictionary<string,object>{{"restartRequired",true},{"pendingVersion","2.0"}};
-  MessageBox.Choice=DialogResult.No; h.CheckUpdate(true); ThreadPool.Run();
-  Assert(h.Restarts==0 && h.Downloads==0 && MessageBox.Last.Contains("2.0"),"pending update must prompt before restart without another download");
-  MessageBox.Choice=DialogResult.Yes; h.CheckUpdate(true); ThreadPool.Run();
+  h.CheckUpdate(true); ThreadPool.Run();
+  var prepared=h.downloadForm;
+  Assert(h.Restarts==0 && h.Downloads==0 && prepared.ReadyVersion=="2.0" && MessageBox.Calls==dialogs,"pending update must offer restart without another download or message box");
+  int workers=Desktop.Workers;
+  h.CheckUpdate(true);
+  Assert(h.downloadForm==prepared && ThreadPool.Work.Count==0 && Desktop.Workers==workers && prepared.ReadyCalls==1,"repeated check should focus the existing ready window");
+  prepared.Restart();
   Assert(h.Restarts==1,"accepting prompt did not request restart");
+  h=new Harness(); h.ShowDownloadProgress(); var progress=h.downloadForm;
+  int forms=ProgressForm.Created; h.pendingVersion="2.0"; h.ShowPreparedUpdate();
+  Assert(h.downloadForm==progress && ProgressForm.Created==forms && progress.ReadyVersion=="2.0","completion must switch the existing window in place");
+  progress.Close();
+  Assert(h.Restarts==0,"deferring restart must not restart the app");
   h.ShowPreparationFailure("extract","EPERM");
   Assert(MessageBox.Last.Contains("EPERM / extract") && !MessageBox.Last.Contains("下载"),"extraction failure was reported as a download failure");
   Console.WriteLine("PASS: retry cap; download reuse; manual intent; background policy; silent retry");
