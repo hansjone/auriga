@@ -1829,15 +1829,16 @@ export function platformStatus(shellAuth, failure) {
 export async function launch(options) {
   const root = resolve(options.root);
   assertOwned(root);
-  const log = createLaunchLogger();
+  let diagnosticHome;
   try {
     // Find the diagnostic sink even for an attempt rejected by the first lock.
     // openVersionSession still owns the authoritative state and lock checks.
     assertLocalPath(join(root, 'install.json'));
-    log.setDataHome(readState(root)?.dataHome);
+    diagnosticHome = readState(root)?.dataHome;
   } catch {
     // The normal launcher will handle invalid or unreadable install state.
   }
+  const log = createLaunchLogger(diagnosticHome);
   const complete = log.start('launch_complete');
   const fail = log.start('launch_failed');
   let failure;

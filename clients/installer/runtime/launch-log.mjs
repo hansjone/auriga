@@ -3,6 +3,7 @@ import {
   closeSync,
   constants,
   fchmodSync,
+  fsyncSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -323,34 +324,22 @@ function writeAll(fd, bytes) {
   }
 }
 
-function nextLaunchSequence(file, current, backup, previous, launchId) {
-  let highest = 0,
-    existing;
-  // An older running launcher can fill both tails with lower numbers. Scan
-  // the bounded files before rotation can discard the highest retained one.
-  for (const [path, info] of [
-    [file, current],
-    [backup, previous],
-  ]) {
+function highestRetainedSequence(file) {
+  let highest = 0;
+  // Recovery scans both bounded files because old launchers can fill the tails
+  // with lower sequences after a more recent attempt has stopped logging.
+  for (const path of [file, `${file}.1`]) {
+    const info = logStat(path);
     if (!info) continue;
-    for (const { launch_id, launch_seq } of readLog(
-      path,
-      info,
-      LAUNCH_LOG_MAX_BYTES,
-      true,
-    ).records) {
-      if (launch_seq === undefined) continue;
-      highest = Math.max(highest, launch_seq);
-      if (launch_id === launchId) existing = launch_seq;
+    for (const { launch_seq } of readLog(path, info, LAUNCH_LOG_MAX_BYTES, true)
+      .records) {
+      highest = Math.max(highest, launch_seq ?? 0);
     }
   }
-  const sequence = existing ?? highest + 1;
-  if (!Number.isSafeInteger(sequence))
-    throw new Error('launch sequence exhausted');
-  return sequence;
+  return highest;
 }
 
-function appendRecord(file, record, bindSequence) {
+function withLaunchLogLock(file, run) {
   const directory = dirname(file);
   const directoryInfo = prepareDirectory(directory);
   const guard = () => {
@@ -365,19 +354,77 @@ function appendRecord(file, record, bindSequence) {
     { bestEffort: true, expectedParent: directoryInfo },
   );
   try {
+    guard();
+    return run(guard);
+  } finally {
+    unlock();
+  }
+}
+
+function readSequence(file, expected) {
+  if (!expected) return undefined;
+  return checkedHandle(
+    file,
+    constants.O_RDONLY,
+    (fd, { size }) => {
+      // A safe integer requires at most 16 decimal digits plus a newline.
+      if (!size || size > 17) return undefined;
+      const text = readBytes(fd, size, 0).toString('latin1');
+      if (!/^(?:0|[1-9]\d*)\n?$/.test(text)) return undefined;
+      const value = Number(text);
+      return Number.isSafeInteger(value) ? value : undefined;
+    },
+    expected,
+  );
+}
+
+function allocateLaunchSequence(file) {
+  return withLaunchLogLock(file, (guard) => {
+    const counter = join(dirname(file), 'desktop-launch.seq');
+    const previous = logStat(counter);
+    const sequence =
+      (readSequence(counter, previous) ?? highestRetainedSequence(file)) + 1;
+    if (!Number.isSafeInteger(sequence))
+      throw new Error('launch sequence exhausted');
+    // Close the fully written replacement before publishing it. An interrupted
+    // write leaves the previous high-water mark readable.
+    const temporary = `${counter}.${randomUUID()}.tmp`;
+    let staged;
+    try {
+      guard();
+      checkedHandle(
+        temporary,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+        (fd, info) => {
+          staged = info;
+          guard();
+          writeAll(fd, Buffer.from(`${sequence}\n`));
+          fsyncSync(fd);
+        },
+      );
+      guard();
+      logStat(temporary, staged);
+      if (logStat(counter, previous) && !previous)
+        throw new Error('launch sequence file appeared');
+      renameSync(temporary, counter);
+      staged = undefined;
+      return sequence;
+    } finally {
+      if (staged) {
+        guard();
+        logStat(temporary, staged);
+        unlinkSync(temporary);
+      }
+    }
+  });
+}
+
+function appendRecord(file, record) {
+  withLaunchLogLock(file, (guard) => {
     const backup = `${file}.1`;
     const current = logStat(file);
     let previous = logStat(backup);
-    const sequence =
-      record.launch_seq ??
-      nextLaunchSequence(file, current, backup, previous, record.launch_id);
-    const bytes = Buffer.from(
-      JSON.stringify({ ...record, launch_seq: sequence }) + '\n',
-    );
-    const writeRecord = (fd) => {
-      writeAll(fd, bytes);
-      bindSequence(sequence);
-    };
+    const bytes = Buffer.from(JSON.stringify(record) + '\n');
     if (previous?.size > LAUNCH_LOG_MAX_BYTES) {
       guard();
       logStat(backup, previous);
@@ -401,7 +448,7 @@ function appendRecord(file, record, bindSequence) {
           guard();
           logStat(file, info);
           if (separator) writeAll(fd, Buffer.from('\n'));
-          writeRecord(fd);
+          writeAll(fd, bytes);
           return true;
         },
         current,
@@ -425,32 +472,42 @@ function appendRecord(file, record, bindSequence) {
       (fd, info) => {
         guard();
         logStat(file, info);
-        writeRecord(fd);
+        writeAll(fd, bytes);
       },
     );
-  } finally {
-    unlock();
-  }
+  });
 }
 
-export function createLaunchLogger() {
+function existingLogPath(dataHome) {
+  try {
+    // Only an existing installation data home can receive diagnostics.
+    const candidate = launchLogPath(dataHome);
+    if (!candidate) return undefined;
+    assertLocalPath(dataHome);
+    if (lstatSync(dataHome).isDirectory()) return candidate;
+  } catch {
+    // A missing or unsafe diagnostic path must not affect the launch.
+  }
+  return undefined;
+}
+
+export function createLaunchLogger(dataHome) {
   const startedAt = new Date().toISOString();
-  let launchId, launchSeq, file, version;
-  const bindSequence = (sequence) => {
-    launchSeq = sequence;
-  };
+  const initialFile = existingLogPath(dataHome);
+  let launchId,
+    launchSeq,
+    file = initialFile,
+    version;
+  if (initialFile) {
+    try {
+      launchSeq = allocateLaunchSequence(initialFile);
+    } catch {
+      // A busy or unavailable counter leaves this attempt unsequenced.
+    }
+  }
   return {
     setDataHome(dataHome) {
-      file = undefined;
-      try {
-        // Only an existing installation data home can receive diagnostics.
-        const candidate = launchLogPath(dataHome);
-        if (!candidate) return;
-        assertLocalPath(dataHome);
-        if (lstatSync(dataHome).isDirectory()) file = candidate;
-      } catch {
-        // A missing or unsafe diagnostic path must not affect the launch.
-      }
+      file = existingLogPath(dataHome);
     },
     setVersion(value) {
       version = isVersion(value) ? value : undefined;
@@ -466,7 +523,7 @@ export function createLaunchLogger() {
             ts: new Date().toISOString(),
             started_at: startedAt,
             launch_id: launchId,
-            launch_seq: launchSeq,
+            launch_seq: file === initialFile ? launchSeq : undefined,
             stage,
             phase,
             duration_ms: phase === 'start' ? 0 : Math.floor(end - start),
@@ -477,7 +534,7 @@ export function createLaunchLogger() {
             version,
             pid: process.pid,
           });
-          if (record) appendRecord(file, record, bindSequence);
+          if (record) appendRecord(file, record);
         } catch {
           // Logging must never replace a launch result or exception.
         }
@@ -497,27 +554,25 @@ function readableLog(file) {
   }
 }
 
+function readBytes(fd, length, offset) {
+  const bytes = Buffer.alloc(length);
+  let read = 0;
+  while (read < length) {
+    const count = readSync(fd, bytes, read, length - read, offset + read);
+    if (!count) throw new Error('launch log changed during read');
+    read += count;
+  }
+  return bytes;
+}
+
 function readLog(file, expected, limit, includeUnterminated = false) {
   return checkedHandle(
     file,
     constants.O_RDONLY,
     (fd, info) => {
-      const { size } = info;
-      const bytes = Buffer.alloc(Math.min(size, limit));
-      const offset = size - bytes.length;
-      let read = 0;
-      while (read < bytes.length) {
-        const count = readSync(
-          fd,
-          bytes,
-          read,
-          bytes.length - read,
-          offset + read,
-        );
-        if (!count) throw new Error('launch log changed during read');
-        read += count;
-      }
-      const lines = bytes.toString('utf8').split('\n');
+      const length = Math.min(info.size, limit);
+      const offset = info.size - length;
+      const lines = readBytes(fd, length, offset).toString('utf8').split('\n');
       // The writer also reserves sequences from complete JSON at EOF: a
       // subsequent append may repair its missing final newline.
       if (!includeUnterminated) lines.pop();

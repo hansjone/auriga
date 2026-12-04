@@ -29,9 +29,7 @@ import { tempBase } from './helpers.mjs';
 
 function fixture(t) {
   const home = tempBase(t);
-  const log = createLaunchLogger();
-  log.setDataHome(home);
-  return { home, log, file: launchLogPath(home) };
+  return { home, log: createLaunchLogger(home), file: launchLogPath(home) };
 }
 
 function replaceFs(t, name, replacement) {
@@ -99,7 +97,8 @@ test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) =
 });
 
 test('launch sink refuses linked directories, logs and backups without touching targets', (t) => {
-  const { home, log, file } = fixture(t);
+  const home = tempBase(t);
+  const file = launchLogPath(home);
   const outside = join(home, 'separate');
   mkdirSync(outside);
   mkdirSync(join(home, 'auriga'));
@@ -108,8 +107,9 @@ test('launch sink refuses linked directories, logs and backups without touching 
     dirname(file),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
+  const log = createLaunchLogger(home);
   assert.doesNotThrow(() => log.start('ntfs_check')('ok'));
-  assert.equal(existsSync(join(outside, 'desktop-launch.jsonl')), false);
+  assert.deepEqual(readdirSync(outside), []);
   rmSync(dirname(file));
   mkdirSync(dirname(file), { mode: 0o700 });
 
@@ -125,6 +125,13 @@ test('launch sink refuses linked directories, logs and backups without touching 
     if (name !== file) assert.equal(existsSync(file), false);
     rmSync(name);
   }
+
+  const counter = join(dirname(file), 'desktop-launch.seq');
+  if (process.platform === 'win32') linkSync(target, counter);
+  else symlinkSync(target, counter);
+  createLaunchLogger(home).start('ntfs_check')('ok');
+  assert.equal(readFileSync(target, 'utf8'), 'unchanged');
+  assert.equal(readRecentLaunch(file).stages[0].launch_seq, undefined);
 });
 
 test('diagnostic unlock never removes an owner from a substituted lock directory', (t) => {
@@ -169,8 +176,7 @@ test('diagnostic tail picks the newest attempt across interleaved launchers and 
   const { home, log, file } = fixture(t);
   const first = log.start('singleton', 'version_lock');
   first('ok');
-  const contender = createLaunchLogger();
-  contender.setDataHome(home);
+  const contender = createLaunchLogger(home);
   contender.start('singleton', 'version_lock')('fail', {
     reason: 'instance_running',
     code: 'desktop.in_use',
@@ -210,8 +216,7 @@ test('diagnosis follows persisted launch order after the wall clock rolls back',
   const first = readRecentLaunch(file).stages[0];
 
   t.mock.timers.setTime(Date.parse('2026-12-04T00:00:00.000Z'));
-  const contender = createLaunchLogger();
-  contender.setDataHome(home);
+  const contender = createLaunchLogger(home);
   contender.start('singleton', 'version_lock')('fail', {
     reason: 'instance_running',
     code: 'desktop.in_use',
@@ -253,8 +258,7 @@ test('same-millisecond launches keep sequence order when the older start leaves 
   fs.appendFileSync(file, '\n'.repeat(LAUNCH_LOG_MAX_BYTES / 2));
   assert.equal(readRecentLaunch(file), null);
 
-  const contender = createLaunchLogger();
-  contender.setDataHome(home);
+  const contender = createLaunchLogger(home);
   contender.start('launch_failed')('fail', { reason: 'lock_busy' });
   const failed = JSON.parse(
     readFileSync(file, 'utf8').trim().split('\n').at(-1),
@@ -265,6 +269,95 @@ test('same-millisecond launches keep sequence order when the older start leaves 
   assert.equal(failed.launch_seq, old.launch_seq + 1);
   const recent = readRecentLaunch(file);
   assert.deepEqual(recent.stages, [failed]);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'lock_busy',
+  });
+});
+
+test('a counter allocation skipped at startup is never retried by subsequent events', (t) => {
+  const home = tempBase(t);
+  const file = launchLogPath(home);
+  const directory = dirname(file);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const release = acquireOperationLock(
+    join(directory, '.desktop-launch.lock'),
+    0,
+    { bestEffort: true },
+  );
+  let older, finish;
+  try {
+    older = createLaunchLogger(home);
+    finish = older.start('singleton', 'version_lock');
+    assert.deepEqual(readdirSync(directory), ['.desktop-launch.lock']);
+  } finally {
+    release();
+  }
+
+  createLaunchLogger(home).start('launch_failed')('fail', {
+    reason: 'lock_busy',
+  });
+  const failed = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(failed.launch_seq, 1);
+  older.setDataHome(home);
+  finish('ok');
+  const latestEvent = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  assert.equal(latestEvent.phase, 'ok');
+  assert.notEqual(latestEvent.launch_id, failed.launch_id);
+  assert.equal(Object.hasOwn(latestEvent, 'launch_seq'), false);
+  assert.equal(
+    readFileSync(join(directory, 'desktop-launch.seq'), 'utf8'),
+    '1\n',
+  );
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, failed.launch_id);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'lock_busy',
+  });
+});
+
+test('the counter survives two rotations that evict a paused launcher', (t) => {
+  const { home, log, file } = fixture(t);
+  const oldFinish = log.start('dsh_exit');
+  const pausedFinish = createLaunchLogger(home).start('dsh_supervise');
+  const [older, paused] = readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(older.launch_seq, 1);
+  assert.equal(paused.launch_seq, 2);
+  for (let round = 0; round < 2; round++) {
+    fs.appendFileSync(
+      file,
+      '\n'.repeat(LAUNCH_LOG_MAX_BYTES - statSync(file).size),
+    );
+    oldFinish('exit', { reason: 'dsh_restart' });
+  }
+  for (const path of [file, `${file}.1`])
+    assert.ok(!readFileSync(path, 'utf8').includes(paused.launch_id));
+  assert.equal(
+    readFileSync(join(dirname(file), 'desktop-launch.seq'), 'utf8'),
+    '2\n',
+  );
+
+  createLaunchLogger(home).start('launch_failed')('fail', {
+    reason: 'lock_busy',
+  });
+  const failed = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  assert.equal(failed.launch_seq, 3);
+  pausedFinish('ok');
+  const resumed = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  assert.equal(resumed.launch_id, paused.launch_id);
+  assert.equal(resumed.launch_seq, 2);
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, failed.launch_id);
   assert.deepEqual(recent.lastFailure, {
     stage: 'launch_failed',
     reason: 'lock_busy',
@@ -345,8 +438,8 @@ test('a newer attempt without its lock start is recovered from the active log', 
   log.start('singleton', 'version_lock')('ok');
   const old = readRecentLaunch(file).launch_id;
   renameSync(file, file + '.1');
-  const newer = createLaunchLogger();
-  newer.setDataHome(home);
+  writeFileSync(join(dirname(file), 'desktop-launch.seq'), 'damaged\n');
+  const newer = createLaunchLogger(home);
   newer.start('launch_failed')('fail', { reason: 'unexpected_failure' });
   const recent = readRecentLaunch(file);
   assert.notEqual(recent.launch_id, old);
