@@ -652,6 +652,50 @@ test('diagnosis compares failure writes when older attempts append later success
   assert.deepEqual(readRecentLaunch(file), expected);
 });
 
+test('a confirmed success supersedes older failures when boot order is uncertain', (t) => {
+  const home = tempBase(t);
+  const file = launchLogPath(home);
+  const failUncertain = createLaunchLogger(home, { bootId: () => null }).start(
+    'launch_failed',
+  );
+  const uncertainFailure = { reason: 'instance_running' };
+  failUncertain('fail', uncertainFailure);
+  const failCertain = createKnownLaunchLogger(home).start('pending_update');
+  const certainFailure = { reason: 'update_failed' };
+  failCertain('fail', certainFailure);
+  const completeCertain =
+    createKnownLaunchLogger(home).start('launch_complete');
+  completeCertain('ok');
+  const success = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  const expectedSuccess = {
+    launch_id: success.launch_id,
+    stages: [success],
+    lastFailure: null,
+    orderUncertain: true,
+  };
+  assert.deepEqual(readRecentLaunch(file), expectedSuccess);
+
+  failUncertain('fail', uncertainFailure);
+  assert.deepEqual(readRecentLaunch(file)?.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'instance_running',
+  });
+
+  // A later confirmed failure must also bound the fallback, even if it belongs
+  // to an attempt older than the latest confirmed success.
+  failCertain('fail', certainFailure);
+  assert.deepEqual(readRecentLaunch(file), expectedSuccess);
+
+  failUncertain('fail', uncertainFailure);
+  completeCertain('ok');
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, success.launch_id);
+  assert.equal(recent.lastFailure, null);
+  assert.equal(recent.orderUncertain, true);
+});
+
 test('diagnosis follows persisted launch order after the wall clock rolls back', (t) => {
   t.mock.timers.enable({
     apis: ['Date'],
