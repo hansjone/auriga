@@ -278,6 +278,50 @@ test('diagnostic lock does not retry ENOENT while a replacement directory exists
   }
 });
 
+test('launch retries while the lock release is paused after unlinking its owner', (t) => {
+  const home = tempBase(t);
+  const file = launchLogPath(home);
+  const directory = dirname(file);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const lock = join(directory, '.desktop-launch.lock');
+  const release = acquireOperationLock(lock, 0, { bestEffort: true });
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed++);
+  let finishRelease;
+  let retried = false;
+  replaceFs(t, 'rmdirSync', (remove, path, ...args) => {
+    if (path === lock && !finishRelease) {
+      finishRelease = () => remove(path, ...args);
+      return;
+    }
+    return remove(path, ...args);
+  });
+  replaceFs(t, 'readdirSync', (readDir, path, ...args) => {
+    const entries = readDir(path, ...args);
+    if (path === lock && !finishRelease) release();
+    return entries;
+  });
+  const wait = Atomics.wait;
+  t.mock.method(Atomics, 'wait', (...args) => {
+    if (finishRelease && !retried) {
+      assert.deepEqual(readdirSync(lock), []);
+      finishRelease();
+      retried = true;
+      return 'timed-out';
+    }
+    return wait(...args);
+  });
+
+  createLaunchLogger(home).start('launch_failed')('fail', {
+    reason: 'lock_busy',
+  });
+  assert.ok(retried);
+  assert.deepEqual(readRecentLaunch(file)?.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'lock_busy',
+  });
+});
+
 for (const bestEffort of [false, true]) {
   test(`operation lock cleans up after a partial owner write (bestEffort=${bestEffort})`, (t) => {
     const home = tempBase(t);
@@ -346,6 +390,8 @@ for (const olderBootId of ['boot-a', null]) {
     ? 'with both boot IDs known'
     : 'with an earlier boot ID timeout';
   test(`a newer contender outranks an earlier initializer when it gets the lock first ${scenario}`, (t) => {
+    const startedAtMs = Date.parse('2026-12-04T00:00:00.000Z');
+    t.mock.timers.enable({ apis: ['Date'], now: startedAtMs });
     const home = tempBase(t);
     const file = launchLogPath(home);
     const directory = dirname(file);
@@ -368,6 +414,7 @@ for (const olderBootId of ['boot-a', null]) {
         );
         release();
         released = true;
+        t.mock.timers.setTime(startedAtMs + 1);
         createLaunchLogger(home, { bootId, monotonicNs: () => 2000n }).start(
           'singleton',
           'version_lock',
@@ -401,6 +448,8 @@ for (const olderBootId of ['boot-a', null]) {
           seq: 2,
           bootId: 'boot-a',
           epoch: 1,
+          maxMonoNs: '2000',
+          lastStartedAtMs: startedAtMs + 1,
         },
       );
       assert.equal(newer.started_mono_ns, '2000');
@@ -419,6 +468,8 @@ for (const olderBootId of ['boot-a', null]) {
 }
 
 test('the first known boot ID fills the existing epoch after a timeout', (t) => {
+  const startedAtMs = Date.parse('2026-12-04T00:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now: startedAtMs });
   const home = tempBase(t);
   const file = launchLogPath(home);
   const counter = join(dirname(file), 'desktop-launch.seq');
@@ -431,8 +482,11 @@ test('the first known boot ID fills the existing epoch after a timeout', (t) => 
     seq: 1,
     bootId: null,
     epoch: 1,
+    maxMonoNs: '1000',
+    lastStartedAtMs: startedAtMs,
   });
 
+  t.mock.timers.setTime(startedAtMs + 1);
   createLaunchLogger(home, {
     bootId: () => 'boot-a',
     monotonicNs: () => 2000n,
@@ -450,6 +504,8 @@ test('the first known boot ID fills the existing epoch after a timeout', (t) => 
     seq: 2,
     bootId: 'boot-a',
     epoch: 1,
+    maxMonoNs: '2000',
+    lastStartedAtMs: startedAtMs + 1,
   });
   const recent = readRecentLaunch(file);
   assert.equal(recent.launch_id, newer.launch_id);
@@ -461,6 +517,8 @@ test('the first known boot ID fills the existing epoch after a timeout', (t) => 
 });
 
 test('a new boot advances the epoch even after the monotonic clock resets', (t) => {
+  const startedAtMs = Date.parse('2026-12-04T00:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now: startedAtMs });
   const home = tempBase(t);
   const file = launchLogPath(home);
   const beforeReboot = createLaunchLogger(home, {
@@ -469,6 +527,7 @@ test('a new boot advances the epoch even after the monotonic clock resets', (t) 
   });
   beforeReboot.start('singleton', 'version_lock')('ok');
   const older = readRecentLaunch(file).stages[0];
+  t.mock.timers.setTime(startedAtMs + 1000);
   createLaunchLogger(home, {
     bootId: () => 'boot-b',
     monotonicNs: () => 500n,
@@ -487,12 +546,65 @@ test('a new boot advances the epoch even after the monotonic clock resets', (t) 
     seq: newer.launch_seq,
     bootId: 'boot-b',
     epoch: newer.boot_epoch,
+    maxMonoNs: '500',
+    lastStartedAtMs: startedAtMs + 1000,
   });
   const recent = readRecentLaunch(file);
   assert.equal(recent.launch_id, newer.launch_id);
   assert.deepEqual(recent.lastFailure, {
     stage: 'launch_failed',
     reason: 'lock_busy',
+  });
+});
+
+test('the first launch after a reboot advances the epoch despite a boot ID timeout', (t) => {
+  const home = tempBase(t);
+  const file = launchLogPath(home);
+  const counter = join(dirname(file), 'desktop-launch.seq');
+  const startedAtMs = Date.parse('2026-12-04T00:00:00.000Z');
+  t.mock.timers.enable({ apis: ['Date'], now: startedAtMs });
+  const beforeReboot = createLaunchLogger(home, {
+    bootId: () => 'boot-a',
+    monotonicNs: () => 100000n,
+  });
+  beforeReboot.start('singleton', 'version_lock')('ok');
+
+  t.mock.timers.setTime(startedAtMs + 1000);
+  createLaunchLogger(home, {
+    bootId: () => null,
+    monotonicNs: () => 1000n,
+  }).start('launch_failed')('fail', { reason: 'lock_busy' });
+  const afterReboot = JSON.parse(
+    readFileSync(file, 'utf8').trim().split('\n').at(-1),
+  );
+  beforeReboot.start('dsh_exit')('exit', { reason: 'dsh_restart' });
+
+  assert.equal(afterReboot.boot_epoch, 2);
+  assert.deepEqual(JSON.parse(readFileSync(counter, 'utf8')), {
+    seq: 2,
+    bootId: null,
+    epoch: 2,
+    maxMonoNs: '1000',
+    lastStartedAtMs: startedAtMs + 1000,
+  });
+  const recent = readRecentLaunch(file);
+  assert.equal(recent.launch_id, afterReboot.launch_id);
+  assert.deepEqual(recent.lastFailure, {
+    stage: 'launch_failed',
+    reason: 'lock_busy',
+  });
+
+  t.mock.timers.setTime(startedAtMs + 2000);
+  createLaunchLogger(home, {
+    bootId: () => 'boot-b',
+    monotonicNs: () => 2000n,
+  });
+  assert.deepEqual(JSON.parse(readFileSync(counter, 'utf8')), {
+    seq: 3,
+    bootId: 'boot-b',
+    epoch: 2,
+    maxMonoNs: '2000',
+    lastStartedAtMs: startedAtMs + 2000,
   });
 });
 

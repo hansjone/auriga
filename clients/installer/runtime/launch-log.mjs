@@ -428,25 +428,51 @@ function readLaunchCounter(file, expected) {
         value.epoch > 0 &&
         (value.bootId === null || isBootId(value.bootId))
       )
-        return { seq: value.seq, epoch: value.epoch, bootId: value.bootId };
+        return {
+          seq: value.seq,
+          epoch: value.epoch,
+          bootId: value.bootId,
+          ...(isMonotonicNs(value.maxMonoNs) && { maxMonoNs: value.maxMonoNs }),
+          ...(Number.isSafeInteger(value.lastStartedAtMs) && {
+            lastStartedAtMs: value.lastStartedAtMs,
+          }),
+        };
       return undefined;
     },
     expected,
   );
 }
 
-function allocateLaunchOrder(file, currentBootId) {
+function allocateLaunchOrder(file, currentBootId, startedMonoNs, startedAtMs) {
   return withLaunchLogLock(file, (guard) => {
     const counter = join(dirname(file), 'desktop-launch.seq');
     const previous = logStat(counter);
     const stored = readLaunchCounter(counter, previous);
     const last = stored?.epoch ? stored : retainedLaunchCounter(file);
     const seq = Math.max(stored?.seq ?? 0, last.seq) + 1;
-    const bootId = currentBootId ?? last.bootId ?? null;
-    const epoch =
-      last.bootId && bootId !== last.bootId ? last.epoch + 1 : last.epoch || 1;
+    const startedMono = BigInt(startedMonoNs);
+    const previousMaxMono = BigInt(last.maxMonoNs ?? startedMonoNs);
+    const previousStartedAtMs = last.lastStartedAtMs ?? startedAtMs;
+    // An earlier initializer can take the lock later. Its captured wall time
+    // normally precedes the newer launch, even though its sequence is higher.
+    const inferredReboot =
+      currentBootId === null &&
+      startedMono < previousMaxMono &&
+      startedAtMs > previousStartedAtMs;
+    const reboot =
+      inferredReboot ||
+      (currentBootId !== null && last.bootId && currentBootId !== last.bootId);
+    const bootId = inferredReboot
+      ? null
+      : (currentBootId ?? last.bootId ?? null);
+    const epoch = reboot ? last.epoch + 1 : last.epoch || 1;
     if (!Number.isSafeInteger(seq) || !Number.isSafeInteger(epoch))
       throw new Error('launch order exhausted');
+    const maxMonoNs =
+      !reboot && startedMono < previousMaxMono ? last.maxMonoNs : startedMonoNs;
+    const lastStartedAtMs = reboot
+      ? startedAtMs
+      : Math.max(previousStartedAtMs, startedAtMs);
     // Close the fully written replacement before publishing it. An interrupted
     // write leaves the previous high-water mark readable.
     const temporary = `${counter}.${randomUUID()}.tmp`;
@@ -461,7 +487,15 @@ function allocateLaunchOrder(file, currentBootId) {
           guard();
           writeAll(
             fd,
-            Buffer.from(JSON.stringify({ seq, bootId, epoch }) + '\n'),
+            Buffer.from(
+              JSON.stringify({
+                seq,
+                bootId,
+                epoch,
+                maxMonoNs,
+                lastStartedAtMs,
+              }) + '\n',
+            ),
           );
           fsyncSync(fd);
         },
@@ -597,7 +631,7 @@ function getBootId(readBootId) {
     const id = readBootId();
     return isBootId(id) ? id : null;
   } catch {
-    // A failed probe leaves the persisted boot identity and epoch intact.
+    // The counter can infer an epoch from the clocks when the probe fails.
     return null;
   }
 }
@@ -607,15 +641,21 @@ export function createLaunchLogger(
   { monotonicNs = () => process.hrtime.bigint(), bootId = systemBootId } = {},
 ) {
   const startedMonoNs = monotonicNs().toString();
-  const startedAt = new Date().toISOString();
+  const startedAtMs = Date.now();
+  const startedAt = new Date(startedAtMs).toISOString();
   const initialFile = existingLogPath(dataHome);
   let launchId,
     order,
     file = initialFile,
     version;
-  if (initialFile) {
+  if (initialFile && isMonotonicNs(startedMonoNs)) {
     try {
-      order = allocateLaunchOrder(initialFile, getBootId(bootId));
+      order = allocateLaunchOrder(
+        initialFile,
+        getBootId(bootId),
+        startedMonoNs,
+        startedAtMs,
+      );
     } catch {
       // Without an allocated sequence this attempt stays silent.
     }

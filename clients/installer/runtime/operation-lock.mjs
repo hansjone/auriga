@@ -215,9 +215,25 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
       throw new Error('invalid diagnostic lock directory');
     return info;
   };
-  const rethrowInspectionError = (error) => {
-    if (bestEffort && error.code === 'ENOENT' && !directoryAt(path))
-      throw lockReleased(error);
+  const rethrowInspectionError = (error, ownerDirectory) => {
+    if (bestEffort && error.code === 'ENOENT') {
+      const current = directoryAt(path);
+      if (!current) throw lockReleased(error);
+      if (sameFileIdentity(current, ownerDirectory)) {
+        let entries;
+        try {
+          entries = readDir(path);
+        } catch (readError) {
+          if (readError.code !== 'ENOENT') throw readError;
+        }
+        const verified = directoryAt(path);
+        if (
+          !verified ||
+          (entries?.length === 0 && sameFileIdentity(verified, ownerDirectory))
+        )
+          throw lockReleased(error);
+      }
+    }
     throw error;
   };
   const ownerAt = (target, name, directory, expected) => {
@@ -311,6 +327,7 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error.code))
           throw error;
       }
+      let ownerDirectory;
       try {
         if (!bestEffort) assertLocalPath(path);
         const existing = directoryAt(path);
@@ -333,6 +350,7 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
           if (!existsSync(path)) continue;
         } else if (entries.length === 1) {
           const previous = ownerName.exec(entries[0]);
+          if (previous) ownerDirectory = existing;
           const retired = previous && ownerAt(path, entries[0], existing);
           if (
             previous &&
@@ -350,7 +368,7 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
           }
         }
       } catch (error) {
-        rethrowInspectionError(error);
+        rethrowInspectionError(error, ownerDirectory);
       }
       if (performance.now() - start >= waitMs)
         throw Object.assign(
