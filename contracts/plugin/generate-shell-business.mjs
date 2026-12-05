@@ -341,6 +341,14 @@ for (const [operation, input, output] of [
     obj({ available: { type: 'boolean' } }),
   ],
   [
+    'network_configuration',
+    obj({}),
+    expand(
+      { $ref: '#/components/schemas/DeviceNetworkConfiguration' },
+      'openapi/iam-network-client.yaml',
+    ),
+  ],
+  [
     'network_open',
     obj({ executionContextId: uuid }),
     obj({
@@ -495,25 +503,31 @@ for (const [operation, input, output] of [
       : {}),
     stream: operation.includes('open'),
     retry: 'never',
-    route: operation.startsWith('upload_')
-      ? 'broker:upload'
-      : operation === 'getNetworkKeys'
-        ? '/api/collab/v2/network/keys'
-        : operation === 'getNetworkKeyAnnouncement'
-          ? '/api/collab/v2/network/keys/announcement'
-          : operation === 'getPublicNetworkControl'
-            ? '/api/collab/v2/network/bootstrap/controls'
-            : operation === 'confirmNetworkControl'
-              ? '/api/collab/v2/network/controls/receipts'
-              : operation.startsWith('team_')
-                ? '/ai/mcp'
-                : operation === 'network_submit'
-                  ? '/api/ai/v1/network/submit'
-                  : operation.startsWith('network_')
-                    ? 'broker:nats'
-                    : operation === 'profile_read'
-                      ? '/api/iam/v1/me/device-profile'
-                      : '/api/iam/v1/login/providers',
+    ...(operation === 'network_configuration'
+      ? { authentication: 'bearer', method: 'get' }
+      : {}),
+    route:
+      operation === 'network_configuration'
+        ? '/api/iam/v1/network/config'
+        : operation.startsWith('upload_')
+          ? 'broker:upload'
+          : operation === 'getNetworkKeys'
+            ? '/api/collab/v2/network/keys'
+            : operation === 'getNetworkKeyAnnouncement'
+              ? '/api/collab/v2/network/keys/announcement'
+              : operation === 'getPublicNetworkControl'
+                ? '/api/collab/v2/network/bootstrap/controls'
+                : operation === 'confirmNetworkControl'
+                  ? '/api/collab/v2/network/controls/receipts'
+                  : operation.startsWith('team_')
+                    ? '/ai/mcp'
+                    : operation === 'network_submit'
+                      ? '/api/ai/v1/network/submit'
+                      : operation.startsWith('network_')
+                        ? 'broker:nats'
+                        : operation === 'profile_read'
+                          ? '/api/iam/v1/me/device-profile'
+                          : '/api/iam/v1/login/providers',
   });
   arms.push(
     obj({

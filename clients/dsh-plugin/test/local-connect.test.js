@@ -67,6 +67,91 @@ for (const noTeamCapabilities of [false, true])
     },
   );
 
+test('native login discovers network configuration and registers with no bundled pin', async (t) => {
+  const endpoint = '/api/iam/v1/network';
+  const f = await shellNetworkPeer(t, {
+    discoveredNetwork: {
+      realm: '2',
+      roots: testRoots,
+      wssUrl: 'wss://portal.example.com/net/v1/ws',
+    },
+    register(_init, { claims }) {
+      return Response.json({
+        tenant: claims.tid,
+        device: claims.did,
+        realm: '2',
+        node: '64',
+        systemAddress: 'aur1:2.40.0',
+        created: true,
+      });
+    },
+  });
+  assert.equal(
+    f.requests.some((path) => path.startsWith(endpoint)),
+    false,
+  );
+  await f.complete();
+  await until(
+    () => f.requests.includes(endpoint + '/tickets'),
+    'automatic device registration',
+  );
+  assert.deepEqual(
+    f.requests.filter((path) => path.startsWith(endpoint)),
+    [endpoint + '/config', endpoint + '/register', endpoint + '/tickets'],
+  );
+  assert.equal(f.runtime.status(f.request).loggedIn, true);
+  const pins = await readdir(join(f.directory, 'shell-network'));
+  assert.ok(pins.some((name) => name.startsWith('installation-')));
+});
+
+test('an unconfigured site keeps the desktop signed in and does not register a node', async (t) => {
+  const f = await shellNetworkPeer(t, {
+    discoveredNetwork: {
+      realm: '2',
+      roots: testRoots,
+      wssUrl: 'wss://portal.example.com/net/v1/ws',
+    },
+    discovery: () =>
+      Response.json({ code: 'common.not_found' }, { status: 404 }),
+  });
+  await f.complete();
+  await until(
+    () =>
+      f.requests.includes('/api/iam/v1/network/config') &&
+      f.runtime.networkStatus.state === 'unconfigured',
+    'missing site configuration was not reported',
+  );
+  assert.equal(f.runtime.status(f.request).loggedIn, true);
+  assert.equal(f.requests.includes('/api/iam/v1/network/register'), false);
+  assert.deepEqual(await readdir(join(f.directory, 'shell-network')), []);
+});
+
+test('late discovery after logout cannot install pins or register the device', async (t) => {
+  const reply = Promise.withResolvers();
+  let discovered;
+  const f = await shellNetworkPeer(t, {
+    discoveredNetwork: {
+      realm: '2',
+      roots: testRoots,
+      wssUrl: 'wss://portal.example.com/net/v1/ws',
+    },
+    discovery(response) {
+      discovered = response;
+      return reply.promise;
+    },
+  });
+  t.after(() => reply.resolve(Response.json(discovered)));
+  await f.complete();
+  await until(() => discovered, 'discovery did not start');
+  await f.runtime.command(f.request, 'logout');
+  reply.resolve(Response.json(discovered));
+  await Promise.allSettled(
+    [...f.proxy.requests.values()].map((entry) => entry.result),
+  );
+  assert.equal(f.requests.includes('/api/iam/v1/network/register'), false);
+  assert.deepEqual(await readdir(join(f.directory, 'shell-network')), []);
+});
+
 test('password, TOTP, pending token exchange and uncommitted vault cannot start default N1', async (t) => {
   const password = Promise.withResolvers(),
     totp = Promise.withResolvers(),

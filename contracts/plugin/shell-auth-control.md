@@ -13,6 +13,7 @@ AUTH-K2 增补优先见 [导航与 Cookie](../auth/navigation-cookie-policy.md)�
 - `resources/catalog-api.js`、`catalog-service.js`、`catalog-routes.js`：catalog 包列表、创建、版本上传/查询/提交、manifest、下载票据/下载、安装选择/列表/报告/续租及制品下载，对应清单 `Unified*` 操作。
 - `resources/member-api.js`：旧版插件包/版本读取、member 票据、下载、安装选择/列表/报告、撤销集；`resources/channel.js`：包/版本、distribution 创建/读取。对应清单同名 OpenAPI operationId。保留两代资源协议的验签和 wire 原文，不在 broker 中重序列化受签字节。
 - `local/member-profile.js`：`profile_read` 及 `listNetworkSystems`；设备/实例 ID 由 broker 注入，查询不能指定其他 owner。
+- `network_configuration`：设备批准后通过当前已验证的 HTTPS 平台取公开 pin，固定路径为 `/api/iam/v1/network/config`，空输入，设备 Bearer，拒绝重定向与错配设备或租户。broker 保留首次批准的站点租户配置，后续变化走受控迁移。输出只有公开配置。
 - `network/device-provider.js`：`network_open` 内部完成 `/network/register`、`/network/tickets`，持有短票和 NATS 凭据，绝不把原响应交插件；keys/announcement 使用清单固定操作；`network_send` 传已有 protocol 帧；`network_submit` 传 durable-send 定义的请求。
 - `network/transport/nats-link.js`、`session/session.js`、`durable/*`：WSS 目标与 subject 来自受信安装和服务端已验证绑定，不接受客户端目标、凭据或任意 subject；流中只交业务帧。
 - `ai/index.js`、`managed/models.js`：`listAiModels`、`createAiChatCompletion` 和 SSE 的 `createAiChatCompletionStream`；个人模型继续本地，平台模型只经 broker。`ai/refresh-broker.js` 的 token exchange 改由 broker 持有并核 AI audience，不对插件返回兑换结果。

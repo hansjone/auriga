@@ -6,10 +6,11 @@ import {
   fsyncSync,
   closeSync,
   renameSync,
+  linkSync,
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createRequire } from 'node:module';
 import { contractFile, valid } from './schema.mjs';
@@ -91,7 +92,9 @@ export class NetworkProxy {
     this.resolveWsAgent = resolveWsAgent;
     this.links = new Map();
     this.trustStores = new Map();
+    this.discovered = undefined;
     this.changed = () => {
+      this.discovered = undefined;
       for (const link of this.links.values()) this.closeLink(link);
       this.links.clear();
       this.trustStores.clear();
@@ -111,6 +114,23 @@ export class NetworkProxy {
   }
   async execute(definition, input, context, owner, signal) {
     const core = this.core ?? (await loadCore());
+    if (definition.operation === 'network_configuration') {
+      const installation = await this.discoverInstallation(
+        core,
+        context,
+        signal,
+      );
+      return {
+        statusCode: 200,
+        body: {
+          schemaVersion: 1,
+          tenant: context.identity.tenantId,
+          device: context.identity.deviceId,
+          platformOrigin: this.broker.platform.config.platformOrigin,
+          network: installation,
+        },
+      };
+    }
     if (definition.operation === 'getPublicNetworkControl') {
       const raw = await this.readFixed(definition.route, context, signal, {
         anonymous: true,
@@ -148,7 +168,7 @@ export class NetworkProxy {
       );
       let record = this.links.get(owner);
       if (!record) {
-        if (!this.config || !this.directory)
+        if (!this.directory)
           throw new Error('trusted network installation required');
         record = {
           owner,
@@ -177,7 +197,7 @@ export class NetworkProxy {
         !valid('ShellAuthNetworkRegistration', registration) ||
         registration.tenant !== context.identity.tenantId ||
         registration.device !== context.identity.deviceId ||
-        registration.realm !== this.config.realm ||
+        registration.realm !== record.installation.realm ||
         BigInt(registration.realm) > 18446744073709551615n ||
         BigInt(registration.node) > 18446744073709551615n ||
         registration.systemAddress !==
@@ -334,18 +354,98 @@ export class NetworkProxy {
     }
     throw fail();
   }
-  async installationTrust(core, context, signal) {
-    if (!this.config || !this.directory)
+  async discoverInstallation(core, context, signal) {
+    this.broker.assert(context);
+    signal.throwIfAborted();
+    const { platformOrigin } = this.broker.platform.config;
+    const { tenantId, deviceId } = context.identity;
+    if (new URL(platformOrigin).protocol !== 'https:' || !this.directory)
+      throw fail();
+    if (this.config) return this.config;
+    const generation = JSON.stringify([
+      context.epoch,
+      context.revision,
+      context.generation,
+      tenantId,
+      deviceId,
+    ]);
+    if (this.discovered?.generation === generation)
+      return this.discovered.installation;
+    const raw = await this.readFixed(
+      '/api/iam/v1/network/config',
+      context,
+      signal,
+      { limit: 8192, discovery: true },
+    );
+    const body = core.parseStrictJson(raw);
+    if (
+      !valid('ShellAuthOutput_network_configuration', {
+        statusCode: 200,
+        body,
+      }) ||
+      body.tenant !== tenantId ||
+      body.device !== deviceId ||
+      body.platformOrigin !== platformOrigin
+    )
+      throw fail();
+    const installation = core.networkInstallation(body.network);
+    if (
+      installation.wssUrl !==
+      platformOrigin.replace(/^https:/, 'wss:') + '/net/v1/ws'
+    )
+      throw fail();
+    // A new device or a reinstall must not silently replace this site's approved pins.
+    const partition = createHash('sha256')
+      .update(JSON.stringify([platformOrigin, tenantId]))
+      .digest('hex');
+    const pin = safePath(
+      join(this.directory, 'installation-' + partition + '.json'),
+    );
+    const serialized = JSON.stringify({
+      ...installation,
+      roots: [...installation.roots].sort((a, b) =>
+        a.kid < b.kid ? -1 : a.kid > b.kid ? 1 : 0,
+      ),
+    });
+    this.broker.assert(context);
+    signal.throwIfAborted();
+    if (!existsSync(pin)) {
+      const temporary = pin + '.' + randomUUID() + '.tmp';
+      const fd = openSync(temporary, 'wx', 0o600);
+      try {
+        try {
+          writeSync(fd, serialized);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        try {
+          linkSync(temporary, pin);
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+      } finally {
+        unlinkSync(temporary);
+      }
+    }
+    if (readFileSync(safePath(pin), 'utf8') !== serialized) throw fail();
+    this.discovered = { generation, installation };
+    return installation;
+  }
+  async installationTrust(core, context, signal, network) {
+    if (!this.directory)
       throw new Error('trusted network installation required');
+    network ??=
+      this.config ?? (await this.discoverInstallation(core, context, signal));
     const installation = core.createControlInstallation({
-      config: { ...this.broker.platform.config, network: this.config },
+      config: { ...this.broker.platform.config, network },
       directory: this.directory,
     });
     const provider = core.createDeviceProvider({
       config: {
         ...this.broker.platform.config,
         providerId: 'discover',
-        network: this.config,
+        network,
       },
       loadInstallation: (scope) => installation.prepare(scope),
       getDevice: async () => {
@@ -385,8 +485,8 @@ export class NetworkProxy {
       openingTrust = core.openTrustStore({
         cache,
         roots: prepared.roots,
-        realm: this.config.realm,
-        tenant_id: this.broker.claims.tid,
+        realm: network.realm,
+        tenant_id: context.identity.tenantId,
         identity_id: prepared.controlIdentity?.identity_id,
         migrationPermit: prepared.migrationPermit,
         requireAnnouncement: true,
@@ -407,10 +507,15 @@ export class NetworkProxy {
   }
   async open(record, signal) {
     try {
+      record.installation =
+        this.config ??
+        (await this.discoverInstallation(record.core, record.context, signal));
+      this.check(record);
       const { prepared, trust } = await this.installationTrust(
         record.core,
         record.context,
         signal,
+        record.installation,
       );
       record.prepared = prepared;
       record.trust = trust;
@@ -470,7 +575,7 @@ export class NetworkProxy {
     route,
     context,
     signal,
-    { anonymous = false, body, limit = 65536 } = {},
+    { anonymous = false, body, limit = 65536, discovery = false } = {},
   ) {
     const token = anonymous
       ? undefined
@@ -493,7 +598,14 @@ export class NetworkProxy {
     );
     const raw = await boundedBody(response, limit);
     this.broker.assert(context);
-    if (!response.ok) throw new Error('network keys unavailable');
+    if (!response.ok) {
+      if (discovery && response.status === 403) throw fail();
+      if (discovery && response.status === 404)
+        throw Object.assign(new Error('network configuration unavailable'), {
+          businessError: { code: 'common.not_found', retryable: true },
+        });
+      throw new Error('network keys unavailable');
+    }
     return raw;
   }
   async receive(record, bytes) {

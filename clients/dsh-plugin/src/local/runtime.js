@@ -455,17 +455,24 @@ export async function createConnectRuntime({
       );
     },
   });
-  const networkProvider = config.network
-    ? createBrokerNetworkProvider({
-        broker,
-        contexts,
-        ctx,
-        issuer: config.issuer ?? config.platformOrigin,
-        origin: config.platformOrigin,
-        installation: config.network,
-        loadInstallation: controlInstallation.prepare,
-      })
-    : undefined;
+  const networkProvider =
+    config.network || config.platformOrigin.startsWith('https://')
+      ? createBrokerNetworkProvider({
+          broker,
+          contexts,
+          ctx,
+          issuer: config.issuer ?? config.platformOrigin,
+          origin: config.platformOrigin,
+          installation: config.network,
+          loadInstallation: (scope, installation) =>
+            config.network
+              ? controlInstallation.prepare(scope)
+              : createControlInstallation({
+                  config: { ...config, network: installation },
+                  directory: join(directory, 'network'),
+                }).prepare(scope),
+        })
+      : undefined;
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
     ctx,

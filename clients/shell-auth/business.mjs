@@ -255,6 +255,7 @@ export class BusinessProxy {
     };
     if (
       [
+        'network_configuration',
         'network_open',
         'network_send',
         'network_submit',
