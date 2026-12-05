@@ -76,6 +76,8 @@ export class SkillPanel {
   private nativeBundleBusy = false;
   private nativeBundleError = '';
   private nativeBundleNotice = '';
+  /** Bumped on detail reset / newer action so late native results cannot mutate another pack. */
+  private nativeActionSeq = 0;
   private expandedVersionIds = new Set<string>();
   private pendingListScroll?: number;
   private cursor?: string;
@@ -960,18 +962,20 @@ export class SkillPanel {
       this.pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
+      // Set versions before resolving package name so we never inspect using
+      // the previous detail's version list.
+      this.expandedVersionIds = new Set();
+      this.versions = cached.items;
+      this.versionCursor = cached.nextCursor;
       const openInstalled = this.installation(pack.id);
+      this.resetNativeBundleState();
       this.detailTab = this.hasNativeStatusTab(pack, openInstalled)
         ? 'status'
         : 'overview';
-      this.resetNativeBundleState();
       if (this.detailTab === 'status') {
         const pkgName = this.pluginPackageName(pack, openInstalled);
         if (pkgName) void this.loadNativeBundle(pkgName);
       }
-      this.expandedVersionIds = new Set();
-      this.versions = cached.items;
-      this.versionCursor = cached.nextCursor;
       this.render();
       try {
         const value = await this.desktop!.versionsFor(
@@ -1015,18 +1019,18 @@ export class SkillPanel {
       this.pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
+      this.expandedVersionIds = new Set();
+      this.versions = value.items;
+      this.versionCursor = value.nextCursor;
       const uncachedInstalled = this.installation(pack.id);
+      this.resetNativeBundleState();
       this.detailTab = this.hasNativeStatusTab(pack, uncachedInstalled)
         ? 'status'
         : 'overview';
-      this.resetNativeBundleState();
       if (this.detailTab === 'status') {
         const pkgName = this.pluginPackageName(pack, uncachedInstalled);
         if (pkgName) void this.loadNativeBundle(pkgName);
       }
-      this.expandedVersionIds = new Set();
-      this.versions = value.items;
-      this.versionCursor = value.nextCursor;
     });
   }
 
@@ -2459,18 +2463,29 @@ export class SkillPanel {
   }
 
   private pluginPackageName(pack: Package, installed?: Installation) {
+    const nativeId = installed?.nativeResourceId?.trim();
+    const fromNativeId =
+      nativeId &&
+      (nativeId.startsWith('plugin:')
+        ? nativeId.slice('plugin:'.length)
+        : nativeId);
     const version =
       this.versions.find(
-        (item) => item.id === installed?.resource.identity.versionId,
+        (item) =>
+          item.packageId === pack.id &&
+          item.id === installed?.resource.identity.versionId,
       ) ??
-      this.versions.find((item) => item.id === pack.defaultVersionId) ??
-      this.versions[0];
+      this.versions.find(
+        (item) =>
+          item.packageId === pack.id && item.id === pack.defaultVersionId,
+      ) ??
+      this.versions.find((item) => item.packageId === pack.id);
     const fromManifest =
       version?.manifest?.kind === 'plugin'
         ? version.manifest.plugin?.packageName
         : undefined;
     return (
-      installed?.nativeResourceId ||
+      fromNativeId ||
       fromManifest ||
       pack.packageName ||
       pack.market?.packageName ||
@@ -2481,6 +2496,8 @@ export class SkillPanel {
   private hasNativeStatusTab(pack: Package, installed?: Installation) {
     const obs = installed?.pluginObservation;
     const pkgName = this.pluginPackageName(pack, installed);
+    // Keep the tab when inspect returns null/errors so the user can see empty
+    // state or retry; only hide when install observation says not present.
     return (
       this.resourceKind(pack) === 'plugin' &&
       !!this.context?.nativePluginManager &&
@@ -2488,14 +2505,12 @@ export class SkillPanel {
       installed.state !== 'removed' &&
       obs?.state !== 'not_installed' &&
       obs?.installed !== false &&
-      !(
-        this.nativeBundle === null && this.nativeBundlePackageName === pkgName
-      ) &&
       !!pkgName
     );
   }
 
   private resetNativeBundleState() {
+    this.nativeActionSeq += 1;
     this.nativeBundle = undefined;
     this.nativeBundlePackageName = undefined;
     this.nativeBundleLoading = false;
@@ -2507,16 +2522,29 @@ export class SkillPanel {
   private async loadNativeBundle(packageName: string) {
     const api = this.context?.nativePluginManager;
     if (!api) return;
+    const packId = this.selected?.id;
+    const seq = this.nativeActionSeq;
     this.nativeBundlePackageName = packageName;
     this.nativeBundleLoading = true;
     this.nativeBundleError = '';
     this.render();
     try {
       const bundle = await api.inspect(packageName);
-      if (this.nativeBundlePackageName !== packageName) return;
+      if (
+        this.nativeActionSeq !== seq ||
+        this.selected?.id !== packId ||
+        this.nativeBundlePackageName !== packageName
+      )
+        return;
       this.nativeBundle = bundle;
     } catch (error) {
-      if (this.nativeBundlePackageName !== packageName) return;
+      if (
+        this.nativeActionSeq !== seq ||
+        this.selected?.id !== packId ||
+        this.nativeBundlePackageName !== packageName
+      )
+        return;
+      this.nativeBundle = undefined;
       this.nativeBundleError =
         error instanceof Error
           ? error.message
@@ -2525,7 +2553,10 @@ export class SkillPanel {
               'Failed to load native plugin status',
             );
     } finally {
-      if (this.nativeBundlePackageName === packageName) {
+      if (
+        this.nativeActionSeq === seq &&
+        this.nativeBundlePackageName === packageName
+      ) {
         this.nativeBundleLoading = false;
         this.render();
       }
@@ -2539,12 +2570,15 @@ export class SkillPanel {
     options?: { removed?: boolean },
   ) {
     if (this.nativeBundleBusy) return;
+    const packId = pack.id;
+    const seq = ++this.nativeActionSeq;
     this.nativeBundleBusy = true;
     this.nativeBundleError = '';
     this.nativeBundleNotice = '';
     this.render();
     try {
       const result = await action();
+      if (this.nativeActionSeq !== seq || this.selected?.id !== packId) return;
       if (result?.restartRequired) {
         this.nativeBundleNotice = this.text(
           '更改已保存，重启 DSH 后生效。',
@@ -2563,6 +2597,8 @@ export class SkillPanel {
           : this.text('插件已卸载。', 'Plugin uninstalled.');
       } else {
         await this.loadNativeBundle(packageName);
+        if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
+          return;
       }
       if (this.desktop) {
         await this.desktop.refresh(
@@ -2573,13 +2609,16 @@ export class SkillPanel {
         );
       }
     } catch (error) {
+      if (this.nativeActionSeq !== seq || this.selected?.id !== packId) return;
       this.nativeBundleError =
         error instanceof Error
           ? error.message
           : this.text('原生插件操作失败', 'Native plugin operation failed');
     } finally {
-      this.nativeBundleBusy = false;
-      this.render();
+      if (this.nativeActionSeq === seq) {
+        this.nativeBundleBusy = false;
+        this.render();
+      }
     }
   }
 
@@ -2624,7 +2663,17 @@ export class SkillPanel {
       return wrap;
     }
     if (this.nativeBundleError) {
-      wrap.append(element('p', this.nativeBundleError, 'native-plugin-error'));
+      const err = element('div', undefined, 'native-plugin-empty');
+      err.append(element('p', this.nativeBundleError, 'native-plugin-error'));
+      if (pkgName) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = this.text('刷新状态', 'Refresh status');
+        retry.onclick = () => void this.loadNativeBundle(pkgName);
+        err.append(retry);
+      }
+      wrap.append(err);
+      if (!this.nativeBundle) return wrap;
     }
     if (this.nativeBundleNotice) {
       wrap.append(
@@ -2653,6 +2702,9 @@ export class SkillPanel {
       }
       wrap.append(empty);
       return wrap;
+    }
+    if (bundle.error) {
+      wrap.append(element('p', bundle.error, 'native-plugin-error'));
     }
 
     const api = this.context?.nativePluginManager;
@@ -2749,6 +2801,9 @@ export class SkillPanel {
         meta.append(
           element('code', comp.moduleName, 'native-plugin-component-mod'),
         );
+        if (comp.error) {
+          meta.append(element('p', comp.error, 'native-plugin-error'));
+        }
         const right = element(
           'div',
           undefined,
@@ -2771,7 +2826,7 @@ export class SkillPanel {
           ),
         );
         right.append(statePill);
-        if (api) {
+        if (api && comp.entryId) {
           right.append(
             this.createSwitch(
               bundle.enabled && comp.enabled,
@@ -2782,7 +2837,7 @@ export class SkillPanel {
               ),
               () =>
                 void this.runNativePluginAction(pack, bundle.name, () =>
-                  api.setPluginEnabled(comp.entryId, !comp.enabled),
+                  api.setPluginEnabled(comp.entryId!, !comp.enabled),
                 ),
             ),
           );

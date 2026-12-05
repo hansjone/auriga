@@ -1617,17 +1617,38 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         };
         const createNativePluginManager = () => {
           const pm = () => ctx.get?.('remote')?.pluginManager;
+          const formatNativeError = (error) => {
+            if (error == null || error === '') return undefined;
+            if (typeof error === 'string') return error;
+            if (typeof error === 'object') {
+              const message =
+                typeof error.message === 'string' ? error.message.trim() : '';
+              const code =
+                typeof error.code === 'string' ? error.code.trim() : '';
+              if (message && code && message !== code)
+                return `${message} (${code})`;
+              if (message) return message;
+              if (code) return code;
+            }
+            return String(error);
+          };
           const unwrap = (res) => {
             if (res?.ok !== true)
               throw new Error(
-                res?.error?.message || res?.error?.code || 'plugin_rpc_failed',
+                formatNativeError(res?.error) || 'plugin_rpc_failed',
               );
             if (res.value?.error)
               throw new Error(
-                res.value.error?.message ||
-                  res.value.error?.code ||
-                  String(res.value.error),
+                formatNativeError(res.value.error) || 'plugin_rpc_failed',
               );
+            return res.value;
+          };
+          const unwrapList = (res, label) => {
+            if (res?.ok !== true)
+              throw new Error(
+                formatNativeError(res?.error) || `${label}_failed`,
+              );
+            if (!Array.isArray(res.value)) throw new Error(`${label}_invalid`);
             return res.value;
           };
           return {
@@ -1640,13 +1661,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   ? api.listPlugins()
                   : Promise.resolve({ ok: true, value: [] }),
               ]);
-              const bundles =
-                bundlesRes?.ok === true && Array.isArray(bundlesRes.value)
-                  ? bundlesRes.value
-                  : [];
+              const bundles = unwrapList(bundlesRes, 'list_bundles');
               const plugins =
-                pluginsRes?.ok === true && Array.isArray(pluginsRes.value)
-                  ? pluginsRes.value
+                typeof api.listPlugins === 'function'
+                  ? unwrapList(pluginsRes, 'list_plugins')
                   : [];
               const row = bundles.find((item) => item?.name === packageName);
               if (!row) return null;
@@ -1662,10 +1680,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   ? byEntryId.get(member.entryId)
                   : undefined;
                 const entryId = live?.entryId ?? member?.entryId;
-                if (!entryId || seen.has(entryId)) continue;
-                seen.add(entryId);
+                const identity =
+                  entryId ||
+                  member?.rowId ||
+                  live?.moduleName ||
+                  member?.moduleName;
+                if (!identity || seen.has(identity)) continue;
+                seen.add(identity);
                 components.push({
-                  entryId,
+                  entryId: entryId || undefined,
                   moduleName:
                     live?.moduleName ?? member?.moduleName ?? row.name,
                   title:
@@ -1673,7 +1696,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   description: live?.description ?? member?.description,
                   enabled: Boolean(live?.enabled ?? member?.enabled),
                   fiberPhase: live?.fiberPhase ?? member?.fiberPhase,
-                  error: live?.error ?? member?.error,
+                  error: formatNativeError(live?.error ?? member?.error),
                 });
               }
               return {
@@ -1684,7 +1707,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 installed: Boolean(row.installed),
                 removable: row.removable !== false,
                 source: typeof row.source === 'string' ? row.source : undefined,
-                error: typeof row.error === 'string' ? row.error : undefined,
+                error: formatNativeError(row.error),
                 components,
               };
             },
@@ -1692,9 +1715,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               const api = pm();
               if (!api || typeof api.setBundleEnabled !== 'function')
                 throw new Error('plugin_manager_unavailable');
-              const value = unwrap(
-                await api.setBundleEnabled({ name, enabled }),
-              );
+              // Host PluginManager uses positional args, not an options object.
+              const value = unwrap(await api.setBundleEnabled(name, enabled));
               return {
                 restartRequired: value?.application === 'restart-required',
               };
@@ -1704,7 +1726,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               if (!api || typeof api.setPluginEnabled !== 'function')
                 throw new Error('plugin_manager_unavailable');
               const value = unwrap(
-                await api.setPluginEnabled({ entryId, enabled }),
+                await api.setPluginEnabled(entryId, enabled),
               );
               return {
                 restartRequired: value?.application === 'restart-required',
@@ -1714,7 +1736,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               const api = pm();
               if (!api || typeof api.removeBundle !== 'function')
                 throw new Error('plugin_manager_unavailable');
-              const value = unwrap(await api.removeBundle({ name }));
+              const value = unwrap(await api.removeBundle(name));
               return {
                 restartRequired: value?.application === 'restart-required',
               };

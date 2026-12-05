@@ -58,7 +58,8 @@ export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
 
 // The host owns authentication. Never fall back to window.fetch or apiBase.
 export interface NativePluginComponent {
-  entryId: string;
+  /** Live DSH entry id; absent when the parent bundle is disabled and only declared. */
+  entryId?: string;
   moduleName: string;
   title?: string;
   description?: string;
