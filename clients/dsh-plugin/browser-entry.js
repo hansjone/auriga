@@ -13382,7 +13382,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   .auriga-home-pages button::before { max-width: 100%; }
   .auriga-home-arrow { width: 30px; height: 30px; }
 }
-@container (min-width: 521px) and (max-height: 460px) {
+@container (min-width: 521px) and (max-height: 540px) {
   .auriga-home-inner { padding-block: 10px; gap: 8px; }
   .auriga-home-header { padding-block: 10px; }
   .auriga-home-carousel { min-height: clamp(180px, 48cqh, 220px); }
