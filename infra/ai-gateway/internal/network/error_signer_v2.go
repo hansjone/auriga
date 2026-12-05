@@ -55,15 +55,7 @@ type signingFloor struct {
 var errV2Signer = errors.New("network: v2 protocol signing projection is unavailable or invalid")
 
 func openV2ProtocolSigner(cfg ProtocolSigningV2Config) (*v2ProtocolSigner, error) {
-	if !uuidID.MatchString(cfg.Tenant) || !validNetworkNumber(cfg.Realm) ||
-		!keyID.MatchString(cfg.RootKeyID) || !opaqueID.MatchString(cfg.InstallationID) || !filepath.IsAbs(cfg.StateFile) {
-		return nil, errV2Signer
-	}
-	public, err := readSigningInput(cfg.RootPublicFile, 1024, false)
-	if err != nil || v2Digest(public) != cfg.RootFingerprint {
-		return nil, errV2Signer
-	}
-	key, err := parseV2Public(public)
+	key, err := loadV2SigningRoot(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +69,18 @@ func openV2ProtocolSigner(cfg ProtocolSigningV2Config) (*v2ProtocolSigner, error
 		return nil, err
 	}
 	return signer, nil
+}
+
+func loadV2SigningRoot(cfg ProtocolSigningV2Config) (ed25519.PublicKey, error) {
+	if !uuidID.MatchString(cfg.Tenant) || !validNetworkNumber(cfg.Realm) ||
+		!keyID.MatchString(cfg.RootKeyID) || !opaqueID.MatchString(cfg.InstallationID) || !filepath.IsAbs(cfg.StateFile) {
+		return nil, errV2Signer
+	}
+	public, err := readSigningInput(cfg.RootPublicFile, 1024, false)
+	if err != nil || v2Digest(public) != cfg.RootFingerprint {
+		return nil, errV2Signer
+	}
+	return parseV2Public(public)
 }
 
 func (s *v2ProtocolSigner) encode(b liveBinding, requestID string, ae *AppError) ([]byte, error) {
@@ -154,20 +158,31 @@ func verifyV2Document(raw []byte, root bool, domain, kid string, key ed25519.Pub
 		json.Unmarshal(document.Payload, target) == nil
 }
 
-func (s *v2ProtocolSigner) load(now time.Time) (*errorSigner, signingFloor, error) {
+func (s *v2ProtocolSigner) verifyControl(control []byte, now time.Time) (msgnetapi.RootControl, signingFloor, error) {
 	var floor signingFloor
 	var latest msgnetapi.RootControl
-	control, err := readSigningInput(s.config.RootControlFile, 1<<20, false)
-	if err != nil || !verifyV2Document(control, true, "Auriga.NetworkRootControl.v2", s.config.RootKeyID, s.root, &latest) ||
+	if !verifyV2Document(control, true, "Auriga.NetworkRootControl.v2", s.config.RootKeyID, s.root, &latest) ||
 		!s.scope(latest.TenantId, latest.Realm) || latest.SchemaVersion != float64(2) || !validNetworkNumber(latest.ControlRevision) {
-		return nil, floor, errV2Signer
+		return latest, floor, errV2Signer
 	}
 	controlIssued, err := time.Parse(time.RFC3339, latest.IssuedAt)
 	if err != nil || controlIssued.After(now.Add(time.Minute)) {
-		return nil, floor, errV2Signer
+		return latest, floor, errV2Signer
 	}
 	scope, _ := json.Marshal([]string{s.config.Tenant, s.config.Realm, s.config.RootFingerprint, s.config.InstallationID})
 	floor = signingFloor{Scope: v2Digest(scope), Control: signingNumber(latest.ControlRevision), ControlDigest: v2Digest(control)}
+	return latest, floor, nil
+}
+
+func (s *v2ProtocolSigner) load(now time.Time) (*errorSigner, signingFloor, error) {
+	control, err := readSigningInput(s.config.RootControlFile, 1<<20, false)
+	if err != nil {
+		return nil, signingFloor{}, errV2Signer
+	}
+	latest, floor, err := s.verifyControl(control, now)
+	if err != nil {
+		return nil, floor, err
+	}
 	// Advance control independently of key material so revoked installations
 	// cannot regain signing ability by replaying an earlier control after restart.
 	if commitSigningFloor(s.config.StateFile, floor) != nil || slices.Contains(latest.RevokedInstallationIds, s.config.InstallationID) {
@@ -178,59 +193,28 @@ func (s *v2ProtocolSigner) load(now time.Time) (*errorSigner, signingFloor, erro
 		return nil, floor, errV2Signer
 	}
 	defer clear(raw)
+	return s.verifyMaterial(raw, latest, floor, now)
+}
+
+type v2ProtocolPublication struct {
+	Keyset    json.RawMessage `json:"keyset"`
+	Authority json.RawMessage `json:"authority"`
+	Control   json.RawMessage `json:"control"`
+}
+
+func (s *v2ProtocolSigner) verifyMaterial(raw []byte, latest msgnetapi.RootControl, floor signingFloor, now time.Time) (*errorSigner, signingFloor, error) {
 	var material struct {
-		Publication struct {
-			Keyset    json.RawMessage `json:"keyset"`
-			Authority json.RawMessage `json:"authority"`
-			Control   json.RawMessage `json:"control"`
-		} `json:"publication"`
-		ActiveKid string          `json:"active_kid"`
-		Private   json.RawMessage `json:"active_pkcs8"`
+		Publication v2ProtocolPublication `json:"publication"`
+		ActiveKid   string                `json:"active_kid"`
+		Private     json.RawMessage       `json:"active_pkcs8"`
 	}
 	if json.Unmarshal(raw, &material) != nil {
 		return nil, floor, errV2Signer
 	}
 	defer clear(material.Private)
-	publication := material.Publication
-	var authority msgnetapi.RuntimeAuthority
-	var original msgnetapi.RootControl
-	if !verifyV2Document(publication.Authority, true, "Auriga.NetworkRuntimeAuthority.v2", s.config.RootKeyID, s.root, &authority) ||
-		!verifyV2Document(publication.Control, true, "Auriga.NetworkRootControl.v2", s.config.RootKeyID, s.root, &original) ||
-		!s.scope(authority.TenantId, authority.Realm) || !s.scope(original.TenantId, original.Realm) ||
-		authority.SchemaVersion != float64(2) || original.SchemaVersion != float64(2) ||
-		authority.ExpiryPolicy != "no_hard_expiry" || !slices.Contains(authority.Capabilities, "keyset") {
-		return nil, floor, errV2Signer
-	}
-	authorityDigest := v2Digest(publication.Authority)
-	if !permitsV2Authority(original, authority.AuthorityId, authorityDigest) || !permitsV2Authority(latest, authority.AuthorityId, authorityDigest) {
-		return nil, floor, errV2Signer
-	}
-	runtimeDER, err := base64.RawURLEncoding.Strict().DecodeString(authority.PublicKeySpki)
+	keys, until, floor, err := s.verifyPublication(material.Publication, latest, floor, now)
 	if err != nil {
-		return nil, floor, errV2Signer
-	}
-	runtimeKey, err := parseV2Public(runtimeDER)
-	var keys msgnetapi.KeysetPayload
-	if err != nil || !verifyV2Document(publication.Keyset, false, "Auriga.NetworkKeyset.v2", authority.RuntimeKid, runtimeKey, &keys) ||
-		!s.scope(keys.TenantId, keys.Realm) || keys.SchemaVersion != float64(2) || keys.AuthorityId != authority.AuthorityId || keys.AuthorityDigest != authorityDigest ||
-		keys.ControlRevision != original.ControlRevision || keys.Generation != latest.MinimumGeneration ||
-		!validNetworkNumber(keys.KeysetVersion) || !validNetworkNumber(keys.Generation) ||
-		!validNetworkNumber(latest.MinimumKeysetVersion) || !validNetworkNumber(latest.ControlRevision) || !validNetworkNumber(original.ControlRevision) {
-		return nil, floor, errV2Signer
-	}
-	keysetVersion, generation := signingNumber(keys.KeysetVersion), signingNumber(keys.Generation)
-	originalControl := signingNumber(original.ControlRevision)
-	if keysetVersion < signingNumber(latest.MinimumKeysetVersion) || originalControl > floor.Control ||
-		(originalControl == floor.Control && v2Digest(publication.Control) != floor.ControlDigest) {
-		return nil, floor, errV2Signer
-	}
-	until, untilErr := time.Parse(time.RFC3339, keys.ValidUntil)
-	issued, issuedErr := time.Parse(time.RFC3339, keys.IssuedAt)
-	authorityStart, startErr := time.Parse(time.RFC3339, authority.NotBefore)
-	if untilErr != nil || issuedErr != nil || startErr != nil || issued.After(now.Add(time.Minute)) ||
-		authorityStart.After(issued) || !until.After(now) || !until.After(issued) ||
-		until.Sub(issued) > time.Duration(authority.Limits.KeysetSeconds)*time.Second {
-		return nil, floor, errV2Signer
+		return nil, floor, err
 	}
 	keyIndex := -1
 	for index, entry := range keys.Keys {
@@ -245,11 +229,52 @@ func (s *v2ProtocolSigner) load(now time.Time) (*errorSigner, signingFloor, erro
 		return nil, floor, errV2Signer
 	}
 	active, err := parseV2SigningKey(keys.Keys[keyIndex], material.Private, keys.KeysetVersion, now, until)
+	return active, floor, err
+}
+
+func (s *v2ProtocolSigner) verifyPublication(publication v2ProtocolPublication, latest msgnetapi.RootControl, floor signingFloor, now time.Time) (msgnetapi.KeysetPayload, time.Time, signingFloor, error) {
+	var keys msgnetapi.KeysetPayload
+	var authority msgnetapi.RuntimeAuthority
+	var original msgnetapi.RootControl
+	if !verifyV2Document(publication.Authority, true, "Auriga.NetworkRuntimeAuthority.v2", s.config.RootKeyID, s.root, &authority) ||
+		!verifyV2Document(publication.Control, true, "Auriga.NetworkRootControl.v2", s.config.RootKeyID, s.root, &original) ||
+		!s.scope(authority.TenantId, authority.Realm) || !s.scope(original.TenantId, original.Realm) ||
+		authority.SchemaVersion != float64(2) || original.SchemaVersion != float64(2) ||
+		authority.ExpiryPolicy != "no_hard_expiry" || !slices.Contains(authority.Capabilities, "keyset") {
+		return keys, time.Time{}, floor, errV2Signer
+	}
+	authorityDigest := v2Digest(publication.Authority)
+	if !permitsV2Authority(original, authority.AuthorityId, authorityDigest) || !permitsV2Authority(latest, authority.AuthorityId, authorityDigest) {
+		return keys, time.Time{}, floor, errV2Signer
+	}
+	runtimeDER, err := base64.RawURLEncoding.Strict().DecodeString(authority.PublicKeySpki)
 	if err != nil {
-		return nil, floor, err
+		return keys, time.Time{}, floor, errV2Signer
+	}
+	runtimeKey, err := parseV2Public(runtimeDER)
+	if err != nil || !verifyV2Document(publication.Keyset, false, "Auriga.NetworkKeyset.v2", authority.RuntimeKid, runtimeKey, &keys) ||
+		!s.scope(keys.TenantId, keys.Realm) || keys.SchemaVersion != float64(2) || keys.AuthorityId != authority.AuthorityId || keys.AuthorityDigest != authorityDigest ||
+		keys.ControlRevision != original.ControlRevision || keys.Generation != latest.MinimumGeneration ||
+		!validNetworkNumber(keys.KeysetVersion) || !validNetworkNumber(keys.Generation) ||
+		!validNetworkNumber(latest.MinimumKeysetVersion) || !validNetworkNumber(latest.ControlRevision) || !validNetworkNumber(original.ControlRevision) {
+		return keys, time.Time{}, floor, errV2Signer
+	}
+	keysetVersion, generation := signingNumber(keys.KeysetVersion), signingNumber(keys.Generation)
+	originalControl := signingNumber(original.ControlRevision)
+	if keysetVersion < signingNumber(latest.MinimumKeysetVersion) || originalControl > floor.Control ||
+		(originalControl == floor.Control && v2Digest(publication.Control) != floor.ControlDigest) {
+		return keys, time.Time{}, floor, errV2Signer
+	}
+	until, untilErr := time.Parse(time.RFC3339, keys.ValidUntil)
+	issued, issuedErr := time.Parse(time.RFC3339, keys.IssuedAt)
+	authorityStart, startErr := time.Parse(time.RFC3339, authority.NotBefore)
+	if untilErr != nil || issuedErr != nil || startErr != nil || issued.After(now.Add(time.Minute)) ||
+		authorityStart.After(issued) || !until.After(now) || !until.After(issued) ||
+		until.Sub(issued) > time.Duration(authority.Limits.KeysetSeconds)*time.Second {
+		return keys, time.Time{}, floor, errV2Signer
 	}
 	floor.Generation, floor.Version, floor.KeysetDigest = generation, keysetVersion, v2Digest(publication.Keyset)
-	return active, floor, nil
+	return keys, until, floor, nil
 }
 
 func permitsV2Authority(control msgnetapi.RootControl, authorityID, authorityDigest string) bool {

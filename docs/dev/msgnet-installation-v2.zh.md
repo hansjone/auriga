@@ -162,7 +162,9 @@ NAS 唯一安装器必须从**原 checked collab 安装源**再次比 tenant/rea
 
 Linux 网关可以通过 `protocolSigning.v2` 消费 network 组件获授权的 `ProtocolMaterial`。该模式使用 `materialFile`、独立更新的 `rootControlFile` 和安装登记的 `rootPublicFile`、`rootKeyId`、`rootFingerprint`、`tenant`、`realm`、`installationId`，以 `stateFile` 持久保存已验证的控制与清单版本。网关核原根、运行授权、active protocol key 公私匹配和连接的租户及 realm。v2 材料失效时停止使用该签名者。此前已验证的控制撤销在重启后继续生效。
 
-正式 NAS 切换仍依赖把投影器、网关与 Collab 装配到同一获授权的签名代际。安装目录中的 `runtime-private.der` 属于运行授权签发者，网关只消费 `protocol_response` 用途的 `ProtocolMaterial`。标准部署的暂存状态仍为待激活。
+签名材料投影器使用同一 `auriga-ai-gateway` 二进制独立运行，入口为 `--network-projector-config`。首次装配可加 `--project-once` 等待投影完成，随后运行常驻投影器更新控制与材料。受保护的 JSON 配置包含安装绑定的 `collabOrigin`、`caFile`、`clientCertFile`、`clientKeyFile`、`identityKeyFile`、`sealingKeyFile`、`gatewayId`，以及与网关相同字段的 `projection`。投影器用批准的安装签名身份请求 Collab 密封材料，用登记的 X25519 私钥解封。该私钥须为 PKCS#8 DER；网关进程不挂载这份私钥。输出卷使用模式 `0700`，输出固定为 `protocol.json`、`control.json`、`projector-state.json`。网关只读挂载投影卷，在自己的可写状态卷使用独立 `stateFile`。
+
+正式 NAS 切换仍依赖为这两进程装配经批准的安装身份、独立卷和 Collab v2 运行配置，并完成受控迁移。安装目录中的 `runtime-private.der` 属于运行授权签发者，网关只消费 `protocol_response` 用途的 `ProtocolMaterial`。仅投影签名材料不会发布 TLS 叶子或确认交接，标准部署的暂存状态仍为待激活。
 
 ## 已有 v1：显式迁移计划包装
 
