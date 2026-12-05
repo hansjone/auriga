@@ -13259,9 +13259,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-header::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
   inset: -22px auto 8px -24px; width: min(calc(100% + 24px), 720px);
-  background: color-mix(in oklab, var(--home-base) 78%, transparent);
+  background: color-mix(in oklab, var(--home-surface) 86%, transparent);
   mask-image:
-    linear-gradient(to bottom, transparent, black 18%, black 68%, transparent),
+    linear-gradient(to bottom, transparent, black 20%, black 76%, transparent),
     linear-gradient(to right, transparent, black 8%, black 51%, transparent 96%);
   mask-composite: intersect;
 }
@@ -13287,7 +13287,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   }
 }
 .auriga-home-header p {
-  margin: 10px 0 0; color: var(--dsw-alias-label-secondary, inherit);
+  margin: 10px 0 0; color: color-mix(in oklab, var(--home-ink) 78%, var(--home-muted));
   font-size: clamp(14px, 1.65cqi, 18px); line-height: 1.55;
 }
 .auriga-home-states {
