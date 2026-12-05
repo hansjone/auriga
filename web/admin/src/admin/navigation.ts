@@ -1,3 +1,8 @@
+import type { InjectionKey, Ref } from 'vue';
+
+export const headquartersAccessKey: InjectionKey<Readonly<Ref<boolean>>> =
+  Symbol('headquartersAccess');
+
 export const navigation = [
   { path: '/overview', key: 'navOverview', icon: 'overview', children: [] },
   {

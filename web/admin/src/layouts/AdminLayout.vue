@@ -1,12 +1,26 @@
 <script setup lang="ts">
 /* global HTMLElement, PointerEvent, KeyboardEvent, Node */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  readonly,
+  ref,
+  watch,
+} from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { BRAND_NAME, BrandMark, type Me } from '@auriga/shared';
 import { apiClient, iamApi } from '../api';
 import { useAdminI18n } from '../admin/messages';
-import { navigation, navigationGroups, iconPaths } from '../admin/navigation';
+import {
+  navigation,
+  navigationGroups,
+  iconPaths,
+  headquartersAccessKey,
+} from '../admin/navigation';
+import { adminApi } from '../admin/api';
 import StepUpDialog from '../admin/StepUpDialog.vue';
 import '../admin/resources.css';
 
@@ -15,6 +29,8 @@ const { t: adminT } = useAdminI18n();
 const router = useRouter();
 const route = useRoute();
 const me = ref<Me | null>(null);
+const headquartersAccess = ref(false);
+provide(headquartersAccessKey, readonly(headquartersAccess));
 
 const THEME_KEY = 'auriga.admin.theme';
 const SIDEBAR_KEY = 'auriga.admin.sidebarCollapsed';
@@ -85,6 +101,21 @@ onMounted(async () => {
         path: '/login',
         query: { returnTo: route.fullPath },
       });
+  }
+});
+
+watch([me, () => route.path], async ([session], _, onCleanup) => {
+  headquartersAccess.value = false;
+  if (session?.session.audience !== 'admin') return;
+  let pending = true;
+  onCleanup(() => {
+    pending = false;
+  });
+  try {
+    await adminApi.headquartersAccess();
+    if (pending && alive) headquartersAccess.value = true;
+  } catch {
+    // The route and each backend action also check access directly.
   }
 });
 

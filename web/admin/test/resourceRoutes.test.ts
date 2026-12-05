@@ -154,6 +154,7 @@ it('keeps the eight primary groups and existing management links', () => {
 });
 
 it('preserves the headquarters notice and device and relay navigation', async () => {
+  vi.spyOn(adminApi, 'headquartersAccess').mockResolvedValue(undefined);
   const routes = memoryRouter();
   await routes.push('/runtime/headquarters');
   view = mount(RouterView, {
@@ -168,4 +169,13 @@ it('preserves the headquarters notice and device and relay navigation', async ()
     navigation.flatMap((item) => item.children.map(([path]) => path)),
   ).toContain('/runtime/devices');
   expect(navigation.some((item) => item.path === '/models/relay')).toBe(true);
+});
+
+it('rejects a direct headquarters link without platform access', async () => {
+  vi.spyOn(adminApi, 'headquartersAccess').mockRejectedValue(
+    new Error('forbidden'),
+  );
+  const routes = memoryRouter();
+  await routes.push('/runtime/headquarters');
+  expect(routes.currentRoute.value.path).toBe('/overview');
 });

@@ -121,6 +121,18 @@ public class SharedDshController {
         .body(view(result));
   }
 
+  @GetMapping("/admin/headquarters/access")
+  @AdminOnly
+  @RequiresPermission(auriga.iam.api.PlacementAuthorization.HEADQUARTERS_ACCESS)
+  public ResponseEntity<Void> headquartersAccess(HttpServletRequest request) {
+    var p = caller(request, false);
+    if (!p.isAdminContext()
+        || !p.hasPermission(auriga.iam.api.PlacementAuthorization.HEADQUARTERS_ACCESS))
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    trusted(authorization::requireHeadquartersAccess);
+    return ResponseEntity.noContent().header("Cache-Control", "no-store").build();
+  }
+
   @PostMapping("/admin/members/{memberId}/placement-switches")
   @AdminOnly
   @RequiresPermission("workspace.placements.write")

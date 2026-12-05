@@ -25,6 +25,8 @@ const mergePatch = { 'Content-Type': 'application/merge-patch+json' };
 
 export const adminApi = {
   membership: () => apiClient.get<Membership>(`${org}/me`),
+  headquartersAccess: () =>
+    apiClient.get<void>(`${workspace}/admin/headquarters/access`),
   nodes: () => apiClient.get<NodeList>(`${workspace}/admin/nodes`),
   node: (nodeId: string) =>
     apiClient.get<Node>(`${workspace}/admin/nodes/${id(nodeId)}`),

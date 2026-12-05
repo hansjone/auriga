@@ -20,7 +20,8 @@ class PlacementAuthorizationTest {
   final SessionManager sessions = mock(SessionManager.class);
   final PermissionResolver permissions = mock(PermissionResolver.class);
   final IamPlacementAuthorization auth =
-      new IamPlacementAuthorization(store, sessions, permissions, Clock.fixed(now, ZoneOffset.UTC));
+      new IamPlacementAuthorization(
+          store, sessions, permissions, new CredentialInstallationScope(tenant));
 
   AurigaPrincipal caller(TokenContext context, UUID tid) {
     return new AurigaPrincipal(
@@ -58,6 +59,32 @@ class PlacementAuthorizationTest {
       for (String context : List.of("portal", "device", "instance"))
         assertFalse(TokenService.allowedPermission(permission, context));
     }
+  }
+
+  @Test
+  void headquartersRequiresLivePlatformAdministratorPermission() {
+    String access = PlacementAuthorization.HEADQUARTERS_ACCESS;
+    when(store.tx(any())).thenAnswer(i -> ((Supplier<?>) i.getArgument(0)).get());
+    when(sessions.activeById("sid"))
+        .thenReturn(Json.object("accountId", "actor", "audience", "admin"));
+    when(permissions.resolve(tenant, "actor", "admin")).thenReturn(Set.of(access));
+    run(caller(TokenContext.ADMIN, tenant), auth::requireHeadquartersAccess);
+    run(
+        caller(TokenContext.PORTAL, tenant),
+        () -> denied("iam.forbidden", auth::requireHeadquartersAccess));
+    UUID otherTenant = UUID.randomUUID();
+    when(permissions.resolve(otherTenant, "actor", "admin")).thenReturn(Set.of(access));
+    TenantContext.run(
+        otherTenant,
+        () ->
+            RequestContext.start("test", null)
+                .withPrincipal(caller(TokenContext.ADMIN, otherTenant))
+                .run(() -> denied("iam.forbidden", auth::requireHeadquartersAccess)));
+    when(permissions.resolve(tenant, "actor", "admin"))
+        .thenReturn(Set.of("workspace.placements.read"));
+    run(
+        caller(TokenContext.ADMIN, tenant),
+        () -> denied("iam.forbidden", auth::requireHeadquartersAccess));
   }
 
   @Test

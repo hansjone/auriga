@@ -72,6 +72,25 @@ class SharedDshAdminHttpTest {
   }
 
   @Test
+  void headquartersLinkRequiresCurrentPlatformAccess() throws Exception {
+    var path = "/api/workspace/v1/admin/headquarters/access";
+    login(TokenContext.PORTAL, Set.of(PlacementAuthorization.HEADQUARTERS_ACCESS), now);
+    mvc.perform(get(path)).andExpect(status().isForbidden());
+    login(TokenContext.ADMIN, Set.of("workspace.placements.read"), now);
+    mvc.perform(get(path)).andExpect(status().isForbidden());
+    verifyNoInteractions(authorization);
+    login(TokenContext.ADMIN, Set.of(PlacementAuthorization.HEADQUARTERS_ACCESS), now);
+    mvc.perform(get(path))
+        .andExpect(status().isNoContent())
+        .andExpect(header().string("Cache-Control", "no-store"));
+    verify(authorization).requireHeadquartersAccess();
+    doThrow(new AurigaException(CommonErrors.FORBIDDEN))
+        .when(authorization).requireHeadquartersAccess();
+    mvc.perform(get(path)).andExpect(status().isForbidden());
+    verifyNoInteractions(tickets, admin);
+  }
+
+  @Test
   void portalOpenReturnsLegacyMigrationProblem() throws Exception {
     login(TokenContext.PORTAL, Set.of(), now);
     when(tickets.open(eq(actor), any(UUID.class), eq("open-key")))

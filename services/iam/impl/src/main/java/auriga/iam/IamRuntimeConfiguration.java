@@ -51,8 +51,11 @@ public class IamRuntimeConfiguration {
 
   @Bean
   PlacementAuthorization iamPlacementAuthorization(
-      IamStore store, SessionManager sessions, PermissionResolver permissions, Clock clock) {
-    return new IamPlacementAuthorization(store, sessions, permissions, clock);
+      IamStore store,
+      SessionManager sessions,
+      PermissionResolver permissions,
+      auriga.iam.api.CredentialInstallationScope installation) {
+    return new IamPlacementAuthorization(store, sessions, permissions, installation);
   }
 
   @Bean

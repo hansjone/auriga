@@ -6,7 +6,11 @@ package auriga.iam.api;
  * local port; remote deployments use the existing IAM session/permission RPCs.
  */
 public interface PlacementAuthorization {
+  String HEADQUARTERS_ACCESS = "workspace.headquarters.access";
+
   void requireRead();
 
   void requireWrite();
+
+  void requireHeadquartersAccess();
 }
