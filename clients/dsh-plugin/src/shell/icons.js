@@ -38,40 +38,12 @@ export function lucideIcon(h, children, props = {}) {
 export function createAurigaIcons(h) {
   const icon = (children, props) => lucideIcon(h, children, props);
   return {
-    LayoutDashboard: (props) =>
+    House: (props) =>
       icon(
         [
-          h('rect', {
-            key: 'a',
-            width: '7',
-            height: '7',
-            x: '3',
-            y: '3',
-            rx: '1',
-          }),
-          h('rect', {
-            key: 'b',
-            width: '7',
-            height: '7',
-            x: '14',
-            y: '3',
-            rx: '1',
-          }),
-          h('rect', {
-            key: 'c',
-            width: '7',
-            height: '7',
-            x: '14',
-            y: '14',
-            rx: '1',
-          }),
-          h('rect', {
-            key: 'd',
-            width: '7',
-            height: '7',
-            x: '3',
-            y: '14',
-            rx: '1',
+          h('path', {
+            key: 'house',
+            d: 'm3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm6 11v-7h6v7',
           }),
         ],
         props,

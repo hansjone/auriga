@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { test } from 'node:test';
@@ -736,7 +737,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),
-        ['概览', '资源市场', '我的资源', 'Team 工具', '邮件', '主题', '设置'],
+        ['首页', '资源市场', '我的资源', 'Team 工具', '邮件', '主题', '设置'],
       );
       tabs[3].click();
       await flush();
@@ -749,7 +750,7 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       assert.equal(!!start, connected, main.root.textContent);
       assert.match(
         main.root.textContent,
-        connected ? /平台已连接/ : /已登录，平台连接不可用.*前往概览/,
+        connected ? /平台已连接/ : /已登录，平台连接不可用.*前往设置/,
       );
       main.close();
       settings.close();
@@ -818,7 +819,12 @@ test('connection bootstrap without an explicit validated status cannot claim con
     const main = host.mount('main');
     await flush();
     assert.equal(main.root.querySelector('auriga-team-panel'), null);
-    assert.match(main.root.textContent, /验证未通过/);
+    main.root.querySelector('#auriga-tab-market').click();
+    await flush();
+    assert.match(
+      main.root.querySelector('#auriga-panel-market').textContent,
+      /验证未通过/,
+    );
     main.close();
     host.dispose();
   } finally {
@@ -1098,10 +1104,7 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
       assert.match(text(), /已扫码，请在手机上确认/);
       host.expire(2000);
       await flush();
-      assert.match(
-        text(),
-        /已登录本机.*工号A1001|本地登录已登录[\s\S]*A1001|欢迎回来，A1001/,
-      );
+      assert.match(text(), /本地登录已登录/);
       assert.equal(
         overlay.root.querySelector('svg[role="img"]') ||
           main.root.querySelector('svg[role="img"]'),
@@ -1129,17 +1132,14 @@ test('local UAC scan works without a platform: waiting → scanned → signed in
         await flush();
         await flush();
         // Successful local sign-in closes the overlay when the platform is
-        // unconfigured; the overview returns to a signed-out local state.
+        // Unconfigured hosts return to the signed-out local status.
         assert.doesNotMatch(main.root.textContent, /登录成功|已登录本机/);
-        assert.match(main.root.textContent, /本地登录未登录|未登录/);
+        const home = main.root.querySelector('#auriga-panel-overview');
+        assert.match(home.textContent, /本地登录未登录/);
         assert.ok(
-          [...main.root.querySelectorAll('button')].some((button) =>
-            (lastOutcome === 'revalidation_rejected'
-              ? /公司扫码登录/
-              : /配置平台地址/
-            ).test(button.textContent),
+          [...home.querySelectorAll('button')].every(
+            (button) => !/公司扫码登录|配置平台地址/.test(button.textContent),
           ),
-          main.root.textContent,
         );
         assert.equal(overlay.root.querySelector('svg[role="img"]'), null);
       }
@@ -1211,7 +1211,25 @@ test('company sign-in stays visible while the platform reconnects without reques
       }
       return response(200, localBoot(true));
     },
-    { url: 'http://127.0.0.1:12345/' },
+    {
+      url: 'http://127.0.0.1:12345/',
+      settingsFetch: async (url) => {
+        if (String(url).endsWith('/view.js'))
+          return new Response(
+            readFileSync(
+              new URL(
+                '../../../clients/dsh-plugin/src/settings/view.js',
+                import.meta.url,
+              ),
+              'utf8',
+            ),
+          );
+        return response(200, {
+          mode: 'connect',
+          platformOrigin: 'https://example.com',
+        });
+      },
+    },
   );
   const main = host.mount('main');
   const overlay = ensureOverlay(host);
@@ -1225,7 +1243,7 @@ test('company sign-in stays visible while the platform reconnects without reques
       host.expire(15000);
       await flush();
       await flush();
-      assert.match(overview.textContent, /欢迎回来，A1001/);
+      assert.match(overview.textContent, /本地登录已登录/);
       assert.doesNotMatch(
         overview.textContent,
         /重新扫码|重试连接|平台登录已过期|登录平台|部分云平台功能暂不可用/,
@@ -1237,9 +1255,13 @@ test('company sign-in stays visible while the platform reconnects without reques
     host.expire(15000);
     await flush();
     assert.equal(overlay.root.textContent.trim(), '');
-    [...overview.querySelectorAll('button')]
-      .find((el) => el.textContent === '完成平台验证')
-      .click();
+    const settings = await openSettings(main);
+    await flush();
+    const verifyPlatform = [...settings.root.querySelectorAll('button')].find(
+      (el) => el.textContent === '完成平台验证',
+    );
+    assert.ok(verifyPlatform, settings.root.textContent);
+    verifyPlatform.click();
     await flush();
     await flush();
     const form = overlay.root.querySelector('form');
@@ -1262,12 +1284,13 @@ test('company sign-in stays visible while the platform reconnects without reques
     };
     host.expire(15000);
     await flush();
-    assert.match(overview.textContent, /登录已失效，请重新扫码/);
-    assert.match(overview.textContent, /公司扫码登录/);
+    assert.match(overview.textContent, /本地登录未登录/);
     assert.deepEqual(writes, []);
-    [...overview.querySelectorAll('button')]
-      .find((el) => el.textContent === '公司扫码登录')
-      .click();
+    const signIn = [...settings.root.querySelectorAll('button')].find(
+      (el) => el.textContent === '登录',
+    );
+    assert.ok(signIn, settings.root.textContent);
+    signIn.click();
     await flush();
     await flush();
     assert.ok(overlay.root.querySelector('svg[role="img"] path'));
@@ -1392,11 +1415,8 @@ test('Team availability follows the live authenticated shell without reloading b
     const connected = { ...signedIn, connected: true, communication: 'ready' };
     assertState(false, /未登录平台/, /云平台.*未连接/);
     await update(response(200, signedIn));
-    const avatar = overview.querySelector(
-      '.auriga-overview-welcome-avatar img',
-    );
-    assert.equal(avatar?.getAttribute('src'), signedIn.account.avatarUrl);
-    assert.equal(avatar?.getAttribute('referrerpolicy'), 'no-referrer');
+    assert.equal(overview.querySelector('img'), null);
+    assert.doesNotMatch(overview.textContent, /Alice/);
     assertState(
       false,
       /已登录，平台连接不可用/,
@@ -1419,10 +1439,7 @@ test('Team availability follows the live authenticated shell without reloading b
       response(200, { ...status, platform: 'revoked', connected: true }),
     );
     assertState(false, /平台登录已过期/, /云平台.*需要重新验证平台身份/);
-    assert.equal(
-      overview.querySelector('.auriga-overview-welcome-avatar img'),
-      null,
-    );
+    assert.equal(overview.querySelector('img'), null);
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
     await update(response(503, {}));
@@ -1435,6 +1452,114 @@ test('Team availability follows the live authenticated shell without reloading b
   } finally {
     main.close();
     host.dispose();
+    host.close();
+  }
+});
+
+test('Auriga Home rotates the five posters only while visible and permits manual selection', async () => {
+  const host = surfaceHost(
+    async (url) =>
+      new URL(url).pathname.endsWith('/auriga/bootstrap')
+        ? response(200, localBoot(false))
+        : response(404, {}),
+    {
+      settingsFetch: async () =>
+        response(200, { desktop: null, desktopVersion: '4.5.6' }),
+    },
+  );
+  const main = host.mount('main');
+  const { root } = main;
+  const poster = () => root.querySelector('.auriga-home-poster');
+  const feature = () => poster().getAttribute('data-feature');
+  const timer = () =>
+    [...host.counts.timers].find(([, value]) => value.delay === 6000)?.[0];
+  const rotate = async (expected) => {
+    host.expire(6000);
+    await flush();
+    assert.equal(feature(), expected);
+  };
+  const button = (label) =>
+    root.querySelector(
+      '.auriga-home-carousel button[aria-label="' + label + '"]',
+    );
+  const setVisibility = (hidden) => {
+    Object.defineProperty(host.document, 'hidden', {
+      configurable: true,
+      value: hidden,
+    });
+    host.document.dispatchEvent(new host.window.Event('visibilitychange'));
+  };
+  try {
+    await flush();
+    await flush();
+    assert.equal(
+      root.querySelector('#auriga-tab-overview').getAttribute('aria-label'),
+      '首页',
+    );
+    assert.match(
+      root.querySelector('.auriga-home-header').textContent,
+      /Auriga DSHv4.5.6探索未至之境/,
+    );
+    assert.equal(root.querySelectorAll('.auriga-home-state').length, 4);
+    assert.equal(root.querySelectorAll('.auriga-home button').length, 7);
+    assert.equal(root.querySelector('.auriga-home a, .auriga-home img'), null);
+    assert.equal(feature(), 'market');
+    assert.ok(timer());
+    assert.ok(poster().querySelector('svg'));
+    for (const id of ['memory', 'theme', 'resources', 'team', 'market'])
+      await rotate(id);
+    const previousTimer = timer();
+    button('上一张').click();
+    await flush();
+    assert.equal(feature(), 'team');
+    assert.match(poster().textContent, /敬请期待/);
+    assert.ok(timer());
+    assert.notEqual(timer(), previousTimer);
+    button('我的资源').click();
+    await flush();
+    assert.equal(feature(), 'resources');
+    assert.equal(button('我的资源').getAttribute('aria-current'), 'true');
+    button('下一张').click();
+    await flush();
+    assert.equal(feature(), 'team');
+    const carousel = root.querySelector('.auriga-home-carousel');
+    carousel.onmouseenter();
+    await flush();
+    assert.equal(timer(), undefined);
+    await rotate('team');
+    carousel.onmouseleave();
+    await flush();
+    await rotate('market');
+    setVisibility(true);
+    assert.equal(timer(), undefined);
+    await rotate('market');
+    setVisibility(false);
+    assert.ok(timer());
+    const motion = host.window.matchMedia('(prefers-reduced-motion: reduce)');
+    motion.matches = true;
+    motion.dispatchEvent(new host.window.Event('change'));
+    assert.equal(timer(), undefined);
+    button('记忆').click();
+    await flush();
+    assert.equal(feature(), 'memory');
+    motion.matches = false;
+    motion.dispatchEvent(new host.window.Event('change'));
+    assert.ok(timer());
+    root.querySelector('#auriga-tab-market').click();
+    await flush();
+    assert.equal(timer(), undefined);
+    await rotate('memory');
+    root.querySelector('#auriga-tab-overview').click();
+    await flush();
+    assert.ok(timer());
+    assert.equal(feature(), 'memory');
+    main.close();
+    assert.equal(timer(), undefined);
+    setVisibility(false);
+    motion.dispatchEvent(new host.window.Event('change'));
+    assert.equal(timer(), undefined);
+  } finally {
+    if (main.alive !== false) main.close();
     host.close();
   }
 });

@@ -25,7 +25,7 @@ export const AURIGA_NAVIGATION_ENTRIES = [
     id: 'overview',
     labelKey: 'tab_overview',
     shortLabelKey: 'tab_overview',
-    icon: 'LayoutDashboard',
+    icon: 'House',
     route: 'overview',
     group: 'workspace',
     order: 10,

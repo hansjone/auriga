@@ -78,7 +78,7 @@ async function fixture(http, options = {}) {
       options.source ??
       (await readFile(new URL('../src/client.js', import.meta.url), 'utf8'))
     ).replaceAll(
-      "import(localURL('auriga/shell-ui/overview.js'))",
+      "import(localURL('auriga/shell-ui/overview.js?view=home'))",
       'Promise.resolve(overviewModule)',
     ),
     {
@@ -970,7 +970,7 @@ for (const dismiss of ['skip', 'close'])
       let visible = await f.renderLoginContent();
       assert.ok(
         visible,
-        'explicit Overview login must reopen a visible surface after Skip',
+        'explicit platform sign-in must reopen a visible surface after Skip',
       );
       assert.equal(
         all(visible).find((node) => node.type === 'svg')?.props.width,
@@ -1073,11 +1073,9 @@ test('Auriga settings are accessible from its own panel without a native setting
   try {
     assert.equal(f.hasSettingsSection(), false);
     const main = await f.renderMain();
-    const overview = all(main).find(
-      (node) => node.type?.name === 'OverviewHome',
-    );
-    assert.ok(overview);
-    overview.props.onNavigate('settings');
+    const layout = all(main).find((node) => node.type?.name === 'AurigaLayout');
+    assert.ok(layout);
+    layout.props.onTabChange('settings');
     const settings = all(await f.renderMain()).find(
       (node) => node.type?.name === 'Settings',
     );
@@ -1485,7 +1483,7 @@ test('automatic association shows no browser instruction and keeps MFA visible i
   }
 });
 
-test('rejected local association has a one-click retry and safe diagnostics in Overview', async () => {
+test('rejected local association has a one-click retry and safe diagnostics in the platform card', async () => {
   const calls = [];
   const shell = {
     configured: true,
@@ -1967,12 +1965,9 @@ for (const terminal of [
       };
       const cloudStatus = async () => {
         const status = all(await f.renderHomepage()).find(
-          (node) => node.type?.name === 'OverviewStatus',
+          (node) => node.type?.name === 'OverviewPage',
         );
-        return [
-          status.props.items.find((item) => item.id === 'cloud').detail,
-          status.props.actions,
-        ];
+        return status.props.items.find((item) => item.id === 'cloud').detail;
       };
       try {
         await f.renderMain();
@@ -1981,9 +1976,8 @@ for (const terminal of [
         await fire(2000); // Use the QR card's real poll response and shared setUac.
         assert.equal(await f.renderLogin(), null);
         assert.equal(uac.state, 'authenticated');
-        const [linking, actions] = await cloudStatus();
+        const linking = await cloudStatus();
         assert.match(linking, /Connecting to the platform automatically/);
-        assert.equal(actions, null);
         assert.deepEqual(commands, []);
         const before = shellReads;
         await fire(800);
@@ -2021,7 +2015,7 @@ for (const terminal of [
                 ? 'followup_cancelled'
                 : 'exchange_failed',
         ]);
-        const [final, recoveryActions] = await cloudStatus();
+        const final = await cloudStatus();
         assert.doesNotMatch(final, /Connecting to the platform automatically/);
         if (terminal === 'connected') assert.equal(final, 'Connected');
         if (terminal === 'loginError')
@@ -2032,10 +2026,7 @@ for (const terminal of [
           )
         ) {
           assert.match(final, /temporarily unavailable|status unknown/i);
-          assert.equal(recoveryActions.length, 1);
-          await recoveryActions[0].props.onClick();
-          if (terminal === 'stale status') assert.deepEqual(commands, []);
-          else assert.deepEqual(commands, [{ action: 'retry_local_uac' }]);
+          assert.deepEqual(commands, []);
         }
       } finally {
         f.close();
@@ -2043,26 +2034,24 @@ for (const terminal of [
     },
   );
 
-test('real overview distinguishes automatic recovery, local admission, and resident reconnect', async () => {
+test('home status distinguishes automatic recovery, local admission, and resident reconnect', async () => {
   const calls = [];
   const f = await fixture(async (url, init = {}) => {
     if (init.body) calls.push(JSON.parse(init.body));
     return { ok: true, json: async () => ({}) };
   });
   try {
-    for (const [snapshot, detail, action] of [
-      [{ platform: 'signed_out' }, /等待连接云平台/, 'retry_local_uac'],
+    for (const [snapshot, detail] of [
+      [{ platform: 'signed_out' }, /等待连接云平台/],
       [
         { platform: 'unreachable', loginError: { code: 'common.unavailable' } },
         /暂不可达/,
-        'retry_local_uac',
       ],
       [
         { platform: 'unreachable', loggedIn: true, recovering: true },
         /恢复已有连接/,
-        'reconnect',
       ],
-      [{ platform: 'authenticating', localUacProof: true }, /正在连接/, null],
+      [{ platform: 'authenticating', localUacProof: true }, /正在连接/],
       [
         {
           platform: 'unreachable',
@@ -2070,7 +2059,6 @@ test('real overview distinguishes automatic recovery, local admission, and resid
           loginError: { code: 'common.unavailable' },
         },
         /自动重试身份验证/,
-        null,
       ],
       [
         {
@@ -2080,33 +2068,22 @@ test('real overview distinguishes automatic recovery, local admission, and resid
           loginError: { code: 'common.rate_limited' },
         },
         /过于频繁.*自动重试/,
-        null,
       ],
-      [
-        { platform: 'revoked', reason: 'member_disabled' },
-        /请联系团队管理员/,
-        null,
-      ],
+      [{ platform: 'revoked', reason: 'member_disabled' }, /请联系团队管理员/],
     ]) {
       const tree = await f.renderHomepage({
         shell: { csrf: 'csrf', loggedIn: false, ...snapshot },
         uac: { available: true, state: 'authenticated' },
-        onLogin() {},
-        reloadShell() {},
       });
       const status = all(tree).find(
-        (node) => node.type?.name === 'OverviewStatus',
+        (node) => node.type?.name === 'OverviewPage',
       );
       assert.match(
         status.props.items.find((item) => item.id === 'cloud').detail,
         detail,
       );
-      const before = calls.length;
-      if (action) {
-        await status.props.actions[0].props.onClick();
-        assert.deepEqual(calls.slice(before), [{ action }]);
-      } else assert.equal(status.props.actions, null);
     }
+    assert.deepEqual(calls, []);
   } finally {
     f.close();
   }

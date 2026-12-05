@@ -4,7 +4,7 @@ import { lstat, open, opendir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { logDirectory, mask } from './index.js';
-import { diagnosticVersion, redactBundleRecord } from './bundle-record.js';
+import { redactBundleRecord } from './bundle-record.js';
 import { storeZip } from './zip.js';
 
 const MiB = 1024 * 1024;
@@ -88,10 +88,7 @@ async function openChecked(path, expected) {
 /** Read the manifest next to the supervisor-selected runtime, which stays tied
  * to this process even if an update changes the installation's current version.
  * @param {ReturnType<typeof diagnosticDirectories>} directories */
-export async function desktopDiagnosticVersions({
-  desktopRoot,
-  desktopRuntime,
-}) {
+export async function desktopManifestVersions({ desktopRoot, desktopRuntime }) {
   if (!desktopRoot || !desktopRuntime) return {};
   const parts = relative(desktopRoot, desktopRuntime).split(sep);
   const [versions, bundle, auriga, runtime, updater] = parts;
@@ -115,9 +112,17 @@ export async function desktopDiagnosticVersions({
       if (bytesRead !== buffer.length) return {};
       await assertPath(path, false, expected);
       const manifest = JSON.parse(buffer.toString('utf8'));
+      const bundleVersion = manifest?.bundleVersion;
       return {
-        desktop: diagnosticVersion(manifest?.bundleVersion),
-        client: diagnosticVersion(manifest?.upstream?.version),
+        desktop:
+          typeof bundleVersion === 'string' &&
+          bundleVersion.length <= 128 &&
+          /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(
+            bundleVersion,
+          )
+            ? bundleVersion
+            : undefined,
+        client: manifest?.upstream?.version,
       };
     } finally {
       await file.close();

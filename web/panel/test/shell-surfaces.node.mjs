@@ -18,7 +18,14 @@ const button = (root, label) =>
       el.getAttribute('title') === label,
   );
 
-test('the local sign-in launch fragment selects the existing Auriga overview', async () => {
+async function openMarket(main) {
+  await flush();
+  main.root.querySelector('#auriga-tab-market').click();
+  await flush();
+  return main.root.querySelector('#auriga-panel-market');
+}
+
+test('the local sign-in launch fragment selects the existing Auriga home', async () => {
   for (const hash of ['', '#auriga=login-other', '#auriga=login']) {
     const host = surfaceHost(async () => response(), { hash });
     try {
@@ -324,7 +331,7 @@ test('review M1: a foreign constructor claimed during loading never receives man
   const host = surfaceHost(async () => response(), { defined: false });
   try {
     const main = host.mount('main');
-    await flush();
+    const mainMarket = await openMarket(main);
     const script = host.document.querySelector('script');
     class Foreign extends host.window.HTMLElement {}
     host.window.customElements.define('auriga-team-panel', Foreign);
@@ -335,7 +342,7 @@ test('review M1: a foreign constructor claimed during loading never receives man
     );
     await flush();
     assert.equal(main.root.querySelector('auriga-team-panel'), null);
-    assert.ok(main.root.querySelector('[role="alert"]'));
+    assert.ok(mainMarket.querySelector('[role="alert"]'));
     main.close();
     host.dispose();
   } finally {
@@ -351,7 +358,7 @@ for (const stop of ['timeout', 'unmount'])
     });
     try {
       const first = host.mount('main');
-      await flush();
+      const firstMarket = await openMarket(first);
       const a = host.document.querySelector('script');
       if (stop === 'timeout') {
         host.expire(10_000);
@@ -361,10 +368,10 @@ for (const stop of ['timeout', 'unmount'])
       current.manifest.integrity['panel.js'] = 'sha384-Yg==';
       let second;
       if (stop === 'timeout') {
-        button(first.root, '重试').click();
+        button(firstMarket, '重试').click();
         second = first;
       } else second = host.mount('main');
-      await flush();
+      const secondMarket = await openMarket(second);
       const b = host.document.querySelector('script');
       assert.notEqual(a, b);
       class Old extends host.window.HTMLElement {}
@@ -374,7 +381,7 @@ for (const stop of ['timeout', 'unmount'])
       });
       await flush();
       assert.equal(second.root.querySelector('auriga-team-panel'), null);
-      assert.ok(second.root.querySelector('[role="alert"]'));
+      assert.ok(secondMarket.querySelector('[role="alert"]'));
       second.close();
       host.dispose();
       assert.equal(host.counts.timers.size, 0);
@@ -412,12 +419,12 @@ for (const variant of ['digest', 'source'])
       if (variant === 'digest')
         current.manifest.integrity['panel.js'] = 'sha384-Yg==';
       const b = host.mount('main');
-      await flush();
+      const bMarket = await openMarket(b);
       host.completeScript(script);
       await flush();
       assert.ok(a.root.querySelector('auriga-team-panel'));
       assert.equal(b.root.querySelector('auriga-team-panel'), null);
-      assert.ok(b.root.querySelector('[role="alert"]'));
+      assert.ok(bMarket.querySelector('[role="alert"]'));
       a.close();
       b.close();
       host.dispose();
@@ -684,7 +691,7 @@ test('SRI module failure can retry; late element definition and unload clean scr
   const host = surfaceHost(async () => response(), { defined: false });
   try {
     const main = host.mount('main');
-    await flush();
+    const mainMarket = await openMarket(main);
     const first = host.document.querySelector('script');
     assert.ok(first);
     assert.equal(first.integrity, 'sha384-YQ==');
@@ -693,7 +700,7 @@ test('SRI module failure can retry; late element definition and unload clean scr
     await flush();
     assert.equal(first.isConnected, false);
     assert.equal(host.moduleImports.length, 0);
-    button(main.root, '重试').click();
+    button(mainMarket, '重试').click();
     await flush();
     const second = host.document.querySelector('script');
     host.provideModule(second, new Promise(() => {}));
@@ -701,7 +708,7 @@ test('SRI module failure can retry; late element definition and unload clean scr
     host.expire(10_000);
     await flush();
     assert.equal(second.isConnected, false);
-    button(main.root, '重试').click();
+    button(mainMarket, '重试').click();
     await flush();
     const third = host.document.querySelector('script');
     host.completeScript(third);
@@ -787,6 +794,7 @@ test('packaged UI shows unconfigured native main/settings without a resource fet
     assert.equal(panel.context.mode, 'standalone');
     assert.equal(panel.context.fetch, undefined);
     assert.equal(panel.context.nativePluginManager, undefined);
+    assert.equal(main.root.querySelector('.auriga-home-version'), null);
     assert.match(settings.root.textContent, /填写平台地址|未配置平台/);
     assert.match(settings.root.textContent, /界面来源package/);
     assert.doesNotMatch(settings.root.textContent, /已读取托管配置/);
@@ -849,8 +857,8 @@ test('managed failures never load or fall back to the packaged local panel', asy
   );
   try {
     const main = host.mount('main');
-    await flush();
-    assert.ok(main.root.querySelector('[role="alert"]'));
+    const mainMarket = await openMarket(main);
+    assert.ok(mainMarket.querySelector('[role="alert"]'));
     assert.equal(host.document.querySelector('script'), null);
     assert.ok(
       calls.some((url) => url.endsWith('/auriga/bootstrap')),
@@ -890,8 +898,8 @@ test('a different manifest or source cannot reuse an already defined panel const
     active = boot();
     host.reapply();
     const managed = host.mount('main');
-    await flush();
-    assert.match(managed.root.textContent, /界面清单验证未通过/);
+    const managedMarket = await openMarket(managed);
+    assert.match(managedMarket.textContent, /界面清单验证未通过/);
     assert.equal(managed.root.querySelector('auriga-team-panel'), null);
     managed.close();
     host.dispose();
@@ -940,7 +948,7 @@ test('review M1: an import that finishes after timeout cannot claim its construc
   });
   try {
     const main = host.mount('main');
-    await flush();
+    const mainMarket = await openMarket(main);
     const a = host.document.querySelector('script');
     host.provideModule(
       a,
@@ -954,7 +962,7 @@ test('review M1: an import that finishes after timeout cannot claim its construc
     await flush();
     current = boot();
     current.manifest.integrity['panel.js'] = 'sha384-Yg==';
-    button(main.root, '重试').click();
+    button(mainMarket, '重试').click();
     await flush();
     const b = host.document.querySelector('script');
     assert.notEqual(a.src, b.src);
@@ -967,9 +975,9 @@ test('review M1: an import that finishes after timeout cannot claim its construc
     });
     await flush();
     assert.equal(main.root.querySelector('auriga-team-panel'), null);
-    assert.ok(main.root.querySelector('[role="alert"]'));
+    assert.ok(mainMarket.querySelector('[role="alert"]'));
     assert.equal(host.moduleImports.length, 2);
-    assert.ok(button(main.root, '重试'), 'bootstrap can be retried');
+    assert.ok(button(mainMarket, '重试'), 'bootstrap can be retried');
     main.close();
     host.dispose();
   } finally {
