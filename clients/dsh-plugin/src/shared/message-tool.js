@@ -23,7 +23,13 @@ function messageId(sessionId, callId) {
 }
 
 /** This registers SEND only. Receive remains a trusted, durable background path. */
-export function installSharedMessageTool(ctx, { settings }) {
+export function installSharedMessageTool(ctx, {
+  settings,
+  send = (...args) => {
+    if (!ctx.aurigaShared?.downstream?.send) fail('common.unavailable');
+    return ctx.aurigaShared.downstream.send(...args);
+  },
+}) {
   return ctx.tools.register({
     name: 'auriga_send_message',
     description: '从当前已授权会话向 Auriga 会话地址发送消息',
@@ -57,9 +63,8 @@ export function installSharedMessageTool(ctx, { settings }) {
       );
       if (target.node === '0' || target.local === '0')
         fail('common.validation_failed');
-      if (execution.signal?.aborted || !ctx.aurigaShared?.downstream?.send)
-        fail('common.unavailable');
-      const result = await ctx.aurigaShared.downstream.send(
+      if (execution.signal?.aborted) fail('common.unavailable');
+      const result = await send(
         sessionId,
         {
           messageId: messageId(sessionId, execution.callId),

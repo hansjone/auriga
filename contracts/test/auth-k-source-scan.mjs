@@ -352,6 +352,8 @@ function checkDedicatedBrowserCarrier(files) {
     '!ctx.typertGateway.claimsEndpoint(endpoint)',
     'awaitcheckArguments(row.member,input.payload.args);',
     'awaitprepare(row,input,false);signal.throwIfAborted();',
+    "constcurrent=awaitruntime.authorize(row.member,'session/page',sessionId);",
+    'awaitowns(row.member,sessionId);result={ok:true,value};',
     'awaitprepare(row,input,true);signal.throwIfAborted();',
     'constcreated=awaitruntime.create(row.member,ports.sessions,{});',
     'forawait(letframeofsource){awaitcheck(row.member);signal.throwIfAborted();',
@@ -377,7 +379,8 @@ function checkDedicatedBrowserCarrier(files) {
     'sameBinding(result.binding,binding);',
     "runtime=createSharedRuntime({...options,ports,expectedMode:'dedicated',});",
     'resources=createDedicatedResources(ctx,{binding,',
-    'host=createDedicatedHost(ctx,{runtime,ports,binding,resources});',
+    'host=createDedicatedHost(ctx,{runtime,ports,binding,resources,messaging,});',
+    'installSharedMessageTool(ctx,{settings,send:downstream.send})',
     "ctx.on('connection/request',(_req,res)=>{res.writeHead(403,{'cache-control':'no-store'});res.end();})",
   ])
     if (!provider.includes(shape)) reject();
@@ -413,12 +416,12 @@ function checkDedicatedBrowserCarrier(files) {
   )
     reject();
   // Supplement, never replace, the request/binding/current-fence semantics
-  // above with the two reviewed f90a4ca9 dispatch implementations.
+  // above with exact fingerprints of both dispatch implementations.
   if (
     createHash('sha256').update(browser).digest('hex') !==
       '87a5622f605746335a8f6ddcfb183cfd1334ecd30efb7fe61b881d9ad1558ddf' ||
     createHash('sha256').update(host).digest('hex') !==
-      '81fc4149551219b5dc4534ba2859410b679c960e4121d50711e25dc4ce8aac9d'
+      'fcc258b49903f1ddf0bb068d1396ab8225144a5f2e90e99e6e4c939c5ad52681'
   )
     reject();
   return true;

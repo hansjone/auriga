@@ -146,7 +146,6 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 			}
 			config["binding"] = value
 			config["skillRoots"] = []string{}
-			delete(config, "messageTrust")
 			name = "dedicated-host.json"
 		}
 		raw, err := json.Marshal(config)
@@ -156,7 +155,16 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 		path := filepath.Join(directory, name)
 		if old, e := os.ReadFile(path); e == nil {
 			if string(old) != string(raw) {
-				return "", fmt.Errorf("pool host configuration requires maintenance")
+				// Existing dedicated installations may predate the message trust
+				// projection. Keep their live binding and all other inputs exact.
+				if name != "dedicated-host.json" || config["messageTrust"] == nil {
+					return "", fmt.Errorf("pool host configuration requires maintenance")
+				}
+				delete(config, "messageTrust")
+				previous, marshalErr := json.Marshal(config)
+				if marshalErr != nil || string(previous) != string(old) {
+					return "", fmt.Errorf("pool host configuration requires maintenance")
+				}
 			}
 		} else if os.IsNotExist(e) {
 			if e = os.WriteFile(path, raw, 0444); e != nil {

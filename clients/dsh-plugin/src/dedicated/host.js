@@ -4,6 +4,7 @@ import { placementBinding } from '../shared/runtime.js';
 import { sameBinding } from './intent.js';
 
 const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const messageSettingsEndpoint = 'aurigaDedicated/messagingSettings';
 const mutations = new Set([
   'pluginManager/installBundle',
   'pluginManager/setBundleEnabled',
@@ -26,7 +27,7 @@ const forbidden = new Set([
  * exists solely so rc.3 matches interaction answers to their real event stream. */
 export function createDedicatedHost(
   ctx,
-  { runtime, ports, binding, resources },
+  { runtime, ports, binding, resources, messaging },
 ) {
   sameBinding(binding, binding);
   const records = new Map();
@@ -175,6 +176,20 @@ export function createDedicatedHost(
         await owns(row.member, input.payload.args.request.sessionId);
       return;
     }
+    if (endpoint === messageSettingsEndpoint) {
+      if (stream || !messaging) fail('common.unavailable');
+      const args = input.payload.args;
+      if (
+        !args ||
+        Array.isArray(args) ||
+        typeof args !== 'object' ||
+        Object.keys(args).some((key) => !['sessionId', 'enabled'].includes(key)) ||
+        (Object.hasOwn(args, 'enabled') && typeof args.enabled !== 'boolean')
+      )
+        fail('common.validation_failed');
+      await owns(row.member, args.sessionId);
+      return;
+    }
     if (
       [
         'session/fork',
@@ -214,6 +229,14 @@ export function createDedicatedHost(
     if (input.endpoint === 'session/create') {
       const created = await runtime.create(row.member, ports.sessions, {});
       result = { ok: true, value: { sessionId: created.sessionId } };
+    } else if (input.endpoint === messageSettingsEndpoint) {
+      const { sessionId, enabled } = input.payload.args;
+      const current = await runtime.authorize(row.member, 'session/page', sessionId);
+      const value = enabled === undefined
+        ? await messaging.status(current)
+        : await messaging.setReceive(current, enabled);
+      await owns(row.member, sessionId);
+      result = { ok: true, value };
     } else
       result = await ctx.typertGateway.dispatchRpc(
         input.endpoint,

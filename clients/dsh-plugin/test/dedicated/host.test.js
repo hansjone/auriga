@@ -10,7 +10,7 @@ const request = (endpoint, args) => ({
   endpoint,
   payload: { args },
 });
-async function setup(t) {
+async function setup(t, messaging) {
   const [
     { Context },
     { Peer },
@@ -86,6 +86,7 @@ async function setup(t) {
     ports,
     binding,
     resources: { verify: async () => {} },
+    messaging,
   });
   const issue = (override = {}) => {
     const claims = {
@@ -136,6 +137,28 @@ async function setup(t) {
     admit,
   };
 }
+
+test('dedicated message settings use only the current native session binding', async (t) => {
+  const received = [];
+  const f = await setup(t, {
+    status: async (binding) => ({ sessionId: binding.sessionId }),
+    setReceive: async (binding, enabled) => {
+      received.push(binding);
+      return { sessionId: binding.sessionId, enabled };
+    },
+  });
+  const row = await f.admit();
+  const signal = new AbortController().signal;
+  const created = await f.host.call(row, request('session/create', { request: {} }), signal);
+  const sessionId = created.value.sessionId;
+  const messageSettings = (args) =>
+    f.host.call(row, request('aurigaDedicated/messagingSettings', args), signal);
+  assert.deepEqual(await messageSettings({ sessionId }), { ok: true, value: { sessionId } });
+  await assert.rejects(messageSettings({ sessionId: randomUUID(), enabled: true }), { code: 'common.not_found' });
+  await assert.rejects(messageSettings({ sessionId, memberId: randomUUID() }), { code: 'common.validation_failed' });
+  assert.deepEqual(await messageSettings({ sessionId, enabled: true }), { ok: true, value: { sessionId, enabled: true } });
+  assert.deepEqual(received, [f.rows.get(sessionId)]);
+});
 
 test('fresh dedicated admission maps only the pinned member, retains actual native Peer and K precedes publish', async (t) => {
   const f = await setup(t),

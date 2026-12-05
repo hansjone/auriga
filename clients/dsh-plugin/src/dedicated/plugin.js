@@ -8,6 +8,8 @@ import { createSharedNodeTransport } from '../shared/node-transport.js';
 import { createSharedDownstream } from '../shared/downstream.js';
 import { loadHostSdk } from '../shared/host-sdk.js';
 import { createEnterpriseAdapter } from '../shared/enterprise.js';
+import { createSharedMessageManager } from '../shared/message-manager.js';
+import { installSharedMessageTool } from '../shared/message-tool.js';
 import {
   openSharedExecution,
   executionSession,
@@ -49,6 +51,7 @@ export const inject = [
   'llm',
 ];
 const audiences = ['auriga.shared.enterprise', 'auriga.shared.model'];
+const messageAudience = 'auriga.shared.message';
 const required = [
   'resolve',
   'register',
@@ -113,8 +116,9 @@ export async function apply(ctx, config) {
       'physicalInstanceId',
       'identityKeys',
       'capabilityKeys',
+      'messageTrust',
     ])
-      if (canonical(value[key]) !== canonical(initial[key]))
+      if (canonical(value[key] ?? null) !== canonical(initial[key] ?? null))
         fail('common.unavailable');
     return value;
   };
@@ -141,6 +145,7 @@ export async function apply(ctx, config) {
     host,
     browser,
     downstream,
+    messaging,
     closed = false,
     timer;
   const close = async () => {
@@ -150,6 +155,7 @@ export async function apply(ctx, config) {
     browser?.close();
     for (const detach of disposers.reverse()) detach?.();
     await host?.close();
+    await messaging?.close();
     await environment?.close();
     downstream?.close();
     runtime?.close();
@@ -167,6 +173,20 @@ export async function apply(ctx, config) {
       required.some((operation) => !healthy.operations.includes(operation))
     )
       fail('common.unavailable');
+    if (
+      initial.messageTrust &&
+      ['messageContext', 'send', 'receive'].every((op) =>
+        healthy.operations.includes(op),
+      )
+    ) {
+      try {
+        options.capabilityKeys[messageAudience] = keyMap(
+          initial.capabilityKeys?.[messageAudience],
+        );
+      } catch {
+        ctx.logger?.warn?.('Auriga dedicated message keys are unavailable');
+      }
+    }
     const sdk = await loadHostSdk();
     ports = createProductionSharedPorts(ctx, {
       settings,
@@ -290,7 +310,23 @@ export async function apply(ctx, config) {
     disposers.push(
       ctx.llm.registerAdapter(['auriga-shared'], downstream.adapter),
     );
-    host = createDedicatedHost(ctx, { runtime, ports, binding, resources });
+    if (options.capabilityKeys[messageAudience]) {
+      messaging = createSharedMessageManager(ctx, { runtime, ports });
+      disposers.push(
+        installSharedMessageTool(ctx, { settings, send: downstream.send }),
+        ctx.on('agent/disposed', ({ agent }) => messaging.retire(agent)),
+      );
+      void messaging.start().catch(() =>
+        ctx.logger?.warn?.('Auriga dedicated message receiving is unavailable'),
+      );
+    }
+    host = createDedicatedHost(ctx, {
+      runtime,
+      ports,
+      binding,
+      resources,
+      messaging,
+    });
     browser = createDedicatedBrowser(ctx, {
       host,
       distIndex: config.distIndex,
