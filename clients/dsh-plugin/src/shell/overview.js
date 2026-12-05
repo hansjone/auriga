@@ -173,7 +173,7 @@ export function createOverviewUI(React) {
     if (!count) return null;
     const { index, manual } = selection;
     const feature = FEATURES[index];
-    const [name, title, description] = feature[language];
+    const [name] = feature[language];
     const Artwork = Illustrations[feature.illustration];
     const select = (nextIndex) =>
       setSelection({ index: nextIndex, manual: true });
@@ -228,20 +228,16 @@ export function createOverviewUI(React) {
         },
         h(
           'div',
-          { className: 'auriga-home-poster-copy' },
-          h(
-            'div',
-            { className: 'auriga-home-poster-label' },
-            h('span', null, name),
-            feature.statusLabel &&
-              h(
-                'span',
-                { className: 'auriga-home-poster-badge' },
-                feature.statusLabel[language],
-              ),
+          { className: 'auriga-home-poster-text' },
+          h(PosterCopy, { feature, language }),
+          ...FEATURES.filter((item) => item !== feature).map((item) =>
+            h(PosterCopy, {
+              key: item.id,
+              feature: item,
+              language,
+              sizing: true,
+            }),
           ),
-          h('h2', null, title),
-          h('p', null, description),
         ),
         h(Artwork, { id: artId + '-' + feature.id }),
       ),
@@ -274,6 +270,32 @@ export function createOverviewUI(React) {
         { className: 'auriga-home-announcement', role: 'status' },
         manual ? name : '',
       ),
+    );
+  }
+
+  function PosterCopy({ feature, language, sizing = false }) {
+    const [name, title, description] = feature[language];
+    return h(
+      'div',
+      {
+        className: sizing
+          ? 'auriga-home-poster-sizer'
+          : 'auriga-home-poster-copy',
+        'aria-hidden': sizing || undefined,
+      },
+      h(
+        'div',
+        { className: 'auriga-home-poster-label' },
+        h('span', null, name),
+        feature.statusLabel &&
+          h(
+            'span',
+            { className: 'auriga-home-poster-badge' },
+            feature.statusLabel[language],
+          ),
+      ),
+      h('h2', null, title),
+      h('p', null, description),
     );
   }
 

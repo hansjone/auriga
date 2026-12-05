@@ -954,10 +954,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   from { opacity: .55; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.auriga-home-poster-copy {
-  min-width: 0; z-index: 1; overflow-wrap: anywhere;
-  animation: auriga-home-poster-enter .24s ease-out both;
-}
+.auriga-home-poster-text { min-width: 0; overflow-wrap: anywhere; }
+.auriga-home-poster-copy { animation: auriga-home-poster-enter .24s ease-out both; }
+.auriga-home-poster-sizer { display: none; }
 .auriga-home-poster-label {
   display: flex; flex-wrap: wrap; align-items: center; gap: 7px 11px;
   color: var(--home-ink); font-size: clamp(12px, 1.55cqi, 16px); font-weight: 650; line-height: 1.35;
@@ -1012,13 +1011,25 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   .auriga-home-poster {
     grid-template-columns: minmax(0, 1fr); gap: 8px;
   }
+  /* Reserve the tallest wrapped caption so the navigation stays in place. */
+  .auriga-home-poster-text { display: grid; align-items: center; }
+  .auriga-home-poster-copy, .auriga-home-poster-sizer { grid-area: 1 / 1; }
+  .auriga-home-poster-sizer { display: block; visibility: hidden; }
   .auriga-home-poster h2 { max-width: none; font-size: clamp(21px, 5.4cqi, 29px); }
   .auriga-home-art { height: clamp(90px, min(36cqi, 27cqh), 176px); }
 }
 @container (max-width: 290px) {
+  .auriga-home-carousel-controls { flex-wrap: wrap; }
   .auriga-home-pages, .auriga-home-arrows { gap: 2px; }
-  .auriga-home-pages button { width: 22px; }
+  .auriga-home-pages button { width: clamp(16px, 7.6cqi, 22px); }
+  .auriga-home-pages button::before { max-width: 100%; }
   .auriga-home-arrow { width: 30px; height: 30px; }
+}
+@container (min-width: 521px) and (max-height: 460px) {
+  .auriga-home-inner { padding-block: 10px; gap: 8px; }
+  .auriga-home-header { padding-block: 10px; }
+  .auriga-home-carousel { min-height: clamp(180px, 48cqh, 220px); }
+  .auriga-home-art { height: clamp(100px, 35cqh, 160px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .auriga-home-poster-copy, .auriga-home-art { animation: none; }
