@@ -15,20 +15,32 @@ var opaqueID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 var keyID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 type ProtocolSigningConfig struct {
-	PrivateKeyFile string `json:"privateKeyFile"`
-	KeyID          string `json:"keyId"`
-	KeysetVersion  string `json:"keysetVersion"`
-	NotBefore      string `json:"notBefore"`
-	NotAfter       string `json:"notAfter"`
+	PrivateKeyFile string                   `json:"privateKeyFile"`
+	KeyID          string                   `json:"keyId"`
+	KeysetVersion  string                   `json:"keysetVersion"`
+	NotBefore      string                   `json:"notBefore"`
+	NotAfter       string                   `json:"notAfter"`
+	V2             *ProtocolSigningV2Config `json:"v2,omitempty"`
 }
 
 type errorSigner struct {
 	key        ed25519.PrivateKey
 	cfg        ProtocolSigningConfig
 	begin, end time.Time
+	v2         *v2ProtocolSigner
 }
 
 func newErrorSigner(cfg ProtocolSigningConfig) (*errorSigner, error) {
+	if cfg.V2 != nil {
+		if cfg.PrivateKeyFile != "" || cfg.KeyID != "" || cfg.KeysetVersion != "" || cfg.NotBefore != "" || cfg.NotAfter != "" {
+			return nil, errors.New("network: v2 and legacy protocol signers are mutually exclusive")
+		}
+		v2, err := openV2ProtocolSigner(*cfg.V2)
+		if err != nil {
+			return nil, err
+		}
+		return &errorSigner{v2: v2}, nil
+	}
 	begin, e1 := time.Parse(time.RFC3339, cfg.NotBefore)
 	end, e2 := time.Parse(time.RFC3339, cfg.NotAfter)
 	if e1 != nil || e2 != nil || time.Now().Before(begin) || !time.Now().Before(end) || !keyID.MatchString(cfg.KeyID) || !validNetworkNumber(cfg.KeysetVersion) {
@@ -59,6 +71,9 @@ func newErrorSigner(cfg ProtocolSigningConfig) (*errorSigner, error) {
 // contract alphabet, so encoding/json's sorted keys are exactly JCS here. This
 // is deliberately NOT a general canonicalizer for collab's business payloads.
 func (s *errorSigner) encode(b liveBinding, requestID string, ae *AppError) ([]byte, error) {
+	if s.v2 != nil {
+		return s.v2.encode(b, requestID, ae)
+	}
 	now := time.Now().UTC().Truncate(time.Second)
 	if now.Before(s.begin) || !now.Before(s.end) || !now.Before(b.NotAfter) {
 		return nil, errors.New("network: protocol signer or connection expired")
@@ -88,6 +103,13 @@ func (s *errorSigner) encode(b liveBinding, requestID string, ae *AppError) ([]b
 	message := append([]byte("Auriga.ServerEnvelope.v1\x00"), raw...)
 	auth["signature"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, message))
 	return EncodeError(&copyError, auth)
+}
+
+func (s *errorSigner) close() {
+	if s.v2 != nil {
+		s.v2.close()
+	}
+	clear(s.key)
 }
 
 func minTime(a, b time.Time) time.Time {

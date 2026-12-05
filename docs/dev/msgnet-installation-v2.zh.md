@@ -160,6 +160,10 @@ NAS 唯一安装器必须从**原 checked collab 安装源**再次比 tenant/rea
 
 工具 `configured` 仅表示文件闭包校验通过。首次生产调用仍由原 `MsgnetRenewal.install → KEK入库 → reconcile` 判定；PG已有v1 row会拒绝普通首装，不能用 fresh 清单绕过迁移。
 
+Linux 网关可以通过 `protocolSigning.v2` 消费 network 组件获授权的 `ProtocolMaterial`。该模式使用 `materialFile`、独立更新的 `rootControlFile` 和安装登记的 `rootPublicFile`、`rootKeyId`、`rootFingerprint`、`tenant`、`realm`、`installationId`，以 `stateFile` 持久保存已验证的控制与清单版本。网关核原根、运行授权、active protocol key 公私匹配和连接的租户及 realm。v2 材料失效时停止使用该签名者。此前已验证的控制撤销在重启后继续生效。
+
+正式 NAS 切换仍依赖把投影器、网关与 Collab 装配到同一获授权的签名代际。安装目录中的 `runtime-private.der` 属于运行授权签发者，网关只消费 `protocol_response` 用途的 `ProtocolMaterial`。标准部署的暂存状态仍为待激活。
+
 ## 已有 v1：显式迁移计划包装
 
 ```sh
