@@ -876,16 +876,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-panel-mount{display:contents}.auriga-panel-mount>auriga-team-panel{flex:1;min-height:0}
 .auriga-home {
   box-sizing: border-box; height: 100%; min-height: 0; min-width: 0; overflow: auto;
-  container-type: inline-size;
+  container-type: size;
   --home-ink: var(--dsw-alias-label-primary, CanvasText);
   --home-muted: var(--dsw-alias-label-secondary, var(--home-ink));
   --home-accent: var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary, var(--home-ink)));
   --home-surface: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
   --home-base: var(--dsw-alias-bg-base, Canvas);
   --home-line: var(--dsw-alias-border-l3, var(--auriga-line));
-  --home-title-tint: color-mix(in oklab, var(--home-ink) 82%, var(--home-accent));
-  --home-poster-tint: color-mix(in oklab, var(--home-surface) 93%, var(--home-accent));
-  --home-poster-glow: color-mix(in oklab, var(--home-accent) 17%, transparent);
   --home-art-base: color-mix(in oklab, var(--home-base) 93%, var(--home-accent));
   --home-art-panel: color-mix(in oklab, var(--home-surface) 76%, var(--home-accent));
   --home-art-edge: color-mix(in oklab, var(--home-accent) 66%, var(--home-ink));
@@ -894,19 +891,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   --home-art-halo: color-mix(in oklab, var(--home-art-edge) 20%, transparent);
 }
 .auriga-home-inner {
+  --home-inset: clamp(14px, 3cqi, 32px);
+  --home-radius: calc(var(--auriga-radius-xl) + 4px);
   box-sizing: border-box; width: 100%; max-width: 1264px; margin-inline: auto;
-  padding: clamp(20px, 3.7cqi, 46px) clamp(14px, 3.5cqi, 44px) 32px;
-  display: grid; gap: clamp(22px, 3cqi, 37px);
+  padding: clamp(12px, 4cqh, 28px) clamp(12px, 3.2cqi, 40px);
+  display: grid; gap: clamp(10px, 2.4cqh, 18px);
 }
-.auriga-home-header { position: relative; isolation: isolate; min-width: 0; color: var(--home-ink); }
-.auriga-home-header::before {
-  content: ""; position: absolute; z-index: -1; pointer-events: none;
-  inset: -26px auto 0 -24px; width: min(calc(100% + 24px), 780px);
-  background: color-mix(in oklab, var(--home-surface) 88%, transparent);
-  mask-image:
-    linear-gradient(to right, transparent, black 20px, black min(100%, 485px), transparent),
-    linear-gradient(to bottom, transparent, black 22px, black calc(100% - 26px), transparent);
-  mask-composite: intersect;
+.auriga-home-header, .auriga-home-carousel {
+  min-width: 0; border: 1px solid var(--auriga-line); border-radius: var(--home-radius);
+  color: var(--home-ink);
+}
+.auriga-home-header {
+  padding: clamp(10px, 2.5cqh, 18px) var(--home-inset);
+  background: color-mix(in oklab, var(--home-surface) 65%, Canvas);
 }
 .auriga-home-masthead {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
@@ -919,26 +916,20 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
 .auriga-home-header h1 {
-  margin: clamp(16px, 2.4cqi, 28px) 0 0; font-size: clamp(28px, 5.15cqi, 60px); font-weight: 720;
+  margin: clamp(8px, 1.8cqh, 14px) 0 0;
+  font-size: clamp(24px, min(4.4cqi, 6.8cqh), 46px); font-weight: 720;
   line-height: 1.14; letter-spacing: -.035em; overflow-wrap: anywhere;
 }
-@media (forced-colors: none) {
-  .auriga-home-header h1 {
-    width: fit-content; max-width: 100%;
-    background: linear-gradient(105deg, var(--home-ink) 35%, var(--home-title-tint));
-    background-clip: text; color: transparent;
-  }
-}
 .auriga-home-header p {
-  margin: 10px 0 0; color: color-mix(in oklab, var(--home-ink) 78%, var(--home-muted));
-  font-size: clamp(14px, 1.65cqi, 18px); line-height: 1.55;
+  margin: 5px 0 0; color: color-mix(in oklab, var(--home-ink) 78%, var(--home-muted));
+  font-size: clamp(13px, 1.6cqi, 16px); line-height: 1.5;
 }
 .auriga-home-states {
-  display: flex; flex-wrap: wrap; gap: 7px; padding: 0; margin: 20px 0 0; list-style: none;
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 10px 0 0; list-style: none;
 }
 .auriga-home-state {
-  box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
-  padding: 5px 10px; border: 1px solid var(--auriga-line); border-radius: 999px;
+  box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 3px 8px; border: 1px solid var(--auriga-line); border-radius: 999px;
   background: var(--dsw-alias-bg-layer-2, transparent); font-size: 12px; line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -951,18 +942,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-state-dot[data-tone="success"] { background: var(--dsw-alias-state-success-primary, #5f8f6a); }
 .auriga-home-state-dot[data-tone="warn"] { background: var(--dsw-alias-state-warn-primary, currentColor); }
 .auriga-home-carousel {
-  --poster-inset: clamp(15px, 4.1cqi, 54px);
-  position: relative; isolation: isolate; display: grid; box-sizing: border-box;
-  width: 100%; min-width: 0; aspect-ratio: 2.4; min-height: 330px; overflow: hidden;
-  border: 1px solid var(--auriga-line); border-radius: calc(var(--auriga-radius-xl) + 8px);
-  box-shadow: var(--auriga-shadow-card); color: var(--home-ink);
+  position: relative; display: grid; grid-template-rows: 1fr auto;
+  box-sizing: border-box; min-height: clamp(210px, min(35cqi, 52cqh), 350px);
+  padding: 0 var(--home-inset) 10px; background: var(--home-surface);
 }
 .auriga-home-poster {
-  display: grid; grid-template-columns: minmax(0, 51fr) minmax(0, 49fr);
-  align-items: center; min-width: 0; padding: 16px var(--poster-inset) 66px;
-  background:
-    radial-gradient(ellipse at 77% 46%, var(--home-poster-glow), transparent 62%),
-    linear-gradient(124deg, var(--home-surface) 34%, var(--home-poster-tint));
+  display: grid; grid-template-columns: minmax(0, 53fr) minmax(0, 47fr);
+  align-items: center; min-width: 0; gap: 12px; padding-block: 12px 6px;
 }
 @keyframes auriga-home-poster-enter {
   from { opacity: .55; transform: translateY(3px); }
@@ -984,20 +970,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   background: color-mix(in oklab, var(--home-surface) 84%, var(--home-accent)); font-size: 11px;
 }
 .auriga-home-poster h2 {
-  margin: 13px 0 0; max-width: 12em; font-size: clamp(23px, 4.05cqi, 51px);
+  margin: 8px 0 0; max-width: 12em; font-size: clamp(21px, min(4cqi, 6cqh), 42px);
   font-weight: 720; line-height: 1.14; letter-spacing: -.033em; text-wrap: balance;
 }
 .auriga-home-poster p {
-  margin: 13px 0 0; max-width: 30em; color: var(--home-muted);
-  font-size: clamp(13px, 1.53cqi, 17px); line-height: 1.65; text-wrap: pretty;
+  margin: 8px 0 0; max-width: 30em; color: var(--home-muted);
+  font-size: clamp(13px, 1.53cqi, 16px); line-height: 1.55; text-wrap: pretty;
 }
 .auriga-home-art {
-  display: block; width: 115%; max-height: 100%; min-height: 0; margin-inline-start: -4%;
+  display: block; width: 100%; height: clamp(128px, min(25cqi, 41cqh), 240px);
   pointer-events: none;
   animation: auriga-home-poster-enter .27s ease-out both;
 }
 .auriga-home-carousel-controls {
-  position: absolute; z-index: 2; inset: auto var(--poster-inset) 15px;
   display: flex; align-items: center; justify-content: space-between; gap: 4px;
 }
 .auriga-home-pages, .auriga-home-arrows { display: flex; align-items: center; gap: 5px; }
@@ -1014,7 +999,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-pages button:hover::before { background: var(--home-ink); }
 .auriga-home-pages button[aria-current="true"]::before { width: 18px; background: var(--home-art-edge); }
 .auriga-home-arrow {
-  width: 36px; height: 36px; padding: 0; border: 1px solid var(--home-line);
+  width: 32px; height: 32px; padding: 0; border: 1px solid var(--home-line);
   border-radius: 50%; background: var(--home-surface);
 }
 .auriga-home-arrow:hover { background: var(--home-art-panel); }
@@ -1022,20 +1007,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-announcement {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-@container (max-width: 610px) {
-  .auriga-home-carousel { aspect-ratio: auto; min-height: 0; }
+@container (max-width: 520px) {
+  .auriga-home-carousel { min-height: 0; }
   .auriga-home-poster {
-    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) clamp(132px, 42cqi, 245px);
-    min-height: clamp(412px, 84cqi, 476px); box-sizing: border-box;
-    padding: 23px var(--poster-inset) 53px; align-items: start;
-    background: radial-gradient(ellipse at 61% 63%, var(--home-poster-glow), transparent 70%), var(--home-surface);
+    grid-template-columns: minmax(0, 1fr); gap: 8px;
   }
-  .auriga-home-poster h2 { max-width: none; font-size: clamp(21px, 5.4cqi, 35px); margin-top: 9px; }
-  .auriga-home-poster p { margin-top: 8px; }
-  .auriga-home-art {
-    width: 100%; height: 100%; margin: 0; align-self: center; justify-self: center;
-  }
-  .auriga-home-carousel-controls { bottom: 12px; }
+  .auriga-home-poster h2 { max-width: none; font-size: clamp(21px, 5.4cqi, 29px); }
+  .auriga-home-art { height: clamp(90px, min(36cqi, 27cqh), 176px); }
 }
 @container (max-width: 290px) {
   .auriga-home-pages, .auriga-home-arrows { gap: 2px; }
