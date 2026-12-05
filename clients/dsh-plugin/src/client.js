@@ -1615,6 +1615,113 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           }
           throw failure();
         };
+        const createNativePluginManager = () => {
+          const pm = () => ctx.get?.('remote')?.pluginManager;
+          const unwrap = (res) => {
+            if (res?.ok !== true)
+              throw new Error(
+                res?.error?.message || res?.error?.code || 'plugin_rpc_failed',
+              );
+            if (res.value?.error)
+              throw new Error(
+                res.value.error?.message ||
+                  res.value.error?.code ||
+                  String(res.value.error),
+              );
+            return res.value;
+          };
+          return {
+            async inspect(packageName) {
+              const api = pm();
+              if (!api || typeof api.listBundles !== 'function') return null;
+              const [bundlesRes, pluginsRes] = await Promise.all([
+                api.listBundles(),
+                typeof api.listPlugins === 'function'
+                  ? api.listPlugins()
+                  : Promise.resolve({ ok: true, value: [] }),
+              ]);
+              const bundles =
+                bundlesRes?.ok === true && Array.isArray(bundlesRes.value)
+                  ? bundlesRes.value
+                  : [];
+              const plugins =
+                pluginsRes?.ok === true && Array.isArray(pluginsRes.value)
+                  ? pluginsRes.value
+                  : [];
+              const row = bundles.find((item) => item?.name === packageName);
+              if (!row) return null;
+              const byEntryId = new Map();
+              for (const entry of plugins) {
+                if (entry?.entryId) byEntryId.set(entry.entryId, entry);
+              }
+              const members = Array.isArray(row.rows) ? row.rows : [];
+              const seen = new Set();
+              const components = [];
+              for (const member of members) {
+                const live = member?.entryId
+                  ? byEntryId.get(member.entryId)
+                  : undefined;
+                const entryId = live?.entryId ?? member?.entryId;
+                if (!entryId || seen.has(entryId)) continue;
+                seen.add(entryId);
+                components.push({
+                  entryId,
+                  moduleName:
+                    live?.moduleName ?? member?.moduleName ?? row.name,
+                  title:
+                    live?.title ?? member?.title ?? live?.name ?? member?.name,
+                  description: live?.description ?? member?.description,
+                  enabled: Boolean(live?.enabled ?? member?.enabled),
+                  fiberPhase: live?.fiberPhase ?? member?.fiberPhase,
+                  error: live?.error ?? member?.error,
+                });
+              }
+              return {
+                name: row.name,
+                version: row.version,
+                description: row.description,
+                enabled: Boolean(row.enabled),
+                installed: Boolean(row.installed),
+                removable: row.removable !== false,
+                source: typeof row.source === 'string' ? row.source : undefined,
+                error: typeof row.error === 'string' ? row.error : undefined,
+                components,
+              };
+            },
+            async setBundleEnabled(name, enabled) {
+              const api = pm();
+              if (!api || typeof api.setBundleEnabled !== 'function')
+                throw new Error('plugin_manager_unavailable');
+              const value = unwrap(
+                await api.setBundleEnabled({ name, enabled }),
+              );
+              return {
+                restartRequired: value?.application === 'restart-required',
+              };
+            },
+            async setPluginEnabled(entryId, enabled) {
+              const api = pm();
+              if (!api || typeof api.setPluginEnabled !== 'function')
+                throw new Error('plugin_manager_unavailable');
+              const value = unwrap(
+                await api.setPluginEnabled({ entryId, enabled }),
+              );
+              return {
+                restartRequired: value?.application === 'restart-required',
+              };
+            },
+            async removeBundle(name) {
+              const api = pm();
+              if (!api || typeof api.removeBundle !== 'function')
+                throw new Error('plugin_manager_unavailable');
+              const value = unwrap(await api.removeBundle({ name }));
+              return {
+                restartRequired: value?.application === 'restart-required',
+              };
+            },
+          };
+        };
+        const nativePluginManager = createNativePluginManager();
         const memberRequest = async (action, input, signal) => {
           let csrf;
           if (input !== undefined) {
@@ -3030,6 +3137,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           apiBase: '',
           fetch: boot.fetch,
           listInstalled,
+          nativePluginManager:
+            boot.mode !== 'managed' &&
+            typeof ctx.get?.('remote')?.pluginManager?.listBundles === 'function'
+              ? nativePluginManager
+              : undefined,
           memberResources:
             boot.mode === 'connect' && boot.memberResourcesAvailable
               ? memberResources
