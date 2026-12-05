@@ -869,8 +869,12 @@ func deployFirstInstall(ctx context.Context, cfg *siteConfig, data string, rec d
 		rc.Health = err.Error()
 		return exitWith(1, fmt.Errorf("首次安装失败，已保留现场（%s 与数据目录），排查后处理：%w", meta, err))
 	}
-	// 首装 finish 时尚无 siteCfg；此处按站点配置再同步意图并恢复一次，写入收据。
-	applyMessageNetworkAfterCore(defaultSiteOps, s, cfg, rc, w)
+	// 签名包/源码首装 finish 已按 site.json 恢复一次；此处再同步意图写入收据。
+	// 若激活曾停核心且恢复失败，不得记部署成功。
+	if err := applyMessageNetworkAfterCore(defaultSiteOps, s, cfg, rc, w); err != nil {
+		rc.Health = err.Error()
+		return exitWith(1, fmt.Errorf("消息网络激活后核心恢复失败：%w", err))
+	}
 	cur := s.record(rec.Seq)
 	cur.Status = recordOK
 	if orch, err := orchestrationDigest(filepath.Join(rec.Release, "deploy-nas"), s.Data, s.Access); err == nil {

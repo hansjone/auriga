@@ -516,37 +516,38 @@ func startRecordWithReceipt(ops siteOps, s *state, r *deployRecord, timeout time
 		}
 		return nil
 	}
-	switched := false
+	needHealth := false
 	switch plan.Mode {
 	case switchModeOperator:
 		if err := ops.nas(*s, "preflight"); err != nil {
 			return fmt.Errorf("preflight 失败：%w", err)
 		}
-		return done()
 	case switchModePointer:
-		return done()
+		// 仅切指针也要处理站点消息意图（例如维护开关）。
 	case switchModeContainers:
 		if err := recreateContainers(ops, *s, plan, timeout); err != nil {
 			return err
 		}
-		switched = true
+		needHealth = true
 	default:
 		for _, step := range [][]string{{"render"}, {"preflight"}, {"start", "--network-offline"}} {
 			if err := ops.nas(*s, step[0], step[1:]...); err != nil {
 				return fmt.Errorf("%s 失败：%w", step[0], err)
 			}
 		}
-		switched = true
+		needHealth = true
 	}
-	if err := ops.health(*s, timeout); err != nil {
-		return fmt.Errorf("健康检查失败：%w", err)
-	}
-	if switched {
-		out := w
-		if out == nil {
-			out = os.Stdout
+	if needHealth {
+		if err := ops.health(*s, timeout); err != nil {
+			return fmt.Errorf("健康检查失败：%w", err)
 		}
-		applyMessageNetworkAfterCore(ops, *s, ops.siteCfg, rc, out)
+	}
+	out := w
+	if out == nil {
+		out = os.Stdout
+	}
+	if err := applyMessageNetworkAfterCore(ops, *s, ops.siteCfg, rc, out); err != nil {
+		return fmt.Errorf("消息网络激活后核心恢复失败：%w", err)
 	}
 	return done()
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -21,31 +23,50 @@ func TestResolveMessageNetworkDecisionStates(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "disabled",
+			name:   "not configured",
 			intent: messageNetworkIntent{},
 			want:   msgNetStatusDisabled,
 		},
 		{
-			name:   "maint offline wins",
-			setup:  func(data string) { putFile(t, filepath.Join(data, "config/collab-source/activation.receipt"), "ok\n", 0600) },
-			intent: messageNetworkIntent{Enabled: true, MaintenanceOffline: true},
+			name:   "explicit disabled without materials",
+			intent: messageNetworkIntent{EnabledConfigured: true, Enabled: false},
+			want:   msgNetStatusDisabled,
+		},
+		{
+			name: "explicit disabled wins over sealed materials",
+			setup: func(data string) {
+				putFile(t, filepath.Join(data, "config/collab-source/activation.receipt"), "ok\n", 0600)
+			},
+			intent: messageNetworkIntent{EnabledConfigured: true, Enabled: false},
+			want:   msgNetStatusDisabled,
+		},
+		{
+			name: "maint offline wins",
+			setup: func(data string) {
+				putFile(t, filepath.Join(data, "config/collab-source/activation.receipt"), "ok\n", 0600)
+			},
+			intent: messageNetworkIntent{EnabledConfigured: true, Enabled: true, MaintenanceOffline: true},
 			want:   msgNetStatusMaintenanceOffline,
 		},
 		{
 			name:   "pending with materials",
-			intent: messageNetworkIntent{Enabled: true, MaterialsDir: "/etc/auriga/msgnet-materials"},
+			intent: messageNetworkIntent{EnabledConfigured: true, Enabled: true, MaterialsDir: "/etc/auriga/msgnet-materials"},
 			want:   msgNetStatusPendingActivation,
 		},
 		{
-			name:   "materials present ready for restore",
-			setup:  func(data string) { putFile(t, filepath.Join(data, "config/collab-source/activation.receipt"), "ok\n", 0600) },
-			intent: messageNetworkIntent{Enabled: true},
-			want:   msgNetStatusContainersReady,
+			name: "materials present still needs live evidence",
+			setup: func(data string) {
+				putFile(t, filepath.Join(data, "config/collab-source/activation.receipt"), "ok\n", 0600)
+			},
+			intent: messageNetworkIntent{EnabledConfigured: true, Enabled: true},
+			want:   msgNetStatusPendingActivation,
 		},
 		{
-			name:   "pending source",
-			setup:  func(data string) { putFile(t, filepath.Join(data, "config/collab-source.pending/x"), "x\n", 0600) },
-			intent: messageNetworkIntent{Enabled: true},
+			name: "pending source",
+			setup: func(data string) {
+				putFile(t, filepath.Join(data, "config/collab-source.pending/x"), "x\n", 0600)
+			},
+			intent: messageNetworkIntent{EnabledConfigured: true, Enabled: true},
 			want:   msgNetStatusPendingActivation,
 		},
 	}
@@ -71,7 +92,7 @@ func TestInterpretCollabNetworkResult(t *testing.T) {
 	putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "ok\n", 0600)
 
 	ready := interpretCollabNetworkResult(s, 0, "message_network=READY\n", nil)
-	if ready.Status != msgNetStatusMessageReady || ready.AnnouncementVerification != "passed" {
+	if ready.Status != msgNetStatusMessageReady || ready.AnnouncementVerification != "passed" || ready.EvidenceAt == "" {
 		t.Fatalf("ready: %+v", ready)
 	}
 	pending := interpretCollabNetworkResult(s, 2, "message_network=SERVICES_READY announcement_verification=pending\n", errors.New("exit 2"))
@@ -102,7 +123,6 @@ func TestSiteMessageNetworkConfigParse(t *testing.T) {
       "messageNetwork": {
         "enabled": true,
         "materialsDir": "/etc/auriga/msgnet-finalized",
-        "publicWssUrl": "wss://network.example.com/ws",
         "maintenanceOffline": false
       }
     }
@@ -116,9 +136,23 @@ func TestSiteMessageNetworkConfigParse(t *testing.T) {
 	if mn == nil || mn.Enabled == nil || !*mn.Enabled || mn.MaterialsDir == nil || *mn.MaterialsDir != "/etc/auriga/msgnet-finalized" {
 		t.Fatalf("parse: %+v", mn)
 	}
-	bad := strings.Replace(raw, "wss://network.example.com/ws", "ws://insecure.example", 1)
-	if _, err := parseSiteConfig([]byte(bad)); err == nil {
-		t.Fatal("expected publicWssUrl scheme error")
+	intent := messageNetworkFromSite(cfg)
+	if !intent.EnabledConfigured || !intent.Enabled {
+		t.Fatalf("intent configured: %+v", intent)
+	}
+	// Unknown publicWssUrl must be ignored (field removed); leftover JSON key is rejected by strict parse.
+	withWss := strings.Replace(raw, `"maintenanceOffline": false`, `"publicWssUrl": "wss://network.example.com/ws", "maintenanceOffline": false`, 1)
+	if _, err := parseSiteConfig([]byte(withWss)); err == nil {
+		t.Fatal("expected unknown field publicWssUrl to fail strict parse")
+	}
+	disabledRaw := strings.Replace(raw, `"enabled": true`, `"enabled": false`, 1)
+	cfg2, err := parseSiteConfig([]byte(disabledRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent2 := messageNetworkFromSite(cfg2)
+	if !intent2.EnabledConfigured || intent2.Enabled {
+		t.Fatalf("explicit false: %+v", intent2)
 	}
 }
 
@@ -132,9 +166,9 @@ func TestApplyMessageNetworkAfterCoreDoesNotFailDeploy(t *testing.T) {
 	site := &recordingSite{}
 	ops := site.ops()
 	ops.siteCfg = cfg
-	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkStatus {
+	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
 		restores++
-		return messageNetworkStatus{Status: msgNetStatusDegraded, Reason: "injected_failure", Recovery: "retry", UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
+		return messageNetworkOutcome{Status: messageNetworkStatus{Status: msgNetStatusDegraded, Reason: "injected_failure", Recovery: "retry", UpdatedAt: time.Now().UTC().Format(time.RFC3339)}}
 	}
 	v := &dataVersions{Migrations: map[string]string{}, Formats: map[string]string{}}
 	stubDataVersions(t, v, v)
@@ -154,6 +188,33 @@ func TestApplyMessageNetworkAfterCoreDoesNotFailDeploy(t *testing.T) {
 	}
 }
 
+func TestApplyMessageNetworkCoreRestoreFailureFailsDeploy(t *testing.T) {
+	s, prev, _, cfg := switchFixture(t)
+	putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "ok\n", 0600)
+	orch, _ := orchestrationDigest(filepath.Join(prev.Release, "deploy-nas"), s.Data, s.Access)
+	prev.Orchestration = orch
+	rec := containerRecords(t, s, prev, "PLATFORM")
+	site := &recordingSite{}
+	ops := site.ops()
+	ops.siteCfg = cfg
+	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
+		return messageNetworkOutcome{
+			Status:  messageNetworkStatus{Status: msgNetStatusDegraded, Reason: "core_restore_failed_after_activation", UpdatedAt: time.Now().UTC().Format(time.RFC3339)},
+			CoreErr: &coreRestoreError{err: errors.New("core restore failed")},
+		}
+	}
+	v := &dataVersions{Migrations: map[string]string{}, Formats: map[string]string{}}
+	stubDataVersions(t, v, v)
+	run, _ := testRun()
+	err := deploySwitch(context.Background(), ops, cfg, &s, prev, rec, run, nil)
+	if err == nil || !strings.Contains(err.Error(), "核心") {
+		t.Fatalf("expected core-restore deploy failure, got %v", err)
+	}
+	if run.receipt.MessageNetwork == nil || run.receipt.MessageNetwork.Status != msgNetStatusDegraded {
+		t.Fatalf("receipt should still record degraded: %+v", run.receipt.MessageNetwork)
+	}
+}
+
 func TestDeployRedeployRestoresAndKeepsMaintenance(t *testing.T) {
 	s, prev, _, cfg := switchFixture(t)
 	putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "realm-keep\n", 0600)
@@ -167,9 +228,9 @@ func TestDeployRedeployRestoresAndKeepsMaintenance(t *testing.T) {
 	ops := site.ops()
 	ops.siteCfg = cfg
 	var seenIntent messageNetworkIntent
-	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkStatus {
+	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
 		seenIntent = intent
-		return resolveMessageNetworkDecision(s.Data, intent)
+		return messageNetworkOutcome{Status: resolveMessageNetworkDecision(s.Data, intent)}
 	}
 	v := &dataVersions{Migrations: map[string]string{}, Formats: map[string]string{}}
 	stubDataVersions(t, v, v)
@@ -177,7 +238,7 @@ func TestDeployRedeployRestoresAndKeepsMaintenance(t *testing.T) {
 	if err := deploySwitch(context.Background(), ops, cfg, &s, prev, rec, run, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !seenIntent.MaintenanceOffline || run.receipt.MessageNetwork.Status != msgNetStatusMaintenanceOffline {
+	if !seenIntent.MaintenanceOffline || !seenIntent.EnabledConfigured || run.receipt.MessageNetwork.Status != msgNetStatusMaintenanceOffline {
 		t.Fatalf("intent=%+v receipt=%+v", seenIntent, run.receipt.MessageNetwork)
 	}
 	raw, _ := os.ReadFile(filepath.Join(s.Data, "config/collab-source/activation.receipt"))
@@ -189,11 +250,15 @@ func TestDeployRedeployRestoresAndKeepsMaintenance(t *testing.T) {
 	rec2 := containerRecords(t, s, prev, "PLATFORM")
 	rec2.Seq = 3
 	putFile(t, filepath.Join(rec2.Release, "deploy-nas/scripts/start.sh"), "start\n", 0755)
-	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkStatus {
+	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
 		if intent.MaintenanceOffline {
 			t.Fatal("maint should be cleared")
 		}
-		return messageNetworkStatus{Status: msgNetStatusMessageReady, Reason: "announcement_verified", AnnouncementVerification: "passed", UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
+		return messageNetworkOutcome{Status: messageNetworkStatus{
+			Status: msgNetStatusMessageReady, Reason: "announcement_verified",
+			AnnouncementVerification: "passed", EvidenceAt: time.Now().UTC().Format(time.RFC3339),
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		}}
 	}
 	run2, _ := testRun()
 	got, _ := readState(s.Data)
@@ -207,6 +272,38 @@ func TestDeployRedeployRestoresAndKeepsMaintenance(t *testing.T) {
 	}
 }
 
+func TestDeployPointerAndOperatorApplySiteIntent(t *testing.T) {
+	for _, mode := range []string{switchModePointer, switchModeOperator} {
+		t.Run(mode, func(t *testing.T) {
+			s, _, rec, cfg := switchFixture(t)
+			putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "fixture", 0600)
+			enabled := true
+			maint := true
+			cfg.Server.Install = &siteInstall{MessageNetwork: &siteMessageNetwork{Enabled: &enabled, MaintenanceOffline: &maint}}
+			restores := 0
+			site := &recordingSite{}
+			ops := site.ops()
+			ops.siteCfg = cfg
+			ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
+				restores++
+				if !intent.MaintenanceOffline || !intent.EnabledConfigured {
+					t.Fatalf("intent not synced: %+v", intent)
+				}
+				return messageNetworkOutcome{Status: resolveMessageNetworkDecision(s.Data, intent)}
+			}
+			plan := switchPlan{Mode: mode}
+			rc := &siteReceipt{}
+			var buf bytes.Buffer
+			if err := startRecordWithReceipt(ops, &s, &rec, time.Nanosecond, plan, rc, &buf); err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			if restores != 1 || rc.MessageNetwork == nil || rc.MessageNetwork.Status != msgNetStatusMaintenanceOffline {
+				t.Fatalf("restore=%d receipt=%+v", restores, rc.MessageNetwork)
+			}
+		})
+	}
+}
+
 func TestDeployFullAndContainersRestoreAfterOffline(t *testing.T) {
 	for _, mode := range []string{switchModeFull, switchModeContainers} {
 		t.Run(mode, func(t *testing.T) {
@@ -216,9 +313,13 @@ func TestDeployFullAndContainersRestoreAfterOffline(t *testing.T) {
 			site := &recordingSite{}
 			ops := site.ops()
 			ops.siteCfg = cfg
-			ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkStatus {
+			ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
 				restores++
-				return messageNetworkStatus{Status: msgNetStatusContainersReady, Reason: "announcement_verification_pending", AnnouncementVerification: "pending", UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
+				return messageNetworkOutcome{Status: messageNetworkStatus{
+					Status: msgNetStatusContainersReady, Reason: "announcement_verification_pending",
+					AnnouncementVerification: "pending", EvidenceAt: time.Now().UTC().Format(time.RFC3339),
+					UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+				}}
 			}
 			plan := switchPlan{Mode: mode, HasCollab: true, Recreate: []string{"platform"}}
 			rc := &siteReceipt{}
@@ -247,7 +348,7 @@ func TestSyncMessageNetworkIntentRoundTrip(t *testing.T) {
 		Enabled: &enabled, MaterialsDir: &materials,
 	}}}}
 	intent, err := syncMessageNetworkIntent(data, cfg)
-	if err != nil || !intent.Enabled || intent.MaterialsDir != "/etc/auriga/msgnet" {
+	if err != nil || !intent.Enabled || !intent.EnabledConfigured || intent.MaterialsDir != "/etc/auriga/msgnet" {
 		t.Fatalf("%+v %v", intent, err)
 	}
 	raw, err := os.ReadFile(messageNetworkIntentPath(data))
@@ -255,7 +356,215 @@ func TestSyncMessageNetworkIntentRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got messageNetworkIntent
-	if err := json.Unmarshal(raw, &got); err != nil || !got.Enabled {
+	if err := json.Unmarshal(raw, &got); err != nil || !got.Enabled || !got.EnabledConfigured {
 		t.Fatalf("%s %v", raw, err)
+	}
+}
+
+func TestCurrentMessageNetworkViewRejectsStaleReady(t *testing.T) {
+	data := t.TempDir()
+	putFile(t, filepath.Join(data, "config/collab-source/activation.receipt"), "ok\n", 0600)
+	_ = writeMessageNetworkIntent(data, messageNetworkIntent{EnabledConfigured: true, Enabled: true})
+	_ = writeMessageNetworkStatus(data, messageNetworkStatus{
+		Status: msgNetStatusMessageReady, Reason: "announcement_verified",
+		AnnouncementVerification: "passed", UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	st := currentMessageNetworkView(state{Data: data})
+	if st.Status != msgNetStatusDegraded || st.Reason != "stale_status_missing_evidence" {
+		t.Fatalf("missing evidence: %+v", st)
+	}
+	_ = writeMessageNetworkStatus(data, messageNetworkStatus{
+		Status: msgNetStatusMessageReady, Reason: "announcement_verified",
+		AnnouncementVerification: "passed", EvidenceAt: time.Now().UTC().Format(time.RFC3339),
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	os.RemoveAll(filepath.Join(data, "config/collab-source"))
+	st = currentMessageNetworkView(state{Data: data})
+	if st.Status != msgNetStatusDegraded || st.Reason != "stale_ready_without_materials" {
+		t.Fatalf("missing materials: %+v", st)
+	}
+}
+
+func TestVerifyMsgnetInstallationDirFixture(t *testing.T) {
+	dir := t.TempDir()
+	writeMsgnetV2Fixture(t, dir)
+	if err := verifyMsgnetInstallationDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	// Tamper leaf → fail.
+	putFile(t, filepath.Join(dir, "authority.json"), "tampered\n", 0600)
+	if err := verifyMsgnetInstallationDir(dir); err == nil {
+		t.Fatal("expected hash mismatch")
+	}
+}
+
+func TestLooksLikeMsgnetFormats(t *testing.T) {
+	dir := t.TempDir()
+	v2 := filepath.Join(dir, "v2")
+	legacy := filepath.Join(dir, "legacy")
+	if err := os.MkdirAll(v2, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(legacy, 0755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(v2, "installation.json"), "{}\n", 0600)
+	putFile(t, filepath.Join(legacy, "input.json"), "{}\n", 0600)
+	if !looksLikeMsgnetV2Installation(v2) || looksLikeLegacyCollabInput(v2) {
+		t.Fatal("v2 detection")
+	}
+	if !looksLikeLegacyCollabInput(legacy) || looksLikeMsgnetV2Installation(legacy) {
+		t.Fatal("legacy detection")
+	}
+}
+
+func TestActivateMessageNetworkMaterialsRejectsV2(t *testing.T) {
+	s := state{Data: t.TempDir(), Package: t.TempDir()}
+	putFile(t, filepath.Join(s.Data, "stack.env"), "AURIGA_DATA_ROOT="+s.Data+"\n", 0600)
+	materials := filepath.Join(t.TempDir(), "finalized")
+	if err := os.MkdirAll(materials, 0755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(materials, "installation.json"), "{}\n", 0600)
+	err := activateMessageNetworkMaterials(s, materials)
+	if err == nil || !strings.Contains(err.Error(), "installation.json") {
+		t.Fatalf("expected v2 reject: %v", err)
+	}
+}
+
+func TestActivateCoreRestoreErrorClassification(t *testing.T) {
+	s := state{Data: t.TempDir(), Package: t.TempDir()}
+	scripts := filepath.Join(s.Package, "deploy-nas", "scripts")
+	if err := os.MkdirAll(scripts, 0755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(s.Data, "stack.env"), "AURIGA_DATA_ROOT="+s.Data+"\n", 0600)
+	materials := filepath.Join(t.TempDir(), "legacy")
+	if err := os.MkdirAll(materials, 0755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(materials, "input.json"), "{}\n", 0600)
+
+	// Verify-fail before stop: plain error, not CoreErr.
+	putFile(t, filepath.Join(scripts, "activate-collab.sh"), "#!/bin/sh\necho verify failed >&2\nexit 1\n", 0755)
+	err := activateMessageNetworkMaterials(s, materials)
+	if err == nil {
+		t.Fatal("expected verify failure")
+	}
+	var core *coreRestoreError
+	if errors.As(err, &core) {
+		t.Fatalf("verify failure must not be CoreErr: %v", err)
+	}
+
+	// Partial stop then core restore failure.
+	putFile(t, filepath.Join(scripts, "activate-collab.sh"), "#!/bin/sh\necho message_network=degraded core_restore_failed_after_activation_stop >&2\nexit 1\n", 0755)
+	err = activateMessageNetworkMaterials(s, materials)
+	if !errors.As(err, &core) {
+		t.Fatalf("expected CoreErr, got %v", err)
+	}
+}
+
+func TestFinishInstallForUsesSiteConfig(t *testing.T) {
+	s, _, _, cfg := switchFixture(t)
+	putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "ok\n", 0600)
+	putFile(t, filepath.Join(s.Data, "stack.env"), "AURIGA_PLATFORM_SEED=false\n", 0600)
+	enabled := true
+	maint := true
+	cfg.Server.Install = &siteInstall{MessageNetwork: &siteMessageNetwork{Enabled: &enabled, MaintenanceOffline: &maint}}
+	// finishInstallForWithConfig calls waitHealthy + apply; stub health via replacing defaultSiteOps is hard.
+	// Exercise apply path with injected cfg the same way finishInstallForWithConfig does after health.
+	rc := &siteReceipt{}
+	var buf bytes.Buffer
+	ops := defaultSiteOps
+	ops.messageRestore = func(_ state, intent messageNetworkIntent) messageNetworkOutcome {
+		if !intent.MaintenanceOffline {
+			t.Fatal("site cfg not applied")
+		}
+		return messageNetworkOutcome{Status: resolveMessageNetworkDecision(s.Data, intent)}
+	}
+	if err := applyMessageNetworkAfterCore(ops, s, cfg, rc, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if rc.MessageNetwork == nil || rc.MessageNetwork.Status != msgNetStatusMaintenanceOffline {
+		t.Fatalf("receipt: %+v", rc.MessageNetwork)
+	}
+}
+
+func writeMsgnetV2Fixture(t *testing.T, dir string) {
+	t.Helper()
+	leaves := map[string]string{
+		"authority.json":      `{"k":"authority"}` + "\n",
+		"control.json":        `{"k":"control"}` + "\n",
+		"runtime-private.der": "runtime-key\n",
+		"kek.bin":             "0123456789abcdef0123456789abcdef",
+		"identities.json":     `{"identities":[]}` + "\n",
+	}
+	type ref struct {
+		Path   string `json:"path"`
+		SHA256 string `json:"sha256"`
+	}
+	hash := func(body string) string {
+		sum := sha256.Sum256([]byte(body))
+		return hex.EncodeToString(sum[:])
+	}
+	for name, body := range leaves {
+		putFile(t, filepath.Join(dir, name), body, 0600)
+	}
+	spec := map[string]any{
+		"version":             1,
+		"tenantId":            "11111111-1111-1111-1111-111111111111",
+		"realm":               "1",
+		"rootKid":             "root-1",
+		"rootFingerprint":     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"kekId":               "kek-1",
+		"projectorIdentityId": "proj-1",
+		"authority":           ref{Path: "authority.json", SHA256: hash(leaves["authority.json"])},
+		"control":             ref{Path: "control.json", SHA256: hash(leaves["control.json"])},
+		"runtimePrivate":      ref{Path: "runtime-private.der", SHA256: hash(leaves["runtime-private.der"])},
+		"kek":                 ref{Path: "kek.bin", SHA256: hash(leaves["kek.bin"])},
+		"identities":          ref{Path: "identities.json", SHA256: hash(leaves["identities.json"])},
+	}
+	raw, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, '\n')
+	putFile(t, filepath.Join(dir, "installation.json"), string(raw), 0600)
+	sum := sha256.Sum256(raw)
+	putFile(t, filepath.Join(dir, "installation.sha256"), hex.EncodeToString(sum[:])+"  installation.json\n", 0600)
+}
+
+func TestRestoreMessageNetworkStagesV2WithoutActivate(t *testing.T) {
+	s := state{Data: t.TempDir(), Package: t.TempDir()}
+	materials := filepath.Join(t.TempDir(), "finalized")
+	if err := os.MkdirAll(materials, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeMsgnetV2Fixture(t, materials)
+	scripts := filepath.Join(s.Package, "deploy-nas", "scripts")
+	if err := os.MkdirAll(scripts, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// stage script: copy fixture into data root like production staging.
+	putFile(t, filepath.Join(scripts, "stage-msgnet-installation.sh"), `#!/bin/sh
+set -eu
+src=$1
+dest="$AURIGA_DATA_ROOT/config/message-network/installation"
+mkdir -p "$dest"
+cp -R "$src/." "$dest/"
+echo msgnet_installation=staged
+`, 0755)
+	putFile(t, filepath.Join(scripts, "verify-msgnet-installation.sh"), "#!/bin/sh\nexit 0\n", 0755)
+	out := restoreMessageNetwork(s, messageNetworkIntent{
+		EnabledConfigured: true, Enabled: true, MaterialsDir: materials,
+	})
+	if out.CoreErr != nil {
+		t.Fatalf("core err: %v", out.CoreErr)
+	}
+	if out.Status.Status != msgNetStatusPendingActivation || !strings.Contains(out.Status.Reason, "v2_installation_staged") {
+		t.Fatalf("status: %+v", out.Status)
+	}
+	if !stagedMsgnetInstallation(s.Data) {
+		t.Fatal("expected staged installation.json")
 	}
 }

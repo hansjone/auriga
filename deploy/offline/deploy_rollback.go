@@ -254,8 +254,9 @@ type siteOps struct {
 	compose func(s state, out *bytes.Buffer, args ...string) error
 	// collabNetwork 只换容器且有 collab-source 时运行 start-collab-network.sh（离线维护模式）；nil 时用默认。
 	collabNetwork func(s state) error
-	// messageRestore 核心健康后按站点意图恢复消息网络；nil 时用默认。失败不得影响核心成功。
-	messageRestore func(s state, intent messageNetworkIntent) messageNetworkStatus
+	// messageRestore 核心健康后按站点意图恢复消息网络；nil 时用默认。
+	// 普通消息失败不使部署失败；激活停机后核心恢复失败须通过 CoreErr 使部署失败。
+	messageRestore func(s state, intent messageNetworkIntent) messageNetworkOutcome
 	// siteCfg 供切换后恢复消息网络读取站点意图；测试可注入。
 	siteCfg *siteConfig
 }

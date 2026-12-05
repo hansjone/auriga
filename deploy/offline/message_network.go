@@ -5,6 +5,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,40 +19,40 @@ import (
 )
 
 const (
-	msgNetStatusDisabled            = "disabled"
-	msgNetStatusPendingActivation   = "pending_activation"
-	msgNetStatusMaintenanceOffline  = "maintenance_offline"
-	msgNetStatusDegraded            = "degraded"
-	msgNetStatusContainersReady     = "containers_ready"
-	msgNetStatusMessageReady        = "message_ready"
+	msgNetStatusDisabled           = "disabled"
+	msgNetStatusPendingActivation  = "pending_activation"
+	msgNetStatusMaintenanceOffline = "maintenance_offline"
+	msgNetStatusDegraded           = "degraded"
+	msgNetStatusContainersReady    = "containers_ready"
+	msgNetStatusMessageReady       = "message_ready"
 
 	msgNetIntentRel = "config/message-network/intent.json"
 	msgNetStatusRel = "config/message-network/status.json"
 )
 
-// siteMessageNetwork：site.json 中仅表达启用意图、已验签材料引用、可选公开 WSS，以及显式维护离线。
+// siteMessageNetwork：site.json 只表达启用意图、已验签材料目录与显式维护离线。
+// 公开 WSS 仍由受信 access / AURIGA_COLLAB_PUBLIC_ORIGIN 决定，不在此重复。
 type siteMessageNetwork struct {
-	Enabled              *bool   `json:"enabled,omitempty"`
-	MaterialsDir         *string `json:"materialsDir,omitempty"`
-	PublicWssURL         *string `json:"publicWssUrl,omitempty"`
-	MaintenanceOffline   *bool   `json:"maintenanceOffline,omitempty"`
+	Enabled            *bool   `json:"enabled,omitempty"`
+	MaterialsDir       *string `json:"materialsDir,omitempty"`
+	MaintenanceOffline *bool   `json:"maintenanceOffline,omitempty"`
 }
 
-// messageNetworkIntent 是写入受保护数据目录的跨进程意图（NAS start.sh 也读它）。
+// messageNetworkIntent 跨进程意图。EnabledConfigured 区分「未配置」与「显式 enabled:false」。
 type messageNetworkIntent struct {
-	Enabled              bool   `json:"enabled"`
-	MaterialsDir         string `json:"materialsDir,omitempty"`
-	PublicWssURL         string `json:"publicWssUrl,omitempty"`
-	MaintenanceOffline   bool   `json:"maintenanceOffline"`
-	UpdatedAt            string `json:"updatedAt"`
+	EnabledConfigured  bool   `json:"enabledConfigured"`
+	Enabled            bool   `json:"enabled"`
+	MaterialsDir       string `json:"materialsDir,omitempty"`
+	MaintenanceOffline bool   `json:"maintenanceOffline"`
+	UpdatedAt          string `json:"updatedAt"`
 }
 
-// messageNetworkStatus / receiptMessageNetwork：六态状态，供收据、status、doctor、T1.2 消费。
 type messageNetworkStatus struct {
 	Status                   string `json:"status"`
 	Reason                   string `json:"reason,omitempty"`
 	Recovery                 string `json:"recovery,omitempty"`
 	AnnouncementVerification string `json:"announcementVerification,omitempty"`
+	EvidenceAt               string `json:"evidenceAt,omitempty"`
 	UpdatedAt                string `json:"updatedAt"`
 }
 
@@ -59,7 +61,14 @@ type receiptMessageNetwork struct {
 	Reason                   string `json:"reason,omitempty"`
 	Recovery                 string `json:"recovery,omitempty"`
 	AnnouncementVerification string `json:"announcementVerification,omitempty"`
+	EvidenceAt               string `json:"evidenceAt,omitempty"`
 	UpdatedAt                string `json:"updatedAt"`
+}
+
+// messageNetworkOutcome：消息失败不挡部署；激活停机后核心恢复失败必须让部署失败。
+type messageNetworkOutcome struct {
+	Status  messageNetworkStatus
+	CoreErr error
 }
 
 func (s messageNetworkStatus) toReceipt() *receiptMessageNetwork {
@@ -68,6 +77,7 @@ func (s messageNetworkStatus) toReceipt() *receiptMessageNetwork {
 		Reason:                   s.Reason,
 		Recovery:                 s.Recovery,
 		AnnouncementVerification: s.AnnouncementVerification,
+		EvidenceAt:               s.EvidenceAt,
 		UpdatedAt:                s.UpdatedAt,
 	}
 }
@@ -76,16 +86,19 @@ func messageNetworkDir(data string) string {
 	return filepath.Join(data, "config", "message-network")
 }
 
-func messageNetworkIntentPath(data string) string {
-	return filepath.Join(data, msgNetIntentRel)
-}
-
-func messageNetworkStatusPath(data string) string {
-	return filepath.Join(data, msgNetStatusRel)
+func messageNetworkIntentPath(data string) string  { return filepath.Join(data, msgNetIntentRel) }
+func messageNetworkStatusPath(data string) string  { return filepath.Join(data, msgNetStatusRel) }
+func messageNetworkInstallationDir(data string) string {
+	return filepath.Join(data, "config", "message-network", "installation")
 }
 
 func collabSourcePending(data string) bool {
 	_, err := os.Lstat(filepath.Join(data, "config", "collab-source.pending"))
+	return err == nil
+}
+
+func stagedMsgnetInstallation(data string) bool {
+	_, err := os.Lstat(filepath.Join(messageNetworkInstallationDir(data), "installation.json"))
 	return err == nil
 }
 
@@ -96,6 +109,7 @@ func messageNetworkFromSite(cfg *siteConfig) messageNetworkIntent {
 	}
 	mn := cfg.Server.Install.MessageNetwork
 	if mn.Enabled != nil {
+		intent.EnabledConfigured = true
 		intent.Enabled = *mn.Enabled
 	}
 	if mn.MaintenanceOffline != nil {
@@ -104,13 +118,9 @@ func messageNetworkFromSite(cfg *siteConfig) messageNetworkIntent {
 	if mn.MaterialsDir != nil {
 		intent.MaterialsDir = strings.TrimSpace(*mn.MaterialsDir)
 	}
-	if mn.PublicWssURL != nil {
-		intent.PublicWssURL = strings.TrimSpace(*mn.PublicWssURL)
-	}
 	return intent
 }
 
-// syncMessageNetworkIntent 把 site.json 意图落到数据目录；无 messageNetwork 段时不改写已有意图。
 func syncMessageNetworkIntent(data string, cfg *siteConfig) (messageNetworkIntent, error) {
 	if cfg == nil || cfg.Server == nil || cfg.Server.Install == nil || cfg.Server.Install.MessageNetwork == nil {
 		if existing, err := readMessageNetworkIntent(data); err == nil {
@@ -175,7 +185,11 @@ func messageNetworkActivateCommand(data, packageDir string) string {
 	return fmt.Sprintf("AURIGA_DATA_ROOT=%q sh %q", data, script)
 }
 
-// resolveMessageNetworkDecision 在不执行恢复前判定目标状态（测试与 dry 路径复用）。
+func messageNetworkStageCommand(data, packageDir, materials string) string {
+	script := filepath.Join(packageDir, "deploy-nas", "scripts", "stage-msgnet-installation.sh")
+	return fmt.Sprintf("AURIGA_DATA_ROOT=%q sh %q %q", data, script, materials)
+}
+
 func resolveMessageNetworkDecision(data string, intent messageNetworkIntent) messageNetworkStatus {
 	now := time.Now().UTC().Format(time.RFC3339)
 	hasSource := collabSourcePresent(data)
@@ -188,48 +202,63 @@ func resolveMessageNetworkDecision(data string, intent messageNetworkIntent) mes
 		st.Recovery = "清除 site.json server.install.messageNetwork.maintenanceOffline 后重新 deploy/start"
 		return st
 	}
+	if intent.EnabledConfigured && !intent.Enabled {
+		st.Status = msgNetStatusDisabled
+		st.Reason = "explicitly_disabled"
+		return st
+	}
 	if hasPending {
 		st.Status = msgNetStatusPendingActivation
 		st.Reason = "collab_source_pending"
 		return st
 	}
 	if !hasSource {
-		if intent.Enabled && intent.MaterialsDir != "" {
+		if intent.MaterialsDir != "" || stagedMsgnetInstallation(data) {
 			st.Status = msgNetStatusPendingActivation
-			st.Reason = "materials_ready_awaiting_activation"
+			if looksLikeMsgnetV2Installation(intent.MaterialsDir) || stagedMsgnetInstallation(data) {
+				st.Reason = "v2_installation_awaiting_runtime"
+			} else if intent.MaterialsDir != "" {
+				st.Reason = "materials_ready_awaiting_activation"
+			} else {
+				st.Reason = "enabled_without_materials"
+			}
 			return st
 		}
-		if intent.Enabled {
+		if intent.EnabledConfigured && intent.Enabled {
 			st.Status = msgNetStatusPendingActivation
 			st.Reason = "enabled_without_materials"
 			return st
 		}
 		st.Status = msgNetStatusDisabled
-		st.Reason = "not_enabled"
+		if intent.EnabledConfigured {
+			st.Reason = "explicitly_disabled"
+		} else {
+			st.Reason = "not_configured"
+		}
 		return st
 	}
-	// 有有效材料：由调用方执行恢复脚本后再细分 containers_ready / message_ready / degraded。
-	st.Status = msgNetStatusContainersReady
-	st.Reason = "materials_present"
+	// 有封存材料时仍须经本轮恢复脚本取证；此处只表示「可尝试恢复」。
+	st.Status = msgNetStatusPendingActivation
+	st.Reason = "materials_present_awaiting_live_evidence"
 	return st
 }
 
-func (ops siteOps) siteMessageRestore() func(s state, intent messageNetworkIntent) messageNetworkStatus {
+func (ops siteOps) siteMessageRestore() func(s state, intent messageNetworkIntent) messageNetworkOutcome {
 	if ops.messageRestore != nil {
 		return ops.messageRestore
 	}
 	return restoreMessageNetwork
 }
 
-// applyMessageNetworkAfterCore：核心健康后调用。失败只记状态，不返回错误（核心部署仍成功）。
-func applyMessageNetworkAfterCore(ops siteOps, s state, cfg *siteConfig, rc *siteReceipt, w io.Writer) {
+// applyMessageNetworkAfterCore：默认消息失败不挡部署；返回非 nil 表示核心已被危及。
+func applyMessageNetworkAfterCore(ops siteOps, s state, cfg *siteConfig, rc *siteReceipt, w io.Writer) error {
 	intent, err := syncMessageNetworkIntent(s.Data, cfg)
 	if err != nil {
 		st := messageNetworkStatus{
-			Status: msgNetStatusDegraded,
-			Reason: "intent_sync_failed: " + err.Error(),
-			Recovery: messageNetworkRecoveryCommand(s.Data, s.Package),
-			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+			Status:                   msgNetStatusDegraded,
+			Reason:                   "intent_sync_failed: " + err.Error(),
+			Recovery:                 messageNetworkRecoveryCommand(s.Data, s.Package),
+			UpdatedAt:                time.Now().UTC().Format(time.RFC3339),
 			AnnouncementVerification: "n/a",
 		}
 		_ = writeMessageNetworkStatus(s.Data, st)
@@ -240,82 +269,110 @@ func applyMessageNetworkAfterCore(ops siteOps, s state, cfg *siteConfig, rc *sit
 		if w != nil {
 			fmt.Fprintf(w, "消息网络意图同步失败（核心仍可用）：%v\n", err)
 		}
-		return
+		return nil
 	}
-	st := ops.siteMessageRestore()(s, intent)
-	_ = writeMessageNetworkStatus(s.Data, st)
+	out := ops.siteMessageRestore()(s, intent)
+	_ = writeMessageNetworkStatus(s.Data, out.Status)
 	if rc != nil {
-		rc.MessageNetwork = st.toReceipt()
-		rc.Notes = append(rc.Notes, fmt.Sprintf("消息网络状态=%s", st.Status))
-		if st.Reason != "" {
-			rc.Notes = append(rc.Notes, "消息网络原因："+st.Reason)
+		rc.MessageNetwork = out.Status.toReceipt()
+		rc.Notes = append(rc.Notes, fmt.Sprintf("消息网络状态=%s", out.Status.Status))
+		if out.Status.Reason != "" {
+			rc.Notes = append(rc.Notes, "消息网络原因："+out.Status.Reason)
 		}
 	}
 	if w != nil {
-		fmt.Fprintf(w, "消息网络：status=%s", st.Status)
-		if st.Reason != "" {
-			fmt.Fprintf(w, " reason=%s", st.Reason)
+		fmt.Fprintf(w, "消息网络：status=%s", out.Status.Status)
+		if out.Status.Reason != "" {
+			fmt.Fprintf(w, " reason=%s", out.Status.Reason)
 		}
 		fmt.Fprintln(w)
-		if st.Status == msgNetStatusDegraded || st.Status == msgNetStatusPendingActivation {
-			if st.Recovery != "" {
-				fmt.Fprintf(w, "消息网络恢复入口：%s\n", st.Recovery)
+		if out.CoreErr != nil {
+			fmt.Fprintf(w, "消息网络激活后核心恢复失败：%v\n", out.CoreErr)
+		} else if out.Status.Status == msgNetStatusDegraded || out.Status.Status == msgNetStatusPendingActivation {
+			if out.Status.Recovery != "" {
+				fmt.Fprintf(w, "消息网络恢复入口：%s\n", out.Status.Recovery)
 			}
 			fmt.Fprintln(w, "消息网络未就绪不影响核心登录与模型服务")
 		}
 	}
+	return out.CoreErr
 }
 
-// restoreMessageNetwork 按意图恢复：显式维护离线优先；首次启用走 activate；已激活站点复用原 realm 材料拉起。
-func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkStatus {
+func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkOutcome {
 	st := resolveMessageNetworkDecision(s.Data, intent)
 	switch st.Status {
-	case msgNetStatusDisabled, msgNetStatusMaintenanceOffline:
-		if st.Status == msgNetStatusMaintenanceOffline {
-			_, _, _ = runCollabNetworkMode(s, true)
-		}
-		return st
+	case msgNetStatusDisabled:
+		return messageNetworkOutcome{Status: st}
+	case msgNetStatusMaintenanceOffline:
+		_, _, _ = runCollabNetworkMode(s, true)
+		return messageNetworkOutcome{Status: st}
 	case msgNetStatusPendingActivation:
-		if !intent.Enabled || intent.MaterialsDir == "" || collabSourcePresent(s.Data) || collabSourcePending(s.Data) {
+		if intent.EnabledConfigured && !intent.Enabled {
+			return messageNetworkOutcome{Status: st}
+		}
+		// 首次：v2 finalize 目录 → 验签并暂存；legacy input.json → activate-collab（停机前验签）。
+		if !collabSourcePresent(s.Data) && !collabSourcePending(s.Data) && intent.MaterialsDir != "" {
+			if looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+				if err := stageMsgnetV2Installation(s, intent.MaterialsDir); err != nil {
+					st.Status = msgNetStatusPendingActivation
+					st.Reason = "v2_stage_failed: " + err.Error()
+					st.Recovery = messageNetworkStageCommand(s.Data, s.Package, intent.MaterialsDir)
+					return messageNetworkOutcome{Status: st}
+				}
+				st.Status = msgNetStatusPendingActivation
+				st.Reason = "v2_installation_staged_awaiting_runtime"
+				st.Recovery = "核心与 collab 运行后由 MsgnetRenewal.install 消费 config/message-network/installation；tenant/realm 来自 POST /api/iam/v1/admin/network/realm"
+				st.EvidenceAt = time.Now().UTC().Format(time.RFC3339)
+				return messageNetworkOutcome{Status: st}
+			}
+			if looksLikeLegacyCollabInput(intent.MaterialsDir) {
+				if err := activateMessageNetworkMaterials(s, intent.MaterialsDir); err != nil {
+					var core *coreRestoreError
+					if errors.As(err, &core) {
+						st.Status = msgNetStatusDegraded
+						st.Reason = "core_restore_failed_after_activation: " + core.Error()
+						st.Recovery = "sudo ./auriga doctor；必要时 auriga rollback"
+						return messageNetworkOutcome{Status: st, CoreErr: err}
+					}
+					st.Status = msgNetStatusPendingActivation
+					st.Reason = "activation_failed: " + err.Error()
+					st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
+					return messageNetworkOutcome{Status: st}
+				}
+				if !collabSourcePresent(s.Data) {
+					st.Status = msgNetStatusPendingActivation
+					st.Reason = "activation_sealed_missing_source"
+					st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
+					return messageNetworkOutcome{Status: st}
+				}
+				break
+			}
+			st.Reason = "materials_format_unrecognized"
+			st.Recovery = "materialsDir 须为 msgnet v2 finalize 目录（installation.json）或 legacy input.json 目录"
+			return messageNetworkOutcome{Status: st}
+		}
+		if !collabSourcePresent(s.Data) {
 			if st.Recovery == "" {
 				st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
 			}
-			return st
-		}
-		if err := activateMessageNetworkMaterials(s, intent.MaterialsDir); err != nil {
-			st.Status = msgNetStatusPendingActivation
-			st.Reason = "activation_failed: " + err.Error()
-			st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
-			return st
-		}
-		if !collabSourcePresent(s.Data) {
-			st.Status = msgNetStatusPendingActivation
-			st.Reason = "activation_sealed_missing_source"
-			st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
-			return st
-		}
-		// 激活可能短暂停过 platform/edge：先确保核心回到离线维护态再恢复消息。
-		if err := nas(s, "start", "--network-offline"); err != nil {
-			st.Status = msgNetStatusDegraded
-			st.Reason = "core_restart_after_activation_failed: " + err.Error()
-			st.Recovery = messageNetworkRecoveryCommand(s.Data, s.Package)
-			return st
-		}
-		if err := waitDeployHealthyFor(s, 2*time.Minute); err != nil {
-			st.Status = msgNetStatusDegraded
-			st.Reason = "core_unhealthy_after_activation: " + err.Error()
-			st.Recovery = messageNetworkRecoveryCommand(s.Data, s.Package)
-			return st
+			return messageNetworkOutcome{Status: st}
 		}
 	}
 
 	code, out, err := runCollabNetworkMode(s, false)
-	return interpretCollabNetworkResult(s, code, out, err)
+	return messageNetworkOutcome{Status: interpretCollabNetworkResult(s, code, out, err)}
 }
 
+type coreRestoreError struct{ err error }
+
+func (e *coreRestoreError) Error() string { return e.err.Error() }
+func (e *coreRestoreError) Unwrap() error { return e.err }
+
 func interpretCollabNetworkResult(s state, code int, out string, err error) messageNetworkStatus {
+	now := time.Now().UTC().Format(time.RFC3339)
 	st := messageNetworkStatus{
-		UpdatedAt:                time.Now().UTC().Format(time.RFC3339),
+		UpdatedAt:                now,
+		EvidenceAt:               now,
 		Recovery:                 messageNetworkRecoveryCommand(s.Data, s.Package),
 		AnnouncementVerification: "n/a",
 	}
@@ -341,11 +398,10 @@ func interpretCollabNetworkResult(s state, code int, out string, err error) mess
 		return st
 	case code == 0 && err == nil && !collabSourcePresent(s.Data):
 		st.Status = msgNetStatusDisabled
-		st.Reason = "not_enabled"
+		st.Reason = "not_configured"
 		st.Recovery = ""
 		return st
 	case code == 0 && err == nil:
-		// 脚本成功但未打印 READY（例如测试替身）：按容器就绪记，避免虚报消息就绪。
 		st.Status = msgNetStatusContainersReady
 		st.Reason = "services_started_without_announcement_proof"
 		st.AnnouncementVerification = "pending"
@@ -379,9 +435,41 @@ func extractMessageNetworkReason(out string) string {
 	return ""
 }
 
+func looksLikeMsgnetV2Installation(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, "installation.json"))
+	return err == nil
+}
+
+func looksLikeLegacyCollabInput(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, "input.json"))
+	return err == nil
+}
+
+func stageMsgnetV2Installation(s state, materialsDir string) error {
+	if err := checkConfigPath("server.install.messageNetwork.materialsDir", materialsDir); err != nil {
+		return err
+	}
+	env := []string{
+		"AURIGA_DATA_ROOT=" + s.Data,
+		"NAS_ROOT=" + filepath.Join(s.Package, "deploy-nas"),
+		"STACK_ENV=" + filepath.Join(s.Data, "stack.env"),
+	}
+	script := filepath.Join(s.Package, "deploy-nas/scripts/stage-msgnet-installation.sh")
+	return command(os.Stdin, os.Stdout, env, "sh", script, materialsDir)
+}
+
 func activateMessageNetworkMaterials(s state, materialsDir string) error {
 	if err := checkConfigPath("server.install.messageNetwork.materialsDir", materialsDir); err != nil {
 		return err
+	}
+	if looksLikeMsgnetV2Installation(materialsDir) {
+		return errors.New("materialsDir 是 msgnet v2 installation.json，不能交给 activate-collab.sh")
 	}
 	envFile := filepath.Join(s.Data, "stack.env")
 	if err := upsertStackEnv(envFile, map[string]string{"AURIGA_COLLAB_INPUT_DIR": materialsDir}); err != nil {
@@ -393,7 +481,20 @@ func activateMessageNetworkMaterials(s state, materialsDir string) error {
 		"STACK_ENV=" + envFile,
 		"AURIGA_COLLAB_INPUT_DIR=" + materialsDir,
 	}
-	return command(os.Stdin, os.Stdout, env, "sh", filepath.Join(s.Package, "deploy-nas/scripts/activate-collab.sh"))
+	var buf bytes.Buffer
+	cmd := exec.Command("sh", filepath.Join(s.Package, "deploy-nas/scripts/activate-collab.sh"))
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout = io.MultiWriter(os.Stdout, &buf)
+	cmd.Stderr = io.MultiWriter(os.Stderr, &buf)
+	err := cmd.Run()
+	combined := buf.String()
+	if err != nil {
+		if strings.Contains(combined, "core_restore_failed") || strings.Contains(combined, "core restore failed") {
+			return &coreRestoreError{err: fmt.Errorf("%w；%s", err, strings.TrimSpace(combined))}
+		}
+		return err
+	}
+	return nil
 }
 
 func upsertStackEnv(path string, updates map[string]string) error {
@@ -421,7 +522,6 @@ func upsertStackEnv(path string, updates map[string]string) error {
 	return writeFileAtomic(path, []byte(strings.Join(lines, "\n")), 0600)
 }
 
-// runCollabNetworkMode：offline=true 等价切换中的维护离线；false 为正式恢复。
 func runCollabNetworkMode(s state, offline bool) (int, string, error) {
 	var buf bytes.Buffer
 	env := []string{
@@ -455,16 +555,45 @@ func startCollabNetworkOffline(s state) error {
 	return err
 }
 
-func printMessageNetworkStatusLine(w io.Writer, s state) {
+// currentMessageNetworkView：展示用；无本轮证据时不得把历史 message_ready 当成当前就绪。
+func currentMessageNetworkView(s state) messageNetworkStatus {
+	intent, _ := readMessageNetworkIntent(s.Data)
 	st, err := readMessageNetworkStatus(s.Data)
 	if err != nil {
-		intent, ierr := readMessageNetworkIntent(s.Data)
-		if ierr != nil && !collabSourcePresent(s.Data) {
-			fmt.Fprintf(w, "消息网络 status=%s reason=not_recorded\n", msgNetStatusDisabled)
-			return
-		}
-		st = resolveMessageNetworkDecision(s.Data, intent)
+		return resolveMessageNetworkDecision(s.Data, intent)
 	}
+	switch st.Status {
+	case msgNetStatusMessageReady, msgNetStatusContainersReady:
+		if st.EvidenceAt == "" {
+			st.Status = msgNetStatusDegraded
+			st.Reason = "stale_status_missing_evidence"
+			st.AnnouncementVerification = "n/a"
+			return st
+		}
+		// 无实时探测时，仅当封存材料仍在且非显式关闭/维护时保留上次证据说明，并标注可能过期。
+		if intent.MaintenanceOffline {
+			return resolveMessageNetworkDecision(s.Data, intent)
+		}
+		if intent.EnabledConfigured && !intent.Enabled {
+			return resolveMessageNetworkDecision(s.Data, intent)
+		}
+		if !collabSourcePresent(s.Data) && !stagedMsgnetInstallation(s.Data) {
+			st.Status = msgNetStatusDegraded
+			st.Reason = "stale_ready_without_materials"
+			st.AnnouncementVerification = "n/a"
+			return st
+		}
+		if st.Status == msgNetStatusMessageReady {
+			st.Reason = "last_verified_evidence; confirm with start-collab-network.sh for live READY"
+		}
+		return st
+	default:
+		return st
+	}
+}
+
+func printMessageNetworkStatusLine(w io.Writer, s state) {
+	st := currentMessageNetworkView(s)
 	fmt.Fprintf(w, "消息网络 status=%s", st.Status)
 	if st.Reason != "" {
 		fmt.Fprintf(w, " reason=%s", st.Reason)
@@ -472,24 +601,23 @@ func printMessageNetworkStatusLine(w io.Writer, s state) {
 	if st.AnnouncementVerification != "" && st.AnnouncementVerification != "n/a" {
 		fmt.Fprintf(w, " announcement=%s", st.AnnouncementVerification)
 	}
+	if st.EvidenceAt != "" {
+		fmt.Fprintf(w, " evidenceAt=%s", st.EvidenceAt)
+	}
 	fmt.Fprintln(w)
 }
 
 func doctorMessageNetworkLine(s state) string {
-	st, err := readMessageNetworkStatus(s.Data)
-	if err != nil {
-		intent, _ := readMessageNetworkIntent(s.Data)
-		st = resolveMessageNetworkDecision(s.Data, intent)
-	}
+	st := currentMessageNetworkView(s)
 	switch st.Status {
 	case msgNetStatusMessageReady:
-		return "PASS 消息网络 — status=message_ready（公告验签与入口检查已通过）"
+		return "WARN 消息网络 — status=message_ready（" + st.Reason + "；请以本轮 start-collab-network/公告钩子为实时证据）"
 	case msgNetStatusDisabled:
-		return "INFO 消息网络 — status=disabled（未启用；核心登录与模型不受影响）"
+		return "INFO 消息网络 — status=disabled（" + st.Reason + "；核心登录与模型不受影响）"
 	case msgNetStatusMaintenanceOffline:
 		return "WARN 消息网络 — status=maintenance_offline（运维显式维护离线仍有效）"
 	case msgNetStatusContainersReady:
-		return "WARN 消息网络 — status=containers_ready（容器已就绪，公告验签仍待通过；核心仍可用）"
+		return "WARN 消息网络 — status=containers_ready（容器曾就绪，公告验签仍待/或证据非实时；核心仍可用）"
 	case msgNetStatusPendingActivation:
 		return "WARN 消息网络 — status=pending_activation（" + st.Reason + "；核心仍可用）"
 	default:
@@ -503,4 +631,82 @@ func doctorMessageNetworkLine(s state) string {
 		}
 		return msg
 	}
+}
+
+// verifyMsgnetInstallationDir 供单测复用：核对 finalize 目录闭包（与 verify-msgnet-installation.sh 同规则）。
+func verifyMsgnetInstallationDir(dir string) error {
+	specPath := filepath.Join(dir, "installation.json")
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	listed, err := os.ReadFile(filepath.Join(dir, "installation.sha256"))
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(string(listed))
+	if len(fields) < 1 || fields[0] != digest {
+		return errors.New("installation.sha256 与 installation.json 字节不符")
+	}
+	var spec map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return err
+	}
+	var version int
+	if err := json.Unmarshal(spec["version"], &version); err != nil || version != 1 {
+		return errors.New("installation.json version 须为 1")
+	}
+	for _, key := range []string{"tenantId", "realm", "rootKid", "rootFingerprint", "kekId", "projectorIdentityId"} {
+		var s string
+		if err := json.Unmarshal(spec[key], &s); err != nil || strings.TrimSpace(s) == "" {
+			return fmt.Errorf("缺少 %s", key)
+		}
+	}
+	checkRef := func(name string, required bool) error {
+		rawRef, ok := spec[name]
+		if !ok {
+			if required {
+				return fmt.Errorf("缺少 %s", name)
+			}
+			return nil
+		}
+		var ref struct {
+			Path   string `json:"path"`
+			SHA256 string `json:"sha256"`
+		}
+		if err := json.Unmarshal(rawRef, &ref); err != nil {
+			return err
+		}
+		if ref.Path == "" || strings.ContainsAny(ref.Path, `/\`) || ref.Path == "." || ref.Path == ".." {
+			return fmt.Errorf("%s.path 须为相邻叶名", name)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, ref.Path))
+		if err != nil {
+			return err
+		}
+		got := sha256.Sum256(b)
+		if hex.EncodeToString(got[:]) != ref.SHA256 {
+			return fmt.Errorf("%s 摘要不符", name)
+		}
+		return nil
+	}
+	for _, name := range []string{"authority", "control", "runtimePrivate", "kek", "identities"} {
+		if err := checkRef(name, true); err != nil {
+			return err
+		}
+	}
+	return checkRef("nodeControlPins", false)
+}
+
+func loadSiteConfigIfPresent() *siteConfig {
+	if _, err := os.Lstat(defaultSiteConfigPath()); err != nil {
+		return nil
+	}
+	cfg, _, err := loadSiteConfig("", siteInvocation{Root: true})
+	if err != nil {
+		return nil
+	}
+	return cfg
 }

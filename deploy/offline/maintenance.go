@@ -299,7 +299,9 @@ func activateUpgrade(ctx context.Context, s *state, stage string, images map[str
 			siteCfg = cfg
 		}
 	}
-	applyMessageNetworkAfterCore(upgradeOps, *s, siteCfg, nil, os.Stdout)
+	if err := applyMessageNetworkAfterCore(upgradeOps, *s, siteCfg, nil, os.Stdout); err != nil {
+		return fmt.Errorf("升级后消息网络激活危及核心：%w", err)
+	}
 	cur := s.record(seq)
 	cur.Status = recordOK
 	if v := readDataVersions(*s); v.ok() {
@@ -389,7 +391,9 @@ func rollback(p pendingUpgrade) error {
 	if err := waitHealthy(s); err != nil {
 		return err
 	}
-	applyMessageNetworkAfterCore(defaultSiteOps, s, nil, nil, os.Stdout)
+	if err := applyMessageNetworkAfterCore(defaultSiteOps, s, nil, nil, os.Stdout); err != nil {
+		return fmt.Errorf("消息网络激活后核心恢复失败：%w", err)
+	}
 	if err := os.Remove(s.Data + ".restore.json"); err != nil {
 		return err
 	}

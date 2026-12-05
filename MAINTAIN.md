@@ -109,7 +109,7 @@ Linux 服务器允许低峰构建。显式 `sudo ./bin/auriga-cli bundle --build
 
 ## 消息网络：首次启用、升级恢复与显式维护
 
-`auriga install` / `deploy` / `upgrade` / `rollback` 与 NAS `start.sh` 共用同一语义：切换途中消息组件进入维护离线，核心登录与模型先恢复健康；随后按站点持久配置自动恢复消息网络。失败只降级消息，不回滚核心。
+`auriga install` / `deploy` / `upgrade` / `rollback` 与 NAS `start.sh` 共用同一语义：切换途中消息组件进入维护离线，核心登录与模型先恢复健康；随后按站点持久配置自动恢复消息网络。普通消息失败只降级消息、不回滚核心；若激活流程曾停止 edge/platform，任一失败路径须恢复并复验核心，核心恢复失败则正式部署失败。
 
 在 `/etc/auriga/site.json` 的 `server.install.messageNetwork` 表达意图（安装后同步到 `<data>/config/message-network/intent.json`）：
 
@@ -117,15 +117,22 @@ Linux 服务器允许低峰构建。显式 `sudo ./bin/auriga-cli bundle --build
 "messageNetwork": {
   "enabled": true,
   "materialsDir": "/secure/msgnet-finalized",
-  "publicWssUrl": "wss://network.example.com/ws",
   "maintenanceOffline": false
 }
 ```
 
-- **首次启用**：离线跑 `scripts/network/msgnet-installation.mjs` 的 prepare → sign → finalize，把产物放到 `materialsDir`；部署时走现有 `activate-collab.sh` 验签落盘，再 `start-collab-network.sh`。未配置材料且无 `collab-source` 时状态为 `pending_activation`。
-- **重复部署 / 升级 / 回滚**：有有效 `collab-source` 时自动恢复，保留原 realm、签名历史与数据，不重做激活。
-- **显式维护离线**：设 `maintenanceOffline: true`（或临时 `AURIGA_MESSAGE_NETWORK_OFFLINE=1` / `start.sh --network-offline`）。站点意图优先于自动恢复，清除意图并再次 deploy/start 后才会拉起消息。
-- **状态**：`auriga status`、`doctor`、部署收据 `messageNetwork` 与 NAS `status.sh` 区分 `disabled` / `pending_activation` / `maintenance_offline` / `degraded` / `containers_ready` / `message_ready`。只有受权公告验签与入口检查都通过才报 `message_ready`。细节见 `deploy/offline/README-OFFLINE.md` 与 `docs/dev/nas-network-renewal.md`。
+`enabled` 未写表示未配置；显式 `enabled: false` 与「未配置」区分，且优先于已有封存材料。公开 WSS 仍由受信 `access` / `AURIGA_COLLAB_PUBLIC_ORIGIN` 决定，站点配置不另设 `publicWssUrl`。
+
+- **标准首配顺序（v2）**：
+  1. 原根已在离线根设施登记；勿重置或替换原根。
+  2. 核心与 IAM 可用后，管理员以 `iam.network.manage` 调用 `POST /api/iam/v1/admin/network/realm`，取得**当前租户**与**稳定 realm**（主控已实现；桌面/总部接线不在本工位）。
+  3. 离线跑 `scripts/network/msgnet-installation.mjs` 的 prepare → sign → finalize，计划里填入该权威 `tenantId`/`realm` 与原根材料；finalize 产出 `installation.json`、`installation.sha256` 及固定相邻附件（见 `docs/dev/msgnet-installation-v2.zh.md`）。
+  4. 将 finalize 目录设为 `materialsDir`。正式 `install`/`deploy` 调用 `verify-msgnet-installation.sh` / `stage-msgnet-installation.sh` 验签并暂存到 `<data>/config/message-network/installation/`（**不**改文件名、不经 `activate-collab.sh`）。运行时由 `MsgnetRenewal.install` 消费该闭包。
+  5. **禁止**把 v2 `installation.json` 目录交给 `activate-collab.sh`（该脚本只消费 legacy `input.json`，且停机前先 `-verify-input`）。
+- **重复部署 / 升级 / 回滚**：有有效 `collab-source` 或已暂存 v2 安装时自动恢复/续投，保留原 realm、签名历史与数据，不重做激活。
+- **仅改 site.json / 只切指针 / 仅 operator**：仍同步消息意图（维护开关、显式停用、材料路径），不依赖镜像或编排变化。
+- **显式维护离线**：设 `maintenanceOffline: true`（或临时 `AURIGA_MESSAGE_NETWORK_OFFLINE=1` / `start.sh --network-offline`）。清除后再次 deploy/start 才拉起消息；重复运行须同样生效。
+- **状态**：`auriga status`、`doctor`、部署收据 `messageNetwork` 与 NAS `status.sh` 区分 `disabled` / `pending_activation` / `maintenance_offline` / `degraded` / `containers_ready` / `message_ready`。`message_ready`/`containers_ready` 须带本轮 `evidenceAt`；缺证据或材料已失时不得继续显示就绪。细节见 `deploy/offline/README-OFFLINE.md` 与 `docs/dev/nas-network-renewal.md`。
 
 ## 跟进上游：不用 Git
 

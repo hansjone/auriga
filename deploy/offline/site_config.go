@@ -817,15 +817,6 @@ func (m *siteMessageNetwork) validate() error {
 			return err
 		}
 	}
-	if m.PublicWssURL != nil {
-		u, err := url.Parse(strings.TrimSpace(*m.PublicWssURL))
-		if err != nil || (u.Scheme != "wss" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return fmt.Errorf("server.install.messageNetwork.publicWssUrl 须为 wss:// 或 https:// 源（可带路径），当前 %q", *m.PublicWssURL)
-		}
-	}
-	if m.Enabled != nil && *m.Enabled && m.MaterialsDir == nil {
-		// 允许仅声明启用意图（材料已在 collab-source）；重复部署靠已有材料恢复。
-	}
 	return nil
 }
 

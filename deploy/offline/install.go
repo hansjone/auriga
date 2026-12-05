@@ -427,7 +427,7 @@ func finishInstall(s state) error {
 }
 
 func finishInstallFor(s state, timeout time.Duration) error {
-	return finishInstallForWithConfig(s, timeout, nil, nil, os.Stdout)
+	return finishInstallForWithConfig(s, timeout, loadSiteConfigIfPresent(), nil, os.Stdout)
 }
 
 func finishInstallForWithConfig(s state, timeout time.Duration, cfg *siteConfig, rc *siteReceipt, w io.Writer) error {
@@ -454,7 +454,9 @@ func finishInstallForWithConfig(s state, timeout time.Duration, cfg *siteConfig,
 			return err
 		}
 	}
-	applyMessageNetworkAfterCore(defaultSiteOps, s, cfg, rc, w)
+	if err := applyMessageNetworkAfterCore(defaultSiteOps, s, cfg, rc, w); err != nil {
+		return fmt.Errorf("消息网络激活后核心恢复失败：%w", err)
+	}
 	var access accessSummary
 	if err := readJSONLoose(s.Access, &access); err != nil {
 		return err

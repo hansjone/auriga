@@ -67,27 +67,37 @@ run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" restart --no-deps agent
 
 # Messages are an optional availability domain. Their PG/state/key checks never
 # authorize a core login/model service or weaken the network signature guards.
-# Persistent site intent (written by auriga deploy/install) may keep maintenance offline.
+# Persistent site intent (written by auriga deploy/install) may keep maintenance offline
+# or explicitly disable message restore while leaving core up.
 _msg_intent="$AURIGA_DATA_ROOT/config/message-network/intent.json"
-if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ] && [ -f "$_msg_intent" ]; then
-  if command -v python3 >/dev/null 2>&1; then
-    if python3 - "$_msg_intent" <<'PY'
+_msg_skip=0
+if [ -f "$_msg_intent" ] && command -v python3 >/dev/null 2>&1; then
+  _msg_decision=$(python3 - "$_msg_intent" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception:
-    sys.exit(0)
-sys.exit(0 if not d.get("maintenanceOffline") else 1)
+    print("ok"); raise SystemExit
+if d.get("maintenanceOffline"):
+    print("maint"); raise SystemExit
+if d.get("enabledConfigured") and not d.get("enabled"):
+    print("disabled"); raise SystemExit
+print("ok")
 PY
-    then
-      :
-    else
+)
+  case "$_msg_decision" in
+    maint)
       export AURIGA_MESSAGE_NETWORK_OFFLINE=1
       printf '%s\n' 'message_network=maintenance_offline site_intent; core services remain available' >&2
-    fi
-  fi
+      ;;
+    disabled)
+      _msg_skip=1
+      printf '%s\n' 'message_network=disabled explicitly_disabled; core services remain available' >&2
+      sh "$NAS_ROOT/scripts/message-network-record-status.sh" 0 || :
+      ;;
+  esac
 fi
-if [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ "$NAS_COLLAB_CONFIG_DEGRADED" = 1 ] || [ -f "$_msg_intent" ]; then
+if [ "$_msg_skip" != 1 ] && { [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ "$NAS_COLLAB_CONFIG_DEGRADED" = 1 ] || [ -f "$_msg_intent" ]; }; then
   _msg_ec=0
   sh "$NAS_ROOT/scripts/start-collab-network.sh" || _msg_ec=$?
   sh "$NAS_ROOT/scripts/message-network-record-status.sh" "$_msg_ec" || :

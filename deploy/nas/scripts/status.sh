@@ -113,22 +113,46 @@ else
 fi
 
 _msg_status="$AURIGA_DATA_ROOT/config/message-network/status.json"
+_msg_intent="$AURIGA_DATA_ROOT/config/message-network/intent.json"
 if [ -f "$_msg_status" ] && command -v python3 >/dev/null 2>&1; then
-  python3 - "$_msg_status" <<'PY'
-import json, sys
+  python3 - "$_msg_status" "$_msg_intent" "$AURIGA_DATA_ROOT" <<'PY'
+import json, os, sys
+status_path, intent_path, data = sys.argv[1:4]
 try:
-    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    d = json.load(open(status_path, encoding="utf-8"))
 except Exception as e:
     print(f"message_network_status=unavailable ({e})")
     raise SystemExit(0)
+intent = {}
+if os.path.isfile(intent_path):
+    try:
+        intent = json.load(open(intent_path, encoding="utf-8"))
+    except Exception:
+        intent = {}
 status = d.get("status", "unknown")
 reason = d.get("reason", "")
 ann = d.get("announcementVerification", "")
+evidence = d.get("evidenceAt", "")
+if intent.get("maintenanceOffline"):
+    status, reason, ann = "maintenance_offline", "site_maintenance_offline", "n/a"
+elif intent.get("enabledConfigured") and not intent.get("enabled"):
+    status, reason, ann = "disabled", "explicitly_disabled", "n/a"
+elif status in ("message_ready", "containers_ready"):
+    has_source = os.path.isdir(os.path.join(data, "config", "collab-source"))
+    staged = os.path.isfile(os.path.join(data, "config", "message-network", "installation", "installation.json"))
+    if not evidence:
+        status, reason, ann = "degraded", "stale_status_missing_evidence", "n/a"
+    elif not has_source and not staged:
+        status, reason, ann = "degraded", "stale_ready_without_materials", "n/a"
+    elif status == "message_ready":
+        reason = "last_verified_evidence; confirm with start-collab-network.sh for live READY"
 line = f"message_network_status={status}"
 if reason:
     line += f" reason={reason}"
 if ann and ann != "n/a":
     line += f" announcement={ann}"
+if evidence:
+    line += f" evidenceAt={evidence}"
 print(line)
 PY
 elif [ -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then

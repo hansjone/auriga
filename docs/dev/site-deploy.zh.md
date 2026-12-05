@@ -131,7 +131,7 @@
   - 按公开启动逻辑重启 agent，恢复实例网络端点。
 - operator 镜像变化：只改 `stack.env` 并跑一次 preflight。
 - 其余情况（agent、bifrost 变化，编排变化，首装）一律走完整流程 `render` → `preflight` → `start --network-offline`。
-- 切换后等待核心健康检查（默认 10 分钟）；冒烟用只读部署冒烟脚本，可关闭。核心健康后按 `server.install.messageNetwork` 自动恢复消息网络（显式 `maintenanceOffline` 优先；失败不挡核心）。收据含 `messageNetwork` 六态状态。
+- 切换后等待核心健康检查（默认 10 分钟）；冒烟用只读部署冒烟脚本，可关闭。核心健康后按 `server.install.messageNetwork` 自动恢复消息网络（显式 `maintenanceOffline` / `enabled:false` 优先；普通消息失败不挡核心，激活停机后核心恢复失败则部署失败）。只改站点意图、只切指针或仅 operator 也会同步消息意图。收据含 `messageNetwork` 六态与 `evidenceAt`。
 - 写入与 `load-images.sh` 等价的发行标记和 `versions.txt`，`status.sh` 显示消息网络状态。
 
 ### D8 自动回滚

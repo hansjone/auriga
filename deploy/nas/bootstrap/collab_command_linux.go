@@ -49,8 +49,20 @@ func nasCollabCommand(args []string) error {
 	origin := f.String("public-origin", "", "approved HTTPS presentation origin")
 	check := f.Bool("check", false, "verify existing activation without writing")
 	stopped := f.Bool("stopped-confirmed", false, "operator stopped platform, edge, network and collab")
+	verifyInput := f.Bool("verify-input", false, "validate input.json against sealed base without stopping services or writing")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
+	}
+	if *verifyInput {
+		if f.NArg() != 0 || *base == "" || *input == "" || *out != "" || *check || *stopped || os.Geteuid() != 0 {
+			return fmt.Errorf("collab -verify-input requires root, base and input only")
+		}
+		c, err := readNASCollabInput(*input, *base)
+		if err != nil {
+			return err
+		}
+		c.Clear()
+		return nil
 	}
 	if f.NArg() != 0 || *base == "" || *out == "" || os.Geteuid() != 0 {
 		return fmt.Errorf("collab requires root, base and output")
