@@ -904,6 +904,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
   inset: -22px auto 8px -24px; width: min(calc(100% + 24px), 720px);
   background: radial-gradient(ellipse at 28% 46%,
     color-mix(in oklab, var(--home-surface) 88%, transparent) 34%, transparent 74%);
+  mask-image:
+    linear-gradient(to right, transparent, black 20px),
+    linear-gradient(to bottom, transparent, black 20px, black calc(100% - 18px), transparent);
+  mask-composite: intersect;
 }
 .auriga-home-masthead {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
