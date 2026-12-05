@@ -27,6 +27,12 @@ export const adminApi = {
   membership: () => apiClient.get<Membership>(`${org}/me`),
   headquartersAccess: () =>
     apiClient.get<void>(`${workspace}/admin/headquarters/access`),
+  openHeadquarters: (signal: AbortSignal) =>
+    apiClient.post<WorkspaceComponents['schemas']['DshPlacementOpen']>(
+      `${workspace}/admin/headquarters/open`,
+      undefined,
+      { signal },
+    ),
   nodes: () => apiClient.get<NodeList>(`${workspace}/admin/nodes`),
   node: (nodeId: string) =>
     apiClient.get<Node>(`${workspace}/admin/nodes/${id(nodeId)}`),

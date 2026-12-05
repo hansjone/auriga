@@ -125,12 +125,32 @@ public class SharedDshController {
   @AdminOnly
   @RequiresPermission(auriga.iam.api.PlacementAuthorization.HEADQUARTERS_ACCESS)
   public ResponseEntity<Void> headquartersAccess(HttpServletRequest request) {
-    var p = caller(request, false);
+    headquarters(request, false);
+    return ResponseEntity.noContent().header("Cache-Control", "no-store").build();
+  }
+
+  @PostMapping("/admin/headquarters/open")
+  @AdminOnly
+  @RequiresPermission(auriga.iam.api.PlacementAuthorization.HEADQUARTERS_ACCESS)
+  public ResponseEntity<DshPlacementOpen> openHeadquarters(HttpServletRequest request) {
+    headquarters(request, true);
+    var opened = tickets.openHeadquarters();
+    return ResponseEntity.ok()
+        .header("Cache-Control", "no-store")
+        .body(
+            new DshPlacementOpen(
+                view(new Placement(opened.binding(), "ready", 0)),
+                opened.ticket(),
+                opened.exchangeUrl().toString(),
+                opened.expiresAt()));
+  }
+
+  private void headquarters(HttpServletRequest request, boolean mutation) {
+    var p = caller(request, mutation);
     if (!p.isAdminContext()
         || !p.hasPermission(auriga.iam.api.PlacementAuthorization.HEADQUARTERS_ACCESS))
       throw new AurigaException(CommonErrors.FORBIDDEN);
     trusted(authorization::requireHeadquartersAccess);
-    return ResponseEntity.noContent().header("Cache-Control", "no-store").build();
   }
 
   @PostMapping("/admin/members/{memberId}/placement-switches")

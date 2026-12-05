@@ -118,35 +118,47 @@ public final class SharedDshTickets {
                 issued,
                 resolved.authGeneration());
           }
-          var b = resolved.binding();
-          var binding = new TreeMap<String, Object>();
-          binding.put("tenantId", b.getTenantId());
-          binding.put("memberId", b.getMemberId());
-          binding.put("placementId", b.getPlacementId());
-          binding.put("physicalInstanceId", b.getPhysicalInstanceId());
-          binding.put("mode", mode(b.getMode()));
-          binding.put("epoch", b.getEpoch());
-          binding.put("revision", b.getRevision());
-          var claims = new TreeMap<String, Object>();
-          claims.put("schemaVersion", 1);
-          claims.put("binding", binding);
-          claims.put("platformSessionId", session.toString());
-          claims.put("audience", "auriga.placement.exchange");
-          claims.put("issuedAt", issued);
-          claims.put("expiresAt", issued + 60);
-          claims.put("jti", jti.toString());
-          URI url = entry.exchangeUrl(b);
-          valid(
-              url != null
-                  && ("https".equals(url.getScheme())
-                      || ("http".equals(url.getScheme()) && entry.allowInsecureExchange(b, url)))
-                  && url.getHost() != null
-                  && url.getUserInfo() == null
-                  && url.getQuery() == null
-                  && url.getFragment() == null
-                  && url.getPath().endsWith("/_auriga/placement-ticket"));
-          return new Open(b, sign(kid, claims, key), url, issued + 60);
+          return ticket(resolved.binding(), session, jti, issued);
         });
+  }
+
+  public Open openHeadquarters() {
+    var grant = placements.openHeadquarters();
+    return ticket(
+        grant.placement().binding(),
+        grant.operatorHandle(),
+        UuidV7.next(),
+        clock.instant().getEpochSecond());
+  }
+
+  private Open ticket(SharedDshBinding b, UUID entrySession, UUID jti, long issued) {
+    var binding = new TreeMap<String, Object>();
+    binding.put("tenantId", b.getTenantId());
+    binding.put("memberId", b.getMemberId());
+    binding.put("placementId", b.getPlacementId());
+    binding.put("physicalInstanceId", b.getPhysicalInstanceId());
+    binding.put("mode", mode(b.getMode()));
+    binding.put("epoch", b.getEpoch());
+    binding.put("revision", b.getRevision());
+    var claims = new TreeMap<String, Object>();
+    claims.put("schemaVersion", 1);
+    claims.put("binding", binding);
+    claims.put("platformSessionId", entrySession.toString());
+    claims.put("audience", "auriga.placement.exchange");
+    claims.put("issuedAt", issued);
+    claims.put("expiresAt", issued + 60);
+    claims.put("jti", jti.toString());
+    URI url = entry.exchangeUrl(b);
+    valid(
+        url != null
+            && ("https".equals(url.getScheme())
+                || ("http".equals(url.getScheme()) && entry.allowInsecureExchange(b, url)))
+            && url.getHost() != null
+            && url.getUserInfo() == null
+            && url.getQuery() == null
+            && url.getFragment() == null
+            && url.getPath().endsWith("/_auriga/placement-ticket"));
+    return new Open(b, sign(kid, claims, key), url, issued + 60);
   }
 
   public static String sign(String kid, SortedMap<String, Object> claims, PrivateKey key) {

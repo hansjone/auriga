@@ -64,6 +64,7 @@ final class SharedMessages {
               // classes.
               store.lock("network-authority");
               store.lock("shared-message:" + r.getOperationId());
+              if (tasks.platformSystemRuntime(binding)) return openPlatformAgent(r, expiry);
               var saved = store.get("shared_message_context", r.getOperationId(), true);
               if (saved != null) {
                 if (saved.path("revoked").asBoolean()) denied();
@@ -89,68 +90,170 @@ final class SharedMessages {
                   "UPDATE iam.shared_message_context SET data=jsonb_set(data,'{revoked}','true'::jsonb) WHERE tenant_id=? AND session_key=? AND data->>'revoked'='false'",
                   TenantContext.require(),
                   sessionKey);
-              jdbc.update(
-                  """
-          INSERT INTO iam.network_realm(tenant_id,realm)
-          SELECT ?,nextval('iam.network_realm_number')::numeric+9223372036854775809
-          WHERE NOT EXISTS(SELECT 1 FROM iam.network_realm WHERE tenant_id=?)
-          ON CONFLICT(tenant_id) DO NOTHING
-          """,
-                  TenantContext.require(),
-                  TenantContext.require());
-              var nodes =
-                  jdbc.query(
-                      """
-          UPDATE iam.network_realm SET next_node=next_node+1
-          WHERE tenant_id=? AND next_node<=18446744073709551615
-          RETURNING realm::text,(next_node-1)::text
-          """,
-                      (rs, i) -> List.of(rs.getString(1), rs.getString(2)),
-                      TenantContext.require());
-              if (nodes.size() != 1) throw new AurigaException(CommonErrors.UNAVAILABLE);
-              var context =
-                  SharedMessageContext.newBuilder()
-                      .setBinding(binding)
-                      .setContextId(r.getOperationId())
-                      .setOperationId(r.getOperationId())
-                      .setAuthenticatedNodeId(r.getAuthenticatedNodeId())
-                      .setBootId(r.getBootId())
-                      .setNativeBindingId(r.getNativeBindingId())
-                      .setNativeBindingRevision(r.getNativeBindingRevision())
-                      .setRealm(nodes.getFirst().get(0))
-                      .setNode(nodes.getFirst().get(1))
-                      .setIncarnation(UUID.randomUUID().toString())
-                      .setChannelNonce(UUID.randomUUID().toString())
-                      .setSourceBinding(UUID.randomUUID().toString())
-                      .setSourceRevision(1)
-                      .setNotBefore(clock.instant().truncatedTo(ChronoUnit.SECONDS).toString())
-                      .setExpiresAt(expiry.truncatedTo(ChronoUnit.SECONDS).toString())
-                      .setPolicyRevision(policy.current().longValue())
-                      .build();
-              store.insert(
-                  "shared_message_context",
-                  r.getOperationId(),
-                  Json.object(
-                      "binding",
-                      bindingJson(binding),
-                      "realm",
-                      context.getRealm(),
-                      "node",
-                      context.getNode(),
-                      "nativeKey",
-                      nativeKey,
-                      "sessionKey",
-                      sessionKey,
-                      "revoked",
-                      false,
-                      "wire",
-                      Base64.getEncoder().encodeToString(context.toByteArray())),
-                  expiry);
-              return context;
+              return allocate(r, expiry, nativeKey, sessionKey, false);
             });
     // Ownership may change during allocation; saved identity never grants a lease.
     tasks.messageBinding(result.getBinding(), r.getCapability().getScopes(0));
     return result.toBuilder().setPolicyRevision(store.tx(policy::current).longValue()).build();
+  }
+
+  private SharedMessageContext openPlatformAgent(
+      OpenSharedMessageContextRequest r, Instant expiry) {
+    var jdbc = store.networkJdbc();
+    UUID partition = TenantContext.require();
+    UUID subject = uuid(r.getCapability().getBinding().getMemberId());
+    UUID boot = uuid(r.getBootId());
+    UUID operation = uuid(r.getOperationId());
+    var current =
+        jdbc.query(
+            """
+        SELECT message_context_id FROM iam.platform_system_agent
+        WHERE tenant_id=? AND id=? FOR UPDATE
+        """,
+            (row, index) -> row.getObject(1, UUID.class),
+            partition,
+            subject);
+    if (current.size() != 1) denied();
+    UUID contextId = current.getFirst();
+    if (contextId == null) {
+      recordJoin(partition, subject, boot, operation);
+      var joined =
+          allocate(r, expiry, nativeKey(r), Secrets.hash("platform-system-agent:" + subject), true);
+      if (jdbc.update(
+              "UPDATE iam.platform_system_agent SET message_context_id=? WHERE tenant_id=? AND id=?",
+              uuid(joined.getContextId()),
+              partition,
+              subject)
+          != 1) denied();
+      return joined;
+    }
+
+    var saved = store.get("shared_message_context", contextId.toString(), true);
+    if (saved == null || saved.path("revoked").asBoolean()) denied();
+    var previous = decode(saved);
+    if (!previous.getBinding().equals(r.getCapability().getBinding())
+        || !previous.getAuthenticatedNodeId().equals(r.getAuthenticatedNodeId())
+        || previous.getConnectionEpoch() < 1) denied();
+    var renewed = previous.toBuilder();
+    if (previous.getBootId().equals(r.getBootId())) {
+      if ((!previous.getContextId().equals(r.getOperationId())
+              && !previous.getOperationId().equals(r.getOperationId()))
+          || !previous.getNativeBindingId().equals(r.getNativeBindingId())
+          || !previous.getNativeBindingRevision().equals(r.getNativeBindingRevision())) denied();
+    } else {
+      // Retaining every boot and operation prevents an old, still-valid signed call taking over.
+      recordJoin(partition, subject, boot, operation);
+      renewed
+          .setConnectionEpoch(Math.addExact(previous.getConnectionEpoch(), 1))
+          .setOperationId(r.getOperationId())
+          .setBootId(r.getBootId())
+          .setNativeBindingId(r.getNativeBindingId())
+          .setNativeBindingRevision(r.getNativeBindingRevision())
+          .setChannelNonce(UUID.randomUUID().toString());
+    }
+    if (!previous.getBootId().equals(r.getBootId())
+        || !Instant.parse(previous.getExpiresAt()).isAfter(clock.instant().plusSeconds(900)))
+      renewed.setExpiresAt(timestamp(expiry));
+    var joined = renewed.build();
+    if (!joined.equals(previous)) {
+      saved.put("wire", Base64.getEncoder().encodeToString(joined.toByteArray()));
+      store.save("shared_message_context", saved);
+      jdbc.update(
+          "UPDATE iam.shared_message_context SET expires_at=? WHERE tenant_id=? AND lookup_key=?",
+          java.sql.Timestamp.from(expiry),
+          partition,
+          joined.getContextId());
+    }
+    return joined;
+  }
+
+  private void recordJoin(UUID partition, UUID subject, UUID boot, UUID operation) {
+    if (store
+            .networkJdbc()
+            .update(
+                """
+        INSERT INTO iam.platform_system_agent_join(tenant_id,agent_id,boot_id,operation_id)
+        VALUES(?,?,?,?) ON CONFLICT DO NOTHING
+        """,
+                partition,
+                subject,
+                boot,
+                operation)
+        != 1) denied();
+  }
+
+  private SharedMessageContext allocate(
+      OpenSharedMessageContextRequest r,
+      Instant expiry,
+      String nativeKey,
+      String sessionKey,
+      boolean systemAgent) {
+    var jdbc = store.networkJdbc();
+    UUID partition = TenantContext.require();
+    jdbc.update(
+        """
+        INSERT INTO iam.network_realm(tenant_id,realm)
+        SELECT ?,nextval('iam.network_realm_number')::numeric+9223372036854775809
+        WHERE NOT EXISTS(SELECT 1 FROM iam.network_realm WHERE tenant_id=?)
+        ON CONFLICT(tenant_id) DO NOTHING
+        """,
+        partition,
+        partition);
+    var nodes =
+        jdbc.query(
+            """
+        UPDATE iam.network_realm SET next_node=next_node+1
+        WHERE tenant_id=? AND next_node<=18446744073709551615
+        RETURNING realm::text,(next_node-1)::text
+        """,
+            (row, index) -> List.of(row.getString(1), row.getString(2)),
+            partition);
+    if (nodes.size() != 1) throw new AurigaException(CommonErrors.UNAVAILABLE);
+    var binding = r.getCapability().getBinding();
+    var context =
+        SharedMessageContext.newBuilder()
+            .setBinding(binding)
+            .setContextId(r.getOperationId())
+            .setOperationId(r.getOperationId())
+            .setAuthenticatedNodeId(r.getAuthenticatedNodeId())
+            .setBootId(r.getBootId())
+            .setNativeBindingId(r.getNativeBindingId())
+            .setNativeBindingRevision(r.getNativeBindingRevision())
+            .setRealm(nodes.getFirst().get(0))
+            .setNode(nodes.getFirst().get(1))
+            .setIncarnation(UUID.randomUUID().toString())
+            .setChannelNonce(UUID.randomUUID().toString())
+            .setSourceBinding(UUID.randomUUID().toString())
+            .setSourceRevision(1)
+            .setNotBefore(timestamp(clock.instant()))
+            .setExpiresAt(timestamp(expiry))
+            .setPolicyRevision(policy.current().longValue())
+            .setConnectionEpoch(systemAgent ? 1 : 0)
+            .build();
+    store.insert(
+        "shared_message_context",
+        r.getOperationId(),
+        Json.object(
+            "binding",
+            bindingJson(binding),
+            "realm",
+            context.getRealm(),
+            "node",
+            context.getNode(),
+            "nativeKey",
+            nativeKey,
+            "sessionKey",
+            sessionKey,
+            "revoked",
+            false,
+            "wire",
+            Base64.getEncoder().encodeToString(context.toByteArray())),
+        expiry);
+    return context;
+  }
+
+  private static String timestamp(Instant value) {
+    return value.truncatedTo(ChronoUnit.SECONDS).toString();
   }
 
   SharedMessageContext read(ReadSharedMessageContextRequest r) {

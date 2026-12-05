@@ -601,7 +601,6 @@ export function runtimeRows(data: OverviewData): RuntimeRow[] {
     {
       key: 'headquarters',
       path: '/runtime/headquarters',
-      unavailable: true,
     },
   ];
 }

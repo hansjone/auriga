@@ -2,6 +2,12 @@
 
 【待审查】本批 Node 接线需要主控整合并行的 N 消息和 Host 消息来源交付。此处是部署配方，工位未执行部署、真实 PG、DSH、NAS 或供应商请求。普通门户入口由其作者交付；不能将合成夹具当成正常页面验收。
 
+## 总部 DSH
+
+已加载独享 profile 和批准模型的安装，在管理台「总部 Agent」页首次打开时创建唯一的总部实例。平台记录独立系统主体，浏览器票据引用管理员访问句柄。Edge 每次请求及流式响应期间重新核准入，Host 收到固定的系统执行标识。总部模型能力随受信安装投影启用，系统任务只领取独立的执行、模型和消息能力。
+
+总部通过 Node 的消息入口完成 v2 Join。重启沿用收件地址、注册和持久游标，并前进连接代次。部署需同代启用下列 `sharedMessages` listener 和 Host `messageTrust`，再从实际总部和桌面交叉核正文、持久收件与回执。
+
 ## 安装材料与启动顺序
 
 1. 沿现有安装流程准备 platform 的独立迁移/运行角色和 mTLS 服务认证。W、IAM、Resource 运行在 platform 原组合；加载 [公开开关样例](shared-runtime-platform.example.properties)，ticket/三用途签名文件由安装流程提供。Node 内部服务 JWT 的 principal 必须为 `svc:agent`、audience 为 `auriga.internal`，委托租户等于部署租户；按既有签发器续期并原子替换文件。每次 RPC 重新读取该文件，令牌不装到 Host。IAM 企业代发另按 [IAM 配置](../../services/iam/impl/SHARED-TASKS.zh.md) 设置私有 `sharedOutbound` 白名单；raw=false 仍可代发。

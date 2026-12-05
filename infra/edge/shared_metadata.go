@@ -9,11 +9,16 @@ import (
 
 type sharedPortalPlacement struct {
 	parentDomain string
+	portalOrigin string
 }
 
 // Values come only from the validated installation and enabled server adapter.
 // Query strings, browser headers, and pre-existing HTML never choose them.
 func injectSharedPlacementMetadata(raw []byte, parent string) ([]byte, error) {
+	return injectPlacementOrigins(raw, parent, "")
+}
+
+func injectPlacementOrigins(raw []byte, parent, portal string) ([]byte, error) {
 	document, err := html.Parse(bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
@@ -21,6 +26,7 @@ func injectSharedPlacementMetadata(raw []byte, parent string) ([]byte, error) {
 	values := map[string]string{
 		"auriga-shared-placement-enabled": "true",
 		"auriga-instance-parent-domain":   parent,
+		"auriga-placement-portal-origin":  portal,
 	}
 	var head *html.Node
 	found := map[string]*html.Node{}
@@ -51,7 +57,7 @@ func injectSharedPlacementMetadata(raw []byte, parent string) ([]byte, error) {
 		return nil, fmt.Errorf("ambiguous shared placement metadata")
 	}
 	// Stable order also makes the generated static shell straightforward to inspect.
-	for _, name := range []string{"auriga-shared-placement-enabled", "auriga-instance-parent-domain"} {
+	for _, name := range []string{"auriga-shared-placement-enabled", "auriga-instance-parent-domain", "auriga-placement-portal-origin"} {
 		tag := found[name]
 		if tag == nil {
 			tag = &html.Node{Type: html.ElementNode, Data: "meta"}

@@ -120,6 +120,7 @@ func placementBrowserOperation(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet:
 		return r.URL.Path == "/api/workspace/v1/me/placement" ||
+			r.URL.Path == "/api/workspace/v1/admin/headquarters/access" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-capacity" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-capacity-status" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-maintenance-impacts" ||
@@ -129,6 +130,7 @@ func placementBrowserOperation(r *http.Request) bool {
 			placementRebuildProgressPath.MatchString(r.URL.Path) || placementLegacyArchivePath.MatchString(r.URL.Path)
 	case http.MethodPost:
 		return r.URL.Path == "/api/workspace/v1/me/placement/open" ||
+			r.URL.Path == "/api/workspace/v1/admin/headquarters/open" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-rebuild-plans" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-rebuild-plans/preflight" ||
 			placementSwitchCreatePath.MatchString(r.URL.Path) || placementRebuildStartPath.MatchString(r.URL.Path) ||

@@ -330,8 +330,10 @@ type ResolveSharedDshResponse struct {
 	Binding        *v1.SharedDshBinding   `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
 	State          string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	AuthGeneration int64                  `protobuf:"varint,3,opt,name=auth_generation,json=authGeneration,proto3" json:"auth_generation,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Returned only to Edge. A system browser operator handle is never an execution credential.
+	RuntimeSessionId string `protobuf:"bytes,4,opt,name=runtime_session_id,json=runtimeSessionId,proto3" json:"runtime_session_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ResolveSharedDshResponse) Reset() {
@@ -383,6 +385,13 @@ func (x *ResolveSharedDshResponse) GetAuthGeneration() int64 {
 		return x.AuthGeneration
 	}
 	return 0
+}
+
+func (x *ResolveSharedDshResponse) GetRuntimeSessionId() string {
+	if x != nil {
+		return x.RuntimeSessionId
+	}
+	return ""
 }
 
 type RegisterSharedDshSessionRequest struct {
@@ -1101,11 +1110,12 @@ const file_auriga_workspace_v1_shared_dsh_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tmember_id\x18\x02 \x01(\tR\bmemberId\x12!\n" +
 	"\fplacement_id\x18\x03 \x01(\tR\vplacementId\x12.\n" +
-	"\x13platform_session_id\x18\x04 \x01(\tR\x11platformSessionId\"\x95\x01\n" +
+	"\x13platform_session_id\x18\x04 \x01(\tR\x11platformSessionId\"\xc3\x01\n" +
 	"\x18ResolveSharedDshResponse\x12:\n" +
 	"\abinding\x18\x01 \x01(\v2 .auriga.node.v1.SharedDshBindingR\abinding\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12'\n" +
-	"\x0fauth_generation\x18\x03 \x01(\x03R\x0eauthGeneration\"\x90\x01\n" +
+	"\x0fauth_generation\x18\x03 \x01(\x03R\x0eauthGeneration\x12,\n" +
+	"\x12runtime_session_id\x18\x04 \x01(\tR\x10runtimeSessionId\"\x90\x01\n" +
 	"\x1fRegisterSharedDshSessionRequest\x12A\n" +
 	"\abinding\x18\x01 \x01(\v2'.auriga.node.v1.SharedDshSessionBindingR\abinding\x12*\n" +
 	"\x11parent_session_id\x18\x02 \x01(\tR\x0fparentSessionId\"e\n" +

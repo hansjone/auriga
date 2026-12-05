@@ -130,6 +130,7 @@ public final class SharedMessageService {
 
   private LocalRegistry.Registration initialize(
       SharedMessageContext c, NetworkAuthorityConnection connection) {
+    long epoch = epoch(c);
     var ready = NetworkJson.object();
     var features = ready.putArray("features");
     var capabilities = ready.putArray("adapter_capabilities");
@@ -152,20 +153,30 @@ public final class SharedMessageService {
                   c.getRealm(),
                   c.getNode());
           String association = NetworkMailboxWireService.bindingJson(connection);
-          if (row.get("wire_binding_json") == null) {
+          long current = ((Number) row.get("connection_epoch")).longValue();
+          boolean first = row.get("wire_binding_json") == null;
+          boolean platformRestart = !first && c.getConnectionEpoch() > 0 && epoch > current;
+          if (first || platformRestart) {
             require(
-                ((Number) row.get("connection_epoch")).longValue() == 0
-                    && ((java.math.BigDecimal) row.get("local_high_water")).signum() == 0);
+                first
+                    ? current == 0
+                        && ((java.math.BigDecimal) row.get("local_high_water")).signum() == 0
+                    : association.equals(row.get("wire_binding_json"))
+                        && "ready".equals(row.get("wire_status"))
+                        && c.getIncarnation().equals(row.get("wire_incarnation"))
+                        && "healthy".equals(row.get("local_identity_status")));
             jdbc.update(
                 """
-            UPDATE collab.network_node SET connection_epoch=1,wire_binding_json=?,wire_ready_json=?,
-              wire_incarnation=?,wire_nonce=?,wire_status='ready',local_boot_epoch=1,local_boot_id=?
+            UPDATE collab.network_node SET connection_epoch=?,wire_binding_json=?,wire_ready_json=?,
+              wire_incarnation=?,wire_nonce=?,wire_status='ready',local_boot_epoch=?,local_boot_id=?
             WHERE tenant_id=? AND realm=? AND node_id=?
             """,
+                epoch,
                 association,
                 NetworkJson.canonical(ready),
                 c.getIncarnation(),
                 c.getChannelNonce(),
+                epoch,
                 c.getBootId(),
                 TenantContext.require(),
                 c.getRealm(),
@@ -173,6 +184,8 @@ public final class SharedMessageService {
           } else
             require(
                 association.equals(row.get("wire_binding_json"))
+                    && current == epoch
+                    && c.getChannelNonce().equals(row.get("wire_nonce"))
                     && c.getBootId().equals(row.get("local_boot_id"))
                     && "ready".equals(row.get("wire_status")));
         });
@@ -181,17 +194,21 @@ public final class SharedMessageService {
             .put("app_version", "1.0")
             .put("type", "local_register")
             .put("request_id", c.getOperationId())
-            .put("epoch", "1")
+            .put("epoch", Long.toString(epoch))
             .put("boot_id", c.getBootId())
             .put("candidate_local", "1")
-            .put("allocation_op_id", c.getOperationId())
+            .put("allocation_op_id", c.getContextId())
             .put(
                 "allocation_fingerprint",
                 NetworkJson.digest(
                     NetworkJson.object()
                         .put("context", c.getContextId())
-                        .put("native", c.getNativeBindingId())
-                        .put("revision", c.getNativeBindingRevision())))
+                        .put(
+                            "native",
+                            c.getConnectionEpoch() > 0 ? c.getContextId() : c.getNativeBindingId())
+                        .put(
+                            "revision",
+                            c.getConnectionEpoch() > 0 ? "1" : c.getNativeBindingRevision())))
             .put("expected_registration_revision", "0")
             .put("address_type", "session");
     // The actual collab registry allocates, persists, and checks its high-water mark.
@@ -236,7 +253,7 @@ public final class SharedMessageService {
                 c.getRealm(),
                 c.getNode(),
                 c.getIncarnation(),
-                1,
+                epoch(c),
                 c.getChannelNonce(),
                 target.requestId()),
             target.validUntil());
@@ -249,7 +266,7 @@ public final class SharedMessageService {
         .put("realm", c.getRealm())
         .put("node", c.getNode())
         .put("incarnation", c.getIncarnation())
-        .put("epoch", "1")
+        .put("epoch", Long.toString(epoch(c)))
         .put("bootId", c.getBootId())
         .put("channelNonce", c.getChannelNonce())
         .put("requestId", target.requestId())
@@ -354,7 +371,19 @@ public final class SharedMessageService {
   private static auriga.collab.api.NetworkSourceAuthority.Target target(
       SharedMessageContext c, String request, Instant until) {
     return new auriga.collab.api.NetworkSourceAuthority.Target(
-        c.getRealm(), c.getNode(), c.getIncarnation(), 1, c.getChannelNonce(), request, until);
+        c.getRealm(),
+        c.getNode(),
+        c.getIncarnation(),
+        epoch(c),
+        c.getChannelNonce(),
+        request,
+        until);
+  }
+
+  private static long epoch(SharedMessageContext c) {
+    long epoch = c.getConnectionEpoch();
+    require(epoch >= 0);
+    return epoch == 0 ? 1 : epoch;
   }
 
   private Instant witness(JsonNode w) {

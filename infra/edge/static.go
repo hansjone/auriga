@@ -89,7 +89,7 @@ func (s *spaFileServer) serveAccessIndex(w http.ResponseWriter, r *http.Request,
 		raw, err = injectAccessMode(raw, s.accessMode)
 	}
 	if err == nil && s.sharedPlacement != nil {
-		raw, err = injectSharedPlacementMetadata(raw, s.sharedPlacement.parentDomain)
+		raw, err = injectPlacementOrigins(raw, s.sharedPlacement.parentDomain, s.sharedPlacement.portalOrigin)
 	}
 	if err == nil {
 		raw, err = injectLoginPreference(raw, s.loginPreference)

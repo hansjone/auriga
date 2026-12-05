@@ -89,6 +89,11 @@ class SharedMessagePostgresTest {
                       .setSourceBinding(UUID.randomUUID().toString())
                       .setSourceRevision(1)
                       .setPolicyRevision(1)
+                      .setConnectionEpoch(
+                          r.getCapability().getBinding().getMode()
+                                  == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED
+                              ? 1
+                              : 0)
                       .setNotBefore(
                           Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.SECONDS).toString())
                       .setExpiresAt(
@@ -182,6 +187,12 @@ class SharedMessagePostgresTest {
         () -> {
           var a = new Native();
           var b = new Native();
+          b.cap =
+              b.cap.toBuilder()
+                  .setBinding(
+                      b.cap.getBinding().toBuilder()
+                          .setMode(DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED))
+                  .build();
           var first = invoke(a, "context", a.contextBody());
           var second = invoke(b, "context", b.contextBody());
           assertEquals(6, first.path("sourceGet").path("source").path("registration").size());
@@ -284,6 +295,26 @@ class SharedMessagePostgresTest {
           assertEquals(committed.path("operation_id"), replayed.path("operation_id"));
           assertEquals(committed.path("results"), replayed.path("results"));
           assertEquals(committed.path("committed_cursor"), replayed.path("committed_cursor"));
+          b.boot = UUID.randomUUID().toString();
+          contexts.compute(
+              b.operation,
+              (id, prior) ->
+                  prior.toBuilder()
+                      .setBootId(b.boot)
+                      .setChannelNonce(UUID.randomUUID().toString())
+                      .setOperationId(UUID.randomUUID().toString())
+                      .setConnectionEpoch(2)
+                      .build());
+          var resumed = invoke(b, "context", b.contextBody());
+          assertEquals(second.path("registration"), resumed.path("registration"));
+          assertEquals(
+              second.path("connection").path("node"), resumed.path("connection").path("node"));
+          assertEquals("2", resumed.path("connection").path("epoch").asString());
+          assertTrue(resumed.path("mailbox").path("receiveEnabled").asBoolean());
+          assertEquals("1", resumed.path("mailbox").path("committedCursor").asString());
+          assertThrows(
+              RuntimeException.class,
+              () -> invoke(b, "receive", b.receiveBody("receipt", receipt)));
           new TransactionTemplate(manager)
               .executeWithoutResult(
                   s -> {
@@ -329,9 +360,8 @@ class SharedMessagePostgresTest {
   }
 
   static final class Native {
-    final String operation = UUID.randomUUID().toString(),
-        boot = UUID.randomUUID().toString(),
-        nativeId = UUID.randomUUID().toString();
+    final String operation = UUID.randomUUID().toString(), nativeId = UUID.randomUUID().toString();
+    String boot = UUID.randomUUID().toString();
     SharedDshCapability cap =
         SharedDshCapability.newBuilder()
             .setSchemaVersion(1)

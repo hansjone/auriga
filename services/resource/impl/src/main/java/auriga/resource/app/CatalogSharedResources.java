@@ -114,23 +114,44 @@ public final class CatalogSharedResources implements SharedResourceResolution {
 
   @Override
   public Snapshot snapshot(SharedDshBinding binding) {
+    return snapshot(binding, false);
+  }
+
+  @Override
+  public String systemAuthorizationSetDigest(UUID partition) {
+    tenant(partition);
+    return digest(partition, Map.of());
+  }
+
+  @Override
+  public Snapshot systemSnapshot(SharedDshBinding binding) {
+    if (binding.getMode() != DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return snapshot(binding, true);
+  }
+
+  private Snapshot snapshot(SharedDshBinding binding, boolean systemAgent) {
     binding(binding);
     UUID tenant = UUID.fromString(binding.getTenantId());
     UUID member = UUID.fromString(binding.getMemberId());
     UUID placement = UUID.fromString(binding.getPlacementId());
     UUID pool = UUID.fromString(binding.getPhysicalInstanceId());
-    var reader = access.target(tenant, member);
+    var reader = systemAgent ? null : access.target(tenant, member);
     return tx.write(
         () -> {
           db.lock("catalog-assignments");
           db.lock("shared-view/" + placement);
-          var policies = delivery.sharedSelections(reader, null);
+          Map<UUID, CatalogAssignments.Effective> policies =
+              systemAgent ? Map.of() : delivery.sharedSelections(reader, null);
           String digest = digest(tenant, policies);
-          if (!digest.equals(digest(tenant, delivery.sharedSelections(reader, pool))))
+          if (!systemAgent
+              && !digest.equals(digest(tenant, delivery.sharedSelections(reader, pool))))
             throw new AurigaException(CommonErrors.CONFLICT);
           boolean dedicated = binding.getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED;
           var selected =
-              dedicated ? choices.rows(binding) : java.util.List.<Map<String, Object>>of();
+              dedicated && !systemAgent
+                  ? choices.rows(binding)
+                  : java.util.List.<Map<String, Object>>of();
           var selections = CatalogPlacementSelections.material(binding, policies, selected);
           if (!dedicated
               && selections.values().stream()

@@ -59,6 +59,17 @@ public class IamRuntimeConfiguration {
   }
 
   @Bean
+  IamPlatformSystemAgents iamPlatformSystemAgents(
+      IamStore store,
+      SessionManager sessions,
+      PermissionResolver permissions,
+      PlacementAuthorization admin,
+      auriga.iam.api.CredentialInstallationScope installation,
+      Clock clock) {
+    return new IamPlatformSystemAgents(store, sessions, permissions, admin, installation, clock);
+  }
+
+  @Bean
   auriga.common.security.AccessTokenSettings iamLocalTokenSettings(
       auriga.contracts.deploymentconfig.DeploymentAccess access,
       auriga.common.autoconfigure.AurigaProperties properties,

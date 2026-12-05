@@ -58,6 +58,9 @@ func sharedServiceProjection(in sharedProjectionInputs) (map[string]sharedProjec
 	}
 	var properties strings.Builder
 	properties.WriteString("auriga.workspace.shared-dsh.enabled=true\nauriga.iam.shared-tasks.enabled=true\nauriga.iam.shared-tasks.allow-raw-agent-token=true\n")
+	if dedicated != nil {
+		properties.WriteString("auriga.iam.system-agents.headquarters.model.enabled=true\n")
+	}
 	ticket, err := sharedMaterialPublicKey(in.Source, "ticket")
 	if err != nil {
 		return nil, err

@@ -135,6 +135,71 @@ class SharedDshPostgresTest {
             clock);
   }
 
+  @Test
+  void headquartersHasOneDedicatedPlacementAndSeparatesTheBrowserFromTheRuntime() {
+    var platform = org.mockito.Mockito.mock(auriga.iam.api.PlatformSystemAgents.class);
+    UUID subject = UUID.randomUUID(), runtime = UUID.randomUUID(), handle = UUID.randomUUID();
+    var state =
+        new java.util.concurrent.atomic.AtomicReference<>(
+            new auriga.iam.api.PlatformSystemAgents.Agent(
+                subject, "headquarters", runtime, null, null));
+    org.mockito.Mockito.when(platform.ensureHeadquarters()).thenAnswer(call -> state.get());
+    org.mockito.Mockito.when(platform.find(subject)).thenAnswer(call -> state.get());
+    org.mockito.Mockito.when(
+            platform.bindHeadquarters(
+                org.mockito.Mockito.eq(subject),
+                org.mockito.Mockito.any(),
+                org.mockito.Mockito.any()))
+        .thenAnswer(
+            call -> {
+              var bound =
+                  new auriga.iam.api.PlatformSystemAgents.Agent(
+                      subject, "headquarters", runtime, call.getArgument(1), call.getArgument(2));
+              state.set(bound);
+              return bound;
+            });
+    org.mockito.Mockito.when(platform.openHeadquarters(subject)).thenReturn(handle);
+    org.mockito.Mockito.when(platform.resolveHeadquartersOperator(subject, handle))
+        .thenReturn(runtime);
+    org.mockito.Mockito.when(platform.resolveHeadquartersOperator(subject, runtime))
+        .thenThrow(
+            new auriga.common.error.AurigaException(auriga.common.error.CommonErrors.FORBIDDEN));
+    var headquarters = new SharedDshPlacements(store, inputs, binding -> true, clock, platform);
+    disabled.add(subject); // The system subject has no member authorization.
+    TenantContext.run(
+        tenant,
+        () -> {
+          var first = headquarters.headquarters();
+          assertEquals(first, headquarters.headquarters());
+          var binding = first.binding();
+          assertEquals(DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED, binding.getMode());
+          assertEquals(subject.toString(), binding.getMemberId());
+          assertThrows(auriga.common.error.AurigaException.class, headquarters::openHeadquarters);
+          store.tx(
+              () -> {
+                store.jdbc.update(
+                    "UPDATE shared_dsh_pool SET state='ready' WHERE tenant_id=? AND id=?",
+                    tenant,
+                    state.get().instance());
+                store.jdbc.update(
+                    "UPDATE shared_dsh_placement SET state='ready' WHERE tenant_id=? AND id=?",
+                    tenant,
+                    state.get().placement());
+                return null;
+              });
+          assertEquals(handle, headquarters.openHeadquarters().operatorHandle());
+          assertEquals(
+              runtime,
+              headquarters.resolveEntry(subject, state.get().placement(), handle).runtimeSession());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> headquarters.resolveEntry(subject, state.get().placement(), runtime));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> headquarters.resolve(subject, state.get().placement(), handle));
+        });
+  }
+
   record AdmissionFixture(
       UUID node,
       UUID holder,

@@ -39,6 +39,8 @@ message SharedMessageContext {
   string source_binding = 14;
   uint64 source_revision = 15;
   uint64 policy_revision = 16;
+  // A platform system agent keeps its mailbox and advances this epoch on host restart.
+  uint64 connection_epoch = 17;
 }
 message OpenSharedMessageContextResponse { SharedMessageContext context = 1; }
 message ReadSharedMessageContextRequest {

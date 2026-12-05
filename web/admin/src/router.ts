@@ -155,7 +155,7 @@ export const router = createRouter({
         { path: 'runtime/devices', component: DevicesView },
         {
           path: 'runtime/headquarters',
-          component: WorkflowUnavailableView,
+          component: () => import('./views/HeadquartersView.vue'),
           beforeEnter: async (to) => {
             try {
               await adminApi.headquartersAccess();

@@ -233,6 +233,109 @@ class SharedTasksPostgresTest {
   }
 
   @Test
+  void headquartersUsesOneIdentityAndJoinsAgainWithoutLosingItsAddress() throws Exception {
+    var f = new Fixture();
+    var admin = mock(auriga.iam.api.PlacementAuthorization.class);
+    var permissions = mock(auriga.iam.api.PermissionResolver.class);
+    var directory =
+        new IamPlatformSystemAgents(
+            store,
+            f.sessions,
+            permissions,
+            admin,
+            new auriga.iam.api.CredentialInstallationScope(f.tenant),
+            CLOCK);
+    TenantContext.run(
+        f.tenant,
+        () -> {
+          var created = directory.ensureHeadquarters();
+          assertEquals(created, directory.ensureHeadquarters());
+          var bound =
+              directory.bindHeadquarters(created.subject(), UUID.randomUUID(), UUID.randomUUID());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  directory.bindHeadquarters(
+                      created.subject(), bound.placement(), UUID.randomUUID()));
+          var binding =
+              f.binding.toBuilder()
+                  .setMemberId(bound.subject().toString())
+                  .setPhysicalInstanceId(bound.instance().toString())
+                  .setPlacementId(bound.placement().toString())
+                  .setPlatformSessionId(bound.runtimeSession().toString())
+                  .setMode(DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED)
+                  .build();
+          var tasks =
+              new SharedTasks(
+                  store,
+                  f.sessions,
+                  f.uac,
+                  permissions,
+                  (pool, session) -> binding,
+                  f.tokens,
+                  CLOCK,
+                  () -> true,
+                  directory,
+                  () -> false);
+          var task =
+              BeginSharedTaskRequest.newBuilder()
+                  .setTaskId(f.task)
+                  .setBinding(binding)
+                  .setAudience(MESSAGE)
+                  .addScopes("message.receive")
+                  .build();
+          var cap = tasks.begin(task).getCapability();
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  tasks.begin(
+                      task.toBuilder()
+                          .setTaskId(UUID.randomUUID().toString())
+                          .setAudience(ENTERPRISE)
+                          .clearScopes()
+                          .addScopes("credentials")
+                          .build()));
+          var authority = new SharedMessages(store, tasks, mock(IamNetworkAuthority.class), CLOCK);
+          var join =
+              OpenSharedMessageContextRequest.newBuilder()
+                  .setCapability(cap)
+                  .setOperationId(UUID.randomUUID().toString())
+                  .setAuthenticatedNodeId(UUID.randomUUID().toString())
+                  .setBootId(UUID.randomUUID().toString())
+                  .setNativeBindingId(UUID.randomUUID().toString())
+                  .setNativeBindingRevision("1")
+                  .build();
+          var joined = authority.open(join);
+          assertEquals(1, joined.getConnectionEpoch());
+          assertEquals(joined, authority.open(join));
+          var restart =
+              join.toBuilder()
+                  .setOperationId(UUID.randomUUID().toString())
+                  .setBootId(UUID.randomUUID().toString())
+                  .setNativeBindingId(UUID.randomUUID().toString())
+                  .build();
+          var rejoined = authority.open(restart);
+          assertEquals(joined.getContextId(), rejoined.getContextId());
+          assertEquals(joined.getRealm(), rejoined.getRealm());
+          assertEquals(joined.getNode(), rejoined.getNode());
+          assertEquals(joined.getSourceBinding(), rejoined.getSourceBinding());
+          assertEquals(2, rejoined.getConnectionEpoch());
+          assertNotEquals(joined.getChannelNonce(), rejoined.getChannelNonce());
+          assertThrows(auriga.common.error.AurigaException.class, () -> authority.open(join));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  authority.open(
+                      restart.toBuilder()
+                          .setAuthenticatedNodeId(UUID.randomUUID().toString())
+                          .build()));
+          verifyNoInteractions(permissions, f.uac);
+          verify(f.sessions, never()).activeById(bound.runtimeSession().toString());
+          assertNull(store.tx(() -> store.byId("account", bound.subject().toString(), false)));
+        });
+  }
+
+  @Test
   void sharedMessageAllocationIsConcurrentDurableAndIndependentOfTheAuthorizingTask()
       throws Exception {
     var f = new Fixture();

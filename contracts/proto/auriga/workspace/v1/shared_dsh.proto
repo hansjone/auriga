@@ -63,6 +63,8 @@ message ResolveSharedDshResponse {
   auriga.node.v1.SharedDshBinding binding = 1;
   string state = 2;
   int64 auth_generation = 3;
+  // Returned only to Edge. A system browser operator handle is never an execution credential.
+  string runtime_session_id = 4;
 }
 message RegisterSharedDshSessionRequest {
   auriga.node.v1.SharedDshSessionBinding binding = 1;

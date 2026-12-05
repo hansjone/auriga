@@ -6,6 +6,7 @@ import static auriga.workspace.domain.SharedDshPolicy.*;
 import auriga.common.error.*;
 import auriga.common.persistence.UuidV7;
 import auriga.contracts.node.v1.*;
+import auriga.iam.api.PlatformSystemAgents;
 import auriga.workspace.api.SharedDshAuthority;
 import auriga.workspace.domain.SharedDshEvents;
 import auriga.workspace.persistence.WorkspaceStore;
@@ -33,13 +34,24 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   private final EntryProbe entry;
   private final Clock clock;
   private final SharedDshTaskAdmission tasks;
+  private final PlatformSystemAgents systemAgents;
 
   public SharedDshPlacements(WorkspaceStore store, Inputs inputs, EntryProbe entry, Clock clock) {
+    this(store, inputs, entry, clock, null);
+  }
+
+  public SharedDshPlacements(
+      WorkspaceStore store,
+      Inputs inputs,
+      EntryProbe entry,
+      Clock clock,
+      PlatformSystemAgents systemAgents) {
     this.store = store;
     this.inputs = inputs;
     this.entry = entry;
     this.clock = clock;
     this.tasks = new SharedDshTaskAdmission(store, this, clock);
+    this.systemAgents = systemAgents;
   }
 
   long now() {
@@ -157,8 +169,9 @@ public final class SharedDshPlacements implements SharedDshAuthority {
 
   private void requireAuthority(Map<String, Object> row, UUID session) {
     UUID member = (UUID) row.get("member_id");
-    inputs.requireMember(tenant(), member);
-    inputs.requireSession(tenant(), member, session);
+    var agent = requireRuntimeSubject(row);
+    if (agent == null) inputs.requireSession(tenant(), member, session);
+    else live(agent.runtimeSession().equals(session));
     var pool =
         store.one(
             "SELECT * FROM shared_dsh_pool WHERE tenant_id=? AND id=?",
@@ -166,6 +179,18 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             row.get("pool_id"));
     live(pool.get("authorization_digest").equals(inputs.authorizationSetDigest(tenant(), member)));
     live(row.get("state").equals("ready") && pool.get("state").equals("ready"));
+  }
+
+  private PlatformSystemAgents.Agent requireRuntimeSubject(Map<String, Object> row) {
+    UUID member = (UUID) row.get("member_id");
+    var agent = systemAgents == null ? null : systemAgents.find(member);
+    if (agent == null) inputs.requireMember(tenant(), member);
+    else
+      live(
+          "dedicated".equals(row.get("mode"))
+              && Objects.equals(agent.placement(), row.get("id"))
+              && Objects.equals(agent.instance(), row.get("pool_id")));
+    return agent;
   }
 
   private UUID reserve(UUID member, String mode) {
@@ -271,6 +296,68 @@ public final class SharedDshPlacements implements SharedDshAuthority {
         });
   }
 
+  /**
+   * Serialized on the deployment's control partition and recoverable across IAM/Workspace commits.
+   */
+  public Placement headquarters() {
+    if (systemAgents == null) throw new AurigaException(CommonErrors.UNAVAILABLE);
+    var agent = systemAgents.ensureHeadquarters();
+    store.register(tenant(), "tenant", tenant());
+    var allocated =
+        locked(
+            () -> {
+              var existing =
+                  store.jdbc.queryForList(
+                      "SELECT * FROM shared_dsh_placement WHERE tenant_id=? AND member_id=?",
+                      tenant(),
+                      agent.subject());
+              if (existing.isEmpty()) {
+                UUID id = UuidV7.next(), pool = reserve(agent.subject(), "dedicated");
+                store.jdbc.update(
+                    """
+                INSERT INTO shared_dsh_placement(id,tenant_id,member_id,pool_id,mode)
+                VALUES(?,?,?,?,'dedicated')
+                """,
+                    id,
+                    tenant(),
+                    agent.subject(),
+                    pool);
+              }
+              return binding(member(agent.subject()));
+            });
+    systemAgents.bindHeadquarters(
+        agent.subject(),
+        UUID.fromString(allocated.getPlacementId()),
+        UUID.fromString(allocated.getPhysicalInstanceId()));
+    return locked(
+        () -> {
+          var row = member(agent.subject());
+          requireRuntimeSubject(row);
+          if ("pending".equals(row.get("state")))
+            emit("runtime", intent(allocated.getPlacementId(), binding(row), "prepare-empty"));
+          if ("unavailable".equals(row.get("state"))) prepareMember(row);
+          return new Placement(
+              binding(row), row.get("state").toString(), number(row, "auth_generation"));
+        });
+  }
+
+  public record HeadquartersOpen(Placement placement, UUID operatorHandle) {}
+
+  public HeadquartersOpen openHeadquarters() {
+    var hq = headquarters();
+    conflict("ready".equals(hq.state()));
+    UUID subject = UUID.fromString(hq.binding().getMemberId());
+    return new HeadquartersOpen(hq, systemAgents.openHeadquarters(subject));
+  }
+
+  @Override
+  public Entry resolveEntry(UUID member, UUID placement, UUID browserSession) {
+    var agent = systemAgents == null ? null : systemAgents.find(member);
+    if (agent == null) return new Entry(resolve(member, placement, browserSession), browserSession);
+    var runtime = systemAgents.resolveHeadquartersOperator(member, browserSession);
+    return new Entry(resolve(member, placement, runtime), runtime);
+  }
+
   @Override
   public Placement resolve(UUID member, UUID placement, UUID session) {
     return locked(
@@ -293,7 +380,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
           conflict(row.get("state").equals("pending"));
           var expected = intent(row.get("id").toString(), binding(row), "prepare-empty");
           if (!confirms(expected, receipt, now()) || !entry.ready(binding(row))) return false;
-          inputs.requireMember(tenant(), (UUID) row.get("member_id"));
+          requireRuntimeSubject(row);
           var pool =
               store.one(
                   "SELECT * FROM shared_dsh_pool WHERE tenant_id=? AND id=?",
@@ -1476,7 +1563,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                     p.get("id"))
                 > 0)) return;
     UUID member = (UUID) row.get("member_id");
-    inputs.requireMember(tenant(), member);
+    requireRuntimeSubject(row);
     var view = inputs.resourceView(binding(row));
     live(
         view.getBinding().equals(binding(row))
@@ -2346,7 +2433,7 @@ public final class SharedDshPlacements implements SharedDshAuthority {
             }
             matched(false);
           }
-          inputs.requireMember(tenant(), UUID.fromString(requested.getMemberId()));
+          requireRuntimeSubject(row);
           var view = inputs.resourceView(requested);
           valid(
               view.getSchemaVersion() == 1
