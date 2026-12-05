@@ -245,7 +245,8 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 		return
 	}
 	desktop := target == g.resourceURL && desktopPublicRead(r)
-	public := desktop || preview || iam && (loginOperation(r) || protocolOperation(r))
+	publicControl := target == g.collabURL && networkPublicControlRead(r)
+	public := desktop || preview || publicControl || iam && (loginOperation(r) || protocolOperation(r))
 	raw, cookieOK := singleCookie(r, cookieName(e.scheme == "https", sessionCookieBase(audience)))
 	count := 0
 	for _, cookie := range r.Cookies() {
@@ -259,7 +260,7 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 	}
 	var sess *Session
 	// Invitation previews are anonymous even when the browser has a session.
-	if cookieOK && !preview && !desktop {
+	if cookieOK && !preview && !desktop && !publicControl {
 		loaded, err := g.browserSession(r, raw, audience, !public && r.Method == http.MethodGet)
 		if err != nil && !errors.Is(err, ErrSessionNotFound) && !errors.Is(err, errIAMUnauthenticated) && !public {
 			unavailable("browser_session_unavailable")

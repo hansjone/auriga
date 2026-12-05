@@ -313,6 +313,7 @@ public final class TokenService
     if (result.contains(capability))
       for (String mapped : M3PermissionCatalog.devicePermissions(capability))
         if (effective.contains(mapped)) result.add(mapped);
+    if (result.contains("auriga.connect.collab.use")) result.add("collab.msgnet.read");
     return Set.copyOf(result);
   }
 

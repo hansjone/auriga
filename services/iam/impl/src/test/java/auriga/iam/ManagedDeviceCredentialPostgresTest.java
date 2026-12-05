@@ -685,7 +685,7 @@ class ManagedDeviceCredentialPostgresTest {
                       Base64.getUrlDecoder()
                           .decode(response.path("access_token").asString().split("\\.")[1])));
           assertEquals(
-              List.of("auriga.connect.collab.use"),
+              List.of("auriga.connect.collab.use", "collab.msgnet.read"),
               Json.MAPPER.convertValue(claims.path("perms"), List.class));
           denied(
               () ->
