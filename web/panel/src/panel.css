@@ -1237,7 +1237,8 @@ button.resource-version-toggle:hover {
       transparent
     )
   );
-  border: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
   backdrop-filter: var(--dsw-menu-backdrop-filter, blur(14px) saturate(145%));
   -webkit-backdrop-filter: var(
     --dsw-menu-backdrop-filter,
@@ -1320,7 +1321,8 @@ button.resource-version-toggle:hover {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  border: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
   background: var(
     --dsw-alias-brand-primary-soft,
     color-mix(
@@ -1429,7 +1431,8 @@ button.resource-version-toggle:hover {
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--dsw-alias-bg-layer-2, transparent);
-  border: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
   font-variant-numeric: tabular-nums;
 }
 .native-plugin-desc {
@@ -1524,7 +1527,8 @@ button.resource-version-toggle:hover {
   gap: 16px;
   padding: 14px 16px;
   border-radius: 12px;
-  border: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
   background: var(
     --dsw-alias-settings-card-fill,
     var(--dsw-alias-bg-layer-2, transparent)
@@ -1580,7 +1584,8 @@ button.resource-version-toggle:hover {
 .native-plugin-source-table {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border-top: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
 }
 .native-plugin-source-row {
   display: flex;
@@ -1588,7 +1593,8 @@ button.resource-version-toggle:hover {
   justify-content: space-between;
   gap: 16px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border-bottom: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
   font-size: 13px;
 }
 .native-plugin-source-code {
@@ -1625,18 +1631,25 @@ button.resource-version-toggle:hover {
 .resource-card-detail-btn {
   padding: 5px 10px;
   border-radius: var(--auriga-radius-md, 8px);
-  border: 1px solid var(--dsw-alias-border-l2, var(--resource-line, currentColor));
+  border: 1px solid
+    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
   background: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease;
 }
 .resource-card-detail-btn:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover, transparent);
   color: var(--dsw-alias-label-primary, inherit);
-  border-color: var(--dsw-alias-border-l3, var(--resource-line-strong, currentColor));
+  border-color: var(
+    --dsw-alias-border-l3,
+    var(--resource-line-strong, currentColor)
+  );
 }
 .resource-card-detail-btn:disabled {
   opacity: 0.45;

@@ -1016,14 +1016,14 @@ export class SkillPanel {
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
       const uncachedInstalled = this.installation(pack.id);
-        this.detailTab = this.hasNativeStatusTab(pack, uncachedInstalled)
-          ? 'status'
-          : 'overview';
-        this.resetNativeBundleState();
-        if (this.detailTab === 'status') {
-          const pkgName = this.pluginPackageName(pack, uncachedInstalled);
-          if (pkgName) void this.loadNativeBundle(pkgName);
-        }
+      this.detailTab = this.hasNativeStatusTab(pack, uncachedInstalled)
+        ? 'status'
+        : 'overview';
+      this.resetNativeBundleState();
+      if (this.detailTab === 'status') {
+        const pkgName = this.pluginPackageName(pack, uncachedInstalled);
+        if (pkgName) void this.loadNativeBundle(pkgName);
+      }
       this.expandedVersionIds = new Set();
       this.versions = value.items;
       this.versionCursor = value.nextCursor;
@@ -2489,8 +2489,7 @@ export class SkillPanel {
       obs?.state !== 'not_installed' &&
       obs?.installed !== false &&
       !(
-        this.nativeBundle === null &&
-        this.nativeBundlePackageName === pkgName
+        this.nativeBundle === null && this.nativeBundlePackageName === pkgName
       ) &&
       !!pkgName
     );
