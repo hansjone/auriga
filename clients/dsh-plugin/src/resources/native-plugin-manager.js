@@ -3,18 +3,21 @@
  * nativePluginManager. Host methods use positional arguments.
  */
 
-/** @param {unknown} error */
+/**
+ * @param {unknown} error
+ * @returns {string|undefined}
+ */
 export function formatNativeError(error) {
   if (error == null || error === '') return undefined;
   if (typeof error === 'string') return error;
   if (typeof error === 'object') {
     const message =
-      typeof (/** @type {any} */ (error).message) === 'string'
-        ? /** @type {any} */ (error).message.trim()
+      typeof /** @type {{message?: unknown}} */ (error).message === 'string'
+        ? /** @type {{message: string}} */ (error).message.trim()
         : '';
     const code =
-      typeof (/** @type {any} */ (error).code) === 'string'
-        ? /** @type {any} */ (error).code.trim()
+      typeof /** @type {{code?: unknown}} */ (error).code === 'string'
+        ? /** @type {{code: string}} */ (error).code.trim()
         : '';
     if (message && code && message !== code) return `${message} (${code})`;
     if (message) return message;
@@ -24,9 +27,16 @@ export function formatNativeError(error) {
 }
 
 /**
+ * @typedef {{ok?: boolean, error?: unknown, value?: any}} RpcResult
+ */
+
+/**
  * @param {() => any} getPluginManager
  */
 export function createNativePluginManager(getPluginManager) {
+  /**
+   * @param {RpcResult} res
+   */
   const unwrap = (res) => {
     if (res?.ok !== true)
       throw new Error(formatNativeError(res?.error) || 'plugin_rpc_failed');
@@ -36,6 +46,10 @@ export function createNativePluginManager(getPluginManager) {
       );
     return res.value;
   };
+  /**
+   * @param {RpcResult} res
+   * @param {string} label
+   */
   const unwrapList = (res, label) => {
     if (res?.ok !== true)
       throw new Error(formatNativeError(res?.error) || `${label}_failed`);
@@ -43,6 +57,7 @@ export function createNativePluginManager(getPluginManager) {
     return res.value;
   };
   return {
+    /** @param {string} packageName */
     async inspect(packageName) {
       const api = getPluginManager();
       if (!api || typeof api.listBundles !== 'function') return null;
@@ -57,14 +72,18 @@ export function createNativePluginManager(getPluginManager) {
         typeof api.listPlugins === 'function'
           ? unwrapList(pluginsRes, 'list_plugins')
           : [];
-      const row = bundles.find((item) => item?.name === packageName);
+      const row = bundles.find(
+        (/** @type {any} */ item) => item?.name === packageName,
+      );
       if (!row) return null;
+      /** @type {Map<string, any>} */
       const byEntryId = new Map();
       for (const entry of plugins) {
         if (entry?.entryId) byEntryId.set(entry.entryId, entry);
       }
       const members = Array.isArray(row.rows) ? row.rows : [];
       const seen = new Set();
+      /** @type {any[]} */
       const components = [];
       for (const member of members) {
         const live = member?.entryId
@@ -97,6 +116,10 @@ export function createNativePluginManager(getPluginManager) {
         components,
       };
     },
+    /**
+     * @param {string} name
+     * @param {boolean} enabled
+     */
     async setBundleEnabled(name, enabled) {
       const api = getPluginManager();
       if (!api || typeof api.setBundleEnabled !== 'function')
@@ -104,6 +127,10 @@ export function createNativePluginManager(getPluginManager) {
       const value = unwrap(await api.setBundleEnabled(name, enabled));
       return { restartRequired: value?.application === 'restart-required' };
     },
+    /**
+     * @param {string} entryId
+     * @param {boolean} enabled
+     */
     async setPluginEnabled(entryId, enabled) {
       const api = getPluginManager();
       if (!api || typeof api.setPluginEnabled !== 'function')
@@ -111,6 +138,7 @@ export function createNativePluginManager(getPluginManager) {
       const value = unwrap(await api.setPluginEnabled(entryId, enabled));
       return { restartRequired: value?.application === 'restart-required' };
     },
+    /** @param {string} name */
     async removeBundle(name) {
       const api = getPluginManager();
       if (!api || typeof api.removeBundle !== 'function')
