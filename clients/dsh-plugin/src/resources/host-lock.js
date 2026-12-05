@@ -15,7 +15,7 @@ import {
   writeFileSync,
   statfsSync,
 } from 'node:fs';
-import { isAbsolute, join, parse, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { parseStrictJson } from './json.js';
 import { requireSchema } from './schema.js';
 
@@ -24,6 +24,45 @@ const processStartedAt = new Date(
 ).toISOString();
 let cachedBootId = '';
 const checkedDrives = new Set();
+
+/** Resolve the launcher-bundled Win32 helper when running under Auriga Desktop.
+ * Uses the same trusted AURIGA_DESKTOP_RUNTIME ancestry rules as trust.js.
+ * @param {string|undefined} [runtime] */
+function packagedWinHelper(runtime = process.env.AURIGA_DESKTOP_RUNTIME) {
+  if (
+    process.platform !== 'win32' ||
+    !runtime ||
+    !isAbsolute(runtime) ||
+    basename(runtime) !== 'update.mjs' ||
+    basename(dirname(runtime)) !== 'runtime' ||
+    basename(dirname(dirname(runtime))) !== 'auriga'
+  )
+    return undefined;
+  const candidate = join(dirname(runtime), 'auriga-win-helper.exe');
+  try {
+    const info = lstatSync(candidate);
+    if (!info.isFile() || info.isSymbolicLink()) return undefined;
+    return candidate;
+  } catch {
+    return undefined;
+  }
+}
+
+/** @param {string[]} args */
+function execPackagedWinHelper(args) {
+  const helper = packagedWinHelper();
+  if (!helper) return undefined;
+  try {
+    return execFileSync(helper, args, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    return undefined;
+  }
+}
 
 /** Only the directly supervised DSH process inherits the launcher's sample.
  * @param {NodeJS.ProcessEnv} env @param {number} parentPid @param {boolean} ipc */
@@ -50,6 +89,7 @@ export function hostTime() {
             process.ppid,
             typeof process.send === 'function',
           ) ??
+          execPackagedWinHelper(['boot-id']) ??
           execFileSync(
             'powershell.exe',
             [
@@ -95,18 +135,25 @@ export function assertLocalPath(path) {
   if (process.platform === 'win32' && !checkedDrives.has(current)) {
     if (!/^[A-Za-z]:\\$/.test(current))
       throw new Error('local NTFS volume required');
-    const result = execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `$taskVolume=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${current.slice(0, 2)}'"; Write-Output ($taskVolume.FileSystem+' '+$taskVolume.DriveType)`,
-      ],
-      { encoding: 'utf8', windowsHide: true, timeout: 10000 },
-    ).trim();
-    if (result !== 'NTFS 3')
-      throw new Error('fixed local NTFS volume required');
+    const helperOut = execPackagedWinHelper(['ntfs-check', current]);
+    if (helperOut !== undefined) {
+      const info = parseStrictJson(Buffer.from(helperOut));
+      if (info?.fs !== 'NTFS' || info?.type !== 3)
+        throw new Error('fixed local NTFS volume required');
+    } else {
+      const result = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `$taskVolume=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${current.slice(0, 2)}'"; Write-Output ($taskVolume.FileSystem+' '+$taskVolume.DriveType)`,
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+      ).trim();
+      if (result !== 'NTFS 3')
+        throw new Error('fixed local NTFS volume required');
+    }
     checkedDrives.add(current);
   }
   for (const part of resolve(path).slice(current.length).split(/[\\/]/)) {

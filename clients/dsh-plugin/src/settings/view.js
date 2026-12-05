@@ -33,6 +33,9 @@ const messages = {
     exportingDiagnostics: '正在生成诊断包…',
     exportedDiagnostics: '已开始下载，包编号',
     exportDiagnosticsFailed: '诊断包导出失败，请重试。',
+    copyDiagnosticSummary: '复制诊断摘要',
+    copiedDiagnosticSummary: '已复制脱敏诊断摘要到剪贴板',
+    downloadedDiagnosticSummary: '已下载脱敏诊断摘要文件',
     copy: '复制',
     copyAll: '复制全部',
     copied: '已复制',
@@ -54,6 +57,9 @@ const messages = {
     desktopConfirmationRequired:
       '更新地址尚未明确确认。请使用平台地址、IP 模式及地址确认参数重新安装 Desktop。',
     update: '更新',
+    restartToUpdate: '立即重启并更新',
+    retryUpdate: '重试更新',
+    preparingUpdate: '正在校验并预备更新…',
     checkUpdate: '检查更新',
     checkingUpdate: '正在检查…',
     upToDate: '已是最新版本',
@@ -237,6 +243,9 @@ const messages = {
     exportedDiagnostics: 'Download started. Bundle ID',
     exportDiagnosticsFailed:
       'Could not export the diagnostic bundle. Try again.',
+    copyDiagnosticSummary: 'Copy diagnostic summary',
+    copiedDiagnosticSummary: 'Sanitized diagnostic summary copied',
+    downloadedDiagnosticSummary: 'Sanitized diagnostic summary downloaded',
     copy: 'Copy',
     copyAll: 'Copy all',
     copied: 'Copied',
@@ -259,6 +268,9 @@ const messages = {
     desktopConfirmationRequired:
       'The update address needs confirmation. Reinstall Desktop with the platform address, IP mode and address confirmation parameters.',
     update: 'Update',
+    restartToUpdate: 'Restart to update',
+    retryUpdate: 'Retry update',
+    preparingUpdate: 'Verifying and preparing update…',
     checkUpdate: 'Check for updates',
     checkingUpdate: 'Checking…',
     upToDate: 'You are up to date',
@@ -1157,12 +1169,13 @@ export function createSettingsView(
   }
 
   function DesktopUpdateView(
-    /** @type {{t:typeof messages.zh,desktop:any,busy:boolean,onCheck:()=>Promise<void>,onUpdate:()=>Promise<void>,onCancel:()=>Promise<void>,onToggleEnabled:(enabled:boolean)=>Promise<void>,onToggleAutoDownload:(autoDownload:boolean)=>Promise<void>,onChangeChannel:(channel:string)=>Promise<void>}} */ {
+    /** @type {{t:typeof messages.zh,desktop:any,busy:boolean,onCheck:()=>Promise<void>,onUpdate:()=>Promise<void>,onRestart?:()=>Promise<void>,onCancel:()=>Promise<void>,onToggleEnabled:(enabled:boolean)=>Promise<void>,onToggleAutoDownload:(autoDownload:boolean)=>Promise<void>,onChangeChannel:(channel:string)=>Promise<void>}} */ {
       t,
       desktop,
       busy,
       onCheck,
       onUpdate,
+      onRestart,
       onCancel,
       onToggleEnabled,
       onToggleAutoDownload,
@@ -1179,11 +1192,23 @@ export function createSettingsView(
           : '';
     const downloading = !!desktop.downloading;
     const restartRequired = !!desktop.restartRequired;
+    const preparing =
+      !downloading &&
+      !restartRequired &&
+      (!!desktop.transferActive || (!!desktop.busy && !!availableVersion));
     const checking =
       checkingLocal ||
-      (!!desktop.busy && !downloading && !restartRequired && !availableVersion);
+      (!!desktop.busy &&
+        !downloading &&
+        !preparing &&
+        !restartRequired &&
+        !availableVersion);
     const hasUpdate =
-      !!availableVersion && !restartRequired && !desktop.busy && !downloading;
+      !!availableVersion &&
+      !restartRequired &&
+      !desktop.busy &&
+      !downloading &&
+      !preparing;
     const upToDate =
       checkedFresh &&
       !availableVersion &&
@@ -1211,8 +1236,31 @@ export function createSettingsView(
     /** @type {any} */
     let primaryAction = null;
     if (!desktop.confirmationRequired) {
-      if (downloading || restartRequired) {
+      if (restartRequired) {
+        primaryAction =
+          desktop.canRestart && onRestart
+            ? h(
+                SettingAction,
+                {
+                  primary: true,
+                  disabled: busy,
+                  onClick: () => onRestart(),
+                },
+                t.restartToUpdate,
+              )
+            : null;
+      } else if (downloading || preparing) {
         primaryAction = null;
+      } else if (desktop.error) {
+        primaryAction = h(
+          SettingAction,
+          {
+            primary: true,
+            disabled: busy,
+            onClick: () => (availableVersion ? onUpdate() : runCheck()),
+          },
+          t.retryUpdate,
+        );
       } else if (hasUpdate) {
         primaryAction = h(
           SettingAction,
@@ -1243,10 +1291,24 @@ export function createSettingsView(
     }
 
     const currentVersion = desktop.currentVersion;
+    const targetVersion =
+      (restartRequired && desktop.pendingVersion) || availableVersion || '';
     const versionLabel =
       typeof currentVersion === 'string' && currentVersion
-        ? `${t.currentVersion} v${currentVersion}`
+        ? targetVersion && targetVersion !== currentVersion
+          ? `${t.currentVersion} v${currentVersion} → v${targetVersion}`
+          : `${t.currentVersion} v${currentVersion}`
         : `${t.currentVersion} · ${t.notProvided}`;
+    const downloadPercent =
+      downloading && desktop.totalBytes > 0
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              Math.floor((100 * desktop.downloadedBytes) / desktop.totalBytes),
+            ),
+          )
+        : null;
 
     return h(
       React.Fragment,
@@ -1291,7 +1353,7 @@ export function createSettingsView(
                 tone: 'processing',
                 label:
                   t.downloadProgress +
-                  ' ' +
+                  (downloadPercent !== null ? ` ${downloadPercent}% · ` : ' ') +
                   (desktop.downloadedBytes / 1048576).toFixed(1) +
                   ' / ' +
                   (desktop.totalBytes / 1048576).toFixed(1) +
@@ -1311,6 +1373,16 @@ export function createSettingsView(
               max: desktop.totalBytes,
               value: desktop.downloadedBytes,
             }),
+          ),
+        preparing &&
+          h(
+            'div',
+            { className: 'auriga-setting-progress', role: 'status' },
+            h(StatusIndicator, {
+              tone: 'processing',
+              label: t.preparingUpdate,
+            }),
+            h('progress', null),
           ),
         desktop.phase === 'cancelled' &&
           h(StatusIndicator, { tone: 'idle', label: t.updatePaused }),
@@ -1540,11 +1612,20 @@ export function createSettingsView(
           reading = false;
         }
       };
+      const visibility =
+        typeof document !== 'undefined' && document ? document : undefined;
+      const onVisible = () => {
+        if (!visibility?.hidden) void update();
+      };
       void update();
-      const timer = setInterval(update, 5000);
+      const timer = setInterval(() => {
+        if (!visibility?.hidden) void update();
+      }, 5000);
+      visibility?.addEventListener?.('visibilitychange', onVisible);
       return () => {
         live = false;
         clearInterval(timer);
+        visibility?.removeEventListener?.('visibilitychange', onVisible);
       };
     }, [revision, locale, managed]);
     React.useEffect(() => {
@@ -2364,6 +2445,11 @@ export function createSettingsView(
                 );
                 await readState();
               }),
+            onRestart: () =>
+              run(async () => {
+                await call('auriga/settings/desktop', { action: 'restart' });
+                await readState();
+              }),
             onCancel: () =>
               run(async () => {
                 await call('auriga/settings/desktop', { action: 'cancel' });
@@ -2646,22 +2732,100 @@ export function createSettingsView(
           }),
           h(SettingRow, {
             action: h(
-              SettingAction,
-              {
-                icon: 'Download',
-                disabled: exporting || state?.exportAvailable !== true,
-                onClick: exportDiagnostics,
-              },
-              exporting ? t.exportingDiagnostics : t.exportDiagnostics,
+              'div',
+              { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+              h(
+                SettingAction,
+                {
+                  icon: 'Download',
+                  disabled: exporting || state?.exportAvailable !== true,
+                  onClick: exportDiagnostics,
+                },
+                exporting ? t.exportingDiagnostics : t.exportDiagnostics,
+              ),
+              h(
+                SettingAction,
+                {
+                  icon: 'Copy',
+                  onClick: async () => {
+                    const summary = {
+                      timestamp: new Date().toISOString(),
+                      online:
+                        typeof navigator !== 'undefined'
+                          ? navigator.onLine
+                          : null,
+                      userAgent:
+                        typeof navigator !== 'undefined'
+                          ? navigator.userAgent
+                          : null,
+                      desktop: state?.desktop
+                        ? {
+                            currentVersion:
+                              state.desktop.currentVersion ?? null,
+                            pendingVersion:
+                              state.desktop.pendingVersion ?? null,
+                            updateStage: state.desktop.phase ?? null,
+                            updateError: state.desktop.error ?? null,
+                            restartRequired: Boolean(
+                              state.desktop.restartRequired,
+                            ),
+                            canRestart: Boolean(state.desktop.canRestart),
+                          }
+                        : null,
+                      connection: state
+                        ? {
+                            platform: state.platform ?? null,
+                            reason: state.reason ?? null,
+                            brokerAvailable: state.brokerAvailable ?? null,
+                            connected: state.connected ?? null,
+                            loggedIn: state.loggedIn ?? null,
+                            lastFailure: state.lastFailure ?? null,
+                            recentEvents: Array.isArray(state.recentEvents)
+                              ? state.recentEvents.slice(0, 20)
+                              : [],
+                          }
+                        : null,
+                    };
+                    const text = JSON.stringify(summary, null, 2);
+                    try {
+                      await navigator.clipboard.writeText(text);
+                      setExportResult({
+                        failed: false,
+                        customMessage: t.copiedDiagnosticSummary,
+                      });
+                    } catch {
+                      const BlobCtor = globalThis.Blob;
+                      if (typeof BlobCtor !== 'function')
+                        throw new Error('blobUnavailable');
+                      const blob = new BlobCtor([text], {
+                        type: 'application/json',
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `auriga-diagnostic-summary-${Date.now()}.json`;
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      setExportResult({
+                        failed: false,
+                        customMessage: t.downloadedDiagnosticSummary,
+                      });
+                    }
+                  },
+                },
+                t.copyDiagnosticSummary,
+              ),
             ),
             status:
               exportResult &&
               h(
                 SettingStatus,
                 { tone: exportResult.failed ? 'error' : 'success' },
-                exportResult.failed
-                  ? t.exportDiagnosticsFailed
-                  : `${t.exportedDiagnostics} ${exportResult.bundleId}`,
+                exportResult.customMessage
+                  ? exportResult.customMessage
+                  : exportResult.failed
+                    ? t.exportDiagnosticsFailed
+                    : `${t.exportedDiagnostics} ${exportResult.bundleId}`,
               ),
           }),
         ),

@@ -39,6 +39,7 @@ type PluginOperation = {
   versionId: string;
   phase: string;
   attempt?: { index: number; total: number };
+  queued?: string[];
 };
 
 export interface InstallationSnapshot {
@@ -869,7 +870,10 @@ export class DesktopCatalog {
   }
 
   isTrackingPlugin(packageId: string) {
-    return this.pendingPlugins.has(packageId);
+    return (
+      this.pendingPlugins.has(packageId) ||
+      this.pluginOperation?.queued?.includes(packageId) === true
+    );
   }
 
   get pendingPluginResult() {

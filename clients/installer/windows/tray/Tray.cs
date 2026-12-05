@@ -375,7 +375,7 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer checkTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer pendingTimer = new System.Windows.Forms.Timer();
     Process launcher;
-    string dshUrl, platformState, platformReason, availableVersion, pendingVersion, logFile, updateStageText, updateRestartKey;
+    string dshUrl, platformState, platformReason, availableVersion, pendingVersion, notifiedPendingVersion, logFile, updateStageText, updateRestartKey;
     readonly object updateLock = new object();
     readonly object logLock = new object();
     Process updateWorker;
@@ -423,6 +423,7 @@ sealed class TrayApp : ApplicationContext
         icon.ContextMenuStrip = menu;
         menu.Opening += delegate { SyncCurrentVersionIfChanged(); UpdateMenu(); };
         icon.MouseDoubleClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenAuriga(); };
+        icon.BalloonTipClicked += delegate { if (restartRequired && !updateApplying && !restarting && !exiting) RestartForUpdate(); };
         icon.Visible = true;
         checkTimer.Tick += delegate
         {
@@ -583,6 +584,20 @@ sealed class TrayApp : ApplicationContext
         autoCheckItem.Enabled = configured;
         autoDownloadItem.Enabled = configured;
         if (!configured) checkItem.Text = "检查更新（此版本未配置更新，需手动安装新版一次）";
+        if (restartRequired && !string.IsNullOrEmpty(pendingVersion) &&
+            pendingVersion != notifiedPendingVersion && !updateApplying && !restarting && !exiting)
+        {
+            notifiedPendingVersion = pendingVersion;
+            try
+            {
+                icon.ShowBalloonTip(
+                    5000,
+                    Desktop.Brand,
+                    "新版本 v" + pendingVersion + " 已在后台准备就绪，点击此处或右键托盘重启完成更新。",
+                    ToolTipIcon.Info);
+            }
+            catch (Exception) { }
+        }
         UpdateMenu();
     }
 
@@ -690,10 +705,13 @@ sealed class TrayApp : ApplicationContext
             : running ? "运行中 · 版本 " + (Desktop.Str(info, "version") ?? "?")
             : "未运行（点“打开 Auriga”启动）";
         platformItem.Text = running ? Desktop.PlatformText(platformState, platformReason) : "平台：未运行";
-        updateItem.Visible = availableVersion != null && !updateApplying;
+        updateItem.Visible = availableVersion != null && !restartRequired && !updateApplying;
         updateItem.Text = "立即更新到 " + availableVersion;
         updateItem.Enabled = !busy && !updateApplying && !exiting;
         restartItem.Visible = (restartRequired || updateApplying || restarting) && !exiting;
+        restartItem.Font = restartRequired && !updateApplying && !restarting
+            ? new Font(menu.Font, FontStyle.Bold)
+            : menu.Font;
         if (updateApplying || restarting) restartItem.Text = "正在安装更新…（查看进度）";
         else if (!restartItem.Text.StartsWith("重试更新")) restartItem.Text = RestartMenuLabel();
         updateEnabled = ReadUpdateEnabled();
@@ -705,7 +723,12 @@ sealed class TrayApp : ApplicationContext
         pythonResetItem.Enabled = !busy && !restarting && !updateApplying && !exiting;
         exitItem.Enabled = !exiting;
         exitItem.Text = exiting ? "正在退出…" : "退出";
-        string tip = Desktop.Brand + " · " + (exiting ? "正在退出" : updateApplying || restarting ? "正在更新" : running ? (platformState == "authenticated" ? "已连接" : "运行中") : "未运行");
+        string tip = Desktop.Brand + " · " + (exiting ? "正在退出"
+            : updateApplying || restarting ? "正在更新"
+            : restartRequired && !string.IsNullOrEmpty(pendingVersion) ? "v" + pendingVersion + " 已就绪，右键重启更新"
+            : downloadingUpdate ? "正在下载更新…"
+            : running ? (platformState == "authenticated" ? "已连接" : "运行中")
+            : "未运行");
         icon.Text = tip.Substring(0, Math.Min(63, tip.Length));
     }
 

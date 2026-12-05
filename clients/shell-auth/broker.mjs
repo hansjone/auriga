@@ -556,7 +556,7 @@ export class Broker extends EventEmitter {
     };
     this.on('changed', publish);
     publish(); // listener installed before initial projection
-    const timer = setInterval(publish, 10000);
+    const timer = setInterval(publish, 30000);
     timer.unref();
     return () => {
       clearInterval(timer);

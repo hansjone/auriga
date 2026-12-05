@@ -175,7 +175,7 @@ test('desktop login prefetches after idle and replaces the scope on generation c
     const firstScope = panel.context.catalogSession;
     assert.equal(firstScope.ownerId, ownerId);
     assert.equal(firstScope.generation, generation);
-    host.expire(4000);
+    host.expire(600);
     await flush();
     assert.deepEqual(prefetched, [firstScope]);
     panel.dispatchEvent(new host.window.CustomEvent('auriga-auth-required'));
@@ -1439,7 +1439,7 @@ test('Team availability follows the live authenticated shell without reloading b
   }
 });
 
-test('authenticated sidebar warms market after four idle seconds without opening Main', async () => {
+test('authenticated sidebar warms market after short idle without opening Main', async () => {
   const scopes = [];
   let bootstraps = 0;
   const host = surfaceHost(
@@ -1469,7 +1469,7 @@ test('authenticated sidebar warms market after four idle seconds without opening
     const sidebar = host.mount('settings.launcher');
     await flush();
     assert.equal(bootstraps, 0);
-    host.expire(4000);
+    host.expire(600);
     await flush();
     assert.equal(bootstraps, 1);
     const script = host.document.querySelector('script[data-auriga-panel]');
@@ -1521,7 +1521,7 @@ test('cancelled prefetch leaves the market module loading for the foreground', a
   try {
     const sidebar = host.mount('settings.launcher');
     await flush();
-    host.expire(4000);
+    host.expire(600);
     await flush();
     const script = host.document.querySelector('script[data-auriga-panel]');
     assert.ok(script);

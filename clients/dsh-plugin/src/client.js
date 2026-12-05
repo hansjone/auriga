@@ -251,7 +251,7 @@ window.__ModuleLoader__.load({
       platformHint_connected: '平台认证有效，可使用已获授权的平台资源。',
       platformHint_degraded: '平台登录信息已保留，请检查平台连接或稍后重试。',
       platformHint_brokerUnavailable:
-        '本机暂未连上平台认证服务。可先使用本机 DSH，再重新连接。',
+        '本机平台认证服务未就绪（请查看系统托盘的平台状态提示，可能是本地凭据目录权限受限或安全软件拦截）。本机 DSH 仍可正常使用。',
       platformHint_accessDisabled:
         '平台已停用此登录来源或成员。请联系团队管理员。',
       loginBrowserHint: '请在系统浏览器完成本站登录，并核对当前设备的用户码。',
@@ -554,7 +554,7 @@ window.__ModuleLoader__.load({
       platformHint_degraded:
         'Platform sign-in is retained. Check the platform connection or retry shortly.',
       platformHint_brokerUnavailable:
-        'This client cannot reach the platform sign-in service. You can use local DSH and reconnect later.',
+        'Local platform sign-in service is unavailable (check the system tray status for permission or security software issues). Local DSH remains available.',
       platformHint_accessDisabled:
         'The platform disabled this member or sign-in method. Contact your team administrator.',
       loginLinking: 'Connecting to the platform. Please wait.',
@@ -620,8 +620,8 @@ window.__ModuleLoader__.load({
       gotoOverview: 'Go to Overview',
     };
     const css = `
-:where(.auriga-shell,.auriga-login-modal,.auriga-launcher-root){--auriga-line:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 36%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 50%,var(--dsw-alias-bg-layer-1,Canvas))}
-.auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(320px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 0 0 100vmax #0006}
+:where(.auriga-shell,.auriga-login-modal,.auriga-launcher-root){--auriga-line:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 16%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 28%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-radius-sm:6px;--auriga-radius-md:8px;--auriga-radius-lg:12px;--auriga-radius-xl:16px;--auriga-shadow-card:0 2px 10px rgba(0,0,0,.04);--auriga-shadow-float:0 12px 32px rgba(0,0,0,.14)}
+.auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(368px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--auriga-line);border-radius:16px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 20px 48px rgba(0,0,0,.22),0 0 0 100vmax rgba(0,0,0,.42)}
 
 .auriga-shell{box-sizing:border-box;color:var(--dsw-alias-label-primary,inherit);font:inherit;min-width:0}
 .auriga-shell button:not(.auriga-host-control,.auriga-nav-item,.auriga-nav-toggle,.auriga-settings-nav-item,.auriga-setting-icon-btn,.auriga-setting-switch,.auriga-setting-action,.auriga-tabs button,.auriga-tabs-fallback button,.auriga-login-switch,.auriga-login-skip,.auriga-login-link,.auriga-login-close,.auriga-login-uac-refresh){font:inherit;padding:5px 10px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);cursor:pointer}
@@ -632,7 +632,9 @@ window.__ModuleLoader__.load({
 .auriga-settings{box-sizing:border-box;height:100%;min-height:0;padding:0;font-size:14px;line-height:1.5;display:flex;flex-direction:column;overflow:hidden}
 .auriga-settings>h2{font-size:22px;font-weight:600;margin:0 0 8px;padding:16px 24px 0;flex:none}
 .auriga-settings-shell{flex:1;min-height:0;display:flex;overflow:hidden}
-.auriga-settings-nav{box-sizing:border-box;flex:none;width:176px;height:100%;overflow:auto;padding:12px 8px;border:0;border-inline-end:1px solid var(--auriga-line);background:transparent}
+.auriga-settings-nav{box-sizing:border-box;flex:none;width:188px;height:100%;overflow:auto;padding:12px 10px;border:0;border-inline-end:1px solid var(--auriga-line);background:transparent}
+.auriga-settings-search{box-sizing:border-box;width:100%;height:32px;margin:0 0 12px;padding:0 10px;border:1px solid var(--auriga-line);border-radius:var(--auriga-radius-md);background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:12.5px;transition:border-color .15s ease,box-shadow .15s ease}
+.auriga-settings-search:focus{outline:none;border-color:var(--dsw-alias-state-business-primary,currentColor);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#1f6feb) 18%,transparent)}
 .auriga-settings-nav-group{margin-bottom:16px}
 .auriga-settings-nav-group-label{padding:4px 10px 8px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));text-transform:uppercase}
 .auriga-settings-nav-item{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;height:36px;margin:0 0 2px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:13px;text-align:start;cursor:pointer}
@@ -712,7 +714,10 @@ window.__ModuleLoader__.load({
 .auriga-setting-status{margin:8px 0;font-size:12px;color:var(--dsw-alias-label-secondary,inherit);overflow-wrap:anywhere}
 .auriga-setting-status.is-error{color:var(--dsw-alias-state-error-label,var(--dsw-alias-state-error-primary,inherit))}
 .auriga-setting-status.is-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,inherit))}
-.auriga-status-indicator{display:inline-flex;align-items:center;gap:6px;min-height:28px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
+.auriga-status-indicator{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:2px 10px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 5%,transparent);font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
+.auriga-status-indicator.is-success{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 12%,transparent)}
+.auriga-status-indicator.is-warn,.auriga-status-indicator.is-processing{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 12%,transparent)}
+.auriga-status-indicator.is-error{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 12%,transparent)}
 .auriga-status-indicator-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,currentColor))}
 .auriga-status-indicator-label{line-height:1.3}
 .auriga-status-indicator.is-success{color:var(--dsw-alias-state-success-label,var(--dsw-alias-label-secondary,inherit))}
@@ -742,7 +747,8 @@ window.__ModuleLoader__.load({
 .auriga-consent-settings{display:flex;flex-direction:column;gap:0;min-width:0}
 .auriga-consent-settings>.auriga-settings-card{margin-bottom:24px}
 .auriga-consent-settings>.auriga-settings-card:last-child{margin-bottom:0}
-.auriga-consent-list-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:0;border-bottom:1px solid var(--auriga-line);cursor:pointer;list-style:none}
+.auriga-consent-list-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:8px 10px;margin:0 -10px;border-radius:var(--auriga-radius-md);border-bottom:1px solid var(--auriga-line);cursor:pointer;list-style:none;transition:background-color .15s ease}
+.auriga-consent-list-entry:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.08))}
 .auriga-consent-list-entry:last-of-type{border-bottom:0}
 .auriga-consent-list-entry-meta{min-width:0;display:flex;flex-direction:column;gap:2px}
 .auriga-consent-list-entry-title{font-size:14px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}
@@ -776,7 +782,8 @@ window.__ModuleLoader__.load({
 button.auriga-sidebar-update{cursor:pointer}
 button.auriga-sidebar-update:hover{background:color-mix(in srgb,var(--auriga-update-color) 16%,transparent)}
 button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outline-offset:2px}
-.auriga-sidebar-update[data-error]{--auriga-update-color:var(--dsw-alias-label-secondary,CanvasText)}
+.auriga-sidebar-update[data-ready]{--auriga-update-color:var(--dsw-alias-state-success-primary,#5f8f6a);border-color:color-mix(in srgb,var(--auriga-update-color) 48%,transparent);background:color-mix(in srgb,var(--auriga-update-color) 14%,transparent);font-weight:500}
+.auriga-sidebar-update[data-error]{--auriga-update-color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-secondary,CanvasText))}
 .auriga-sidebar-update[data-collapsed]{width:36px;max-width:none;padding:0}
 .auriga-sidebar-update-label{overflow:hidden;text-overflow:ellipsis}
 .auriga-sidebar-update-spinner{box-sizing:border-box;width:12px;height:12px;flex:none;border:1px solid currentColor;border-right-color:transparent;border-radius:50%;animation:auriga-sidebar-update-spin 1s linear infinite}
@@ -796,7 +803,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-platform-address .auriga-setting-input{padding-inline-start:36px}
 .auriga-platform-card-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px}
 .auriga-platform-card .auriga-setting-status{margin:12px 0 0}
-.auriga-settings-card{box-sizing:border-box;margin:0 0 24px;padding:20px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent))}
+.auriga-settings-card{box-sizing:border-box;margin:0 0 20px;padding:20px 22px;border:1px solid var(--auriga-line);border-radius:var(--auriga-radius-lg);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent));box-shadow:var(--auriga-shadow-card);transition:border-color .15s ease}
 .auriga-settings-card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}
 .auriga-settings-card-header>.auriga-setting-action,.auriga-settings-card-header>.auriga-status-indicator{flex:none;margin-top:0}
 .auriga-settings-card-brand{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1}
@@ -867,17 +874,22 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-nav-item{position:relative;flex-direction:column;gap:4px;min-height:52px;padding:8px 4px;text-align:center}
 .auriga-app[data-nav-expanded=true] .auriga-nav-item{flex-direction:row;justify-content:flex-start;gap:10px;min-height:36px;height:36px;padding:0 10px;text-align:start}
 .auriga-nav-item:hover,.auriga-nav-toggle:hover{background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-label-primary,inherit)}
-.auriga-nav-item[aria-current=page]{background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary,inherit))}
+.auriga-nav-item[aria-current=page]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#1f6feb) 10%,var(--dsw-alias-bg-layer-2,transparent));color:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary,inherit))}
+.auriga-nav-item[aria-current=page]::before{content:"";position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);width:3px;height:18px;border-radius:0 3px 3px 0;background:var(--dsw-alias-state-business-primary,currentColor)}
 .auriga-nav-item[aria-current=page] .auriga-nav-label{color:inherit;font-weight:600}
 .auriga-nav-item:disabled{opacity:.45;cursor:default}
 .auriga-nav-icon{display:inline-flex;flex:none;width:20px;height:20px;align-items:center;justify-content:center}
 .auriga-nav-label{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.2;color:inherit}
 .auriga-app[data-nav-expanded=true] .auriga-nav-label{font-size:13px;line-height:1.3}
-.auriga-nav-badge{position:absolute;top:4px;inset-inline-end:4px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--dsw-alias-state-business-primary,currentColor);color:var(--dsw-alias-bg-layer-1,Canvas);font-size:10px;line-height:16px;font-weight:600}
+.auriga-nav-badge{position:absolute;top:4px;inset-inline-end:4px;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-business-primary,currentColor);color:var(--dsw-alias-bg-layer-1,Canvas);font-size:10px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums}
 .auriga-app[data-nav-expanded=true] .auriga-nav-badge{position:static;margin-inline-start:auto}
 .auriga-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .auriga-main-body{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;padding:20px 24px 0}
-.auriga-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,transparent);font-size:13px;flex:none;margin:12px 24px 0}
+@keyframes auriga-toast-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
+.auriga-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--auriga-line);border-inline-start:3px solid var(--dsw-alias-state-business-primary,#1f6feb);border-radius:var(--auriga-radius-md);background:var(--dsw-alias-bg-layer-2,Canvas);box-shadow:var(--auriga-shadow-card);font-size:13px;flex:none;margin:12px 24px 0;animation:auriga-toast-in .18s ease-out}
+.auriga-banner[data-level=success]{border-inline-start-color:var(--dsw-alias-state-success-primary,#16a34a)}
+.auriga-banner[data-level=warning]{border-inline-start-color:var(--dsw-alias-state-warn-primary,#d97706)}
+.auriga-banner[data-level=error]{border-inline-start-color:var(--dsw-alias-state-error-primary,#dc2626)}
 .auriga-main>.auriga-banner{margin-inline:24px}
 .auriga-tabs-scroll{box-sizing:border-box;flex:none;min-width:0;width:100%;overflow-x:auto}
 .auriga-tabs{box-sizing:border-box;min-width:max-content;width:100%;white-space:nowrap}
@@ -895,19 +907,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-overview-welcome-title{margin:0;font-size:28px;font-weight:650;letter-spacing:-.02em;line-height:1.25;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-welcome-tagline{margin:8px 0 0;font-size:14px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-avatar-image{display:grid;place-items:center;position:relative;width:100%;height:100%;border-radius:inherit;overflow:hidden}.auriga-avatar-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.auriga-overview-welcome-avatar{flex:none;width:48px;height:48px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-primary,inherit);font-size:18px;font-weight:600}
+.auriga-overview-welcome-avatar{flex:none;width:48px;height:48px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--auriga-line);background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-primary,inherit);font-size:18px;font-weight:600}
 .auriga-overview-status{display:flex;flex-direction:column;gap:12px;min-width:0}
-.auriga-overview-status-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;min-width:0}
-.auriga-overview-status-item{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.auriga-overview-status-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;min-width:0}
+.auriga-overview-status-item{display:inline-flex;align-items:center;gap:8px;min-width:0;padding:6px 12px;border:1px solid var(--auriga-line);border-radius:999px;background:var(--dsw-alias-bg-layer-2,transparent)}
 .auriga-overview-status-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-tertiary,currentColor)}
 .auriga-overview-status-dot.is-success{background:var(--dsw-alias-state-success-primary,#5f8f6a)}
 .auriga-overview-status-dot.is-processing,.auriga-overview-status-dot.is-warn{background:var(--dsw-alias-state-warn-primary,currentColor)}
+.auriga-overview-status-dot.is-processing{animation:auriga-dot-pulse 1.4s ease-in-out infinite}
+@keyframes auriga-dot-pulse{0%,100%{opacity:.4}50%{opacity:1}}
 .auriga-overview-status-dot.is-error{background:var(--dsw-alias-state-error-primary,currentColor)}
 .auriga-overview-status-dot.is-idle{background:var(--dsw-alias-label-tertiary,currentColor)}
 .auriga-overview-status-copy{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
 .auriga-overview-status-label{font-size:13px;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-overview-status-detail{font-size:13px;color:var(--dsw-alias-label-primary,inherit)}
-.auriga-overview-status-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--auriga-line);border-radius:10px;background:var(--dsw-alias-bg-layer-2,transparent)}
+.auriga-overview-status-detail{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,inherit)}
+.auriga-overview-status-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--auriga-line);border-inline-start:3px solid var(--dsw-alias-state-warn-primary,currentColor);border-radius:10px;background:var(--dsw-alias-bg-layer-2,transparent)}
 .auriga-overview-status-alert p{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-overview-status-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .auriga-overview-notifications{display:flex;flex-direction:column;gap:8px}
@@ -918,11 +932,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-overview-section-title{margin:0;font-size:16px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-capabilities{display:flex;flex-direction:column;gap:14px;min-width:0}
 .auriga-overview-capability-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px}
-.auriga-overview-capability{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;min-height:132px;padding:16px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent));color:inherit;font:inherit;text-align:start;cursor:pointer}
-.auriga-overview-capability:hover{border-color:var(--auriga-line-strong);background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2,transparent))}
+.auriga-overview-capability{box-sizing:border-box;display:flex;flex-direction:column;gap:10px;min-height:132px;padding:16px;border:1px solid var(--auriga-line);border-radius:12px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,transparent));color:inherit;font:inherit;text-align:start;cursor:pointer;transition:border-color .15s ease,background-color .15s ease,transform .15s ease,box-shadow .15s ease}
+.auriga-overview-capability:hover{border-color:var(--auriga-line-strong);background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2,transparent));transform:translateY(-1px)}
+.auriga-overview-capability:hover .auriga-overview-capability-arrow{transform:translateX(2px);color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-capability-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .auriga-overview-capability-icon{flex:none;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-overview-capability-arrow{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}
+.auriga-overview-capability-arrow{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));transition:transform .15s ease,color .15s ease}
 .auriga-overview-capability-title{font-size:15px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-overview-capability-desc{margin:0;font-size:13px;line-height:1.45;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-overview-activity{display:flex;flex-direction:column;gap:12px;min-width:0}
@@ -962,7 +977,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,inherit))!important}
 .auriga-muted{color:var(--dsw-alias-label-tertiary,inherit)!important}
 .auriga-ref{font-size:11px;color:var(--dsw-alias-label-tertiary,inherit)}
-.auriga-blocked{max-width:560px;margin:32px 0;display:flex;flex-direction:column;gap:10px}
+.auriga-blocked{max-width:520px;margin:32px auto;padding:24px 26px;border:1px solid var(--auriga-line);border-radius:var(--auriga-radius-lg);background:var(--dsw-alias-bg-layer-2,transparent);box-shadow:var(--auriga-shadow-card);display:flex;flex-direction:column;gap:12px}
 .auriga-blocked p{margin:0;color:var(--dsw-alias-label-secondary,inherit);font-size:13px}
 .auriga-blocked button{align-self:flex-start}
 .auriga-brand-name{display:inline-flex;align-items:baseline;font-size:16px;font-weight:700;letter-spacing:.02em;color:var(--dsw-alias-label-primary,inherit);white-space:nowrap}
@@ -1002,43 +1017,50 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-memory-summary strong{font-variant-numeric:tabular-nums}
 @container (max-width:560px){.auriga-memory-content .auriga-setting-row{flex-direction:column;align-items:stretch;gap:8px}.auriga-memory-content .auriga-setting-row-control{justify-content:flex-start}}
 
-.auriga-platform-login-dialog{width:min(320px,calc(100vw - 32px));max-width:calc(100vw - 32px);border-radius:12px}
-.auriga-login-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:2px}
-.auriga-login-title{margin:0;font-size:15px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary,inherit);text-align:left}
-.auriga-login-close{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:18px;line-height:1;cursor:pointer}
+@keyframes auriga-qr-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.auriga-platform-login-dialog{width:min(368px,calc(100vw - 32px));max-width:calc(100vw - 32px);border-radius:16px;box-shadow:0 20px 48px rgba(0,0,0,.18)}
+.auriga-login-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.auriga-login-title{margin:0;font-size:16px;font-weight:600;letter-spacing:-.01em;line-height:1.35;color:var(--dsw-alias-label-primary,inherit);text-align:left}
+.auriga-login-close{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:18px;line-height:1;cursor:pointer;transition:background-color .15s ease,color .15s ease}
 .auriga-login-close:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,inherit)}
 .auriga-login-content{display:flex;flex-direction:column;gap:14px;min-width:0}
-.auriga-login-stage{min-height:220px;display:flex;flex-direction:column;justify-content:center;min-width:0}
-.auriga-login-content .auriga-login-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none;gap:10px}
-.auriga-login-uac-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;width:100%;min-height:220px}
-.auriga-login-uac-frame{box-sizing:border-box;position:relative;width:160px;height:160px;flex:none;display:flex;align-items:center;justify-content:center;background:#fff;overflow:hidden}
-.auriga-login-uac-frame svg{display:block}
-.auriga-login-uac-placeholder{width:100%;height:100%;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,rgba(128,128,128,.12)) 80%,#fff)}
-.auriga-login-uac-refresh{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:100%;height:100%;margin:0;padding:0;border:0;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2,rgba(128,128,128,.1)) 70%,#fff);color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1.35;cursor:pointer}
-.auriga-login-uac-refresh:hover{color:var(--dsw-alias-label-primary,inherit)}
+.auriga-login-stage{min-height:248px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.auriga-login-content .auriga-login-card{margin:0;padding:0;border:0;background:transparent;box-shadow:none;gap:12px}
+.auriga-login-uac-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;width:100%;min-height:248px;padding:4px 0}
+.auriga-login-uac-frame{box-sizing:border-box;position:relative;width:184px;height:184px;padding:12px;flex:none;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 12%,transparent);border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,.07);overflow:hidden;transition:border-color .2s ease,box-shadow .2s ease}
+.auriga-login-uac-frame[data-state="scanned"],.auriga-login-uac-frame[data-state="verifying"]{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 55%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 18%,transparent),0 6px 20px rgba(0,0,0,.06)}
+.auriga-login-uac-frame svg{display:block;width:100%;height:100%}
+.auriga-login-uac-placeholder{width:100%;height:100%;border-radius:8px;background:linear-gradient(90deg,rgba(128,128,128,.08) 25%,rgba(128,128,128,.16) 50%,rgba(128,128,128,.08) 75%);background-size:200% 100%;animation:auriga-qr-shimmer 1.4s ease-in-out infinite}
+.auriga-login-uac-refresh{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:100%;height:100%;margin:0;padding:12px;border:0;border-radius:10px;background:rgba(15,23,42,.04);color:#334155;font:inherit;font-size:13px;font-weight:500;line-height:1.35;cursor:pointer;transition:background-color .15s ease,color .15s ease}
+.auriga-login-uac-refresh svg{width:22px;height:22px;transition:transform .25s ease}
+.auriga-login-uac-refresh:hover{background:rgba(15,23,42,.08);color:#0f172a}
+.auriga-login-uac-refresh:hover svg{transform:rotate(90deg)}
 .auriga-login-uac-refresh:disabled{opacity:.6;cursor:default}
-.auriga-login-uac-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;font-size:12px;font-weight:500;line-height:1.4;background:rgba(255,255,255,.92);color:#111}
-.auriga-login-ttl{width:160px;height:2px;border-radius:1px;background:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 12%,transparent);overflow:hidden}
-.auriga-login-ttl>span{display:block;height:100%;border-radius:inherit;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary,#4a7c9b)) 55%,transparent);transform-origin:left center;transition:transform .2s linear}
-.auriga-login-uac-caption,.auriga-login-uac-ttl{margin:0;font-size:12px;font-weight:400;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-login-error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit);text-align:center;max-width:240px}
-.auriga-login-card .auriga-scan{display:flex;flex-direction:column;align-items:center;gap:12px;width:100%}
+.auriga-login-uac-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:14px;text-align:center;font-size:13px;font-weight:600;line-height:1.45;background:rgba(255,255,255,.88);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#0f172a}
+.auriga-login-ttl{width:184px;height:3px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 10%,transparent);overflow:hidden}
+.auriga-login-ttl>span{display:block;height:100%;border-radius:inherit;background:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary,#1f6feb));transform-origin:left center;transition:transform .2s linear}
+.auriga-login-uac-caption{margin:0;font-size:13px;font-weight:500;line-height:1.45;color:var(--dsw-alias-label-primary,inherit)}
+.auriga-login-uac-ttl{margin:-4px 0 0;font-size:12px;font-weight:400;line-height:1.4;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}
+.auriga-login-error{margin:0;padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 10%,transparent);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,inherit);text-align:center;max-width:296px}
+.auriga-login-card .auriga-scan{display:flex;flex-direction:column;align-items:center;gap:14px;width:100%}
 .auriga-login-card .auriga-qr{align-self:center;width:auto;height:auto;margin:0;border:0;border-radius:0;overflow:visible;background:transparent;display:flex;flex-direction:column;align-items:center}
-.auriga-login-card .auriga-qr-frame{position:relative;display:inline-flex;padding:0;border-radius:0;background:#fff;border:0;overflow:hidden}
+.auriga-login-card .auriga-qr-frame{position:relative;display:inline-flex;padding:12px;border-radius:14px;background:#fff;border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 12%,transparent);box-shadow:0 6px 20px rgba(0,0,0,.07);overflow:hidden}
 .auriga-login-card .auriga-qr svg{display:block}
-.auriga-login-card .auriga-qr figcaption{position:static;margin-top:8px;padding:0;text-align:center;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:12px}
-.auriga-login-card .auriga-qr .auriga-qr-overlay{position:absolute;inset:0;margin:0;border-radius:0;background:rgba(255,255,255,.92);color:#111}
+.auriga-login-card .auriga-qr figcaption{position:static;margin-top:10px;padding:0;text-align:center;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font-size:12px}
+.auriga-login-card .auriga-qr .auriga-qr-overlay{position:absolute;inset:0;margin:0;border-radius:14px;background:rgba(255,255,255,.88);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#0f172a;font-size:13px;font-weight:600}
 .auriga-login-card .auriga-scan form{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:10px}
 .auriga-login-card .auriga-scan form h4{margin:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}
 .auriga-login-card .auriga-scan form label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
-.auriga-login-card .auriga-scan form input:not([type=checkbox]),.auriga-login-card .auriga-scan form select{box-sizing:border-box;width:100%;padding:7px 10px;border:1px solid var(--auriga-line);border-radius:6px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px}
-.auriga-login-card .auriga-scan form button[type=submit]{width:100%;min-height:34px;margin-top:2px;border-radius:6px;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,transparent));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,inherit);font-weight:500}
-.auriga-login-card>.auriga-actions{justify-content:center;margin-top:2px}
+.auriga-login-card .auriga-scan form input:not([type=checkbox]),.auriga-login-card .auriga-scan form select{box-sizing:border-box;width:100%;padding:8px 11px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;transition:border-color .15s ease,box-shadow .15s ease}
+.auriga-login-card .auriga-scan form input:not([type=checkbox]):focus,.auriga-login-card .auriga-scan form select:focus{outline:none;border-color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary,#1f6feb));box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary,#1f6feb)) 20%,transparent)}
+.auriga-login-card .auriga-scan form button[type=submit]{width:100%;min-height:38px;margin-top:4px;border-radius:8px;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,transparent));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,inherit);font-weight:500;cursor:pointer;transition:filter .15s ease}
+.auriga-login-card .auriga-scan form button[type=submit]:hover:not(:disabled){filter:brightness(1.06)}
+.auriga-login-card>.auriga-actions{justify-content:center;margin-top:4px}
 .auriga-login-switch-wrap{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
-.auriga-login-footer{display:flex;align-items:center;justify-content:center;gap:8px;padding-top:2px}
+.auriga-login-footer{display:flex;align-items:center;justify-content:center;gap:6px;padding-top:10px;border-top:1px solid var(--auriga-line)}
 .auriga-login-footer-sep{width:1px;height:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 18%,transparent);flex:none}
-.auriga-login-link,.auriga-login-switch,.auriga-login-skip{margin:0;padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:color .15s ease}
-.auriga-login-link:hover,.auriga-login-switch:hover,.auriga-login-skip:hover{color:var(--dsw-alias-label-secondary,inherit)}
+.auriga-login-link,.auriga-login-switch,.auriga-login-skip{margin:0;padding:4px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:background-color .15s ease,color .15s ease}
+.auriga-login-link:hover,.auriga-login-switch:hover,.auriga-login-skip:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1));color:var(--dsw-alias-label-primary,inherit)}
 .auriga-login-link:disabled,.auriga-login-switch:disabled,.auriga-login-skip:disabled{opacity:.5;cursor:default}
 `;
     function failure(reason = 'unavailable') {
@@ -2943,11 +2965,25 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   updating = false;
                 }
               };
-              void refresh();
-              const timer = setInterval(refresh, 2000);
+              let timer;
+              const nextDelay = () =>
+                desktopSnapshot?.downloading ||
+                desktopSnapshot?.transferActive ||
+                desktopSnapshot?.busy ||
+                desktopSnapshot?.action
+                  ? 1000
+                  : 15000;
+              const schedule = () => {
+                if (controller.signal.aborted || disposed) return;
+                timer = setTimeout(async () => {
+                  await refresh();
+                  schedule();
+                }, nextDelay());
+              };
+              void refresh().finally(schedule);
               desktopPolling = () => {
                 controller.abort();
-                clearInterval(timer);
+                clearTimeout(timer);
               };
             }
             return () => {
@@ -3061,7 +3097,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               if (prefetchController === controller)
                 prefetchController = undefined;
             }
-          }, 4000);
+          }, 600);
         };
         const destroyPanelState = () => {
           cancelCatalogWarmup();
@@ -3451,13 +3487,43 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           [uacStatusPath]: createStatusChannel(uacStatusPath),
         };
         effect(() => {
+          let lastOnlineReconnect = 0;
           const changed = () => {
             for (const channel of Object.values(statusChannels))
               channel.visibility();
           };
+          const onOnline = () => {
+            for (const channel of Object.values(statusChannels))
+              channel.invalidate(false);
+            const currentShell = statusChannels[shellStatusPath]?.get?.().value;
+            const now = Date.now();
+            if (
+              now - lastOnlineReconnect > 5000 &&
+              currentShell &&
+              (currentShell.platform === 'unreachable' ||
+                currentShell.recovering ||
+                (currentShell.loggedIn && !currentShell.connected))
+            ) {
+              lastOnlineReconnect = now;
+              void fetch(localURL('auriga/shell/command'), {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  ...(currentShell.csrf
+                    ? { 'x-auriga-csrf': currentShell.csrf }
+                    : {}),
+                },
+                body: JSON.stringify({ action: 'reconnect' }),
+              })
+                .then(() => statusChannels[shellStatusPath]?.read?.())
+                .catch(() => {});
+            }
+          };
           document.addEventListener('visibilitychange', changed);
+          window.addEventListener('online', onOnline);
           return () => {
             document.removeEventListener('visibilitychange', changed);
+            window.removeEventListener('online', onOnline);
             for (const channel of Object.values(statusChannels))
               channel.dispose();
           };
@@ -6377,13 +6443,35 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   if (!cancelled) setInboxBadge(0);
                 });
             };
+            const onVis = () => {
+              if (!document.hidden) refreshBadge();
+            };
             refreshBadge();
-            const timer = setInterval(refreshBadge, 15000);
+            const timer = setInterval(() => {
+              if (!document.hidden) refreshBadge();
+            }, 15000);
+            document.addEventListener('visibilitychange', onVis);
             return () => {
               cancelled = true;
               clearInterval(timer);
+              document.removeEventListener('visibilitychange', onVis);
             };
           }, [tab]);
+          React.useEffect(() => {
+            const onKeyDown = (event) => {
+              if (
+                (event.metaKey || event.ctrlKey) &&
+                !event.shiftKey &&
+                !event.altKey &&
+                event.key === ','
+              ) {
+                event.preventDefault();
+                setTab('settings');
+              }
+            };
+            window.addEventListener('keydown', onKeyDown);
+            return () => window.removeEventListener('keydown', onKeyDown);
+          }, []);
           const toggleNavExpanded = () => {
             setNavExpanded((current) => {
               const next = !current;
@@ -6391,11 +6479,34 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               return next;
             });
           };
+          const triggerDirectLogin = (mode) => {
+            if (!openPlatformLogin(mode))
+              notify({
+                level: 'warning',
+                message: t('loginEntryUnavailable'),
+              });
+          };
           const gotoOverview = h(
             Action,
             { onClick: () => setTab('overview') },
             t('gotoOverview'),
           );
+          const directLoginActions =
+            local && platform.kind !== 'unconfigured'
+              ? h(
+                  'div',
+                  { className: 'auriga-actions' },
+                  h(
+                    Action,
+                    {
+                      primary: true,
+                      onClick: () => triggerDirectLogin(),
+                    },
+                    t('platformLogin'),
+                  ),
+                  gotoOverview,
+                )
+              : gotoOverview;
           const platformBlocked = () => {
             if (local && shell?.automaticPlatformLink)
               return h(Blocked, {
@@ -6419,12 +6530,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     ? 'platformHint_accessDisabled'
                     : 'overviewLocalOnly',
                 ),
+                action: directLoginActions,
               });
             return h(Blocked, {
               tone: platform.tone,
               title: t('platform_' + platform.kind),
               detail: t('platformNeeded'),
-              action: gotoOverview,
+              action: directLoginActions,
             });
           };
           const panel = (id, ...children) =>
@@ -6497,9 +6609,30 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 !showMinePanel &&
                 phase.status === 'ready' &&
                 h(
-                  'p',
-                  { className: 'auriga-muted' },
-                  t('platformManagementOffline'),
+                  'div',
+                  {
+                    className: 'auriga-row',
+                    style: {
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      marginTop: '8px',
+                    },
+                  },
+                  h(
+                    'p',
+                    { className: 'auriga-muted', style: { margin: 0 } },
+                    t('platformManagementOffline'),
+                  ),
+                  local &&
+                    platform.kind !== 'unconfigured' &&
+                    h(
+                      Action,
+                      {
+                        primary: true,
+                        onClick: () => triggerDirectLogin(),
+                      },
+                      t('platformLogin'),
+                    ),
                 ),
               phase.status !== 'ready'
                 ? resourceTab &&
@@ -7034,18 +7167,31 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   : desktop.available
                     ? 'update'
                     : 'check';
+              const targetVer =
+                (ready && desktop.pendingVersion) ||
+                (typeof desktop.available?.version === 'string'
+                  ? desktop.available.version
+                  : typeof desktop.available === 'string'
+                    ? desktop.available
+                    : '');
               const title = working
-                ? label
+                ? percentage !== undefined
+                  ? `${label} ${percentage}%`
+                  : label
                 : ready && !desktop.canRestart
                   ? t('updateReopen')
                   : failed
                     ? t('updateFailed')
-                    : label;
+                    : targetVer
+                      ? `v${targetVer} · ${label}`
+                      : label;
               return h(
                 action ? 'button' : 'span',
                 {
                   className: 'auriga-sidebar-update',
                   'data-collapsed': !wide || undefined,
+                  'data-ready':
+                    !working && ready && desktop.canRestart ? true : undefined,
                   'data-error': !working && failed ? true : undefined,
                   title,
                   'aria-label': label,

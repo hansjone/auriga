@@ -109,7 +109,7 @@ export function skillPathValid(path) {
       )
   );
 }
-/** @param {Record<string,Buffer>} files @param {{name:string,description:string}} expected */
+/** @param {Record<string,Buffer>} files @param {{name:string,description:string|{en:string,'zh-CN'?:string}}} expected */
 function validateFiles(files, expected) {
   const seen = new Set();
   let total = 0;
@@ -127,11 +127,15 @@ function validateFiles(files, expected) {
   }
   if (!files['SKILL.md'] || seen.size > 512) refuse('common.validation_failed');
   const meta = validatePrivateSkill(decoder.decode(files['SKILL.md']));
-  if (meta.name !== expected.name || meta.description !== expected.description)
+  const expectedDescription =
+    typeof expected.description === 'string'
+      ? expected.description
+      : expected.description?.en;
+  if (meta.name !== expected.name || meta.description !== expectedDescription)
     refuse('common.validation_failed');
 }
 /** Strict text-only USTAR; no extraction until every member was validated.
- * @param {Buffer} archive @param {{name:string,description:string}} expected */
+ * @param {Buffer} archive @param {{name:string,description:string|{en:string,'zh-CN'?:string}}} expected */
 export function unpackSkill(archive, expected) {
   if (!archive.length || archive.length > 5242880)
     refuse('common.validation_failed');

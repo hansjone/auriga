@@ -117,6 +117,19 @@ export function validatePrivateSkill(source) {
   return {
     name: /** @type {string} */ (fields.name),
     description: /** @type {string} */ (fields.description),
+    ...(Object.hasOwn(fields, 'whenToUse')
+      ? { whenToUse: /** @type {string} */ (fields.whenToUse) }
+      : {}),
+    ...(Object.hasOwn(fields, 'disable-model-invocation')
+      ? {
+          'disable-model-invocation': /** @type {boolean} */ (
+            fields['disable-model-invocation']
+          ),
+        }
+      : {}),
+    ...(Object.hasOwn(fields, 'user-invocable')
+      ? { 'user-invocable': /** @type {boolean} */ (fields['user-invocable']) }
+      : {}),
   };
 }
 

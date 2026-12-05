@@ -59,7 +59,10 @@ test('diagnostics shows paths, recent failures and export loading, success and e
   const download = Promise.withResolvers();
   const previousDocument = globalThis.document;
   globalThis.document = {
+    hidden: false,
     body: { append() {} },
+    addEventListener() {},
+    removeEventListener() {},
     execCommand() {
       return true;
     },
@@ -143,6 +146,7 @@ test('diagnostics shows paths, recent failures and export loading, success and e
     nodes(tree).find(
       (node) => node.type === 'button' && text(node).trim() === label,
     );
+  assert.ok(action(tree, 'Copy diagnostic summary'));
   const exporting = action(tree, 'Export diagnostic bundle').props.onClick();
   assert.equal(
     action(diagnostics(), 'Preparing diagnostic bundle…').props.disabled,

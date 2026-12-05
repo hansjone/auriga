@@ -262,14 +262,20 @@ export function resourceHost(ctx) {
           profile &&
           isAbsolute(profile)
         ) {
-          const manifest = parseStrictJson(
-            readFileSync(join(profile, 'package.json')),
-          );
+          let manifest;
+          try {
+            manifest = parseStrictJson(
+              readFileSync(join(profile, 'package.json')),
+            );
+          } catch (error) {
+            if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
+          }
           if (
-            !manifest ||
-            typeof manifest !== 'object' ||
-            Array.isArray(manifest) ||
-            Object.hasOwn(manifest.dependencies ?? {}, name)
+            manifest !== undefined &&
+            (!manifest ||
+              typeof manifest !== 'object' ||
+              Array.isArray(manifest) ||
+              Object.hasOwn(manifest.dependencies ?? {}, name))
           )
             return { state: 'unknown' };
         }

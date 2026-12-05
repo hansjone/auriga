@@ -1,10 +1,17 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Broker } from './broker.mjs';
 import { createPlatform, trustedConfig } from './platform.mjs';
-import { Vault, safePath, privateDirectory } from './vault.mjs';
+import {
+  Vault,
+  safePath,
+  privateDirectory,
+  resolvePrivateDirectory,
+} from './vault.mjs';
 import { valid } from './schema.mjs';
 import { createLoopback } from './loopback.mjs';
 import { startIpc } from './ipc.mjs';
@@ -64,15 +71,65 @@ export async function startDesktopAuth({
   let broker, ipc, loopback, business;
   let stage = 'binding';
   try {
-    const originFile = safePath(join(root, 'desktop-origin.json'));
+    const canonicalBase = (dir) => {
+      if (process.platform !== 'linux') return dir;
+      try {
+        return existsSync(dir) ? realpathSync(dir) : dir;
+      } catch {
+        return dir;
+      }
+    };
+    const effectiveRoot = canonicalBase(root);
+    const effectiveDataHome = canonicalBase(dataHome);
+    const originFile = safePath(join(effectiveRoot, 'desktop-origin.json'));
     if (!existsSync(originFile)) return undefined;
     const installation = JSON.parse(readFileSync(originFile, 'utf8'));
     const origin = installation.origin;
     const helper = shellHelperPath();
+    const installHash = createHash('sha256')
+      .update(resolve(effectiveRoot))
+      .digest('hex')
+      .slice(0, 16);
+    const fallbackBases = [];
+    if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+      fallbackBases.push(
+        join(
+          process.env.LOCALAPPDATA,
+          'Auriga DSH',
+          'shell-auth-local',
+          installHash,
+        ),
+      );
+    } else if (process.platform === 'linux') {
+      const stateHome =
+        process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+      fallbackBases.push(
+        join(canonicalBase(stateHome), 'auriga-shell-auth', installHash),
+      );
+      if (process.env.XDG_RUNTIME_DIR) {
+        fallbackBases.push(
+          join(
+            canonicalBase(process.env.XDG_RUNTIME_DIR),
+            `auriga-shell-auth-${process.getuid()}`,
+            installHash,
+          ),
+        );
+      }
+    }
     stage = 'vault';
-    const vault = new Vault(join(dataHome, 'auriga', 'shell-auth'), helper);
+    const vaultDir = resolvePrivateDirectory(
+      join(effectiveDataHome, 'auriga', 'shell-auth'),
+      helper,
+      fallbackBases.map((base) => join(base, 'vault')),
+    );
+    const vault = new Vault(vaultDir, helper);
     stage = 'diagnostics';
-    const log = createLog(join(dataHome, 'auriga', 'logs'), helper, () => {
+    const logsDir = resolvePrivateDirectory(
+      join(effectiveDataHome, 'auriga', 'logs'),
+      helper,
+      fallbackBases.map((base) => join(base, 'logs')),
+    );
+    const log = createLog(logsDir, helper, () => {
       const identity = broker?.projection?.identity;
       return identity
         ? { tenantId: identity.tenantId, providerId: identity.providerId }
@@ -104,15 +161,9 @@ export async function startDesktopAuth({
     business = new BusinessProxy(
       broker,
       fetcher,
-      privateDirectory(
-        join(dataHome, 'auriga', 'shell-auth', 'uploads'),
-        helper,
-      ),
+      privateDirectory(join(vaultDir, 'uploads'), helper),
       {
-        networkDirectory: privateDirectory(
-          join(dataHome, 'auriga', 'shell-auth', 'network'),
-          helper,
-        ),
+        networkDirectory: privateDirectory(join(vaultDir, 'network'), helper),
         readConfig: () =>
           JSON.parse(readFileSync(safePath(originFile), 'utf8')),
         ...(resolveWsAgent ? { resolveWsAgent } : {}),

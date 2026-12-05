@@ -193,7 +193,7 @@ export function catalogRoutes(options) {
   };
   const inventory = (refresh = false) => {
     checkInventoryIdentity(options.current());
-    return reader.read(refresh);
+    return reader.read(refresh, { staleWhileRevalidate: !refresh });
   };
   options.ctx?.on?.('plugin-manager/changed', () => {
     invalidateInventory();
@@ -414,7 +414,7 @@ export function catalogRoutes(options) {
         const [snapshot, result] = await Promise.all([
           runtime.resourceIdentity ? undefined : inventory(),
           Promise.resolve()
-            .then(() => s.list())
+            .then(() => s.list({ reconcile: false }))
             .catch((error) => {
               if (runtime.resourceIdentity) throw error;
               return {

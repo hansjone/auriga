@@ -51,6 +51,66 @@ export function desktopSkills({ home, time = hostTime }) {
   assertLocalPath(home);
   const guardian = join(home, 'auriga/guardian'),
     active = join(home, 'auriga/skills-active/current');
+  /** Bounded cache for content-addressed immutable cache entries & unpacked trees. */
+  /** @type {Map<string, {stamp:string, kind:'ledger'|'revocation'|'other', value?:any}>} */
+  const cacheIndex = new Map();
+  /** @type {Map<string, Map<string, Buffer>>} */
+  const unpackedCache = new Map();
+  /** @param {string} name @param {string} file @param {any} who */
+  function inspectCacheJson(name, file, who) {
+    assertLocalPath(file);
+    if (!existsSync(file)) return undefined;
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 2097152) return undefined;
+    const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ino}`;
+    const hit = cacheIndex.get(name);
+    if (hit && hit.stamp === stamp) return hit;
+    const bytes = readFileSync(file);
+    if (bytes[0] !== 123 || sha(bytes) !== 'sha256:' + name) {
+      const entry = { stamp, kind: /** @type {'other'} */ ('other') };
+      if (cacheIndex.size >= 4096) {
+        const oldest = cacheIndex.keys().next().value;
+        if (oldest !== undefined) cacheIndex.delete(oldest);
+      }
+      cacheIndex.set(name, entry);
+      return entry;
+    }
+    let parsed;
+    try {
+      parsed = parseStrictJson(bytes, true);
+    } catch {
+      const entry = { stamp, kind: /** @type {'other'} */ ('other') };
+      if (cacheIndex.size >= 4096) {
+        const oldest = cacheIndex.keys().next().value;
+        if (oldest !== undefined) cacheIndex.delete(oldest);
+      }
+      cacheIndex.set(name, entry);
+      return entry;
+    }
+    /** @type {'ledger'|'revocation'|'other'} */
+    let kind = 'other';
+    if (
+      schemaValid('unified', 'UnifiedLedgerFile', parsed) &&
+      same(who, parsed)
+    )
+      kind = 'ledger';
+    else if (
+      schemaValid('signatures', 'RevocationList', parsed) &&
+      parsed.tenantId === who.tenantId
+    )
+      kind = 'revocation';
+    const entry = {
+      stamp,
+      kind,
+      ...(kind !== 'other' ? { value: parsed } : {}),
+    };
+    if (cacheIndex.size >= 4096) {
+      const oldest = cacheIndex.keys().next().value;
+      if (oldest !== undefined) cacheIndex.delete(oldest);
+    }
+    cacheIndex.set(name, entry);
+    return entry;
+  }
   /** @param {any} who */
   function identity(who) {
     if (!['tenantId', 'ownerId', 'hostId'].every((k) => uuid(who?.[k])))
@@ -235,12 +295,27 @@ export function desktopSkills({ home, time = hostTime }) {
       )
         refuse('resource.state_conflict');
       names.add(manifest.name);
-      for (const [path, bytes] of Object.entries(
-        unpackSkill(cached(who, manifest.artifacts[0].digest), manifest),
-      )) {
-        if (/~[0-9]/i.test(path)) refuse('common.validation_failed');
-        files.set(manifest.name + '/' + path, bytes);
+      const artifactDigest = manifest.artifacts[0].digest;
+      const cacheKey = ref.identity.manifestDigest + ':' + artifactDigest;
+      // Still verify on-disk cached bytes against digest before reusing unpacked map.
+      const archiveBytes = cached(who, artifactDigest);
+      let unpacked = unpackedCache.get(cacheKey);
+      if (!unpacked) {
+        unpacked = new Map();
+        for (const [path, bytes] of Object.entries(
+          unpackSkill(archiveBytes, manifest),
+        )) {
+          if (/~[0-9]/i.test(path)) refuse('common.validation_failed');
+          unpacked.set(path, bytes);
+        }
+        if (unpackedCache.size >= 64) {
+          const oldest = unpackedCache.keys().next().value;
+          if (oldest !== undefined) unpackedCache.delete(oldest);
+        }
+        unpackedCache.set(cacheKey, unpacked);
       }
+      for (const [path, bytes] of unpacked)
+        files.set(manifest.name + '/' + path, bytes);
     }
     return files;
   }
@@ -295,27 +370,9 @@ export function desktopSkills({ home, time = hostTime }) {
     const names = readdirSync(directory);
     if (names.length > 8192) refuse('resource.storage_unavailable');
     for (const name of names) {
-      const file = join(directory, name, 'bytes');
-      assertLocalPath(file);
-      if (
-        !/^[a-f0-9]{64}$/.test(name) ||
-        !existsSync(file) ||
-        lstatSync(file).size > 2097152
-      )
-        continue;
-      const bytes = readFileSync(file);
-      if (bytes[0] !== 123 || sha(bytes) !== 'sha256:' + name) continue;
-      let candidate;
-      try {
-        candidate = parseStrictJson(bytes, true);
-      } catch {
-        continue;
-      }
-      if (
-        schemaValid('unified', 'UnifiedLedgerFile', candidate) &&
-        same(who, candidate)
-      )
-        candidates.push(candidate);
+      if (!/^[a-f0-9]{64}$/.test(name)) continue;
+      const entry = inspectCacheJson(name, join(directory, name, 'bytes'), who);
+      if (entry?.kind === 'ledger') candidates.push(entry.value);
     }
     const matching = candidates
       .filter(
@@ -518,19 +575,8 @@ export function desktopSkills({ home, time = hostTime }) {
       history = [];
     for (const name of readdirSync(cacheDir)) {
       if (!/^[a-f0-9]{64}$/.test(name)) continue;
-      const p = join(cacheDir, name, 'bytes');
-      assertLocalPath(p);
-      if (!existsSync(p) || lstatSync(p).size > 2097152) continue;
-      const bytes = readFileSync(p);
-      if (bytes[0] !== 123 || sha(bytes) !== 'sha256:' + name) continue;
-      let v;
-      try {
-        v = parseStrictJson(bytes, true);
-      } catch {
-        continue;
-      }
-      if (schemaValid('unified', 'UnifiedLedgerFile', v) && same(who, v))
-        history.push(v);
+      const entry = inspectCacheJson(name, join(cacheDir, name, 'bytes'), who);
+      if (entry?.kind === 'ledger') history.push(entry.value);
     }
     for (const name of readdirSync(join(dir, 'transactions'))) {
       const tx = record(
@@ -589,23 +635,16 @@ export function desktopSkills({ home, time = hostTime }) {
         if (names.length > 8192) refuse('resource.storage_unavailable');
         for (const name of names) {
           if (!/^[a-f0-9]{64}$/.test(name)) continue;
-          const path = join(directory, name, 'bytes');
-          assertLocalPath(path);
-          if (!existsSync(path) || lstatSync(path).size > 2097152) continue;
-          const bytes = readFileSync(path);
-          if (sha(bytes) !== 'sha256:' + name || bytes[0] !== 123) continue;
-          let list;
-          try {
-            list = parseStrictJson(bytes, true);
-          } catch {
-            continue;
-          }
+          const entry = inspectCacheJson(
+            name,
+            join(directory, name, 'bytes'),
+            who,
+          );
           if (
-            schemaValid('signatures', 'RevocationList', list) &&
-            list.tenantId === who.tenantId &&
-            (!greatest || list.revision > greatest.revision)
+            entry?.kind === 'revocation' &&
+            (!greatest || entry.value.revision > greatest.revision)
           )
-            greatest = list;
+            greatest = entry.value;
         }
         /** @type {[string,string][]} */ const moves = [];
         for (const bytes of lists) {
@@ -1326,6 +1365,12 @@ export function desktopSkills({ home, time = hostTime }) {
         lock.check();
         durableJson(txFile, { ...tx, phase: 'committed' });
       });
+    },
+    /** Lock-free read of the atomically committed ledger for instant UI reads.
+     * Never acquires host.lock.d or mutates disk state.
+     * @param {any} who */
+    readSnapshot(who) {
+      return ledger(who);
     },
     /** @param {any} who */ read(who) {
       return locked((lock) => {

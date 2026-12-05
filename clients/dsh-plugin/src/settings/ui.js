@@ -183,10 +183,49 @@ export function createSettingsUI(React) {
   }
 
   function SettingsNavigation({ groups, value, onChange, label }) {
+    const [filter, setFilter] = React.useState('');
+    const q = filter.trim().toLowerCase();
+    const visibleGroups = q
+      ? groups
+          .map((group) => {
+            const groupMatch = String(group.label || '')
+              .toLowerCase()
+              .includes(q);
+            const items = groupMatch
+              ? group.items
+              : group.items.filter((item) =>
+                  String(item.label || '')
+                    .toLowerCase()
+                    .includes(q),
+                );
+            return items.length ? { ...group, items } : null;
+          })
+          .filter(Boolean)
+      : groups;
     return h(
       'nav',
       { className: 'auriga-settings-nav', 'aria-label': label },
-      ...groups.map((group) =>
+      h('input', {
+        type: 'search',
+        className: 'auriga-settings-search',
+        value: filter,
+        placeholder: /^zh/i.test(
+          globalThis.document?.documentElement?.lang ||
+            globalThis.navigator?.language ||
+            'zh',
+        )
+          ? '筛选设置…'
+          : 'Filter settings…',
+        'aria-label': 'Filter settings',
+        onChange: (event) => setFilter(event.target.value),
+        onKeyDown: (event) => {
+          if (event.key === 'Escape' && filter) {
+            event.stopPropagation();
+            setFilter('');
+          }
+        },
+      }),
+      ...visibleGroups.map((group) =>
         h(
           'div',
           { key: group.id, className: 'auriga-settings-nav-group' },

@@ -182,11 +182,14 @@ export function catalogService(options) {
       });
     return copy;
   }
+  /** @type {{value:any, expires:number}|undefined} */ let cachedTrust;
   async function trust() {
+    if (!options.roots && cachedTrust && now() < cachedTrust.expires)
+      return cachedTrust.value;
     const roots = await resourceStage('trust_roots', () =>
       (options.roots ?? (() => readResourceRoots(options.trustFile)))(),
     );
-    return Object.fromEntries(
+    const value = Object.fromEntries(
       [
         ['release', roots.releaseKeys],
         ['revocation', roots.revocationKeys],
@@ -200,6 +203,8 @@ export function catalogService(options) {
         })),
       ]),
     );
+    if (!options.roots) cachedTrust = { value, expires: now() + 60000 };
+    return value;
   }
   async function finish() {
     if (!desktop) return;
@@ -355,6 +360,31 @@ export function catalogService(options) {
     row.state = 'failed';
     row.pluginFailure = diagnostic;
   }
+  /** Re-attach persisted local prepare/host failure diagnostics on list() reads
+   * so deferred plugin install failures surface their real reason instead of
+   * falling back to an unconfirmed/unknown status in the UI.
+   * @param {any[]} rows */
+  function attachPluginFailures(rows) {
+    if (cloud || !plugins) return rows;
+    return rows.map((row) => {
+      if (
+        row.resource.identity.kind !== 'plugin' ||
+        row.pluginFailure ||
+        installingPlugins.has(row.resource.identity.packageId) ||
+        desiredState(row.resource) !== 'ENABLED' ||
+        !['applying', 'failed'].includes(row.state)
+      )
+        return row;
+      try {
+        const attempt = plugins.readFailure(row);
+        const diagnostic = attempt && plugins.failure(attempt, row);
+        if (!diagnostic) return row;
+        return { ...row, state: 'failed', pluginFailure: diagnostic };
+      } catch {
+        return row;
+      }
+    });
+  }
   /** @param {any[]} rows */
   async function restorePreparationFailures(rows) {
     for (const row of rows) {
@@ -409,67 +439,67 @@ export function catalogService(options) {
           expected: download.ref.identity,
           now: new Date().toISOString(),
         };
-        await pluginProgress(installation, 'verifying', () =>
-          resourceStage('verification', async () =>
+        await pluginProgress(installation, 'verifying', async () => {
+          await resourceStage('verification', async () =>
             verifyTrust(
               'revocation',
               { release, list: parseStrictJson(download.revocations) },
               roots,
             ),
-          ),
-        );
-        if (
-          !['skill', 'plugin'].includes(manifest.kind) ||
-          manifest.kind !== download.ref.identity.kind ||
-          download.ref.releaseSequence !==
-            download.ref.envelope.releaseSequence ||
-          sha(download.manifest) !== download.ref.identity.manifestDigest ||
-          manifest.version !== download.ref.identity.version ||
-          canonicalize(
-            download.ref.artifacts
-              .map((/** @type {any} */ a) => [
-                a.artifactId,
-                a.digest,
-                a.sizeBytes,
-              ])
-              .sort(),
-          ) !==
-            canonicalize(
-              manifest.artifacts
-                .map((/** @type {any} */ a) => [a.id, a.digest, a.sizeBytes])
-                .sort(),
-            )
-        )
-          refuse('resource.signature_invalid');
-        if (manifest.kind === 'plugin') {
+          );
           if (
-            manifest.plugin.packageName === 'auriga-dsh' ||
-            pluginNames.has(manifest.plugin.packageName)
+            !['skill', 'plugin'].includes(manifest.kind) ||
+            manifest.kind !== download.ref.identity.kind ||
+            download.ref.releaseSequence !==
+              download.ref.envelope.releaseSequence ||
+            sha(download.manifest) !== download.ref.identity.manifestDigest ||
+            manifest.version !== download.ref.identity.version ||
+            canonicalize(
+              download.ref.artifacts
+                .map((/** @type {any} */ a) => [
+                  a.artifactId,
+                  a.digest,
+                  a.sizeBytes,
+                ])
+                .sort(),
+            ) !==
+              canonicalize(
+                manifest.artifacts
+                  .map((/** @type {any} */ a) => [a.id, a.digest, a.sizeBytes])
+                  .sort(),
+              )
           )
-            refuse('resource.state_conflict');
-          pluginNames.add(manifest.plugin.packageName);
-          await validateArchive(download.artifacts[0], {
-            name: manifest.plugin.packageName,
-            version: manifest.version,
-          });
-        }
-        const lease = download.ref.lease,
-          list = parseStrictJson(download.revocations);
-        if (
-          lease.envelopeNotAfter !== release.envelope.notAfter ||
-          lease.revocationsExpiresAt !== list.expiresAt ||
-          lease.revocationRevision !== list.revision ||
-          Date.parse(lease.expiresAt) !==
-            Math.min(
-              Date.parse(lease.envelopeNotAfter),
-              Date.parse(lease.revocationsExpiresAt),
+            refuse('resource.signature_invalid');
+          if (manifest.kind === 'plugin') {
+            if (
+              manifest.plugin.packageName === 'auriga-dsh' ||
+              pluginNames.has(manifest.plugin.packageName)
             )
-        )
-          refuse('resource.signature_invalid');
-        if (explicitPlugin && plugin) {
-          if (!gate) refuse('resource.storage_unavailable');
-          await gate.check(release, list, roots);
-        }
+              refuse('resource.state_conflict');
+            pluginNames.add(manifest.plugin.packageName);
+            await validateArchive(download.artifacts[0], {
+              name: manifest.plugin.packageName,
+              version: manifest.version,
+            });
+          }
+          const lease = download.ref.lease,
+            list = parseStrictJson(download.revocations);
+          if (
+            lease.envelopeNotAfter !== release.envelope.notAfter ||
+            lease.revocationsExpiresAt !== list.expiresAt ||
+            lease.revocationRevision !== list.revision ||
+            Date.parse(lease.expiresAt) !==
+              Math.min(
+                Date.parse(lease.envelopeNotAfter),
+                Date.parse(lease.revocationsExpiresAt),
+              )
+          )
+            refuse('resource.signature_invalid');
+          if (explicitPlugin && plugin) {
+            if (!gate) refuse('resource.storage_unavailable');
+            await gate.check(release, list, roots);
+          }
+        });
         downloads.push(download);
       } catch (error) {
         if (!plugin || occupied(error) || selectionChanged(error)) throw error;
@@ -934,15 +964,100 @@ export function catalogService(options) {
     }
     return readPluginReleaseReceipt(scope);
   }
-  /** @param {any} row @param {{name:string,version:string,prior:any}} [upgrade] */
-  async function installPlugin(row, upgrade) {
+  /** Pre-download and verify a queued plugin concurrently while an earlier plugin
+   * runs installBundle. Never touches the release gate ledger or DSH profile.
+   * @param {any} row */
+  async function prefetchPlugin(row) {
+    const roots = await trust();
+    const { verifyTrust } = await import('./unified-trust.js');
+    const download = await resourceStage('download', () => api.download(row));
+    const manifest = parseStrictJson(download.manifest);
+    const release = {
+      protocol: 2,
+      envelope: download.ref.envelope,
+      rawManifest: download.manifest.toString('utf8'),
+      artifactBytes: Object.fromEntries(
+        download.ref.artifacts.map(
+          (/** @type {any} */ a, /** @type {number} */ i) => [
+            a.artifactId,
+            download.artifacts[i].toString('base64'),
+          ],
+        ),
+      ),
+      expected: download.ref.identity,
+      now: new Date().toISOString(),
+    };
+    const list = parseStrictJson(download.revocations);
+    await resourceStage('verification', async () =>
+      verifyTrust('revocation', { release, list }, roots),
+    );
+    if (
+      manifest.kind !== 'plugin' ||
+      manifest.kind !== download.ref.identity.kind ||
+      download.ref.releaseSequence !== download.ref.envelope.releaseSequence ||
+      sha(download.manifest) !== download.ref.identity.manifestDigest ||
+      manifest.version !== download.ref.identity.version ||
+      canonicalize(
+        download.ref.artifacts
+          .map((/** @type {any} */ a) => [a.artifactId, a.digest, a.sizeBytes])
+          .sort(),
+      ) !==
+        canonicalize(
+          manifest.artifacts
+            .map((/** @type {any} */ a) => [a.id, a.digest, a.sizeBytes])
+            .sort(),
+        )
+    )
+      refuse('resource.signature_invalid');
+    if (manifest.plugin.packageName === 'auriga-dsh')
+      refuse('resource.state_conflict');
+    await validateArchive(download.artifacts[0], {
+      name: manifest.plugin.packageName,
+      version: manifest.version,
+    });
+    const lease = download.ref.lease;
+    if (
+      lease.envelopeNotAfter !== release.envelope.notAfter ||
+      lease.revocationsExpiresAt !== list.expiresAt ||
+      lease.revocationRevision !== list.revision ||
+      Date.parse(lease.expiresAt) !==
+        Math.min(
+          Date.parse(lease.envelopeNotAfter),
+          Date.parse(lease.revocationsExpiresAt),
+        )
+    )
+      refuse('resource.signature_invalid');
+    return { download, release, list, roots };
+  }
+  /** @param {any} row @param {{name:string,version:string,prior:any}} [upgrade]
+   * @param {Promise<Awaited<ReturnType<typeof prefetchPlugin>>>} [prefetched] */
+  async function installPlugin(row, upgrade, prefetched) {
     const gate = await openPluginReleaseGate({
       home: options.home,
       who,
       packageId: row.resource.identity.packageId,
     });
     try {
-      const { downloads } = await prepareRows([row], true, gate);
+      /** @type {any[]|undefined} */ let downloads;
+      if (prefetched) {
+        try {
+          const ready = await pluginProgress(row, 'verifying', async () => {
+            const item = await prefetched;
+            await gate.check(item.release, item.list, item.roots);
+            return item;
+          });
+          downloads = [ready.download];
+        } catch (error) {
+          if (occupied(error) || selectionChanged(error)) throw error;
+          await recordPluginFailure(
+            row,
+            'prepare',
+            diagnoseResource(error, 'verification').body,
+          );
+        }
+      } else {
+        ({ downloads } = await prepareRows([row], true, gate));
+      }
       if (row.pluginFailure || !downloads?.length) return;
       const download = downloads[0];
       const manifest = parseStrictJson(download.manifest);
@@ -962,58 +1077,61 @@ export function catalogService(options) {
       );
       try {
         const file = join(directory, 'payload.tgz');
-        await writeFile(file, download.artifacts[0], { mode: 0o600 });
-        if (upgrade) {
-          const { packageId, versionId } = row.resource.identity;
-          const { value: pack } = await api.request(catalogBase + packageId);
-          const { value: version } = await api.request(
-            versionPath(packageId, versionId),
-          );
-          if (
-            !openMarketPackage(pack, packageId) ||
-            !openMarketVersion(version, packageId, versionId) ||
-            version.digest !== row.resource.identity.manifestDigest ||
-            version.version !== manifest.version ||
-            version.manifest.plugin.packageName !== name
-          )
-            refuse('resource.state_conflict');
-          const selected = (await api.list()).find(
-            (r) => r.resource.identity.packageId === packageId,
-          );
-          if (
-            !selected ||
-            canonicalize(selected.resource.identity) !==
-              canonicalize(row.resource.identity) ||
-            selected.installationRevision !== row.installationRevision ||
-            selected.selectionRevision !== row.selectionRevision ||
-            selected.generation !== row.generation ||
-            desiredState(selected.resource) !== 'ENABLED'
-          )
-            refuse('resource.state_conflict');
-          const fresh = await upgradePrior(
-            packageId,
+        const market = await pluginProgress(row, 'verifying', async () => {
+          await writeFile(file, download.artifacts[0], { mode: 0o600 });
+          if (upgrade) {
+            const { packageId, versionId } = row.resource.identity;
+            const { value: pack } = await api.request(catalogBase + packageId);
+            const { value: version } = await api.request(
+              versionPath(packageId, versionId),
+            );
+            if (
+              !openMarketPackage(pack, packageId) ||
+              !openMarketVersion(version, packageId, versionId) ||
+              version.digest !== row.resource.identity.manifestDigest ||
+              version.version !== manifest.version ||
+              version.manifest.plugin.packageName !== name
+            )
+              refuse('resource.state_conflict');
+            const selected = (await api.list()).find(
+              (r) => r.resource.identity.packageId === packageId,
+            );
+            if (
+              !selected ||
+              canonicalize(selected.resource.identity) !==
+                canonicalize(row.resource.identity) ||
+              selected.installationRevision !== row.installationRevision ||
+              selected.selectionRevision !== row.selectionRevision ||
+              selected.generation !== row.generation ||
+              desiredState(selected.resource) !== 'ENABLED'
+            )
+              refuse('resource.state_conflict');
+            const fresh = await upgradePrior(
+              packageId,
+              name,
+              manifest.version,
+              gate.previous() ??
+                readLegacyPluginReceipt(receiptOptions(packageId)),
+            );
+            if (
+              fresh.version !== upgrade.prior.version ||
+              fresh.source !== upgrade.prior.source ||
+              fresh.enabled !== upgrade.prior.enabled
+            )
+              refuse('resource.state_conflict');
+          }
+          const source = marketTarballSource('file:' + file);
+          if (!source) refuse('resource.storage_unavailable');
+          const staged = {
             name,
-            manifest.version,
-            gate.previous() ??
-              readLegacyPluginReceipt(receiptOptions(packageId)),
-          );
-          if (
-            fresh.version !== upgrade.prior.version ||
-            fresh.source !== upgrade.prior.source ||
-            fresh.enabled !== upgrade.prior.enabled
-          )
-            refuse('resource.state_conflict');
-        }
-        const source = marketTarballSource('file:' + file);
-        if (!source) refuse('resource.storage_unavailable');
-        const market = {
-          name,
-          version: manifest.version,
-          source,
-          origin: options.runtime.config.platformOrigin,
-        };
-        api.check();
-        await gate.stage(market);
+            version: manifest.version,
+            source,
+            origin: options.runtime.config.platformOrigin,
+          };
+          api.check();
+          await gate.stage(staged);
+          return staged;
+        });
         const outcome = await pluginProgress(
           row,
           'installing_dependencies',
@@ -1268,15 +1386,23 @@ export function catalogService(options) {
     invalidatePluginSync,
     pluginOperation() {
       api.check();
-      if (activePlugin) return activePlugin;
-      const queued = installingPlugins.entries().next().value;
-      return queued
-        ? {
-            packageId: queued[0],
-            versionId: queued[1],
-            phase: 'checking_installation',
-          }
-        : null;
+      if (activePlugin) {
+        const queued = [...installingPlugins.keys()].filter(
+          (id) => id !== activePlugin?.packageId,
+        );
+        return queued.length ? { ...activePlugin, queued } : activePlugin;
+      }
+      const first = installingPlugins.entries().next().value;
+      if (!first) return null;
+      const queued = [...installingPlugins.keys()].filter(
+        (id) => id !== first[0],
+      );
+      return {
+        packageId: first[0],
+        versionId: first[1],
+        phase: 'checking_installation',
+        ...(queued.length ? { queued } : {}),
+      };
     },
     /** Attach advisory, exact-offer eligibility without network work for packages
      * that have no locally admitted market install. Native writes recheck it.
@@ -1382,9 +1508,10 @@ export function catalogService(options) {
       }
       api.check();
     },
-    async list() {
+    /** @param {{reconcile?:boolean}} [readOptions] */
+    async list({ reconcile: performReconcile = true } = {}) {
       api.check();
-      if (listing) {
+      if (listing && performReconcile) {
         const result = await listing;
         api.check();
         return cloneListing(result);
@@ -1426,6 +1553,7 @@ export function catalogService(options) {
           invalidatePluginSync();
           options.invalidateInventory?.();
         }
+        items = attachPluginFailures(items);
         items = pluginSnapshot(items);
         let hostBusy = false;
         /** @type {ReturnType<ReturnType<typeof desktopSkills>['awaitingGuardian']> | undefined} */
@@ -1446,42 +1574,68 @@ export function catalogService(options) {
             waitExpired = true;
           }
           if (!waiting && !waitExpired) {
-            try {
-              if (candidates.length || !items.length) await finish();
-            } catch (error) {
-              if (!occupied(error)) throw error;
-              pendingRestart = true;
+            if (performReconcile) {
+              try {
+                if (candidates.length || !items.length) await finish();
+              } catch (error) {
+                if (!occupied(error)) throw error;
+                pendingRestart = true;
+              }
+              if (
+                !cloud &&
+                !pendingRestart &&
+                candidates.length &&
+                desktop?.needsPreparation(who, candidates)
+              ) {
+                const prepared = await prepareRows(candidates);
+                candidates = prepared.candidates;
+                pendingRestart = false;
+                if (candidates.length || !items.length) await finish();
+              }
+              waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
+            } else if (!cloud && candidates.length) {
+              // Keep GET /installations lock-free: never acquire host.lock.d on UI reads.
+              // Trigger background reconciliation asynchronously when local state lags.
+              const snapshot = desktop?.readSnapshot
+                ? desktop.readSnapshot(who)
+                : undefined;
+              const staleLocal =
+                !snapshot ||
+                candidates.some(
+                  (r) =>
+                    r.selectionRevision !== snapshot.selectionRevision ||
+                    r.generation !== snapshot.generation ||
+                    !snapshot.installations.some(
+                      (/** @type {any} */ old) =>
+                        old.installationRevision === r.installationRevision &&
+                        canonicalize(old.resource.identity) ===
+                          canonicalize(r.resource.identity),
+                    ),
+                );
+              if (staleLocal)
+                void this.reconcile({ changed: true }).catch(() => {});
             }
-            if (
-              !cloud &&
-              !pendingRestart &&
-              candidates.length &&
-              desktop?.needsPreparation(who, candidates)
-            ) {
-              const prepared = await prepareRows(candidates);
-              candidates = prepared.candidates;
-              pendingRestart = false;
-              if (candidates.length || !items.length) await finish();
-            }
-            waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
           }
           personal = await enforcePersonalPolicy();
-          if (!waiting) synchronized = await syncReports(items);
+          if (!waiting && performReconcile)
+            synchronized = await syncReports(items);
           if (!waiting && !pendingRestart)
-            localApplying = !!desktop
-              ?.read(who)
-              ?.installations.some(
-                (/** @type {any} */ r) =>
-                  desiredState(r.resource) === 'ENABLED' &&
-                  r.state === 'applying' &&
-                  (r.resource.identity.kind !== 'plugin' ||
-                    !items.some(
-                      (item) =>
-                        item.resource.identity.packageId ===
-                          r.resource.identity.packageId &&
-                        item.state !== 'applying',
-                    )),
-              );
+            localApplying = !!(
+              performReconcile
+                ? desktop?.read(who)
+                : (desktop?.readSnapshot?.(who) ?? desktop?.read(who))
+            )?.installations.some(
+              (/** @type {any} */ r) =>
+                desiredState(r.resource) === 'ENABLED' &&
+                r.state === 'applying' &&
+                (r.resource.identity.kind !== 'plugin' ||
+                  !items.some(
+                    (item) =>
+                      item.resource.identity.packageId ===
+                        r.resource.identity.packageId &&
+                      item.state !== 'applying',
+                  )),
+            );
         } catch (error) {
           if (/** @type {any} */ (error).hostLockOccupied !== true) throw error;
           hostBusy = true;
@@ -1491,33 +1645,43 @@ export function catalogService(options) {
         const intent = typeof waiting === 'object' ? waiting : undefined;
         const restartIds = new Set(intent?.packageIds);
         const restartAvailable = desktopSkillRestartAvailable();
-        synchronized ??= {
-          items: items.map((r) =>
-            r.resource.identity.kind !== 'plugin' &&
-            desiredState(r.resource) === 'ENABLED' &&
-            !r.pluginFailure
-              ? {
-                  ...r,
-                  state: 'applying',
-                  ...(intent && restartIds.has(r.resource.identity.packageId)
-                    ? {
-                        activationRestart:
-                          intent.activationRestartRequestId && !restartAvailable
-                            ? 'unavailable'
-                            : intent.activationRestart,
-                        ...(restartAvailable
-                          ? {
-                              activationRestartRequestId:
-                                intent.activationRestartRequestId,
-                            }
-                          : {}),
-                      }
-                    : {}),
-                }
-              : r,
-          ),
-          reportPending: hostBusy,
-        };
+        // Only overlay "applying" when the host is contended or guardian wait is
+        // active. Lock-free reads (reconcile:false) must keep authoritative state.
+        if (synchronized == null) {
+          if (hostBusy || waiting) {
+            synchronized = {
+              items: items.map((r) =>
+                r.resource.identity.kind !== 'plugin' &&
+                desiredState(r.resource) === 'ENABLED' &&
+                !r.pluginFailure
+                  ? {
+                      ...r,
+                      state: 'applying',
+                      ...(intent &&
+                      restartIds.has(r.resource.identity.packageId)
+                        ? {
+                            activationRestart:
+                              intent.activationRestartRequestId &&
+                              !restartAvailable
+                                ? 'unavailable'
+                                : intent.activationRestart,
+                            ...(restartAvailable
+                              ? {
+                                  activationRestartRequestId:
+                                    intent.activationRestartRequestId,
+                                }
+                              : {}),
+                          }
+                        : {}),
+                    }
+                  : r,
+              ),
+              reportPending: hostBusy,
+            };
+          } else {
+            synchronized = { items, reportPending: false };
+          }
+        }
         // User-controlled waiting can last hours; explicit reads still refresh immediately.
         fastFollow = hostBusy || waiting === true || localApplying;
         // A contended writer is not progress: avoid hammering the guardian and
@@ -1547,13 +1711,13 @@ export function catalogService(options) {
           ...synchronized,
         };
       })();
-      listing = pending;
+      if (performReconcile) listing = pending;
       try {
         const result = await pending;
         api.check();
         return cloneListing(result);
       } finally {
-        if (listing === pending) listing = undefined;
+        if (performReconcile && listing === pending) listing = undefined;
       }
     },
     /** @param {{changed?:boolean}} [event] */
@@ -1784,17 +1948,22 @@ export function catalogService(options) {
             // Return 202 immediately after platform selection; download & install
             // run serially in the background with progress reported via /plugin-progress.
             const pkgId = row.resource.identity.packageId;
+            const queuedBehind = installingPlugins.size > 0;
             installingPlugins.set(pkgId, row.resource.identity.versionId);
             activePlugin ??= {
               packageId: pkgId,
               versionId: row.resource.identity.versionId,
               phase: 'downloading',
             };
+            // When queued behind another plugin install, pre-download and verify
+            // concurrently while keeping gate commits and installBundle strictly serial.
+            const prefetched = queuedBehind ? prefetchPlugin(row) : undefined;
+            prefetched?.catch(() => {});
             pluginInstallTail = pluginInstallTail
               .catch(() => {})
               .then(async () => {
                 try {
-                  await installPlugin(row, upgrade);
+                  await installPlugin(row, upgrade, prefetched);
                   await syncPlugins([row], { allowInstalling: true });
                 } catch (error) {
                   try {

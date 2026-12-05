@@ -19,16 +19,24 @@ import { createInterface } from 'node:readline';
 import { HostChannel } from '../host.mjs';
 import { requireValid } from '../schema.mjs';
 
-const PEERCRED_HELPER = join(
-  dirname(fileURLToPath(import.meta.url)),
-  'peercred',
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PEERCRED_HELPER = join(HERE, 'peercred');
+const BUNDLED_PYTHON = join(
+  HERE,
+  '..',
+  '..',
+  '..',
+  'upstream',
+  'python',
+  'bin',
+  'python3',
 );
 
 const PEERCRED_PYTHON = [
   '-c',
   'import os,socket,struct\n' +
     's=socket.fromfd(3,socket.AF_UNIX,socket.SOCK_STREAM)\n' +
-    'c=s.getsockopt(1,17,struct.calcsize("3i"))\n' +
+    'c=s.getsockopt(socket.SOL_SOCKET,getattr(socket,"SO_PEERCRED",17),struct.calcsize("3i"))\n' +
     'pid,uid,gid=struct.unpack("3i",c)\n' +
     'print(pid,uid,gid)\n' +
     'os.close(s.fileno())\n',
@@ -43,14 +51,30 @@ const HANDSHAKE_REASONS = new Set([
   'invalid_handshake',
 ]);
 
-function runtimeDir() {
-  const base = process.env.XDG_RUNTIME_DIR || tmpdir();
-  const dir = join(base, 'auriga-shell-auth');
+function ensureOwnedRuntimeDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (lstatSync(dir).uid !== process.getuid())
+  const st = lstatSync(dir);
+  if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid())
     throw new Error('runtime directory owner mismatch');
   chmodSync(dir, 0o700);
   return dir;
+}
+
+function runtimeDir() {
+  const uid = process.getuid();
+  const candidates = [];
+  if (process.env.XDG_RUNTIME_DIR)
+    candidates.push(join(process.env.XDG_RUNTIME_DIR, `auriga-shell-auth-${uid}`));
+  candidates.push(join(tmpdir(), `auriga-shell-auth-${uid}`));
+  let lastError;
+  for (const dir of candidates) {
+    try {
+      return ensureOwnedRuntimeDir(dir);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error('runtime directory owner mismatch');
 }
 
 function peerUid(pid) {
@@ -61,21 +85,43 @@ function peerUid(pid) {
   return Number.isSafeInteger(uid) ? uid : null;
 }
 
+function procStat(pid) {
+  const raw = readFileSync(`/proc/${pid}/stat`, 'utf8');
+  const close = raw.lastIndexOf(')');
+  if (close < 0) return null;
+  const fields = raw.slice(close + 2).split(' ');
+  const ppid = Number(fields[1]);
+  const ticks = fields[19];
+  if (!Number.isSafeInteger(ppid) || !ticks || !/^\d+$/.test(ticks)) return null;
+  return { ppid, ticks };
+}
+
 function startTicks(pid) {
-  const start = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  const close = start.lastIndexOf(')');
-  return start.slice(close + 2).split(' ')[19];
+  const stat = procStat(pid);
+  if (!stat) throw new Error('proc stat unavailable');
+  return stat.ticks;
 }
 
 function controlled(children, pid) {
-  if (!children.has(pid)) return false;
-  try {
-    return (
-      children.get(pid) === startTicks(pid) && peerUid(pid) === process.getuid()
-    );
-  } catch {
-    return false;
+  const expectedUid = process.getuid();
+  let current = pid;
+  let descendantTicks = null;
+  for (let depth = 0; depth < 32 && Number.isSafeInteger(current) && current > 0; depth += 1) {
+    try {
+      if (peerUid(current) !== expectedUid) return false;
+      const stat = procStat(current);
+      if (!stat) return false;
+      const currentTicks = BigInt(stat.ticks);
+      if (descendantTicks !== null && currentTicks > descendantTicks) return false;
+      if (children.has(current)) return children.get(current) === stat.ticks;
+      descendantTicks = currentTicks;
+      if (stat.ppid <= 1 || stat.ppid === current) return false;
+      current = stat.ppid;
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
 
 function parsePeercred(stdout) {
@@ -138,6 +184,10 @@ export function peerCredentials(socket) {
   if (existsSync(PEERCRED_HELPER)) {
     const fromHelper = readPeercredVia(PEERCRED_HELPER, [], fd);
     if (fromHelper) return fromHelper;
+  }
+  if (existsSync(BUNDLED_PYTHON)) {
+    const fromBundled = readPeercredVia(BUNDLED_PYTHON, PEERCRED_PYTHON, fd);
+    if (fromBundled) return fromBundled;
   }
   const fromPython = readPeercredVia('python3', PEERCRED_PYTHON, fd);
   if (fromPython) return fromPython;
@@ -403,7 +453,7 @@ export async function startUnixIpc({
               verified: true,
               connectionId,
               sid: String(creds.uid),
-              processStart: children.get(peerPid),
+              processStart: children.get(peerPid) ?? startTicks(peerPid),
               role: 'plugin-backend',
             }),
           );
