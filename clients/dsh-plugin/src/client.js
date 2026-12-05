@@ -901,12 +901,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-header { position: relative; isolation: isolate; min-width: 0; color: var(--home-ink); }
 .auriga-home-header::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
-  inset: -22px auto 8px -24px; width: min(calc(100% + 24px), 720px);
-  background: radial-gradient(ellipse at 28% 46%,
-    color-mix(in oklab, var(--home-surface) 88%, transparent) 34%, transparent 74%);
+  inset: -26px auto 0 -24px; width: min(calc(100% + 24px), 780px);
+  background: color-mix(in oklab, var(--home-surface) 88%, transparent);
   mask-image:
-    linear-gradient(to right, transparent, black 20px),
-    linear-gradient(to bottom, transparent, black 20px, black calc(100% - 18px), transparent);
+    linear-gradient(to right, transparent, black 20px, black min(100%, 485px), transparent),
+    linear-gradient(to bottom, transparent, black 22px, black calc(100% - 26px), transparent);
   mask-composite: intersect;
 }
 .auriga-home-masthead {
