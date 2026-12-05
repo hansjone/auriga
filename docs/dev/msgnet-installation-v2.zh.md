@@ -4,6 +4,14 @@
 
 源码入口为 `auriga.collab.network.keys.MsgnetInstallationOperator`。先沿正式源码和开发套件构建包含本入口的 platform executable jar，独立核对其来源与 SHA-256。不能用尚未包含该类的旧 jar。根私钥仅供原离线根设施上的 `sign` 阶段读取，不能进入 NAS、源码、镜像、prepare/finalize 目录或日志。
 
+## 获取待签站点的租户和 realm
+
+全新站点在离线签名前，由已登录且具有 `iam.network.manage` 的管理员经正常 HTTPS
+管理入口调用 `POST /api/iam/v1/admin/network/realm`，请求体为空。返回的
+`{tenant, realm}` 取自当前管理会话和 IAM 的持久分配，作为既有安装材料中
+`tenantId` 与 `realm` 的权威输入。重复调用返回相同的值；存量站点可用来对照
+原材料。此操作只分配 realm，设备和节点仍由桌面在完成现有设备批准后自行登记。
+
 ## 固定启动器
 
 ```sh

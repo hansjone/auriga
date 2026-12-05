@@ -353,6 +353,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/network/realm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reserve the tenant network realm before offline signing
+     * @description Repeated calls return the same IAM-assigned realm. Uses the tenant of the authenticated
+     *     administrator. Creates no account, device, node, ticket or signing material.
+     */
+    post: operations['prepareNetworkRealm'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/network/register': {
     parameters: {
       query?: never;
@@ -3870,6 +3891,33 @@ export interface operations {
       };
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
+    };
+  };
+  prepareNetworkRealm: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Stable tenant and realm for the offline installer. */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            tenant: string;
+            realm: string;
+          };
+        };
+      };
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
     };
   };
   registerNetworkClient: {

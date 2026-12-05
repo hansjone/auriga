@@ -1118,6 +1118,32 @@ paths:
 
         '403': { $ref: './common.yaml#/components/responses/Forbidden' }
         '404': { $ref: './common.yaml#/components/responses/NotFound' }
+  /admin/network/realm:
+    post:
+      tags: [network]
+      operationId: prepareNetworkRealm
+      summary: Reserve the tenant network realm before offline signing
+      description: |
+        Repeated calls return the same IAM-assigned realm. Uses the tenant of the authenticated
+        administrator. Creates no account, device, node, ticket or signing material.
+      x-admin-only: true
+      x-permission: iam.network.manage
+      responses:
+        '200':
+          description: Stable tenant and realm for the offline installer.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tenant, realm]
+                properties:
+                  tenant: { type: string, format: uuid }
+                  realm: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+        '401': { $ref: './common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: './common.yaml#/components/responses/Forbidden' }
   /network/register:
     $ref: iam-network-client.yaml#/paths/~1network~1register
   /network/tickets:
