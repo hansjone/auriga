@@ -46,6 +46,7 @@ export function surfaceHost(
   };
   let current;
   const FRAGMENT = Symbol.for('react.fragment');
+  let nextReactId = 0;
   const React = {
     Fragment: FRAGMENT,
     createElement(type, props, ...children) {
@@ -81,6 +82,9 @@ export function surfaceHost(
     useReducer(reducer, initial) {
       const [value, set] = React.useState(initial);
       return [value, () => set(reducer)];
+    },
+    useId() {
+      return React.useState(() => 'fixture-' + ++nextReactId)[0];
     },
     useRef(initial) {
       return React.useState({ current: initial })[0];
@@ -470,7 +474,10 @@ export function surfaceHost(
       scheme.delete(fn);
     },
   };
-  window.matchMedia = () => dark;
+  const reduced = new window.EventTarget();
+  reduced.matches = false;
+  window.matchMedia = (query) =>
+    query.includes('prefers-reduced-motion') ? reduced : dark;
   // PlatformLogin acquires an exclusive lock before starting inline login.
   Object.defineProperty(window.navigator, 'locks', {
     configurable: true,
@@ -517,6 +524,12 @@ export function surfaceHost(
     },
   };
   let nextTimer = 0;
+  const setTimeout = (fn, delay) => {
+    const id = ++nextTimer;
+    counts.timers.set(id, { fn, delay });
+    return id;
+  };
+  const clearTimeout = (id) => counts.timers.delete(id);
   const settingsImports = [];
   let preferences = {
     platformOrigin: '',
@@ -588,14 +601,8 @@ export function surfaceHost(
       URL,
       AbortController: globalThis.AbortController,
       fetch: routeFetch,
-      setTimeout(fn, delay) {
-        const id = ++nextTimer;
-        counts.timers.set(id, { fn, delay });
-        return id;
-      },
-      clearTimeout(id) {
-        counts.timers.delete(id);
-      },
+      setTimeout,
+      clearTimeout,
       setInterval(fn, delay) {
         const id = ++nextTimer;
         counts.timers.set(id, { fn, delay, repeat: true });
@@ -653,7 +660,12 @@ export function surfaceHost(
             '../../../clients/dsh-plugin/src/shell/',
             import.meta.url,
           );
-          const shellContext = vm.createContext({});
+          const shellContext = vm.createContext({
+            document,
+            window,
+            setTimeout,
+            clearTimeout,
+          });
           const loadShellModule = async (href) => {
             const source = readFileSync(new URL(href), 'utf8');
             const module = new vm.SourceTextModule(source, {
@@ -871,7 +883,7 @@ export async function openSettings(target) {
   };
 }
 
-/** Keep PlatformLogin registered so overview "登录平台" can open the overlay. */
+/** Keep PlatformLogin registered so settings "登录平台" can open the overlay. */
 export function ensureOverlay(host) {
   if (!host?.registrations?.has('shell.overlay')) return null;
   if (host._overlayView?.alive) return host._overlayView;

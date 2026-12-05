@@ -8,7 +8,7 @@ import { createPrivateSkills } from '../resources/private-skills.js';
 import {
   createDiagnosticBundle,
   diagnosticDirectories,
-  desktopDiagnosticVersions,
+  desktopManifestVersions,
 } from '../observability/bundle.js';
 import { diagnosticVersion } from '../observability/bundle-record.js';
 import { mask } from '../observability/index.js';
@@ -128,6 +128,8 @@ export function createSettingsHandler({
 }) {
   const expectedOrigin = trustedOrigin(uiOrigin);
   const directories = diagnosticDirectories(diagnosticPaths);
+  /** @type {Promise<string|undefined>|undefined} */
+  let runningDesktopVersion;
   const logDirectory = {
     plugin: mask(directories.plugin),
     desktop: mask(directories.desktop),
@@ -299,7 +301,7 @@ export function createSettingsHandler({
           await exportFlight.bundle.catch(() => {});
         exportFlight ??= {
           key,
-          bundle: desktopDiagnosticVersions(directories)
+          bundle: desktopManifestVersions(directories)
             .then((installed) =>
               createDiagnosticBundle({
                 directories,
@@ -310,10 +312,10 @@ export function createSettingsHandler({
                     client:
                       diagnosticVersion(process.env.DSH_VERSION) ??
                       diagnosticVersion(process.env.DSH_CLIENT_VERSION) ??
-                      installed.client ??
+                      diagnosticVersion(installed.client) ??
                       null,
                     desktop:
-                      installed.desktop ??
+                      diagnosticVersion(installed.desktop) ??
                       diagnosticVersion(desktop?.()?.status().currentVersion) ??
                       null,
                     node: process.version,
@@ -340,8 +342,18 @@ export function createSettingsHandler({
         });
         return res.end(zip);
       }
-      if (req.method === 'GET' && path === '/auriga/settings/desktop')
-        return json(200, { desktop: desktop?.()?.status() ?? null });
+      if (req.method === 'GET' && path === '/auriga/settings/desktop') {
+        const updateStatus = desktop?.()?.status() ?? null;
+        // The running desktop has a bundle version even with no platform or updater.
+        runningDesktopVersion ??= desktopManifestVersions(directories).then(
+          ({ desktop }) => desktop,
+        );
+        const desktopVersion = await runningDesktopVersion;
+        return json(200, {
+          desktop: updateStatus,
+          ...(desktopVersion ? { desktopVersion } : {}),
+        });
+      }
       if (write && path === '/auriga/settings/network-control') {
         if (
           req.headers['content-type']?.split(';')[0].trim() !==

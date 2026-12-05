@@ -168,6 +168,45 @@ test('设置更新操作保留主人认证和跨源门禁', async () => {
   }
 });
 
+test('未配置平台时，桌面状态返回启动清单的版本而非插件或待更新版本', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'auriga-desktop-version-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const writeManifest = async (id, bundleVersion) => {
+    const dir = join(root, 'versions', id);
+    await mkdir(join(dir, 'auriga', 'runtime'), { recursive: true });
+    await writeFile(
+      join(dir, 'manifest.json'),
+      JSON.stringify({ bundleVersion, upstream: { version: '0.2.1-rc.3' } }),
+    );
+    return join(dir, 'auriga', 'runtime', 'update.mjs');
+  };
+  const runtime = await writeManifest('running', '0.2.1-beta.3.home.1');
+  await writeManifest('next', '0.2.1-beta.4');
+  await writeFile(
+    join(root, 'install.json'),
+    JSON.stringify({ current: 'next' }),
+  );
+  const store = await createSettingsStore(root);
+  const handler = createSettingsHandler({
+    store,
+    activeOrigin: '',
+    auth: { requestRejection: () => undefined },
+    diagnosticPaths: { desktopRoot: root, desktopRuntime: runtime },
+  });
+  const server = createServer((req, res) => void handler(req, res));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const response = await fetch(
+    `http://127.0.0.1:${server.address().port}/auriga/settings/desktop`,
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    desktop: null,
+    desktopVersion: '0.2.1-beta.3.home.1',
+  });
+});
+
 test('HTTP adapter accepts confirmed IP, reports missing policy and refuses HTTPS binding mismatch', async () => {
   const previous = {
     root: process.env.AURIGA_DESKTOP_ROOT,

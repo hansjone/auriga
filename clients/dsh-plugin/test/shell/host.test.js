@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createShellUiHandler, installShellUi } from '../../src/shell/host.js';
-import { createOverviewUI } from '../../src/shell/overview.js';
 
 test('installShellUi serves overview and icons modules when admitted', async () => {
   const registrations = [];
@@ -119,45 +118,4 @@ test('shell-ui rejects unauthenticated and cross-origin requests', async () => {
   );
   assert.equal(originOut.status, 403);
   assert.match(originOut.body ?? '', /forbidden/);
-});
-
-test('createOverviewUI renders welcome and capability routes', () => {
-  const React = {
-    createElement: (type, props, ...children) => {
-      const flat = children.flat(Infinity);
-      if (typeof type === 'function') {
-        const merged = { ...(props ?? {}) };
-        if (flat.length === 1) merged.children = flat[0];
-        else if (flat.length > 1) merged.children = flat;
-        return type(merged);
-      }
-      return { type, props: props ?? {}, children: flat };
-    },
-  };
-  const ui = createOverviewUI(React);
-  const tree = React.createElement(
-    ui.OverviewPage,
-    null,
-    React.createElement(ui.OverviewWelcome, {
-      signedIn: true,
-      title: '欢迎回来，周同学',
-      tagline: 'tag',
-    }),
-    React.createElement(ui.OverviewCapabilities, {
-      items: [
-        {
-          id: 'market',
-          route: 'market',
-          icon: 'Store',
-          title: '资源市场',
-          description: 'desc',
-        },
-      ],
-      onNavigate: () => {},
-    }),
-  );
-  const text = JSON.stringify(tree);
-  assert.match(text, /欢迎回来，周同学/);
-  assert.match(text, /资源市场/);
-  assert.match(text, /auriga-overview/);
 });

@@ -1285,8 +1285,8 @@ export class SkillPanel {
   private errorMessage(error: unknown) {
     if (this.cloudSessionUnavailable(error))
       return this.text(
-        '云端会话暂不可用，可在概览查看连接状态。',
-        'The cloud session is unavailable. Connection status is available in Overview.',
+        '云端会话暂不可用，可在首页查看连接状态。',
+        'The cloud session is unavailable. Connection status is available on Home.',
       );
     return resourceErrorMessage(error, !this.zh);
   }

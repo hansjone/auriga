@@ -32,8 +32,8 @@ const hints: Record<string, [string, string]> = {
     'The resource version or installation state changed. Refresh and select the exact version again.',
   ],
   runtime_unavailable: [
-    '平台连接尚未就绪。请在概览登录或重连后刷新。',
-    'Platform connection is not ready. Sign in or reconnect in Overview, then refresh.',
+    '平台连接尚未就绪。请在设置登录或重连后刷新。',
+    'Platform connection is not ready. Sign in or reconnect in Settings, then refresh.',
   ],
   installer_unavailable: [
     '本机安装组件尚未就绪。请更新客户端并重新打开 Auriga 后刷新。',

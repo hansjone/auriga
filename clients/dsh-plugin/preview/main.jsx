@@ -3,10 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { createSettingsView } from '../src/settings/view.js';
 import { createSettingsUI } from '../src/settings/ui.js';
 import { createAurigaIcons } from '../src/shell/icons.js';
-import {
-  createOverviewUI,
-  OVERVIEW_CAPABILITIES,
-} from '../src/shell/overview.js';
+import { createOverviewUI } from '../src/shell/overview.js';
 import {
   createAurigaNavigationRegistry,
   readActivityBarExpanded,
@@ -31,7 +28,7 @@ const ui = createSettingsUI(React);
 const overviewUI = createOverviewUI(React);
 
 const labels = {
-  tab_overview: '概览',
+  tab_overview: '首页',
   tab_market: '资源市场',
   tab_market_short: '市场',
   tab_mine: '我的资源',
@@ -751,24 +748,10 @@ function Dot({ tone }) {
   });
 }
 
-function OverviewPanel({ onNavigate, pendingCount = 0, desktop }) {
-  const {
-    OverviewPage,
-    OverviewWelcome,
-    OverviewStatus,
-    OverviewNotifications,
-    OverviewCapabilities,
-    OverviewActivity,
-  } = overviewUI;
+function OverviewPanel({ active, desktop }) {
   const localSignedIn = localUac.state === 'authenticated';
   const cloudConnected = account.loggedIn && account.connected;
   const networkReady = account.network?.connected === true;
-  const displayName =
-    (localSignedIn && localUac.displayName) ||
-    account.account?.displayName ||
-    '';
-  const signedIn = localSignedIn || account.loggedIn;
-
   const statusItems = [
     {
       id: 'local',
@@ -787,6 +770,12 @@ function OverviewPanel({ onNavigate, pendingCount = 0, desktop }) {
           : '未连接',
     },
     {
+      id: 'team',
+      tone: 'idle',
+      label: 'Team',
+      detail: '暂未开放',
+    },
+    {
       id: 'network',
       tone: networkReady ? 'success' : 'idle',
       label: '消息网络',
@@ -794,99 +783,15 @@ function OverviewPanel({ onNavigate, pendingCount = 0, desktop }) {
     },
   ];
 
-  const localOnlyAlert =
-    localSignedIn && !cloudConnected
-      ? '本地功能仍可用，部分云平台功能暂不可用。'
-      : null;
-
-  const notices = [];
-  if (desktop?.available) {
-    notices.push({
-      id: 'desktop-update',
-      title: '发现新版本',
-      detail: desktop.available.version,
-      action: h(
-        'button',
-        {
-          type: 'button',
-          className: 'auriga-primary',
-          onClick: () => onNavigate('settings'),
-        },
-        '前往更新',
-      ),
-    });
-  }
-  if (pendingCount > 0) {
-    notices.push({
-      id: 'pending-consent',
-      title: '待处理授权请求',
-      detail: pendingCount + ' 项',
-      action: h(
-        'button',
-        {
-          type: 'button',
-          onClick: () => onNavigate('inbox'),
-        },
-        '去处理',
-      ),
-    });
-  }
-
-  // No formal activity feed API yet — keep the module but hide without real data.
-  const activityItems = undefined;
-
-  return h(
-    OverviewPage,
-    null,
-    h(OverviewWelcome, {
-      name: displayName,
-      signedIn,
-    }),
-    h(OverviewStatus, {
-      items: statusItems,
-      alert: localOnlyAlert,
-      actions: !signedIn
-        ? [
-            h(
-              'button',
-              {
-                key: 'login',
-                type: 'button',
-                className: 'auriga-primary',
-                onClick: () => window.alert('预览模式：打开登录弹层'),
-              },
-              '登录平台',
-            ),
-          ]
-        : localSignedIn && !cloudConnected
-          ? [
-              h(
-                'button',
-                {
-                  key: 'retry',
-                  type: 'button',
-                  className: 'auriga-primary',
-                  onClick: () => {
-                    account.loggedIn = true;
-                    account.connected = true;
-                    window.alert('预览模式：重试连接（本地身份）');
-                  },
-                },
-                '重试连接',
-              ),
-            ]
-          : null,
-    }),
-    h(OverviewNotifications, { items: notices }),
-    h(OverviewCapabilities, {
-      items: OVERVIEW_CAPABILITIES,
-      onNavigate,
-    }),
-    h(OverviewActivity, {
-      items: activityItems,
-      onMore: () => onNavigate('market'),
-    }),
-  );
+  return h(overviewUI.OverviewPage, {
+    active,
+    brand: h(ui.icons.AurigaMark, { size: 30 }),
+    version: desktop?.currentVersion,
+    title: '探索未至之境',
+    tagline: '连接智能，拓展无限可能。',
+    items: statusItems,
+    locale: 'zh',
+  });
 }
 
 function ResourcesBrowser({ mode, items, onChange }) {
@@ -1370,8 +1275,7 @@ function App() {
         panel(
           'overview',
           h(OverviewPanel, {
-            onNavigate: setTab,
-            pendingCount: pending.length,
+            active: tab === 'overview',
             desktop: settingsState.desktop,
           }),
         ),
