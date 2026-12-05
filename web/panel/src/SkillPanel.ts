@@ -1,4 +1,5 @@
 import { pickResourceText } from '../../shared/src/locale';
+import type { NativePluginBundle } from './resources';
 import {
   marketAuthor,
   marketDepartment,
@@ -68,7 +69,15 @@ export class SkillPanel {
   }
   private versions: Version[] = [];
   private selected?: Package;
-  private detailTab: 'overview' | 'versions' = 'overview';
+  private detailTab: 'status' | 'overview' | 'versions' = 'overview';
+  private nativeBundle?: NativePluginBundle | null;
+  private nativeBundlePackageName?: string;
+  private nativeBundleLoading = false;
+  private nativeBundleBusy = false;
+  private nativeBundleError = '';
+  private nativeBundleNotice = '';
+  /** Bumped on detail reset / newer action so late native results cannot mutate another pack. */
+  private nativeActionSeq = 0;
   private expandedVersionIds = new Set<string>();
   private pendingListScroll?: number;
   private cursor?: string;
@@ -953,10 +962,20 @@ export class SkillPanel {
       this.pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
-      this.detailTab = 'overview';
+      // Set versions before resolving package name so we never inspect using
+      // the previous detail's version list.
       this.expandedVersionIds = new Set();
       this.versions = cached.items;
       this.versionCursor = cached.nextCursor;
+      const openInstalled = this.installation(pack.id);
+      this.resetNativeBundleState();
+      this.detailTab = this.hasNativeStatusTab(pack, openInstalled)
+        ? 'status'
+        : 'overview';
+      if (this.detailTab === 'status') {
+        const pkgName = this.pluginPackageName(pack, openInstalled);
+        if (pkgName) void this.loadNativeBundle(pkgName);
+      }
       this.render();
       try {
         const value = await this.desktop!.versionsFor(
@@ -1000,10 +1019,18 @@ export class SkillPanel {
       this.pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
-      this.detailTab = 'overview';
       this.expandedVersionIds = new Set();
       this.versions = value.items;
       this.versionCursor = value.nextCursor;
+      const uncachedInstalled = this.installation(pack.id);
+      this.resetNativeBundleState();
+      this.detailTab = this.hasNativeStatusTab(pack, uncachedInstalled)
+        ? 'status'
+        : 'overview';
+      if (this.detailTab === 'status') {
+        const pkgName = this.pluginPackageName(pack, uncachedInstalled);
+        if (pkgName) void this.loadNativeBundle(pkgName);
+      }
     });
   }
 
@@ -2161,8 +2188,20 @@ export class SkillPanel {
       meta.append(installs, this.starButton(pack));
     }
     footer.append(meta);
+    const actions = element('div', undefined, 'resource-card-actions');
+    const details = document.createElement('button');
+    details.type = 'button';
+    details.className = 'resource-card-detail-btn';
+    details.disabled = this.actionsBlocked;
+    details.textContent = this.text('详情', 'Details');
+    details.onclick = (event) => {
+      event.stopPropagation();
+      void this.open(pack);
+    };
+    actions.append(details);
     const primary = this.marketPrimaryButton(pack, row, version);
-    if (primary) footer.append(primary);
+    if (primary) actions.append(primary);
+    footer.append(actions);
     return footer;
   }
 
@@ -2333,12 +2372,17 @@ export class SkillPanel {
     const installed = this.installation(pack.id);
     const defaultVersion = this.defaultDetailVersion(pack);
     const page = element('div', undefined, 'resource-detail');
+    const showStatusTab = this.hasNativeStatusTab(pack, installed);
+    if (this.detailTab === 'status' && !showStatusTab)
+      this.detailTab = 'overview';
     page.append(
       this.detailBackNav(),
       this.detailHero(pack, title, kind, installed, defaultVersion),
-      this.detailTabs(),
+      this.detailTabs(showStatusTab, pack, installed),
     );
-    if (this.detailTab === 'overview')
+    if (this.detailTab === 'status' && showStatusTab)
+      page.append(this.detailNativeStatus(pack, installed));
+    else if (this.detailTab === 'overview')
       page.append(this.detailOverview(pack, summary, defaultVersion));
     else page.append(this.detailVersions(pack, installed));
     this.root.append(page);
@@ -2418,13 +2462,437 @@ export class SkillPanel {
     return hero;
   }
 
-  private detailTabs() {
+  private pluginPackageName(pack: Package, installed?: Installation) {
+    const nativeId = installed?.nativeResourceId?.trim();
+    const fromNativeId =
+      nativeId &&
+      (nativeId.startsWith('plugin:')
+        ? nativeId.slice('plugin:'.length)
+        : nativeId);
+    const version =
+      this.versions.find(
+        (item) =>
+          item.packageId === pack.id &&
+          item.id === installed?.resource.identity.versionId,
+      ) ??
+      this.versions.find(
+        (item) =>
+          item.packageId === pack.id && item.id === pack.defaultVersionId,
+      ) ??
+      this.versions.find((item) => item.packageId === pack.id);
+    const fromManifest =
+      version?.manifest?.kind === 'plugin'
+        ? version.manifest.plugin?.packageName
+        : undefined;
+    return (
+      fromNativeId ||
+      fromManifest ||
+      pack.packageName ||
+      pack.market?.packageName ||
+      pack.name
+    );
+  }
+
+  private hasNativeStatusTab(pack: Package, installed?: Installation) {
+    const obs = installed?.pluginObservation;
+    const pkgName = this.pluginPackageName(pack, installed);
+    // Keep the tab when inspect returns null/errors so the user can see empty
+    // state or retry; only hide when install observation says not present.
+    return (
+      this.resourceKind(pack) === 'plugin' &&
+      !!this.context?.nativePluginManager &&
+      !!installed &&
+      installed.state !== 'removed' &&
+      obs?.state !== 'not_installed' &&
+      obs?.installed !== false &&
+      !!pkgName
+    );
+  }
+
+  private resetNativeBundleState() {
+    this.nativeActionSeq += 1;
+    this.nativeBundle = undefined;
+    this.nativeBundlePackageName = undefined;
+    this.nativeBundleLoading = false;
+    this.nativeBundleBusy = false;
+    this.nativeBundleError = '';
+    this.nativeBundleNotice = '';
+  }
+
+  private async loadNativeBundle(packageName: string) {
+    const api = this.context?.nativePluginManager;
+    if (!api) return;
+    const packId = this.selected?.id;
+    const seq = this.nativeActionSeq;
+    this.nativeBundlePackageName = packageName;
+    this.nativeBundleLoading = true;
+    this.nativeBundleError = '';
+    this.render();
+    try {
+      const bundle = await api.inspect(packageName);
+      if (
+        this.nativeActionSeq !== seq ||
+        this.selected?.id !== packId ||
+        this.nativeBundlePackageName !== packageName
+      )
+        return;
+      this.nativeBundle = bundle;
+    } catch (error) {
+      if (
+        this.nativeActionSeq !== seq ||
+        this.selected?.id !== packId ||
+        this.nativeBundlePackageName !== packageName
+      )
+        return;
+      this.nativeBundle = undefined;
+      this.nativeBundleError =
+        error instanceof Error
+          ? error.message
+          : this.text(
+              '读取原生插件状态失败',
+              'Failed to load native plugin status',
+            );
+    } finally {
+      if (
+        this.nativeActionSeq === seq &&
+        this.nativeBundlePackageName === packageName
+      ) {
+        this.nativeBundleLoading = false;
+        this.render();
+      }
+    }
+  }
+
+  private async runNativePluginAction(
+    pack: Package,
+    packageName: string,
+    action: () => Promise<{ restartRequired?: boolean }>,
+    options?: { removed?: boolean },
+  ) {
+    if (this.nativeBundleBusy) return;
+    const packId = pack.id;
+    const seq = ++this.nativeActionSeq;
+    this.nativeBundleBusy = true;
+    this.nativeBundleError = '';
+    this.nativeBundleNotice = '';
+    this.render();
+    try {
+      const result = await action();
+      if (this.nativeActionSeq !== seq || this.selected?.id !== packId) return;
+      if (result?.restartRequired) {
+        this.nativeBundleNotice = this.text(
+          '更改已保存，重启 DSH 后生效。',
+          'Changes saved. Restart DSH to take effect.',
+        );
+      }
+      if (options?.removed) {
+        this.nativeBundle = null;
+        this.nativeBundlePackageName = packageName;
+        this.detailTab = 'overview';
+        this.notice = result?.restartRequired
+          ? this.text(
+              '插件已卸载，重启 DSH 后彻底生效。',
+              'Plugin uninstalled. Restart DSH to complete removal.',
+            )
+          : this.text('插件已卸载。', 'Plugin uninstalled.');
+      } else {
+        await this.loadNativeBundle(packageName);
+        if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
+          return;
+      }
+      if (this.desktop) {
+        await this.desktop.refresh(
+          options?.removed ? undefined : pack,
+          this.marketQuery(),
+          true,
+          { installationsOnly: this.mine },
+        );
+      }
+    } catch (error) {
+      if (this.nativeActionSeq !== seq || this.selected?.id !== packId) return;
+      this.nativeBundleError =
+        error instanceof Error
+          ? error.message
+          : this.text('原生插件操作失败', 'Native plugin operation failed');
+    } finally {
+      if (this.nativeActionSeq === seq) {
+        this.nativeBundleBusy = false;
+        this.render();
+      }
+    }
+  }
+
+  private createSwitch(
+    checked: boolean,
+    disabled: boolean,
+    label: string,
+    onToggle: () => void,
+  ) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'native-plugin-switch';
+    btn.setAttribute('role', 'switch');
+    btn.setAttribute('aria-checked', String(checked));
+    btn.setAttribute('aria-label', label);
+    btn.disabled = disabled;
+    btn.onclick = onToggle;
+    return btn;
+  }
+
+  private detailNativeStatus(pack: Package, installed?: Installation) {
+    const wrap = element('div', undefined, 'native-plugin-status');
+    const pkgName = this.pluginPackageName(pack, installed);
+    if (
+      pkgName &&
+      this.nativeBundlePackageName !== pkgName &&
+      !this.nativeBundleLoading
+    ) {
+      void this.loadNativeBundle(pkgName);
+    }
+    if (this.nativeBundleLoading && !this.nativeBundle) {
+      wrap.append(
+        element(
+          'p',
+          this.text(
+            '正在读取 DSH 原生插件状态…',
+            'Loading native DSH plugin status…',
+          ),
+          'muted',
+        ),
+      );
+      return wrap;
+    }
+    if (this.nativeBundleError) {
+      const err = element('div', undefined, 'native-plugin-empty');
+      err.append(element('p', this.nativeBundleError, 'native-plugin-error'));
+      if (pkgName) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = this.text('刷新状态', 'Refresh status');
+        retry.onclick = () => void this.loadNativeBundle(pkgName);
+        err.append(retry);
+      }
+      wrap.append(err);
+      if (!this.nativeBundle) return wrap;
+    }
+    if (this.nativeBundleNotice) {
+      wrap.append(
+        element('p', this.nativeBundleNotice, 'native-plugin-notice'),
+      );
+    }
+    const bundle = this.nativeBundle;
+    if (!bundle) {
+      const empty = element('div', undefined, 'native-plugin-empty');
+      empty.append(
+        element(
+          'p',
+          this.text(
+            '未在 DSH 原生插件列表中找到该插件，可刷新重试。',
+            'Plugin was not found in DSH native inventory. Refresh to retry.',
+          ),
+          'muted',
+        ),
+      );
+      if (pkgName) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = this.text('刷新状态', 'Refresh status');
+        retry.onclick = () => void this.loadNativeBundle(pkgName);
+        empty.append(retry);
+      }
+      wrap.append(empty);
+      return wrap;
+    }
+    if (bundle.error) {
+      wrap.append(element('p', bundle.error, 'native-plugin-error'));
+    }
+
+    const api = this.context?.nativePluginManager;
+    const header = element('div', undefined, 'native-plugin-header');
+    const info = element('div', undefined, 'native-plugin-info');
+    const titleRow = element('div', undefined, 'native-plugin-title-row');
+    titleRow.append(element('h3', bundle.name));
+    if (bundle.version) {
+      titleRow.append(
+        element('span', `v${bundle.version}`, 'native-plugin-version'),
+      );
+    }
+    info.append(titleRow);
+    if (bundle.description) {
+      info.append(element('p', bundle.description, 'native-plugin-desc'));
+    }
+    const controls = element('div', undefined, 'native-plugin-controls');
+    if (bundle.removable !== false && api) {
+      const uninstallBtn = document.createElement('button');
+      uninstallBtn.type = 'button';
+      uninstallBtn.className = 'native-plugin-uninstall-btn';
+      uninstallBtn.disabled = this.nativeBundleBusy;
+      uninstallBtn.textContent = this.text('卸载', 'Uninstall');
+      uninstallBtn.onclick = () => {
+        if (
+          typeof window !== 'undefined' &&
+          !window.confirm(
+            this.text(
+              `确定要卸载插件 ${bundle.name} 吗？`,
+              `Uninstall plugin ${bundle.name}?`,
+            ),
+          )
+        )
+          return;
+        void this.runNativePluginAction(
+          pack,
+          bundle.name,
+          () => api.removeBundle(bundle.name),
+          { removed: true },
+        );
+      };
+      controls.append(uninstallBtn);
+    }
+    if (api) {
+      controls.append(
+        this.createSwitch(
+          bundle.enabled,
+          this.nativeBundleBusy,
+          this.text('启用或停用插件', 'Toggle plugin'),
+          () =>
+            void this.runNativePluginAction(pack, bundle.name, () =>
+              api.setBundleEnabled(bundle.name, !bundle.enabled),
+            ),
+        ),
+      );
+    }
+    header.append(info, controls);
+    wrap.append(header);
+
+    const activeCount = bundle.components.filter(
+      (c) => c.fiberPhase === 'active',
+    ).length;
+    const compSection = element('section', undefined, 'native-plugin-section');
+    const compHead = element('div', undefined, 'native-plugin-section-head');
+    compHead.append(
+      element('h4', this.text('包含的组件', 'Components')),
+      element(
+        'span',
+        this.text(
+          `共 ${bundle.components.length} 个 · ${activeCount} 运行中`,
+          `${bundle.components.length} total · ${activeCount} running`,
+        ),
+        'muted',
+      ),
+    );
+    compSection.append(compHead);
+    if (bundle.components.length) {
+      const list = element('div', undefined, 'native-plugin-components');
+      for (const comp of bundle.components) {
+        const row = element('div', undefined, 'native-plugin-component');
+        const meta = element('div', undefined, 'native-plugin-component-meta');
+        meta.append(
+          element(
+            'div',
+            comp.title || comp.moduleName,
+            'native-plugin-component-title',
+          ),
+        );
+        if (comp.description) {
+          meta.append(
+            element('p', comp.description, 'native-plugin-component-desc'),
+          );
+        }
+        meta.append(
+          element('code', comp.moduleName, 'native-plugin-component-mod'),
+        );
+        if (comp.error) {
+          meta.append(element('p', comp.error, 'native-plugin-error'));
+        }
+        const right = element(
+          'div',
+          undefined,
+          'native-plugin-component-right',
+        );
+        const isActive = comp.fiberPhase === 'active';
+        const statePill = element('span', undefined, 'native-plugin-state');
+        const dot = element('span', undefined, 'native-plugin-dot');
+        dot.dataset.active = String(isActive);
+        statePill.append(
+          dot,
+          document.createTextNode(
+            isActive
+              ? this.text('运行中', 'Running')
+              : !bundle.enabled
+                ? this.text('主插件已停用', 'Plugin disabled')
+                : comp.enabled
+                  ? this.text('已启用', 'Enabled')
+                  : this.text('已停用', 'Disabled'),
+          ),
+        );
+        right.append(statePill);
+        if (api && comp.entryId) {
+          right.append(
+            this.createSwitch(
+              bundle.enabled && comp.enabled,
+              this.nativeBundleBusy || !bundle.enabled,
+              this.text(
+                `启用或停用组件 ${comp.title || comp.moduleName}`,
+                `Toggle component ${comp.title || comp.moduleName}`,
+              ),
+              () =>
+                void this.runNativePluginAction(pack, bundle.name, () =>
+                  api.setPluginEnabled(comp.entryId!, !comp.enabled),
+                ),
+            ),
+          );
+        }
+        row.append(meta, right);
+        list.append(row);
+      }
+      compSection.append(list);
+    }
+    wrap.append(compSection);
+
+    const srcSection = element('section', undefined, 'native-plugin-section');
+    srcSection.append(element('h4', this.text('来源信息', 'Source Info')));
+    const srcTable = element('div', undefined, 'native-plugin-source-table');
+    if (bundle.source) {
+      const r1 = element('div', undefined, 'native-plugin-source-row');
+      r1.append(
+        element('span', this.text('代码来源', 'Source'), 'muted'),
+        element('code', bundle.source, 'native-plugin-source-code'),
+      );
+      srcTable.append(r1);
+    }
+    if (bundle.version) {
+      const r2 = element('div', undefined, 'native-plugin-source-row');
+      r2.append(
+        element('span', this.text('当前版本', 'Current version'), 'muted'),
+        element('span', bundle.version, 'native-plugin-source-val'),
+      );
+      srcTable.append(r2);
+    }
+    srcSection.append(srcTable);
+    wrap.append(srcSection);
+    return wrap;
+  }
+
+  private detailTabs(
+    showStatusTab = false,
+    pack?: Package,
+    installed?: Installation,
+  ) {
     const tabs = element('div', undefined, 'resource-detail-tabs');
     tabs.setAttribute('role', 'tablist');
-    for (const [id, zh, en] of [
-      ['overview', '概览', 'Overview'],
-      ['versions', '版本记录', 'Versions'],
-    ] as const) {
+    const items: ReadonlyArray<
+      readonly ['status' | 'overview' | 'versions', string, string]
+    > = showStatusTab
+      ? [
+          ['status', '状态', 'Status'],
+          ['overview', '概览', 'Overview'],
+          ['versions', '版本记录', 'Versions'],
+        ]
+      : [
+          ['overview', '概览', 'Overview'],
+          ['versions', '版本记录', 'Versions'],
+        ];
+    for (const [id, zh, en] of items) {
       const tab = document.createElement('button');
       tab.type = 'button';
       tab.className = 'resource-detail-tab';
@@ -2434,6 +2902,10 @@ export class SkillPanel {
       tab.onclick = () => {
         if (this.detailTab === id) return;
         this.detailTab = id;
+        if (id === 'status' && pack) {
+          const pkgName = this.pluginPackageName(pack, installed);
+          if (pkgName) void this.loadNativeBundle(pkgName);
+        }
         this.render();
       };
       tabs.append(tab);

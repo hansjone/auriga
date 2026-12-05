@@ -1,0 +1,303 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { flushPromises, mountPanel, type NativeWrapper } from './native-host';
+import { AurigaTeamPanel } from '../src';
+import type { NativePluginManager, PanelContext } from '../src/resources';
+
+const id = (n: number) =>
+  `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const wrappers: NativeWrapper[] = [];
+afterEach(() => {
+  wrappers.splice(0).forEach((w) => w.unmount());
+  AurigaTeamPanel.clearCatalog({ ownerId: id(3) });
+});
+
+const packA = {
+  id: id(2),
+  tenantId: id(1),
+  ownerId: id(3),
+  name: 'plugin-a',
+  kind: 'plugin' as const,
+  enabled: true,
+  defaultVersionId: id(4),
+  revision: 1,
+  packageName: '@example/a',
+  market: {
+    authorId: id(9),
+    authorName: 'Alice',
+    publishedAt: '2026-09-01T08:00:00Z',
+    version: '1.0.0',
+    dshVersionRange: '^0.2.1-rc.3',
+    displayName: { en: 'Plugin A', 'zh-CN': '插件甲' },
+    description: { en: 'A', 'zh-CN': '甲' },
+    tags: [],
+    installationCount: 1,
+    starCount: 0,
+    starred: false,
+    packageName: '@example/a',
+  },
+};
+const packB = {
+  ...packA,
+  id: id(12),
+  name: 'plugin-b',
+  packageName: '@example/b',
+  defaultVersionId: id(14),
+  market: {
+    ...packA.market,
+    displayName: { en: 'Plugin B', 'zh-CN': '插件乙' },
+    description: { en: 'B', 'zh-CN': '乙' },
+    packageName: '@example/b',
+  },
+};
+
+function versionFor(
+  pack: typeof packA,
+  versionId: string,
+  packageName: string,
+) {
+  return {
+    id: versionId,
+    packageId: pack.id,
+    kind: 'plugin' as const,
+    version: '1.0.0',
+    state: 'published',
+    createdAt: '2026-09-01T08:00:00Z',
+    digest: 'sha256:' + 'a'.repeat(64),
+    manifest: {
+      kind: 'plugin' as const,
+      name: pack.name,
+      version: '1.0.0',
+      description: { en: 'x', 'zh-CN': 'x' },
+      author: { displayName: 'Alice' },
+      license: 'MIT',
+      permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+      plugin: { packageName, dshVersionRange: '^0.2.1-rc.3' },
+    },
+  };
+}
+
+function installation(packId: string, versionId: string, nativeName?: string) {
+  return {
+    state: 'applied',
+    installationRevision: 1,
+    ...(nativeName ? { nativeResourceId: 'plugin:' + nativeName } : {}),
+    pluginObservation: { state: 'installed' as const, installed: true },
+    resource: {
+      identity: { packageId: packId, versionId, kind: 'plugin' as const },
+    },
+  };
+}
+
+async function click(w: NativeWrapper, label: string) {
+  const b = w
+    .findAll('button')
+    .find(
+      (button) =>
+        button.text().includes(label) ||
+        (button.element as HTMLButtonElement).getAttribute('aria-label') ===
+          label,
+    );
+  expect(b, label).toBeDefined();
+  await b!.trigger('click');
+  await flushPromises();
+}
+
+async function openPack(w: NativeWrapper, label: string) {
+  const card = w
+    .findAll('.resource-card')
+    .find((node) => node.text().includes(label));
+  expect(card, label).toBeDefined();
+  await card!.trigger('click');
+  await flushPromises();
+  await flushPromises();
+}
+
+it('strips plugin: prefix and inspects the host package name (R1 #1)', async () => {
+  const inspect = vi.fn(async (name: string) => ({
+    name,
+    enabled: true,
+    installed: true,
+    components: [],
+  }));
+  const nativePluginManager = {
+    inspect,
+    setBundleEnabled: vi.fn(),
+    setPluginEnabled: vi.fn(),
+    removeBundle: vi.fn(),
+  } satisfies NativePluginManager;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/installations')
+      return Response.json({
+        items: [installation(packA.id, id(4), '@example/a')],
+        sharedAvailable: true,
+        identity: { ownerId: id(3), tenantId: id(1) },
+      });
+    if (path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packA, id(4), '@example/a')],
+      });
+    if (path.includes('catalog/packages')) {
+      if (path.includes('kind=skill'))
+        return Response.json(
+          path.includes('page=') ? { items: [], total: 0 } : { items: [] },
+        );
+      return Response.json(
+        path.includes('page=')
+          ? { items: [packA], total: 1 }
+          : { items: [packA] },
+      );
+    }
+    return Response.json({});
+  });
+  const wrapper = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    fetch: fetch as PanelContext['fetch'],
+    catalogSession: { ownerId: id(3), generation: 'generation-1' },
+    nativePluginManager,
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  await openPack(wrapper, 'Plugin A');
+  expect(inspect).toHaveBeenCalledWith('@example/a');
+  expect(wrapper.text()).toContain('@example/a');
+});
+
+it('drops late uninstall results after navigating to another detail (R1 #6)', async () => {
+  let finishRemove!: () => void;
+  const removeWait = new Promise<void>((resolve) => {
+    finishRemove = resolve;
+  });
+  const inspect = vi.fn(async (name: string) => ({
+    name,
+    enabled: true,
+    installed: true,
+    removable: true,
+    components: [],
+  }));
+  const nativePluginManager = {
+    inspect,
+    setBundleEnabled: vi.fn(),
+    setPluginEnabled: vi.fn(),
+    removeBundle: vi.fn(async () => {
+      await removeWait;
+      return {};
+    }),
+  } satisfies NativePluginManager;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/installations')
+      return Response.json({
+        items: [
+          installation(packA.id, id(4), '@example/a'),
+          installation(packB.id, id(14), '@example/b'),
+        ],
+        sharedAvailable: true,
+        identity: { ownerId: id(3), tenantId: id(1) },
+      });
+    if (path.includes(packA.id) && path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packA, id(4), '@example/a')],
+      });
+    if (path.includes(packB.id) && path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packB, id(14), '@example/b')],
+      });
+    if (path.includes('catalog/packages')) {
+      if (path.includes('kind=skill'))
+        return Response.json(
+          path.includes('page=') ? { items: [], total: 0 } : { items: [] },
+        );
+      return Response.json(
+        path.includes('page=')
+          ? { items: [packA, packB], total: 2 }
+          : { items: [packA, packB] },
+      );
+    }
+    return Response.json({});
+  });
+  const wrapper = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    fetch: fetch as PanelContext['fetch'],
+    catalogSession: { ownerId: id(3), generation: 'generation-1' },
+    nativePluginManager,
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  await openPack(wrapper, 'Plugin A');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await click(wrapper, 'Uninstall');
+  await flushPromises();
+  await click(wrapper, 'Marketplace');
+  await openPack(wrapper, 'Plugin B');
+  expect(inspect).toHaveBeenCalledWith('@example/b');
+  finishRemove();
+  await flushPromises();
+  await flushPromises();
+  expect(wrapper.text()).not.toMatch(/Plugin uninstalled|插件已卸载/);
+  expect(wrapper.text()).toContain('@example/b');
+  confirm.mockRestore();
+});
+
+it('does not inspect the previous pack name when opening uncached detail (R1 #7)', async () => {
+  const inspect = vi.fn(async (name: string) => ({
+    name,
+    enabled: true,
+    installed: true,
+    components: [],
+  }));
+  const nativePluginManager = {
+    inspect,
+    setBundleEnabled: vi.fn(),
+    setPluginEnabled: vi.fn(),
+    removeBundle: vi.fn(),
+  } satisfies NativePluginManager;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/installations')
+      return Response.json({
+        items: [
+          installation(packA.id, id(4), '@example/a'),
+          installation(packB.id, id(14)),
+        ],
+        sharedAvailable: true,
+        identity: { ownerId: id(3), tenantId: id(1) },
+      });
+    if (path.includes(packA.id) && path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packA, id(4), '@example/a')],
+      });
+    if (path.includes(packB.id) && path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packB, id(14), '@example/b')],
+      });
+    if (path.includes('catalog/packages')) {
+      if (path.includes('kind=skill'))
+        return Response.json(
+          path.includes('page=') ? { items: [], total: 0 } : { items: [] },
+        );
+      return Response.json(
+        path.includes('page=')
+          ? { items: [packA, packB], total: 2 }
+          : { items: [packA, packB] },
+      );
+    }
+    return Response.json({});
+  });
+  const wrapper = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    fetch: fetch as PanelContext['fetch'],
+    catalogSession: { ownerId: id(3), generation: 'generation-1' },
+    nativePluginManager,
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  await openPack(wrapper, 'Plugin A');
+  inspect.mockClear();
+  await click(wrapper, 'Marketplace');
+  await openPack(wrapper, 'Plugin B');
+  expect(inspect.mock.calls.map((c) => c[0])).toEqual(['@example/b']);
+});

@@ -57,6 +57,42 @@ export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
 };
 
 // The host owns authentication. Never fall back to window.fetch or apiBase.
+export interface NativePluginComponent {
+  /** Live DSH entry id; absent when the parent bundle is disabled and only declared. */
+  entryId?: string;
+  moduleName: string;
+  title?: string;
+  description?: string;
+  enabled: boolean;
+  fiberPhase?: string;
+  error?: string;
+}
+
+export interface NativePluginBundle {
+  name: string;
+  version?: string;
+  description?: string;
+  enabled: boolean;
+  installed: boolean;
+  removable?: boolean;
+  source?: string;
+  error?: string;
+  components: NativePluginComponent[];
+}
+
+export interface NativePluginManager {
+  inspect: (packageName: string) => Promise<NativePluginBundle | null>;
+  setBundleEnabled: (
+    name: string,
+    enabled: boolean,
+  ) => Promise<{ restartRequired?: boolean }>;
+  setPluginEnabled: (
+    entryId: string,
+    enabled: boolean,
+  ) => Promise<{ restartRequired?: boolean }>;
+  removeBundle: (name: string) => Promise<{ restartRequired?: boolean }>;
+}
+
 export interface PanelContext {
   mode?: 'managed' | 'connect' | 'standalone';
   protocol?: number;
@@ -65,6 +101,7 @@ export interface PanelContext {
   apiBase?: string;
   fetch?: (path: string, init?: RequestInit) => Promise<Response>;
   listInstalled?: () => Promise<unknown>;
+  nativePluginManager?: NativePluginManager;
   resourceIdentity?: { tenantId: string; ownerId: string; instanceId: string };
   catalogSession?: { ownerId: string; generation?: string };
   resourceDistributionAvailable?: boolean;

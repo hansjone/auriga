@@ -111,7 +111,13 @@ it('has no product palette, font stack or standalone theme controls', () => {
     '36%',
     '50%',
   ]);
-  expect(css.replace(themeLine, '')).not.toContain('color-mix');
+  // Liquid-glass cards may color-mix host tokens; reject product RGB/HSL/hex glare.
+  for (const mix of css.matchAll(/color-mix\((?:[^()]|\([^()]*\))+\)/g)) {
+    expect(mix[0]).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i);
+    expect(mix[0]).toMatch(
+      /--dsw-alias-|--dsw-menu-|--auriga-|--resource-|CanvasText|Canvas|currentColor|transparent/,
+    );
+  }
   expect(css).toContain('var(--resource-line, currentColor');
   expect(css).toContain('font: inherit');
   expect(css).toContain('--dsw-alias-state-error-primary');
