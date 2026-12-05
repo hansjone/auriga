@@ -427,7 +427,7 @@ func finishInstall(s state) error {
 }
 
 func finishInstallFor(s state, timeout time.Duration) error {
-	return finishInstallForWithConfig(s, timeout, loadSiteConfigIfPresent(), nil, os.Stdout)
+	return finishInstallForWithConfig(s, timeout, loadSiteConfigIfPresent(s.Data), nil, os.Stdout)
 }
 
 func finishInstallForWithConfig(s state, timeout time.Duration, cfg *siteConfig, rc *siteReceipt, w io.Writer) error {

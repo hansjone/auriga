@@ -21,22 +21,21 @@ _boot=$(bootstrap_binary)
 "$_boot" collab -base "$AURIGA_DATA_ROOT/config/materials" -input "$_input/input.json" -verify-input \
   || die 'collab input verification failed before stopping core services'
 
-_core_stopped=0
-_restore_failed=0
 restore_core() {
-  [ "$_core_stopped" = 1 ] || return 0
   if sh "$NAS_ROOT/scripts/start.sh" --network-offline; then
     return 0
   fi
-  _restore_failed=1
   printf '%s\n' 'message_network=degraded core_restore_failed_after_activation_stop; core login/model may be down' >&2
   return 1
 }
-trap 'restore_core || true' EXIT INT TERM
-
+# Compose can stop only some services before returning failure. Arm recovery
+# before the first attempt, and let the caller verify core health afterwards.
+trap '_activation_status=$?; trap - EXIT; restore_core || exit 1; exit "$_activation_status"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf '%s\n' 'collab_activation_core_stop_attempted'
 run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop edge network collab platform 2>/dev/null \
   || run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop edge network platform
-_core_stopped=1
 _running=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps --status running -q platform edge network)
 [ -z "$_running" ] || die 'NAS control processes still running after stop'
 

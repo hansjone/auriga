@@ -67,40 +67,9 @@ run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" restart --no-deps agent
 
 # Messages are an optional availability domain. Their PG/state/key checks never
 # authorize a core login/model service or weaken the network signature guards.
-# Persistent site intent (written by auriga deploy/install) may keep maintenance offline
-# or explicitly disable message restore while leaving core up.
-_msg_intent="$AURIGA_DATA_ROOT/config/message-network/intent.json"
-_msg_skip=0
-if [ -f "$_msg_intent" ] && command -v python3 >/dev/null 2>&1; then
-  _msg_decision=$(python3 - "$_msg_intent" <<'PY'
-import json, sys
-try:
-    d = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    print("ok"); raise SystemExit
-if d.get("maintenanceOffline"):
-    print("maint"); raise SystemExit
-if d.get("enabledConfigured") and not d.get("enabled"):
-    print("disabled"); raise SystemExit
-print("ok")
-PY
-)
-  case "$_msg_decision" in
-    maint)
-      export AURIGA_MESSAGE_NETWORK_OFFLINE=1
-      printf '%s\n' 'message_network=maintenance_offline site_intent; core services remain available' >&2
-      ;;
-    disabled)
-      _msg_skip=1
-      printf '%s\n' 'message_network=disabled explicitly_disabled; core services remain available' >&2
-      sh "$NAS_ROOT/scripts/message-network-record-status.sh" 0 || :
-      ;;
-  esac
-fi
-if [ "$_msg_skip" != 1 ] && { [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ "$NAS_COLLAB_CONFIG_DEGRADED" = 1 ] || [ -f "$_msg_intent" ]; }; then
-  _msg_ec=0
-  sh "$NAS_ROOT/scripts/start-collab-network.sh" || _msg_ec=$?
-  sh "$NAS_ROOT/scripts/message-network-record-status.sh" "$_msg_ec" || :
+# Core-only deployment and direct recovery share the message-network intent check.
+if [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ "$NAS_COLLAB_CONFIG_DEGRADED" = 1 ] || [ -f "$AURIGA_DATA_ROOT/config/message-network/intent.json" ]; then
+  sh "$NAS_ROOT/scripts/start-collab-network.sh" || :
 fi
 
 info "start requested; use status.sh / smoke.sh to verify"

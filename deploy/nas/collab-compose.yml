@@ -98,10 +98,13 @@ services:
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     read_only: true
-    tmpfs: ['/tmp:uid=10002,gid=10002,mode=0700,size=64m']
+    tmpfs:
+      - '/tmp:uid=10002,gid=10002,mode=0700,size=64m'
+      - '/run/auriga-network:uid=10002,gid=10002,mode=0700,size=64m'
     entrypoint: ['/bin/sh', '/etc/auriga/collab-entrypoint.sh']
     environment:
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60 -XX:+UseContainerSupport
+      AURIGA_NAS_MSGNET_V2: ${NAS_COLLAB_MSGNET_V2:-0}
       AURIGA_LINKS_ALLOWED_ORIGINS: ${AURIGA_LINKS_ALLOWED_ORIGINS:-}
     volumes:
       - ./scripts/collab-entrypoint.sh:/etc/auriga/collab-entrypoint.sh:ro

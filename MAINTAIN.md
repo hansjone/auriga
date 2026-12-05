@@ -127,7 +127,7 @@ Linux 服务器允许低峰构建。显式 `sudo ./bin/auriga-cli bundle --build
   1. 原根已在离线根设施登记；勿重置或替换原根。
   2. 核心与 IAM 可用后，管理员以 `iam.network.manage` 调用 `POST /api/iam/v1/admin/network/realm`，取得**当前租户**与**稳定 realm**（主控已实现；桌面/总部接线不在本工位）。
   3. 离线跑 `scripts/network/msgnet-installation.mjs` 的 prepare → sign → finalize，计划里填入该权威 `tenantId`/`realm` 与原根材料；finalize 产出 `installation.json`、`installation.sha256` 及固定相邻附件（见 `docs/dev/msgnet-installation-v2.zh.md`）。
-  4. 将 finalize 目录设为 `materialsDir`。正式 `install`/`deploy` 调用 `verify-msgnet-installation.sh` / `stage-msgnet-installation.sh` 验签并暂存到 `<data>/config/message-network/installation/`（**不**改文件名、不经 `activate-collab.sh`）。运行时由 `MsgnetRenewal.install` 消费该闭包。
+  4. 将 finalize 目录设为 `materialsDir`。正式 `install`/`deploy` 暂存完整闭包，通过已封存的租户、realm 和原根核对后投影到 Collab。Collab 启动时沿 `MsgnetRenewal.install` 验签。缺少原根封存时显示待激活，先用批准的安装输入建立原根封存，并保持维护离线至 v2 启用。已有 v1 数据的站点使用原受控迁移流程。
   5. **禁止**把 v2 `installation.json` 目录交给 `activate-collab.sh`（该脚本只消费 legacy `input.json`，且停机前先 `-verify-input`）。
 - **重复部署 / 升级 / 回滚**：有有效 `collab-source` 或已暂存 v2 安装时自动恢复/续投，保留原 realm、签名历史与数据，不重做激活。
 - **仅改 site.json / 只切指针 / 仅 operator**：仍同步消息意图（维护开关、显式停用、材料路径），不依赖镜像或编排变化。

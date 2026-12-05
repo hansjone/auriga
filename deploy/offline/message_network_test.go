@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -432,7 +433,72 @@ func TestActivateMessageNetworkMaterialsRejectsV2(t *testing.T) {
 	}
 }
 
+func TestLegacyActivationRestoresCoreAfterPartialStop(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("requires sh")
+	}
+	dir := t.TempDir()
+	script, err := os.ReadFile("../nas/scripts/activate-collab.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(dir, "activate.sh"), strings.ReplaceAll(string(script), "\r\n", "\n"), 0755)
+	putFile(t, filepath.Join(dir, "lib.sh"), `NAS_ROOT=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+AURIGA_DATA_ROOT=$NAS_ROOT
+AURIGA_COLLAB_INPUT_DIR=$NAS_ROOT
+die() { echo "$*" >&2; exit 1; }
+require_cmd() { :; }
+load_stack_env() { :; }
+marker_path() { printf '%s' "$NAS_ROOT/marker"; }
+bootstrap_binary() { printf '%s' true; }
+run_compose() {
+  printf '%s\n' 'partial-stop' >> "$NAS_ROOT/events"
+  return 1
+}
+`, 0600)
+	putFile(t, filepath.Join(dir, "marker"), "test", 0600)
+	putFile(t, filepath.Join(dir, "input.json"), "{}", 0600)
+	putFile(t, filepath.Join(dir, "scripts", "start.sh"), "printf '%s\\n' 'restored' >> \"$(dirname -- \"$0\")/../events\"\n", 0755)
+	out, err := exec.Command(sh, filepath.Join(dir, "activate.sh")).CombinedOutput()
+	if err == nil {
+		t.Fatalf("activation unexpectedly succeeded: %s", out)
+	}
+	events, err := os.ReadFile(filepath.Join(dir, "events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(events)) != "partial-stop\npartial-stop\nrestored" {
+		t.Fatalf("unexpected activation/recovery sequence: %q (output=%s)", events, out)
+	}
+}
+
+func TestEnabledFalseStopsAnActivatedNetwork(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	s := state{Data: t.TempDir(), Package: t.TempDir()}
+	putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "sealed", 0600)
+	scripts := filepath.Join(s.Package, "deploy-nas", "scripts")
+	putFile(t, filepath.Join(scripts, "start-collab-network.sh"), `#!/bin/sh
+set -eu
+test "$AURIGA_MESSAGE_NETWORK_OFFLINE" = 1
+touch "$AURIGA_DATA_ROOT/messages-stopped"
+echo message_network=maintenance_offline
+`, 0755)
+	result := restoreMessageNetwork(s, messageNetworkIntent{EnabledConfigured: true})
+	if result.Status.Status != msgNetStatusDisabled || result.CoreErr != nil {
+		t.Fatalf("unexpected disabled outcome: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(s.Data, "messages-stopped")); err != nil {
+		t.Fatalf("explicitly disabled intent did not stop the running network: %v", err)
+	}
+}
+
 func TestActivateCoreRestoreErrorClassification(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
 	s := state{Data: t.TempDir(), Package: t.TempDir()}
 	scripts := filepath.Join(s.Package, "deploy-nas", "scripts")
 	if err := os.MkdirAll(scripts, 0755); err != nil {
@@ -535,6 +601,9 @@ func writeMsgnetV2Fixture(t *testing.T, dir string) {
 }
 
 func TestRestoreMessageNetworkStagesV2WithoutActivate(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
 	s := state{Data: t.TempDir(), Package: t.TempDir()}
 	materials := filepath.Join(t.TempDir(), "finalized")
 	if err := os.MkdirAll(materials, 0755); err != nil {
@@ -561,7 +630,7 @@ echo msgnet_installation=staged
 	if out.CoreErr != nil {
 		t.Fatalf("core err: %v", out.CoreErr)
 	}
-	if out.Status.Status != msgNetStatusPendingActivation || !strings.Contains(out.Status.Reason, "v2_installation_staged") {
+	if out.Status.Status != msgNetStatusPendingActivation || !strings.Contains(out.Status.Reason, "v2_installation_staged_missing_root_seal") {
 		t.Fatalf("status: %+v", out.Status)
 	}
 	if !stagedMsgnetInstallation(s.Data) {

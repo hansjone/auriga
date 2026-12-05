@@ -33,7 +33,15 @@ PY
 )
 fi
 
+if [ "$_ec" = 3 ]; then
+  _intent_decision=stop_failed
+fi
+
 case "$_intent_decision" in
+  stop_failed)
+    _status=degraded
+    _reason=maintenance_stop_failed
+    ;;
   maint)
     _status=maintenance_offline
     _reason=site_maintenance_offline

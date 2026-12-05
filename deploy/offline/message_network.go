@@ -86,8 +86,8 @@ func messageNetworkDir(data string) string {
 	return filepath.Join(data, "config", "message-network")
 }
 
-func messageNetworkIntentPath(data string) string  { return filepath.Join(data, msgNetIntentRel) }
-func messageNetworkStatusPath(data string) string  { return filepath.Join(data, msgNetStatusRel) }
+func messageNetworkIntentPath(data string) string { return filepath.Join(data, msgNetIntentRel) }
+func messageNetworkStatusPath(data string) string { return filepath.Join(data, msgNetStatusRel) }
 func messageNetworkInstallationDir(data string) string {
 	return filepath.Join(data, "config", "message-network", "installation")
 }
@@ -301,60 +301,60 @@ func applyMessageNetworkAfterCore(ops siteOps, s state, cfg *siteConfig, rc *sit
 func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkOutcome {
 	st := resolveMessageNetworkDecision(s.Data, intent)
 	switch st.Status {
-	case msgNetStatusDisabled:
+	case msgNetStatusDisabled, msgNetStatusMaintenanceOffline:
+		if collabSourcePresent(s.Data) || collabSourcePending(s.Data) {
+			if _, output, err := runCollabNetworkMode(s, true); err != nil || !strings.Contains(output, "message_network=maintenance_offline") {
+				st.Status = msgNetStatusDegraded
+				st.Reason = "maintenance_stop_failed"
+				st.Recovery = messageNetworkRecoveryCommand(s.Data, s.Package)
+			}
+		}
 		return messageNetworkOutcome{Status: st}
-	case msgNetStatusMaintenanceOffline:
-		_, _, _ = runCollabNetworkMode(s, true)
+	}
+
+	if collabSourcePending(s.Data) {
+		st.Recovery = "运行既有 collab 恢复流程，完成或清理已校验的待激活状态"
 		return messageNetworkOutcome{Status: st}
-	case msgNetStatusPendingActivation:
-		if intent.EnabledConfigured && !intent.Enabled {
+	}
+	if looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+		if err := stageMsgnetV2Installation(s, intent.MaterialsDir); err != nil {
+			st.Status = msgNetStatusPendingActivation
+			st.Reason = "v2_stage_failed: " + err.Error()
+			st.Recovery = messageNetworkStageCommand(s.Data, s.Package, intent.MaterialsDir)
 			return messageNetworkOutcome{Status: st}
 		}
-		// 首次：v2 finalize 目录 → 验签并暂存；legacy input.json → activate-collab（停机前验签）。
-		if !collabSourcePresent(s.Data) && !collabSourcePending(s.Data) && intent.MaterialsDir != "" {
-			if looksLikeMsgnetV2Installation(intent.MaterialsDir) {
-				if err := stageMsgnetV2Installation(s, intent.MaterialsDir); err != nil {
-					st.Status = msgNetStatusPendingActivation
-					st.Reason = "v2_stage_failed: " + err.Error()
-					st.Recovery = messageNetworkStageCommand(s.Data, s.Package, intent.MaterialsDir)
-					return messageNetworkOutcome{Status: st}
+	}
+	if !collabSourcePresent(s.Data) {
+		switch {
+		case stagedMsgnetInstallation(s.Data):
+			st.Status = msgNetStatusPendingActivation
+			st.Reason = "v2_installation_staged_missing_root_seal"
+			st.Recovery = "先用独立批准的原根和 collab 输入建立封存来源，保持消息维护离线，再重跑正式部署"
+			return messageNetworkOutcome{Status: st}
+		case looksLikeLegacyCollabInput(intent.MaterialsDir):
+			if err := activateMessageNetworkMaterials(s, intent.MaterialsDir); err != nil {
+				var core *coreRestoreError
+				if errors.As(err, &core) {
+					st.Status = msgNetStatusDegraded
+					st.Reason = "core_restore_failed_after_activation: " + core.Error()
+					st.Recovery = "sudo ./auriga doctor；必要时 auriga rollback"
+					return messageNetworkOutcome{Status: st, CoreErr: err}
 				}
 				st.Status = msgNetStatusPendingActivation
-				st.Reason = "v2_installation_staged_awaiting_runtime"
-				st.Recovery = "核心与 collab 运行后由 MsgnetRenewal.install 消费 config/message-network/installation；tenant/realm 来自 POST /api/iam/v1/admin/network/realm"
-				st.EvidenceAt = time.Now().UTC().Format(time.RFC3339)
+				st.Reason = "activation_failed: " + err.Error()
+				st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
 				return messageNetworkOutcome{Status: st}
 			}
-			if looksLikeLegacyCollabInput(intent.MaterialsDir) {
-				if err := activateMessageNetworkMaterials(s, intent.MaterialsDir); err != nil {
-					var core *coreRestoreError
-					if errors.As(err, &core) {
-						st.Status = msgNetStatusDegraded
-						st.Reason = "core_restore_failed_after_activation: " + core.Error()
-						st.Recovery = "sudo ./auriga doctor；必要时 auriga rollback"
-						return messageNetworkOutcome{Status: st, CoreErr: err}
-					}
-					st.Status = msgNetStatusPendingActivation
-					st.Reason = "activation_failed: " + err.Error()
-					st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
-					return messageNetworkOutcome{Status: st}
-				}
-				if !collabSourcePresent(s.Data) {
-					st.Status = msgNetStatusPendingActivation
-					st.Reason = "activation_sealed_missing_source"
-					st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
-					return messageNetworkOutcome{Status: st}
-				}
-				break
-			}
-			st.Reason = "materials_format_unrecognized"
-			st.Recovery = "materialsDir 须为 msgnet v2 finalize 目录（installation.json）或 legacy input.json 目录"
-			return messageNetworkOutcome{Status: st}
-		}
-		if !collabSourcePresent(s.Data) {
-			if st.Recovery == "" {
+			if !collabSourcePresent(s.Data) {
+				st.Reason = "activation_sealed_missing_source"
 				st.Recovery = messageNetworkActivateCommand(s.Data, s.Package)
+				return messageNetworkOutcome{Status: st}
 			}
+		default:
+			if intent.MaterialsDir != "" {
+				st.Reason = "materials_format_unrecognized"
+			}
+			st.Recovery = "materialsDir 须为已批准的 msgnet v2 finalize 目录或 legacy input.json 目录"
 			return messageNetworkOutcome{Status: st}
 		}
 	}
@@ -488,13 +488,15 @@ func activateMessageNetworkMaterials(s state, materialsDir string) error {
 	cmd.Stderr = io.MultiWriter(os.Stderr, &buf)
 	err := cmd.Run()
 	combined := buf.String()
-	if err != nil {
-		if strings.Contains(combined, "core_restore_failed") || strings.Contains(combined, "core restore failed") {
-			return &coreRestoreError{err: fmt.Errorf("%w；%s", err, strings.TrimSpace(combined))}
-		}
-		return err
+	if err != nil && strings.Contains(combined, "core_restore_failed_after_activation_stop") {
+		return &coreRestoreError{err: fmt.Errorf("%w；核心重启命令失败", err)}
 	}
-	return nil
+	if strings.Contains(combined, "collab_activation_core_stop_attempted") {
+		if healthErr := waitDeployHealthyFor(s, 2*time.Minute); healthErr != nil {
+			return &coreRestoreError{err: errors.Join(err, healthErr)}
+		}
+	}
+	return err
 }
 
 func upsertStackEnv(path string, updates map[string]string) error {
@@ -700,12 +702,12 @@ func verifyMsgnetInstallationDir(dir string) error {
 	return checkRef("nodeControlPins", false)
 }
 
-func loadSiteConfigIfPresent() *siteConfig {
+func loadSiteConfigIfPresent(data string) *siteConfig {
 	if _, err := os.Lstat(defaultSiteConfigPath()); err != nil {
 		return nil
 	}
 	cfg, _, err := loadSiteConfig("", siteInvocation{Root: true})
-	if err != nil {
+	if err != nil || cfg.Server == nil || filepath.Clean(cfg.Server.Data) != filepath.Clean(data) {
 		return nil
 	}
 	return cfg

@@ -294,10 +294,8 @@ func activateUpgrade(ctx context.Context, s *state, stage string, images map[str
 	var siteCfg *siteConfig
 	if upgradeOps.siteCfg != nil {
 		siteCfg = upgradeOps.siteCfg
-	} else if _, err := os.Lstat(defaultSiteConfigPath()); err == nil {
-		if cfg, _, loadErr := loadSiteConfig("", siteInvocation{Root: true}); loadErr == nil {
-			siteCfg = cfg
-		}
+	} else {
+		siteCfg = loadSiteConfigIfPresent(s.Data)
 	}
 	if err := applyMessageNetworkAfterCore(upgradeOps, *s, siteCfg, nil, os.Stdout); err != nil {
 		return fmt.Errorf("升级后消息网络激活危及核心：%w", err)
