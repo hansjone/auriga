@@ -96,8 +96,15 @@ func (m *PoolMaterializer) publishDedicatedIntent(ctx context.Context, pool, roo
 	if before.Pending != "" && before.Pending != digest {
 		return fmt.Errorf("dedicated resource transaction superseded while pending")
 	}
-	_, file, err := m.dedicatedPaths(pool)
+	cache, file, err := m.dedicatedPaths(pool)
 	if err != nil {
+		return err
+	}
+	// The helper bind-mounts the cache even when no optional resources are selected.
+	if err = storage.CheckNoSymlink(m.Layout.Root, cache); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(cache, 0755); err != nil {
 		return err
 	}
 	if err = storage.CheckNoSymlink(m.Layout.Root, file); err != nil {
