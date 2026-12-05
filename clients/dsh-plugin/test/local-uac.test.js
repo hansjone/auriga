@@ -575,6 +575,56 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   await afterLogout.close();
 });
 
+test('local UAC: logout clears a retained session after restore upstream fault', async (t) => {
+  const env = await setup(t);
+  await loginFlow(env);
+  await env.identity.close();
+  env.upstream.script.verify = [{ status: 502, body: {} }];
+  const broken = env.make();
+  await broken.ready;
+  assert.equal(broken.status().state, 'signed_out');
+  await broken.logout();
+  await broken.close();
+  env.upstream.script.verify = [ok('A1001')];
+  const again = env.make();
+  await again.ready;
+  assert.equal(again.status().state, 'signed_out');
+  assert.equal(again.status().ownerBound, true);
+  await again.close();
+});
+
+test('local UAC: logout reports storage failure when session file cannot be removed', async (t) => {
+  const env = await setup(t, {
+    removeSession: async () => {
+      throw Object.assign(new Error('synthetic lock'), { code: 'EPERM' });
+    },
+  });
+  await loginFlow(env);
+  await assert.rejects(env.identity.logout(), { code: 'storage_unavailable' });
+  assert.equal(env.identity.status().state, 'signed_out');
+  await env.identity.close();
+});
+
+test('local UAC: revalidation persists rotated tokens for the next restart', async (t) => {
+  const env = await setup(t);
+  await loginFlow(env);
+  env.upstream.script.verify = [ok('A1001', 'rotated-token')];
+  await env.time.advance(600_000);
+  assert.equal(env.identity.credentials().token, 'rotated-token');
+  await env.identity.close();
+  env.upstream.script.verify = [ok('A1001', 'rotated-token')];
+  const before = env.upstream.calls.length;
+  const restarted = env.make();
+  await restarted.ready;
+  assert.equal(restarted.status().state, 'authenticated');
+  assert.equal(restarted.credentials()?.token, 'rotated-token');
+  const restoreVerify = env.upstream.calls
+    .slice(before)
+    .find((call) => call.path === '/verify');
+  assert.equal(restoreVerify?.body.token, 'rotated-token');
+  await restarted.close();
+});
+
 for (const outcome of ['user_logout', 'revalidation_rejected'])
   test(
     'local UAC: write failure cannot restore an invalidated session: ' +

@@ -30,6 +30,7 @@ export const tokenHash = (token) =>
  * shell's platform session.
  * @param {{directory:string,loadConfig?:typeof readUacConfig,createAdapter?:typeof createUacAdapter,
  *   writeOwner?:typeof atomicWriteJson,
+ *   removeSession?:(path:string)=>Promise<void>,
  *   readBrowserCookies?:typeof import('./browser-cookies.js').readLocalBrowserCookies,
  *   readBrowserCookieSets?:typeof readLocalBrowserCookieSets,
  *   now?:()=>number,setTimer?:(fn:()=>void,ms:number)=>any,clearTimer?:(t:any)=>void,
@@ -123,8 +124,9 @@ export function createLocalUacIdentity(options) {
   function persistSession(value) {
     if (!key || closed) return;
     void enqueueSessionDisk(async () => {
-      if (!key || closed || !session || session.generation !== value.generation)
-        return;
+      // close() sets closed before awaiting this queue; still flush the seal for
+      // the generation that was current when the write was scheduled.
+      if (!key || session?.generation !== value.generation) return;
       try {
         const sealed = sealSecret(
           key,
@@ -151,9 +153,13 @@ export function createLocalUacIdentity(options) {
   function clearPersistedSession() {
     return enqueueSessionDisk(async () => {
       try {
-        await rm(sessionPath, { force: true });
-      } catch {
-        /* Ignore missing or already-removed session files. */
+        await (options.removeSession ?? ((path) => rm(path, { force: true })))(
+          sessionPath,
+        );
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT')
+          return;
+        throw error;
       }
     });
   }
@@ -512,7 +518,7 @@ export function createLocalUacIdentity(options) {
   function signOut(outcome, correlationId) {
     const hash = session ? tokenHash(session.token) : undefined;
     session = null;
-    void clearPersistedSession();
+    const clearing = clearPersistedSession();
     notifyIdentity();
     challenge = undefined;
     clearTimer(timer);
@@ -524,6 +530,7 @@ export function createLocalUacIdentity(options) {
       correlationId,
       ...(hash ? { tokenHash: hash } : {}),
     });
+    return clearing;
   }
 
   async function revalidate() {
@@ -591,13 +598,15 @@ export function createLocalUacIdentity(options) {
       }
       session = updated;
       notifyIdentity();
-      if (updated.attempt === 0)
+      if (updated.attempt === 0) {
+        void persistSession(updated);
         emit('INFO', 'revalidate', {
           phase: 'end',
           result: 'success',
           tokenHash: tokenHash(updated.token),
           correlationId,
         });
+      }
       schedule();
     });
   }
@@ -866,9 +875,15 @@ export function createLocalUacIdentity(options) {
       if (closed || availability !== 'ready') throw failure('unavailable');
       challenge = undefined;
       ssoSuppressed = true;
-      if (session) {
-        signOut('user_logout', randomUUID());
-        await sessionDisk;
+      try {
+        if (session) await signOut('user_logout', randomUUID());
+        else {
+          last = { outcome: 'user_logout', at: now() };
+          notifyIdentity();
+          await clearPersistedSession();
+        }
+      } catch {
+        throw failure('storage_unavailable');
       }
       return status();
     });
