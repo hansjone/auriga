@@ -636,4 +636,12 @@ echo msgnet_installation=staged
 	if !stagedMsgnetInstallation(s.Data) {
 		t.Fatal("expected staged installation.json")
 	}
+	putFile(t, filepath.Join(s.Data, "config/collab-source/activation.receipt"), "sealed", 0600)
+	putFile(t, filepath.Join(scripts, "start-collab-network.sh"), "#!/bin/sh\necho message_network=READY\n", 0755)
+	out = restoreMessageNetwork(s, messageNetworkIntent{
+		EnabledConfigured: true, Enabled: true, MaterialsDir: materials,
+	})
+	if out.CoreErr != nil || out.Status.Status != msgNetStatusPendingActivation || out.Status.Reason != "v2_installation_staged_pending_gateway_projection" {
+		t.Fatalf("v2 must not use the legacy gateway as evidence: %+v", out)
+	}
 }

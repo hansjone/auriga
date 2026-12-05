@@ -46,11 +46,6 @@ else
   sh "$NAS_ROOT/scripts/collab-materials.sh" "$_source" "$AURIGA_DATA_ROOT/config/collab-runtime"
   _gateway="$AURIGA_DATA_ROOT/config/collab-runtime/network/runtime.json"
 fi
-_msgnet_stage="$AURIGA_DATA_ROOT/config/message-network/installation"
-if [ -d "$_msgnet_stage" ] || [ -L "$_msgnet_stage" ]; then
-  sh "$NAS_ROOT/scripts/project-msgnet-installation.sh" "$_msgnet_stage" \
-    "$_source/collab-installation" "$AURIGA_DATA_ROOT/config/collab-runtime/collab"
-fi
 # Public policy projections are separate from all sealed/byte-exact materials.
 _policy="$AURIGA_DATA_ROOT/config/network-policy"
 if [ -e "$_policy" ] || [ -L "$_policy" ]; then

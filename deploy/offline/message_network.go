@@ -212,10 +212,15 @@ func resolveMessageNetworkDecision(data string, intent messageNetworkIntent) mes
 		st.Reason = "collab_source_pending"
 		return st
 	}
+	if looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+		st.Status = msgNetStatusPendingActivation
+		st.Reason = "v2_installation_awaiting_runtime"
+		return st
+	}
 	if !hasSource {
 		if intent.MaterialsDir != "" || stagedMsgnetInstallation(data) {
 			st.Status = msgNetStatusPendingActivation
-			if looksLikeMsgnetV2Installation(intent.MaterialsDir) || stagedMsgnetInstallation(data) {
+			if stagedMsgnetInstallation(data) {
 				st.Reason = "v2_installation_awaiting_runtime"
 			} else if intent.MaterialsDir != "" {
 				st.Reason = "materials_ready_awaiting_activation"
@@ -323,13 +328,18 @@ func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkO
 			st.Recovery = messageNetworkStageCommand(s.Data, s.Package, intent.MaterialsDir)
 			return messageNetworkOutcome{Status: st}
 		}
+		if collabSourcePresent(s.Data) {
+			st.Reason = "v2_installation_staged_pending_gateway_projection"
+			st.Recovery = "先完成同一 v2 代际的网关签名材料投影与验证；已有 v1 数据须按原流程迁移"
+			return messageNetworkOutcome{Status: st}
+		}
 	}
 	if !collabSourcePresent(s.Data) {
 		switch {
 		case stagedMsgnetInstallation(s.Data):
 			st.Status = msgNetStatusPendingActivation
 			st.Reason = "v2_installation_staged_missing_root_seal"
-			st.Recovery = "先用独立批准的原根和 collab 输入建立封存来源，保持消息维护离线，再重跑正式部署"
+			st.Recovery = "先完成独立原根登记与 v2 网关材料投影；已有 v1 数据须按原流程迁移"
 			return messageNetworkOutcome{Status: st}
 		case looksLikeLegacyCollabInput(intent.MaterialsDir):
 			if err := activateMessageNetworkMaterials(s, intent.MaterialsDir); err != nil {
@@ -573,13 +583,10 @@ func currentMessageNetworkView(s state) messageNetworkStatus {
 			return st
 		}
 		// 无实时探测时，仅当封存材料仍在且非显式关闭/维护时保留上次证据说明，并标注可能过期。
-		if intent.MaintenanceOffline {
+		if intent.MaintenanceOffline || intent.EnabledConfigured && !intent.Enabled || looksLikeMsgnetV2Installation(intent.MaterialsDir) {
 			return resolveMessageNetworkDecision(s.Data, intent)
 		}
-		if intent.EnabledConfigured && !intent.Enabled {
-			return resolveMessageNetworkDecision(s.Data, intent)
-		}
-		if !collabSourcePresent(s.Data) && !stagedMsgnetInstallation(s.Data) {
+		if !collabSourcePresent(s.Data) {
 			st.Status = msgNetStatusDegraded
 			st.Reason = "stale_ready_without_materials"
 			st.AnnouncementVerification = "n/a"

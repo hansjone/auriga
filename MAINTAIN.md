@@ -116,20 +116,21 @@ Linux 服务器允许低峰构建。显式 `sudo ./bin/auriga-cli bundle --build
 ```json
 "messageNetwork": {
   "enabled": true,
-  "materialsDir": "/secure/msgnet-finalized",
+  "materialsDir": "/secure/approved-collab-input",
   "maintenanceOffline": false
 }
 ```
 
 `enabled` 未写表示未配置；显式 `enabled: false` 与「未配置」区分，且优先于已有封存材料。公开 WSS 仍由受信 `access` / `AURIGA_COLLAB_PUBLIC_ORIGIN` 决定，站点配置不另设 `publicWssUrl`。
 
-- **标准首配顺序（v2）**：
+- 已批准的 legacy `input.json` 可交由标准 `install` / `deploy` 首次启用。部署会在停机前验证材料，封存后恢复并复验核心服务。
+- **v2 材料准备**：
   1. 原根已在离线根设施登记；勿重置或替换原根。
-  2. 核心与 IAM 可用后，管理员以 `iam.network.manage` 调用 `POST /api/iam/v1/admin/network/realm`，取得**当前租户**与**稳定 realm**（主控已实现；桌面/总部接线不在本工位）。
+  2. 核心与 IAM 可用后，管理员以 `iam.network.manage` 调用 `POST /api/iam/v1/admin/network/realm`，取得**当前租户**与**稳定 realm**。
   3. 离线跑 `scripts/network/msgnet-installation.mjs` 的 prepare → sign → finalize，计划里填入该权威 `tenantId`/`realm` 与原根材料；finalize 产出 `installation.json`、`installation.sha256` 及固定相邻附件（见 `docs/dev/msgnet-installation-v2.zh.md`）。
-  4. 将 finalize 目录设为 `materialsDir`。正式 `install`/`deploy` 暂存完整闭包，通过已封存的租户、realm 和原根核对后投影到 Collab。Collab 启动时沿 `MsgnetRenewal.install` 验签。缺少原根封存时显示待激活，先用批准的安装输入建立原根封存，并保持维护离线至 v2 启用。已有 v1 数据的站点使用原受控迁移流程。
-  5. **禁止**把 v2 `installation.json` 目录交给 `activate-collab.sh`（该脚本只消费 legacy `input.json`，且停机前先 `-verify-input`）。
-- **重复部署 / 升级 / 回滚**：有有效 `collab-source` 或已暂存 v2 安装时自动恢复/续投，保留原 realm、签名历史与数据，不重做激活。
+  4. 可将 finalize 目录设为 `materialsDir`，让 `install` / `deploy` 暂存并核对材料；存在封存来源时还会比对租户、realm 和原根。部署返回待激活。启用前须完成独立原根登记并让 Collab 与网关消费并验证同一签名代际；已有 v1 数据的站点沿原受控迁移流程处理。
+  5. `activate-collab.sh` 专用于 legacy `input.json`。
+- **重复部署 / 升级 / 回滚**：已启用且站点未请求 v2 切换时，从既有封存恢复消息网络，保留原 realm、签名历史和数据。
 - **仅改 site.json / 只切指针 / 仅 operator**：仍同步消息意图（维护开关、显式停用、材料路径），不依赖镜像或编排变化。
 - **显式维护离线**：设 `maintenanceOffline: true`（或临时 `AURIGA_MESSAGE_NETWORK_OFFLINE=1` / `start.sh --network-offline`）。清除后再次 deploy/start 才拉起消息；重复运行须同样生效。
 - **状态**：`auriga status`、`doctor`、部署收据 `messageNetwork` 与 NAS `status.sh` 区分 `disabled` / `pending_activation` / `maintenance_offline` / `degraded` / `containers_ready` / `message_ready`。`message_ready`/`containers_ready` 须带本轮 `evidenceAt`；缺证据或材料已失时不得继续显示就绪。细节见 `deploy/offline/README-OFFLINE.md` 与 `docs/dev/nas-network-renewal.md`。

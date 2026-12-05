@@ -26,20 +26,8 @@ degraded() {
   exit 1
 }
 _site_mode=enabled
-_intent="$AURIGA_DATA_ROOT/config/message-network/intent.json"
-if [ -f "$_intent" ]; then
-  _site_mode=$(python3 - "$_intent" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as file:
-    intent = json.load(file)
-if intent.get("maintenanceOffline"):
-    print("maintenance")
-elif intent.get("enabledConfigured") and not intent.get("enabled"):
-    print("disabled")
-else:
-    print("enabled")
-PY
-  ) || degraded site_intent_unavailable
+if [ -f "$AURIGA_DATA_ROOT/config/message-network/intent.json" ]; then
+  _site_mode=$(message_network_site_mode) || degraded site_intent_unavailable
 fi
 
 if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled ]; then
@@ -47,7 +35,7 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
     sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || _stop_error=1
   fi
-  run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || _stop_error=1
+  run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
   if [ "$_stop_error" = 1 ]; then
     printf '%s\n' 'message_network=degraded maintenance_stop_failed' >&2
     record_status 3
@@ -59,19 +47,8 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   exit 0
 fi
 # One lock budget (30s), then only an already running PG may be awaited (120s).
-if [ ! -d "$AURIGA_DATA_ROOT/config/message-network/installation" ] && [ ! -d "$AURIGA_DATA_ROOT/config/collab-runtime/collab/msgnet-v2" ]; then
-  sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" startup-check || degraded readiness_failed
-fi
+sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" startup-check || degraded readiness_failed
 sh "$NAS_ROOT/scripts/render-collab.sh" || degraded render_failed
-# Keep the legacy key publisher stopped while Collab owns renewal in v2.
-export NAS_COLLAB_MSGNET_V2=0
-if [ -d "$AURIGA_DATA_ROOT/config/collab-runtime/collab/msgnet-v2" ]; then
-  export NAS_COLLAB_MSGNET_V2=1
-  if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
-    sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || degraded legacy_renew_pause_failed
-  fi
-  run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab-renew || degraded legacy_renew_stop_failed
-fi
 _edge_before=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps -q edge) || degraded edge_inspection_failed
 # A degraded core start uses the base edge configuration. Recover its actual
 # consumer as well as the message producers; Compose leaves an unchanged edge alone.

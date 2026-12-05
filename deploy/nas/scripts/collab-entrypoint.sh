@@ -10,15 +10,8 @@ openssl pkcs12 -export -name collab-iam \
   -in /etc/auriga/collab/client.crt -inkey /etc/auriga/collab/client.key \
   -certfile /etc/auriga/collab/ca.crt -out /tmp/jwks-client.p12 \
   -passout pass:local-tls-client
-_config=file:/etc/auriga/collab/collab.properties
-if [ "${AURIGA_NAS_MSGNET_V2:-0}" = 1 ]; then
-  test -s /etc/auriga/collab/msgnet-v2/runtime.properties
-  _config=$_config,file:/etc/auriga/collab/msgnet-v2/runtime.properties
-else
-  test ! -d /etc/auriga/collab/msgnet-v2
-fi
 exec java -Djavax.net.ssl.trustStore=/tmp/jwks.p12 \
   -Djavax.net.ssl.trustStorePassword=local-tls-trust \
   -Djavax.net.ssl.keyStore=/tmp/jwks-client.p12 \
   -Djavax.net.ssl.keyStorePassword=local-tls-client \
-  -jar /app/platform.jar --spring.config.additional-location="$_config"
+  -jar /app/platform.jar --spring.config.additional-location=file:/etc/auriga/collab/collab.properties

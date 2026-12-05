@@ -7,6 +7,9 @@ set -eu
 
 load_stack_env
 case "${1:-}" in '') ;; --network-offline) [ "$#" = 1 ] || die 'unexpected start arguments'; export AURIGA_MESSAGE_NETWORK_OFFLINE=1 ;; *) die 'Usage: start.sh [--network-offline]' ;; esac
+if [ -f "$AURIGA_DATA_ROOT/config/message-network/intent.json" ] && [ "$(message_network_site_mode)" != enabled ]; then
+  export AURIGA_MESSAGE_NETWORK_OFFLINE=1
+fi
 require_cmd docker
 
 [ -f "$(marker_path)" ] || die "not initialized; run init.sh first"
