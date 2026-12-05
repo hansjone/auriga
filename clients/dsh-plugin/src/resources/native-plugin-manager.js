@@ -12,11 +12,11 @@ export function formatNativeError(error) {
   if (typeof error === 'string') return error;
   if (typeof error === 'object') {
     const message =
-      typeof /** @type {{message?: unknown}} */ (error).message === 'string'
+      typeof (/** @type {{message?: unknown}} */ (error).message) === 'string'
         ? /** @type {{message: string}} */ (error).message.trim()
         : '';
     const code =
-      typeof /** @type {{code?: unknown}} */ (error).code === 'string'
+      typeof (/** @type {{code?: unknown}} */ (error).code) === 'string'
         ? /** @type {{code: string}} */ (error).code.trim()
         : '';
     if (message && code && message !== code) return `${message} (${code})`;
