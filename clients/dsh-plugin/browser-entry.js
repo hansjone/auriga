@@ -13943,14 +13943,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           React,
           primitives,
         );
+        // Resolve optional RPC services by their full names. Reading a property
+        // on the remote namespace still requires a Cordis inject declaration.
+        const getPluginManager = () => ctx.get?.('remote.pluginManager');
         const listInstalled = async () => {
           try {
-            const result = await ctx.get?.('remote')?.pluginInventory?.list();
+            const result = await ctx.get?.('remote.pluginInventory')?.list();
             if (result?.ok === true) {
               try {
-                const bundles = await ctx
-                  .get?.('remote')
-                  ?.pluginManager?.listBundles?.();
+                const bundles = await getPluginManager()?.listBundles?.();
                 if (bundles?.ok === true && Array.isArray(bundles.value))
                   return {
                     ...result.value,
@@ -13973,7 +13974,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           throw failure();
         };
         const createNativePluginManager = () => {
-          const pm = () => ctx.get?.('remote')?.pluginManager;
           const formatNativeError = (error) => {
             if (error == null || error === '') return undefined;
             if (typeof error === 'string') return error;
@@ -14010,7 +14010,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           };
           return {
             async inspect(packageName) {
-              const api = pm();
+              const api = getPluginManager();
               if (!api || typeof api.listBundles !== 'function') return null;
               const [bundlesRes, pluginsRes] = await Promise.all([
                 api.listBundles(),
@@ -14069,7 +14069,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               };
             },
             async setBundleEnabled(name, enabled) {
-              const api = pm();
+              const api = getPluginManager();
               if (!api || typeof api.setBundleEnabled !== 'function')
                 throw new Error('plugin_manager_unavailable');
               // Host PluginManager uses positional args, not an options object.
@@ -14079,7 +14079,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               };
             },
             async setPluginEnabled(entryId, enabled) {
-              const api = pm();
+              const api = getPluginManager();
               if (!api || typeof api.setPluginEnabled !== 'function')
                 throw new Error('plugin_manager_unavailable');
               const value = unwrap(
@@ -14090,7 +14090,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               };
             },
             async removeBundle(name) {
-              const api = pm();
+              const api = getPluginManager();
               if (!api || typeof api.removeBundle !== 'function')
                 throw new Error('plugin_manager_unavailable');
               const value = unwrap(await api.removeBundle(name));
@@ -15518,8 +15518,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           listInstalled,
           nativePluginManager:
             boot.mode !== 'managed' &&
-            typeof ctx.get?.('remote')?.pluginManager?.listBundles ===
-              'function'
+            typeof getPluginManager()?.listBundles === 'function'
               ? nativePluginManager
               : undefined,
           memberResources:
