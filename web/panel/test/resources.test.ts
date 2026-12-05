@@ -555,6 +555,86 @@ function desktopFixture() {
   return { ...f, fetch };
 }
 
+it('filters by installation status beside sort without changing the market query or count', async () => {
+  const f = desktopFixture();
+  const other = {
+    ...f.pack,
+    id: id(88),
+    name: 'Available plugin',
+    defaultVersionId: null,
+  };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith('catalog/packages?'))
+      return json({ items: [f.pack, other], total: 2 });
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [{ ...f.row, state: 'applied' }],
+      });
+    return f.fetch(path, init);
+  });
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(
+    w
+      .findAll(
+        '.market-toolbar-tools > div > button, .market-toolbar-tools > button',
+      )
+      .map((node) => node.element?.getAttribute('aria-label')),
+  ).toEqual(['Installation status', 'Sort', 'Refresh']);
+  expect(w.find('select[aria-label="Status filter"]').exists()).toBe(false);
+  const status = '[data-menu="status"] > button';
+  const sort = '[data-menu="sort"] > button';
+  const chose = async (name: string) => {
+    const option = w
+      .findAll('[role="option"]')
+      .find((node) => node.text() === name);
+    expect(option).toBeDefined();
+    await option!.trigger('click');
+    await flushPromises();
+  };
+  const packageReads = () =>
+    fetch.mock.calls
+      .map(([path]) => path)
+      .filter((path) => path.startsWith('catalog/packages?'));
+  const reads = packageReads();
+  expect(w.get(status).text()).toBe('Installation status');
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  await w.get(status).trigger('click');
+  expect(w.findAll('[role="option"]').map((node) => node.text())).toEqual([
+    'Installation status',
+    'Installed',
+    'Upgradable',
+    'Failed',
+  ]);
+  await chose('Installed');
+  expect(w.get(status).text()).toBe('Installed');
+  expect(w.get(status).element.getAttribute('aria-label')).toBe(
+    'Installation status: Installed',
+  );
+  expect(w.get('.market-count').text()).toBe('2 resources');
+  expect(
+    w
+      .findAll('.resource-card')
+      .map((node) => node.element?.getAttribute('data-package-id')),
+  ).toEqual([f.pack.id]);
+  expect(packageReads()).toEqual(reads);
+  await w.get(status).trigger('click');
+  await w.get(sort).trigger('click');
+  expect(w.findAll('[role="listbox"]')).toHaveLength(1);
+  expect(w.get('[role="listbox"]').element.getAttribute('aria-label')).toBe(
+    'Sort',
+  );
+  await chose('Most installed');
+  expect(packageReads().at(-1)).toContain('sort=installationCount');
+  expect(w.get(status).text()).toBe('Installed');
+  await w.get(status).trigger('click');
+  await chose('Installation status');
+  expect(w.get(status).text()).toBe('Installation status');
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+});
+
 it('loads plugin market metadata from later pages and scopes likes to the native account generation', async () => {
   const f = desktopFixture();
   const projected = {
@@ -1735,6 +1815,14 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
+    const status = '[data-menu="status"] > button';
+    expect(w.get(status).element.disabled).toBe(false);
+    expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(true);
+    await w.get(status).trigger('click');
+    expect(
+      w.get('[role="option"][aria-selected="true"]').element.disabled,
+    ).toBe(false);
+    await w.get('[role="option"][aria-selected="true"]').trigger('click');
   }
   failingPath = '';
   transportLost = true;
@@ -2485,7 +2573,8 @@ it.each(['unknown', 'host_busy'] as const)(
     const w = await render('plugin', fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    await click(w, 'Install');
+    await w.get('.resource-card-action').trigger('click');
+    await flushPromises();
     expect(
       fetch.mock.calls.filter(([path]) => path === 'catalog/actions'),
     ).toHaveLength(1);
@@ -2522,7 +2611,8 @@ it('updates the shared installation snapshot when an action completes on another
     },
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
-  await click(w, 'Install');
+  await w.get('.resource-card-action').trigger('click');
+  await flushPromises();
   expect(complete).toBeDefined();
   await click(w, 'My resources');
   expect(actionSignal?.aborted).toBe(false);
@@ -2555,7 +2645,8 @@ for (const kind of ['plugin', 'skill'] as const)
           ? json({ items: [], sharedAvailable: true })
           : f.fetch(p, i),
       );
-      await click(w, 'Install');
+      await w.get('.resource-card-action').trigger('click');
+      await flushPromises();
       const r = f.requests.find((r) => r.path === 'catalog/actions')!;
       expect(JSON.parse(String(r.init?.body))).toMatchObject({
         packageId: f.pack.id,
