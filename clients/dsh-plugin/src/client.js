@@ -3139,7 +3139,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           listInstalled,
           nativePluginManager:
             boot.mode !== 'managed' &&
-            typeof ctx.get?.('remote')?.pluginManager?.listBundles === 'function'
+            typeof ctx.get?.('remote')?.pluginManager?.listBundles ===
+              'function'
               ? nativePluginManager
               : undefined,
           memberResources:
