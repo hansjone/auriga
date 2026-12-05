@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readFile, lstat } from 'node:fs/promises';
+import { readFile, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { atomicWriteJson } from '../utils/atomic-write.js';
 import {
@@ -17,15 +17,17 @@ export const CHALLENGE_TTL_MS = 120000;
 const MIN_SCAN_INTERVAL_MS = 2000;
 const MAX_TRANSIENT_FAULTS = 3;
 const FILE = 'uac-local.json';
+const SESSION_FILE = 'uac-session.json';
 
 /** Only the SHA-256 prefix of a token may appear in diagnostics. @param {string} token */
 export const tokenHash = (token) =>
   createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 12);
 
 /**
- * The encrypted vault stores only the owner binding. Active credentials and
- * challenges end with the process, including after a failed storage operation.
- * Platform features still require the shell's platform session.
+ * The encrypted vault stores only the owner binding. Active credentials are
+ * also sealed under uac-session.json and restored after live verification.
+ * Challenges still end with the process. Platform features still require the
+ * shell's platform session.
  * @param {{directory:string,loadConfig?:typeof readUacConfig,createAdapter?:typeof createUacAdapter,
  *   writeOwner?:typeof atomicWriteJson,
  *   readBrowserCookies?:typeof import('./browser-cookies.js').readLocalBrowserCookies,
@@ -46,6 +48,7 @@ export function createLocalUacIdentity(options) {
   const clearTimer = options.clearTimer ?? clearTimeout;
   const log = options.log ?? (() => {});
   const path = join(directory, FILE);
+  const sessionPath = join(directory, SESSION_FILE);
   /** @type {any} */ let config = null;
   /** @type {any} */ let adapter = null;
   /** @type {'ready'|'unconfigured'|'invalid'|'storage'|'owner_domain'} */ let availability =
@@ -76,6 +79,8 @@ export function createLocalUacIdentity(options) {
   /** @type {Promise<boolean>|undefined} */ let ssoInflight;
   let closed = false;
   let operations = Promise.resolve();
+  /** Serializes session file writes and clears so logout cannot race a late persist. */
+  let sessionDisk = Promise.resolve();
   const readBrowserCookies = options.readBrowserCookies;
 
   const emit = (
@@ -94,6 +99,16 @@ export function createLocalUacIdentity(options) {
     return job;
   }
 
+  /** @param {() => Promise<void>} task */
+  function enqueueSessionDisk(task) {
+    const next = sessionDisk.then(task, task);
+    sessionDisk = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
   /** @param {{empNo:string,identityDomain:string}} binding */
   async function persistOwner(binding) {
     if (!key) throw new Error('local UAC storage unavailable');
@@ -102,6 +117,162 @@ export function createLocalUacIdentity(options) {
       JSON.stringify({ version: 2, owner: binding }),
     );
     await (options.writeOwner ?? atomicWriteJson)(path, value);
+  }
+
+  /** @param {NonNullable<typeof session>} value */
+  function persistSession(value) {
+    if (!key || closed) return;
+    void enqueueSessionDisk(async () => {
+      if (!key || closed || !session || session.generation !== value.generation)
+        return;
+      try {
+        const sealed = sealSecret(
+          key,
+          JSON.stringify({
+            version: 1,
+            identityDomain,
+            empNo: value.empNo,
+            token: value.token,
+            clientIP: value.clientIP ?? '',
+            ...(value.department ? { department: value.department } : {}),
+            ...(value.displayName ? { displayName: value.displayName } : {}),
+            ...(value.avatarUrl ? { avatarUrl: value.avatarUrl } : {}),
+            authMethod: value.authMethod ?? 'qr',
+            loginAt: value.loginAt,
+          }),
+        );
+        await atomicWriteJson(sessionPath, sealed);
+      } catch {
+        /* Session persistence is best-effort and never blocks an active login. */
+      }
+    });
+  }
+
+  function clearPersistedSession() {
+    return enqueueSessionDisk(async () => {
+      try {
+        await rm(sessionPath, { force: true });
+      } catch {
+        /* Ignore missing or already-removed session files. */
+      }
+    });
+  }
+
+  async function restorePersistedSession() {
+    if (closed || !key || !adapter || !owner || session) return false;
+    let raw;
+    try {
+      const stat = await lstat(sessionPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) {
+        await clearPersistedSession();
+        return false;
+      }
+      raw = await readFile(sessionPath, 'utf8');
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
+        await clearPersistedSession();
+      return false;
+    }
+    let saved;
+    try {
+      saved = JSON.parse(openSecret(key, JSON.parse(raw)) ?? 'null');
+    } catch {
+      await clearPersistedSession();
+      return false;
+    }
+    if (
+      !saved ||
+      saved.version !== 1 ||
+      saved.identityDomain !== identityDomain ||
+      typeof saved.empNo !== 'string' ||
+      fold(saved.empNo) !== fold(owner.empNo) ||
+      typeof saved.token !== 'string' ||
+      !saved.token
+    ) {
+      await clearPersistedSession();
+      return false;
+    }
+    const correlationId = randomUUID();
+    try {
+      const verified = await adapter.verify({
+        empNo: owner.empNo,
+        token: saved.token,
+        clientIP: typeof saved.clientIP === 'string' ? saved.clientIP : '',
+      });
+      if (closed || session) return Boolean(session);
+      if (!verified.success) {
+        if (verified.failureClass !== 'upstream_fault')
+          await clearPersistedSession();
+        emit('INFO', 'session', {
+          result: 'restore_rejected',
+          reason: verified.failureClass ?? 'token_rejected',
+          correlationId,
+        });
+        return false;
+      }
+      if (fold(verified.empNo) !== fold(owner.empNo)) {
+        await clearPersistedSession();
+        return false;
+      }
+      const deptResult = await adapter
+        .department(
+          {
+            empNo: owner.empNo,
+            token: verified.token,
+            clientIP: typeof saved.clientIP === 'string' ? saved.clientIP : '',
+          },
+          'login_info',
+        )
+        .catch(() => ({ available: false }));
+      if (closed || session) return Boolean(session);
+      const at = now();
+      const department =
+        deptResult?.available && deptResult.department
+          ? deptResult.department
+          : typeof saved.department === 'string'
+            ? saved.department
+            : undefined;
+      const displayName =
+        deptResult?.available && deptResult.displayName
+          ? deptResult.displayName
+          : typeof saved.displayName === 'string'
+            ? saved.displayName
+            : undefined;
+      const avatarUrl =
+        deptResult?.available && deptResult.avatarUrl
+          ? deptResult.avatarUrl
+          : typeof saved.avatarUrl === 'string'
+            ? saved.avatarUrl
+            : undefined;
+      session = {
+        generation: randomUUID(),
+        empNo: owner.empNo,
+        token: verified.token,
+        clientIP: typeof saved.clientIP === 'string' ? saved.clientIP : '',
+        ...(department ? { department } : {}),
+        ...(displayName ? { displayName } : {}),
+        ...(avatarUrl ? { avatarUrl } : {}),
+        authMethod: saved.authMethod === 'sso' ? 'sso' : 'qr',
+        loginAt: typeof saved.loginAt === 'number' ? saved.loginAt : at,
+        verifiedAt: at,
+        attempt: 0,
+        nextRevalidateAt: at + config.revalidation.intervalSeconds * 1000,
+      };
+      startupSsoObsolete = true;
+      ssoSuppressed = false;
+      notifyIdentity();
+      last = { outcome: 'signed_in', at };
+      schedule();
+      if (verified.token !== saved.token) void persistSession(session);
+      emit('INFO', 'session', {
+        result: 'restored',
+        correlationId,
+        tokenHash: tokenHash(session.token),
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   const ready = (async () => {
@@ -148,11 +319,13 @@ export function createLocalUacIdentity(options) {
         owner = readOwner(value);
       }
       if (owner && owner.identityDomain !== identityDomain) {
+        await clearPersistedSession();
         availability = 'owner_domain';
         emit('WARN', 'configuration', { result: 'owner_domain_mismatch' });
         return;
       }
       availability = 'ready';
+      await restorePersistedSession();
     } catch {
       // Fail closed: an unreadable owner binding must never permit rebinding.
       availability = 'storage';
@@ -305,6 +478,7 @@ export function createLocalUacIdentity(options) {
             correlationId,
           });
           schedule();
+          void persistSession(session);
           return true;
         });
       } catch {
@@ -338,6 +512,7 @@ export function createLocalUacIdentity(options) {
   function signOut(outcome, correlationId) {
     const hash = session ? tokenHash(session.token) : undefined;
     session = null;
+    void clearPersistedSession();
     notifyIdentity();
     challenge = undefined;
     clearTimer(timer);
@@ -643,6 +818,7 @@ export function createLocalUacIdentity(options) {
       last = { outcome: 'signed_in', at };
       settle(current, 'authenticated');
       schedule();
+      void persistSession(session);
     });
   }
 
@@ -686,11 +862,14 @@ export function createLocalUacIdentity(options) {
 
   async function logout() {
     await ready;
-    return mutate(() => {
+    return mutate(async () => {
       if (closed || availability !== 'ready') throw failure('unavailable');
       challenge = undefined;
       ssoSuppressed = true;
-      if (session) signOut('user_logout', randomUUID());
+      if (session) {
+        signOut('user_logout', randomUUID());
+        await sessionDisk;
+      }
       return status();
     });
   }
@@ -736,6 +915,7 @@ export function createLocalUacIdentity(options) {
       await ready;
       await ssoInflight?.catch(() => {});
       await operations;
+      await sessionDisk;
       owner = null;
       session = null;
       key?.fill(0);
