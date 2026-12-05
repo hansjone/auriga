@@ -786,6 +786,7 @@ test('packaged UI shows unconfigured native main/settings without a resource fet
     assert.ok(panel);
     assert.equal(panel.context.mode, 'standalone');
     assert.equal(panel.context.fetch, undefined);
+    assert.equal(panel.context.nativePluginManager, undefined);
     assert.match(settings.root.textContent, /填写平台地址|未配置平台/);
     assert.match(settings.root.textContent, /界面来源package/);
     assert.doesNotMatch(settings.root.textContent, /已读取托管配置/);
@@ -793,6 +794,46 @@ test('packaged UI shows unconfigured native main/settings without a resource fet
     settings.close();
     host.dispose();
   } finally {
+    host.close();
+  }
+});
+
+test('the local panel reads optional PluginManager and inventory by service name', async () => {
+  const local = {
+    mode: 'standalone',
+    protocol: 1,
+    pluginVersion: '0.2.3',
+    status: 'unconfigured',
+    localPanel: {
+      source: 'package',
+      version: '2.4.6',
+      entry: 'auriga/local-panel.js',
+      integrity: 'sha384-YQ==',
+    },
+    fetchBase: null,
+  };
+  const bundle = { name: 'example-plugin', version: '1.2.3', enabled: true };
+  const host = surfaceHost(async () => response(200, local), {
+    remote: {
+      pluginInventory: {
+        list: async () => ({ ok: true, value: { entries: [] } }),
+      },
+      pluginManager: {
+        listBundles: async () => ({ ok: true, value: [bundle] }),
+      },
+    },
+  });
+  try {
+    const main = host.mount('main');
+    await flush();
+    const { context } = main.root.querySelector('auriga-team-panel');
+    const installed = await context.listInstalled();
+    assert.equal(installed.bundles[0].name, bundle.name);
+    const inspected = await context.nativePluginManager.inspect(bundle.name);
+    assert.equal(inspected.enabled, true);
+    main.close();
+  } finally {
+    host.dispose();
     host.close();
   }
 });

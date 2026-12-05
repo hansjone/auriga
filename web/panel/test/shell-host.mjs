@@ -680,6 +680,16 @@ export function surfaceHost(
       },
     },
   );
+  const remoteNamespace = new Proxy(
+    {},
+    {
+      get(_target, key) {
+        throw new Error(
+          `cannot get property "remote.${String(key)}" without inject`,
+        );
+      },
+    },
+  );
   const ctx = {
     inject(names, apply) {
       if (names.length === 1 && names[0] === 'layout')
@@ -696,7 +706,9 @@ export function surfaceHost(
         });
     },
     get(name) {
-      return name === 'remote' ? remote : undefined;
+      if (name === 'remote') return remoteNamespace;
+      if (name.startsWith('remote.'))
+        return remote?.[name.slice('remote.'.length)];
     },
     theme: {
       getTheme() {
