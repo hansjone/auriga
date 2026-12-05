@@ -128,7 +128,7 @@ nav {
   display: grid;
   gap: 12px;
   flex: none;
-  margin-bottom: 12px;
+  margin-bottom: 4px;
 }
 .market-search {
   position: relative;
@@ -186,16 +186,18 @@ nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px 8px;
   margin-inline-start: auto;
 }
-.market-sort {
+.market-dropdown {
   position: relative;
 }
-.market-sort-trigger {
+.market-dropdown-trigger {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 32px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -203,22 +205,30 @@ nav {
   color: var(--dsw-alias-label-primary, inherit);
   font: inherit;
 }
-.market-sort-trigger svg {
+.market-dropdown-trigger:hover:not(:disabled),
+.market-dropdown-trigger[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover, transparent);
+}
+.market-dropdown-trigger svg {
   flex: none;
   color: var(--dsw-alias-label-secondary, inherit);
 }
-.market-sort-menu {
+.market-dropdown-menu {
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 6px);
   z-index: 5;
-  min-width: 160px;
+  min-width: 120px;
+  width: max-content;
   padding: 6px;
   border: 1px solid var(--resource-line, currentColor);
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
 }
-.market-sort-option {
+.market-dropdown[data-menu='status'] .market-dropdown-menu {
+  inset-inline: 0 auto;
+}
+.market-dropdown-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -232,18 +242,18 @@ nav {
   font: inherit;
   text-align: start;
 }
-.market-sort-option:hover {
+.market-dropdown-option:hover {
   background: var(--dsw-alias-interactive-bg-hover, transparent);
 }
-.market-sort-option[aria-selected='true'] {
+.market-dropdown-option[aria-selected='true'] {
   background: var(--dsw-alias-label-primary, currentColor);
   color: var(--dsw-alias-bg-layer-1, Canvas);
 }
-.market-sort-option svg {
+.market-dropdown-option svg {
   flex: none;
   color: var(--dsw-alias-label-secondary, inherit);
 }
-.market-sort-option[aria-selected='true'] svg {
+.market-dropdown-option[aria-selected='true'] svg {
   color: inherit;
 }
 .resource-refresh {
@@ -282,7 +292,8 @@ nav {
   font-size: 13px;
 }
 .market-summary {
-  height: 24px;
+  flex-wrap: wrap;
+  min-height: 24px;
 }
 .market-count,
 .market-status button {
@@ -296,7 +307,8 @@ nav {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.market-status button {
+.market-status button,
+.market-update-all {
   height: 24px;
   min-height: 0;
   padding: 0 4px;

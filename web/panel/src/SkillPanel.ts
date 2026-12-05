@@ -49,6 +49,8 @@ type MyResource = { name: string } & (
   | { source: 'local'; item: LocalResource; row?: Installation }
   | { source: 'platform'; row: Installation }
 );
+type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
+type MarketMenu = 'status' | 'sort';
 
 /** Native resource channel owns identity, downloads and all filesystem operations. */
 export class SkillPanel {
@@ -92,8 +94,8 @@ export class SkillPanel {
   private page = 1;
   private pageSize = 12;
   private total = 0;
-  private sortMenuOpen = false;
-  private sortMenuCloser?: () => void;
+  private openMarketMenu?: MarketMenu;
+  private marketMenuCloser?: () => void;
   private filters = {
     author: '',
     department: '',
@@ -157,7 +159,7 @@ export class SkillPanel {
   }
   pause() {
     this.paused = true;
-    if (this.sortMenuOpen) this.closeSortMenu();
+    this.closeMarketMenu();
   }
   resume() {
     if (!this.paused) return;
@@ -178,7 +180,7 @@ export class SkillPanel {
     document.removeEventListener('visibilitychange', this.checkNativeChanges);
     document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
     this.desktop?.listeners.delete(this.syncDesktop);
-    this.closeSortMenu(false);
+    this.closeMarketMenu(false);
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.keyHandler) {
       this.root.removeEventListener('keydown', this.keyHandler);
@@ -192,19 +194,19 @@ export class SkillPanel {
     this.controller?.abort();
   }
 
-  private closeSortMenu(render = true) {
-    this.sortMenuCloser?.();
-    this.sortMenuCloser = undefined;
-    if (!this.sortMenuOpen) return;
-    this.sortMenuOpen = false;
-    if (render) this.render();
+  private closeMarketMenu(sync = true) {
+    this.marketMenuCloser?.();
+    this.marketMenuCloser = undefined;
+    if (!this.openMarketMenu) return;
+    this.openMarketMenu = undefined;
+    if (sync) this.syncMarketMenus();
   }
   private desktopError?: unknown;
   private pluginActionErrors = new Map<
     string,
     { versionId?: string; reason: string; trace_id?: string; message: string }
   >();
-  private statusFilter: 'all' | 'installed' | 'upgradable' | 'failed' = 'all';
+  private statusFilter: MarketStatus = 'all';
   private keyHandler?: (event: KeyboardEvent) => void;
   private activeKinds(): ('plugin' | 'skill')[] {
     if (this.mine) return [this.kind];
@@ -1434,73 +1436,153 @@ export class SkillPanel {
     ];
   }
 
-  private sortControl() {
-    const options = this.sortOptions();
-    const current =
-      options.find(([value]) => value === this.filters.sort)?.[1] ??
-      options[0][1];
-    const root = element('div', undefined, 'market-sort');
+  private marketDropdown<T extends string>(
+    key: MarketMenu,
+    name: string,
+    options: [T, string][],
+    current: T,
+    select: (value: T) => void,
+    disabled = false,
+  ) {
+    const open = this.openMarketMenu === key;
+    const root = element('div', undefined, 'market-dropdown');
+    root.dataset.menu = key;
     const trigger = document.createElement('button');
     trigger.type = 'button';
-    trigger.className = 'market-sort-trigger';
-    trigger.setAttribute('aria-label', this.text('排序', 'Sort'));
+    trigger.className = 'market-dropdown-trigger';
+    trigger.setAttribute('aria-label', name);
     trigger.setAttribute('aria-haspopup', 'listbox');
-    trigger.setAttribute('aria-expanded', String(this.sortMenuOpen));
-    trigger.disabled = this.pending;
-    const label = element('span', current);
+    trigger.setAttribute('aria-expanded', String(open));
+    trigger.disabled = disabled;
+    const label = element(
+      'span',
+      options.find(([value]) => value === current)?.[1] ?? options[0][1],
+    );
     trigger.append(label, lucideIcon('chevron-down', 14));
-    trigger.onclick = () => {
-      if (this.sortMenuOpen) this.closeSortMenu();
-      else {
-        this.sortMenuOpen = true;
-        this.render();
-        const closer = (event: Event) => {
-          const menu = this.root.querySelector('.market-sort');
-          const path =
-            typeof event.composedPath === 'function'
-              ? event.composedPath()
-              : [];
-          if (menu && path.includes(menu)) return;
-          this.closeSortMenu();
-        };
-        queueMicrotask(() => {
-          document.addEventListener('pointerdown', closer, true);
-          this.sortMenuCloser = () =>
-            document.removeEventListener('pointerdown', closer, true);
-        });
+    trigger.onclick = (event) => {
+      if (open) {
+        this.closeMarketMenu();
+        return;
       }
+      this.closeMarketMenu(false);
+      this.openMarketMenu = key;
+      this.syncMarketMenus();
+      const closer = (outside: Event) => {
+        const tools = this.chromeEl?.querySelector('.market-toolbar-tools');
+        if (
+          tools &&
+          outside
+            .composedPath()
+            .some(
+              (node) =>
+                node instanceof HTMLElement &&
+                node.parentElement === tools &&
+                node.matches('.market-dropdown'),
+            )
+        )
+          return;
+        this.closeMarketMenu();
+      };
+      document.addEventListener('pointerdown', closer, true);
+      this.marketMenuCloser = () =>
+        document.removeEventListener('pointerdown', closer, true);
+      if (event.detail === 0)
+        this.chromeEl
+          ?.querySelector<HTMLButtonElement>(
+            `[data-menu="${key}"] [aria-selected="true"]`,
+          )
+          ?.focus();
     };
     root.append(trigger);
-    if (this.sortMenuOpen) {
-      const menu = element('div', undefined, 'market-sort-menu');
+    if (open) {
+      const menu = element('div', undefined, 'market-dropdown-menu');
       menu.setAttribute('role', 'listbox');
-      menu.setAttribute('aria-label', this.text('排序', 'Sort'));
+      menu.setAttribute('aria-label', name);
       for (const [value, text] of options) {
         const option = document.createElement('button');
         option.type = 'button';
-        option.className = 'market-sort-option';
+        option.className = 'market-dropdown-option';
         option.setAttribute('role', 'option');
-        option.setAttribute(
-          'aria-selected',
-          String(value === this.filters.sort),
-        );
+        option.setAttribute('aria-selected', String(value === current));
         option.append(element('span', text));
-        if (value === this.filters.sort) option.append(lucideIcon('check', 14));
+        if (value === current) option.append(lucideIcon('check', 14));
         option.onclick = () => {
-          if (this.filters.sort === value) {
-            this.closeSortMenu();
-            return;
-          }
-          this.filters.sort = value;
-          this.page = 1;
-          this.closeSortMenu(false);
-          void this.load();
+          this.closeMarketMenu();
+          if (value !== current) select(value);
         };
         menu.append(option);
       }
       root.append(menu);
+      root.onkeydown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.closeMarketMenu();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const options = [...menu.querySelectorAll('button')];
+          const index = options.indexOf(event.target as HTMLButtonElement);
+          const next =
+            event.key === 'ArrowDown'
+              ? (index + 1) % options.length
+              : index <= 0
+                ? options.length - 1
+                : index - 1;
+          options[next]?.focus();
+        }
+      };
     }
     return root;
+  }
+
+  private marketMenus() {
+    const status = this.text('安装状态', 'Installation status');
+    return [
+      this.marketDropdown<MarketStatus>(
+        'status',
+        status,
+        [
+          ['all', status],
+          ['installed', this.text('已安装', 'Installed')],
+          ['upgradable', this.text('可更新', 'Upgradable')],
+          ['failed', this.text('异常', 'Failed')],
+        ],
+        this.statusFilter,
+        (value) => {
+          this.statusFilter = value;
+          this.render();
+        },
+      ),
+      this.marketDropdown(
+        'sort',
+        this.text('排序', 'Sort'),
+        this.sortOptions(),
+        this.filters.sort,
+        (value) => {
+          this.filters.sort = value;
+          this.page = 1;
+          void this.load();
+        },
+        this.pending,
+      ),
+    ];
+  }
+
+  private syncMarketMenus() {
+    const tools = this.chromeEl?.querySelector('.market-toolbar-tools');
+    const refresh = tools?.querySelector('button.resource-refresh');
+    if (!tools || !refresh) return;
+    const tree = tools.getRootNode() as Document | ShadowRoot;
+    const focused =
+      tree.activeElement?.closest<HTMLElement>('.market-dropdown');
+    for (const menu of tools.querySelectorAll('.market-dropdown'))
+      menu.remove();
+    refresh.before(...this.marketMenus());
+    if (focused && !focused.isConnected)
+      tools
+        .querySelector<HTMLButtonElement>(
+          `[data-menu="${focused.dataset.menu}"] > button`,
+        )
+        ?.focus({ preventScroll: true });
   }
 
   private refreshButton() {
@@ -1544,13 +1626,8 @@ export class SkillPanel {
         '共 ' + this.total + ' 个资源',
         this.total + ' resources',
       );
-    const tools = this.chromeEl.querySelector('.market-toolbar-tools');
-    const oldSort = tools?.querySelector('.market-sort');
-    if (tools) {
-      const next = this.sortControl();
-      if (oldSort) oldSort.replaceWith(next);
-      else tools.prepend(next);
-    }
+    this.syncMarketMenus();
+    this.chromeEl.querySelector('.market-update-all')?.remove();
     const refresh = this.chromeEl.querySelector<HTMLButtonElement>(
       'button.resource-refresh',
     );
@@ -1594,7 +1671,7 @@ export class SkillPanel {
       kinds.append(button);
     }
     const tools = element('div', undefined, 'market-toolbar-tools');
-    tools.append(this.sortControl(), this.refreshButton());
+    tools.append(...this.marketMenus(), this.refreshButton());
     toolbar.append(kinds, tools);
     const count = element(
       'p',
@@ -3369,7 +3446,7 @@ export class SkillPanel {
         : document.activeElement;
     const searchFocused = !!this.searchInput && active === this.searchInput;
     // Keep list chrome mounted across result updates; syncMarketChrome refreshes
-    // kind/count/sort (including open/closed menu) without remounting search.
+    // kind/count and toolbar menus without remounting search.
     const marketKey = marketList
       ? marketQueryKey(this.marketQuery())
       : undefined;
@@ -3549,63 +3626,32 @@ export class SkillPanel {
             );
           })
         : displayed;
-      if (!this.mine && displayed.length) {
-        const quickBar = element('div', undefined, 'resource-actions');
-        const filterSelect = element('select');
-        filterSelect.setAttribute(
-          'aria-label',
-          this.text('状态筛选', 'Status filter'),
+      if (upgradablePlugins.length > 1 && this.desktop) {
+        const updateAll = this.button(
+          this.text(
+            `全部更新 (${upgradablePlugins.length})`,
+            `Update all (${upgradablePlugins.length})`,
+          ),
+          () => {
+            void (async () => {
+              for (const pack of upgradablePlugins) {
+                if (!pack.defaultVersionId) continue;
+                await this.action(
+                  pack.id,
+                  pack.defaultVersionId,
+                  'install',
+                  undefined,
+                  crypto.randomUUID(),
+                  'plugin',
+                  true,
+                );
+              }
+            })();
+          },
+          this.actionsBlocked,
         );
-        const filters: Array<
-          ['all' | 'installed' | 'upgradable' | 'failed', string, string]
-        > = [
-          ['all', '全部', 'All'],
-          ['installed', '已安装', 'Installed'],
-          ['upgradable', '可更新', 'Upgradable'],
-          ['failed', '异常', 'Failed'],
-        ];
-        for (const [value, zh, en] of filters) {
-          const option = document.createElement('option');
-          option.value = value;
-          option.textContent = this.text(zh, en);
-          option.selected = this.statusFilter === value;
-          filterSelect.append(option);
-        }
-        filterSelect.onchange = () => {
-          const next = filterSelect.value as typeof this.statusFilter;
-          if (this.statusFilter === next) return;
-          this.statusFilter = next;
-          this.render();
-        };
-        quickBar.append(filterSelect);
-        if (upgradablePlugins.length > 1 && this.desktop) {
-          const updateAll = this.button(
-            this.text(
-              `全部更新 (${upgradablePlugins.length})`,
-              `Update all (${upgradablePlugins.length})`,
-            ),
-            () => {
-              void (async () => {
-                for (const pack of upgradablePlugins) {
-                  if (!pack.defaultVersionId) continue;
-                  await this.action(
-                    pack.id,
-                    pack.defaultVersionId,
-                    'install',
-                    undefined,
-                    crypto.randomUUID(),
-                    'plugin',
-                    true,
-                  );
-                }
-              })();
-            },
-            this.actionsBlocked,
-          );
-          updateAll.className = 'secondary';
-          quickBar.append(updateAll);
-        }
-        this.root.append(quickBar);
+        updateAll.className = 'secondary market-update-all';
+        this.marketCountEl?.after(updateAll);
       }
       const localUnknown =
         this.mine &&
