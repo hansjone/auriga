@@ -116,6 +116,20 @@ class SharedMessagePostgresTest {
     for (var limit : NetworkAuthority.Limit.values()) limits.put(limit, limit.defaultValue());
     when(iam.check(any())).thenReturn(new NetworkAuthority.Decision(true, "allowed", limits));
     when(iam.active(anyString(), anyString())).thenReturn(true);
+    when(iam.authorize(any(), anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              NetworkAuthorityConnection connection = call.getArgument(0);
+              var target = contexts.get(connection.getSharedContextId());
+              assertNotNull(target);
+              assertEquals(target.getNode(), connection.getNode());
+              assertEquals(target.getRealm(), connection.getRealm());
+              var message = JSON.readTree(call.<String>getArgument(1));
+              var source = JSON.readTree(call.<String>getArgument(2));
+              assertEquals(target.getNode(), message.path("to").path("node").asString());
+              assertEquals(message.path("from").path("node"), source.path("node"));
+              return Instant.now().plusSeconds(20);
+            });
     when(iam.activeBatch(anyList()))
         .thenAnswer(
             call -> {
@@ -233,6 +247,43 @@ class SharedMessagePostgresTest {
           assertEquals(1, page.path("items").size());
           assertTrue(page.path("page").has("server_auth"));
           assertTrue(page.path("items").get(0).has("server_auth"));
+          var item = page.path("items").get(0);
+          var message = item.path("message");
+          assertEquals("hello", message.path("body").path("text").asString());
+          assertEquals(stored.path("message_id"), message.path("message_id"));
+          var recipient = item.path("recipients").get(0);
+          var receipt =
+              frame("receipt")
+                  .put("operation_id", UUID.randomUUID().toString())
+                  .put("epoch", "1")
+                  .put("delivery_id", item.path("delivery_id").asString())
+                  .put("mail_seq", item.path("mail_seq").asString());
+          receipt
+              .putArray("results")
+              .addObject()
+              .put("recipient_id", recipient.path("recipient_id").asString())
+              .put("expected_state_version", recipient.path("state_version").asString())
+              .put("message_digest", NetworkJson.digest(message))
+              .put("host_request_id", UUID.randomUUID().toString())
+              .put("status", "host_accepted")
+              .put("accepted_by", "session")
+              .put("acceptance_mode", "inbox_only")
+              .put("execution_status", "not_applicable")
+              .put(
+                  "evidence_digest",
+                  NetworkJson.digest(JSON.createObjectNode().put("received", true)))
+              .set("target", message.path("to"));
+          var committed = invoke(b, "receive", b.receiveBody("receipt", receipt));
+          assertEquals("receipt_committed", committed.path("type").asString());
+          assertEquals(
+              "host_accepted",
+              committed.path("results").get(0).path("transport_status").asString());
+          assertEquals(item.path("mail_seq"), committed.path("committed_cursor"));
+          var replayed = invoke(b, "receive", b.receiveBody("receipt", receipt));
+          assertTrue(replayed.has("server_auth"));
+          assertEquals(committed.path("operation_id"), replayed.path("operation_id"));
+          assertEquals(committed.path("results"), replayed.path("results"));
+          assertEquals(committed.path("committed_cursor"), replayed.path("committed_cursor"));
           new TransactionTemplate(manager)
               .executeWithoutResult(
                   s -> {

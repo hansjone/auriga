@@ -432,8 +432,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     if (!validNumber(r.getRealm(), false)
         || !validNumber(r.getSourceNode(), false)
         || !validNumber(r.getLocal(), true)
-        || r.getSender()
-            != auriga.contracts.iam.v1.NetworkAuthoritySender.NETWORK_AUTHORITY_SENDER_AGENT
         || !Set.of(
                 auriga.contracts.iam.v1.NetworkAuthorityOperation
                     .NETWORK_AUTHORITY_OPERATION_CONNECT,
@@ -443,9 +441,23 @@ public final class IamNetworkAuthority implements NetworkAuthority {
             .contains(op)
         || r.getBodyBytes() < 0
         || r.getBodyBytes() > limits.get(Limit.BODY_BYTES)
+        || r.getBodyBytes() > limits.get(Limit.PAYLOAD_BYTES)
         || !config().path("enabled").asBoolean(true)) return false;
-    if (op == auriga.contracts.iam.v1.NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_CONNECT)
-      return r.getTargetNodes() <= 1 && r.getTargetLocals() <= 1;
+    boolean connect =
+        op == auriga.contracts.iam.v1.NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_CONNECT;
+    boolean receive =
+        op == auriga.contracts.iam.v1.NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_RECEIVE;
+    if (r.getSender()
+            != auriga.contracts.iam.v1.NetworkAuthoritySender.NETWORK_AUTHORITY_SENDER_AGENT
+        && (r.getSender()
+                != auriga.contracts.iam.v1.NetworkAuthoritySender.NETWORK_AUTHORITY_SENDER_HUMAN
+            || !"0".equals(r.getLocal())
+            || !(connect || receive && r.getSourceNode().equals(r.getTargetNode())))) return false;
+    if (connect)
+      return r.getTargetNodes() >= 0
+          && r.getTargetNodes() <= 1
+          && r.getTargetLocals() >= 0
+          && r.getTargetLocals() <= 1;
     if (!validNumber(r.getTargetNode(), false)
         || r.getTargetNodes() != 1
         || r.getTargetLocals() != 1) return false;

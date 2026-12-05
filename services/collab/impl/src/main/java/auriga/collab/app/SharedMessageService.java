@@ -291,7 +291,7 @@ public final class SharedMessageService {
   private String send(SharedMessageContext c, JsonNode body) {
     UUID messageId = UUID.fromString(text(body, "messageId"));
     var to = body.path("target");
-    require(c.getRealm().equals(text(to, "realm")) && "1".equals(text(to, "local")));
+    require(c.getRealm().equals(text(to, "realm")));
     var fields = NetworkJson.object().put("intent", "request").put("ttl", 3600);
     fields.set("body", body.path("body"));
     var request =

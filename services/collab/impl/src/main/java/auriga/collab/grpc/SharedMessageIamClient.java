@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.*;
 
-/** Online shared-only authority. No device-owner fallback and no cached allow result. */
+/** Online native message authority with tenant-scoped checks for registered recipients. */
 public class SharedMessageIamClient extends NetworkAuthorityClient {
   private final SharedMessageAuthorityServiceGrpc.SharedMessageAuthorityServiceBlockingStub shared;
   private final TransactionTemplate outside;
@@ -102,11 +102,11 @@ public class SharedMessageIamClient extends NetworkAuthorityClient {
 
   @Override
   public boolean active(String realm, String node) {
-    try {
-      read(realm, node);
-      return true;
-    } catch (io.grpc.StatusRuntimeException | AurigaException failure) {
-      return false;
-    }
+    return call(() -> super.active(realm, node));
+  }
+
+  @Override
+  public Instant authorize(NetworkAuthorityConnection connection, String message, String source) {
+    return call(() -> super.authorize(connection, message, source));
   }
 }

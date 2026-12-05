@@ -549,16 +549,7 @@ final class NetworkDurableSubmit {
   }
 
   private static NetworkAuthorityConnection targetConnection(JsonNode node) {
-    var c = NetworkJson.parse(node.path("wire_binding_json").asString());
-    return NetworkAuthorityConnection.newBuilder()
-        .setTenantId(c.path("tenant").asString())
-        .setRealm(c.path("realm").asString())
-        .setNode(c.path("node").asString())
-        .setIngress(c.path("ingress").asString())
-        .setServerId(c.path("server").asString())
-        .setClientId(c.path("client").asString())
-        .setClientAccount(c.path("account").asString())
-        .build();
+    return NetworkMailboxWireService.recordedConnection(node.path("wire_binding_json").asString());
   }
 
   private static String fence(Map<String, Object> source, Map<String, Object> registration) {

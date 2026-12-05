@@ -86,8 +86,12 @@ public class SharedTaskRuntimeConfiguration {
 
   @Bean
   SharedMessages sharedMessages(
-      IamStore store, SharedTasks tasks, IamNetworkAuthority network, Clock clock) {
-    return new SharedMessages(store, tasks, network, clock);
+      IamStore store,
+      SharedTasks tasks,
+      IamNetworkAuthority network,
+      Clock clock,
+      CredentialInstallationScope installation) {
+    return new SharedMessages(store, tasks, network, clock, installation::permits);
   }
 
   @Bean

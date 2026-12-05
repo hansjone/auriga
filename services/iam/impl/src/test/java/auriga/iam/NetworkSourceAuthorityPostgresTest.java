@@ -1954,6 +1954,107 @@ class NetworkSourceAuthorityPostgresTest {
     }
 
     @Test
+    void dedicatedAndDeviceDeliveriesUseTheirOwnCurrentBindings() {
+      var tasks = mock(SharedTasks.class);
+      var shared = new SharedMessages(store, tasks, authority, clock);
+      var binding =
+          auriga.contracts.node.v1.SharedDshSessionBinding.newBuilder()
+              .setTenantId(tenant.toString())
+              .setMemberId(UUID.randomUUID().toString())
+              .setPlacementId(UUID.randomUUID().toString())
+              .setPhysicalInstanceId(UUID.randomUUID().toString())
+              .setMode(auriga.contracts.node.v1.DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED)
+              .setEpoch(1)
+              .setRevision(1)
+              .setAuthGeneration(1)
+              .setSessionId(UUID.randomUUID().toString())
+              .setPlatformSessionId(UUID.randomUUID().toString())
+              .build();
+      var capability =
+          auriga.contracts.node.v1.SharedDshCapability.newBuilder()
+              .setSchemaVersion(1)
+              .setBinding(binding)
+              .setTaskId(UUID.randomUUID().toString())
+              .setAudience(SharedTaskTokens.MESSAGE)
+              .addScopes("message.receive")
+              .setCredentialVersion(1)
+              .setIssuedAt(clock.instant().getEpochSecond())
+              .setExpiresAt(clock.instant().plusSeconds(600).getEpochSecond())
+              .setJti(UUID.randomUUID().toString())
+              .build();
+      when(tasks.authorize(any()))
+          .thenReturn(AuthorizeSharedCapabilityResponse.newBuilder().setActive(true).build());
+      when(tasks.messageBinding(eq(binding), anyString()))
+          .thenReturn(clock.instant().plusSeconds(60));
+      var nativeAddress =
+          call(
+              () ->
+                  shared.open(
+                      OpenSharedMessageContextRequest.newBuilder()
+                          .setCapability(capability)
+                          .setOperationId(UUID.randomUUID().toString())
+                          .setAuthenticatedNodeId(UUID.randomUUID().toString())
+                          .setBootId(UUID.randomUUID().toString())
+                          .setNativeBindingId(UUID.randomUUID().toString())
+                          .setNativeBindingRevision("1")
+                          .build()));
+      var nativeConnection =
+          NetworkAuthorityConnection.newBuilder()
+              .setTenantId(tenant.toString())
+              .setRealm(nativeAddress.getRealm())
+              .setNode(nativeAddress.getNode())
+              .setSharedContextId(nativeAddress.getContextId())
+              .build();
+      var nativeSession = NetworkDeliveryJsonTest.address("session", nativeAddress.getNode(), "1");
+      nativeSession.put("realm", nativeAddress.getRealm());
+      message.set("to", nativeSession);
+      var deviceToNative = deliveryRequest().toBuilder().setConnection(nativeConnection).build();
+      assertTrue(call(() -> sources.authorizeDelivery(deviceToNative, shared)).getAllowed());
+      assertThrows(
+          AurigaException.class,
+          () ->
+              call(
+                  () ->
+                      sources.authorizeDelivery(
+                          deviceToNative.toBuilder()
+                              .setConnection(
+                                  nativeConnection.toBuilder()
+                                      .setSharedContextId(UUID.randomUUID().toString()))
+                              .build(),
+                          shared)));
+
+      var deviceSession = NetworkDeliveryJsonTest.address("session", target.getNode(), "1");
+      deviceSession.put("realm", target.getRealm());
+      message.set("from", nativeSession);
+      message.set("reply_to", nativeSession.deepCopy());
+      message.set("to", deviceSession);
+      message.set(
+          "authorization_ref",
+          Json.object(
+              "source_binding", nativeAddress.getSourceBinding(),
+              "source_revision", Long.toUnsignedString(nativeAddress.getSourceRevision()),
+              "policy_revision", Long.toUnsignedString(nativeAddress.getPolicyRevision()),
+              "broadcast_grant_id", null));
+      context.put("node", nativeAddress.getNode()).put("user", binding.getMemberId());
+      var nativeToDevice = deliveryRequest();
+      assertTrue(call(() -> sources.authorizeDelivery(nativeToDevice, shared)).getAllowed());
+      context.put("user", targetAccount.toString());
+      assertThrows(
+          AurigaException.class,
+          () -> call(() -> sources.authorizeDelivery(deliveryRequest(), shared)));
+      when(tasks.messageBinding(eq(binding), eq("message.receive")))
+          .thenThrow(new AurigaException(auriga.common.error.CommonErrors.FORBIDDEN));
+      assertThrows(
+          AurigaException.class,
+          () -> call(() -> sources.authorizeDelivery(deviceToNative, shared)));
+      when(tasks.messageBinding(eq(binding), eq("message.send")))
+          .thenThrow(new AurigaException(auriga.common.error.CommonErrors.FORBIDDEN));
+      assertThrows(
+          AurigaException.class,
+          () -> call(() -> sources.authorizeDelivery(nativeToDevice, shared)));
+    }
+
+    @Test
     void realFifthRpcAllowsOnlyCompleteAuthorityAndClampsEveryDeadline() {
       message.set("future", Json.object("😀", "é", "unknown", List.of(1, 2, 3)));
       var idleBefore = tx(() -> store.byId("session", sessionId, false)).path("idleExpiresAt");

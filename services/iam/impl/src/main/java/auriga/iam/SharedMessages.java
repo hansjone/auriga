@@ -6,9 +6,11 @@ import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
 import auriga.common.error.CommonErrors;
 import auriga.contracts.iam.v1.*;
+import auriga.contracts.node.v1.DshInstanceMode;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Predicate;
 import tools.jackson.databind.node.ObjectNode;
 
 /** Stable member/native identity; every operation still rechecks current K/member authority. */
@@ -18,16 +20,28 @@ final class SharedMessages {
   private final IamNetworkAuthority network;
   private final IamNetworkPolicyRevision policy;
   private final Clock clock;
+  private final Predicate<UUID> installation;
 
   SharedMessages(IamStore store, SharedTasks tasks, IamNetworkAuthority network, Clock clock) {
+    this(store, tasks, network, clock, tenant -> true);
+  }
+
+  SharedMessages(
+      IamStore store,
+      SharedTasks tasks,
+      IamNetworkAuthority network,
+      Clock clock,
+      Predicate<UUID> installation) {
     this.store = store;
     this.tasks = tasks;
     this.network = network;
     this.policy = new IamNetworkPolicyRevision(store);
     this.clock = clock;
+    this.installation = installation;
   }
 
   SharedMessageContext open(OpenSharedMessageContextRequest r) {
+    requireInstallation();
     validate(r.getCapability());
     uuid(r.getAuthenticatedNodeId());
     uuid(r.getOperationId());
@@ -140,6 +154,7 @@ final class SharedMessages {
   }
 
   SharedMessageContext read(ReadSharedMessageContextRequest r) {
+    requireInstallation();
     ObjectNode saved;
     if (!r.getContextId().isEmpty() && r.getRealm().isEmpty() && r.getNode().isEmpty()) {
       uuid(r.getContextId());
@@ -181,37 +196,106 @@ final class SharedMessages {
   CheckSharedMessageNodesResponse check(CheckSharedMessageNodesRequest r) {
     var check = r.getCheck();
     var limits = network.effectiveLimits();
-    boolean allowed = false;
-    try {
-      var from =
-          read(
-              ReadSharedMessageContextRequest.newBuilder()
-                  .setRealm(check.getRealm())
-                  .setNode(check.getSourceNode())
-                  .build());
-      var operation = check.getOperation();
-      String scope =
-          operation == NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_SEND
-              ? "message.send"
-              : "message.receive";
-      tasks.messageBinding(from.getBinding(), scope);
-      if (operation != NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_CONNECT) {
-        var to =
-            read(
-                ReadSharedMessageContextRequest.newBuilder()
-                    .setRealm(check.getRealm())
-                    .setNode(check.getTargetNode())
-                    .build());
-        tasks.messageBinding(to.getBinding(), "message.receive");
-      }
-      allowed = store.tx(() -> network.sharedMessagePolicy(check, limits));
-    } catch (AurigaException failure) {
-      if (!Set.of("common.forbidden", "common.not_found", "common.unauthenticated")
-          .contains(failure.errorCode().code())) throw failure;
-    }
+    boolean allowed = permits(check, limits);
     var response = CheckSharedMessageNodesResponse.newBuilder().setAllowed(allowed);
     limits.forEach((key, value) -> response.putLimits(key.name(), value));
     return response.build();
+  }
+
+  // A retired address remains in the shared authority, so a revoked or missing
+  // shared session cannot be retried as a device credential.
+  boolean registered(String realm, String node) {
+    if (!installation.test(TenantContext.require())
+        || !IamNetworkAuthority.validNumber(realm, false)
+        || !IamNetworkAuthority.validNumber(node, false)) return false;
+    return store.tx(
+        () ->
+            !store
+                .networkJdbc()
+                .queryForList(
+                    "SELECT id FROM iam.shared_message_context WHERE tenant_id=? AND realm=?::numeric AND node=?::numeric",
+                    TenantContext.require(),
+                    realm,
+                    node)
+                .isEmpty());
+  }
+
+  private void requireInstallation() {
+    UUID tenant = TenantContext.require();
+    if (TenantContext.PLATFORM_TENANT.equals(tenant) || !installation.test(tenant)) denied();
+  }
+
+  SharedMessageContext requireAddress(String realm, String node, String scope) {
+    var context =
+        read(ReadSharedMessageContextRequest.newBuilder().setRealm(realm).setNode(node).build());
+    tasks.messageBinding(context.getBinding(), scope);
+    return context;
+  }
+
+  SharedMessageContext requireConnection(NetworkAuthorityConnection connection) {
+    if (!TenantContext.require().toString().equals(connection.getTenantId())
+        || connection.getSharedContextId().isEmpty()
+        || !connection.getIngress().isEmpty()
+        || !connection.getServerId().isEmpty()
+        || !connection.getClientId().isEmpty()
+        || !connection.getClientAccount().isEmpty()
+        || !connection.getUnknownFields().asMap().isEmpty()) denied();
+    var context = requireAddress(connection.getRealm(), connection.getNode(), "message.receive");
+    if (!context.getContextId().equals(connection.getSharedContextId())) denied();
+    return context;
+  }
+
+  boolean active(String realm, String node) {
+    try {
+      read(ReadSharedMessageContextRequest.newBuilder().setRealm(realm).setNode(node).build());
+      return true;
+    } catch (AurigaException failure) {
+      return rejected(failure);
+    }
+  }
+
+  boolean permits(
+      CheckNetworkRequest check, Map<auriga.iam.api.NetworkAuthority.Limit, Long> limits) {
+    var operation = check.getOperation();
+    if (!store.tx(() -> network.sharedMessagePolicy(check, limits))) return false;
+    var realm = check.getRealm();
+    var source = check.getSourceNode();
+    var target = check.getTargetNode();
+    boolean fromShared = registered(realm, source);
+    boolean connect = operation == NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_CONNECT;
+    boolean selfReceive =
+        source.equals(target)
+            && operation == NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_RECEIVE;
+    boolean toShared = !connect && registered(realm, target);
+    boolean sessionLocal = "1".equals(check.getLocal());
+    boolean nodeControl = "0".equals(check.getLocal()) && (connect || selfReceive);
+    if ((!fromShared && !toShared) || (fromShared && !sessionLocal && !nodeControl)) return false;
+    try {
+      String scope = connect || selfReceive ? "message.receive" : "message.send";
+      if (fromShared) {
+        var from = requireAddress(realm, source, scope);
+        if (!connect && !toShared && !dedicated(from)) return false;
+      } else if (!network.active(realm, source)) return false;
+      if (!connect) {
+        if (toShared) {
+          var to = requireAddress(realm, target, "message.receive");
+          if (!fromShared && !dedicated(to)) return false;
+        } else if (!network.active(realm, target)) return false;
+      }
+      return store.tx(() -> network.sharedMessagePolicy(check, network.deliveryLimits()));
+    } catch (AurigaException failure) {
+      return rejected(failure);
+    }
+  }
+
+  private static boolean dedicated(SharedMessageContext context) {
+    return context.getBinding().getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED;
+  }
+
+  private static boolean rejected(AurigaException failure) {
+    if (!Set.of("common.forbidden", "common.not_found", "common.unauthenticated")
+        .contains(failure.errorCode().code())) throw failure;
+    return false;
   }
 
   private SharedMessageContext decode(ObjectNode value) {
