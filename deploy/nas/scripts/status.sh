@@ -112,6 +112,31 @@ else
   info "managed_network_state=configured"
 fi
 
+_msg_status="$AURIGA_DATA_ROOT/config/message-network/status.json"
+if [ -f "$_msg_status" ] && command -v python3 >/dev/null 2>&1; then
+  python3 - "$_msg_status" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:
+    print(f"message_network_status=unavailable ({e})")
+    raise SystemExit(0)
+status = d.get("status", "unknown")
+reason = d.get("reason", "")
+ann = d.get("announcementVerification", "")
+line = f"message_network_status={status}"
+if reason:
+    line += f" reason={reason}"
+if ann and ann != "n/a":
+    line += f" announcement={ann}"
+print(line)
+PY
+elif [ -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then
+  info "message_network_status=unknown (status.json absent; run start-collab-network.sh)"
+else
+  info "message_network_status=disabled"
+fi
+
 if shared_present; then
   info "shared_runtime_state=present"
   if _shared_status=$(shared_action status 2>/dev/null); then

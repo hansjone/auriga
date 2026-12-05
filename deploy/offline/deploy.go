@@ -632,7 +632,8 @@ func deploySwitch(ctx context.Context, ops siteOps, cfg *siteConfig, s *state, p
 		rc.Notes = append(rc.Notes, deployMessageOfflineNote)
 		fmt.Fprintln(w, deployMessageOfflineNote)
 	}
-	err = startRecord(ops, s, cur, timeout, plan)
+	ops.siteCfg = cfg
+	err = startRecordWithReceipt(ops, s, cur, timeout, plan, rc, w)
 	if err == nil {
 		rc.Health = "healthy"
 		if cfg.Server != nil && cfg.Server.Smoke != nil && !*cfg.Server.Smoke {
@@ -868,6 +869,8 @@ func deployFirstInstall(ctx context.Context, cfg *siteConfig, data string, rec d
 		rc.Health = err.Error()
 		return exitWith(1, fmt.Errorf("首次安装失败，已保留现场（%s 与数据目录），排查后处理：%w", meta, err))
 	}
+	// 首装 finish 时尚无 siteCfg；此处按站点配置再同步意图并恢复一次，写入收据。
+	applyMessageNetworkAfterCore(defaultSiteOps, s, cfg, rc, w)
 	cur := s.record(rec.Seq)
 	cur.Status = recordOK
 	if orch, err := orchestrationDigest(filepath.Join(rec.Release, "deploy-nas"), s.Data, s.Access); err == nil {

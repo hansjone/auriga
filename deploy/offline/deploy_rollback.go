@@ -254,6 +254,10 @@ type siteOps struct {
 	compose func(s state, out *bytes.Buffer, args ...string) error
 	// collabNetwork 只换容器且有 collab-source 时运行 start-collab-network.sh（离线维护模式）；nil 时用默认。
 	collabNetwork func(s state) error
+	// messageRestore 核心健康后按站点意图恢复消息网络；nil 时用默认。失败不得影响核心成功。
+	messageRestore func(s state, intent messageNetworkIntent) messageNetworkStatus
+	// siteCfg 供切换后恢复消息网络读取站点意图；测试可注入。
+	siteCfg *siteConfig
 }
 
 var defaultSiteOps = siteOps{nas: nas, health: waitDeployHealthyFor, smoke: runDeploySmoke, stopWriters: stopDataWriters, compose: compose, collabNetwork: startCollabNetworkOffline}
@@ -473,7 +477,8 @@ func doRollback(ctx context.Context, ops siteOps, cfg *siteConfig, data string, 
 		rc.Notes = append(rc.Notes, deployMessageOfflineNote)
 		fmt.Fprintln(run.out, deployMessageOfflineNote)
 	}
-	if err := startRecord(ops, &s, target, healthTimeout(cfg), plan); err != nil {
+	ops.siteCfg = cfg
+	if err := startRecordWithReceipt(ops, &s, target, healthTimeout(cfg), plan, rc, run.out); err != nil {
 		rc.Health = err.Error()
 		rc.RolledBack = false
 		return exitWith(3, fmt.Errorf("回滚到 r%d 失败，不重试，需人工处理：%w", target.Seq, err))
@@ -592,4 +597,5 @@ func printDeploySummary(w io.Writer, s state) {
 	}
 	printStatusRuntimeSummary(w, s)
 	fmt.Fprintln(w, accessCapabilities(s).StatusLine())
+	printMessageNetworkStatusLine(w, s)
 }

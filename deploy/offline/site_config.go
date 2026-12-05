@@ -99,6 +99,7 @@ type siteInstall struct {
 	DesktopConfirmFingerprint *string                `json:"desktopConfirmFingerprint"`
 	Runtime                   *installRuntimeOptions `json:"runtime"`
 	UACMaterialsDir           *string                `json:"uacMaterialsDir"`
+	MessageNetwork            *siteMessageNetwork    `json:"messageNetwork"`
 }
 
 type siteSign struct {
@@ -801,6 +802,29 @@ func (s *siteServer) validate() error {
 		if err := checkConfigPath("server.install.uacMaterialsDir", *in.UACMaterialsDir); err != nil {
 			return err
 		}
+	}
+	if in.MessageNetwork != nil {
+		if err := in.MessageNetwork.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *siteMessageNetwork) validate() error {
+	if m.MaterialsDir != nil {
+		if err := checkConfigPath("server.install.messageNetwork.materialsDir", *m.MaterialsDir); err != nil {
+			return err
+		}
+	}
+	if m.PublicWssURL != nil {
+		u, err := url.Parse(strings.TrimSpace(*m.PublicWssURL))
+		if err != nil || (u.Scheme != "wss" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("server.install.messageNetwork.publicWssUrl 须为 wss:// 或 https:// 源（可带路径），当前 %q", *m.PublicWssURL)
+		}
+	}
+	if m.Enabled != nil && *m.Enabled && m.MaterialsDir == nil {
+		// 允许仅声明启用意图（材料已在 collab-source）；重复部署靠已有材料恢复。
 	}
 	return nil
 }

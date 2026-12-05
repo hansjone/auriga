@@ -115,6 +115,7 @@ type siteReceipt struct {
 	} `json:"data"`
 	Health         string             `json:"health,omitempty"`
 	Smoke          string             `json:"smoke,omitempty"`
+	MessageNetwork *receiptMessageNetwork `json:"messageNetwork,omitempty"`
 	RolledBack     bool               `json:"rolledBack"`
 	RollbackReason string             `json:"rollbackReason,omitempty"`
 	Release        *receiptRelease    `json:"release,omitempty"`
