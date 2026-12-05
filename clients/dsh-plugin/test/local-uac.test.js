@@ -568,11 +568,10 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   await afterLogout.ready;
   assert.equal(afterLogout.status().state, 'signed_out');
   assert.equal(afterLogout.status().ownerBound, true);
-  assert.deepEqual((await loginFlow({ ...env, identity: afterLogout })).states, [
-    'waiting',
-    'scanned',
-    'authenticated',
-  ]);
+  assert.deepEqual(
+    (await loginFlow({ ...env, identity: afterLogout })).states,
+    ['waiting', 'scanned', 'authenticated'],
+  );
   await afterLogout.close();
 });
 
