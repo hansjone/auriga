@@ -610,6 +610,9 @@ it('filters by installation status beside sort without changing the market query
   ]);
   await chose('Installed');
   expect(w.get(status).text()).toBe('Installed');
+  expect(w.get(status).element.getAttribute('aria-label')).toBe(
+    'Installation status: Installed',
+  );
   expect(w.get('.market-count').text()).toBe('2 resources');
   expect(
     w
@@ -1812,6 +1815,14 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
+    const status = '[data-menu="status"] > button';
+    expect(w.get(status).element.disabled).toBe(false);
+    expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(true);
+    await w.get(status).trigger('click');
+    expect(
+      w.get('[role="option"][aria-selected="true"]').element.disabled,
+    ).toBe(false);
+    await w.get('[role="option"][aria-selected="true"]').trigger('click');
   }
   failingPath = '';
   transportLost = true;

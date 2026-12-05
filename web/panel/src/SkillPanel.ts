@@ -258,7 +258,7 @@ export class SkillPanel {
       if (desktop.stale) this.confirmation = undefined;
       if (desktop.loading || desktop.stale) {
         for (const button of this.root.querySelectorAll<HTMLButtonElement>(
-          'button:not(.market-kind-filter)',
+          'button:not(.market-kind-filter, [data-menu="status"] button)',
         )) {
           if (!this.refreshDisabled.has(button))
             this.refreshDisabled.set(button, button.disabled);
@@ -1450,15 +1450,18 @@ export class SkillPanel {
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.className = 'market-dropdown-trigger';
-    trigger.setAttribute('aria-label', name);
     trigger.setAttribute('aria-haspopup', 'listbox');
     trigger.setAttribute('aria-expanded', String(open));
     trigger.disabled = disabled;
-    const label = element(
-      'span',
-      options.find(([value]) => value === current)?.[1] ?? options[0][1],
+    const label =
+      options.find(([value]) => value === current)?.[1] ?? options[0][1];
+    trigger.setAttribute(
+      'aria-label',
+      key === 'status' && label !== name
+        ? this.text(`${name}：${label}`, `${name}: ${label}`)
+        : name,
     );
-    trigger.append(label, lucideIcon('chevron-down', 14));
+    trigger.append(element('span', label), lucideIcon('chevron-down', 14));
     trigger.onclick = (event) => {
       if (open) {
         this.closeMarketMenu();
@@ -1562,7 +1565,7 @@ export class SkillPanel {
           this.page = 1;
           void this.load();
         },
-        this.pending,
+        this.pending || this.desktop?.stale === true,
       ),
     ];
   }
