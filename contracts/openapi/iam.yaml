@@ -1144,6 +1144,8 @@ paths:
                   realm: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
         '401': { $ref: './common.yaml#/components/responses/Unauthenticated' }
         '403': { $ref: './common.yaml#/components/responses/Forbidden' }
+  /network/config:
+    $ref: iam-network-client.yaml#/paths/~1network~1config
   /network/register:
     $ref: iam-network-client.yaml#/paths/~1network~1register
   /network/tickets:

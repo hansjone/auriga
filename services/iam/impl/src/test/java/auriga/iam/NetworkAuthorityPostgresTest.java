@@ -147,6 +147,15 @@ class NetworkAuthorityPostgresTest {
                   () ->
                       jdbc.queryForObject("SELECT count(*) FROM iam.network_node", Integer.class)));
           verify(devices, never()).access(anyString());
+          assertEquals(
+              new IamNetworkAuthority.DeviceNetworkScope(
+                  tenant.toString(), device.toString(), realm),
+              network.configurationScope("access"));
+          assertEquals(
+              0,
+              store.tx(
+                  () ->
+                      jdbc.queryForObject("SELECT count(*) FROM iam.network_node", Integer.class)));
           assertEquals(realm, network.register("access").realm());
           assertEquals("1", network.register("access").node());
           TenantContext.run(

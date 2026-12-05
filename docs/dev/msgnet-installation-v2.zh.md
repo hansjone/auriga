@@ -12,6 +12,14 @@
 `tenantId` 与 `realm` 的权威输入。重复调用返回相同的值；存量站点可用来对照
 原材料。此操作只分配 realm，设备和节点仍由桌面在完成现有设备批准后自行登记。
 
+## 已批准设备读取公开配置
+
+`GET /api/iam/v1/network/config` 通过站点的 HTTPS IAM 入口，使用现有的设备 Bearer
+凭据。读取阶段校验租户的持久 realm 和设备当前权限，复用已有只读安装投影。
+返回包含 `schemaVersion`、`tenant`、`device`、`platformOrigin` 和公开的
+`network` 对象。该接口可在消息节点登记前读取，成功仅表示存在符合当前租户的
+安装配置。客户端取得配置后再按现有注册、取票与严格 READY 流程入网。
+
 ## 固定启动器
 
 ```sh

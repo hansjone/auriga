@@ -51,7 +51,7 @@ public final class IamNetworkClient {
     return authority.prepare(accessToken, node, audience);
   }
 
-  private void limit() {
+  void limit() {
     var principal =
         AuthorizationRules.currentPrincipal()
             .orElseThrow(() -> new AurigaException(CommonErrors.UNAUTHENTICATED));
