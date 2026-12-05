@@ -164,13 +164,15 @@ function fixture(t) {
     hash('broker sources') + '\n',
   );
   put(join(opt, 'fixture/broker-source.sha256'), hash('broker sources') + '\n');
-  put(
-    join(opt, 'auriga-dsh/src/local/broker-package.js'),
-    readFileSync(
-      join(repository, 'clients/dsh-plugin/src/local/broker-package.js'),
-      'utf8',
-    ),
-  );
+  const pluginPrefix = 'clients/dsh-plugin/';
+  for (const path of brokerInputs.filter((name) =>
+    name.startsWith(pluginPrefix + 'src/local/'),
+  )) {
+    put(
+      join(opt, 'auriga-dsh', path.slice(pluginPrefix.length)),
+      readFileSync(join(repository, path), 'utf8'),
+    );
+  }
   const broker = join(opt, 'auriga-dsh/shell-auth');
   const brokerFiles = [
     ...[
