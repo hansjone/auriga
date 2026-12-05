@@ -181,7 +181,10 @@ export function createNetworkLifecycle(options) {
             /** @type {any} */ (error)?.code === 'common.forbidden'
           )
             reason = 'forbidden';
-          else if (!ended) reason = 'unavailable';
+          else if (/** @type {any} */ (error)?.code === 'common.not_found') {
+            phase = 'unconfigured';
+            reason = 'unconfigured';
+          } else if (!ended) reason = 'unavailable';
           // Initial register/prepare uses the same bounded exponential retry
           // principle as transport ticket refresh. No synchronous retry loop.
           await new Promise((resolve) => {

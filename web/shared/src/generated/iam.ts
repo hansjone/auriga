@@ -353,6 +353,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/network/realm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reserve the tenant network realm before offline signing
+     * @description Repeated calls return the same IAM-assigned realm. Uses the tenant of the authenticated
+     *     administrator. Creates no account, device, node, ticket or signing material.
+     */
+    post: operations['prepareNetworkRealm'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/network/config': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * @description 设备批准后，以与 register 相同的设备 Bearer 凭据和限流读取站点的公开消息网络配置。
+     *     当前受验证设备与其租户的 IAM realm 决定返回范围，不要求已有消息节点，也不创建节点或票据。
+     *     正常 TLS 的既有平台 Origin 提供配置，客户端仅对匹配当前设备和租户的同源响应采信。
+     *     对既有安装只能继续使用同一组批准的网络 pin，根或入口迁移须走受控更新。
+     *     成功表示找到已批准的安装配置，连接仍需通过 READY。
+     */
+    get: operations['readDeviceNetworkConfiguration'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/network/register': {
     parameters: {
       query?: never;
@@ -2350,6 +2394,23 @@ export interface components {
         avatarUrl?: string;
       };
     };
+    DeviceNetworkConfiguration: {
+      /** @constant */
+      schemaVersion: 1;
+      /** Format: uuid */
+      tenant: string;
+      /** Format: uuid */
+      device: string;
+      platformOrigin: string;
+      network: {
+        realm: string;
+        wssUrl: string;
+        roots: {
+          kid: string;
+          public_key_spki: string;
+        }[];
+      };
+    };
     /** Network register request */
     'register.schema': Record<string, never>;
     /**
@@ -3870,6 +3931,67 @@ export interface operations {
       };
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
+    };
+  };
+  prepareNetworkRealm: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Stable tenant and realm for the offline installer. */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            tenant: string;
+            realm: string;
+          };
+        };
+      };
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+    };
+  };
+  readDeviceNetworkConfiguration: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 当前设备及站点公开安装配置。 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeviceNetworkConfiguration'];
+        };
+      };
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      429: components['responses']['RateLimited'];
+      /** @description 已配置的安装材料暂无法验证。 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
     };
   };
   registerNetworkClient: {

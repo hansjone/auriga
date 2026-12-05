@@ -119,6 +119,52 @@ class NetworkAuthorityPostgresTest {
   }
 
   @Test
+  void authorizedRealmPreparationDoesNotRegisterADeviceAndFirstRegistrationUsesTheRealm() {
+    var admin =
+        new AurigaPrincipal(
+            account.toString(),
+            tenant,
+            PrincipalType.USER,
+            TokenContext.ADMIN,
+            null,
+            null,
+            null,
+            List.of(),
+            Set.of("iam.network.manage"),
+            null,
+            null,
+            null);
+    TenantContext.run(
+        tenant,
+        () -> {
+          NetworkClientBoundaryTest.error("common.unauthenticated", network::prepareRealm);
+          SecurityContextHolder.getContext().setAuthentication(new AurigaAuthentication(admin));
+          String realm = network.prepareRealm();
+          assertEquals(realm, network.prepareRealm());
+          assertEquals(
+              0,
+              store.tx(
+                  () ->
+                      jdbc.queryForObject("SELECT count(*) FROM iam.network_node", Integer.class)));
+          verify(devices, never()).access(anyString());
+          assertEquals(
+              new IamNetworkAuthority.DeviceNetworkScope(
+                  tenant.toString(), device.toString(), realm),
+              network.configurationScope("access"));
+          assertEquals(
+              0,
+              store.tx(
+                  () ->
+                      jdbc.queryForObject("SELECT count(*) FROM iam.network_node", Integer.class)));
+          assertEquals(realm, network.register("access").realm());
+          assertEquals("1", network.register("access").node());
+          TenantContext.run(
+              UUID.randomUUID(),
+              () -> NetworkClientBoundaryTest.error("common.forbidden", network::prepareRealm));
+        });
+  }
+
+  @Test
   void migrationReservationsSurviveFailedBindingAndRlsHidesOtherTenant() {
     TenantContext.run(
         tenant,

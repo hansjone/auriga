@@ -68,15 +68,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
               require(devices.credential(identity.tenant(), identity.account(), identity.device()));
               Node existing = nodeByDevice(identity.device());
               if (existing != null) return existing.node();
-              jdbc.update(
-                  """
-                  INSERT INTO iam.network_realm(tenant_id,realm)
-                  SELECT ?,nextval('iam.network_realm_number')::numeric+9223372036854775809
-                  WHERE NOT EXISTS (SELECT 1 FROM iam.network_realm WHERE tenant_id=?)
-                  ON CONFLICT (tenant_id) DO NOTHING
-                  """,
-                  TenantContext.require(),
-                  TenantContext.require());
+              ensureRealm();
               var values =
                   jdbc.query(
                       """
@@ -713,6 +705,62 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         || config().path("firstContact").asBoolean(true)
             && (r.sender() == Sender.HUMAN
                 || granted(r.sourceNode(), r.sender(), r.local(), Operation.FIRST_CONTACT));
+  }
+
+  record DeviceNetworkScope(String tenant, String device, String realm) {}
+
+  DeviceNetworkScope configurationScope(String accessToken) {
+    store.requireTransactionReleased();
+    if (TenantContext.PLATFORM_TENANT.equals(TenantContext.require())) return denied();
+    var identity = require(devices.access(accessToken));
+    return transaction(
+        () -> {
+          enabled();
+          require(devices.credential(identity.tenant(), identity.account(), identity.device()));
+          var node = nodeByDevice(identity.device());
+          if (node != null && (node.revoked() || !identity.account().equals(node.account())))
+            return denied();
+          var realms =
+              jdbc.queryForList(
+                  "SELECT realm::text FROM iam.network_realm WHERE tenant_id=?",
+                  String.class,
+                  TenantContext.require());
+          if (realms.isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
+          return new DeviceNetworkScope(identity.tenant(), identity.device(), realms.getFirst());
+        });
+  }
+
+  String prepareRealm() {
+    admin();
+    return transaction(
+        () -> {
+          boolean created = ensureRealm();
+          String realm =
+              jdbc.queryForObject(
+                  "SELECT realm::text FROM iam.network_realm WHERE tenant_id=?",
+                  String.class,
+                  TenantContext.require());
+          if (!validNumber(realm, false)) throw new AurigaException(CommonErrors.UNAVAILABLE);
+          if (created) {
+            audit.record(
+                AuditEntry.builder("iam.network.realm.prepare").target("realm", realm).build());
+          }
+          return realm;
+        });
+  }
+
+  private boolean ensureRealm() {
+    UUID tenant = TenantContext.require();
+    return jdbc.update(
+            """
+            INSERT INTO iam.network_realm(tenant_id,realm)
+            SELECT ?,nextval('iam.network_realm_number')::numeric+9223372036854775809
+            WHERE NOT EXISTS (SELECT 1 FROM iam.network_realm WHERE tenant_id=?)
+            ON CONFLICT (tenant_id) DO NOTHING
+            """,
+            tenant,
+            tenant)
+        == 1;
   }
 
   @Override

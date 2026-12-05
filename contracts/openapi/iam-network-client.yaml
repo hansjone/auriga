@@ -11,6 +11,33 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /network/config:
+    get:
+      operationId: readDeviceNetworkConfiguration
+      description: |
+        设备批准后，以与 register 相同的设备 Bearer 凭据和限流读取站点的公开消息网络配置。
+        当前受验证设备与其租户的 IAM realm 决定返回范围，不要求已有消息节点，也不创建节点或票据。
+        正常 TLS 的既有平台 Origin 提供配置，客户端仅对匹配当前设备和租户的同源响应采信。
+        对既有安装只能继续使用同一组批准的网络 pin，根或入口迁移须走受控更新。
+        成功表示找到已批准的安装配置，连接仍需通过 READY。
+      responses:
+        '200':
+          description: 当前设备及站点公开安装配置。
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceNetworkConfiguration'
+        '401': { $ref: common.yaml#/components/responses/Unauthenticated }
+        '403': { $ref: common.yaml#/components/responses/Forbidden }
+        '404': { $ref: common.yaml#/components/responses/NotFound }
+        '429': { $ref: common.yaml#/components/responses/RateLimited }
+        '503':
+          description: 已配置的安装材料暂无法验证。
+          content:
+            application/problem+json:
+              schema: { $ref: common.yaml#/components/schemas/Problem }
   /network/register:
     post:
       operationId: registerNetworkClient
@@ -81,6 +108,33 @@ components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
   schemas:
+    DeviceNetworkConfiguration:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, tenant, device, platformOrigin, network]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        tenant: { type: string, format: uuid }
+        device: { type: string, format: uuid }
+        platformOrigin: { type: string, pattern: '^https://' }
+        network:
+          type: object
+          additionalProperties: false
+          required: [realm, wssUrl, roots]
+          properties:
+            realm: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+            wssUrl: { type: string, pattern: '^wss://' }
+            roots:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items:
+                type: object
+                additionalProperties: false
+                required: [kid, public_key_spki]
+                properties:
+                  kid: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+                  public_key_spki: { type: string, pattern: '^[A-Za-z0-9_-]{59}$' }
     NetworkRegistration:
       type: object
       additionalProperties: false

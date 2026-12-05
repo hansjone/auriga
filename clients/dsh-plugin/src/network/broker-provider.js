@@ -5,7 +5,7 @@ import { parseStrictJson } from './trust/jcs.js';
 
 /** Native composition only. The control session is created by the public host
  * controller and registered through the same session checks as native tools.
- * @param {{broker:any,contexts:any,ctx:any,issuer:string,origin:string,installation:any,loadInstallation?:(scope:any)=>Promise<any>}} options */
+ * @param {{broker:any,contexts:any,ctx:any,issuer:string,origin:string,installation?:any,loadInstallation?:(scope:any,installation:import('./runtime-types.js').NetworkInstallation)=>Promise<any>}} options */
 export function createBrokerNetworkProvider({
   broker,
   contexts,
@@ -15,7 +15,7 @@ export function createBrokerNetworkProvider({
   installation: input,
   loadInstallation,
 }) {
-  const installation = networkInstallation(input);
+  const fixedInstallation = input ? networkInstallation(input) : undefined;
   const bridge = createBrokerNetworkPort({ broker, contexts });
   /** @type {string|undefined} */ let controlSessionId;
   /** @type {string|undefined} */ let controlOwner;
@@ -25,11 +25,28 @@ export function createBrokerNetworkProvider({
       const check = broker.state.fence();
       const snapshot = broker.state.current();
       const identity = snapshot.identity;
-      const installed = await loadInstallation?.({
-        tenant_id: identity.tenantId,
-        target_id: identity.deviceId,
-        realm: installation.realm,
-      });
+      let installation = fixedInstallation;
+      if (!installation) {
+        const { body } = await broker.call('network_configuration', {});
+        check();
+        signal.throwIfAborted();
+        if (
+          body.schemaVersion !== 1 ||
+          body.platformOrigin !== origin ||
+          body.tenant !== identity.tenantId ||
+          body.device !== identity.deviceId
+        )
+          throw new Error('network configuration identity mismatch');
+        installation = networkInstallation(body.network);
+      }
+      const installed = await loadInstallation?.(
+        {
+          tenant_id: identity.tenantId,
+          target_id: identity.deviceId,
+          realm: installation.realm,
+        },
+        installation,
+      );
       check();
       signal.throwIfAborted();
       const owner = JSON.stringify([

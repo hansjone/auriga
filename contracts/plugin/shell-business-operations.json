@@ -975,6 +975,24 @@
       "scope": "auriga.connect"
     },
     {
+      "operation": "network_configuration",
+      "input": "ShellAuthInput_network_configuration",
+      "output": "ShellAuthOutput_network_configuration",
+      "audience": "auriga",
+      "permission": "auriga.connect.collab.use",
+      "stream": false,
+      "retry": "never",
+      "authentication": "bearer",
+      "method": "get",
+      "route": "/api/iam/v1/network/config",
+      "requestHeaders": [],
+      "responseHeaders": [
+        "content-type",
+        "retry-after"
+      ],
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "network_open",
       "input": "ShellAuthInput_network_open",
       "output": "ShellAuthOutput_network_open",

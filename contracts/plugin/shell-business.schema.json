@@ -7542,6 +7542,77 @@
         "body"
       ]
     },
+    "ShellAuthopenapi_iam_network_client_yaml_components_schemas_DeviceNetworkConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "tenant",
+        "device",
+        "platformOrigin",
+        "network"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "tenant": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "platformOrigin": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "realm",
+            "wssUrl",
+            "roots"
+          ],
+          "properties": {
+            "realm": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            },
+            "wssUrl": {
+              "type": "string",
+              "pattern": "^wss://"
+            },
+            "roots": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kid",
+                  "public_key_spki"
+                ],
+                "properties": {
+                  "kid": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                  },
+                  "public_key_spki": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{59}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "ShellAuthInput_team_initialize": {
       "type": "object",
       "additionalProperties": false,
@@ -7707,6 +7778,45 @@
           "required": [
             "available"
           ]
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_network_configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "ShellAuthOutput_network_configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_iam_network_client_yaml_components_schemas_DeviceNetworkConfiguration"
         }
       },
       "required": [
@@ -9921,6 +10031,23 @@
               "properties": {
                 "operation": {
                   "type": "string",
+                  "const": "network_configuration"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_network_configuration"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "type": "string",
                   "const": "network_open"
                 },
                 "input": {
@@ -11225,6 +11352,28 @@
             },
             "operation": {
               "type": "string",
+              "const": "network_configuration"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_network_configuration"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
               "const": "network_open"
             },
             "output": {
@@ -11709,6 +11858,7 @@
                 "team_initialize",
                 "team_list_tools",
                 "team_ping",
+                "network_configuration",
                 "network_open",
                 "upload_open",
                 "upload_finish",

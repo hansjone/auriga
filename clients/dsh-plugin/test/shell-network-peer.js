@@ -34,6 +34,8 @@ export async function shellNetworkPeer(t, options = {}) {
     ...options.config,
   };
   config.network = structuredClone(config.network);
+  const discoveredNetwork = options.discoveredNetwork;
+  if (discoveredNetwork) delete config.network;
   source.platform.config = config;
   source.platform.audience = async () => ({
     ...source.tokens,
@@ -48,11 +50,21 @@ export async function shellNetworkPeer(t, options = {}) {
   await source.broker.initialize();
   const requests = [];
   const publication = publicationFixture().payload;
-  publication.realm = config.network.realm;
+  publication.realm = (discoveredNetwork ?? config.network).realm;
   const fetcher = async (url, init) => {
     const path = new URL(url).pathname;
     requests.push(path);
     if (options.fetcher) return options.fetcher(url, init, source);
+    if (path === '/api/iam/v1/network/config' && discoveredNetwork) {
+      const response = {
+        schemaVersion: 1,
+        tenant: source.claims.tid,
+        device: source.claims.did,
+        platformOrigin: config.platformOrigin,
+        network: discoveredNetwork,
+      };
+      return options.discovery?.(response) ?? Response.json(response);
+    }
     if (path === '/api/iam/v1/me/device-profile')
       return Response.json({
         account: {
