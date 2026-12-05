@@ -131,10 +131,6 @@ function clock(start = 1_800_000_000_000) {
 async function setup(t, { config = true, ...rest } = {}) {
   const upstream = await replica();
   const directory = await mkdtemp(join(tmpdir(), 'auriga-uac-'));
-  t.after(async () => {
-    await upstream.close();
-    await rm(directory, { recursive: true, force: true });
-  });
   if (config) {
     await mkdir(join(directory, 'uac'));
     await writeFile(
@@ -167,6 +163,11 @@ async function setup(t, { config = true, ...rest } = {}) {
     });
   const identity = make();
   await identity.ready;
+  t.after(async () => {
+    await identity.close().catch(() => {});
+    await upstream.close();
+    await rm(directory, { recursive: true, force: true });
+  });
   return { upstream, directory, time, logs, identity, make };
 }
 
@@ -552,21 +553,75 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   assert.equal(env.identity.status().state, 'signed_out');
   assert.equal(env.identity.status().lastOutcome, 'revalidation_rejected');
   assert.equal(env.identity.status().challenge, undefined);
-  // A restart retains the owner, but requires a fresh scan.
+  // A restart retains the owner and restores the encrypted session after live verification.
   await loginFlow(env);
   await env.identity.close();
+  const restarted = env.make();
+  await restarted.ready;
+  assert.equal(restarted.status().state, 'authenticated');
+  assert.equal(restarted.status().ownerBound, true);
+  assert.equal(restarted.credentials()?.empNo, 'A1001');
+  // Explicit logout clears the persisted session so the next restart stays signed out.
+  await restarted.logout();
+  await restarted.close();
+  const afterLogout = env.make();
+  await afterLogout.ready;
+  assert.equal(afterLogout.status().state, 'signed_out');
+  assert.equal(afterLogout.status().ownerBound, true);
+  assert.deepEqual(
+    (await loginFlow({ ...env, identity: afterLogout })).states,
+    ['waiting', 'scanned', 'authenticated'],
+  );
+  await afterLogout.close();
+});
+
+test('local UAC: logout clears a retained session after restore upstream fault', async (t) => {
+  const env = await setup(t);
+  await loginFlow(env);
+  await env.identity.close();
+  env.upstream.script.verify = [{ status: 502, body: {} }];
+  const broken = env.make();
+  await broken.ready;
+  assert.equal(broken.status().state, 'signed_out');
+  await broken.logout();
+  await broken.close();
+  env.upstream.script.verify = [ok('A1001')];
+  const again = env.make();
+  await again.ready;
+  assert.equal(again.status().state, 'signed_out');
+  assert.equal(again.status().ownerBound, true);
+  await again.close();
+});
+
+test('local UAC: logout reports storage failure when session file cannot be removed', async (t) => {
+  const env = await setup(t, {
+    removeSession: async () => {
+      throw Object.assign(new Error('synthetic lock'), { code: 'EPERM' });
+    },
+  });
+  await loginFlow(env);
+  await assert.rejects(env.identity.logout(), { code: 'storage_unavailable' });
+  assert.equal(env.identity.status().state, 'signed_out');
+  await env.identity.close();
+});
+
+test('local UAC: revalidation persists rotated tokens for the next restart', async (t) => {
+  const env = await setup(t);
+  await loginFlow(env);
+  env.upstream.script.verify = [ok('A1001', 'rotated-token')];
+  await env.time.advance(600_000);
+  assert.equal(env.identity.credentials().token, 'rotated-token');
+  await env.identity.close();
+  env.upstream.script.verify = [ok('A1001', 'rotated-token')];
   const before = env.upstream.calls.length;
   const restarted = env.make();
   await restarted.ready;
-  assert.equal(restarted.status().state, 'signed_out');
-  assert.equal(restarted.status().ownerBound, true);
-  await env.time.advance(600_000);
-  assert.equal(env.upstream.calls.length, before);
-  assert.deepEqual((await loginFlow({ ...env, identity: restarted })).states, [
-    'waiting',
-    'scanned',
-    'authenticated',
-  ]);
+  assert.equal(restarted.status().state, 'authenticated');
+  assert.equal(restarted.credentials()?.token, 'rotated-token');
+  const restoreVerify = env.upstream.calls
+    .slice(before)
+    .find((call) => call.path === '/verify');
+  assert.equal(restoreVerify?.body.token, 'rotated-token');
   await restarted.close();
 });
 
@@ -690,16 +745,9 @@ test('local UAC: same identity domain accepts transport changes; other domains c
   );
   const same = env.make();
   await same.ready;
-  assert.deepEqual(same.status(), {
-    available: true,
-    state: 'signed_out',
-    ownerBound: true,
-  });
-  assert.deepEqual((await loginFlow({ ...env, identity: same })).states, [
-    'waiting',
-    'scanned',
-    'authenticated',
-  ]);
+  assert.equal(same.status().state, 'authenticated');
+  assert.equal(same.status().ownerBound, true);
+  assert.equal(same.credentials()?.empNo, 'A1001');
   await same.close();
 
   const before = env.upstream.calls.length;
@@ -758,15 +806,9 @@ test('local UAC: platform-only adapter changes preserve the bound owner across r
     await writeFile(adapterPath, JSON.stringify(adapter));
     const restarted = env.make();
     await restarted.ready;
-    assert.deepEqual(restarted.status(), {
-      available: true,
-      state: 'signed_out',
-      ownerBound: true,
-    });
-    assert.deepEqual(
-      (await loginFlow({ ...env, identity: restarted })).states,
-      ['waiting', 'scanned', 'authenticated'],
-    );
+    assert.equal(restarted.status().state, 'authenticated');
+    assert.equal(restarted.status().ownerBound, true);
+    assert.equal(restarted.credentials()?.empNo, 'A1001');
     assert.equal(await readFile(vaultPath, 'utf8'), binding);
     await restarted.close();
   }
