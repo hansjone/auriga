@@ -139,26 +139,32 @@ export function assertLocalPath(path) {
   if (targetInfo) {
     if (targetInfo.isSymbolicLink())
       throw new Error(`guardian path contains a link: ${resolved}`);
-    const canonical = realpathSync.native(resolved);
-    if (isNetworkPath(canonical))
-      throw new Error(
-        `local absolute path required (resolved to network share: ${canonical})`,
-      );
-    // Allow legitimate local ancestor redirections (e.g. enterprise C:\Users -> D:\Users
-    // junctions or FSLogix/OneDrive volume mounts) while still rejecting a target that
-    // is itself a reparse point or different object.
-    if (
-      process.platform === 'win32' &&
-      canonical.toLowerCase() !== resolved.toLowerCase()
-    ) {
-      if (windowsReparsePoint(resolved))
-        throw new Error(`guardian path contains a link: ${resolved}`);
-      const left = lstatSync(resolved, { bigint: true });
-      const right = lstatSync(canonical, { bigint: true });
-      if (left.dev !== right.dev || left.ino !== right.ino)
-        throw new Error(`guardian path alias: ${resolved}`);
+    try {
+      const canonical = realpathSync.native(resolved);
+      if (isNetworkPath(canonical))
+        throw new Error(
+          `local absolute path required (resolved to network share: ${canonical})`,
+        );
+      // Allow legitimate local ancestor redirections (e.g. enterprise C:\Users -> D:\Users
+      // junctions or FSLogix/OneDrive volume mounts) while still rejecting a target that
+      // is itself a reparse point or different object.
+      if (
+        process.platform === 'win32' &&
+        canonical.toLowerCase() !== resolved.toLowerCase()
+      ) {
+        if (windowsReparsePoint(resolved))
+          throw new Error(`guardian path contains a link: ${resolved}`);
+        const left = lstatSync(resolved, { bigint: true });
+        const right = lstatSync(canonical, { bigint: true });
+        if (left.dev !== right.dev || left.ino !== right.ino)
+          throw new Error(`guardian path alias: ${resolved}`);
+      }
+      return;
+    } catch (error) {
+      // Another worker can unlink a transient lock file between lstatSync and
+      // realpathSync; fall through to verify the deepest existing ancestor.
+      if (error.code !== 'ENOENT') throw error;
     }
-    return;
   }
   // Target does not exist yet: verify the deepest existing ancestor resolves locally
   // rather than to a UNC network share.

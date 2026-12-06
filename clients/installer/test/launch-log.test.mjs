@@ -64,7 +64,8 @@ async function launchAfterBriefContention(t, home, file) {
     import(workerData.module).then(({ acquireOperationLock }) => {
       const release = acquireOperationLock(workerData.lock, 0, { bestEffort: true });
       parentPort.once('message', () => {
-        setTimeout(() => { release(); parentPort.close(); }, 25);
+        release();
+        parentPort.close();
       });
       parentPort.postMessage('ready');
     });
