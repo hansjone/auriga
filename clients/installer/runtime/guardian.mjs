@@ -1,13 +1,7 @@
 import { verifyTrust } from './resource-trust.mjs';
 import { guardianProtocol } from './guardian-protocol.mjs';
 import { randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { requireSchema } from './schema.mjs';
 import { parseStrictJson } from './json.mjs';
@@ -16,6 +10,7 @@ import {
   assertLocalPath,
   durableJson,
   hostTime,
+  renameWithRetry,
   trustedClockTime,
 } from './host-lock.mjs';
 
@@ -246,7 +241,7 @@ export class DesktopGuardian {
           });
           assertLocalPath(quarantine);
           lock.check();
-          renameSync(this.current, quarantine);
+          renameWithRetry(this.current, quarantine);
         }
         if (!this.cleared()) throw new Error('shared view not cleared');
         pending.phase = 'renamed';

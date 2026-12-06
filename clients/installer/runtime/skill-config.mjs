@@ -106,6 +106,28 @@ export function mergeSkillPatch(
           }
         }
       }
+      // Fallback: semantics already proved identical to SHARED_ROW; insert
+      // watchUsePolling right after the unique `watch: true` inside the
+      // auriga-shared-skills block regardless of minor formatting/comments.
+      const newline = source.includes('\r\n') ? '\r\n' : '\n';
+      const anchor = source.indexOf('id: auriga-shared-skills');
+      if (
+        anchor >= 0 &&
+        source.lastIndexOf('id: auriga-shared-skills') === anchor
+      ) {
+        const tail = source.slice(anchor);
+        const match = /^([ \t]*)watch:\s*true[ \t]*(?:#[^\r\n]*)?$/m.exec(tail);
+        if (match && match.index !== undefined) {
+          const insertAt = anchor + match.index + match[0].length;
+          const upgraded =
+            source.slice(0, insertAt) +
+            newline +
+            match[1] +
+            'watchUsePolling: true' +
+            source.slice(insertAt);
+          return mergeSkillPatch(upgraded, parse, dataHome, { polling });
+        }
+      }
     }
     throw new Error('conflicting shared provider');
   }

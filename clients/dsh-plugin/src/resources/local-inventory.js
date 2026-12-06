@@ -15,6 +15,7 @@ export function inventoryComplete(snapshot) {
  * @param {(value:T)=>boolean} [cacheable] */
 export function inventoryReader(load, now = Date.now, cacheable = () => true) {
   /** @type {Promise<T> | undefined} */ let pending;
+  let pendingRefresh = false;
   /** @type {T | undefined} */ let value;
   /** @type {T | undefined} */ let stale;
   let expires = 0;
@@ -30,9 +31,13 @@ export function inventoryReader(load, now = Date.now, cacheable = () => true) {
         return snapshot;
       })
       .finally(() => {
-        if (pending === read) pending = undefined;
+        if (pending === read) {
+          pending = undefined;
+          pendingRefresh = false;
+        }
       });
     pending = read;
+    pendingRefresh = refresh;
     return read;
   };
   return {
@@ -43,12 +48,13 @@ export function inventoryReader(load, now = Date.now, cacheable = () => true) {
         if (!pending) void start(false).catch(() => {});
         return Promise.resolve(stale);
       }
-      if (pending) return pending;
+      if (pending && (!refresh || pendingRefresh)) return pending;
       value = undefined;
       return start(refresh);
     },
     invalidate() {
       value = stale = pending = undefined;
+      pendingRefresh = false;
       expires = 0;
     },
   };

@@ -100,7 +100,11 @@ export function verifyResourceRelease(input, trust) {
     'manifest_binding',
   );
   for (const artifact of manifest.artifacts) {
-    const bytes = Buffer.from(input.artifactBytes[artifact.id] ?? '', 'base64');
+    const raw = input.artifactBytes[artifact.id];
+    const bytes =
+      raw instanceof Uint8Array
+        ? raw
+        : Buffer.from(typeof raw === 'string' ? raw : '', 'base64');
     requireRule(
       bytes.length === artifact.sizeBytes && sha(bytes) === artifact.digest,
       'artifact_binding',

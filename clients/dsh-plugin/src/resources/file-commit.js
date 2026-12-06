@@ -1,7 +1,31 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, fsyncSync, openSync, renameSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  renameSync,
+  statSync,
+} from 'node:fs';
 import { dirname, isAbsolute, toNamespacedPath } from 'node:path';
 import { durableHelper } from './durable-helper.js';
+
+const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+const windowsRetryDelaysMs = [50, 150, 350];
+
+/** @param {number} ms */
+function sleepSync(ms) {
+  Atomics.wait(sleepBuffer, 0, 0, ms);
+}
+
+/** @param {any} error */
+function parseWin32Code(error) {
+  try {
+    return JSON.parse(String(error?.stdout).trim()).win32;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Persistent same-volume replacements. Windows uses packaged MoveFileEx flags 9.
  * This remains synchronous (one native process per batch), not an async API.
@@ -21,20 +45,40 @@ export function commitMoves(moves) {
     try {
       const helper = durableHelper();
       /** @type {string[]} */ let batch = [];
+      /** @type {string[]} */ let batchSources = [];
       let length = 2;
       const flush = () => {
         if (!batch.length) return;
-        const output = execFileSync(helper, ['durable-move-v1'], {
-          input: '[' + batch.join(',') + ']',
-          encoding: 'utf8',
-          stdio: ['pipe', 'pipe', 'ignore'],
-          windowsHide: true,
-          timeout: 10000,
-          maxBuffer: 32768,
-        });
-        if (output.trim() !== 'auriga-durable-move-v1-ok')
-          throw new Error('missing durable replacement acknowledgement');
+        const payload = '[' + batch.join(',') + ']';
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const output = execFileSync(helper, ['durable-move-v1'], {
+              input: payload,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'ignore'],
+              windowsHide: true,
+              timeout: 10000,
+              maxBuffer: 32768,
+            });
+            if (output.trim() !== 'auriga-durable-move-v1-ok')
+              throw new Error('missing durable replacement acknowledgement');
+            break;
+          } catch (error) {
+            const win32 = parseWin32Code(error);
+            const transient = win32 === 32 || win32 === 33 || win32 === 5;
+            if (
+              transient &&
+              attempt < windowsRetryDelaysMs.length &&
+              batchSources.every((src) => existsSync(src))
+            ) {
+              sleepSync(windowsRetryDelaysMs[attempt]);
+              continue;
+            }
+            throw error;
+          }
+        }
         batch = [];
+        batchSources = [];
         length = 2;
       };
       for (const [source, target] of moves) {
@@ -46,18 +90,12 @@ export function commitMoves(moves) {
           throw new Error('durable replacement input limit');
         if (batch.length === 256 || length + pair.length + 1 > 1048576) flush();
         batch.push(pair);
+        batchSources.push(source);
         length += pair.length + 1;
       }
       flush();
     } catch (error) {
-      let win32;
-      try {
-        win32 = JSON.parse(
-          String(/** @type {any} */ (error).stdout).trim(),
-        ).win32;
-      } catch {
-        /* Preserve an unclassified I/O failure without leaking paths. */
-      }
+      const win32 = parseWin32Code(error);
       const code =
         win32 === 32 || win32 === 33
           ? 'EBUSY'

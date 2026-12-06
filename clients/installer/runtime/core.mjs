@@ -855,6 +855,28 @@ function finish(root) {
           recursive: true,
           force: true,
         });
+    // Prune older profile backups, keeping the newest 3 snapshots so repeated
+    // upgrades do not grow disk usage indefinitely.
+    if (state?.dataHome) {
+      const backupRoot = join(state.dataHome, 'profile-backups', 'auriga');
+      if (existsSync(backupRoot)) {
+        const backups = readdirSync(backupRoot)
+          .map((name) => {
+            const full = join(backupRoot, name);
+            try {
+              const st = statSync(full);
+              return st.isDirectory() ? { full, mtimeMs: st.mtimeMs } : null;
+            } catch {
+              return null;
+            }
+          })
+          .filter(Boolean)
+          .sort((a, b) => b.mtimeMs - a.mtimeMs);
+        for (const old of backups.slice(3)) {
+          rmWithRetry(old.full, { recursive: true, force: true });
+        }
+      }
+    }
   } catch {
     // Pruning is best effort and happens after the change is final.
   }
@@ -973,7 +995,18 @@ function copyTreeSteps(from, to, step) {
   walk('', 0);
   let reported = -1;
   units.forEach((path, index) => {
-    copyTree(join(from, path), join(to, path));
+    const src = join(from, path);
+    const dst = join(to, path);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        copyTree(src, dst);
+        break;
+      } catch (error) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error?.code) || attempt >= 4)
+          throw error;
+        Atomics.wait(sleepBuffer, 0, 0, Math.min(50 * 2 ** attempt, 500));
+      }
+    }
     const fraction = Math.floor(((index + 1) / units.length) * 100);
     if (fraction !== reported) {
       reported = fraction;
@@ -2037,6 +2070,15 @@ async function launchLocked({
     revokeForeignDataClaim(root, current.dataHome, current.dataOwner);
     cleanupDownloads(root);
     const { applyPending } = await import('./update.mjs');
+    // Initialize proxy config before applyPending so enterprise proxy settings
+    // apply to check-release during restart-time update application.
+    const preUpdateProxyStore = createProxyConfigStore({
+      dataHome: current.dataHome,
+      defaultsFile: bundledDefaultsPath(versionDir(root, current.current)),
+    });
+    const preUpdateFetch = createControlledFetch(
+      () => preUpdateProxyStore.get().config,
+    );
     const apply = async (verifiedCurrentManifest) => {
       const finish = log.start('pending_update');
       try {
@@ -2049,6 +2091,7 @@ async function launchLocked({
           await applyPending(root, {
             session: versionSession,
             verifiedCurrentManifest,
+            request: preUpdateFetch,
             onState: (state) => report({ event: 'update', ...state }),
           })
         ) {

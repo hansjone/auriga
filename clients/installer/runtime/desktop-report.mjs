@@ -41,6 +41,14 @@ const reasons = new Set([
   'desktop.extract_failed',
   'desktop.install_cancelled',
   'desktop.in_use',
+  'desktop.update_http_error',
+  'desktop.lock_access_denied',
+  'desktop.data_home_not_writable',
+  'desktop.data_home_access_denied',
+  'desktop.profile_backup_failed',
+  'desktop.python_runtime_modified',
+  'desktop.python_runtime_protection_failed',
+  'desktop.plugin_layout_rollback',
 ]);
 const listeners = new Map();
 

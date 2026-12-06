@@ -160,6 +160,21 @@ export function describeUpdateError(error) {
   if (typeof rawDetail === 'string' && rawDetail.trim()) {
     info.detail = sanitizeDiagnosticText(rawDetail, 1024);
   }
+  const backupDiag = error.profileBackupDiagnostic;
+  if (backupDiag && typeof backupDiag === 'object') {
+    info.profileBackup = {
+      ...(typeof backupDiag.stage === 'string'
+        ? { stage: backupDiag.stage }
+        : {}),
+      ...(typeof backupDiag.syscall === 'string'
+        ? { syscall: backupDiag.syscall }
+        : {}),
+      ...(typeof backupDiag.code === 'string' ? { code: backupDiag.code } : {}),
+      ...(typeof backupDiag.relativePath === 'string'
+        ? { relativePath: sanitizeDiagnosticText(backupDiag.relativePath, 160) }
+        : {}),
+    };
+  }
   return info;
 }
 
@@ -1497,6 +1512,21 @@ export async function downloadPackage(
         attempt === 2
       )
         throw error;
+      const backoffMs = 300 * 3 ** attempt;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, backoffMs);
+        if (signal) {
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason ?? new Error('aborted'));
+          };
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      });
     }
   }
 }
@@ -1973,7 +2003,9 @@ async function applyPendingLocked(
       let applyRetry = retain ? state.applyRetry : null;
       const deterministic =
         stage === 'smoke' ||
-        (stage === 'extract' && !/^E[A-Z]+$/.test(error.code ?? ''));
+        stage === 'profile' ||
+        (stage === 'extract' && !/^E[A-Z]+$/.test(error.code ?? '')) ||
+        ['EPERM', 'EACCES'].includes(error.code ?? '');
       if (retain && identity && deterministic) {
         const failures =
           (applyRetry?.digest === identity ? applyRetry.failures : 0) + 1;

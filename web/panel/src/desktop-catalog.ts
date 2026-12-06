@@ -943,6 +943,10 @@ export class DesktopCatalog {
       async () => {
         if (Date.now() >= this.skillPollUntil) {
           this.stopSkillPoll();
+          if (!this.error && !this.syncReason) {
+            this.error = new ResourceDiagnosticError('local_apply_timeout');
+            this.emit();
+          }
           return;
         }
         if (interval >= 5000) this.slowSkillPolls++;
@@ -1101,6 +1105,82 @@ export class DesktopCatalog {
         }
       }
     }
+  }
+
+  async submissionTargets(
+    snapshotId: string,
+    signal?: AbortSignal,
+  ): Promise<{ items: Array<{ id: string; name: string }> }> {
+    const merged = signal
+      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
+      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    return (await catalogRequest(
+      this.fetch,
+      'submission-targets',
+      merged,
+      { snapshotId },
+      this.scope,
+    )) as { items: Array<{ id: string; name: string }> };
+  }
+
+  async submitSnapshot(
+    input: {
+      snapshotId: string;
+      version: string;
+      license: string;
+      author: string;
+      reason: string;
+      permissions: Record<string, unknown>;
+      key: string;
+      packageId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    const merged = signal
+      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
+      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const result = (await catalogRequest(
+      this.fetch,
+      'submissions',
+      merged,
+      input,
+      this.scope,
+    )) as Record<string, unknown>;
+    this.marketPages.clear();
+    void this.refresh(undefined, this.lastQuery, true).catch(() => {});
+    return result;
+  }
+
+  async fetchDoctor(signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const merged = signal
+      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
+      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    return (await this.get('doctor', merged)) as Record<string, unknown>;
+  }
+
+  async runRepair(
+    action:
+      | 'reclaim_stale_lock'
+      | 'clean_orphans'
+      | 'refresh_trust_and_sync'
+      | 'clear_stale_failures',
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    const merged = signal
+      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
+      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+    const result = (await catalogRequest(
+      this.fetch,
+      'repair',
+      merged,
+      { action },
+      this.scope,
+    )) as Record<string, unknown>;
+    this.error = undefined;
+    this.syncReason = undefined;
+    this.marketPages.clear();
+    void this.refresh(undefined, this.lastQuery, true).catch(() => {});
+    return result;
   }
 
   private get(path: string, signal: AbortSignal = this.lifetime.signal) {

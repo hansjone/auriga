@@ -1,6 +1,19 @@
 import { desiredState } from './selection-state.js';
-import { existsSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  statfsSync,
+} from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import {
+  assertLocalPath,
+  hostTime,
+  inspectHostLock,
+  reclaimStaleHostLock,
+} from './host-lock.js';
 /* global FormData, Blob */
 import { join, resolve } from 'node:path';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
@@ -35,6 +48,8 @@ import {
 } from './trust.js';
 import {
   diagnoseResource,
+  recentResourceAudits,
+  recordResourceAudit,
   resourceStage,
   resourceFailure,
 } from './diagnostics.js';
@@ -122,6 +137,8 @@ export function catalogService(options) {
    * list()/syncPlugins() never misreports them as removed mid-install. */
   /** @type {Map<string,string>} */
   const installingPlugins = new Map();
+  let activePrefetches = 0;
+  const MAX_CONCURRENT_PREFETCH = 2;
   /** Serialize background plugin host installations so pluginHost.install never
    * writes concurrently. */
   /** @type {Promise<any>} */ let pluginInstallTail = Promise.resolve();
@@ -156,10 +173,12 @@ export function catalogService(options) {
   /** @type {Promise<any>} */ let tail = Promise.resolve();
   /** Only in-flight reads are shared. A queued mutation is a barrier, even if it fails. */
   /** @type {Promise<any>|undefined} */ let listing;
+  /** @type {Promise<any>|undefined} */ let listingReadOnly;
   /** @template T @param {()=>Promise<T>} work @param {boolean} [mutation] */
   function serial(work, mutation = true) {
     if (mutation) {
       listing = undefined;
+      listingReadOnly = undefined;
       invalidatePluginSync();
     }
     const result = tail.then(work);
@@ -980,7 +999,7 @@ export function catalogService(options) {
         download.ref.artifacts.map(
           (/** @type {any} */ a, /** @type {number} */ i) => [
             a.artifactId,
-            download.artifacts[i].toString('base64'),
+            download.artifacts[i],
           ],
         ),
       ),
@@ -1040,20 +1059,36 @@ export function catalogService(options) {
     try {
       /** @type {any[]|undefined} */ let downloads;
       if (prefetched) {
+        let shouldFallback = false;
         try {
           const ready = await pluginProgress(row, 'verifying', async () => {
             const item = await prefetched;
+            if (
+              Date.parse(item.download.ref.lease.expiresAt) <=
+              Date.now() + 15000
+            ) {
+              shouldFallback = true;
+              return undefined;
+            }
             await gate.check(item.release, item.list, item.roots);
             return item;
           });
-          downloads = [ready.download];
+          if (ready) downloads = [ready.download];
         } catch (error) {
           if (occupied(error) || selectionChanged(error)) throw error;
-          await recordPluginFailure(
-            row,
-            'prepare',
-            diagnoseResource(error, 'verification').body,
-          );
+          const diag = diagnoseResource(error, 'verification').body;
+          if (
+            diag.reason === 'signature_invalid' ||
+            diag.reason === 'release_expired' ||
+            diag.reason === 'revocation_expired'
+          ) {
+            shouldFallback = true;
+          } else {
+            await recordPluginFailure(row, 'prepare', diag);
+          }
+        }
+        if (shouldFallback && !row.pluginFailure) {
+          ({ downloads } = await prepareRows([row], true, gate));
         }
       } else {
         ({ downloads } = await prepareRows([row], true, gate));
@@ -1072,9 +1107,26 @@ export function catalogService(options) {
         row.resource.identity.packageId,
         manifest.plugin.packageName,
       );
-      const directory = await mkdtemp(
-        join(marketTarballRoot(), 'auriga-plugin-'),
-      );
+      const tmpRoot = marketTarballRoot();
+      try {
+        const fsInfo = statfsSync(tmpRoot);
+        const freeBytes = Number(fsInfo.bavail) * Number(fsInfo.bsize);
+        const requiredBytes = Math.max(
+          download.artifacts[0].byteLength * 3,
+          64 * 1024 * 1024,
+        );
+        if (Number.isFinite(freeBytes) && freeBytes < requiredBytes) {
+          throw resourceFailure(
+            'resource.apply_failed',
+            'plugin_install_disk_full',
+            'storage',
+          );
+        }
+      } catch (error) {
+        if (/** @type {any} */ (error)?.reason === 'plugin_install_disk_full')
+          throw error;
+      }
+      const directory = await mkdtemp(join(tmpRoot, 'auriga-plugin-'));
       try {
         const file = join(directory, 'payload.tgz');
         const market = await pluginProgress(row, 'verifying', async () => {
@@ -1146,21 +1198,47 @@ export function catalogService(options) {
               },
             }),
         );
-        await gate.admit({
-          ...market,
-          restartRequired: outcome.restartRequired === true,
-        });
+        try {
+          await gate.admit({
+            ...market,
+            restartRequired: outcome.restartRequired === true,
+          });
+        } catch (admitError) {
+          throw Object.assign(
+            admitError instanceof Error
+              ? admitError
+              : new Error('release gate admit failed'),
+            { admitDeferred: true },
+          );
+        }
         row.nativeRestartRequired = outcome.restartRequired === true;
         row.state = outcome.restartRequired ? 'pending_restart' : row.state;
-        if (upgrade && outcome.restartRequired) {
+        if (outcome.restartRequired) {
           try {
             await api.report(pluginReport(row, 'pending_restart'));
           } catch (error) {
             diagnoseResource(error, 'platform');
           }
         }
+        recordResourceAudit({
+          operation: upgrade ? 'plugin_upgrade' : 'plugin_install',
+          kind: 'plugin',
+          packageId: row.resource.identity.packageId,
+          versionId: row.resource.identity.versionId,
+          stage: 'plugin',
+          status: 'ok',
+        });
       } finally {
-        await rm(directory, { recursive: true, force: true });
+        try {
+          await rm(directory, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 100,
+          });
+        } catch (cleanupError) {
+          diagnoseResource(cleanupError, 'storage');
+        }
       }
     } finally {
       await gate.close();
@@ -1511,8 +1589,11 @@ export function catalogService(options) {
     /** @param {{reconcile?:boolean}} [readOptions] */
     async list({ reconcile: performReconcile = true } = {}) {
       api.check();
-      if (listing && performReconcile) {
-        const result = await listing;
+      const activeListing = performReconcile
+        ? listing
+        : (listingReadOnly ?? listing);
+      if (activeListing) {
+        const result = await activeListing;
         api.check();
         return cloneListing(result);
       }
@@ -1712,12 +1793,15 @@ export function catalogService(options) {
         };
       })();
       if (performReconcile) listing = pending;
+      else listingReadOnly = pending;
       try {
         const result = await pending;
         api.check();
         return cloneListing(result);
       } finally {
         if (performReconcile && listing === pending) listing = undefined;
+        if (!performReconcile && listingReadOnly === pending)
+          listingReadOnly = undefined;
       }
     },
     /** @param {{changed?:boolean}} [event] */
@@ -1955,9 +2039,15 @@ export function catalogService(options) {
               versionId: row.resource.identity.versionId,
               phase: 'downloading',
             };
-            // When queued behind another plugin install, pre-download and verify
-            // concurrently while keeping gate commits and installBundle strictly serial.
-            const prefetched = queuedBehind ? prefetchPlugin(row) : undefined;
+            const prefetched =
+              queuedBehind && activePrefetches < MAX_CONCURRENT_PREFETCH
+                ? (() => {
+                    activePrefetches++;
+                    return prefetchPlugin(row).finally(() => {
+                      activePrefetches = Math.max(0, activePrefetches - 1);
+                    });
+                  })()
+                : undefined;
             prefetched?.catch(() => {});
             pluginInstallTail = pluginInstallTail
               .catch(() => {})
@@ -1966,14 +2056,20 @@ export function catalogService(options) {
                   await installPlugin(row, upgrade, prefetched);
                   await syncPlugins([row], { allowInstalling: true });
                 } catch (error) {
-                  try {
-                    await recordPluginFailure(
-                      row,
-                      'host',
-                      diagnoseResource(error, 'host').body,
-                    );
-                  } catch {
-                    diagnoseResource(error, 'host');
+                  if (/** @type {any} */ (error)?.admitDeferred === true) {
+                    // Native install already succeeded; do not mark host/cloud as failed
+                    // so subsequent reconcilePluginRelease + gate.settle() can converge cleanly.
+                    diagnoseResource(error, 'storage');
+                  } else {
+                    try {
+                      await recordPluginFailure(
+                        row,
+                        'host',
+                        diagnoseResource(error, 'host').body,
+                      );
+                    } catch {
+                      diagnoseResource(error, 'host');
+                    }
                   }
                 } finally {
                   installingPlugins.delete(pkgId);
@@ -2163,7 +2259,7 @@ export function catalogService(options) {
       refuse('common.validation_failed');
     },
     /** Explicit upload of an immutable snapshot, never of a subsequently edited private bundle.
-     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string}} input */
+     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any}} input */
     submit(input) {
       return serial(async () => {
         api.check();
@@ -2173,8 +2269,9 @@ export function catalogService(options) {
           schemaVersion: 1,
           kind: 'skill',
           name: frozen.name,
+          ...(input.displayName ? { displayName: input.displayName } : {}),
           version: input.version,
-          description: frozen.description,
+          description: input.description ?? frozen.description,
           author: { displayName: input.author },
           license: input.license,
           permissions: input.permissions,
@@ -2324,6 +2421,337 @@ export function catalogService(options) {
         cursor = result.value.nextCursor;
       }
       return { items, complete: false };
+    },
+    /** Sanitized local environment, trust, guardian lease, lock and reconciliation doctor. */
+    async doctor() {
+      const checkedAt = new Date().toISOString();
+      const home = options.home;
+      let localPathOk = true;
+      let localPathReason;
+      if (!cloud && home) {
+        try {
+          assertLocalPath(home);
+        } catch (error) {
+          localPathOk = false;
+          localPathReason =
+            error instanceof Error
+              ? error.message.slice(0, 80)
+              : 'invalid_path';
+        }
+      }
+      let bootIdAvailable = false;
+      try {
+        hostTime();
+        bootIdAvailable = true;
+      } catch {
+        bootIdAvailable = false;
+      }
+      let trustInfo = {
+        loaded: false,
+        releaseKids: /** @type {string[]} */ ([]),
+        revocationKids: /** @type {string[]} */ ([]),
+        cacheExpiresInMs: cachedTrust
+          ? Math.max(0, cachedTrust.expires - now())
+          : 0,
+        reason: /** @type {string|undefined} */ (undefined),
+      };
+      try {
+        const t = await trust();
+        trustInfo = {
+          loaded: true,
+          releaseKids: (t.release ?? []).map((/** @type {any} */ k) => k.kid),
+          revocationKids: (t.revocation ?? []).map(
+            (/** @type {any} */ k) => k.kid,
+          ),
+          cacheExpiresInMs: cachedTrust
+            ? Math.max(0, cachedTrust.expires - now())
+            : 0,
+          reason: undefined,
+        };
+      } catch (error) {
+        trustInfo.reason = diagnoseResource(error, 'trust_roots').body.reason;
+      }
+      let guardianInfo = /** @type {any} */ ({ available: false });
+      if (!cloud && home) {
+        try {
+          const stateFile = join(home, 'auriga', 'guardian', 'state.json');
+          if (existsSync(stateFile)) {
+            const parsed = parseStrictJson(readFileSync(stateFile), true);
+            const g = parsed?.guardian;
+            const leaseExpiresAt = g?.lease?.expiresAt;
+            const leaseRemainingMs =
+              typeof leaseExpiresAt === 'string' &&
+              Number.isFinite(Date.parse(leaseExpiresAt))
+                ? Date.parse(leaseExpiresAt) - Date.now()
+                : undefined;
+            guardianInfo = {
+              available: true,
+              state: g?.state ?? 'unknown',
+              reason: g?.reason ?? undefined,
+              processStopped: g?.processStopped === true,
+              ...(leaseExpiresAt ? { leaseExpiresAt, leaseRemainingMs } : {}),
+            };
+          }
+        } catch {
+          guardianInfo = { available: false, corrupt: true };
+        }
+      }
+      let hostLock = /** @type {any} */ ({ occupied: false, stale: false });
+      let privateLock = /** @type {any} */ ({ occupied: false, stale: false });
+      if (!cloud && home) {
+        try {
+          hostLock = inspectHostLock(home);
+        } catch {
+          hostLock = { occupied: false, error: true };
+        }
+        try {
+          const pLock = join(home, 'auriga', 'private-skills', 'write.lock.d');
+          const info = lstatSync(pLock);
+          const ageMillis = Math.max(0, Date.now() - info.mtimeMs);
+          privateLock = {
+            occupied: true,
+            ageMillis,
+            stale: ageMillis > 120000,
+          };
+        } catch {
+          privateLock = { occupied: false, stale: false };
+        }
+      }
+      let failedPlugins = 0;
+      let stagingCount = 0;
+      let tempPluginCount = 0;
+      let recoveredCount = 0;
+      if (!cloud && home) {
+        const scopedSkillsDir = join(
+          home,
+          'auriga',
+          'resources',
+          who.tenantId,
+          who.ownerId,
+          who.hostId,
+          'skills',
+        );
+        try {
+          const failDir = join(scopedSkillsDir, 'plugin-installations');
+          if (existsSync(failDir)) {
+            failedPlugins = readdirSync(failDir).filter((f) =>
+              f.endsWith('.failure'),
+            ).length;
+          }
+        } catch {
+          /* ignore */
+        }
+        try {
+          const tmpRoot = marketTarballRoot();
+          if (existsSync(tmpRoot)) {
+            tempPluginCount = readdirSync(tmpRoot).filter((f) =>
+              f.startsWith('auriga-plugin-'),
+            ).length;
+          }
+        } catch {
+          /* ignore */
+        }
+        try {
+          const recDir = join(home, 'auriga', 'private-skills', 'temporary');
+          if (existsSync(recDir)) {
+            recoveredCount = readdirSync(recDir).filter((f) =>
+              f.endsWith('.recovered'),
+            ).length;
+          }
+        } catch {
+          /* ignore */
+        }
+        try {
+          const stDir = join(scopedSkillsDir, 'staging');
+          if (existsSync(stDir)) {
+            stagingCount = readdirSync(stDir).length;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        checkedAt,
+        environment: {
+          platform: process.platform,
+          cloud,
+          desktopAvailable: !!desktop,
+          localPathOk,
+          ...(localPathReason ? { localPathReason } : {}),
+          bootIdAvailable,
+        },
+        trust: trustInfo,
+        guardian: guardianInfo,
+        locks: { hostLock, privateLock },
+        reconcile: {
+          failures,
+          retryAfterMs: Math.max(0, retryAfter - now()),
+          nextRefreshMs: Math.max(0, nextRefresh - now()),
+          fastFollow,
+          busyRefreshes,
+          activePlugin: activePlugin ? { ...activePlugin } : null,
+          queuedPlugins: installingPlugins.size,
+        },
+        reconciliation: {
+          failedPlugins,
+          orphans: {
+            stagingCount,
+            tempPluginCount,
+            recoveredCount,
+          },
+        },
+        recentAudits: recentResourceAudits(25),
+      };
+    },
+    /** Controlled self-healing actions; never bypasses trust or signature checks.
+     * @param {'reclaim_stale_lock'|'clean_orphans'|'refresh_trust_and_sync'|'clear_stale_failures'} action */
+    async repair(action) {
+      const started = performance.now();
+      const home = options.home;
+      if (action === 'reclaim_stale_lock') {
+        if (cloud || !home)
+          return { action, ok: true, changed: false, detail: 'cloud_mode' };
+        const hostResult = reclaimStaleHostLock(home);
+        let privateReclaimed = false;
+        const pLock = join(home, 'auriga', 'private-skills', 'write.lock.d');
+        try {
+          const info = lstatSync(pLock);
+          if (
+            info.isDirectory() &&
+            !info.isSymbolicLink() &&
+            Date.now() - info.mtimeMs > 120000
+          ) {
+            rmdirSync(pLock);
+            privateReclaimed = true;
+          }
+        } catch {
+          /* ignore */
+        }
+        const changed = hostResult.reclaimed || privateReclaimed;
+        recordResourceAudit({
+          operation: 'repair:reclaim_stale_lock',
+          stage: 'storage',
+          status: 'ok',
+          durationMs: performance.now() - started,
+        });
+        return {
+          action,
+          ok: true,
+          changed,
+          hostLockReclaimed: hostResult.reclaimed,
+          hostLockReason: hostResult.reason,
+          privateLockReclaimed: privateReclaimed,
+        };
+      }
+      if (action === 'clean_orphans') {
+        if (cloud || !home)
+          return { action, ok: true, changed: false, removed: 0 };
+        const cutoff = Date.now() - 10 * 60 * 1000;
+        let removed = 0;
+        const sweepDir = async (
+          /** @type {string} */ dir,
+          /** @type {(name:string)=>boolean} */ match,
+        ) => {
+          if (!existsSync(dir)) return;
+          for (const name of readdirSync(dir)) {
+            if (!match(name)) continue;
+            const full = join(dir, name);
+            try {
+              const st = lstatSync(full);
+              if (st.isSymbolicLink() || st.mtimeMs > cutoff) continue;
+              await rm(full, {
+                recursive: true,
+                force: true,
+                maxRetries: 3,
+                retryDelay: 50,
+              });
+              removed++;
+            } catch {
+              /* ignore individual busy entries */
+            }
+          }
+        };
+        await sweepDir(marketTarballRoot(), (n) =>
+          n.startsWith('auriga-plugin-'),
+        );
+        await sweepDir(
+          join(home, 'auriga', 'private-skills', 'temporary'),
+          (n) => n.endsWith('.recovered'),
+        );
+        recordResourceAudit({
+          operation: 'repair:clean_orphans',
+          stage: 'storage',
+          status: 'ok',
+          durationMs: performance.now() - started,
+        });
+        return { action, ok: true, changed: removed > 0, removed };
+      }
+      if (action === 'refresh_trust_and_sync') {
+        cachedTrust = undefined;
+        retryAfter = 0;
+        failures = 0;
+        nextRefresh = 0;
+        backoffBypassed = false;
+        busyRefreshes = 0;
+        invalidatePluginSync();
+        options.invalidateInventory?.();
+        options.pluginHost?.invalidate?.();
+        let trustReloaded = false;
+        try {
+          await trust();
+          trustReloaded = true;
+        } catch {
+          trustReloaded = false;
+        }
+        recordResourceAudit({
+          operation: 'repair:refresh_trust_and_sync',
+          stage: 'trust_roots',
+          status: trustReloaded ? 'ok' : 'error',
+          ...(trustReloaded ? {} : { reason: 'trust_roots_invalid' }),
+          durationMs: performance.now() - started,
+        });
+        return { action, ok: true, changed: true, trustReloaded };
+      }
+      if (action === 'clear_stale_failures') {
+        if (cloud || !home)
+          return { action, ok: true, changed: false, cleared: 0 };
+        let cleared = 0;
+        const failDir = join(
+          home,
+          'auriga',
+          'resources',
+          who.tenantId,
+          who.ownerId,
+          who.hostId,
+          'skills',
+          'plugin-installations',
+        );
+        if (existsSync(failDir)) {
+          for (const name of readdirSync(failDir)) {
+            if (!name.endsWith('.failure')) continue;
+            try {
+              await rm(join(failDir, name), {
+                force: true,
+                maxRetries: 3,
+                retryDelay: 50,
+              });
+              cleared++;
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        invalidatePluginSync();
+        options.invalidateInventory?.();
+        recordResourceAudit({
+          operation: 'repair:clear_stale_failures',
+          stage: 'plugin',
+          status: 'ok',
+          durationMs: performance.now() - started,
+        });
+        return { action, ok: true, changed: cleared > 0, cleared };
+      }
+      refuse('common.validation_failed');
     },
   };
 }

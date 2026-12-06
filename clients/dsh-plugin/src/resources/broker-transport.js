@@ -2,6 +2,45 @@
 import { dispatchResource } from './broker-dispatch.js';
 import { parseStrictJson } from './json.js';
 
+/** Race an async broker/runtime call against an optional AbortSignal without leaking listeners.
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal|undefined} signal
+ * @returns {Promise<T>} */
+function withSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(
+      signal.reason ??
+        Object.assign(new Error('resource request aborted'), {
+          name: 'AbortError',
+        }),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(
+        signal.reason ??
+          Object.assign(new Error('resource request aborted'), {
+            name: 'AbortError',
+          }),
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Resource adapters retain their existing signed-wire validation. This private
  * route selector resolves only frozen operation metadata; it never performs HTTP
  * or forwards a target/header/identity to a broker as a generic request.
@@ -70,9 +109,9 @@ export async function resourceRequest(runtime, path, options = {}) {
         } else if (typeof value === 'string') body[key] = value;
         else {
           options.check?.();
-          const ref = await runtime.upload(
-            Buffer.from(await value.arrayBuffer()),
-            value.type,
+          const ref = await withSignal(
+            runtime.upload(Buffer.from(await value.arrayBuffer()), value.type),
+            options.signal,
           );
           options.check?.();
           if (key === 'artifacts') (body.artifacts ??= []).push(ref);
@@ -91,7 +130,10 @@ export async function resourceRequest(runtime, path, options = {}) {
   options.check?.();
   let output;
   try {
-    output = await dispatchResource(runtime.broker, operation.operation, input);
+    output = await withSignal(
+      dispatchResource(runtime.broker, operation.operation, input),
+      options.signal,
+    );
   } catch (error) {
     // Keep the adapters' post-response identity fence and HTTP-category mapping.
     // Broker errors carry no upstream body or credentials across this boundary.
@@ -139,7 +181,11 @@ export async function resourceRequest(runtime, path, options = {}) {
       fail();
     value = bytes;
   }
-  if (value?.streamId) value = await runtime.readStream(value.streamId);
+  if (value?.streamId)
+    value = await withSignal(
+      runtime.readStream(value.streamId),
+      options.signal,
+    );
   return new Response(
     value instanceof Uint8Array ? new Uint8Array(value) : JSON.stringify(value),
     {

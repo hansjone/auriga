@@ -15,6 +15,34 @@ const hints: Record<string, [string, string]> = {
     '资源签名、摘要、撤销或有效期校验失败。请检查本机时间，并联系管理员重新发布或续签。',
     'Signature, digest, revocation or expiry checks failed. Check your clock and ask an admin to publish or renew.',
   ],
+  clock_skew: [
+    '本机系统时钟偏差或发生回拨，导致资源签名时间窗校验失败。请校准系统时间后刷新。',
+    'Local system clock skew or rollback caused signature window verification to fail. Sync your clock and refresh.',
+  ],
+  trust_root_kid_missing: [
+    '未找到对应的资源签名公钥（kid）。请刷新信任根或更新 Auriga 客户端后重试。',
+    'Matching signing public key (kid) was not found. Refresh trust roots or update Auriga and retry.',
+  ],
+  release_expired: [
+    '该资源发布的签名有效期（或 24 小时租约）已过期。请刷新重试，仍失败请联系管理员续签。',
+    'The resource release signature or 24h lease has expired. Refresh and retry, or ask an admin to renew.',
+  ],
+  revocation_expired: [
+    '本地吊销列表已过期，无法确认资源安全状态。请刷新信任根与同步状态后重试。',
+    'The revocation list has expired. Refresh trust roots and sync state, then retry.',
+  ],
+  artifact_revoked: [
+    '该资源版本或签名密钥已被管理员吊销，无法安装或继续启用。请升级到新版本。',
+    'This resource version or signing key has been revoked by an admin. Upgrade to a newer version.',
+  ],
+  rollback_detected: [
+    '检测到版本回滚或高水位冲突，已拒绝降级。请刷新选择最新版本，或由管理员签发降级授权。',
+    'Version rollback or high-watermark conflict detected. Refresh for the latest version or request downgrade authorization.',
+  ],
+  local_apply_timeout: [
+    '本机应用资源超时，守护进程或安装器可能仍忙或已卡住。请打开“诊断”查看锁与队列状态，必要时一键修复。',
+    'Local resource apply timed out; the guardian or installer may be busy or stuck. Open Diagnostics to inspect locks/queue or run self-repair.',
+  ],
   platform_unreachable: [
     '平台不可达。请检查连接后刷新；安装结果以刷新后的本机状态为准。',
     'Cannot reach the platform. Check the connection, then refresh to confirm local state.',
@@ -193,6 +221,12 @@ export function pluginFailureHeadline(
     r === 'platform_unreachable'
       ? 0
       : r === 'signature_invalid' ||
+          r === 'clock_skew' ||
+          r === 'trust_root_kid_missing' ||
+          r === 'release_expired' ||
+          r === 'revocation_expired' ||
+          r === 'artifact_revoked' ||
+          r === 'rollback_detected' ||
           r === 'trust_roots_missing' ||
           r === 'trust_roots_invalid' ||
           r.startsWith('archive_')
@@ -205,4 +239,30 @@ export function pluginFailureHeadline(
               ? 1
               : 2;
   return HL[i][english ? 1 : 0];
+}
+
+export type ResourceRepairAction =
+  | 'reclaim_stale_lock'
+  | 'clean_orphans'
+  | 'refresh_trust_and_sync'
+  | 'clear_stale_failures';
+
+/** Recommend a controlled self-repair action for common local failure reasons. */
+export function diagnosticRepairHint(
+  reason: string,
+): ResourceRepairAction | undefined {
+  if (reason === 'host_busy' || reason === 'local_apply_timeout')
+    return 'reclaim_stale_lock';
+  if (
+    reason === 'trust_roots_missing' ||
+    reason === 'trust_roots_invalid' ||
+    reason === 'trust_root_kid_missing' ||
+    reason === 'revocation_expired' ||
+    reason === 'release_expired'
+  )
+    return 'refresh_trust_and_sync';
+  if (reason === 'storage_unavailable' || reason === 'plugin_install_disk_full')
+    return 'clean_orphans';
+  if (reason === 'apply_failed') return 'clear_stale_failures';
+  return undefined;
 }
