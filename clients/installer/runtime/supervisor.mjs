@@ -592,7 +592,8 @@ export class Supervisor {
                 directory: candidate.directory,
                 ledger: {
                   ...ledger,
-                  installations: ledger.installations.filter(sharedSkillEnabled),
+                  installations:
+                    ledger.installations.filter(sharedSkillEnabled),
                 },
               },
               this.trust,

@@ -534,9 +534,15 @@ test('expired authorizedLedger in private_only does not block fresh online recov
   await supervisor.reconcile();
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
   assert(supervisor.guardian.cleared());
-  const rejectionFile = join(supervisor.guardian.directory, 'last-rejection.json');
+  const rejectionFile = join(
+    supervisor.guardian.directory,
+    'last-rejection.json',
+  );
   assert(existsSync(rejectionFile));
-  assert.equal(JSON.parse(readFileSync(rejectionFile, 'utf8')).reason, 'lease_expired');
+  assert.equal(
+    JSON.parse(readFileSync(rejectionFile, 'utf8')).reason,
+    'lease_expired',
+  );
 
   // Re-install a fresh signed online skill while the expired authorizedLedger
   // still exists on disk. Guardian must verify the new snapshot instead of
@@ -548,13 +554,13 @@ test('expired authorizedLedger in private_only does not block fresh online recov
   const txId = id(99);
   const staging = join(f2.directory, 'staging', txId, 'example-resource');
   mkdirSync(staging, { recursive: true });
-  cpSync(
-    join(home, 'auriga/skills-active/current/example-resource'),
-    staging,
-    { recursive: true },
-  );
+  cpSync(join(home, 'auriga/skills-active/current/example-resource'), staging, {
+    recursive: true,
+  });
   // Clear skills-active/current again so it mirrors private_only cleared state.
-  unlinkSync(join(home, 'auriga/skills-active/current/example-resource/SKILL.md'));
+  unlinkSync(
+    join(home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+  );
   mkdirSync(join(f2.directory, 'transactions'), { recursive: true });
   f2.ledger.revision = 2;
   f2.ledger.selectionRevision = 2;
@@ -589,7 +595,11 @@ test('expired authorizedLedger in private_only does not block fresh online recov
   });
 
   const recovered = await supervisor.reconcile();
-  assert.equal(recovered.active, true, `unexpected privateReason: ${supervisor.privateReason}`);
+  assert.equal(
+    recovered.active,
+    true,
+    `unexpected privateReason: ${supervisor.privateReason}`,
+  );
   assert.equal(supervisor.guardian.read().guardian.state, 'active');
   assert.equal(existsSync(rejectionFile), false);
 });

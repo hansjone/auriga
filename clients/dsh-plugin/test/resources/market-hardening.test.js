@@ -165,9 +165,8 @@ test('host-lock inspect/reclaim protects active locks, reclaims boot-changed sta
 });
 
 test('nativePluginFailure classifies schema, activation, version mismatch and thrown errors without leaking raw text', async () => {
-  const { nativePluginFailure } = await import(
-    '../../src/resources/diagnostics.js'
-  );
+  const { nativePluginFailure } =
+    await import('../../src/resources/diagnostics.js');
   const reqId = 'c97bcfbe-5a69-4e37-8d30-78300430d787';
   const schemaErr = nativePluginFailure(
     {
@@ -207,7 +206,11 @@ test('nativePluginFailure classifies schema, activation, version mismatch and th
   assert.equal(actErr.reason, 'plugin_activation_failed');
 
   const mismatchErr = nativePluginFailure(
-    { target: '@local/cnms-file-assistant', application: 'applied', versionMismatch: true },
+    {
+      target: '@local/cnms-file-assistant',
+      application: 'applied',
+      versionMismatch: true,
+    },
     'install',
     reqId,
   );
@@ -223,9 +226,8 @@ test('nativePluginFailure classifies schema, activation, version mismatch and th
 });
 
 test('desktopSkills.readGuardianDiagnostic reads last-rejection.json with strict allowlist', async () => {
-  const { desktopSkills } = await import(
-    '../../src/resources/desktop-skills.js'
-  );
+  const { desktopSkills } =
+    await import('../../src/resources/desktop-skills.js');
   const dir = mkdtempSync(join(tmpdir(), 'auriga-guardian-diag-'));
   try {
     const guardianDir = join(dir, 'auriga', 'guardian');
