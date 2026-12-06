@@ -967,17 +967,20 @@ sealed class TrayApp : ApplicationContext
                 req.ReadWriteTimeout = 1000;
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
-                    if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300)
+                    if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 500)
                     {
-                        using (var stream = resp.GetResponseStream())
-                        {
-                            if (stream != null && stream.ReadByte() >= 0)
-                            {
-                                Thread.Sleep(250);
-                                return;
-                            }
-                        }
+                        Thread.Sleep(250);
+                        return;
                     }
+                }
+            }
+            catch (WebException we)
+            {
+                if (we.Response != null)
+                {
+                    we.Response.Close();
+                    Thread.Sleep(250);
+                    return;
                 }
             }
             catch (Exception) { }
@@ -1531,6 +1534,7 @@ sealed class TrayApp : ApplicationContext
                             restarting = false;
                             restartRequired = false;
                             RefreshInfo();
+                            openWhenReady = true;
                             StartLauncher();
                             icon.ShowBalloonTip(6000, Desktop.Brand, "已更新到 " + Desktop.Str(info, "version") + "。", ToolTipIcon.Info);
                         }
@@ -1976,7 +1980,7 @@ static class Program
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, key + "-show"))
             using (var exit = new EventWaitHandle(false, EventResetMode.ManualReset, key + "-exit"))
             {
-                var app = new TrayApp(root, autostart || restarted);
+                var app = new TrayApp(root, autostart);
                 if (Array.Exists(args, a => a.Equals("/updated", StringComparison.OrdinalIgnoreCase))) app.AnnounceUpdated();
                 var watcher = new Thread(() =>
                 {

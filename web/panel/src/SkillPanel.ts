@@ -1521,7 +1521,7 @@ export class SkillPanel {
   }
   private canInstallPlugin(row?: Installation) {
     if (!row) return true;
-    return row.pluginObservation?.state === 'not_installed';
+    return row.pluginObservation?.state !== 'installed';
   }
   private pluginStatus(row?: Installation) {
     if (row?.state === 'failed' && row.pluginFailure)
@@ -2276,7 +2276,6 @@ export class SkillPanel {
     // 'skill' while the market filter is "all" after visiting the Skills tab.
     if (
       row?.state === 'failed' &&
-      row.pluginFailure &&
       this.retryPluginInstall(
         row,
         version?.id ?? pack.defaultVersionId ?? row.resource.identity.versionId,
@@ -2284,22 +2283,18 @@ export class SkillPanel {
       )
     )
       return undefined;
-    if (row?.state === 'failed' && row.pluginFailure)
-      return { label: pluginFailureHeadline(row.pluginFailure, !this.zh) };
     const observed =
       this.nativeObservation(pack, version) ?? row?.pluginObservation;
-    if (
-      observed?.state === 'unknown' ||
-      (observed?.state !== 'installed' &&
-        (pack.upgradeAvailable === true || version?.upgradeAvailable === true))
-    )
-      return {
-        label: this.text('状态待确认', 'Status unconfirmed'),
-      };
-    if (observed?.state !== 'installed')
-      return this.canInstallPlugin(row)
-        ? undefined
-        : { label: this.pluginStatus(row) };
+    if (observed?.state !== 'installed') {
+      if (row?.state === 'pending_restart')
+        return {
+          label: this.text(
+            '已安装，待重启 DSH',
+            'Installed · restart DSH required',
+          ),
+        };
+      return undefined;
+    }
     const target = version?.version ?? pack.market?.version;
     const lifecycle = version?.state ?? pack.latestVersion?.state;
     if (row?.state === 'pending_restart')
@@ -2408,14 +2403,9 @@ export class SkillPanel {
     const localMatch = this.nativeObservation(pack, version);
     const observed = kind === 'skill' ? localMatch : undefined;
     const blocked =
-      (this.desktop &&
-        !this.desktop.snapshot &&
-        localMatch?.state !== 'installed') ||
-      (!row && observed?.state === 'unknown')
-        ? { label: this.text('状态待确认', 'Status unconfirmed') }
-        : kind === 'plugin'
-          ? this.pluginMarketStatus(pack, row, version)
-          : undefined;
+      kind === 'plugin'
+        ? this.pluginMarketStatus(pack, row, version)
+        : undefined;
     if (blocked?.help) return this.pluginUpdateHelp(blocked.label);
     if (blocked) {
       const button = this.button(blocked.label, () => undefined, true);
@@ -2431,8 +2421,13 @@ export class SkillPanel {
     if (!defaultId || !defaultVersion) return undefined;
     if (kind === 'plugin') {
       const retry = this.retryPluginInstall(row, defaultId, kind);
+      const inProgress = !!this.pluginInProgress(pack.id, row, defaultId, kind);
       const button = this.button(
-        retry ? this.text('重试', 'Retry') : this.text('安装', 'Install'),
+        inProgress
+          ? this.text('正在安装…', 'Installing…')
+          : retry
+            ? this.text('重试', 'Retry')
+            : this.text('安装', 'Install'),
         () =>
           this.action(
             pack.id,
@@ -2443,7 +2438,7 @@ export class SkillPanel {
             kind,
           ),
         this.actionsBlocked ||
-          !!this.pluginInProgress(pack.id, row, defaultId, kind) ||
+          inProgress ||
           (version && version.state !== 'published'),
       );
       button.className = options?.emphasize
