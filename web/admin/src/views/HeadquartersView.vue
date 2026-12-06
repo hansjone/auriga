@@ -18,7 +18,7 @@ mergeLocaleMessage('en', {
 
 const pending = ref(false);
 const status = ref('');
-const request = new AbortController();
+const request = new globalThis.AbortController();
 onBeforeUnmount(() => request.abort());
 
 function meta(name: string) {
@@ -83,7 +83,7 @@ async function open() {
       throw new Error('shared.exchange_failed');
     request.signal.throwIfAborted();
     target.pathname = target.pathname.replace(/_auriga\/placement-ticket$/, '');
-    location.assign(target.href);
+    globalThis.location.assign(target.href);
   } catch (error) {
     if (!request.signal.aborted)
       status.value =

@@ -457,7 +457,7 @@ export async function createConnectRuntime({
     },
   });
   const networkProvider =
-    config.network || config.platformOrigin.startsWith('https://')
+    config.network || config.platformOrigin?.startsWith('https://')
       ? createBrokerNetworkProvider({
           broker,
           contexts,

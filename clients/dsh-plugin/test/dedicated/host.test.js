@@ -249,7 +249,11 @@ test('dedicated settings persist through authorized RPC and reject a revoked ope
 
 test('dedicated message settings use only the current native session binding', async (t) => {
   const received = [];
+  const registered = [];
   const f = await setup(t, {
+    register: async (binding) => {
+      registered.push(binding);
+    },
     status: async (binding) => ({ sessionId: binding.sessionId }),
     setReceive: async (binding, enabled) => {
       received.push(binding);
@@ -264,6 +268,7 @@ test('dedicated message settings use only the current native session binding', a
     signal,
   );
   const sessionId = created.value.sessionId;
+  assert.deepEqual(registered, [f.rows.get(sessionId)]);
   const messageSettings = (args) =>
     f.host.call(
       row,
