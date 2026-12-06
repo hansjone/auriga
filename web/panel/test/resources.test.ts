@@ -3209,6 +3209,34 @@ it('shows Installed instead of Retry when a plugin is already installed locally 
   expect(w.find('.resource-card-alert').exists()).toBe(true);
 });
 
+it('shows plugin install progress bar when applying even if pluginObservation is not_installed', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applying';
+  const w = await render(
+    'plugin',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [
+                {
+                  ...f.row,
+                  pluginObservation: { state: 'not_installed' },
+                },
+              ],
+              localInventory: { plugins: 'available', skills: 'available' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const slot = w.get('.resource-card .resource-install-progress')
+    .element as HTMLElement;
+  expect(slot.hidden).toBe(false);
+  expect(slot.querySelector('progress')?.hidden).toBe(false);
+});
+
 it('keeps already-installed plugin fenced when native localInventory is unknown (no dead Install click)', async () => {
   const f = desktopFixture();
   f.row.state = 'applied';

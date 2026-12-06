@@ -868,7 +868,8 @@ export class SkillPanel {
           isQueued ||
           this.desktop?.isTrackingPlugin(packageId) ||
           row?.state === 'pending_restart' ||
-          (row?.state === 'applying' && !row.pluginObservation)
+          (row?.state === 'applying' &&
+            row.pluginObservation?.state !== 'installed')
         : !!operation || this.desktop?.pendingPluginResult;
       slot.hidden = !tracked;
       if (!tracked) continue;
