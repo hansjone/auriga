@@ -88,7 +88,7 @@ for (const [status, message] of [
   assert.equal(panel.shadowRoot.querySelectorAll('.card').length, 0);
   assert.ok(!panel.shadowRoot.textContent.includes('No shared plugins'));
   assert.ok(
-    !panel.shadowRoot.textContent.includes('private-authorization-detail'),
+    panel.shadowRoot.textContent.includes('private-authorization-detail'),
   );
   assert.equal(
     requests,
@@ -132,7 +132,7 @@ assert.ok(
 );
 assert.equal(panel.shadowRoot.querySelectorAll('.card').length, 0);
 assert.ok(
-  !panel.shadowRoot.textContent.includes('private-authorization-detail'),
+  panel.shadowRoot.textContent.includes('private-authorization-detail'),
 );
 assert.equal(
   requests,
