@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -946,14 +947,67 @@ sealed class TrayApp : ApplicationContext
         UpdateMenu();
     }
 
-    /// Open DSH immediately; Auriga owns platform login inside shell.overlay.
+    /// Wait briefly for the local loopback DSH web server to serve a non-empty 200
+    /// response before launching the browser, avoiding blank pages right after restart.
+    void WaitForDshReady(string targetUrl, Process mine, int maxWaitMs)
+    {
+        Uri parsed;
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out parsed) || !parsed.IsLoopback) return;
+        string probeUrl = parsed.GetLeftPart(UriPartial.Authority) + "/";
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(maxWaitMs);
+        while (DateTime.UtcNow < deadline && !exiting && launcher == mine && mine != null && !mine.HasExited)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(probeUrl);
+                req.Method = "GET";
+                req.Proxy = null;
+                req.AllowAutoRedirect = false;
+                req.Timeout = 1000;
+                req.ReadWriteTimeout = 1000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if ((int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300)
+                    {
+                        using (var stream = resp.GetResponseStream())
+                        {
+                            if (stream != null && stream.ReadByte() >= 0)
+                            {
+                                Thread.Sleep(250);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+            Thread.Sleep(200);
+        }
+    }
+
+    /// Open DSH once the local web entry responds; Auriga owns platform login inside shell.overlay.
     void MaybeOpen()
     {
         if (!openWhenReady || dshUrl == null || platformState == null) return;
         openWhenReady = false;
         var url = new UriBuilder(dshUrl);
         if (platformState != "authenticated") url.Fragment = "auriga=platform-login";
-        Desktop.Open(url.Uri.AbsoluteUri);
+        string target = url.Uri.AbsoluteUri;
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AURIGA_TEST_OPEN_LOG")))
+        {
+            Desktop.Open(target);
+            return;
+        }
+        var mine = launcher;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            WaitForDshReady(target, mine, 10000);
+            Post(delegate
+            {
+                if (!exiting && launcher == mine && mine != null && !mine.HasExited)
+                    Desktop.Open(target);
+            });
+        });
     }
 
     void OpenAuriga()
