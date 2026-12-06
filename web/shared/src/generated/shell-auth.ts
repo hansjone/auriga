@@ -638,6 +638,11 @@ export interface components {
           }
         | {
             /** @constant */
+            operation: 'network_configuration';
+            input: components['schemas']['ShellAuthInput_network_configuration'];
+          }
+        | {
+            /** @constant */
             operation: 'network_open';
             input: components['schemas']['ShellAuthInput_network_open'];
           }
@@ -1043,6 +1048,13 @@ export interface components {
           /** Format: uuid */
           requestId: string;
           /** @constant */
+          operation: 'network_configuration';
+          output: components['schemas']['ShellAuthOutput_network_configuration'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
           operation: 'network_open';
           output: components['schemas']['ShellAuthOutput_network_open'];
         }
@@ -1227,6 +1239,7 @@ export interface components {
             | 'team_initialize'
             | 'team_list_tools'
             | 'team_ping'
+            | 'network_configuration'
             | 'network_open'
             | 'upload_open'
             | 'upload_finish'
@@ -2272,10 +2285,8 @@ export interface components {
       /** Format: uuid */
       streamId: string;
     };
-    ShellAuthInput_network_open: {
-      /** Format: uuid */
-      executionContextId: string;
-    };
+    ShellAuthInput_network_configuration: Record<string, never>;
+    ShellAuthInput_network_open: Record<string, never>;
     ShellAuthInput_upload_open: {
       /** Format: int64 */
       sizeBytes: number;
@@ -2293,6 +2304,8 @@ export interface components {
       streamId: string;
       /** @description 解码后最多65536字节，必须严格验证 network/protocol.schema.json；保留原始受签字节，不经生成模型重序列化。 */
       frameWire: string;
+      /** Format: uuid */
+      executionContextId?: string;
     };
     ShellAuthInput_network_submit: {
       /** Format: uuid */
@@ -3792,6 +3805,31 @@ export interface components {
         available: boolean;
       };
     };
+    ShellAuthopenapi_iam_network_client_yaml_components_schemas_DeviceNetworkConfiguration: {
+      /** @constant */
+      schemaVersion: 1;
+      /** Format: uuid */
+      tenant: string;
+      /** Format: uuid */
+      device: string;
+      platformOrigin: string;
+      network: {
+        realm: string;
+        wssUrl: string;
+        roots: {
+          kid: string;
+          public_key_spki: string;
+        }[];
+      };
+    };
+    ShellAuthOutput_network_configuration: {
+      statusCode: number;
+      headers?: {
+        'content-type'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_iam_network_client_yaml_components_schemas_DeviceNetworkConfiguration'];
+    };
     /**
      * Network register result
      * @description Authenticated HTTPS registration result, not a signed network frame or authorization token. created describes only this call's final committed transaction; never replay a historical true. See README.md#https-register-initialization for the one-use initialization boundary.
@@ -3818,8 +3856,6 @@ export interface components {
         streamId: string;
         registration: components['schemas']['register-result.schema'];
         binding: {
-          /** Format: uuid */
-          executionContextId: string;
           /** Format: uuid */
           shellEpoch: string;
           /** Format: int64 */

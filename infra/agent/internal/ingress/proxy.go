@@ -69,6 +69,10 @@ func (s *Server) serveInstanceProxy(w http.ResponseWriter, r *http.Request, inst
 				writeProblem(w, 503, "common.unavailable", "Unavailable", "pool authority and local process disagree")
 				return
 			}
+			if !registered {
+				writeProblem(w, http.StatusGone, "shared.legacy_migration_required", "Gone", "legacy instance entry retired")
+				return
+			}
 		} else if !inst.Shared {
 			// An unavailable registration authority must never choose owner entry.
 			writeProblem(w, 503, "common.unavailable", "Unavailable", "pool registration authority required")

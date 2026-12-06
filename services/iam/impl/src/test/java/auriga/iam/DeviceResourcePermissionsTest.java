@@ -34,7 +34,8 @@ class DeviceResourcePermissionsTest {
     assertEquals(Set.of(), TokenService.devicePermissions(Set.of()));
     assertEquals(
         Set.of("auriga.connect.collab.use", MESSAGE_READ),
-        TokenService.devicePermissions(Set.of("auriga.connect.collab.use", "collab.msgnet.projection.read")));
+        TokenService.devicePermissions(
+            Set.of("auriga.connect.collab.use", "collab.msgnet.projection.read")));
     assertEquals(Set.of(), TokenService.devicePermissions(Set.of(MESSAGE_READ)));
   }
 
@@ -45,7 +46,9 @@ class DeviceResourcePermissionsTest {
         Set.of("auriga.connect.write", "auriga.connect.admin", "auriga.connect.grant"));
     var projected = TokenService.devicePermissions(effective);
     assertEquals(
-        Set.of("auriga.connect.collab.use", "auriga.connect.models.invoke", USE, READ, MESSAGE_READ), projected);
+        Set.of(
+            "auriga.connect.collab.use", "auriga.connect.models.invoke", USE, READ, MESSAGE_READ),
+        projected);
     assertFalse(projected.stream().anyMatch(p -> p.matches(".*\\.(write|admin|grant)(\\..*)?")));
     assertFalse(TokenService.allowedPermission(READ, "device"));
   }

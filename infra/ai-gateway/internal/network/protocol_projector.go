@@ -436,7 +436,7 @@ func (p *protocolProjector) requestWithEmpty(ctx context.Context, path string, b
 	if err != nil {
 		return nil, errors.New("network projector: Collab TLS request failed")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if allowEmpty && response.StatusCode == http.StatusNoContent {
 		return nil, nil
 	}
@@ -470,7 +470,7 @@ func publishProtocolFile(path string, raw []byte) error {
 	if err != nil {
 		return errors.New("network projector: output unavailable")
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	_, writeErr := file.Write(raw)
 	syncErr := file.Sync()
 	closeErr := file.Close()
@@ -481,6 +481,6 @@ func publishProtocolFile(path string, raw []byte) error {
 	if err != nil {
 		return errors.New("network projector: output unavailable")
 	}
-	defer directory.Close()
+	defer func() { _ = directory.Close() }()
 	return directory.Sync()
 }

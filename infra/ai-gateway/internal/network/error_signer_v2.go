@@ -343,7 +343,7 @@ func readSigningInput(path string, limit int64, private bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil || !os.SameFile(info, before) {
 		return nil, errV2Signer
@@ -386,7 +386,7 @@ func commitSigningFloor(path string, next signingFloor) error {
 	if err != nil {
 		return errV2Signer
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	writeErr := json.NewEncoder(file).Encode(next)
 	syncErr := file.Sync()
 	closeErr := file.Close()
@@ -397,7 +397,7 @@ func commitSigningFloor(path string, next signingFloor) error {
 	if err != nil {
 		return errV2Signer
 	}
-	defer openedDir.Close()
+	defer func() { _ = openedDir.Close() }()
 	if openedDir.Sync() != nil {
 		return errV2Signer
 	}

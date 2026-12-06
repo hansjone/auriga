@@ -2004,7 +2004,7 @@ export function createSettingsView(
     const showConsent =
       loggedIn && account?.capabilities?.consent === true && consent;
     const showDesktop = !managed && !!state?.desktop;
-    const showPlatform = !managed || !!state?.activeOrigin;
+    const showPlatform = !managed || (dedicatedClient && !!state?.activeOrigin);
     const showProxy = !managed && !!state?.proxy;
     const identityValue = managed
       ? name

@@ -113,17 +113,17 @@ type siteReceipt struct {
 		Before *dataVersions `json:"before"`
 		After  *dataVersions `json:"after"`
 	} `json:"data"`
-	Health         string             `json:"health,omitempty"`
-	Smoke          string             `json:"smoke,omitempty"`
+	Health         string                 `json:"health,omitempty"`
+	Smoke          string                 `json:"smoke,omitempty"`
 	MessageNetwork *receiptMessageNetwork `json:"messageNetwork,omitempty"`
-	RolledBack     bool               `json:"rolledBack"`
-	RollbackReason string             `json:"rollbackReason,omitempty"`
-	Release        *receiptRelease    `json:"release,omitempty"`
-	Pruned         []int              `json:"pruned,omitempty"`
-	DBBackups      []receiptDBBackup  `json:"dbBackups,omitempty"`
-	BuildCache     *receiptBuildCache `json:"buildCache,omitempty"`
-	Notes          []string           `json:"notes"`
-	Log            string             `json:"log"`
+	RolledBack     bool                   `json:"rolledBack"`
+	RollbackReason string                 `json:"rollbackReason,omitempty"`
+	Release        *receiptRelease        `json:"release,omitempty"`
+	Pruned         []int                  `json:"pruned,omitempty"`
+	DBBackups      []receiptDBBackup      `json:"dbBackups,omitempty"`
+	BuildCache     *receiptBuildCache     `json:"buildCache,omitempty"`
+	Notes          []string               `json:"notes"`
+	Log            string                 `json:"log"`
 }
 
 // receiptBuildCache 记录本次是否使用 Go 构建缓存与装配层缓存（设计 D14）。

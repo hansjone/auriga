@@ -385,7 +385,7 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
     files,
     requireFrom: () => require,
     importModule,
-    interfaces: () => ({ eth0: [{ address: '172.18.0.2', internal: false }] }),
+    interfaces: () => ({ eth0: [{ address: '192.0.2.2', internal: false }] }),
     env: {
       AURIGA_MODE: 'dedicated',
       AURIGA_INSTANCE_ID: input.binding.physicalInstanceId,
@@ -428,7 +428,7 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.equal(row('ui-settings-models').config.credentialOnboarding, false);
   assert.equal(row('web-runtime').config.openBrowser, false);
   assert.equal(row('session-telemetry-otel').disabled, true);
-  assert.equal(row('webserver').config.host, '172.18.0.2');
+  assert.equal(row('webserver').config.host, '192.0.2.2');
   assert.equal(row('auriga-dsh').name, 'file:///opt/auriga-dsh/src/dedicated/plugin.js');
   assert.equal(lastArgs[4], 'file:///opt/dsh/package.json');
   assert.equal(lastContext.dir, p.profile);

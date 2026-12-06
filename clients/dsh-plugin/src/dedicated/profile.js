@@ -71,7 +71,9 @@ export function assertDedicatedProfile(ctx, expected, resources, scopeOf) {
     )
       return false;
     if (name === 'tools' || name === 'ToolRuntime') {
-      const hostFibers = fibers.filter((fiber) => scopeOf(fiber.ctx) === undefined);
+      const hostFibers = fibers.filter(
+        (fiber) => scopeOf(fiber.ctx) === undefined,
+      );
       if (
         hostFibers.length !== 1 ||
         hostFibers[0].state !== 2 ||
@@ -81,7 +83,9 @@ export function assertDedicatedProfile(ctx, expected, resources, scopeOf) {
       tools = true;
     }
     if (name === 'skill-filesystem') {
-      const hostFibers = fibers.filter((fiber) => scopeOf(fiber.ctx) === undefined);
+      const hostFibers = fibers.filter(
+        (fiber) => scopeOf(fiber.ctx) === undefined,
+      );
       if (hostFibers.length !== 1 || hostFibers[0].state !== 2) return false;
       const config = hostFibers[0].config;
       if (
@@ -116,7 +120,12 @@ export function createDedicatedProfileHandler({
     let valid = false;
     try {
       await resources.verify();
-      valid = assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf);
+      valid = assertDedicatedProfile(
+        ctx,
+        DEDICATED_PROFILE,
+        resources,
+        scopeOf,
+      );
     } catch {
       /* failed closed */
     }

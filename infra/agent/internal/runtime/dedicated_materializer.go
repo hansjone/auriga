@@ -192,7 +192,8 @@ func (m *PoolMaterializer) rebindInitialDedicated(aborted dedicatedLaunchState, 
 	if err = unifiedRead(file, &state); err != nil {
 		return err
 	}
-	if state.SchemaVersion != 1 || state.Tenant != next.TenantId || state.Pool != next.PhysicalInstanceId || state.Pending != "" || state.DedicatedIntent != aborted.IntentDigest || !(proto.Equal(state.Dedicated, aborted.Binding) || proto.Equal(state.Dedicated, next)) {
+	bindingMatches := proto.Equal(state.Dedicated, aborted.Binding) || proto.Equal(state.Dedicated, next)
+	if state.SchemaVersion != 1 || state.Tenant != next.TenantId || state.Pool != next.PhysicalInstanceId || state.Pending != "" || state.DedicatedIntent != aborted.IntentDigest || !bindingMatches {
 		return fmt.Errorf("initial preparation resource ledger changed")
 	}
 	state.Dedicated = next

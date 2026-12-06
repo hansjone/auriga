@@ -98,6 +98,9 @@ func sharedError(w http.ResponseWriter, r *http.Request, err error) {
 		case "common.conflict":
 			code = err.Error()
 			status = 409
+		case "shared.legacy_migration_required":
+			code = err.Error()
+			status = http.StatusGone
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -129,7 +132,8 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 			sharedError(w, r, errors.New("shared.binding_mismatch"))
 			return true
 		}
-		return false
+		sharedError(w, r, errors.New("shared.legacy_migration_required"))
+		return true
 	}
 	if e.Store == nil || len(e.TicketKeys) == 0 || len(e.IdentityKey) != ed25519.PrivateKeySize {
 		sharedError(w, r, nil)

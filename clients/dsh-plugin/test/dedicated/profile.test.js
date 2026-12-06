@@ -97,7 +97,10 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
     includeDefaultRoots: false,
     customSkillDirs: [],
   });
-  assert.equal(assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf), true);
+  assert.equal(
+    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),
+    true,
+  );
   assert.equal(
     assertDedicatedProfile(
       ctx,
@@ -142,7 +145,10 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
     false,
   );
   await conflict.dispose();
-  assert.equal(assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf), true);
+  assert.equal(
+    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),
+    true,
+  );
   await skills.dispose();
   assert.equal(
     assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),

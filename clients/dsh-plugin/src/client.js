@@ -1673,7 +1673,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             const status = result.error?.code === 'common.conflict' ? 409 : 503;
             return Response.json({ reason: result.error?.code }, { status });
           }
-          if ((options?.method ?? 'GET') !== 'GET') return fetch(input, options);
+          if ((options?.method ?? 'GET') !== 'GET')
+            return fetch(input, options);
           const shell = url === localURL('auriga/shell/status').href;
           if (!shell && url !== localURL('auriga/settings/state').href)
             return fetch(input, options);

@@ -88,24 +88,31 @@ public class MsgnetRenewalController {
   }
 
   @PublicEndpoint
-  @GetMapping(value = "/api/collab/v2/network/bootstrap/installation-control/{target}", produces = "application/json")
+  @GetMapping(
+      value = "/api/collab/v2/network/bootstrap/installation-control/{target}",
+      produces = "application/json")
   public ResponseEntity<String> installationControl(
       @PathVariable("target") String target, HttpServletRequest request) {
-    var pack = MsgnetNetworkRenewal.available(identities)
-        .pendingNetworkInstallationControl(target, peerCertificate(request));
+    var pack =
+        MsgnetNetworkRenewal.available(identities)
+            .pendingNetworkInstallationControl(target, peerCertificate(request));
     return pack == null
         ? ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
         : publicResponse(MsgnetRenewal.canonical(pack));
   }
 
   @PublicEndpoint
-  @PostMapping(value = "/api/collab/v2/network/bootstrap/installation-control/{target}", produces = "application/json")
+  @PostMapping(
+      value = "/api/collab/v2/network/bootstrap/installation-control/{target}",
+      produces = "application/json")
   public ResponseEntity<String> confirmInstallationControl(
       @PathVariable("target") String target, @RequestBody byte[] request, HttpServletRequest http) {
     var certificate = peerCertificate(http);
     var receipt = MsgnetNetworkRenewal.tree(input(request, InstallationReceipt.class));
-    return publicResponse(MsgnetRenewal.canonical(MsgnetNetworkRenewal.available(identities)
-        .confirmNetworkInstallationControl(target, receipt, certificate)));
+    return publicResponse(
+        MsgnetRenewal.canonical(
+            MsgnetNetworkRenewal.available(identities)
+                .confirmNetworkInstallationControl(target, receipt, certificate)));
   }
 
   @RequiresPermission("collab.msgnet.control.install")

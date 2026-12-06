@@ -725,7 +725,8 @@ public final class MsgnetControlLedger {
               pin.identityId().equals(text(row, "identity_id"))
                   && pin.signingSpki().equals(text(row, "identity_spki"))
                   && control.equals(pack.path("control"))
-                  && !contains(control.path("payload").path("revoked_installation_ids"), pin.identityId())
+                  && !contains(
+                      control.path("payload").path("revoked_installation_ids"), pin.identityId())
                   && !row.path("isolation").path("identity_compromised").asBoolean(),
               "identity_quarantined");
           return row.has("receipt") ? null : pack;
@@ -748,8 +749,11 @@ public final class MsgnetControlLedger {
     require(
         pin != null
             && "network".equals(pin.component())
-            && pin.subject().equals(certificate.getSubjectX500Principal().getName(
-                javax.security.auth.x500.X500Principal.RFC2253)),
+            && pin.subject()
+                .equals(
+                    certificate
+                        .getSubjectX500Principal()
+                        .getName(javax.security.auth.x500.X500Principal.RFC2253)),
         "scope_denied");
     return pin;
   }

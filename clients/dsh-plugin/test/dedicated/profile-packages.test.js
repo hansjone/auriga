@@ -39,15 +39,22 @@ const require = root && createRequire(join(root, 'package.json'));
 const load = (name) => import(pathToFileURL(require.resolve(name)).href);
 const skip = !root && 'requires the locked public DSH SDK';
 const aurigaRoot = process.env.AURIGA_PROFILE_AURIGA_PACKAGE_ROOT;
-test('dedicated compatibility tests use the same DSH version as the installers', { skip }, () => {
-  const pins = JSON.parse(
-    readFileSync(new URL('../../../installer/upstream.json', import.meta.url), 'utf8'),
-  );
-  const installed = JSON.parse(
-    readFileSync(require.resolve('@deepseek-ai/dsh/package.json'), 'utf8'),
-  );
-  assert.equal(installed.version, pins.dsh);
-});
+test(
+  'dedicated compatibility tests use the same DSH version as the installers',
+  { skip },
+  () => {
+    const pins = JSON.parse(
+      readFileSync(
+        new URL('../../../installer/upstream.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    const installed = JSON.parse(
+      readFileSync(require.resolve('@deepseek-ai/dsh/package.json'), 'utf8'),
+    );
+    assert.equal(installed.version, pins.dsh);
+  },
+);
 const installedResolver = () =>
   createDedicatedInstalledSdkResolver({
     requireFrom(anchor) {

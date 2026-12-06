@@ -47,7 +47,10 @@ function validate(input) {
       !Object.hasOwn(value, key) ||
       typeof text !== 'string' ||
       text.length > maxLength ||
-      /[\x00-\x1f\x7f]/.test(text)
+      [...text].some((character) => {
+        const code = character.charCodeAt(0);
+        return code < 32 || code === 127;
+      })
     )
       throw new Error('invalidSettings');
     result[key] = text.trim();

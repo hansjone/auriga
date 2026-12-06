@@ -104,7 +104,10 @@ test('reopening refuses changed K, native or platform registration authority', a
 
 test('an unused inbox retains its address across a signed reconnect', async () => {
   const f = await fixture();
-  const ledger = await openSharedInboxLedger({ context: f.context, store: f.inboxStore });
+  const ledger = await openSharedInboxLedger({
+    context: f.context,
+    store: f.inboxStore,
+  });
   await ledger.close();
   const bindingId = randomUUID();
   const context = {
@@ -119,7 +122,10 @@ test('an unused inbox retains its address across a signed reconnect', async () =
     nativeWitness: { ...f.context.nativeWitness, binding_id: bindingId },
   };
   const rotated = await openSharedInboxLedger({ context, store: f.inboxStore });
-  assert.equal(rotated.peek().locals['7'].registrationId, f.registration.registration_id);
+  assert.equal(
+    rotated.peek().locals['7'].registrationId,
+    f.registration.registration_id,
+  );
   assert.equal(rotated.peek().bindings['7'].bindingId, bindingId);
   await rotated.close();
   await f.contexts.close();

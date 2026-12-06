@@ -265,8 +265,12 @@ export class NetworkProxy {
         if (
           record.stoppedSources.size >= 512 &&
           !record.stoppedSources.has(binding)
-        )
+        ) {
+          // The durable revoke queue resumes on the next connection. Keep
+          // every stopped source fenced for the lifetime of its original link.
+          this.closeLink(record);
           throw fail();
+        }
         record.stoppedSources.add(binding);
         const source = record.sources.get(binding);
         if (source) source.state = 'stopped';

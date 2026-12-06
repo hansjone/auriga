@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, login } from './fixtures.mjs';
 import { BusinessProxy } from '../business.mjs';
+import { NetworkProxy } from '../network.mjs';
 import { trustedConfig } from '../platform.mjs';
 import * as core from '../network-core.mjs';
 import { createWsSocketFactory } from '../../dsh-plugin/src/network/transport/ws-socket.js';
@@ -49,6 +50,62 @@ const waitFor = async (condition) => {
     await delay(5);
   }
 };
+
+test('a full source revoke fence retires the link so the outbox can retry', async () => {
+  const owner = 'desktop-host';
+  const stream = { id: 'network-stream' };
+  const proxy = new NetworkProxy(
+    { on() {}, assert() {} },
+    { peers: new Map(), checkPeer() {} },
+    { get: () => stream, streams: new Map() },
+    { core },
+  );
+  let closed = false;
+  const connection = {
+    owner,
+    pending: new Map(),
+    streams: new Set([stream.id]),
+    ready: {},
+    epoch: '1',
+    controller: new AbortController(),
+    sources: new Map(),
+    stoppedSources: new Set(Array.from({ length: 512 }, () => randomUUID())),
+    link: {
+      async send() {
+        assert.fail('a source must stay fenced until reconnect');
+      },
+      async close() {
+        closed = true;
+      },
+    },
+  };
+  proxy.links.set(owner, connection);
+  const frameWire = Buffer.from(
+    JSON.stringify({
+      app_version: '1.0',
+      type: 'source_revoke',
+      request_id: randomUUID(),
+      epoch: '1',
+      boot_id: randomUUID(),
+      source_binding: randomUUID(),
+      operation_id: randomUUID(),
+    }),
+  ).toString('base64');
+  await assert.rejects(
+    () =>
+      proxy.execute(
+        { operation: 'network_send' },
+        { streamId: stream.id, frameWire },
+        undefined,
+        owner,
+        undefined,
+      ),
+    { code: 'common.forbidden' },
+  );
+  assert.equal(closed, true);
+  assert.equal(proxy.links.has(owner), false);
+  assert.equal(connection.controller.signal.aborted, true);
+});
 
 test(
   'Desktop discovers pins and uses real NATS/WSS, signed frames, current source observations and owner fences',

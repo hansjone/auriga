@@ -13,7 +13,10 @@ test('manual join retries the signed message context without submitting a messag
   const retried = await f.ports.downstream.join(request);
   assert.deepEqual(address, retried);
   assert.deepEqual(address, { realm: '2', node: '64', local: '7' });
-  assert.equal(f.events.some((event) => event.operation === 'send'), false);
+  assert.equal(
+    f.events.some((event) => event.operation === 'send'),
+    false,
+  );
 });
 
 test('production send registers true native context then forwards only the bound K request and original body', async () => {

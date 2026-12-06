@@ -234,7 +234,7 @@ sh deploy-nas/scripts/start.sh
 sh deploy-nas/scripts/status.sh
 ```
 
-正式 `auriga install`/`deploy` 在站点配置 `materialsDir` 指向该 finalize 目录时会自动验签暂存。
+正式 `auriga install`/`deploy` 在站点配置 `materialsDir` 指向该 finalize 目录时会自动校验材料闭包并暂存。启用前由运行链路校验签名。
 勿把 v2 目录交给 `activate-collab.sh`，也勿重命名叶子或重置原根。
 
 **legacy `input.json` 激活**（仅旧材料）：

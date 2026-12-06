@@ -1,3 +1,4 @@
+-- auriga:destructive Replaces the generated task session column and retires the old dedicated identity contract.
 CREATE TABLE iam.platform_system_agent (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,

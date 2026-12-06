@@ -177,7 +177,8 @@ export async function openSharedInboxLedger({
             (key) => !durable[key] || Object.keys(durable[key]).length > 0,
           ) ||
           !previous.native?.bindingId ||
-          saved.state?.bindings?.[local]?.bindingId !== previous.native.bindingId ||
+          saved.state?.bindings?.[local]?.bindingId !==
+            previous.native.bindingId ||
           canonical({
             ...previous,
             native: { ...previous.native, bindingId: native.bindingId },

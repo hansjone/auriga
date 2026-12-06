@@ -40,10 +40,15 @@ export function createSharedMessageContext(
         await trust.open();
         proof = await native.capture(task.execution, binding);
       } catch (error) {
-        throw Object.assign(new Error('Unable to prepare native message identity', { cause: error }), {
-          code: error?.code ?? 'common.unavailable',
-          messageStage: 'native-identity',
-        });
+        throw Object.assign(
+          new Error('Unable to prepare native message identity', {
+            cause: error,
+          }),
+          {
+            code: error?.code ?? 'common.unavailable',
+            messageStage: 'native-identity',
+          },
+        );
       }
       const outgoing = {
         tenantId: binding.tenantId,
@@ -59,10 +64,15 @@ export function createSharedMessageContext(
       try {
         response = await call('messageContext', outgoing, signal);
       } catch (error) {
-        throw Object.assign(new Error('Unable to open platform message context', { cause: error }), {
-          code: error?.code ?? 'common.unavailable',
-          messageStage: 'platform-context',
-        });
+        throw Object.assign(
+          new Error('Unable to open platform message context', {
+            cause: error,
+          }),
+          {
+            code: error?.code ?? 'common.unavailable',
+            messageStage: 'platform-context',
+          },
+        );
       }
       const check = () => {
         if (closed || signal?.aborted || task.execution.signal?.aborted) fail();

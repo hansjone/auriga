@@ -17,9 +17,9 @@ func (a *sharedModeAuthority) IsShared(ctx context.Context, id string) (bool, er
 	return a.resolve(ctx, id)
 }
 
-func TestSharedModeCacheIndependentOutage(t *testing.T) {
-	browser := newIPBrowser(t, false, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
+func TestSharedModeCacheRetiredInstanceOutage(t *testing.T) {
+	browser := newIPBrowser(t, false, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("retired independent instance reached upstream")
 	}))
 	var calls atomic.Int32
 	var unavailable, shared atomic.Bool
@@ -32,14 +32,14 @@ func TestSharedModeCacheIndependentOutage(t *testing.T) {
 	}}
 	entry := &SharedEntry{Authority: authority}
 	browser.g.Shared = entry
-	browser.open(t, pathInstanceA)
+	readIPResponse(t, browser.get(t, instanceMount(pathInstanceA)), http.StatusGone, "shared.legacy_migration_required")
 	if calls.Load() != 1 {
-		t.Fatalf("mode lookups after open = %d", calls.Load())
+		t.Fatalf("mode lookups after retired entry = %d", calls.Load())
 	}
 	unavailable.Store(true)
-	readIPResponse(t, browser.get(t, instanceMount(pathInstanceA)), http.StatusNoContent, "")
+	readIPResponse(t, browser.get(t, instanceMount(pathInstanceA)), http.StatusGone, "shared.legacy_migration_required")
 	if calls.Load() != 1 {
-		t.Fatal("cached independent instance consulted unavailable authority")
+		t.Fatal("cached retirement decision consulted unavailable authority")
 	}
 	readIPResponse(t, browser.get(t, instanceMount(pathInstanceB)), http.StatusServiceUnavailable, "common.unavailable")
 	entry.InvalidateInstanceMode(pathInstanceA)

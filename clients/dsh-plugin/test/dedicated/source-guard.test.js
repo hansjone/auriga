@@ -209,7 +209,7 @@ test('AUTH-K dedicated admission requires the actual profile, full E/W binding a
     [
       'K register/publish',
       host,
-      'await runtime.create(row.member, ports.sessions, {})',
+      'await runtime.create(row.member, ports.sessions, {\n        agentPreset: preset.id,\n      })',
       "await ctx.typertGateway.invoke({ namespace: 'session', method: 'create', peer: row.native })",
     ],
     [

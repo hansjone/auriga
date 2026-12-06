@@ -85,7 +85,8 @@ class SharedDshAdminHttpTest {
         .andExpect(header().string("Cache-Control", "no-store"));
     verify(authorization).requireHeadquartersAccess();
     doThrow(new AurigaException(CommonErrors.FORBIDDEN))
-        .when(authorization).requireHeadquartersAccess();
+        .when(authorization)
+        .requireHeadquartersAccess();
     mvc.perform(get(path)).andExpect(status().isForbidden());
     verifyNoInteractions(tickets, admin);
   }
