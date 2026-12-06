@@ -2380,6 +2380,17 @@ it.each([
       locale: 'en',
     });
     expect(w.text()).toContain(headline);
+    // Market card keeps a compact status pill instead of dumping the full error notice wall.
+    const alertPill = w.get('.resource-card-alert');
+    expect(alertPill.text()).toContain(headline);
+    const action = w.get('.resource-card-action');
+    expect(action.text()).toBe('Retry');
+    expect((action.element as HTMLButtonElement).disabled).toBe(false);
+    expect(action.text()).not.toBe('Status unconfirmed');
+    expect(action.text()).not.toBe('Unknown');
+    // Opening details shows the full localized failure explanation.
+    await alertPill.trigger('click');
+    await flushPromises();
     if (reason === 'signature_invalid')
       expect(w.text()).toContain(
         'Signature, digest, revocation or expiry checks failed',
@@ -2387,12 +2398,10 @@ it.each([
     else if (reason === 'platform_unreachable')
       expect(w.text()).toContain('Cannot reach the platform');
     else expect(w.text()).toContain('installation state changed');
-    const action = w.get('.resource-card-action');
-    expect(action.text()).toBe('Retry');
-    expect((action.element as HTMLButtonElement).disabled).toBe(false);
-    expect(action.text()).not.toBe('Status unconfirmed');
-    expect(action.text()).not.toBe('Unknown');
-    await action.trigger('click');
+    // Go back to market card and verify Retry triggers catalog/actions.
+    await w.get('.resource-detail-back').trigger('click');
+    await flushPromises();
+    await w.get('.resource-card-action').trigger('click');
     await flushPromises();
     expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
       true,

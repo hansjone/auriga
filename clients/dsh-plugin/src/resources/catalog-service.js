@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { desiredState } from './selection-state.js';
 import {
   existsSync,
@@ -402,6 +403,51 @@ export function catalogService(options) {
       } catch {
         return row;
       }
+    });
+  }
+  /** @type {Map<string, {reason:string, stage:string, trace_id:string, selectionRevision:number, generation:number}>} */
+  const skillFailures = new Map();
+  /** Attach guardian/timeout failure diagnostics to failed skill rows.
+   * @param {any[]} rows */
+  function attachSkillFailures(rows) {
+    if (cloud) return rows;
+    const guardianReason = desktop?.readGuardianDiagnostic?.();
+    return rows.map((row) => {
+      if (row.resource.identity.kind !== 'skill') return row;
+      const pkgId = row.resource.identity.packageId;
+      if (row.state !== 'failed') {
+        const stored = skillFailures.get(pkgId);
+        if (
+          stored &&
+          (row.state !== 'applying' ||
+            row.selectionRevision !== stored.selectionRevision ||
+            row.generation !== stored.generation)
+        )
+          skillFailures.delete(pkgId);
+        return row;
+      }
+      const stored = skillFailures.get(pkgId);
+      if (stored) {
+        return {
+          ...row,
+          skillFailure: {
+            reason: stored.reason,
+            stage: stored.stage,
+            trace_id: stored.trace_id,
+          },
+        };
+      }
+      if (guardianReason) {
+        return {
+          ...row,
+          skillFailure: {
+            reason: guardianReason,
+            stage: 'guardian',
+            trace_id: '',
+          },
+        };
+      }
+      return row;
     });
   }
   /** @param {any[]} rows */
@@ -1651,7 +1697,31 @@ export function catalogService(options) {
             waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
           } catch (error) {
             if (!(/** @type {any} */ (error).guardianWaitExpired)) throw error;
-            desktop?.failGuardianWait(who, candidates);
+            const waitFailure = desktop?.failGuardianWait(who, candidates);
+            if (waitFailure?.failedPackageIds?.length) {
+              const traceId = randomUUID().replaceAll('-', '');
+              const reason = waitFailure.reason || 'local_apply_timeout';
+              recordResourceAudit({
+                operation: 'skill_guardian_wait',
+                kind: 'skill',
+                stage: 'guardian',
+                status: 'error',
+                reason,
+                traceId,
+              });
+              for (const pkgId of waitFailure.failedPackageIds) {
+                const matched = candidates.find(
+                  (c) => c.resource.identity.packageId === pkgId,
+                );
+                skillFailures.set(pkgId, {
+                  reason,
+                  stage: 'guardian',
+                  trace_id: traceId,
+                  selectionRevision: matched?.selectionRevision ?? 0,
+                  generation: matched?.generation ?? 0,
+                });
+              }
+            }
             waitExpired = true;
           }
           if (!waiting && !waitExpired) {
@@ -1762,6 +1832,10 @@ export function catalogService(options) {
           } else {
             synchronized = { items, reportPending: false };
           }
+          synchronized = {
+            ...synchronized,
+            items: attachSkillFailures(synchronized.items),
+          };
         }
         // User-controlled waiting can last hours; explicit reads still refresh immediately.
         fastFollow = hostBusy || waiting === true || localApplying;

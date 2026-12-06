@@ -36,6 +36,21 @@ const identityMatches = (a, b) =>
   ['tenantId', 'ownerId', 'hostId'].every((k) => a[k] === b[k]);
 const retryError = (message) =>
   Object.assign(new Error(message), { code: 'RESOURCE_CHANGED' });
+function classifyGuardianRejection(error) {
+  const msg = String(error?.message ?? '');
+  if (msg === 'lease_expired') return 'lease_expired';
+  if (msg === 'fresh signed online trust required')
+    return 'fresh_trust_required';
+  if (msg === 'revoked') return 'artifact_revoked';
+  if (msg === 'identity_changed') return 'identity_changed';
+  if (msg === 'clock_rollback' || /clock/i.test(msg)) return 'clock_skew';
+  if (/release.*expired|envelope.*expired|notAfter/i.test(msg))
+    return 'release_expired';
+  if (/revocation.*expired|no valid signed revocations/i.test(msg))
+    return 'revocation_expired';
+  if (/rollback|watermark/i.test(msg)) return 'rollback_detected';
+  return 'verification_failed';
+}
 export function resourceStamp(home) {
   const found = [];
   const walk = (path) => {
@@ -269,6 +284,7 @@ export class Supervisor {
   privateResult(error) {
     this.privateOnly = true;
     this.privateReason = error?.message;
+    this.writeRejectionNotice(error);
     // Failed shared activation must not hash an unchanged, large staging set
     // every second while private Desktop is running. Any file change retries now.
     try {
@@ -281,6 +297,31 @@ export class Supervisor {
       this.privateRejection = undefined;
     }
     return { privateOnly: true };
+  }
+  writeRejectionNotice(error) {
+    try {
+      const file = join(this.guardian.directory, 'last-rejection.json');
+      if (!existsSync(this.guardian.directory)) return;
+      assertLocalPath(file);
+      durableJson(file, {
+        schemaVersion: 1,
+        recordedAt: new Date(this.now()).toISOString(),
+        reason: classifyGuardianRejection(error),
+      });
+    } catch {
+      // Advisory diagnostic sidecar must never disrupt guardian isolation.
+    }
+  }
+  clearRejectionNotice() {
+    try {
+      const file = join(this.guardian.directory, 'last-rejection.json');
+      if (existsSync(file)) {
+        assertLocalPath(file);
+        unlinkSync(file);
+      }
+    } catch {
+      // Best-effort cleanup of advisory diagnostic sidecar.
+    }
   }
   async prepareForUpdate() {
     await this.recoverLock();
@@ -533,21 +574,24 @@ export class Supervisor {
             1000
       )
         return { active: true };
-      let previous = this.activeExpected ?? new Map();
-      if (existsSync(this.authorizedLedger)) {
-        const ledger = readRecord(this.authorizedLedger, 'UnifiedLedgerFile');
-        if (identityMatches(ledger, candidate.ledger))
-          previous = acceptedView(
-            {
-              directory: candidate.directory,
-              ledger: {
-                ...ledger,
-                installations: ledger.installations.filter(sharedSkillEnabled),
+      let previous = new Map();
+      if (old?.guardian.state === 'active' && !this.guardian.cleared()) {
+        previous = this.activeExpected ?? new Map();
+        if (existsSync(this.authorizedLedger)) {
+          const ledger = readRecord(this.authorizedLedger, 'UnifiedLedgerFile');
+          if (identityMatches(ledger, candidate.ledger))
+            previous = acceptedView(
+              {
+                directory: candidate.directory,
+                ledger: {
+                  ...ledger,
+                  installations: ledger.installations.filter(sharedSkillEnabled),
+                },
               },
-            },
-            this.trust,
-            new Date(this.now()).toISOString(),
-          );
+              this.trust,
+              new Date(this.now()).toISOString(),
+            );
+        }
       }
       const verified = verifySnapshot(
         {
@@ -735,6 +779,7 @@ export class Supervisor {
       });
       this.privateOnly = false;
       this.privateRejection = undefined;
+      this.clearRejectionNotice();
       this.lastStamp = stamp;
       this.lastTrust = this.trust;
       this.lastVerifiedAt = this.now();
@@ -777,7 +822,9 @@ export class Supervisor {
           ? error.message
           : 'verification_failed',
       );
+      this.activeExpected = undefined;
       this.privateOnly = true;
+      this.writeRejectionNotice(error);
       return { privateOnly: true, restart: true };
     }
   }

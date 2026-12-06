@@ -55,6 +55,13 @@ describe('fine-grained diagnostics and repair hints', () => {
       'artifact_revoked',
       'rollback_detected',
       'local_apply_timeout',
+      'plugin_schema_invalid',
+      'plugin_activation_failed',
+      'plugin_version_mismatch',
+      'guardian_lease_expired',
+      'fresh_trust_required',
+      'guardian_verification_failed',
+      'identity_changed',
     ]) {
       const err = new ResourceDiagnosticError(reason);
       expect(err.reason).toBe(reason);
@@ -71,8 +78,16 @@ describe('fine-grained diagnostics and repair hints', () => {
     expect(diagnosticRepairHint('revocation_expired')).toBe(
       'refresh_trust_and_sync',
     );
+    expect(diagnosticRepairHint('guardian_lease_expired')).toBe(
+      'refresh_trust_and_sync',
+    );
+    expect(diagnosticRepairHint('fresh_trust_required')).toBe(
+      'refresh_trust_and_sync',
+    );
     expect(diagnosticRepairHint('storage_unavailable')).toBe('clean_orphans');
     expect(diagnosticRepairHint('apply_failed')).toBe('clear_stale_failures');
+    expect(diagnosticRepairHint('plugin_schema_invalid')).toBeUndefined();
+    expect(diagnosticRepairHint('plugin_activation_failed')).toBeUndefined();
     expect(diagnosticRepairHint('not_found')).toBeUndefined();
   });
 });

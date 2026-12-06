@@ -163,3 +163,94 @@ test('host-lock inspect/reclaim protects active locks, reclaims boot-changed sta
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('nativePluginFailure classifies schema, activation, version mismatch and thrown errors without leaking raw text', async () => {
+  const { nativePluginFailure } = await import(
+    '../../src/resources/diagnostics.js'
+  );
+  const reqId = 'c97bcfbe-5a69-4e37-8d30-78300430d787';
+  const schemaErr = nativePluginFailure(
+    {
+      target: '@local/cnms-file-assistant',
+      application: 'failed',
+      error: {
+        name: 'JsonSchemaError',
+        message:
+          'unsupported JSON schema: schema.properties.labels.additionalProperties must be a boolean',
+      },
+    },
+    'install',
+    reqId,
+  );
+  assert.equal(schemaErr.reason, 'plugin_schema_invalid');
+  assert.equal(schemaErr.traceId, reqId.replaceAll('-', ''));
+
+  const thrownSchema = nativePluginFailure(
+    undefined,
+    'install',
+    reqId,
+    Object.assign(new Error('unsupported JSON schema'), {
+      name: 'JsonSchemaError',
+    }),
+  );
+  assert.equal(thrownSchema.reason, 'plugin_schema_invalid');
+
+  const actErr = nativePluginFailure(
+    {
+      target: '@local/cnms-file-assistant',
+      application: 'failed',
+      packageResult: { ok: true },
+    },
+    'install',
+    reqId,
+  );
+  assert.equal(actErr.reason, 'plugin_activation_failed');
+
+  const mismatchErr = nativePluginFailure(
+    { target: '@local/cnms-file-assistant', application: 'applied', versionMismatch: true },
+    'install',
+    reqId,
+  );
+  assert.equal(mismatchErr.reason, 'plugin_version_mismatch');
+
+  const permErr = nativePluginFailure(
+    undefined,
+    'install',
+    reqId,
+    Object.assign(new Error('busy'), { code: 'EBUSY' }),
+  );
+  assert.equal(permErr.reason, 'plugin_install_permission');
+});
+
+test('desktopSkills.readGuardianDiagnostic reads last-rejection.json with strict allowlist', async () => {
+  const { desktopSkills } = await import(
+    '../../src/resources/desktop-skills.js'
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'auriga-guardian-diag-'));
+  try {
+    const guardianDir = join(dir, 'auriga', 'guardian');
+    mkdirSync(guardianDir, { recursive: true });
+    const store = desktopSkills({ home: dir, dshHome: dir });
+    assert.equal(store.readGuardianDiagnostic(), undefined);
+    writeFileSync(
+      join(guardianDir, 'last-rejection.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        recordedAt: '2026-12-06T00:00:00.000Z',
+        reason: 'lease_expired',
+      }),
+    );
+    assert.equal(store.readGuardianDiagnostic(), 'guardian_lease_expired');
+    writeFileSync(
+      join(guardianDir, 'last-rejection.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        recordedAt: '2026-12-06T00:00:00.000Z',
+        reason: 'unknown_raw_reason',
+      }),
+    );
+    assert.equal(store.readGuardianDiagnostic(), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
