@@ -76,7 +76,55 @@ const nativeInstallReasons = new Map([
   ['pnpm-missing', 'installer_unavailable'],
 ]);
 
-/** Classify the public DSH result without copying pnpm output, paths or URLs.
+/** Format raw error details from DSH install/runtime outcomes for direct diagnostics.
+ * @param {any} outcome @param {any} [thrown] */
+function extractNativeErrorDetail(outcome, thrown) {
+  const parts = [];
+  const err = outcome?.error ?? thrown;
+  if (typeof err === 'string' && err.trim()) {
+    parts.push(err.trim());
+  } else if (err && typeof err === 'object') {
+    const header = [err.name, err.code]
+      .filter((v) => typeof v === 'string' && v)
+      .join(' ');
+    const msg = typeof err.message === 'string' ? err.message.trim() : '';
+    if (header && msg && !msg.includes(header)) parts.push(`${header}: ${msg}`);
+    else if (msg) parts.push(msg);
+    else if (header) parts.push(header);
+  }
+  const pkg = outcome?.packageResult;
+  if (pkg && typeof pkg === 'object') {
+    const pkgParts = [
+      typeof pkg.kind === 'string' && pkg.kind
+        ? `packageResult.kind=${pkg.kind}`
+        : '',
+      typeof pkg.message === 'string' && pkg.message.trim()
+        ? pkg.message.trim()
+        : '',
+      typeof pkg.stderr === 'string' && pkg.stderr.trim()
+        ? pkg.stderr.trim()
+        : '',
+      typeof pkg.error === 'string' && pkg.error.trim() ? pkg.error.trim() : '',
+    ].filter(Boolean);
+    for (const p of pkgParts) {
+      if (!parts.some((existing) => existing.includes(p))) parts.push(p);
+    }
+  }
+  if (!parts.length && outcome && typeof outcome === 'object') {
+    const summary = [
+      outcome.target ? `target=${outcome.target}` : '',
+      outcome.application ? `application=${outcome.application}` : '',
+      outcome.version ? `version=${outcome.version}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    if (summary) parts.push(summary);
+  }
+  const joined = parts.join('\n').trim();
+  return joined ? joined.slice(0, 4000) : undefined;
+}
+
+/** Classify the public DSH result and retain native error details for diagnostics.
  * @param {any} outcome @param {string} phase @param {string} [requestId] @param {any} [thrown] */
 export function nativePluginFailure(outcome, phase, requestId, thrown) {
   const err = outcome?.error ?? thrown;
@@ -109,12 +157,19 @@ export function nativePluginFailure(outcome, phase, requestId, thrown) {
                 : permissionError
                   ? 'plugin_install_permission'
                   : 'apply_failed'));
+  const detail = extractNativeErrorDetail(outcome, thrown);
+  const rawStack =
+    typeof err?.stack === 'string' && err.stack.trim()
+      ? err.stack.trim().slice(0, 4000)
+      : undefined;
   return Object.assign(
     resourceFailure('resource.apply_failed', reason, 'plugin'),
     {
       nativePluginOperation: true,
       phase,
       traceId: requestId?.replaceAll('-', ''),
+      ...(detail ? { detail } : {}),
+      ...(rawStack ? { rawStack } : {}),
     },
   );
 }
@@ -142,7 +197,9 @@ export function validPluginDiagnostic(value) {
     !!value &&
     reasons.has(value.reason) &&
     /^[a-f0-9]{32}$/.test(value.trace_id ?? '') &&
-    (value.stage === undefined || stages.has(value.stage))
+    (value.stage === undefined || stages.has(value.stage)) &&
+    (value.detail === undefined ||
+      (typeof value.detail === 'string' && value.detail.length <= 4000))
   );
 }
 const errorNames = new Set([
@@ -177,11 +234,11 @@ const verificationRuleReasons = new Map([
 ]);
 
 const MAX_RESOURCE_AUDITS = 100;
-/** @type {Array<{at:string,operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,traceId?:string,durationMs?:number}>} */
+/** @type {Array<{at:string,operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,detail?:string,traceId?:string,durationMs?:number}>} */
 const resourceAudits = [];
 
-/** Record bounded, sanitized resource operation audit entries (never paths, credentials or skill bodies).
- * @param {{operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,traceId?:string,durationMs?:number}} entry */
+/** Record bounded resource operation audit entries including native failure details.
+ * @param {{operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,detail?:string,traceId?:string,durationMs?:number}} entry */
 export function recordResourceAudit(entry) {
   const item = {
     at: new Date().toISOString(),
@@ -202,6 +259,9 @@ export function recordResourceAudit(entry) {
         : /** @type {const} */ ('error'),
     ...(entry.reason && reasons.has(entry.reason)
       ? { reason: entry.reason }
+      : {}),
+    ...(typeof entry.detail === 'string' && entry.detail.trim()
+      ? { detail: entry.detail.trim().slice(0, 4000) }
       : {}),
     ...(typeof entry.traceId === 'string' &&
     /^[a-f0-9]{32}$/.test(entry.traceId)
@@ -291,18 +351,44 @@ export function diagnoseResource(error, stage, log = logEvent) {
   const trace_id = /^[a-f0-9]{32}$/.test(error?.traceId ?? '')
     ? error.traceId
     : newTraceparent().slice(3, 35);
-  const body = { code, reason, stage, trace_id };
-  // Only finite metadata: exception messages/stacks may contain resource content or credentials.
+  const rawDetail =
+    typeof error?.detail === 'string' && error.detail.trim()
+      ? error.detail.trim().slice(0, 4000)
+      : typeof error?.message === 'string' &&
+          error.message.trim() &&
+          error.message.trim() !== code
+        ? error.message.trim().slice(0, 4000)
+        : undefined;
+  const rawStack =
+    typeof error?.rawStack === 'string' && error.rawStack.trim()
+      ? error.rawStack.trim().slice(0, 4000)
+      : typeof error?.stack === 'string' && error.stack.trim()
+        ? error.stack.trim().slice(0, 4000)
+        : undefined;
+  const body = {
+    code,
+    reason,
+    stage,
+    trace_id,
+    ...(rawDetail ? { detail: rawDetail } : {}),
+  };
   log('WARN', 'Resource operation failed', {
     ...body,
-    ...(errorNames.has(error?.name) ? { error_type: error.name } : {}),
-    ...(systemCodes.has(error?.code) ? { error_code: error.code } : {}),
+    ...(typeof error?.name === 'string' && error.name
+      ? { error_type: error.name }
+      : {}),
+    ...(typeof error?.code === 'string' && error.code
+      ? { error_code: error.code }
+      : {}),
+    ...(rawDetail ? { error_message: rawDetail } : {}),
+    ...(rawStack ? { error_stack: rawStack } : {}),
   });
   recordResourceAudit({
     operation: 'failure',
     stage: body.stage,
     status: 'error',
     reason: body.reason,
+    ...(rawDetail ? { detail: rawDetail } : {}),
     traceId: body.trace_id,
   });
   return {

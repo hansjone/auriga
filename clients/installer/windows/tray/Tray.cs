@@ -798,10 +798,12 @@ sealed class TrayApp : ApplicationContext
     string lastError;
     void OnError(string line)
     {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        string trimmed = line.TrimEnd();
+        if (trimmed.Length > 2000) trimmed = trimmed.Substring(0, 2000);
+        Log("[stderr] " + trimmed);
         var code = Desktop.LaunchFailureCode(line);
-        if (code == null) return;
-        Log("[stderr] [" + code + "]");
-        lastError = code;
+        if (code != null) lastError = code;
     }
 
     static string UpdateStageMessage(string phase, string stage)
@@ -1390,7 +1392,9 @@ sealed class TrayApp : ApplicationContext
             case "queue": detail = "写入待重启更新失败。"; break;
             default: detail = "准备更新失败。"; break;
         }
-        if (code == "EPERM" || code == "EACCES" || code == "EBUSY")
+        if (code == "desktop.in_use")
+            detail = "已有后台更新或检查任务正在进行，请等待完成后再试。";
+        else if (code == "EPERM" || code == "EACCES" || code == "EBUSY")
             detail += " 本地文件访问被拒绝或文件正被占用。";
         string logsDir = Desktop.Str(info, "logs") ?? root;
         string summary = (errorDetail ?? "").Replace("\r", " ").Replace("\n", " ").Trim();

@@ -498,7 +498,7 @@ export class SkillPanel {
         : undefined;
     if (row && serverFailure) {
       this.pluginActionErrors.delete(row.resource.identity.packageId);
-      const { reason, trace_id, stage } = serverFailure;
+      const { reason, trace_id, stage, detail } = serverFailure;
       const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
       if (compactPack) {
         const pill = document.createElement('button');
@@ -526,11 +526,15 @@ export class SkillPanel {
           'notice',
         ),
       );
+      if (detail) {
+        card.append(element('pre', detail, 'native-plugin-error'));
+      }
       this.appendCopyDiagnostic(card, {
         packageId: row.resource.identity.packageId,
         reason,
         stage,
         trace_id,
+        detail,
       });
       return;
     }
@@ -587,6 +591,7 @@ export class SkillPanel {
       reason: string;
       stage?: string;
       trace_id?: string;
+      detail?: string;
     },
   ) {
     if (typeof navigator?.clipboard?.writeText !== 'function') return;
@@ -598,6 +603,7 @@ export class SkillPanel {
           `reason=${info.reason}`,
           ...(info.stage ? [`stage=${info.stage}`] : []),
           ...(info.trace_id ? [`trace_id=${info.trace_id}`] : []),
+          ...(info.detail ? [`detail=${info.detail}`] : []),
         ].join(' ');
         void navigator.clipboard.writeText(text).then(() => {
           copyBtn.textContent = this.text('已复制', 'Copied');

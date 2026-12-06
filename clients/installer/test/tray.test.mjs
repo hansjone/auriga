@@ -258,10 +258,7 @@ if (command === 'status') {
     const logText = readFileSync(trayLog, 'utf8');
     assert.match(logText, /\[stdout\] launch_url_detected/);
     assert.match(logText, /\[stdout\] platform_event/);
-    assert.match(logText, /\[stderr\] \[unsafe_path\]/);
-    assert.doesNotMatch(
-      logText,
-      /PRIVATE_|ntfs_required|http:\/\/127\.0\.0\.1|abcdefgh/,
-    );
+    assert.match(logText, /\[stderr\] .*\[unsafe_path\]/);
+    assert.match(logText, /\[stderr\] PRIVATE_RAW_STDERR \[ntfs_required\]/);
   },
 );

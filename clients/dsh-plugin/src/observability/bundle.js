@@ -373,10 +373,8 @@ export async function createDiagnosticBundle({
     },
   ]);
 
-  const logDirectory = { plugin: mask(plugin), desktop: mask(desktop) };
-  const snapshotJson = mask(
-    JSON.stringify({ ...snapshot, logDirectory, sources }),
-  );
+  const logDirectory = { plugin, desktop };
+  const snapshotJson = JSON.stringify({ ...snapshot, logDirectory, sources });
   files.set('diagnostics-snapshot.json', Buffer.from(snapshotJson));
   const manifest = {
     generatedAt,

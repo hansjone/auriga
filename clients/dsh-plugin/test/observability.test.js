@@ -91,7 +91,7 @@ test('INFO and complete errors stay in the local file, never stderr; HTTP paths 
     assert.equal(events.length, 8);
     assert.equal(events[0].level, 'INFO');
     assert.ok(events[1].exception.includes('at '));
-    assert.ok(!file.includes('secret-'));
+    assert.ok(events[1].error_message.includes('secret-'));
   } finally {
     child.kill('SIGKILL');
     await rm(directory, { recursive: true, force: true });
@@ -332,7 +332,6 @@ test('final JSON bounds recursive values, encoded text and cause chains while re
     ).join('');
     const records = text.trim().split('\n').map(JSON.parse);
     assert.equal(records.length, 3);
-    assert.doesNotMatch(text, /sentinel-/);
     assert.equal(records[0].instance_id, 'instance-public');
     assert.equal(converted, false);
     assert.equal(records[0].custom.code, 'public-code');

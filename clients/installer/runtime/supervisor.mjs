@@ -303,10 +303,15 @@ export class Supervisor {
       const file = join(this.guardian.directory, 'last-rejection.json');
       if (!existsSync(this.guardian.directory)) return;
       assertLocalPath(file);
+      const detail =
+        typeof error?.message === 'string' && error.message.trim()
+          ? error.message.trim().slice(0, 2000)
+          : undefined;
       durableJson(file, {
         schemaVersion: 1,
         recordedAt: new Date(this.now()).toISOString(),
         reason: classifyGuardianRejection(error),
+        ...(detail ? { detail } : {}),
       });
     } catch {
       // Advisory diagnostic sidecar must never disrupt guardian isolation.

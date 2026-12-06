@@ -166,7 +166,9 @@ export function pluginState({ home, who }) {
         ) ||
         !(
           exact(value.diagnostic, ['reason', 'trace_id']) ||
-          exact(value.diagnostic, ['reason', 'stage', 'trace_id'])
+          exact(value.diagnostic, ['reason', 'stage', 'trace_id']) ||
+          exact(value.diagnostic, ['detail', 'reason', 'trace_id']) ||
+          exact(value.diagnostic, ['detail', 'reason', 'stage', 'trace_id'])
         ) ||
         !validPluginDiagnostic(value.diagnostic)
       )

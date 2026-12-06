@@ -931,6 +931,29 @@ export function desktopSkills({ home, time = hostTime }) {
       }
       return undefined;
     },
+    /** Read raw native guardian rejection detail from last-rejection.json. */
+    readGuardianDiagnosticDetail() {
+      try {
+        const rejectionFile = join(guardian, 'last-rejection.json');
+        if (existsSync(rejectionFile)) {
+          assertLocalPath(rejectionFile);
+          const stat = lstatSync(rejectionFile);
+          if (stat.isFile() && stat.size <= 8192) {
+            const parsed = parseStrictJson(readFileSync(rejectionFile), true);
+            if (
+              parsed?.schemaVersion === 1 &&
+              typeof parsed.detail === 'string' &&
+              parsed.detail.trim()
+            ) {
+              return parsed.detail.trim().slice(0, 2000);
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed or unsafe advisory sidecar.
+      }
+      return undefined;
+    },
     /** A timed out prepared snapshot cannot be activated by a late permit.
      * @param {any} who @param {any[]} rows */
     failGuardianWait(who, rows) {
@@ -972,6 +995,7 @@ export function desktopSkills({ home, time = hostTime }) {
         return {
           failedPackageIds,
           reason: this.readGuardianDiagnostic() ?? 'local_apply_timeout',
+          detail: this.readGuardianDiagnosticDetail(),
         };
       });
     },

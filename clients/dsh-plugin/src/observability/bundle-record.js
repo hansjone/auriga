@@ -389,29 +389,26 @@ function trayRecord(line) {
   return undefined;
 }
 
-/** @param {string} line @param {boolean} tray */
+/** Retain native log records without redaction or truncation for full diagnostics.
+ * @param {string} line @param {boolean} tray */
 export function redactBundleRecord(line, tray) {
   if (line.length > 65536) return undefined;
+  const trimmed = line.trim();
+  if (!trimmed) return undefined;
   try {
-    const input = tray ? trayRecord(line) : JSON.parse(line);
+    if (tray) {
+      const parsed = trayRecord(line);
+      if (parsed) {
+        const text = line.slice(20).trimEnd();
+        return JSON.stringify({ ...parsed, raw: text });
+      }
+      return JSON.stringify({ raw: trimmed });
+    }
+    const input = JSON.parse(trimmed);
     if (!input || typeof input !== 'object' || Array.isArray(input))
       return undefined;
-    const record = Object.fromEntries(
-      Object.entries(fields).flatMap(([key, filter]) => {
-        if (!Object.hasOwn(input, key)) return [];
-        const value = filter(input[key]);
-        return value === undefined
-          ? []
-          : [
-              [
-                key,
-                typeof value === 'string' ? mask(value.slice(0, 96)) : value,
-              ],
-            ];
-      }),
-    );
-    return Object.keys(record).length ? JSON.stringify(record) : undefined;
+    return JSON.stringify(input);
   } catch {
-    return undefined;
+    return tray ? JSON.stringify({ raw: trimmed }) : undefined;
   }
 }

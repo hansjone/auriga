@@ -183,6 +183,7 @@ test('nativePluginFailure classifies schema, activation, version mismatch and th
   );
   assert.equal(schemaErr.reason, 'plugin_schema_invalid');
   assert.equal(schemaErr.traceId, reqId.replaceAll('-', ''));
+  assert.match(schemaErr.detail, /additionalProperties must be a boolean/);
 
   const thrownSchema = nativePluginFailure(
     undefined,
@@ -240,9 +241,14 @@ test('desktopSkills.readGuardianDiagnostic reads last-rejection.json with strict
         schemaVersion: 1,
         recordedAt: '2026-12-06T00:00:00.000Z',
         reason: 'lease_expired',
+        detail: 'lease_expired at 2026-12-06T00:00:00Z',
       }),
     );
     assert.equal(store.readGuardianDiagnostic(), 'guardian_lease_expired');
+    assert.equal(
+      store.readGuardianDiagnosticDetail(),
+      'lease_expired at 2026-12-06T00:00:00Z',
+    );
     writeFileSync(
       join(guardianDir, 'last-rejection.json'),
       JSON.stringify({

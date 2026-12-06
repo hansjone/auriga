@@ -197,7 +197,7 @@ test('unsigned catalogue protocol failures never claim a signature verification 
     assert.equal(JSON.parse(res.body).reason, 'platform_unreachable');
   }
 });
-test('resource diagnostics log bounded error metadata without exposing raw exceptions', () => {
+test('resource diagnostics log native error details and metadata', () => {
   const logged = [];
   const log = (_level, _message, fields) => logged.push(fields);
   const error = Object.assign(new Error('fixture-path-and-token'), {
@@ -207,9 +207,11 @@ test('resource diagnostics log bounded error metadata without exposing raw excep
   const busy = diagnoseResource(error, 'catalog', log);
   assert.equal(busy.status, 409);
   assert.equal(busy.body.reason, 'host_busy');
+  assert.equal(busy.body.detail, 'fixture-path-and-token');
   assert.equal(logged[0].trace_id, busy.body.trace_id);
   assert.equal(logged[0].error_type, 'Error');
   assert.equal(logged[0].error_code, 'EEXIST');
+  assert.equal(logged[0].error_message, 'fixture-path-and-token');
   assert.equal(Object.hasOwn(busy.body, 'error_code'), false);
 
   const collision = diagnoseResource(
@@ -218,6 +220,7 @@ test('resource diagnostics log bounded error metadata without exposing raw excep
     log,
   );
   assert.equal(collision.body.reason, 'internal_error');
+  assert.equal(collision.body.detail, 'fixture-path-and-token');
   const storage = diagnoseResource(
     Object.assign(new Error('fixture-path-and-token'), {
       name: 'fixture-path-and-token',
@@ -228,10 +231,7 @@ test('resource diagnostics log bounded error metadata without exposing raw excep
   );
   assert.equal(storage.body.reason, 'storage_unavailable');
   assert.equal(logged[2].stage, 'policy_cache');
-  assert.doesNotMatch(
-    JSON.stringify({ logged, busy, collision, storage }),
-    /fixture-path-and-token/,
-  );
+  assert.equal(logged[2].error_message, 'fixture-path-and-token');
 });
 
 test('a genuine Ed25519 verification failure retains signature_invalid diagnostics', async () => {
