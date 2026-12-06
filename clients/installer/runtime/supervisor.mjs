@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { DesktopGuardian, checkLease } from './guardian.mjs';
+import { guardianProtocol } from './guardian-protocol.mjs';
 import { assertLocalPath, durableJson } from './host-lock.mjs';
 import {
   observeLedgers,
@@ -375,12 +376,17 @@ export class Supervisor {
           const state = this.lastState;
           const busyNow = this.guardian.lockTime().monotonicMillis;
           this.busySince ??= busyNow;
+          const busyLease =
+            state?.guardian.state === 'active'
+              ? checkLease(state.clock, state.guardian.lease, {
+                  ...this.guardian.time(),
+                  wallMillis: this.now(),
+                })
+              : null;
           if (
-            state?.guardian.state === 'active' &&
-            !checkLease(state.clock, state.guardian.lease, {
-              ...this.guardian.time(),
-              wallMillis: this.now(),
-            }).valid
+            busyLease &&
+            !busyLease.valid &&
+            busyLease.reason !== 'clock_reverify'
           ) {
             await this.tree.stopTree();
             await this.recoverLock();
@@ -565,9 +571,29 @@ export class Supervisor {
       if (old?.guardian.state === 'private_only' && !this.guardian.cleared())
         throw new Error('shared content restored without authorization');
       const sample = { ...this.guardian.time(), wallMillis: this.now() };
+      const rebooted =
+        old?.guardian.state === 'active' && old.clock.bootId !== sample.bootId;
       if (old?.guardian.state === 'active') {
         const lease = checkLease(old.clock, old.guardian.lease, sample);
-        if (!lease.valid) throw new Error(lease.reason);
+        if (!lease.valid && !(rebooted && lease.reason === 'clock_reverify'))
+          throw new Error(lease.reason);
+      }
+      if (rebooted) {
+        if (
+          sample.wallMillis <
+          Date.parse(old.clock.maxObservedTime) -
+            guardianProtocol.clock.rollbackToleranceMillis
+        ) {
+          throw new Error('clock_rollback');
+        }
+        const rebootEffective = Math.max(
+          sample.wallMillis,
+          Date.parse(old.clock.maxObservedTime),
+          Date.parse(old.clock.lastTrustedTime),
+        );
+        if (rebootEffective >= Date.parse(old.guardian.lease.expiresAt)) {
+          throw new Error('lease_expired');
+        }
       }
       const stamp = resourceStamp(this.home);
       // Only cache waiting in an already isolated, non-executable view. On Yes
@@ -590,6 +616,7 @@ export class Supervisor {
       if (
         !startup &&
         !advancing &&
+        !rebooted &&
         old?.guardian.state === 'active' &&
         this.lastStamp === stamp &&
         this.lastTrust === this.trust &&
@@ -643,10 +670,7 @@ export class Supervisor {
           old.guardian.lease.revocationRevision
       )
         throw new Error('revocation revision rollback');
-      const fresh =
-        !old ||
-        old.guardian.state !== 'active' ||
-        old.clock.bootId !== sample.bootId;
+      const fresh = !old || old.guardian.state !== 'active';
       const issued = Math.min(
         ...candidate.ledger.installations
           .filter(sharedSkillEnabled)

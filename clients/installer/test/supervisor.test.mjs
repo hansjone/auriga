@@ -423,22 +423,40 @@ test('revocation blocks shared skill activation from private_only without stoppi
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
 });
 
-test('different boot cannot reuse cached active trust', async (t) => {
+test('different boot reverifies and preserves active shared skills', async (t) => {
   const f = resourceFixture(tempBase(t));
-  let bootId = id(9);
+  let now = Date.now(),
+    mono = 10000,
+    bootId = id(9);
   const tree = {
     record: { launcher: null, root: null, children: [] },
     isStopped: async () => true,
     stopTree: async () => {},
   };
   const supervisor = new Supervisor(f.home, tree, f.trust, {
-    time: () => ({ bootId, monotonicMillis: 1000 }),
+    now: () => now,
+    time: () => ({ bootId, monotonicMillis: mono }),
   });
   await supervisor.prepare();
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  now += 5 * 60 * 1000;
+  mono = 1500;
   bootId = id(10);
-  await supervisor.reconcile(true);
-  assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
-  assert(supervisor.guardian.cleared());
+  const afterReboot = new Supervisor(f.home, tree, f.trust, {
+    now: () => now,
+    time: () => ({ bootId, monotonicMillis: mono }),
+  });
+  const outcome = await afterReboot.reconcile(true);
+  assert.equal(outcome.active, true);
+  assert.equal(afterReboot.guardian.read().guardian.state, 'active');
+  assert.equal(afterReboot.guardian.read().clock.bootId, bootId);
+  assert.equal(afterReboot.guardian.read().clock.lastMonotonicMillis, mono);
+  assert(!afterReboot.guardian.cleared());
+  assert(
+    existsSync(
+      join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+    ),
+  );
 });
 
 test('expired authorizedLedger in private_only does not block fresh online recovery', async (t) => {
@@ -604,3 +622,38 @@ test('expired authorizedLedger in private_only does not block fresh online recov
     3,
   );
 });
+
+for (const mode of ['clock_rollback', 'lease_expired'])
+  test(`host reboot still isolates shared skills on ${mode}`, async (t) => {
+    const f = resourceFixture(tempBase(t));
+    let now = Date.now(),
+      mono = 10000,
+      bootId = id(9);
+    let stopped = true;
+    const tree = {
+      record: { launcher: null, root: null, children: [] },
+      isStopped: async () => stopped,
+      stopTree: async () => {
+        stopped = true;
+      },
+    };
+    const beforeReboot = new Supervisor(f.home, tree, f.trust, {
+      now: () => now,
+      time: () => ({ bootId, monotonicMillis: mono }),
+    });
+    await beforeReboot.prepare();
+    assert.equal(beforeReboot.guardian.read().guardian.state, 'active');
+
+    bootId = id(10);
+    mono = 1500;
+    if (mode === 'clock_rollback') now -= 120001;
+    if (mode === 'lease_expired') now += 3600001;
+    const afterReboot = new Supervisor(f.home, tree, f.trust, {
+      now: () => now,
+      time: () => ({ bootId, monotonicMillis: mono }),
+    });
+    const outcome = await afterReboot.reconcile(true);
+    assert.equal(outcome.privateOnly, true);
+    assert.equal(afterReboot.guardian.read().guardian.state, 'private_only');
+    assert.equal(afterReboot.guardian.read().guardian.reason, mode);
+  });
