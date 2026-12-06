@@ -1,5 +1,4 @@
 import { logEvent, newTraceparent } from '../observability/index.js';
-import { getSystemErrorMap } from 'node:util';
 
 const statuses = {
   'common.unauthenticated': 401,
@@ -202,20 +201,7 @@ export function validPluginDiagnostic(value) {
       (typeof value.detail === 'string' && value.detail.length <= 4000))
   );
 }
-const errorNames = new Set([
-  'Error',
-  'TypeError',
-  'RangeError',
-  'ReferenceError',
-  'SyntaxError',
-  'AggregateError',
-  'AbortError',
-  'TimeoutError',
-]);
-const systemCodes = new Set(
-  Array.from(getSystemErrorMap().values(), ([code]) => code),
-);
-/** Local diagnostic reasons supplement existing contract error codes; no raw exception is returned.
+/** Local diagnostic reasons supplement existing contract error codes.
  * @param {string} code @param {string} reason @param {string} stage */
 export function resourceFailure(code, reason, stage) {
   return Object.assign(new Error(code), { code, reason, stage });

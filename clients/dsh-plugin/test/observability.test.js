@@ -321,6 +321,8 @@ test('final JSON bounds recursive values, encoded text and cause chains while re
     };
     logEvent('WARN', 'selected detail retained ' + JSON.stringify(details), {
       account_id: 'account-public',
+      big_counter: 9007199254740993n,
+      at_date: new Date('2026-12-06T00:00:00.000Z'),
     });
     await Promise.all(cleanups.map((close) => close()));
     const text = (

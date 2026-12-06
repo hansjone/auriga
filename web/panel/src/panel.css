@@ -1659,6 +1659,10 @@ button.resource-version-toggle:hover {
   border: 1px solid var(--dsw-alias-state-error-primary, currentColor);
   color: var(--dsw-alias-state-error-primary, inherit);
   font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
 }
 .native-plugin-notice {
   margin: 0;

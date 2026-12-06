@@ -2055,7 +2055,7 @@ it.each(['DISABLED', 'REMOVED'])(
 );
 
 it.each([
-  ['applied', 'Installed · 1.0.0'],
+  ['applied', 'Installed'],
   ['applying', 'Installing…'],
   ['pending_restart', 'Activation unconfirmed · 1.0.0'],
   ['overridden', 'Overridden by a same-name skill'],

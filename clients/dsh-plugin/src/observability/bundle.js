@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { logDirectory, mask } from './index.js';
+import { logDirectory } from './index.js';
 import { redactBundleRecord } from './bundle-record.js';
 import { storeZip } from './zip.js';
 

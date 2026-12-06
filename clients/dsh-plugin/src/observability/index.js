@@ -387,14 +387,33 @@ function causes(error) {
   return result.length ? result.join('\nCaused by: ') : undefined;
 }
 /** Bound recursive values and oversized strings for safe JSONL serialization without redacting content.
- * @param {unknown} value @param {number} depth @param {Set<object>} seen @returns {any} */
-function boundValue(value, depth, seen) {
+ * @param {unknown} value @param {number} depth @param {Set<object>} seen @param {{nodes:number}} budget @returns {any} */
+function boundValue(value, depth, seen, budget) {
+  if (--budget.nodes < 0) return '[log omitted: budget limit]';
   if (typeof value === 'string') {
     return value.length <= 16384
       ? value
       : value.slice(0, 16352) + '... [log truncated: size limit]';
   }
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'symbol') return String(value);
+  if (typeof value === 'function') return undefined;
   if (!value || typeof value !== 'object') return value;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString();
+  }
+  if (value instanceof Error) {
+    const errOut = Object.create(null);
+    errOut.name = value.name;
+    errOut.message = boundValue(value.message, depth + 1, seen, budget);
+    if (typeof (/** @type {any} */ (value).code) === 'string') {
+      errOut.code = /** @type {any} */ (value).code;
+    }
+    if (typeof value.stack === 'string') {
+      errOut.stack = boundValue(value.stack, depth + 1, seen, budget);
+    }
+    return errOut;
+  }
   if (depth >= nestingLimit) return '[log omitted: nesting limit]';
   if (seen.has(value)) return '[log omitted: circular]';
   seen.add(value);
@@ -407,12 +426,14 @@ function boundValue(value, depth, seen) {
           out.push('[log omitted: array limit]');
           break;
         }
-        out.push(boundValue(value[/** @type {any} */ (key)], depth + 1, seen));
+        out.push(
+          boundValue(value[/** @type {any} */ (key)], depth + 1, seen, budget),
+        );
       }
       return out;
     }
     /** @type {Record<string, any>} */
-    const out = {};
+    const out = Object.create(null);
     let count = 0;
     for (const key of Object.keys(value)) {
       const prop = /** @type {any} */ (value)[key];
@@ -421,7 +442,7 @@ function boundValue(value, depth, seen) {
         out._truncated = '[log omitted: field limit]';
         break;
       }
-      out[key] = boundValue(prop, depth + 1, seen);
+      out[key] = boundValue(prop, depth + 1, seen, budget);
     }
     return out;
   } finally {
@@ -437,7 +458,9 @@ export function logEvent(level, message, fields = {}, error) {
     )
       return;
     if (message.length > maxLogLength) return;
-    const { trace_id = '', ...context } = boundValue(fields, 0, new Set());
+    const { trace_id = '', ...context } = boundValue(fields, 0, new Set(), {
+      nodes: 4096,
+    });
     const record = {
       '@timestamp': new Date().toISOString(),
       service: 'dsh-plugin',
@@ -462,7 +485,9 @@ export function logEvent(level, message, fields = {}, error) {
           }
         : {}),
     };
-    const serialized = JSON.stringify(boundValue(record, 0, new Set()));
+    const serialized = JSON.stringify(
+      boundValue(record, 0, new Set(), { nodes: 4096 }),
+    );
     if (
       serialized.length > maxLogLength ||
       Buffer.byteLength(serialized) >= maxLogLength

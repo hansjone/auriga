@@ -900,7 +900,7 @@ export function desktopSkills({ home, time = hostTime }) {
         if (existsSync(rejectionFile)) {
           assertLocalPath(rejectionFile);
           const stat = lstatSync(rejectionFile);
-          if (stat.isFile() && stat.size <= 4096) {
+          if (stat.isFile() && stat.size <= 16384) {
             const parsed = parseStrictJson(readFileSync(rejectionFile), true);
             if (
               parsed?.schemaVersion === 1 &&
@@ -938,7 +938,7 @@ export function desktopSkills({ home, time = hostTime }) {
         if (existsSync(rejectionFile)) {
           assertLocalPath(rejectionFile);
           const stat = lstatSync(rejectionFile);
-          if (stat.isFile() && stat.size <= 8192) {
+          if (stat.isFile() && stat.size <= 16384) {
             const parsed = parseStrictJson(readFileSync(rejectionFile), true);
             if (
               parsed?.schemaVersion === 1 &&

@@ -235,20 +235,18 @@ test('desktopSkills.readGuardianDiagnostic reads last-rejection.json with strict
     mkdirSync(guardianDir, { recursive: true });
     const store = desktopSkills({ home: dir, dshHome: dir });
     assert.equal(store.readGuardianDiagnostic(), undefined);
+    const longChineseDetail = '校验失败详情：' + '中'.repeat(1800);
     writeFileSync(
       join(guardianDir, 'last-rejection.json'),
       JSON.stringify({
         schemaVersion: 1,
         recordedAt: '2026-12-06T00:00:00.000Z',
         reason: 'lease_expired',
-        detail: 'lease_expired at 2026-12-06T00:00:00Z',
+        detail: longChineseDetail,
       }),
     );
     assert.equal(store.readGuardianDiagnostic(), 'guardian_lease_expired');
-    assert.equal(
-      store.readGuardianDiagnosticDetail(),
-      'lease_expired at 2026-12-06T00:00:00Z',
-    );
+    assert.equal(store.readGuardianDiagnosticDetail(), longChineseDetail);
     writeFileSync(
       join(guardianDir, 'last-rejection.json'),
       JSON.stringify({

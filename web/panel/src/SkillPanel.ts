@@ -2490,8 +2490,7 @@ export class SkillPanel {
             ? this.text('已停用', 'Disabled')
             : row.state === 'overridden'
               ? this.text('被同名技能覆盖', 'Overridden by a same-name skill')
-              : this.text('已安装 · ', 'Installed · ') +
-                row.resource.identity.version
+              : this.text('已安装', 'Installed')
           : installed
             ? upgrade
               ? this.text('更新', 'Update')
@@ -2516,7 +2515,7 @@ export class SkillPanel {
     if (options?.emphasize) {
       button.className = 'primary resource-detail-action';
     } else {
-      button.className = installed ? 'primary' : 'secondary';
+      button.className = upgrade && !sameVersion ? 'primary' : 'secondary';
       button.classList.add('resource-card-action');
     }
     return button;
