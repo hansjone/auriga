@@ -32,7 +32,9 @@ const sources = [
     'scripts/package-broker.mjs',
     'src/local/broker-package.js',
     'src/local/config.js',
+    'src/local/diagnostic.js',
     'src/local/platform-error.js',
+    'src/local/shell-client-transport.js',
     'tsconfig.json',
   ].map((name) => plugin + '/' + name),
   ...[

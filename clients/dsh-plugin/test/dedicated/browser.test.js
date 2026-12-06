@@ -20,6 +20,7 @@ test('normal native HTML and fixed carrier require signed admission, deny cookie
   let active = true,
     calls = 0,
     mutate = false;
+  const admissions = [];
   const row = {
     native: { signal: new AbortController().signal },
     abort: new AbortController(),
@@ -28,6 +29,7 @@ test('normal native HTML and fixed carrier require signed admission, deny cookie
     async admit(token, request) {
       assert.equal(token, 'edge-synthetic');
       assert.ok(request.canonicalPath);
+      admissions.push(request.canonicalPath);
       if (!active) throw new Error('revoked');
       return row;
     },
@@ -73,6 +75,13 @@ test('normal native HTML and fixed carrier require signed admission, deny cookie
   assert.match(body, /native dist fixture/);
   assert.match(body, /__DSH_TRANSPORT__/);
   assert.match(body, /owner:true/);
+  const overviewPath = '/auriga/shell-ui/overview.js';
+  const overview = await fetch(base + overviewPath + '?view=home', { headers });
+  assert.equal(overview.status, 200);
+  assert.match(overview.headers.get('content-type'), /^text\/javascript/);
+  assert.match(await overview.text(), /createOverviewUI/);
+  assert.equal(admissions.at(-1), overviewPath);
+  assert.equal((await fetch(base + overviewPath + '?view=home')).status, 403);
   assert.equal(
     (await fetch(base, { headers: { cookie: 'owner=synthetic' } })).status,
     403,

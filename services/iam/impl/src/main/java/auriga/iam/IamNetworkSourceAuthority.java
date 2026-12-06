@@ -160,8 +160,10 @@ final class IamNetworkSourceAuthority {
       IamNetworkAuthority.SourceSnapshot source,
       IamNetworkAuthority.SourceSnapshot target) {}
 
-  private DeliverySnapshot deliverySnapshot(String id, NetworkAuthorityConnection target) {
+  private DeliverySnapshot deliverySnapshot(
+      String id, NetworkAuthorityConnection target, boolean sharedTarget) {
     var evidence = kernel.deliveryEvidence(id);
+    if (sharedTarget) return new DeliverySnapshot(evidence, snapshot(evidence.connection()), null);
     var pair = network.deliverySnapshots(binding(evidence.connection()), binding(target));
     require(pair != null, FORBIDDEN);
     var source = checkedSnapshot(pair.source());
@@ -171,7 +173,127 @@ final class IamNetworkSourceAuthority {
   }
 
   AuthorizeNetworkDeliveryResponse authorizeDelivery(AuthorizeNetworkDeliveryRequest r) {
-    IamNetworkSources.connection(r.getConnection());
+    return authorizeDeviceDelivery(r, false);
+  }
+
+  AuthorizeNetworkDeliveryResponse authorizeDelivery(
+      AuthorizeNetworkDeliveryRequest r, SharedMessages shared) {
+    require(r.getUnknownFields().asMap().isEmpty(), VALIDATION_FAILED);
+    var message = IamNetworkDeliveryJson.parse(r.getMessageJson().toByteArray());
+    var context = IamNetworkDeliveryJson.parse(r.getSourceContextJson().toByteArray());
+    IamNetworkDeliveryJson.validate(message, context);
+    var from = message.path("from");
+    var target = r.getConnection();
+    boolean sharedSource =
+        shared.registered(from.path("realm").asString(), from.path("node").asString());
+    if (!sharedSource && target.getSharedContextId().isEmpty())
+      return authorizeDeviceDelivery(r, false);
+
+    require("session".equals(message.path("to").path("type").asString()), FORBIDDEN);
+    var to = message.path("to");
+    require(
+        target.getRealm().equals(to.path("realm").asString())
+            && target.getNode().equals(to.path("node").asString()),
+        FORBIDDEN);
+    SharedMessageContext receiver =
+        target.getSharedContextId().isEmpty() ? null : shared.requireConnection(target);
+    if (receiver != null) require("1".equals(to.path("local").asString()), FORBIDDEN);
+    checkSharedDeliveryPolicy(r, shared, message, from, to);
+
+    if (!sharedSource) {
+      var response = authorizeDeviceDelivery(r, true);
+      require(receiver.equals(shared.requireConnection(target)), FORBIDDEN);
+      require(clock.instant().isBefore(Instant.parse(receiver.getExpiresAt())), FORBIDDEN);
+      return response.toBuilder()
+          .setValidUntil(
+              min(Instant.parse(response.getValidUntil()), Instant.parse(receiver.getExpiresAt()))
+                  .toString())
+          .build();
+    }
+
+    var sender =
+        shared.requireAddress(
+            from.path("realm").asString(), from.path("node").asString(), "message.send");
+    var reference = message.path("authorization_ref");
+    require(
+        "1".equals(from.path("local").asString())
+            && sender.getSourceBinding().equals(reference.path("source_binding").asString())
+            && Long.toUnsignedString(sender.getSourceRevision())
+                .equals(reference.path("source_revision").asString())
+            && Long.toUnsignedString(sender.getPolicyRevision())
+                .equals(reference.path("policy_revision").asString())
+            && sender.getBinding().getMemberId().equals(context.path("user").asString()),
+        FORBIDDEN);
+    Instant now = clock.instant();
+    var observed = Instant.parse(context.path("observed_at").asString());
+    require(
+        !observed.isBefore(Instant.parse(sender.getNotBefore()))
+            && !observed.isAfter(now)
+            && !Instant.parse(message.path("created_at").asString()).isAfter(now),
+        FORBIDDEN);
+
+    Instant recipientExpiry;
+    if (receiver != null) {
+      require(receiver.equals(shared.requireConnection(target)), FORBIDDEN);
+      recipientExpiry = Instant.parse(receiver.getExpiresAt());
+    } else {
+      IamNetworkSources.connection(target);
+      var snapshot = online(target);
+      var credential = authorize(snapshot);
+      recipientExpiry = tx(() -> deadline(recheck(target, snapshot, credential), credential));
+    }
+    require(
+        sender.equals(shared.requireAddress(sender.getRealm(), sender.getNode(), "message.send")),
+        FORBIDDEN);
+    Instant until =
+        second(
+            min(
+                plus(now, Math.min(30, policy.decisionSeconds())),
+                min(
+                    Instant.parse(sender.getExpiresAt()),
+                    min(recipientExpiry, Instant.parse(message.path("expires_at").asString())))));
+    require(clock.instant().isBefore(until), FORBIDDEN);
+    return AuthorizeNetworkDeliveryResponse.newBuilder()
+        .setAllowed(true)
+        .setConnection(target)
+        .setValidUntil(until.toString())
+        .build();
+  }
+
+  private void checkSharedDeliveryPolicy(
+      AuthorizeNetworkDeliveryRequest r,
+      SharedMessages shared,
+      tools.jackson.databind.JsonNode message,
+      tools.jackson.databind.JsonNode from,
+      tools.jackson.databind.JsonNode to) {
+    require(policy.enabled(), UNAVAILABLE);
+    var limits = network.effectiveLimits();
+    require(
+        r.getMessageJson().size() <= limits.get(NetworkAuthority.Limit.PAYLOAD_BYTES)
+            && r.getSourceContextJson().size() <= limits.get(NetworkAuthority.Limit.PAYLOAD_BYTES),
+        FORBIDDEN);
+    var check =
+        CheckNetworkRequest.newBuilder()
+            .setRealm(from.path("realm").asString())
+            .setSourceNode(from.path("node").asString())
+            .setTargetNode(to.path("node").asString())
+            .setLocal(from.path("local").asString())
+            .setSender(NetworkAuthoritySender.NETWORK_AUTHORITY_SENDER_AGENT)
+            .setTargetNodes(1)
+            .setTargetLocals(1)
+            .setBodyBytes(
+                IamNetworkDeliveryJson.bytes(
+                    IamNetworkDeliveryJson.canonical(message.path("body"))));
+    for (var operation :
+        List.of(
+            NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_SEND,
+            NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_RECEIVE))
+      require(shared.permits(check.setOperation(operation).build(), limits), FORBIDDEN);
+  }
+
+  private AuthorizeNetworkDeliveryResponse authorizeDeviceDelivery(
+      AuthorizeNetworkDeliveryRequest r, boolean sharedTarget) {
+    if (!sharedTarget) IamNetworkSources.connection(r.getConnection());
     require(r.getUnknownFields().asMap().isEmpty(), VALIDATION_FAILED);
     var message = IamNetworkDeliveryJson.parse(r.getMessageJson().toByteArray());
     var context = IamNetworkDeliveryJson.parse(r.getSourceContextJson().toByteArray());
@@ -180,18 +302,21 @@ final class IamNetworkSourceAuthority {
     var reference = message.path("authorization_ref");
     String id = reference.path("source_binding").asString();
     Instant began = clock.instant();
-    var before = tx(() -> deliverySnapshot(id, r.getConnection()));
+    var before = tx(() -> deliverySnapshot(id, r.getConnection(), sharedTarget));
     var sourceCredential = authorize(before.source());
-    var targetCredential = authorize(before.target());
+    var targetCredential = sharedTarget ? null : authorize(before.target());
     var response =
         tx(
             () -> {
               require(!clock.instant().isBefore(began), UNAVAILABLE);
-              var current = deliverySnapshot(id, r.getConnection());
+              var current = deliverySnapshot(id, r.getConnection(), sharedTarget);
               require(before.equals(current), FORBIDDEN);
               var source =
                   recheck(current.evidence().connection(), before.source(), sourceCredential);
-              var target = recheck(r.getConnection(), before.target(), targetCredential);
+              var target =
+                  sharedTarget
+                      ? null
+                      : recheck(r.getConnection(), before.target(), targetCredential);
               require(
                   reference.path("policy_revision").asString().equals(source.revision().toString()),
                   FORBIDDEN);
@@ -214,17 +339,18 @@ final class IamNetworkSourceAuthority {
               for (var operation :
                   List.of(NetworkAuthority.Operation.SEND, NetworkAuthority.Operation.RECEIVE)) {
                 require(
-                    network.permitsDelivery(
-                        new NetworkAuthority.Check(
-                            from.path("realm").asString(),
-                            from.path("node").asString(),
-                            to.path("node").asString(),
-                            from.path("local").asString(),
-                            NetworkAuthority.Sender.AGENT,
-                            operation,
-                            bodyBytes,
-                            1,
-                            1)),
+                    sharedTarget
+                        || network.permitsDelivery(
+                            new NetworkAuthority.Check(
+                                from.path("realm").asString(),
+                                from.path("node").asString(),
+                                to.path("node").asString(),
+                                from.path("local").asString(),
+                                NetworkAuthority.Sender.AGENT,
+                                operation,
+                                bodyBytes,
+                                1,
+                                1)),
                     FORBIDDEN);
               }
               // Get's kernel checks original identity/registration and locks the NAMED generation
@@ -275,7 +401,9 @@ final class IamNetworkSourceAuthority {
                               min(
                                   sourceUntil,
                                   min(
-                                      deadline(target, targetCredential),
+                                      sharedTarget
+                                          ? plus(now, 30)
+                                          : deadline(target, targetCredential),
                                       Instant.parse(message.path("expires_at").asString()))))));
               require(now.isBefore(until), FORBIDDEN);
               return AuthorizeNetworkDeliveryResponse.newBuilder()

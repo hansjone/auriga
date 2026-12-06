@@ -135,6 +135,7 @@ test('durable source guards retain priority, refresh/ledger reads, result and no
     'observation_missing',
     'source_inactive',
     'head_mismatch',
+    'observation_generation_changed',
     'observation_expired',
     'session_mismatch',
   ]) {
@@ -153,6 +154,8 @@ test('durable source guards retain priority, refresh/ledger reads, result and no
       if (reason === 'observation_missing') e.observation = null;
       if (reason === 'source_inactive') e.observation.source.state = 'revoked';
       if (reason === 'head_mismatch') e.head = 'secret-source-binding-canary';
+      if (reason === 'observation_generation_changed')
+        e.observation.server_auth.audience.epoch = '999';
       if (reason === 'observation_expired')
         e.observation.valid_until = '2000-01-01T00:00:00Z';
       if (reason === 'session_mismatch')
@@ -207,7 +210,7 @@ test('durable source guards retain priority, refresh/ledger reads, result and no
   assert.ok(logged.cause.includes('visible-refresh-cause'));
   assert.ok(!refreshRejected.text.includes('refresh-secret-canary'));
   assert.equal(refreshRejected.events.at(-1).outbox, 'not_started');
-  assert.equal(refreshes, 8);
+  assert.equal(refreshes, 9);
   assert.equal(submits, 0);
   assert.deepEqual(f.store.snapshot(), baseline);
 });

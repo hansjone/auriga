@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "description": "M3权限、域错误和新增事件来源的单一定义；OpenAPI x-permission/x-error-codes/x-events 仅为引用。现有common.*与iam.step_up_required复用既有契约和common映射，不在此重定义。",
   "permissions": {
+    "workspace.headquarters.access": {
+      "description": {
+        "zh-CN": "从管理台访问平台总部 DSH",
+        "en": "Access the platform headquarters DSH from the admin console"
+      },
+      "adminOnly": true,
+      "sensitive": false,
+      "builtinRoles": ["owner", "admin"]
+    },
     "workspace.placements.read": {
       "description": {
         "zh-CN": "查看本租户成员的 DSH 分配切换结果",

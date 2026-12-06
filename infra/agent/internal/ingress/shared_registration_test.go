@@ -38,4 +38,10 @@ func TestSharedRegistrationCannotFallBackToStaleLegacyProcess(t *testing.T) {
 	if w.Code != 503 {
 		t.Fatal("outage selected owner fallback", w.Code)
 	}
+	a.failure = nil
+	w = httptest.NewRecorder()
+	s.route(w, httptest.NewRequest("GET", "/i/"+sharedTestID+"/", nil))
+	if w.Code != http.StatusGone {
+		t.Fatal("unregistered legacy instance entry was not retired", w.Code)
+	}
 }

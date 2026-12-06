@@ -42,6 +42,53 @@ const signedIn = {
   models: { available: false },
 };
 
+test('message network settings show the system URL and first-contact switch', async (t) => {
+  const paths = [];
+  const f = harness(async (url) => {
+    paths.push(url);
+    if (url.endsWith('/network-preferences'))
+      return Response.json({
+        revision: '',
+        preferences: {
+          displayName: '',
+          publicId: '',
+          department: '',
+          clientLabel: '',
+          description: '',
+          preset: '',
+          workspace: '',
+          model: '',
+          acceptNewConversations: true,
+        },
+      });
+    if (url.endsWith('/auriga/shell/status'))
+      return Response.json({
+        ...signedIn,
+        network: { ...signedIn.network, systemAddress: 'aur1:1.4.0' },
+      });
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  nodes(f.render())
+    .find((n) => n.type === 'button' && n.props.key === 'network')
+    .props.onClick();
+  f.render();
+  await setImmediate();
+  const tree = f.render();
+  assert.match(text(tree), /DSH 系统地址（URL）/);
+  assert.match(text(tree), /aur1:1\.4\.0/);
+  assert.ok(
+    nodes(tree).some(
+      (n) =>
+        n.props.role === 'switch' && n.props['aria-label'] === '接收新对话',
+    ),
+  );
+  assert.doesNotMatch(text(tree), /暂无已登记会话|此会话可接收成员消息/);
+  assert.ok(paths.every((path) => !path.endsWith('/messaging/snapshot')));
+});
+
 test('diagnostics shows paths, recent failures and export loading, success and error', async (t) => {
   const id = '00000000-0000-4000-8000-000000000011';
   const failure = {

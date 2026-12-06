@@ -10,7 +10,8 @@ import { createNativeModelLifecycle } from '../ai/native-credentials.js';
 import { randomBytes, createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { readFileSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createNetworkPreferences } from '../settings/network-preferences.js';
 import { setImmediate as defer } from 'node:timers';
 import { desktopUpdater, desktopStartupFailure } from './desktop.js';
 import { createVault } from './vault.js';
@@ -455,19 +456,31 @@ export async function createConnectRuntime({
       );
     },
   });
-  const networkProvider = config.network
-    ? createBrokerNetworkProvider({
-        broker,
-        contexts,
-        ctx,
-        issuer: config.issuer ?? config.platformOrigin,
-        origin: config.platformOrigin,
-        installation: config.network,
-        loadInstallation: controlInstallation.prepare,
-      })
-    : undefined;
+  const networkProvider =
+    config.network || config.platformOrigin?.startsWith('https://')
+      ? createBrokerNetworkProvider({
+          broker,
+          contexts,
+          issuer: config.issuer ?? config.platformOrigin,
+          origin: config.platformOrigin,
+          installation: config.network,
+          loadInstallation: (scope, installation) =>
+            config.network
+              ? controlInstallation.prepare(scope)
+              : createControlInstallation({
+                  config: { ...config, network: installation },
+                  directory: join(directory, 'network'),
+                }).prepare(scope),
+        })
+      : undefined;
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
+    async acceptsNewConversations() {
+      const store = createNetworkPreferences(
+        join(dirname(directory), 'auriga-settings'),
+      );
+      return (await store.load()).preferences.acceptNewConversations;
+    },
     ctx,
     installation: config.network,
     offlineControl: controlInstallation,

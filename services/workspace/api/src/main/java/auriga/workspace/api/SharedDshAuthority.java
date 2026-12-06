@@ -9,7 +9,13 @@ import java.util.UUID;
 public interface SharedDshAuthority {
   record Placement(SharedDshBinding binding, String state, long authGeneration) {}
 
+  record Entry(Placement placement, UUID runtimeSession) {}
+
   Placement resolve(UUID member, UUID placement, UUID platformSession);
+
+  default Entry resolveEntry(UUID member, UUID placement, UUID browserSession) {
+    return new Entry(resolve(member, placement, browserSession), browserSession);
+  }
 
   SharedDshSessionBinding register(SharedDshSessionBinding binding, String parentSessionId);
 

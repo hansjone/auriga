@@ -87,6 +87,34 @@ public class MsgnetRenewalController {
     return publicResponse(MsgnetRenewal.canonical(MsgnetNetworkRenewal.available(pki).bundle()));
   }
 
+  @PublicEndpoint
+  @GetMapping(
+      value = "/api/collab/v2/network/bootstrap/installation-control/{target}",
+      produces = "application/json")
+  public ResponseEntity<String> installationControl(
+      @PathVariable("target") String target, HttpServletRequest request) {
+    var pack =
+        MsgnetNetworkRenewal.available(identities)
+            .pendingNetworkInstallationControl(target, peerCertificate(request));
+    return pack == null
+        ? ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
+        : publicResponse(MsgnetRenewal.canonical(pack));
+  }
+
+  @PublicEndpoint
+  @PostMapping(
+      value = "/api/collab/v2/network/bootstrap/installation-control/{target}",
+      produces = "application/json")
+  public ResponseEntity<String> confirmInstallationControl(
+      @PathVariable("target") String target, @RequestBody byte[] request, HttpServletRequest http) {
+    var certificate = peerCertificate(http);
+    var receipt = MsgnetNetworkRenewal.tree(input(request, InstallationReceipt.class));
+    return publicResponse(
+        MsgnetRenewal.canonical(
+            MsgnetNetworkRenewal.available(identities)
+                .confirmNetworkInstallationControl(target, receipt, certificate)));
+  }
+
   @RequiresPermission("collab.msgnet.control.install")
   @PostMapping(value = "/api/collab/v2/network/controls/packages", produces = "application/json")
   public ResponseEntity<String> create(@RequestBody byte[] request) {
@@ -205,11 +233,15 @@ public class MsgnetRenewalController {
   }
 
   private void internalMtls(HttpServletRequest request) {
+    MsgnetNetworkRenewal.available(identities).mtlsReader(peerCertificate(request));
+  }
+
+  private static java.security.cert.X509Certificate peerCertificate(HttpServletRequest request) {
     Object certificates = request.getAttribute("jakarta.servlet.request.X509Certificate");
     if (!request.isSecure()
         || !(certificates instanceof java.security.cert.X509Certificate[] chain)
         || chain.length == 0) throw new AurigaException(CommonErrors.FORBIDDEN);
-    MsgnetNetworkRenewal.available(identities).mtlsReader(chain[0]);
+    return chain[0];
   }
 
   private static String json(Object value) {

@@ -25,6 +25,7 @@ export function createProductionSharedPorts(
     options,
     profileValidator = assertSharedProfile,
     available,
+    modelSelection,
   },
 ) {
   if (
@@ -71,7 +72,12 @@ export function createProductionSharedPorts(
     call,
     trust: messageTrust,
   });
-  async function message(operation, request, acceptContext) {
+  async function message(
+    operation,
+    request,
+    acceptContext,
+    contextOnly = false,
+  ) {
     const receive = {
       fetch: ['fetch', 'fetch_result'],
       attemptBegin: ['attempt_begin', 'attempt_result'],
@@ -82,14 +88,17 @@ export function createProductionSharedPorts(
     let frame;
     if (operation === 'send') {
       if (
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+        !contextOnly &&
+        (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
           request.messageId,
         ) ||
-        !request.target ||
-        Object.keys(request.target).sort().join(',') !== 'local,node,realm' ||
-        !['realm', 'node', 'local'].every((key) => u64(request.target[key])) ||
-        !request.body ||
-        Buffer.byteLength(JSON.stringify(request.body)) > 16384
+          !request.target ||
+          Object.keys(request.target).sort().join(',') !== 'local,node,realm' ||
+          !['realm', 'node', 'local'].every((key) =>
+            u64(request.target[key]),
+          ) ||
+          !request.body ||
+          Buffer.byteLength(JSON.stringify(request.body)) > 16384)
       )
         fail('common.validation_failed');
     } else {
@@ -144,6 +153,7 @@ export function createProductionSharedPorts(
     context.check();
     check();
     acceptContext?.(context);
+    if (contextOnly) return context.address;
     if (
       frame &&
       ((frame.epoch ?? frame.connection_epoch) !== context.connection.epoch ||
@@ -644,7 +654,10 @@ export function createProductionSharedPorts(
         const handle = await ctx.agents.create({
           sessionId: value.id,
           meta: value.meta,
-          agentOptions: { provider: 'auriga-shared', model: settings().model },
+          agentOptions: modelSelection?.() ?? {
+            provider: 'auriga-shared',
+            model: settings().model,
+          },
           setup: async (agentCtx) => {
             const current = await lookup(value.id);
             same(current, binding);
@@ -980,6 +993,7 @@ export function createProductionSharedPorts(
         if (!supported('send')) fail('common.unavailable');
         return message('send', request);
       },
+      join: (request) => message('send', request, undefined, true),
       receive: async (request) => {
         if (!supported('receive')) fail('common.unavailable');
         return message('receive', request);

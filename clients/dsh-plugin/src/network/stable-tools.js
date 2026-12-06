@@ -25,7 +25,13 @@ export function createStableNetworkTools(tools) {
     register(definition) {
       if (closed) throw new Error('network tools closed');
       const name = definition.name;
-      if (!['auriga_network_join', 'auriga_send_message'].includes(name))
+      if (
+        ![
+          'auriga_network_join',
+          'auriga_send_message',
+          'auriga_find_dsh',
+        ].includes(name)
+      )
         throw new Error('unexpected network tool');
       let entry = entries.get(name);
       if (!entry) {

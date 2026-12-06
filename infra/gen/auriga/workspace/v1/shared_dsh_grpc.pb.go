@@ -29,6 +29,7 @@ const (
 	SharedDshService_ReportSharedDshResource_FullMethodName      = "/auriga.workspace.v1.SharedDshService/ReportSharedDshResource"
 	SharedDshService_AdmitSharedDshTask_FullMethodName           = "/auriga.workspace.v1.SharedDshService/AdmitSharedDshTask"
 	SharedDshService_ReleaseSharedDshTask_FullMethodName         = "/auriga.workspace.v1.SharedDshService/ReleaseSharedDshTask"
+	SharedDshService_ReserveSystemNetworkAddress_FullMethodName  = "/auriga.workspace.v1.SharedDshService/ReserveSystemNetworkAddress"
 )
 
 // SharedDshServiceClient is the client API for SharedDshService service.
@@ -54,6 +55,9 @@ type SharedDshServiceClient interface {
 	// The internal service-JWT listener intentionally does not implement these writes.
 	AdmitSharedDshTask(ctx context.Context, in *AdmitSharedDshTaskRequest, opts ...grpc.CallOption) (*AdmitSharedDshTaskResponse, error)
 	ReleaseSharedDshTask(ctx context.Context, in *ReleaseSharedDshTaskRequest, opts ...grpc.CallOption) (*ReleaseSharedDshTaskResponse, error)
+	// Node mTLS only. Allocates the stable system identity address without a native session.
+	// Reservation by itself does not grant a message network connection or a send permission.
+	ReserveSystemNetworkAddress(ctx context.Context, in *ReserveSystemNetworkAddressRequest, opts ...grpc.CallOption) (*ReserveSystemNetworkAddressResponse, error)
 }
 
 type sharedDshServiceClient struct {
@@ -164,6 +168,16 @@ func (c *sharedDshServiceClient) ReleaseSharedDshTask(ctx context.Context, in *R
 	return out, nil
 }
 
+func (c *sharedDshServiceClient) ReserveSystemNetworkAddress(ctx context.Context, in *ReserveSystemNetworkAddressRequest, opts ...grpc.CallOption) (*ReserveSystemNetworkAddressResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReserveSystemNetworkAddressResponse)
+	err := c.cc.Invoke(ctx, SharedDshService_ReserveSystemNetworkAddress_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SharedDshServiceServer is the server API for SharedDshService service.
 // All implementations must embed UnimplementedSharedDshServiceServer
 // for forward compatibility.
@@ -187,6 +201,9 @@ type SharedDshServiceServer interface {
 	// The internal service-JWT listener intentionally does not implement these writes.
 	AdmitSharedDshTask(context.Context, *AdmitSharedDshTaskRequest) (*AdmitSharedDshTaskResponse, error)
 	ReleaseSharedDshTask(context.Context, *ReleaseSharedDshTaskRequest) (*ReleaseSharedDshTaskResponse, error)
+	// Node mTLS only. Allocates the stable system identity address without a native session.
+	// Reservation by itself does not grant a message network connection or a send permission.
+	ReserveSystemNetworkAddress(context.Context, *ReserveSystemNetworkAddressRequest) (*ReserveSystemNetworkAddressResponse, error)
 	mustEmbedUnimplementedSharedDshServiceServer()
 }
 
@@ -226,6 +243,9 @@ func (UnimplementedSharedDshServiceServer) AdmitSharedDshTask(context.Context, *
 }
 func (UnimplementedSharedDshServiceServer) ReleaseSharedDshTask(context.Context, *ReleaseSharedDshTaskRequest) (*ReleaseSharedDshTaskResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReleaseSharedDshTask not implemented")
+}
+func (UnimplementedSharedDshServiceServer) ReserveSystemNetworkAddress(context.Context, *ReserveSystemNetworkAddressRequest) (*ReserveSystemNetworkAddressResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReserveSystemNetworkAddress not implemented")
 }
 func (UnimplementedSharedDshServiceServer) mustEmbedUnimplementedSharedDshServiceServer() {}
 func (UnimplementedSharedDshServiceServer) testEmbeddedByValue()                          {}
@@ -428,6 +448,24 @@ func _SharedDshService_ReleaseSharedDshTask_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SharedDshService_ReserveSystemNetworkAddress_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReserveSystemNetworkAddressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SharedDshServiceServer).ReserveSystemNetworkAddress(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SharedDshService_ReserveSystemNetworkAddress_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SharedDshServiceServer).ReserveSystemNetworkAddress(ctx, req.(*ReserveSystemNetworkAddressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SharedDshService_ServiceDesc is the grpc.ServiceDesc for SharedDshService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -474,6 +512,10 @@ var SharedDshService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReleaseSharedDshTask",
 			Handler:    _SharedDshService_ReleaseSharedDshTask_Handler,
+		},
+		{
+			MethodName: "ReserveSystemNetworkAddress",
+			Handler:    _SharedDshService_ReserveSystemNetworkAddress_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

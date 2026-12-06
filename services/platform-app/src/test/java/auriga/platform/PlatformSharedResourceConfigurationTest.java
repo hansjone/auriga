@@ -52,6 +52,9 @@ class PlatformSharedResourceConfigurationTest {
     context()
         .withPropertyValues("auriga.workspace.shared-dsh.enabled=true")
         .withBean(SharedResourceResolution.class, () -> resources)
+        .withBean(
+            auriga.iam.api.PlatformSystemAgents.class,
+            () -> mock(auriga.iam.api.PlatformSystemAgents.class))
         .run(
             ctx -> {
               assertThat(ctx)

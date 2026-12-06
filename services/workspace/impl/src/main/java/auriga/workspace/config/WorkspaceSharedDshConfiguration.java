@@ -29,8 +29,13 @@ public class WorkspaceSharedDshConfiguration {
 
   @Bean
   SharedDshPlacements sharedDshPlacements(
-      WorkspaceStore store, Inputs inputs, SharedDshPlacements.EntryProbe entry, Clock clock) {
-    return new SharedDshPlacements(store, inputs, entry, clock);
+      WorkspaceStore store,
+      Inputs inputs,
+      SharedDshPlacements.EntryProbe entry,
+      Clock clock,
+      org.springframework.beans.factory.ObjectProvider<auriga.iam.api.PlatformSystemAgents>
+          agents) {
+    return new SharedDshPlacements(store, inputs, entry, clock, agents.getIfAvailable());
   }
 
   @Bean

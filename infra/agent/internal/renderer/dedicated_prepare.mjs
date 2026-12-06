@@ -261,8 +261,10 @@ export function createDedicatedPreparation({
       '/home/dsh/.host/.npmrc',
     ])
       if (files.existsSync(path)) fail();
-    sdk.initProfile(p.profile, []);
-    const manifest = json(p.profile + '/package.json');
+    const stockBundles = sdk.PROFILE_TEMPLATES.web?.bundles;
+    if (!stockBundles?.length) fail();
+    sdk.initProfile(p.profile, stockBundles);
+    let manifest = json(p.profile + '/package.json');
     if (
       Object.keys(manifest).some(
         (key) =>
@@ -283,6 +285,13 @@ export function createDedicatedPreparation({
       !Array.isArray(manifest.dsh.profile.bundles)
     )
       fail();
+    const stockNames = new Set(stockBundles);
+    const selected = manifest.dsh.profile.bundles.filter(
+      (name) => !stockNames.has(name),
+    );
+    const allBundles = [...stockBundles, ...selected];
+    if (canonical(manifest.dsh.profile.bundles) !== canonical(allBundles))
+      manifest = sdk.writeProfileBundles(p.profile, manifest, allBundles);
     const plugins = new Map(
       wanted
         .filter((row) => row.kind === 'plugin')
@@ -392,7 +401,6 @@ export function createDedicatedPreparation({
       }
       installed.set(name, directory);
     }
-    const selected = manifest.dsh.profile.bundles;
     if (
       new Set(selected).size !== selected.length ||
       selected.some((name) => !installed.has(name))
@@ -405,11 +413,12 @@ export function createDedicatedPreparation({
     );
     if (
       loaded.skippedBundles.length ||
-      loaded.layers.length !== selected.length ||
+      loaded.layers.length !== allBundles.length ||
       loaded.layers.some(
         (layer) =>
-          files.realpathSync(layer.packageDir) !==
-          installed.get(layer.packageName),
+          stockNames.has(layer.packageName)
+            ? !inside(files.realpathSync(posix.dirname(p.anchor)), files.realpathSync(layer.packageDir))
+            : files.realpathSync(layer.packageDir) !== installed.get(layer.packageName),
       )
     )
       fail();
@@ -421,7 +430,7 @@ export function createDedicatedPreparation({
       installAnchor: p.anchor,
       patchPath: p.profile + '/cordis.patch.yml',
       overlays: [],
-      startedBundles: loaded.layers.map((layer) => layer.packageName),
+      startedBundles: selected,
       packageManager: {
         command: execPath,
         args: [
@@ -438,7 +447,25 @@ export function createDedicatedPreparation({
         },
       },
     };
-    const patches = sdk.readProfilePatches('auriga-dedicated', context, loaded);
+    const native = loaded.layers.filter((layer) => stockNames.has(layer.packageName));
+    const nativeIds = new Set(
+      sdk.composeEntries(native.map((layer) => layer.patches)).map((row) => row.id),
+    );
+    const ownedIds = new Set([
+      'credentials', 'connection', 'webserver', 'tools', 'fs-sandbox',
+      'sandbox-policy', 'session-persistence-jsonl', 'storage-json',
+      'working-directory', 'skill-filesystem',
+    ]);
+    const patches = sdk.readProfilePatches('auriga-dedicated', context, {
+      ...loaded,
+      layers: loaded.layers.filter((layer) => !stockNames.has(layer.packageName)),
+      patches: loaded.patches.filter((patch) => {
+        if (!nativeIds.has(patch.id)) return true;
+        if (ownedIds.has(patch.id)) fail();
+        if (Object.keys(patch).some((key) => !['id', 'name', 'config', 'disabled'].includes(key))) fail();
+        return false;
+      }),
+    });
     const composed = sdk.composeEntries([[{ insert: baseline }], patches]);
     const resolved = normalizer.resolveDedicatedResourceProfile(
       baseline,

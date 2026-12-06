@@ -18,6 +18,7 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
     SkillFilesystem,
     { default: Manager },
     { Loader },
+    { createScope, scopeOf },
   ] = await Promise.all([
     load('cordis'),
     load('dsh-tools'),
@@ -27,6 +28,7 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
     load('dsh-skill-filesystem'),
     load('dsh-plugin-manager'),
     load('cordis-plugin-loader'),
+    load('dsh-scope'),
   ]);
   const ctx = new Context();
   t.after(async () => {
@@ -88,18 +90,30 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
     },
     receipt: () => ({ status: current ? 'ready' : 'failed' }),
   };
-  assert.equal(assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources), true);
+  const preset = createScope(ctx, {});
+  await preset.ctx.plugin(SkillFilesystem, {
+    providerName: 'standard-preset',
+    watch: false,
+    includeDefaultRoots: false,
+    customSkillDirs: [],
+  });
+  assert.equal(
+    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),
+    true,
+  );
   assert.equal(
     assertDedicatedProfile(
       ctx,
       { ...DEDICATED_PROFILE, shell: true },
       resources,
+      scopeOf,
     ),
     false,
   );
   const handler = createDedicatedProfileHandler({
     ctx,
     resources,
+    scopeOf,
     physicalInstanceId: '019a0000-0000-7000-8000-000000000001',
   });
   const response = () => ({
@@ -127,14 +141,17 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
   const conflict = ctx.plugin({ name: 'auriga-dsh-shared', apply() {} });
   await conflict;
   assert.equal(
-    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources),
+    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),
     false,
   );
   await conflict.dispose();
-  assert.equal(assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources), true);
+  assert.equal(
+    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),
+    true,
+  );
   await skills.dispose();
   assert.equal(
-    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources),
+    assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources, scopeOf),
     false,
   );
 });

@@ -127,12 +127,12 @@
 - **编排摘要**覆盖 render 的全部输入：`deploy-nas` 文件（排除 `*.md`、`test/` 中非镜像输入），`stack.env` 去掉 `AURIGA_IMAGE_*` 后的规范化内容，access 文件，collab-source 回执摘要。
 - **只换容器路径**（编排摘要不变时）第一版只对 edge 和 platform 开放：
   - edge：重建集合为 `edge`、`ai-relay`、`egress`、`panel-renew`、`network`；`panel-prepare` 是一次性准备任务，只换容器路径跳过它（它的输入属于编排摘要，变化时走完整启动）。network-broker（NATS 安装角色）不在只换容器路径内重建。edge 镜像变化时如果 broker 程序（`auriga-network-broker`）的产物摘要也变了，就走完整启动；否则 broker 继续用旧镜像，收据如实写明“混合版本：network-broker 仍为 r<旧序号>”。后续可把 broker 拆为独立镜像键 `AURIGA_IMAGE_NETWORK_BROKER` 再放开。
-  - platform：collab overlay 存在时走 `start-collab-network.sh` 的公开路径，不直接 `up --no-deps collab`。
+  - platform：collab overlay 存在时，切换途中以离线维护模式调用 `start-collab-network.sh`，不直接 `up --no-deps collab`。
   - 按公开启动逻辑重启 agent，恢复实例网络端点。
 - operator 镜像变化：只改 `stack.env` 并跑一次 preflight。
-- 其余情况（agent、bifrost 变化，编排变化，首装）一律走完整流程 `render` → `preflight` → `start`。
-- 切换后等待健康检查（`waitHealthy` 改为接受超时参数，默认 10 分钟）；冒烟用新的只读部署冒烟脚本（不用会默认报 PARTIAL 的 `smoke.sh`），可关闭。
-- 写入与 `load-images.sh` 等价的发行标记和 `versions.txt`，`status.sh` 正常显示。
+- 其余情况（agent、bifrost 变化，编排变化，首装）一律走完整流程 `render` → `preflight` → `start --network-offline`。
+- 切换后等待核心健康检查（默认 10 分钟）；冒烟用只读部署冒烟脚本，可关闭。核心健康后按 `server.install.messageNetwork` 自动恢复消息网络（显式 `maintenanceOffline` / `enabled:false` 优先；普通消息失败不挡核心，激活停机后核心恢复失败则部署失败）。只改站点意图、只切指针或仅 operator 也会同步消息意图。收据含 `messageNetwork` 六态与 `evidenceAt`。
+- 写入与 `load-images.sh` 等价的发行标记和 `versions.txt`，`status.sh` 显示消息网络状态。
 
 ### D8 自动回滚
 

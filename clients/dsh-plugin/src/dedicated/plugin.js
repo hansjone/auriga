@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { createPublicKey } from 'node:crypto';
 import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { createNetworkPreferences } from '../settings/network-preferences.js';
 import { canonical, fail } from '../shared/protocol.js';
 import { createSharedRuntime, placementBinding } from '../shared/runtime.js';
 import { createProductionSharedPorts } from '../shared/production-ports.js';
@@ -8,6 +10,11 @@ import { createSharedNodeTransport } from '../shared/node-transport.js';
 import { createSharedDownstream } from '../shared/downstream.js';
 import { loadHostSdk } from '../shared/host-sdk.js';
 import { createEnterpriseAdapter } from '../shared/enterprise.js';
+import { createSharedMessageManager } from '../shared/message-manager.js';
+import {
+  installSharedMessageJoinTool,
+  installSharedMessageTool,
+} from '../shared/message-tool.js';
 import {
   openSharedExecution,
   executionSession,
@@ -27,9 +34,10 @@ import {
 } from './profile.js';
 import { installDedicatedEnvironment } from './task-environment.js';
 import { createDedicatedHost } from './host.js';
-import { createDedicatedBrowser } from './browser.js';
+import { createDedicatedBrowser, dedicatedBrowserAssets } from './browser.js';
 import { createDedicatedNodeBridge } from './node-bridge.js';
 import { createDedicatedEnterprisePorts } from './enterprise-ports.js';
+import { resolveDedicatedSdkModule } from './profile-resolution.js';
 
 export const name = 'auriga-dsh-dedicated';
 export const inject = [
@@ -44,11 +52,17 @@ export const inject = [
   'pluginManager',
   'profileContext',
   'sessions',
+  'sessionController',
   'sessionPersistence',
+  'workspaceRegistry',
   'agents',
+  'agentPresets',
+  'agentDefaultModel',
+  'jobs',
   'llm',
 ];
 const audiences = ['auriga.shared.enterprise', 'auriga.shared.model'];
+const messageAudience = 'auriga.shared.message';
 const required = [
   'resolve',
   'register',
@@ -113,8 +127,9 @@ export async function apply(ctx, config) {
       'physicalInstanceId',
       'identityKeys',
       'capabilityKeys',
+      'messageTrust',
     ])
-      if (canonical(value[key]) !== canonical(initial[key]))
+      if (canonical(value[key] ?? null) !== canonical(initial[key] ?? null))
         fail('common.unavailable');
     return value;
   };
@@ -141,7 +156,10 @@ export async function apply(ctx, config) {
     host,
     browser,
     downstream,
+    messaging,
     closed = false,
+    networkAddressPending = false,
+    reserveNetworkAddress,
     timer;
   const close = async () => {
     if (closed) return;
@@ -150,6 +168,7 @@ export async function apply(ctx, config) {
     browser?.close();
     for (const detach of disposers.reverse()) detach?.();
     await host?.close();
+    await messaging?.close();
     await environment?.close();
     downstream?.close();
     runtime?.close();
@@ -167,7 +186,45 @@ export async function apply(ctx, config) {
       required.some((operation) => !healthy.operations.includes(operation))
     )
       fail('common.unavailable');
+    if (healthy.operations.includes('reserveSystemNetworkAddress')) {
+      reserveNetworkAddress = async () => {
+        if (closed || networkAddressPending) return;
+        networkAddressPending = true;
+        try {
+          const address = await bridge.call('reserveSystemNetworkAddress', {
+            binding,
+          });
+          reserveNetworkAddress = undefined;
+          ctx.logger?.info?.(
+            'Auriga dedicated system network address reserved',
+            address,
+          );
+        } catch (error) {
+          if (error?.code === 'common.not_found')
+            reserveNetworkAddress = undefined;
+        } finally {
+          networkAddressPending = false;
+        }
+      };
+    }
+    if (
+      initial.messageTrust &&
+      ['messageContext', 'send', 'receive'].every((op) =>
+        healthy.operations.includes(op),
+      )
+    ) {
+      try {
+        options.capabilityKeys[messageAudience] = keyMap(
+          initial.capabilityKeys?.[messageAudience],
+        );
+      } catch {
+        ctx.logger?.warn?.('Auriga dedicated message keys are unavailable');
+      }
+    }
     const sdk = await loadHostSdk();
+    const { scopeOf } = await import(
+      resolveDedicatedSdkModule('@deepseek-ai/dsh-scope')
+    );
     ports = createProductionSharedPorts(ctx, {
       settings,
       bridge,
@@ -175,8 +232,9 @@ export async function apply(ctx, config) {
       sdk,
       options,
       available: healthy.operations,
+      modelSelection: () => ctx.agentDefaultModel.currentSelection(),
       profileValidator: (context, expected) =>
-        assertDedicatedProfile(context, expected, resources),
+        assertDedicatedProfile(context, expected, resources, scopeOf),
     });
     // Pin *every* lookup/resolve, including native model/task request admission,
     // to the installation's complete unique member placement.
@@ -287,15 +345,39 @@ export async function apply(ctx, config) {
       ports: ports.downstream,
       sdk,
     });
-    disposers.push(
-      ctx.llm.registerAdapter(['auriga-shared'], downstream.adapter),
-    );
-    host = createDedicatedHost(ctx, { runtime, ports, binding, resources });
+    if (options.capabilityKeys[messageAudience]) {
+      messaging = createSharedMessageManager(ctx, { runtime, ports });
+      disposers.push(
+        installSharedMessageTool(ctx, { settings, send: downstream.send }),
+        installSharedMessageJoinTool(ctx, downstream.join),
+        ctx.on('agent/disposed', ({ agent }) => messaging.retire(agent)),
+      );
+      void messaging
+        .start()
+        .catch(() =>
+          ctx.logger?.warn?.(
+            'Auriga dedicated message receiving is unavailable',
+          ),
+        );
+    }
+    host = createDedicatedHost(ctx, {
+      runtime,
+      ports,
+      binding,
+      resources,
+      messaging,
+      networkPreferences:
+        typeof ctx.profileContext?.dir === 'string'
+          ? createNetworkPreferences(
+              join(ctx.profileContext.dir, 'auriga-settings'),
+            )
+          : undefined,
+    });
     browser = createDedicatedBrowser(ctx, {
       host,
       distIndex: config.distIndex,
     });
-    for (const path of ['/', '/index.html'])
+    for (const path of ['/', '/index.html', ...dedicatedBrowserAssets.keys()])
       disposers.push(
         ctx.webServer.register({
           kind: 'exact',
@@ -313,6 +395,7 @@ export async function apply(ctx, config) {
     const profile = createDedicatedProfileHandler({
       ctx,
       resources,
+      scopeOf,
       physicalInstanceId: binding.physicalInstanceId,
     });
     for (const path of [
@@ -336,6 +419,15 @@ export async function apply(ctx, config) {
       void resources.reconcile().catch(() => resources.invalidate());
     }, 1000);
     timer.unref?.();
+    if (reserveNetworkAddress) {
+      const retry = setInterval(() => {
+        if (reserveNetworkAddress) void reserveNetworkAddress();
+        else clearInterval(retry);
+      }, 5000);
+      retry.unref?.();
+      disposers.push(() => clearInterval(retry));
+      void reserveNetworkAddress();
+    }
     ctx.effect(() => close, 'auriga-dsh: dedicated lifetime');
   } catch (error) {
     await close();

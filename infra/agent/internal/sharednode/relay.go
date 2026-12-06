@@ -46,6 +46,8 @@ type Relay struct {
 	tokens map[string]*nodev1.SharedDshCapability
 	// Set only for a real installed broker transport, never advertised otherwise.
 	Message func(context.Context, string, json.RawMessage) (any, error)
+	// Uses only the current mutually authenticated NodeControl connection.
+	ReserveSystemNetworkAddress func(context.Context, *nodev1.SharedDshBinding) (string, string, error)
 	// Production joins SO_PEERCRED to the signed Engine execution on every call.
 	VerifyPeer func(context.Context, int, string) (string, error)
 	sources    map[string]messageSource
@@ -219,7 +221,34 @@ func (r *Relay) invoke(ctx context.Context, op string, raw []byte) (any, error) 
 		if r.Message != nil {
 			ops = append(ops, "messageContext", "send", "receive")
 		}
+		if r.ReserveSystemNetworkAddress != nil {
+			ops = append(ops, "reserveSystemNetworkAddress")
+		}
 		return map[string]any{"protocol": "auriga.shared.node.v1", "tenantId": r.Client.Settings.TenantID, "physicalInstanceId": r.Pool, "operations": ops}, nil
+	case "reserveSystemNetworkAddress":
+		if r.ReserveSystemNetworkAddress == nil {
+			return nil, errors.New("common.not_found")
+		}
+		var in struct{ Binding json.RawMessage }
+		b := new(nodev1.SharedDshBinding)
+		if json.Unmarshal(raw, &in) != nil || decode(in.Binding, b) != nil || r.binding(b) != nil {
+			return nil, errors.New("shared.binding_mismatch")
+		}
+		fence, ok := ctx.Value(executionFenceKey{}).(func() error)
+		if !ok || fence() != nil {
+			return nil, errors.New("shared.revoked")
+		}
+		address, role, err := r.ReserveSystemNetworkAddress(ctx, b)
+		if status.Code(err) == codes.PermissionDenied {
+			return nil, errors.New("common.forbidden")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err = fence(); err != nil {
+			return nil, err
+		}
+		return map[string]string{"systemAddress": address, "role": role}, nil
 	case "resolve":
 		var in struct {
 			Binding           json.RawMessage

@@ -163,7 +163,7 @@ test('ticket operations preserve raw lexical evidence before JSON parsing and en
   );
 });
 
-test('network registration comes from C and binds live session, epoch and revision', async (t) => {
+test('network registration comes from the shell and binds the client identity and peer', async (t) => {
   const f = fixture();
   await login(f);
   f.platform.config.network = { realm: '2' };
@@ -204,6 +204,7 @@ test('network registration comes from C and binds live session, epoch and revisi
     owner: peer.id,
     context: f.broker.guard(),
     registration,
+    installation: { realm: registration.realm },
     pending: new Map(),
     sources: new Map(),
     opening: Promise.resolve(),
@@ -213,12 +214,11 @@ test('network registration comes from C and binds live session, epoch and revisi
   proxy.network.links.set(peer.id, record);
   const message = {
     ...envelope(f.broker),
-    call: { operation: 'network_open', input: { executionContextId } },
+    call: { operation: 'network_open', input: {} },
   };
   const result = await proxy.call(message, peer.id);
   assert.deepEqual(result.output.body.registration, registration);
   assert.deepEqual(result.output.body.binding, {
-    executionContextId,
     shellEpoch: f.broker.epoch,
     revision: f.broker.revision,
   });
@@ -245,12 +245,14 @@ test('network registration comes from C and binds live session, epoch and revisi
         requestId: randomUUID(),
         call: {
           operation: 'network_open',
-          input: { executionContextId, tenant: registration.tenant },
+          input: { tenant: registration.tenant },
         },
       },
       peer.id,
     ),
   );
   proxy.host.drop(executionContextId);
+  assert.ok((await proxy.call(message, peer.id)).output);
+  proxy.host.disconnect(peer);
   assert.ok((await proxy.call(message, peer.id)).error);
 });

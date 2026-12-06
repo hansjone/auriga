@@ -44,6 +44,7 @@ export const DEDICATED_SDK_PACKAGES = Object.freeze(
 const names = new Set(DEDICATED_SDK_PACKAGES);
 export const DEDICATED_LAUNCHER_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-app-boot',
+  '@deepseek-ai/dsh-scope',
 ]);
 const resolutionNames = new Set([...names, ...DEDICATED_LAUNCHER_PACKAGES]);
 function denied() {

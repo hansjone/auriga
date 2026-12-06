@@ -96,9 +96,14 @@ func sharedResolveKey(expected *nodev1.SharedDshBinding, session string) string 
 }
 
 func (a *sharedWorkspaceAuthority) Check(ctx context.Context, binding map[string]any, session string) error {
+	_, err := a.RuntimeSession(ctx, binding, session)
+	return err
+}
+
+func (a *sharedWorkspaceAuthority) RuntimeSession(ctx context.Context, binding map[string]any, session string) (string, error) {
 	expected, err := sharedProtoBinding(binding)
 	if err != nil || expected.TenantId != a.tenant || !sharedUUID.MatchString(session) {
-		return errors.New("shared.binding_mismatch")
+		return "", errors.New("shared.binding_mismatch")
 	}
 	key := sharedResolveKey(expected, session)
 	now := time.Now()
@@ -109,15 +114,12 @@ func (a *sharedWorkspaceAuthority) Check(ctx context.Context, binding map[string
 	if hit, ok := a.resolveCache[key]; ok && now.Sub(hit.at) <= sharedResolveReuse {
 		result := hit.response
 		a.resolveMu.Unlock()
-		if result == nil || result.State != "ready" || result.AuthGeneration < 1 || !proto.Equal(result.Binding, expected) {
-			return errors.New("shared.revoked")
-		}
-		return nil
+		return checkedRuntimeSession(result, expected, session)
 	}
 	a.resolveMu.Unlock()
 	ctx, cancel, err := a.rpc.sessionContext(ctx, expected.TenantId)
 	if err != nil {
-		return errors.New("common.unavailable")
+		return "", errors.New("common.unavailable")
 	}
 	defer cancel()
 	result, err := a.client.ResolveSharedDsh(ctx, &workspacev1.ResolveSharedDshRequest{
@@ -128,13 +130,14 @@ func (a *sharedWorkspaceAuthority) Check(ctx context.Context, binding map[string
 		a.resolveMu.Lock()
 		delete(a.resolveCache, key)
 		a.resolveMu.Unlock()
-		return errors.New("common.unavailable")
+		return "", errors.New("common.unavailable")
 	}
-	if result == nil || result.State != "ready" || result.AuthGeneration < 1 || !proto.Equal(result.Binding, expected) {
+	runtimeSession, err := checkedRuntimeSession(result, expected, session)
+	if err != nil {
 		a.resolveMu.Lock()
 		delete(a.resolveCache, key)
 		a.resolveMu.Unlock()
-		return errors.New("shared.revoked")
+		return "", err
 	}
 	a.resolveMu.Lock()
 	stored := time.Now()
@@ -145,7 +148,21 @@ func (a *sharedWorkspaceAuthority) Check(ctx context.Context, binding map[string
 	}
 	a.resolveCache[key] = sharedResolveHit{at: stored, response: proto.Clone(result).(*workspacev1.ResolveSharedDshResponse)}
 	a.resolveMu.Unlock()
-	return nil
+	return runtimeSession, nil
+}
+
+func checkedRuntimeSession(result *workspacev1.ResolveSharedDshResponse, expected *nodev1.SharedDshBinding, session string) (string, error) {
+	if result == nil || result.State != "ready" || result.AuthGeneration < 1 ||
+		!proto.Equal(result.Binding, expected) {
+		return "", errors.New("shared.revoked")
+	}
+	if id := result.RuntimeSessionId; id != "" {
+		if expected.Mode != nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED || !sharedUUID.MatchString(id) || id == session {
+			return "", errors.New("shared.binding_mismatch")
+		}
+		return id, nil
+	}
+	return session, nil
 }
 
 func (a *sharedWorkspaceAuthority) Watch(ctx context.Context, binding map[string]any, session string, revoke context.CancelFunc) (func(), error) {

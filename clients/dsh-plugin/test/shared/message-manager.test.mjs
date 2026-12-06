@@ -23,17 +23,22 @@ function setup(t, options = {}) {
   return { ...f, manager, preferenceStore, runtime };
 }
 
-test('member status bootstraps address with receive false; one explicit persisted opt-in drives real durable inbox', async (t) => {
+test('automatic registration keeps receiving off until one persisted opt-in drives the inbox', async (t) => {
   const f = setup(t);
   await f.manager.start();
+  const address = await f.manager.register(f.binding);
+  assert.match(address, /^aur1/);
+  assert.deepEqual(f.requests, []);
   const before = await f.manager.status(f.binding);
-  assert.match(before.address, /^aur1/);
+  assert.equal(before.address, address);
   assert.equal(before.receiveEnabled, false);
+  assert.equal(f.manager.isReceiveReady(), false);
   await f.manager.pump();
   assert.deepEqual(f.requests, []);
   const enabled = await f.manager.setReceive(f.binding, true);
   assert.equal(enabled.receiveEnabled, true);
   assert.equal(enabled.pending, false);
+  assert.equal(f.manager.isReceiveReady(), true);
   assert.equal(
     f.preferenceStore.snapshot().entries[f.binding.sessionId].enabled,
     true,
@@ -46,6 +51,27 @@ test('member status bootstraps address with receive false; one explicit persiste
   assert.equal(
     f.requests.filter((frame) => frame.type === 'receive_set').length,
     1,
+  );
+});
+
+test('a successful inbox observation clears a transient open failure', async (t) => {
+  const f = setup(t);
+  const open = f.ports.openMessageInbox;
+  f.ports.openMessageInbox = async () => {
+    throw Object.assign(new Error('outage'), { code: 'common.unavailable' });
+  };
+  await assert.rejects(f.manager.status(f.binding), {
+    code: 'common.unavailable',
+  });
+  f.ports.openMessageInbox = open;
+
+  const recovered = await f.manager.status(f.binding);
+  assert.equal(recovered.available, true);
+  assert.equal(recovered.lastError, null);
+  assert.equal(recovered.receiveEnabled, false);
+  assert.equal(
+    (await f.manager.setReceive(f.binding, true)).receiveEnabled,
+    true,
   );
 });
 

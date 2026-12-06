@@ -233,6 +233,13 @@ func NewGateway(cfg Config, sessions SessionStore, routes RouteStore, tickets Ti
 			portal.sharedPlacement = &sharedPortalPlacement{parentDomain: cfg.Access.InstanceParentDomain()}
 		}
 		g.adminStatic = newAccessSPAFileServer(cfg.Static.AdminRoot, cfg.Access.Mode(), staticCache)
+		if admin, ok := g.adminStatic.(*spaFileServer); ok && cfg.SharedDsh != nil {
+			portal := cfg.Access.PortalOrigin()
+			admin.sharedPlacement = &sharedPortalPlacement{
+				parentDomain: cfg.Access.InstanceParentDomain(),
+				portalOrigin: portal.Scheme + "://" + originAuthority(portal),
+			}
+		}
 		for _, handler := range []http.Handler{g.portalStatic, g.adminStatic} {
 			if site, ok := handler.(*spaFileServer); ok {
 				site.loginPreference = cfg.LoginPreference

@@ -235,6 +235,52 @@ func TestNetworkKeysAccessMatrix(t *testing.T) {
 	}
 }
 
+func TestNetworkV2KeysAndPublicControlRoutes(t *testing.T) {
+	const keys = "/api/collab/v2/network/keys"
+	const controls = "/api/collab/v2/network/bootstrap/controls"
+	seen := make(chan *http.Request, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Clone(context.Background())
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	g, addresses, _ := accessFixtureConfigured(t, true, http.NotFoundHandler(), func(c *Config, _ map[string]any) {
+		c.Upstreams["collab"] = server.URL
+		c.CollabHop.AllowLoopbackHTTP = true
+	})
+	closeAIAdminTransports(t, g)
+	for _, test := range []struct {
+		method, path, authorization, forwarded string
+		status                                 int
+	}{
+		{"GET", controls, "Bearer device", "", 200},
+		{"GET", keys, "Bearer device", "Bearer device", 200},
+		{"GET", keys + "/announcement", "Bearer device", "Bearer device", 200},
+		{"GET", keys, "", "", 401},
+		{"GET", controls + "?realm=1", "", "", 400},
+		{"POST", controls, "", "", 405},
+		{"GET", "/api/collab/v2/network/projections/protocol", "Bearer device", "", 404},
+	} {
+		headers := http.Header{}
+		if test.authorization != "" {
+			headers.Set("Authorization", test.authorization)
+		}
+		status, _, _ := aiAdminRequest(t, g, addresses, "portal", test.method, test.path, headers)
+		if status != test.status {
+			t.Fatalf("%s %s: got %d, want %d", test.method, test.path, status, test.status)
+		}
+		if status == 200 {
+			request := <-seen
+			if request.URL.Path != test.path || request.Header.Get("Authorization") != test.forwarded {
+				t.Fatal("unexpected upstream request")
+			}
+		}
+	}
+	if len(seen) != 0 {
+		t.Fatal("a rejected request reached Collab")
+	}
+}
+
 func TestNetworkKeysConfiguration(t *testing.T) {
 	pki, other := createAccessPKI(t), createAccessPKI(t)
 	badCA := filepath.Join(t.TempDir(), "bad-ca.pem")

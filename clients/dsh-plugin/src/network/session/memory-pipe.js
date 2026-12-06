@@ -9,7 +9,7 @@ import { pubWireBytes } from '../transport/limits.js';
  * stand-in for NatsTransport in closed-loop tests (no real WSS).
  *
  * @typedef {{
- *   send(payload: Uint8Array): Promise<void>,
+ *   send(payload: Uint8Array, hostSessionId?: string): Promise<void>,
  *   onMessage(handler: (payload: Uint8Array, epoch: number) => void): () => void,
  *   stop(): Promise<void>,
  *   get state(): string,

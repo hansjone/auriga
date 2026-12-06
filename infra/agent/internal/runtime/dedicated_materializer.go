@@ -96,8 +96,15 @@ func (m *PoolMaterializer) publishDedicatedIntent(ctx context.Context, pool, roo
 	if before.Pending != "" && before.Pending != digest {
 		return fmt.Errorf("dedicated resource transaction superseded while pending")
 	}
-	_, file, err := m.dedicatedPaths(pool)
+	cache, file, err := m.dedicatedPaths(pool)
 	if err != nil {
+		return err
+	}
+	// The helper bind-mounts the cache even when no optional resources are selected.
+	if err = storage.CheckNoSymlink(m.Layout.Root, cache); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(cache, 0755); err != nil {
 		return err
 	}
 	if err = storage.CheckNoSymlink(m.Layout.Root, file); err != nil {
@@ -169,6 +176,28 @@ func (m *PoolMaterializer) DedicatedIntent(pool string, view *nodev1.SharedDshRe
 		return "", "", fmt.Errorf("dedicated intent view mismatch")
 	}
 	return cache, state.DedicatedIntent, nil
+}
+
+// Advance only the binding of a closed initial preparation. Keep all resource
+// watermarks and require Verify to publish the authenticated new view as usual.
+func (m *PoolMaterializer) rebindInitialDedicated(aborted dedicatedLaunchState, next *nodev1.SharedDshBinding) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	root, _, err := m.paths(next.PhysicalInstanceId)
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(root, "state.json")
+	var state poolResourceState
+	if err = unifiedRead(file, &state); err != nil {
+		return err
+	}
+	bindingMatches := proto.Equal(state.Dedicated, aborted.Binding) || proto.Equal(state.Dedicated, next)
+	if state.SchemaVersion != 1 || state.Tenant != next.TenantId || state.Pool != next.PhysicalInstanceId || state.Pending != "" || state.DedicatedIntent != aborted.IntentDigest || !bindingMatches {
+		return fmt.Errorf("initial preparation resource ledger changed")
+	}
+	state.Dedicated = next
+	return unifiedAtomic(file, state)
 }
 
 func (m *PoolMaterializer) exposeDedicatedResource(pool, root, kind, name, description, manifestDigest, artifactDigest string, manifest, payload []byte) error {

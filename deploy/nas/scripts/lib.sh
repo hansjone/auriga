@@ -601,6 +601,20 @@ managed_identity_available() (
   cmp -s "$_identity_source/network-platform/managed-network.json" "$_identity_file"
 )
 
+message_network_site_mode() {
+  python3 - "$AURIGA_DATA_ROOT/config/message-network/intent.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    intent = json.load(file)
+if intent.get("maintenanceOffline"):
+    print("maintenance")
+elif intent.get("enabledConfigured") and not intent.get("enabled"):
+    print("disabled")
+else:
+    print("enabled")
+PY
+}
+
 run_compose() (
   _shared_phase=
   case "${1:-}" in
@@ -663,7 +677,7 @@ run_compose() (
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ]; then
     if [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then set -- -f "$NAS_ROOT/collab-compose.yml" "$@"; fi
     case "${AURIGA_COLLAB_RENEW_ENABLED:-false}" in
-      true) set -- --profile collab-renew "$@" ;;
+      true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ]; then set -- --profile collab-renew "$@"; fi ;;
       false) ;;
       *) printf '%s\n' 'message_network=degraded invalid collab renewal flag' >&2
          if collab_snapshot_required "$@"; then return 1; fi ;;
@@ -765,7 +779,7 @@ EOF
   esac
   if [ "$_collab" = 1 ]; then
     case "${AURIGA_COLLAB_RENEW_ENABLED:-false}" in
-      true) set -- --profile collab-renew "$@" ;;
+      true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ]; then set -- --profile collab-renew "$@"; fi ;;
       false) ;;
       *) printf '%s\n' 'message_network=degraded invalid collab renewal flag' >&2
          if collab_snapshot_required "$@"; then return 1; fi ;;

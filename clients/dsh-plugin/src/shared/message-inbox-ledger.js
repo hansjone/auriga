@@ -140,21 +140,68 @@ export async function openSharedInboxLedger({
     if (closed || failed) fail('common.unavailable');
     if (!reducing) assertCurrent();
   };
+  const unusedMailbox =
+    mailbox.receiveEnabled === false &&
+    mailbox.receiveVersion === '1' &&
+    mailbox.headSeq === '0' &&
+    mailbox.committedCursor === '0';
   try {
     const saved = await handle.load();
     current();
-    if (saved !== undefined) state = check(saved);
-    else {
+    if (saved !== undefined) {
+      if (canonical(saved.authority) === canonical(authority)) {
+        state = check(saved);
+      } else {
+        const previous = saved.authority;
+        const durable = saved.state?.durable;
+        const local = registration.local;
+        const receive = durable?.receive?.[local];
+        const matchingReceive = receive
+          ? Object.keys(durable.receive).length === 1 &&
+            receive.enabled === mailbox.receiveEnabled &&
+            receive.version === mailbox.receiveVersion &&
+            receive.pending === null
+          : unusedMailbox && Object.keys(durable?.receive ?? {}).length === 0;
+        // Reattach a proven empty mailbox, including its confirmed receive
+        // setting. Delivery or ambiguous state still needs the original proof.
+        if (
+          !matchingReceive ||
+          mailbox.headSeq !== '0' ||
+          mailbox.committedCursor !== '0' ||
+          !previous?.connection ||
+          !u64(previous.connection.epoch) ||
+          BigInt(previous.connection.epoch) >= BigInt(connection.epoch) ||
+          previous.connection.bootId === connection.bootId ||
+          durable?.resumeCursor !== '0' ||
+          ['submissions', 'inbound', 'terminal'].some(
+            (key) => !durable[key] || Object.keys(durable[key]).length > 0,
+          ) ||
+          !previous.native?.bindingId ||
+          saved.state?.bindings?.[local]?.bindingId !==
+            previous.native.bindingId ||
+          canonical({
+            ...previous,
+            native: { ...previous.native, bindingId: native.bindingId },
+            connection: {
+              ...previous.connection,
+              epoch: connection.epoch,
+              bootId: connection.bootId,
+              channelNonce: connection.channelNonce,
+            },
+          }) !== canonical(authority)
+        )
+          fail('common.unavailable');
+        const draft = copy(saved);
+        draft.authority = authority;
+        draft.state.bindings[local].bindingId = native.bindingId;
+        state = check(draft);
+        await handle.commit(state);
+        current();
+      }
+    } else {
       // A missing cache cannot erase an accepted message or advance a cursor.
       // Initialize only from a proven unused, never-enabled platform mailbox.
-      if (
-        !mailbox ||
-        mailbox.receiveEnabled !== false ||
-        mailbox.receiveVersion !== '1' ||
-        mailbox.headSeq !== '0' ||
-        mailbox.committedCursor !== '0'
-      )
-        fail('common.unavailable');
+      if (!unusedMailbox) fail('common.unavailable');
       const local = registration.local;
       state = check({
         version: 1,

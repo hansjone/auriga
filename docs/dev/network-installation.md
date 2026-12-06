@@ -1,9 +1,13 @@
-# 本地交付 network 安装配置
+# 桌面消息网络配置
 
-安装者沿现有 [本机登录契约](../../contracts/plugin/local-login.md) 向 loader row
-交付 `config.connect.network={realm,wssUrl,roots}`。默认安装仍无 network，通信保持
-unconfigured。本工具只生成公开配置，不登录、不请求远端、不修改 DSH 或安装信任。
-工具通过不代表 compose/NAS/Beta 已接好 collab，也不代表真实设备已完成签名 READY。
+通用桌面包在已绑定的 HTTPS 平台上完成现有登录和设备批准后，由私有 Shell broker
+调用 `GET /api/iam/v1/network/config`。broker 核对当前设备、租户和同源 WSS 入口，
+固定该站点租户首次取得的公开根、realm 与入口，再复用现有节点登记、取票和严格 READY。
+退出或切换设备身份后，旧请求结果失效。配置缺失或消息网络不可用时，现有平台登录可继续使用。
+
+以下为既有受信本地材料交付路径。安装者沿 [本机登录契约](../../contracts/plugin/local-login.md)
+向 loader row 交付 `config.connect.network={realm,wssUrl,roots}`。显式安装配置仍由
+现有流程使用。导出工具只处理公开配置，消息连接和签名 READY 通过实际客户端验证。
 
 真实 Agent 发送还依赖 IAM 来源权威的有效期配置。公开 Compose 与 NAS 配方显式设置
 `AURIGA_IAM_NETWORK_SOURCE_MAX_SECONDS=3600` 和

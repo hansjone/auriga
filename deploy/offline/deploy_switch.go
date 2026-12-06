@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -491,17 +492,13 @@ func (ops siteOps) siteCollabNetwork() func(s state) error {
 	return startCollabNetworkOffline
 }
 
-// startCollabNetworkOffline 与 start.sh --network-offline 末尾相同：以消息网络离线维护模式运行
-// start-collab-network.sh（暂停调度、停掉 collab/network/network-broker）。部署的完整启动一律
-// --network-offline，只换容器保持同样的结束状态；消息网络由运营者按 nas-network-renewal 说明恢复。
-func startCollabNetworkOffline(s state) error {
-	env := []string{"AURIGA_DATA_ROOT=" + s.Data, "NAS_ROOT=" + filepath.Join(s.Package, "deploy-nas"),
-		"STACK_ENV=" + filepath.Join(s.Data, "stack.env"), "AURIGA_MESSAGE_NETWORK_OFFLINE=1"}
-	return command(os.Stdin, os.Stdout, env, "sh", filepath.Join(s.Package, "deploy-nas/scripts/start-collab-network.sh"))
+// startRecord 按 plan 切换到历史记录 r：先把 r 的镜像写进 stack.env、原子保存 state，再按路径启动。
+// 完整启动与只换容器在切换途中保持消息网络维护离线；核心健康后按站点意图自动恢复。
+func startRecord(ops siteOps, s *state, r *deployRecord, timeout time.Duration, plan switchPlan) error {
+	return startRecordWithReceipt(ops, s, r, timeout, plan, nil, nil)
 }
 
-// startRecord 按 plan 切换到历史记录 r：先把 r 的镜像写进 stack.env、原子保存 state，再按路径启动。
-func startRecord(ops siteOps, s *state, r *deployRecord, timeout time.Duration, plan switchPlan) error {
+func startRecordWithReceipt(ops siteOps, s *state, r *deployRecord, timeout time.Duration, plan switchPlan, rc *siteReceipt, w io.Writer) error {
 	if err := updateStackEnv(s.Data, r.Images); err != nil {
 		return err
 	}
@@ -519,27 +516,38 @@ func startRecord(ops siteOps, s *state, r *deployRecord, timeout time.Duration, 
 		}
 		return nil
 	}
+	needHealth := false
 	switch plan.Mode {
 	case switchModeOperator:
 		if err := ops.nas(*s, "preflight"); err != nil {
 			return fmt.Errorf("preflight 失败：%w", err)
 		}
-		return done()
 	case switchModePointer:
-		return done()
+		// 仅切指针也要处理站点消息意图（例如维护开关）。
 	case switchModeContainers:
 		if err := recreateContainers(ops, *s, plan, timeout); err != nil {
 			return err
 		}
+		needHealth = true
 	default:
 		for _, step := range [][]string{{"render"}, {"preflight"}, {"start", "--network-offline"}} {
 			if err := ops.nas(*s, step[0], step[1:]...); err != nil {
 				return fmt.Errorf("%s 失败：%w", step[0], err)
 			}
 		}
+		needHealth = true
 	}
-	if err := ops.health(*s, timeout); err != nil {
-		return fmt.Errorf("健康检查失败：%w", err)
+	if needHealth {
+		if err := ops.health(*s, timeout); err != nil {
+			return fmt.Errorf("健康检查失败：%w", err)
+		}
+	}
+	out := w
+	if out == nil {
+		out = os.Stdout
+	}
+	if err := applyMessageNetworkAfterCore(ops, *s, ops.siteCfg, rc, out); err != nil {
+		return fmt.Errorf("消息网络激活后核心恢复失败：%w", err)
 	}
 	return done()
 }

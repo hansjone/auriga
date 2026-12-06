@@ -84,6 +84,7 @@ export function mapSendReceipt(receipt) {
  *
  * @param {{
  * ledger: Ledger,
+ * ensureSource?: (execution:ExecutionContext|undefined)=>Promise<void>,
  * localAddress: (local: string) => Address,
  * sourceFor: (source: { hostSessionId: string, address: Address }) => SourceAuthorization|Promise<SourceAuthorization>,
  * resolveTarget: (target: { realm: string, node: string, local: string }) => Address|null|Promise<Address|null>,
@@ -94,6 +95,7 @@ export function mapSendReceipt(receipt) {
  */
 export function createAgentSendTool({
   ledger,
+  ensureSource,
   localAddress,
   sourceFor,
   resolveTarget,
@@ -289,8 +291,6 @@ export function createAgentSendTool({
     const data = /** @type {AgentSendToolInput} */ (snapshot);
     if (Buffer.byteLength(JSON.stringify(data.body)) > encoding.maxBodyBytes)
       throw new HostSeamError('network.quota_exceeded');
-    sourceStage('source_address');
-    const source = sourceAddress(exec);
     sourceStage('target_address');
     const target = parseAddressText(data.target, ledger.identity.realm);
     if (target.node === '0')
@@ -300,6 +300,9 @@ export function createAgentSendTool({
           : 'network.group_not_available',
       );
     const firstContact = target.local === '0';
+    if (!firstContact) await ensureSource?.(exec);
+    sourceStage('source_address');
+    const source = sourceAddress(exec);
     const auth = await authorize(source, firstContact, 'initial');
     sourceStage('initial_source_fence');
     assertSameSource(exec, source);

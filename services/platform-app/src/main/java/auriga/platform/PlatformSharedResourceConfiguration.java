@@ -1,8 +1,11 @@
 package auriga.platform;
 
+import auriga.common.error.AurigaException;
+import auriga.common.error.CommonErrors;
 import auriga.contracts.node.v1.SharedDshBinding;
 import auriga.contracts.node.v1.SharedDshResourceView;
 import auriga.contracts.workspace.v1.GetSharedDshResourceSnapshotResponse;
+import auriga.iam.api.PlatformSystemAgents;
 import auriga.resource.api.SharedResourceResolution;
 import auriga.workspace.api.SharedDshAuthority.ResourceInputs;
 import auriga.workspace.api.SharedDshRuntimeResources;
@@ -18,9 +21,10 @@ import org.springframework.context.annotation.Configuration;
 @ConditionalOnProperty(name = "auriga.workspace.shared-dsh.enabled", havingValue = "true")
 public class PlatformSharedResourceConfiguration {
   @Bean
-  SharedDshRuntimeResources combinedSharedRuntimeResources(SharedResourceResolution resources) {
+  SharedDshRuntimeResources combinedSharedRuntimeResources(
+      SharedResourceResolution resources, PlatformSystemAgents agents) {
     return binding -> {
-      var snapshot = resources.snapshot(binding);
+      var snapshot = snapshot(resources, agents, binding);
       return GetSharedDshResourceSnapshotResponse.newBuilder()
           .setView(snapshot.view())
           .addAllResources(snapshot.resources())
@@ -30,17 +34,31 @@ public class PlatformSharedResourceConfiguration {
   }
 
   @Bean
-  ResourceInputs combinedSharedResourceInputs(SharedResourceResolution resources) {
+  ResourceInputs combinedSharedResourceInputs(
+      SharedResourceResolution resources, PlatformSystemAgents agents) {
     return new ResourceInputs() {
       @Override
       public String authorizationSetDigest(UUID tenant, UUID member) {
-        return resources.authorizationSetDigest(tenant, member);
+        return agents.find(member) == null
+            ? resources.authorizationSetDigest(tenant, member)
+            : resources.systemAuthorizationSetDigest(tenant);
       }
 
       @Override
       public SharedDshResourceView resourceView(SharedDshBinding binding) {
-        return resources.snapshot(binding).view();
+        return snapshot(resources, agents, binding).view();
       }
     };
+  }
+
+  private static SharedResourceResolution.Snapshot snapshot(
+      SharedResourceResolution resources, PlatformSystemAgents agents, SharedDshBinding binding) {
+    var agent = agents.find(UUID.fromString(binding.getMemberId()));
+    if (agent == null) return resources.snapshot(binding);
+    if (agent.placement() == null
+        || !agent.placement().toString().equals(binding.getPlacementId())
+        || !agent.instance().toString().equals(binding.getPhysicalInstanceId()))
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return resources.systemSnapshot(binding);
   }
 }

@@ -40,6 +40,18 @@ type SharedEntryAuthority interface {
 	// Watch must cancel on revoke, expiry or loss of authority; subscribe BEFORE the final Check.
 	Watch(context.Context, map[string]any, string, context.CancelFunc) (func(), error)
 }
+
+type sharedRuntimeSessionAuthority interface {
+	RuntimeSession(context.Context, map[string]any, string) (string, error)
+}
+
+func resolveSharedRuntimeSession(ctx context.Context, authority SharedEntryAuthority, binding map[string]any, session string) (string, error) {
+	if live, ok := authority.(sharedRuntimeSessionAuthority); ok {
+		return live.RuntimeSession(ctx, binding, session)
+	}
+	return session, authority.Check(ctx, binding, session)
+}
+
 type SharedEntry struct {
 	Authority   SharedEntryAuthority
 	Store       SharedEntryStore
@@ -86,6 +98,9 @@ func sharedError(w http.ResponseWriter, r *http.Request, err error) {
 		case "common.conflict":
 			code = err.Error()
 			status = 409
+		case "shared.legacy_migration_required":
+			code = err.Error()
+			status = http.StatusGone
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -117,7 +132,8 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 			sharedError(w, r, errors.New("shared.binding_mismatch"))
 			return true
 		}
-		return false
+		sharedError(w, r, errors.New("shared.legacy_migration_required"))
+		return true
 	}
 	if e.Store == nil || len(e.TicketKeys) == 0 || len(e.IdentityKey) != ed25519.PrivateKeySize {
 		sharedError(w, r, nil)
@@ -148,23 +164,28 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 		}
 		// Cross-origin JSON exchange is allowed only from the installation portal.
 		portal := g.instanceTarget(r, id).Origin
+		admin := ""
 		if g.Cfg.Access.Valid() {
 			o := g.Cfg.Access.PortalOrigin()
 			portal = o.Scheme + "://" + originAuthority(o)
+			o = g.Cfg.Access.AdminOrigin()
+			admin = o.Scheme + "://" + originAuthority(o)
 		}
+		origin := r.Header.Get("Origin")
+		adminExchange := origin != "" && origin == admin && admin != portal
 		// A path-mode instance shares the portal origin, including the public alias
 		// verified by the trusted link proxy (for example a domain in front of an IP site).
 		if origin := r.Header.Get("Origin"); origin != "" && origin != target.Origin && !g.trustedPathAliasOrigin(r, target) {
-			if len(r.Header.Values("Origin")) != 1 || origin != portal {
+			if len(r.Header.Values("Origin")) != 1 || (origin != portal && !adminExchange) {
 				sharedError(w, r, errors.New("shared.binding_mismatch"))
 				return true
 			}
-			w.Header().Set("Access-Control-Allow-Origin", portal)
+			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Add("Vary", "Origin")
 		}
 		if r.Method == "OPTIONS" {
-			if r.Header.Get("Origin") != portal || r.Header.Get("Access-Control-Request-Method") != "POST" || strings.ToLower(r.Header.Get("Access-Control-Request-Headers")) != "content-type" {
+			if (origin != portal && !adminExchange) || r.Header.Get("Access-Control-Request-Method") != "POST" || strings.ToLower(r.Header.Get("Access-Control-Request-Headers")) != "content-type" {
 				sharedError(w, r, errors.New("common.validation_failed"))
 				return true
 			}
@@ -174,7 +195,7 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 			w.WriteHeader(204)
 			return true
 		}
-		e.exchange(w, r, id, target, g.requestSecureCookies(r), g.Now())
+		e.exchangeEntry(w, r, id, target, g.requestSecureCookies(r), g.Now(), adminExchange)
 		return true
 	}
 	if err = g.checkUpgradeOriginInstance(r, id); err != nil {
@@ -203,12 +224,13 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 		return true
 	}
 	defer stop()
-	if err = e.Authority.Check(ctx, b.Binding, b.PlatformSessionID); err != nil || ctx.Err() != nil {
+	runtimeSession, err := resolveSharedRuntimeSession(ctx, e.Authority, b.Binding, b.PlatformSessionID)
+	if err != nil || ctx.Err() != nil {
 		sharedError(w, r, err)
 		return true
 	}
 	now := g.Now().Unix()
-	claims := map[string]any{"schemaVersion": 2, "issuer": "auriga.edge", "audience": "auriga.shared.ingress", "binding": b.Binding, "platformSessionId": b.PlatformSessionID, "method": r.Method, "canonicalPath": canonical, "issuedAt": now, "expiresAt": now + 60, "jti": sharedJTI()}
+	claims := map[string]any{"schemaVersion": 2, "issuer": "auriga.edge", "audience": "auriga.shared.ingress", "binding": b.Binding, "platformSessionId": runtimeSession, "method": r.Method, "canonicalPath": canonical, "issuedAt": now, "expiresAt": now + 60, "jti": sharedJTI()}
 	token, err := sharedSign(claims, e.IdentityKid, e.IdentityKey)
 	if err != nil {
 		sharedError(w, r, err)
@@ -259,6 +281,10 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 	return true
 }
 func (e *SharedEntry) exchange(w http.ResponseWriter, r *http.Request, id string, target InstanceTarget, secure bool, now time.Time) {
+	e.exchangeEntry(w, r, id, target, secure, now, false)
+}
+
+func (e *SharedEntry) exchangeEntry(w http.ResponseWriter, r *http.Request, id string, target InstanceTarget, secure bool, now time.Time, adminOrigin bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(code string) { sharedError(w, r, errors.New(code)) }
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -309,8 +335,13 @@ func (e *SharedEntry) exchange(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	sid := sharedString(c["platformSessionId"])
-	if err = e.Authority.Check(r.Context(), b, sid); err != nil {
+	runtimeSession, err := resolveSharedRuntimeSession(r.Context(), e.Authority, b, sid)
+	if err != nil {
 		sharedError(w, r, err)
+		return
+	}
+	if adminOrigin && runtimeSession == sid {
+		fail("shared.binding_mismatch")
 		return
 	}
 	cookie, err := randomID(32)

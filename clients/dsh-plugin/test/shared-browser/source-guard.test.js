@@ -27,6 +27,7 @@ const operations = JSON.parse(
 const broker = { ...inventory, migrationState: 'broker', calls: [] };
 const files = readPluginSources();
 const bootstrap = 'shared-browser/bootstrap.js';
+const panel = 'shared-browser/message-panel.js';
 const native = 'shared-browser/native.js';
 const handler = 'shared-browser/plugin.js';
 const check = (sources) => checkPlatformMigration(broker, operations, sources);
@@ -36,7 +37,7 @@ test('AUTH-K recognizes only the actual fixed native browser composition while a
   assert.doesNotThrow(() =>
     check({
       ...files,
-      [bootstrap]: files[bootstrap].replace("'消息接收'", "'本人消息接收'"),
+      [panel]: files[panel].replace("'消息接收'", "'本人消息接收'"),
     }),
   );
   assert.doesNotThrow(() =>
@@ -47,7 +48,7 @@ test('AUTH-K recognizes only the actual fixed native browser composition while a
         '\n// token / cookie words in a comment are not a transport\n',
     }),
   );
-  for (const companion of [native, handler]) {
+  for (const companion of [native, handler, panel]) {
     const missing = { ...files };
     delete missing[companion];
     assert.throws(() => check(missing), /shared browser/);
@@ -123,11 +124,6 @@ test('AUTH-K browser mutations cannot add another origin, owner URL, dynamic end
       "send('rpc', channel, endpoint, payload, signal)",
       "send('rpc', channel, payload.endpoint, payload, signal)",
     ],
-    [
-      'unknown message method',
-      "read('messagingSessions'",
-      "read('credentials'",
-    ],
     ['owner host claim', 'ownsHost: false', 'ownsHost: true'],
     [
       'capture service token',
@@ -147,6 +143,19 @@ test('AUTH-K browser mutations cannot add another origin, owner URL, dynamic end
         /shared browser/,
       );
     });
+});
+
+test('AUTH-K message panel cannot address an unlisted method', () => {
+  const before = "read('messagingSessions'";
+  assert.ok(files[panel].includes(before));
+  assert.throws(
+    () =>
+      check({
+        ...files,
+        [panel]: files[panel].replace(before, "read('credentials'"),
+      }),
+    /shared browser/,
+  );
 });
 
 test('AUTH-K browser allowance has no filename, function-name or extra-transport exemption', () => {

@@ -37,6 +37,8 @@ import PoolDetailView from './views/models/PoolDetailView.vue';
 import KeysView from './views/models/KeysView.vue';
 import UsageView from './views/models/UsageView.vue';
 import { navigation } from './admin/navigation';
+import { adminApi } from './admin/api';
+import { isApiError } from '@auriga/shared';
 
 import AlertsView from './views/ops/AlertsView.vue';
 import NotificationsView from './views/ops/NotificationsView.vue';
@@ -47,6 +49,7 @@ const existing = new Set([
   '/security/egress',
   '/security/credentials',
   '/runtime/devices',
+  '/runtime/headquarters',
   '/runtime/maintenance',
   '/ops/upgrades',
   '/ops/backups',
@@ -150,6 +153,20 @@ export const router = createRouter({
           }),
         },
         { path: 'runtime/devices', component: DevicesView },
+        {
+          path: 'runtime/headquarters',
+          component: () => import('./views/HeadquartersView.vue'),
+          beforeEnter: async (to) => {
+            try {
+              await adminApi.headquartersAccess();
+              return true;
+            } catch (error) {
+              if (isApiError(error) && error.status === 401)
+                return { path: '/login', query: { returnTo: to.fullPath } };
+              return '/overview';
+            }
+          },
+        },
         {
           path: 'runtime/maintenance',
           component: () => import('./views/MaintenanceView.vue'),

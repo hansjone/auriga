@@ -120,6 +120,7 @@ func placementBrowserOperation(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet:
 		return r.URL.Path == "/api/workspace/v1/me/placement" ||
+			r.URL.Path == "/api/workspace/v1/admin/headquarters/access" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-capacity" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-capacity-status" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-maintenance-impacts" ||
@@ -129,6 +130,7 @@ func placementBrowserOperation(r *http.Request) bool {
 			placementRebuildProgressPath.MatchString(r.URL.Path) || placementLegacyArchivePath.MatchString(r.URL.Path)
 	case http.MethodPost:
 		return r.URL.Path == "/api/workspace/v1/me/placement/open" ||
+			r.URL.Path == "/api/workspace/v1/admin/headquarters/open" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-rebuild-plans" ||
 			r.URL.Path == "/api/workspace/v1/admin/placement-rebuild-plans/preflight" ||
 			placementSwitchCreatePath.MatchString(r.URL.Path) || placementRebuildStartPath.MatchString(r.URL.Path) ||
@@ -245,7 +247,8 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 		return
 	}
 	desktop := target == g.resourceURL && desktopPublicRead(r)
-	public := desktop || preview || iam && (loginOperation(r) || protocolOperation(r))
+	publicControl := target == g.collabURL && networkPublicControlRead(r)
+	public := desktop || preview || publicControl || iam && (loginOperation(r) || protocolOperation(r))
 	raw, cookieOK := singleCookie(r, cookieName(e.scheme == "https", sessionCookieBase(audience)))
 	count := 0
 	for _, cookie := range r.Cookies() {
@@ -259,7 +262,7 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 	}
 	var sess *Session
 	// Invitation previews are anonymous even when the browser has a session.
-	if cookieOK && !preview && !desktop {
+	if cookieOK && !preview && !desktop && !publicControl {
 		loaded, err := g.browserSession(r, raw, audience, !public && r.Method == http.MethodGet)
 		if err != nil && !errors.Is(err, ErrSessionNotFound) && !errors.Is(err, errIAMUnauthenticated) && !public {
 			unavailable("browser_session_unavailable")

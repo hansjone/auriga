@@ -26,6 +26,8 @@ final class SharedTasks {
   private final SharedTaskTokens tokens;
   private final Clock clock;
   private final BooleanSupplier allowRaw;
+  private final IamPlatformSystemAgents systemAgents;
+  private final BooleanSupplier headquartersModel;
 
   SharedTasks(
       IamStore store,
@@ -36,6 +38,20 @@ final class SharedTasks {
       SharedTaskTokens tokens,
       Clock clock,
       BooleanSupplier allowRaw) {
+    this(store, sessions, uac, permissions, ownership, tokens, clock, allowRaw, null, () -> false);
+  }
+
+  SharedTasks(
+      IamStore store,
+      SessionManager sessions,
+      UacSessions uac,
+      PermissionResolver permissions,
+      SharedDshSessions ownership,
+      SharedTaskTokens tokens,
+      Clock clock,
+      BooleanSupplier allowRaw,
+      IamPlatformSystemAgents systemAgents,
+      BooleanSupplier headquartersModel) {
     this.store = store;
     this.sessions = sessions;
     this.uac = uac;
@@ -44,6 +60,8 @@ final class SharedTasks {
     this.tokens = tokens;
     this.clock = clock;
     this.allowRaw = allowRaw;
+    this.systemAgents = systemAgents;
+    this.headquartersModel = headquartersModel;
   }
 
   BeginSharedTaskResponse begin(BeginSharedTaskRequest request) {
@@ -68,6 +86,7 @@ final class SharedTasks {
                     "binding", bindingJson(binding),
                     "bindingWire", Base64.getEncoder().encodeToString(binding.toByteArray()),
                     "sessionAuthGeneration", session.path("authGeneration").asLong(),
+                    "systemAgent", session.path("systemAgent").asBoolean(),
                     "ended", false,
                     "expiresAt", session.path("expiresAt"));
             store.insert(
@@ -202,7 +221,7 @@ final class SharedTasks {
                   || !record.path("claims").path("binding").equals(bindingJson(binding)))
                 return ResolveSharedTaskResponse.getDefaultInstance();
             }
-            var allowed = allowedScopes(binding, request.getAudience());
+            var allowed = allowedScopes(binding, session, request.getAudience());
             return ResolveSharedTaskResponse.newBuilder()
                 .setActive(!allowed.isEmpty())
                 .setCredentialVersion(
@@ -287,10 +306,14 @@ final class SharedTasks {
         binding,
         () -> {
           var session = session(binding);
-          if (!allowedScopes(binding, MESSAGE).contains(scope))
+          if (!allowedScopes(binding, session, MESSAGE).contains(scope))
             throw new AurigaException(CommonErrors.FORBIDDEN);
           return Instant.parse(session.path("expiresAt").asString());
         });
+  }
+
+  boolean platformSystemRuntime(SharedDshSessionBinding binding) {
+    return systemAgents != null && systemAgents.forRuntime(binding) != null;
   }
 
   private SharedDshCapability issue(
@@ -299,7 +322,7 @@ final class SharedTasks {
       SharedDshSessionBinding binding,
       String audience,
       List<String> requested) {
-    var allowed = allowedScopes(binding, audience);
+    var allowed = allowedScopes(binding, session, audience);
     if (!allowed.containsAll(requested)
         || (requested.contains("credentials") && !allowRaw.getAsBoolean()))
       throw new AurigaException(CommonErrors.FORBIDDEN);
@@ -342,7 +365,7 @@ final class SharedTasks {
     var recorded = store.get("shared_capability", capability.getJti(), false);
     if (recorded == null || !recorded.path("claims").equals(claimsJson(capability)))
       return AuthorizeSharedCapabilityResponse.getDefaultInstance();
-    var allowed = allowedScopes(binding, capability.getAudience());
+    var allowed = allowedScopes(binding, session, capability.getAudience());
     long version =
         credentialVersion(
             task,
@@ -355,7 +378,7 @@ final class SharedTasks {
             version == capability.getCredentialVersion()
                 && allowed.containsAll(capability.getScopesList()))
         .setCredentialVersion(version)
-        .setAllowRawAgentToken(allowRaw.getAsBoolean())
+        .setAllowRawAgentToken(!session.path("systemAgent").asBoolean() && allowRaw.getAsBoolean())
         .addAllScopes(allowed)
         .setBinding(binding)
         .setEnterpriseCredentialState(
@@ -365,7 +388,16 @@ final class SharedTasks {
         .build();
   }
 
-  private List<String> allowedScopes(SharedDshSessionBinding binding, String audience) {
+  private List<String> allowedScopes(
+      SharedDshSessionBinding binding, ObjectNode session, String audience) {
+    if (session.path("systemAgent").asBoolean()) {
+      return switch (audience) {
+        case ENTERPRISE -> List.of("task.execute");
+        case MESSAGE -> List.of("message.receive", "message.send");
+        case MODEL -> headquartersModel.getAsBoolean() ? List.of("model.invoke") : List.of();
+        default -> throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+      };
+    }
     return switch (audience) {
       case ENTERPRISE -> List.of("credentials", "outbound", "task.execute");
       case MODEL ->
@@ -435,6 +467,14 @@ final class SharedTasks {
   }
 
   private ObjectNode session(SharedDshSessionBinding binding) {
+    if (systemAgents != null && systemAgents.forRuntime(binding) != null) {
+      return Json.object(
+          "accountId", binding.getMemberId(),
+          "tenantId", binding.getTenantId(),
+          "authGeneration", binding.getAuthGeneration(),
+          "expiresAt", clock.instant().plusSeconds(3600).toString(),
+          "systemAgent", true);
+    }
     var session = sessions.activeById(binding.getPlatformSessionId());
     if (session == null
         || !binding.getMemberId().equals(session.path("accountId").asString())

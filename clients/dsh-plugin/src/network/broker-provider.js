@@ -1,64 +1,57 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createBrokerNetworkPort } from './broker-port.js';
 import { networkInstallation } from './installation.js';
 import { parseStrictJson } from './trust/jcs.js';
 
-/** Native composition only. The control session is created by the public host
- * controller and registered through the same session checks as native tools.
- * @param {{broker:any,contexts:any,ctx:any,issuer:string,origin:string,installation:any,loadInstallation?:(scope:any)=>Promise<any>}} options */
+/** The shell opens one network connection for the current client identity.
+ * @param {{broker:any,contexts:any,issuer:string,origin:string,installation?:any,loadInstallation?:(scope:any,installation:import('./runtime-types.js').NetworkInstallation)=>Promise<any>}} options */
 export function createBrokerNetworkProvider({
   broker,
   contexts,
-  ctx,
   issuer,
   origin,
   installation: input,
   loadInstallation,
 }) {
-  const installation = networkInstallation(input);
+  const fixedInstallation = input ? networkInstallation(input) : undefined;
   const bridge = createBrokerNetworkPort({ broker, contexts });
-  /** @type {string|undefined} */ let controlSessionId;
-  /** @type {string|undefined} */ let controlOwner;
   return {
     kind: /** @type {const} */ ('device-connection'),
     async prepare(/** @type {{signal:AbortSignal}} */ { signal }) {
       const check = broker.state.fence();
       const snapshot = broker.state.current();
       const identity = snapshot.identity;
-      const installed = await loadInstallation?.({
-        tenant_id: identity.tenantId,
-        target_id: identity.deviceId,
-        realm: installation.realm,
-      });
-      check();
-      signal.throwIfAborted();
-      const owner = JSON.stringify([
-        identity.tenantId,
-        identity.memberId,
-        identity.deviceId,
-      ]);
-      if (controlOwner !== owner || !ctx.sessions?.get(controlSessionId)) {
-        if (typeof ctx.sessionController?.create !== 'function')
-          throw new Error('native network control session unavailable');
-        const sessionId = randomUUID();
-        const created = await ctx.sessionController.create({ sessionId });
-        if (created?.error)
-          throw new Error('native network control session unavailable');
+      let installation = fixedInstallation;
+      if (!installation) {
+        const { body } = await broker.call('network_configuration', {});
         check();
         signal.throwIfAborted();
-        controlSessionId = sessionId;
-        controlOwner = owner;
+        if (
+          body.schemaVersion !== 1 ||
+          body.platformOrigin !== origin ||
+          body.tenant !== identity.tenantId ||
+          body.device !== identity.deviceId
+        )
+          throw new Error('network configuration identity mismatch');
+        installation = networkInstallation(body.network);
       }
-      const sessionId = controlSessionId;
-      if (!sessionId)
-        throw new Error('native network control session unavailable');
+      const installed = await loadInstallation?.(
+        {
+          tenant_id: identity.tenantId,
+          target_id: identity.deviceId,
+          realm: installation.realm,
+        },
+        installation,
+      );
+      check();
+      signal.throwIfAborted();
       /** @type {any} */ let port;
       const receivers = new Set();
       const open = async () => {
         check();
         signal.throwIfAborted();
         if (!port)
-          port = await bridge.openSession(sessionId, (bytes) => {
+          port = await bridge.open((bytes) => {
             for (const receive of receivers) receive(bytes);
           });
         check();
@@ -113,6 +106,15 @@ export function createBrokerNetworkProvider({
         origin,
         roots: installation.roots,
         ...installed,
+        async listSystems(/** @type {string|undefined} */ cursor) {
+          check();
+          const result = await broker.call('listNetworkSystems', {
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          });
+          check();
+          return result.body;
+        },
         async register() {
           const registration = (await open()).takeRegistration();
           if (registration.realm !== installation.realm)
@@ -137,16 +139,21 @@ export function createBrokerNetworkProvider({
         async getTicket() {
           throw new Error('network tickets are owned by the shell');
         },
-        async submit(/** @type {any} */ request) {
-          const context = await contexts.session(sessionId);
-          const result = await broker.call('network_submit', {
-            executionContextId: context.executionContextId,
-            requestWire: Buffer.from(JSON.stringify(request)).toString(
-              'base64',
-            ),
-          });
+        async submit(
+          /** @type {any} */ request,
+          /** @type {AbortSignal} */ active,
+          /** @type {string|undefined} */ hostSessionId,
+        ) {
+          if (!hostSessionId)
+            throw new Error('network source session unavailable');
+          active.throwIfAborted();
+          const result = await bridge.submit(
+            hostSessionId,
+            Buffer.from(JSON.stringify(request)),
+          );
+          active.throwIfAborted();
           check();
-          return Buffer.from(result.body.resultWire, 'base64');
+          return Buffer.from(result.resultWire, 'base64');
         },
         transportFactory(/** @type {any} */ options) {
           let state = 'idle';
@@ -172,11 +179,14 @@ export function createBrokerNetworkProvider({
               options.onState({ state, epoch });
               return current;
             },
-            async send(/** @type {Uint8Array} */ bytes) {
+            async send(
+              /** @type {Uint8Array} */ bytes,
+              /** @type {string|undefined} */ hostSessionId,
+            ) {
               if (state !== 'ready')
                 throw new Error('network transport stopped');
               check();
-              await (await open()).send(bytes);
+              await (await open()).send(bytes, hostSessionId);
             },
             async stop() {
               state = 'stopped';

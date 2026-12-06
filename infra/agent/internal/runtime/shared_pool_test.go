@@ -129,6 +129,42 @@ func applyPool(t *testing.T, m *SharedPools, i *nodev1.SharedDshRuntimeIntent) *
 	}
 	return r
 }
+
+func TestDedicatedReplacementRetiresActiveTaskAfterConfirmedStop(t *testing.T) {
+	m, supervisor, _ := newPoolTest(t)
+	prepare := poolIntent("prepare-empty", "placement-alice", "alice")
+	prepare.Binding.Mode = nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED
+	applyPool(t, m, prepare)
+	ctx := t.Context()
+	task := poolID("active-task")
+	if err := m.AdmitTask(ctx, prepare.Binding, task, 0, 100); err != nil {
+		t.Fatal(err)
+	}
+	stop := poolIntent("stop-pool", "stop", "alice")
+	stop.Binding = proto.CloneOf(prepare.Binding)
+	replacement := proto.CloneOf(prepare)
+	replacement.Binding.Epoch++
+	replacement.Binding.Revision++
+	supervisor.deny = true
+	if receipt := applyPool(t, m, stop); receipt.Outcome != "unconfirmed" {
+		t.Fatal(receipt)
+	}
+	if _, err := m.Apply(ctx, replacement); err == nil {
+		t.Fatal("unconfirmed stop admitted a new binding")
+	}
+	supervisor.deny = false
+	if receipt := applyPool(t, m, stop); !receipt.GetExecutionTreeStopped() {
+		t.Fatal(receipt)
+	}
+	if receipt := applyPool(t, m, replacement); receipt.GetOutcome() != "confirmed" {
+		t.Fatal(receipt)
+	}
+	state, _, err := m.load(prepare.Binding.PhysicalInstanceId)
+	if err != nil || len(state.Active) != 0 || !state.Contaminated {
+		t.Fatal("expected the stale task to retire while admission stays closed", state, err)
+	}
+}
+
 func TestCrashObservationDoesNotRefenceConfirmedStoppedPool(t *testing.T) {
 	m, supervisor, _ := newPoolTest(t)
 	ctx := t.Context()

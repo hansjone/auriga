@@ -34,7 +34,7 @@ func waitDeployHealthyFor(s state, timeout time.Duration) error {
 	return err
 }
 
-const deployMessageOfflineNote = "消息网络因离线维护被主动停止（collab/network/network-broker）；本次只验核心服务健康，消息网络就绪须单独恢复并验收"
+const deployMessageOfflineNote = "切换过程中消息网络进入维护离线；核心健康检查不要求消息组件；随后按站点持久配置自动恢复（失败不影响登录与模型）"
 
 func waitHealthyWithPolicy(s state, timeout time.Duration, messageOffline bool) error {
 	deadline := time.Now().Add(timeout)
@@ -181,6 +181,7 @@ func doctor(s state) error {
 	}
 	fmt.Println(accessCapabilities(s).DoctorLine())
 	fmt.Println(checkSharedRuntime(s).DoctorLine())
+	fmt.Println(doctorMessageNetworkLine(s))
 	fmt.Printf("doctor 结束，失败项 %d。输出不含凭据。\n", failures)
 	if failures > 0 {
 		return errors.New("请按 FAIL 修复建议处理")

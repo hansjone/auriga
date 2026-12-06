@@ -153,7 +153,8 @@ it('keeps the eight primary groups and existing management links', () => {
   }
 });
 
-it('preserves the headquarters notice and device and relay navigation', async () => {
+it('shows the headquarters launch action to administrators with platform access', async () => {
+  vi.spyOn(adminApi, 'headquartersAccess').mockResolvedValue(undefined);
   const routes = memoryRouter();
   await routes.push('/runtime/headquarters');
   view = mount(RouterView, {
@@ -162,10 +163,19 @@ it('preserves the headquarters notice and device and relay navigation', async ()
       stubs: { AdminLayout: { template: '<RouterView />' } },
     },
   });
-  expect(view.text()).toContain('独立系统 DSH');
-  expect(view.text()).toContain('尚未开放');
+  await flushPromises();
+  expect(view.text()).toContain('打开总部 DSH');
   expect(
     navigation.flatMap((item) => item.children.map(([path]) => path)),
   ).toContain('/runtime/devices');
   expect(navigation.some((item) => item.path === '/models/relay')).toBe(true);
+});
+
+it('rejects a direct headquarters link without platform access', async () => {
+  vi.spyOn(adminApi, 'headquartersAccess').mockRejectedValue(
+    new Error('forbidden'),
+  );
+  const routes = memoryRouter();
+  await routes.push('/runtime/headquarters');
+  expect(routes.currentRoute.value.path).toBe('/overview');
 });

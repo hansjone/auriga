@@ -283,6 +283,17 @@ func (m *SharedPools) Apply(ctx context.Context, in *nodev1.SharedDshRuntimeInte
 	}
 	prior := s.Bindings[b.MemberId]
 	quiet := s.Active[b.MemberId] == "" || proto.Equal(s.Quiesced[b.MemberId], prior)
+	if !quiet && ValidInitialPoolIntent(in) &&
+		b.Mode == nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED &&
+		len(s.Bindings) == 1 && sameOperationIdentity(prior, b) &&
+		b.Epoch > prior.Epoch && b.Revision > prior.Revision &&
+		m.stopping[b.PhysicalInstanceId] == 0 && !poolStopPending(s) &&
+		s.hasCurrentStoppedTree(prior) {
+		// The fenced, fully stopped lifetime cannot complete its ordinary task.
+		// Retire the old slot in the same write that installs the new binding.
+		delete(s.Active, b.MemberId)
+		quiet = true
+	}
 	if prior != nil && !proto.Equal(prior, b) {
 		if prior.PlacementId != b.PlacementId || prior.Epoch > b.Epoch || prior.Revision >= b.Revision || !quiet {
 			return nil, fmt.Errorf("stale or conflicting binding")
@@ -355,6 +366,20 @@ func (m *SharedPools) Apply(ctx context.Context, in *nodev1.SharedDshRuntimeInte
 		return nil, e
 	}
 	return proto.Clone(r).(*nodev1.SharedDshRuntimeReceipt), nil
+}
+
+func (s *poolState) hasCurrentStoppedTree(binding *nodev1.SharedDshBinding) bool {
+	if !s.Contaminated || s.Fence == 0 {
+		return false
+	}
+	for _, op := range s.Operations {
+		if op.Action == "stop-pool" && !op.Pending && op.StopFence == s.Fence &&
+			proto.Equal(op.Binding, binding) && op.Receipt.GetOutcome() == "confirmed" &&
+			op.Receipt.GetExecutionTreeStopped() {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *SharedPools) executeIntent(ctx context.Context, in *nodev1.SharedDshRuntimeIntent, expires int64) *nodev1.SharedDshRuntimeReceipt {

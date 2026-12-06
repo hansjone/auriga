@@ -3,24 +3,48 @@
 set -eu
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
 [ "$#" = 0 ] || die 'Usage: sh start-collab-network.sh'
+_caller_offline=${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}
 load_stack_env
+[ "$_caller_offline" != 1 ] || export AURIGA_MESSAGE_NETWORK_OFFLINE=1
 # This command retries message checks independently of an earlier core render.
 unset NAS_COLLAB_CONFIG_DEGRADED
 require_cmd docker
-[ -e "$AURIGA_DATA_ROOT/config/collab-source" ] || [ -L "$AURIGA_DATA_ROOT/config/collab-source" ] || [ -e "$AURIGA_DATA_ROOT/config/collab-source.pending" ] || exit 0
+record_status() {
+  sh "$NAS_ROOT/scripts/message-network-record-status.sh" "$1" || :
+}
+if [ ! -e "$AURIGA_DATA_ROOT/config/collab-source" ] && [ ! -L "$AURIGA_DATA_ROOT/config/collab-source" ] && [ ! -e "$AURIGA_DATA_ROOT/config/collab-source.pending" ]; then
+  record_status 0
+  exit 0
+fi
 degraded() {
   printf '%s\n' "message_network=degraded $1; core services remain available" >&2
   _recovery_data=$(printf '%s' "$AURIGA_DATA_ROOT" | sed "s/'/'\"'\"'/g")
   _recovery_script=$(printf '%s' "$NAS_ROOT/scripts/start-collab-network.sh" | sed "s/'/'\"'\"'/g")
   printf "message_network_recovery: AURIGA_DATA_ROOT='%s' sh '%s'\n" "$_recovery_data" "$_recovery_script" >&2
   run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || :
+  record_status 1
   exit 1
 }
-if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ]; then
+_site_mode=enabled
+if [ -f "$AURIGA_DATA_ROOT/config/message-network/intent.json" ]; then
+  _site_mode=$(message_network_site_mode) || degraded site_intent_unavailable
+fi
+
+if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled ]; then
+  _stop_error=0
   if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
-    sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || :
+    sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || _stop_error=1
   fi
-  degraded maintenance_requested
+  run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
+  if [ "$_stop_error" = 1 ]; then
+    printf '%s\n' 'message_network=degraded maintenance_stop_failed' >&2
+    record_status 3
+    exit 1
+  fi
+  export AURIGA_MESSAGE_NETWORK_OFFLINE=1
+  printf '%s\n' 'message_network=maintenance_offline'
+  record_status 1
+  exit 0
 fi
 # One lock budget (30s), then only an already running PG may be awaited (120s).
 sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" startup-check || degraded readiness_failed
@@ -44,6 +68,7 @@ fi
 _announcement_check=${AURIGA_NETWORK_ANNOUNCEMENT_CHECK:-}
 if [ -z "$_announcement_check" ]; then
   printf '%s\n' 'message_network=SERVICES_READY announcement_verification=pending; configure AURIGA_NETWORK_ANNOUNCEMENT_CHECK with an authorized read-only consumer check'
+  record_status 2
   exit 2
 fi
 case "$_announcement_check" in /*) ;; *) degraded announcement_check_path_invalid ;; esac
@@ -80,3 +105,4 @@ done
 check_announcement_metadata "$_announcement_check"
 "$_announcement_check" || degraded announcement_verification_failed
 printf '%s\n' 'message_network=READY'
+record_status 0

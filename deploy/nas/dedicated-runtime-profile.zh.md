@@ -1,6 +1,6 @@
-# 显式 dedicated 的完整原生启动配方
+# 独享 Linux DSH 客户端启动配方
 
-[dedicated-runtime-profile.example.yml](./dedicated-runtime-profile.example.yml) 是完整 Linux entry-list：82 个锁定 rc.3 SDK 模块和唯一 `file:///opt/auriga-dsh/src/dedicated/plugin.js`。它提供正常问答、PluginManager、私有 Skill、真实 Jobs/controller、Linux Shell/subprocess/sandbox/approval 及对应原生界面。它不叠 stock `dsh-base`/`dsh-web-app`，不加载 shared 或旧 Auriga owner 主入口。身份及本人 owner 派生仍由原 dedicated 模块的 fresh E/W/K 围栏负责。
+独享实例从签名 Linux 安装镜像加载标准 `@deepseek-ai/dsh-base` 和 `@deepseek-ai/dsh-web-app`，沿用原生预设、工作区、会话、模型界面和插件管理界面。[dedicated-runtime-profile.example.yml](./dedicated-runtime-profile.example.yml) 保留为已批准的宿主配置与资源校验输入。启动器用其中的监听、目录、持久存储和沙箱配置约束标准客户端，并挂载同包的 `file:///opt/auriga-dsh/src/dedicated/plugin.js` 接入平台身份。系统角色与普通独享复用此启动入口，由平台分别授权。
 
 公开解析代码位于 [profile-resolution.js](../../clients/dsh-plugin/src/dedicated/profile-resolution.js)。Node C 消费批准包内这个固定文件，无需新增 package export，也不能从 YAML 传 resolver。
 
@@ -12,7 +12,7 @@
 sh deploy/nas/scripts/shared-install.sh \
   --profile-file /approved/shared.yml --profile-sha256 "$SHARED_PROFILE_SHA256" \
   --dedicated-profile-file /approved/dedicated.yml --dedicated-profile-sha256 "$DEDICATED_PROFILE_SHA256" \
-  --model gpt-6.1-sol --expected-base-sha256 "$ORIGINAL_RECEIPT_SHA256" \
+  --model auriga --expected-base-sha256 "$ORIGINAL_RECEIPT_SHA256" \
   --team-only
 ```
 
@@ -30,7 +30,7 @@ sh deploy/nas/scripts/shared-install.sh \
 - `/home/dsh/.host`：现有硬配额 home。工作目录 `/home/dsh/.host/workspace`，DSH home `/home/dsh/.host/.dsh`，私有 agents 根 `/home/dsh/.host/.agents`，可写持久 profile `/home/dsh/.host/.dsh/profiles/auriga-dedicated`。
 - session、storage、profile、pnpm store/cache 与既有资源状态均写入该 quota home。SDK、Auriga、工具、Node 已验资源缓存保持只读。
 
-profileContext 固定 name=`auriga-dedicated`、dir=上述 profile、installAnchor=`/opt/dsh/package.json`、patchPath=`<profile>/cordis.patch.yml`、home=`/home/dsh/.host/.dsh`、cwd=`/home/dsh/.host/workspace`、overlays=`[]`。Node 控制启动环境和这些路径，清除可变 `DSH_BUNDLED_SKILL_DIR`；SDK 锚和 owner 不从环境或用户配置选择。
+profileContext 固定 name=`auriga-dedicated`、dir=上述 profile、installAnchor=`/opt/dsh/package.json`、patchPath=`<profile>/cordis.patch.yml`、home=`/home/dsh/.host/.dsh`、cwd=`/home/dsh/.host/workspace`。Node 控制启动环境和路径，清除可变 `DSH_BUNDLED_SKILL_DIR`。启动器将已校验的宿主配置放进 `overlays`，原生设置编辑器重载时复用同一份叠层。SDK 锚和 owner 由 Node 确定。
 
 `profileContext.packageManager` 使用安装侧已校验的 `process.execPath`，参数固定为：
 
@@ -54,39 +54,13 @@ profileContext 固定 name=`auriga-dedicated`、dir=上述 profile、installAnch
 
 ## 启动、公开叠层与精确入口
 
-Node 先创建 quota 目录并验证文件归属，调用公开 `initProfile(dir, [])`，仅初始化不存在的文件，不覆盖既有 profile。然后 `loadProfileDirectory('auriga-dedicated', dir, '/opt/dsh/package.json')`，显式拒绝非空 `skippedBundles`。已选 bundle、profile依赖及用户层必须来自当前成员/当前意图的受信 Node 校验，读取它们本身不代表完成签名或 ACL 校验。
+Node 创建 quota 目录并验证文件归属，调用 SDK 的 `initProfile`，将锁定 SDK 发布的 `PROFILE_TEMPLATES.web` 写入原生 profile 的 bundle 配置。既有 profile 通过 `writeProfileBundles` 补齐标准 bundle，保留已批准的资源 bundle。准备阶段核验选中的资源、依赖与用户层。启动阶段调用 `loadProfileDirectory`，确认没有 `skippedBundles`，用 `readProfilePatches` 合成标准客户端、原生设置和宿主叠层，再由同一 SDK 启动。
 
-调用步骤为：
+原生预设从镜像只读安装树解析，包括标准模式、创造模式及分组中的依赖。浏览器经已鉴权的实例入口连接，无头部署关闭自动打开浏览器、HMR 和产品遥测。资源与部署配置变更由 Node 受控排空重启。原生偏好由 DSH 设置编辑器保存并重载。
 
-```js
-const baseline = resolveDedicatedRuntimeProfile(renderedLiteralRows);
-const patches = readProfilePatches('auriga-dedicated', profileContext, loaded);
-const composed = composeEntries([[{ insert: baseline }], patches]);
-const resolved = resolveDedicatedResourceProfile(
-  baseline,
-  composed,
-  approvedRows,
-);
-const resolution = await createRuntimeResolution({
-  installAnchor: '/opt/dsh/package.json',
-  profile: loaded,
-  home: profileContext.home,
-});
-// Node 串行停旧实例后，将 resolved 原子写入该进程只读的生成配置文件。
-await boot(
-  'auriga-dedicated',
-  generatedConfigPath,
-  [],
-  async (ctx) => {
-    ctx.provide('profileContext', profileContext);
-    await ctx.plugin(PluginPackages, { resolution });
-    // 保留既有已验 appReady/launchEnvironment 等真实宿主 provider。
-  },
-  'file:///opt/dsh/package.json',
-);
-```
+总部管理员和用户独享的实例所有者均使用 DSH 原生设置配置模型、预设与工作区。自定义模型可填写供应商 HTTPS 地址、协议、模型 ID 与供应商 Key。Key 由该实例的原生凭据存储管理。总部和桌面的消息网络身份独立登记。启用标准部署出站代理时，独享进程通过该代理连接公网供应商，并使用原生 TLS 验证。
 
-公开 `readProfilePatches` 的顺序为 selected bundle list → profile user patch → 固定 DSH home patch → Node 固定 overlays。最终已组合且已解析的配置传给 `boot`，patches 参数为 `[]`，避免再次插入同一 bundle。运行期间不改这个只读生成文件触发 Include 热重载；默认无 HMR，变更由 Node 受控排空重启。
+总部启动就绪以前，必须能读取默认 Agent 预设并通过 DSH 的激活诊断。镜像版本变更时，在现有受控验收环境从管理台进入总部，核对 Auriga 首页、默认工作区、原生设置和预设列表，并实际用默认预设新建会话。只有这些正常入口通过才能推广该版本。消息网络验收还需要分别核对桌面与总部收到的正文和对应回执。
 
 `PluginPackages` 来自同 SDK 的公开 app-boot。它负责已验证 profile 依赖及其内部 SDK/携带依赖的正常解析；它不会让 SDK root 能解析另一个 profile 下新装的裸根包。因此资源新增行也必须精确解析成它自己的公开模块 file URL，不能仅设置 boot 第五 SDK 锚。
 
@@ -102,7 +76,7 @@ await boot(
 
 `DEDICATED_BASELINE_DIGEST` 封存模板顺序、82模块、固定配置与唯一路径。仅 Node 受信 renderer 可替换 listener host/port、平台默认 model、pool UUID 对应的 dedicated-host.json。代码把这几项规范化为模板值后比较摘要；此模板摘要不能代替实际 binding 或启动配置摘要。Node 还须为实际 resolved 配置、已验证资源 view/intent 和本次完整 binding 分别保精确摘要及前后围栏。
 
-`assertDedicatedBaselinePreserved` 只保护基线，不授权额外模块；Node 必须继续执行 current resource approval。用户层可配置已批准资源自己的行，不能改 DED入口、SDK/工具链/配额路径、私有Skill或native tools等固定行。在线 ConfigEditor/Settings 不在本批；PluginManager 的必需注入只有 Loader/profileContext，不用装任意宿主配置编辑通道。
+`assertDedicatedBaselinePreserved` 保护准备阶段的固定输入。Node 继续核准用户资源，校验宿主入口、SDK、配额目录和工具策略。通过实例入口鉴权的使用者可读取和更新原生设置。宿主监听、凭据服务绑定和隔离配置由 Node 管理。
 
 SDK 的 ui-jobs 引用 `dsh-client-ui-primitives`，它是已验 web-frontend 的静态模块，不是一个可加载的 Host 包；配方没有造这个不存在的包。纯测试从真实 dist 入口的 staticModules 映射验证此项，并检查其余全部 client inject 和资产闭包。
 

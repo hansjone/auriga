@@ -9,7 +9,7 @@ import java.time.*;
 import java.util.*;
 import java.util.function.Supplier;
 
-/** Shared native evidence stays lexically scoped; ordinary owner routing is unchanged. */
+/** Routes native session messages with the recorded binding of each recipient. */
 public final class SharedMessageSource extends NetworkSourceGrpcAuthority {
   record Native(SharedMessageContext context, Instant until) {}
 
@@ -72,10 +72,13 @@ public final class SharedMessageSource extends NetworkSourceGrpcAuthority {
 
   @Override
   public String resolveTargetType(UUID tenant, String realm, String node, String local) {
-    iam.read(realm, node); // shared-only first batch; unknown/ordinary identities fail closed.
+    if (!iam.active(realm, node)) throw new AurigaException(NetworkErrors.UNAUTHORIZED);
     var found = locals.lookup(tenant, realm, node, local);
-    if (found == null || !"session".equals(found.type()) || !"1".equals(local))
-      throw new AurigaException(NetworkErrors.UNAUTHORIZED);
+    if (found == null
+        || !realm.equals(found.realm())
+        || !node.equals(found.node())
+        || !local.equals(found.local())
+        || !"session".equals(found.type())) throw new AurigaException(NetworkErrors.UNAUTHORIZED);
     return found.type();
   }
 
@@ -88,63 +91,77 @@ public final class SharedMessageSource extends NetworkSourceGrpcAuthority {
     NetworkSchemas.validate("SourceContext", source);
     var from = message.path("from");
     var to = message.path("to");
-    var sender = iam.read(from.path("realm").asString(), from.path("node").asString());
-    var receiver = iam.read(to.path("realm").asString(), node);
-    var reference = message.path("authorization_ref");
-    if (!tenant.toString().equals(sender.getBinding().getTenantId())
-        || !sender.getBinding().getMemberId().equals(source.path("user").asString())
-        || !sender.getRealm().equals(source.path("realm").asString())
-        || !sender.getNode().equals(source.path("node").asString())
-        || !"agent".equals(source.path("sender_kind").asString())
-        || !NetworkJson.digest(message).equals(source.path("message_digest").asString())
-        || !"1".equals(from.path("local").asString())
+    if (!nativeContext.isBound()) throw new AurigaException(NetworkErrors.UNAUTHORIZED);
+    var subject = nativeContext.get().context();
+    String realm = to.path("realm").asString();
+    String local = to.path("local").asString();
+    boolean fromNative = subject.getNode().equals(from.path("node").asString());
+    boolean toNative = subject.getNode().equals(node);
+    if (!tenant.toString().equals(subject.getBinding().getTenantId())
+        || !subject.getRealm().equals(realm)
+        || !realm.equals(from.path("realm").asString())
+        || (!fromNative && !toNative)
         || !"session".equals(from.path("type").asString())
-        || !"1".equals(to.path("local").asString())
+        || !local.matches("[1-9][0-9]{0,19}")
+        || new java.math.BigInteger(local).bitLength() > 64
         || !"session".equals(to.path("type").asString())
         || !node.equals(to.path("node").asString())
-        || !sender.getRealm().equals(receiver.getRealm())
-        || !sender.getSourceBinding().equals(reference.path("source_binding").asString())
-        || !Long.toUnsignedString(sender.getSourceRevision())
-            .equals(reference.path("source_revision").asString())
         || !"unicast".equals(message.path("message_class").asString()))
       throw new AurigaException(NetworkErrors.UNAUTHORIZED);
-    var decision =
-        iam.check(
-            new auriga.iam.api.NetworkAuthority.Check(
-                sender.getRealm(),
-                sender.getNode(),
-                node,
-                "1",
-                auriga.iam.api.NetworkAuthority.Sender.AGENT,
-                auriga.iam.api.NetworkAuthority.Operation.SEND,
-                NetworkJson.canonical(message.path("body"))
-                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                    .length,
-                1,
-                1));
-    if (!decision.allowed()) throw new AurigaException(NetworkErrors.UNAUTHORIZED);
-    tx.executeWithoutResult(
+    var association = recipient(tenant, realm, node, local, false);
+    var connection = NetworkMailboxWireService.recordedConnection(association.wireBinding());
+    if (!realm.equals(connection.getRealm())
+        || !node.equals(connection.getNode())
+        || (toNative && !subject.getContextId().equals(connection.getSharedContextId())))
+      throw new AurigaException(NetworkErrors.UNAUTHORIZED);
+    var allowedUntil = iam.authorize(connection, messageJson, sourceJson);
+    if (!association.equals(recipient(tenant, realm, node, local, true)))
+      throw new AurigaException(NetworkErrors.CONFLICT);
+    return Collections.min(List.of(allowedUntil, nativeContext.get().until()));
+  }
+
+  private record Recipient(
+      String wireBinding,
+      long epoch,
+      UUID registration,
+      java.math.BigDecimal revision,
+      long receiveVersion) {}
+
+  private Recipient recipient(UUID tenant, String realm, String node, String local, boolean lock) {
+    String query =
+        """
+        SELECT n.wire_binding_json, n.connection_epoch, l.id, l.registration_revision, l.receive_version
+        FROM collab.network_local_registration l
+        JOIN collab.network_node n ON n.tenant_id=l.tenant_id AND n.realm=l.realm AND n.node_id=l.node_id
+        WHERE l.tenant_id=? AND l.realm=? AND l.node_id=? AND l.local_id=?::numeric
+          AND l.status='registered' AND l.address_type='session' AND l.receive_enabled
+          AND n.local_identity_status='healthy' AND n.wire_status='ready'
+        """;
+    return tx.execute(
         s -> {
+          if (lock)
+            jdbc.queryForList(
+                "SELECT node_id FROM collab.network_node WHERE tenant_id=? AND realm=? AND node_id=? FOR UPDATE",
+                tenant,
+                realm,
+                node);
           var registered =
-              jdbc.queryForList(
-                  """
-          SELECT l.id FROM collab.network_local_registration l
-          JOIN collab.network_node n ON n.tenant_id=l.tenant_id AND n.realm=l.realm AND n.node_id=l.node_id
-          WHERE l.tenant_id=? AND l.realm=? AND l.node_id=? AND l.local_id=1
-            AND l.status='registered' AND l.address_type='session' AND l.receive_enabled
-            AND n.local_identity_status='healthy' AND n.wire_status='ready'
-          FOR UPDATE OF l,n
-          """,
+              jdbc.query(
+                  lock ? query + " FOR UPDATE OF l" : query,
+                  (row, index) ->
+                      new Recipient(
+                          row.getString("wire_binding_json"),
+                          row.getLong("connection_epoch"),
+                          row.getObject("id", UUID.class),
+                          row.getBigDecimal("registration_revision"),
+                          row.getLong("receive_version")),
                   tenant,
-                  receiver.getRealm(),
-                  receiver.getNode());
-          if (registered.size() != 1) throw new AurigaException(NetworkErrors.UNAUTHORIZED);
+                  realm,
+                  node,
+                  local);
+          if (registered.size() != 1 || registered.getFirst().wireBinding() == null)
+            throw new AurigaException(NetworkErrors.UNAUTHORIZED);
+          return registered.getFirst();
         });
-    return Collections.min(
-        List.of(
-            Instant.parse(sender.getExpiresAt()),
-            Instant.parse(receiver.getExpiresAt()),
-            Instant.parse(message.path("expires_at").asString()),
-            Instant.now().plusSeconds(30)));
   }
 }

@@ -23,6 +23,10 @@ public interface SharedResourceResolution {
 
   Snapshot snapshot(SharedDshBinding binding);
 
+  String systemAuthorizationSetDigest(UUID partition);
+
+  Snapshot systemSnapshot(SharedDshBinding binding);
+
   /** Manifest when artifactId is null; the lease is reauthorized before opening object bytes. */
   InputStream artifact(SharedDshBinding binding, UUID leaseId, String artifactId);
 }

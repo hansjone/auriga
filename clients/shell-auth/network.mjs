@@ -6,10 +6,11 @@ import {
   fsyncSync,
   closeSync,
   renameSync,
+  linkSync,
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createRequire } from 'node:module';
 import { contractFile, valid } from './schema.mjs';
@@ -91,7 +92,9 @@ export class NetworkProxy {
     this.resolveWsAgent = resolveWsAgent;
     this.links = new Map();
     this.trustStores = new Map();
+    this.discovered = undefined;
     this.changed = () => {
+      this.discovered = undefined;
       for (const link of this.links.values()) this.closeLink(link);
       this.links.clear();
       this.trustStores.clear();
@@ -111,6 +114,23 @@ export class NetworkProxy {
   }
   async execute(definition, input, context, owner, signal) {
     const core = this.core ?? (await loadCore());
+    if (definition.operation === 'network_configuration') {
+      const installation = await this.discoverInstallation(
+        core,
+        context,
+        signal,
+      );
+      return {
+        statusCode: 200,
+        body: {
+          schemaVersion: 1,
+          tenant: context.identity.tenantId,
+          device: context.identity.deviceId,
+          platformOrigin: this.broker.platform.config.platformOrigin,
+          network: installation,
+        },
+      };
+    }
     if (definition.operation === 'getPublicNetworkControl') {
       const raw = await this.readFixed(definition.route, context, signal, {
         anonymous: true,
@@ -141,14 +161,10 @@ export class NetworkProxy {
     }
     if (definition.operation === 'network_open') {
       let registeredHere = false;
-      const execution = this.host.resolve(
-        owner,
-        input.executionContextId,
-        'session',
-      );
+      this.host.checkPeer(this.host.peers.get(owner));
       let record = this.links.get(owner);
       if (!record) {
-        if (!this.config || !this.directory)
+        if (!this.directory)
           throw new Error('trusted network installation required');
         record = {
           owner,
@@ -158,6 +174,7 @@ export class NetworkProxy {
           controller: new AbortController(),
           pending: new Map(),
           sources: new Map(),
+          stoppedSources: new Set(),
           streams: new Set(),
           queue: Promise.resolve(),
           sequence: 0,
@@ -170,14 +187,13 @@ export class NetworkProxy {
       }
       await record.opening;
       signal.throwIfAborted();
-      this.host.resolve(owner, input.executionContextId, 'session');
       this.check(record);
       const registration = record.registration;
       if (
         !valid('ShellAuthNetworkRegistration', registration) ||
         registration.tenant !== context.identity.tenantId ||
         registration.device !== context.identity.deviceId ||
-        registration.realm !== this.config.realm ||
+        registration.realm !== record.installation.realm ||
         BigInt(registration.realm) > 18446744073709551615n ||
         BigInt(registration.node) > 18446744073709551615n ||
         registration.systemAddress !==
@@ -191,7 +207,6 @@ export class NetworkProxy {
         record.streams.delete(stream.id);
         if (!record.streams.size) this.closeLink(record);
       });
-      stream.executionContextId = execution.id;
       record.streams.add(stream.id);
       return {
         statusCode: 200,
@@ -199,7 +214,6 @@ export class NetworkProxy {
           streamId: stream.id,
           registration: { ...registration, created },
           binding: {
-            executionContextId: execution.id,
             shellEpoch: context.epoch,
             revision: context.revision,
           },
@@ -211,9 +225,19 @@ export class NetworkProxy {
         record = this.links.get(owner);
       if (!record || !record.streams.has(stream.id)) throw fail();
       this.check(record);
-      this.host.resolve(owner, stream.executionContextId);
       const frame = wire(input.frameWire, core.parseStrictJson);
       schema('protocol', 'Upstream', frame.value);
+      const sourceSessionRequired =
+        frame.value.type === 'source_get' ||
+        (frame.value.type === 'source_register' &&
+          frame.value.mode === 'issue');
+      if (sourceSessionRequired !== (input.executionContextId !== undefined))
+        throw fail();
+      const checkSource = () => {
+        if (sourceSessionRequired)
+          this.host.resolve(owner, input.executionContextId, 'session');
+      };
+      checkSource();
       for (const [key, value] of record.pending)
         if (value.until <= performance.now()) record.pending.delete(key);
       if (
@@ -231,30 +255,37 @@ export class NetworkProxy {
       } else if (
         !record.ready ||
         !record.epoch ||
-        frame.value.epoch !== record.epoch
+        (frame.value.type === 'execution_admit'
+          ? frame.value.connection_epoch
+          : frame.value.epoch) !== record.epoch
       )
         throw fail();
       if (frame.value.type === 'source_revoke') {
-        const source = record.sources.get(frame.value.source_binding);
-        const execution = this.host.resolve(owner, stream.executionContextId);
-        if (source && source.hostSessionId !== execution.hostSessionId)
+        const binding = frame.value.source_binding;
+        if (
+          record.stoppedSources.size >= 512 &&
+          !record.stoppedSources.has(binding)
+        ) {
+          // The durable revoke queue resumes on the next connection. Keep
+          // every stopped source fenced for the lifetime of its original link.
+          this.closeLink(record);
           throw fail();
-        if (source) {
-          source.state = 'stopped';
-          source.stopped = true;
         }
+        record.stoppedSources.add(binding);
+        const source = record.sources.get(binding);
+        if (source) source.state = 'stopped';
       }
       record.pending.set(frame.value.request_id, {
         until: performance.now() + 30000,
-        executionId: stream.executionContextId,
+        executionId: input.executionContextId,
         frame: frame.value,
       });
       signal.throwIfAborted();
-      this.host.resolve(owner, stream.executionContextId);
+      checkSource();
       await record.link.send(frame.bytes);
       this.check(record);
       signal.throwIfAborted();
-      this.host.resolve(owner, stream.executionContextId);
+      checkSource();
       return { statusCode: 200, body: { sequence: record.sequence++ } };
     }
     if (definition.operation === 'network_submit') {
@@ -334,18 +365,98 @@ export class NetworkProxy {
     }
     throw fail();
   }
-  async installationTrust(core, context, signal) {
-    if (!this.config || !this.directory)
+  async discoverInstallation(core, context, signal) {
+    this.broker.assert(context);
+    signal.throwIfAborted();
+    const { platformOrigin } = this.broker.platform.config;
+    const { tenantId, deviceId } = context.identity;
+    if (new URL(platformOrigin).protocol !== 'https:' || !this.directory)
+      throw fail();
+    if (this.config) return this.config;
+    const generation = JSON.stringify([
+      context.epoch,
+      context.revision,
+      context.generation,
+      tenantId,
+      deviceId,
+    ]);
+    if (this.discovered?.generation === generation)
+      return this.discovered.installation;
+    const raw = await this.readFixed(
+      '/api/iam/v1/network/config',
+      context,
+      signal,
+      { limit: 8192, discovery: true },
+    );
+    const body = core.parseStrictJson(raw);
+    if (
+      !valid('ShellAuthOutput_network_configuration', {
+        statusCode: 200,
+        body,
+      }) ||
+      body.tenant !== tenantId ||
+      body.device !== deviceId ||
+      body.platformOrigin !== platformOrigin
+    )
+      throw fail();
+    const installation = core.networkInstallation(body.network);
+    if (
+      installation.wssUrl !==
+      platformOrigin.replace(/^https:/, 'wss:') + '/net/v1/ws'
+    )
+      throw fail();
+    // A new device or a reinstall must not silently replace this site's approved pins.
+    const partition = createHash('sha256')
+      .update(JSON.stringify([platformOrigin, tenantId]))
+      .digest('hex');
+    const pin = safePath(
+      join(this.directory, 'installation-' + partition + '.json'),
+    );
+    const serialized = JSON.stringify({
+      ...installation,
+      roots: [...installation.roots].sort((a, b) =>
+        a.kid < b.kid ? -1 : a.kid > b.kid ? 1 : 0,
+      ),
+    });
+    this.broker.assert(context);
+    signal.throwIfAborted();
+    if (!existsSync(pin)) {
+      const temporary = pin + '.' + randomUUID() + '.tmp';
+      const fd = openSync(temporary, 'wx', 0o600);
+      try {
+        try {
+          writeSync(fd, serialized);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        try {
+          linkSync(temporary, pin);
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+      } finally {
+        unlinkSync(temporary);
+      }
+    }
+    if (readFileSync(safePath(pin), 'utf8') !== serialized) throw fail();
+    this.discovered = { generation, installation };
+    return installation;
+  }
+  async installationTrust(core, context, signal, network) {
+    if (!this.directory)
       throw new Error('trusted network installation required');
+    network ??=
+      this.config ?? (await this.discoverInstallation(core, context, signal));
     const installation = core.createControlInstallation({
-      config: { ...this.broker.platform.config, network: this.config },
+      config: { ...this.broker.platform.config, network },
       directory: this.directory,
     });
     const provider = core.createDeviceProvider({
       config: {
         ...this.broker.platform.config,
         providerId: 'discover',
-        network: this.config,
+        network,
       },
       loadInstallation: (scope) => installation.prepare(scope),
       getDevice: async () => {
@@ -385,8 +496,8 @@ export class NetworkProxy {
       openingTrust = core.openTrustStore({
         cache,
         roots: prepared.roots,
-        realm: this.config.realm,
-        tenant_id: this.broker.claims.tid,
+        realm: network.realm,
+        tenant_id: context.identity.tenantId,
         identity_id: prepared.controlIdentity?.identity_id,
         migrationPermit: prepared.migrationPermit,
         requireAnnouncement: true,
@@ -407,10 +518,15 @@ export class NetworkProxy {
   }
   async open(record, signal) {
     try {
+      record.installation =
+        this.config ??
+        (await this.discoverInstallation(record.core, record.context, signal));
+      this.check(record);
       const { prepared, trust } = await this.installationTrust(
         record.core,
         record.context,
         signal,
+        record.installation,
       );
       record.prepared = prepared;
       record.trust = trust;
@@ -426,13 +542,10 @@ export class NetworkProxy {
         url: prepared.url,
         ...ticket.subjects,
         auth: ticket.auth,
-        ...(this.resolveWsAgent && record.core.createWsSocketFactory
-          ? {
-              createSocket: record.core.createWsSocketFactory({
-                resolveAgent: this.resolveWsAgent,
-              }),
-            }
-          : {}),
+        createSocket: record.core.createWsSocketFactory({
+          origin: prepared.origin,
+          resolveAgent: this.resolveWsAgent,
+        }),
         onMessage: (bytes) => {
           if (record.closed) return;
           if (
@@ -470,7 +583,7 @@ export class NetworkProxy {
     route,
     context,
     signal,
-    { anonymous = false, body, limit = 65536 } = {},
+    { anonymous = false, body, limit = 65536, discovery = false } = {},
   ) {
     const token = anonymous
       ? undefined
@@ -493,7 +606,14 @@ export class NetworkProxy {
     );
     const raw = await boundedBody(response, limit);
     this.broker.assert(context);
-    if (!response.ok) throw new Error('network keys unavailable');
+    if (!response.ok) {
+      if (discovery && response.status === 403) throw fail();
+      if (discovery && response.status === 404)
+        throw Object.assign(new Error('network configuration unavailable'), {
+          businessError: { code: 'common.not_found', retryable: true },
+        });
+      throw new Error('network keys unavailable');
+    }
     return raw;
   }
   async receive(record, bytes) {
@@ -569,11 +689,22 @@ export class NetworkProxy {
       await record.prepared.refresh(record.trust, record.controller.signal);
       this.check(record);
     }
-    if (frame.source?.source_binding) {
+    if (frame.type === 'source_get_result' && frame.source?.source_binding) {
       const request = record.pending.get(requestId);
-      if (!request) throw fail();
-      const execution = this.host.resolve(record.owner, request.executionId),
-        source = frame.source;
+      if (!request?.executionId) throw fail();
+      const source = frame.source;
+      let execution;
+      try {
+        execution = this.host.resolve(
+          record.owner,
+          request.executionId,
+          'session',
+        );
+      } catch {
+        // A late response for a retired conversation cannot grant sending.
+        record.pending.delete(requestId);
+        return;
+      }
       const previous = record.sources.get(source.source_binding);
       if (previous && previous.hostSessionId !== execution.hostSessionId)
         throw fail();
@@ -583,63 +714,54 @@ export class NetworkProxy {
         BigInt(source.revision) < BigInt(previous.revision)
       )
         throw fail();
-      let expires = 0;
-      if (frame.type === 'source_get_result') {
-        const sent = request.frame,
-          witness = sent.native_witness;
-        if (
-          sent.type !== 'source_get' ||
-          sent.source_binding !== source.source_binding ||
-          frame.witness_id !== witness.witness_id ||
-          ['binding_id', 'binding_revision'].some(
-            (k) => witness[k] !== source.native_binding[k],
-          ) ||
-          Object.keys(source.registration).some(
-            (k) => source.registration[k] !== sent.registration[k],
-          ) ||
-          Date.parse(frame.observed_at) > Date.now() + 30000 ||
-          Date.parse(frame.observed_at) < Date.now() - 30000
-        )
-          throw fail();
-        expires = Math.min(
-          Date.parse(source.expires_at),
-          Date.parse(frame.valid_until),
-          Date.parse(witness.valid_until),
-          Date.parse(frame.server_auth.not_after),
-        );
-        if (
-          source.state === 'active' &&
-          (!Number.isFinite(expires) ||
-            expires <= Date.now() ||
-            Date.parse(source.not_before) > Date.now() ||
-            expires > Date.now() + 30000)
-        )
-          throw fail();
-      }
+      const sent = request.frame,
+        witness = sent.native_witness;
+      if (
+        sent.type !== 'source_get' ||
+        sent.source_binding !== source.source_binding ||
+        frame.witness_id !== witness.witness_id ||
+        ['binding_id', 'binding_revision'].some(
+          (k) => witness[k] !== source.native_binding[k],
+        ) ||
+        Object.keys(source.registration).some(
+          (k) => source.registration[k] !== sent.registration[k],
+        ) ||
+        Date.parse(frame.observed_at) > Date.now() + 30000 ||
+        Date.parse(frame.observed_at) < Date.now() - 30000
+      )
+        throw fail();
+      const expires = Math.min(
+        Date.parse(source.expires_at),
+        Date.parse(frame.valid_until),
+        Date.parse(witness.valid_until),
+        Date.parse(frame.server_auth.not_after),
+      );
+      if (
+        source.state === 'active' &&
+        (!Number.isFinite(expires) ||
+          expires <= Date.now() ||
+          Date.parse(source.not_before) > Date.now() ||
+          expires > Date.now() + 30000)
+      )
+        throw fail();
       // Mutation receipts never grant SEND authority. Only a fresh signed GET
       // observation of the named native binding can temporarily enable submit.
       record.sources.set(source.source_binding, {
         hostSessionId: execution.hostSessionId,
         expires,
-        state:
-          frame.type === 'source_get_result' && !previous?.stopped
-            ? source.state
-            : 'stopped',
+        state: record.stoppedSources.has(source.source_binding)
+          ? 'stopped'
+          : source.state,
         revision: source.revision,
-        stopped: previous?.stopped ?? false,
       });
     }
     if (frame.type === 'source_revoke_result') {
       const source = record.sources.get(frame.source_binding);
-      if (source) {
-        source.state = 'stopped';
-        source.stopped = true;
-      }
+      if (source) source.state = 'stopped';
     }
     for (const id of [...record.streams]) {
       const stream = this.streams.streams.get(id);
       if (stream && !stream.terminal) {
-        this.host.resolve(record.owner, stream.executionContextId);
         this.streams.push(stream, bytes);
       }
     }
@@ -659,6 +781,7 @@ export class NetworkProxy {
       if (stream) this.streams.end(stream, 'error', 'common.unavailable');
     }
     record.sources.clear();
+    record.stoppedSources?.clear();
   }
   close() {
     this.changed();

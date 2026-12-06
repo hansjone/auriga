@@ -148,6 +148,25 @@ func TestDedicatedMaterializerRemovalPreservesRevisionAndRejectsReplay(t *testin
 	}
 }
 
+func TestDedicatedMaterializerCreatesMountForInitialEmptyView(t *testing.T) {
+	m, _, views := poolSignedFixture(t)
+	view := views[0]
+	view.Binding.Mode = nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED
+	view.Resources = nil
+	pool := view.Binding.PhysicalInstanceId
+	if err := m.Verify(t.Context(), pool, views[:1]); err != nil {
+		t.Fatal(err)
+	}
+	cache, _, err := m.DedicatedIntent(pool, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(cache)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("dedicated helper requires a real empty cache directory: %v, %v", entries, err)
+	}
+}
+
 func TestDedicatedMaterializerRejectsSignedSkillDescriptionMismatch(t *testing.T) {
 	m, _, views := poolSignedFixture(t)
 	views = views[:1]

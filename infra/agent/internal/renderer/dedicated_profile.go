@@ -56,7 +56,7 @@ func RenderDedicatedPool(profile []byte, pool, meta string, port uint32, input D
 		case "auriga-dsh":
 			config["configFile"] = "/var/lib/auriga/pools/" + pool + "/control/dedicated-host.json"
 		case "webserver":
-			config["host"], config["port"] = "0.0.0.0", port
+			config["host"], config["port"] = "127.0.0.1", port
 		}
 	}
 	logical, err := json.Marshal(rows)
@@ -75,10 +75,22 @@ func RenderDedicatedPool(profile []byte, pool, meta string, port uint32, input D
 	}{
 		{"dedicated-profile.json", logical}, {"dedicated-input.json", raw}, {"dedicated-intent.json", intent},
 		{"dedicated-prepare.mjs", dedicatedPrepare}, {"dedicated-launcher.mjs", dedicatedLauncher},
+		{"dedicated-entry.json", []byte("[]\n")},
 		{"resource-supervisor.mjs", resourceSupervisor}, {"resource_plugins.mjs", resourcePlugins},
 	}
 	if err := os.MkdirAll(meta, 0755); err != nil {
 		return "", err
+	}
+	// Docker must find the nested mount targets before binding /run/auriga read-only.
+	for _, target := range []string{"dedicated-resources", "dedicated-prepared", "skills-active", "skills-active/current"} {
+		path := filepath.Join(meta, target)
+		if err := os.Mkdir(path, 0755); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return "", fmt.Errorf("unsafe dedicated mount point %s", target)
+		}
 	}
 	hash := sha256.New()
 	for _, file := range files {

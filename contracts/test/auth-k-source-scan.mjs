@@ -81,6 +81,7 @@ function checkSharedNodeRelay(files, dedicatedBrowser = false) {
     'register',
     'lookup',
     'resourceSnapshot',
+    'reserveSystemNetworkAddress',
     'beginTask',
     'issueCapability',
     'finishTask',
@@ -149,6 +150,31 @@ function checkSharedNodeRelay(files, dedicatedBrowser = false) {
       );
 }
 
+function checkMessagingPanel(files, reject) {
+  const source = withoutComments(
+    files['shared-browser/message-panel.js'] ?? '',
+  );
+  const code = source.replace(/\s+/g, '').replaceAll('"', "'");
+  if (
+    !code.includes(
+      'exportfunctionmountMessagingPanel(ctx,React,primitives,rpc,scope,renderOnly=false,)',
+    ) ||
+    !code.includes(
+      "constresult=awaitrpc.call('/api',scope+'/'+endpoint,{args:request===undefined?{}:scope==='aurigaDedicated'?request:{request},},signal,);",
+    ) ||
+    (source.match(/\brpc\b/g) ?? []).length !== 2 ||
+    (source.match(/\bread\s*\(/g) ?? []).length !== 3 ||
+    [...source.matchAll(/\bread\s*\(\s*(['"])([^'"]+)\1/g)]
+      .map((match) => match[2])
+      .join(',') !== 'messagingSessions,messagingSettings,messagingSettings' ||
+    transportFeatures(source).length ||
+    /\b(?:import|require|new\s+URL|authorization|bearer|serviceJwt)\b/i.test(
+      source,
+    )
+  )
+    reject();
+}
+
 // This is a native browser carrier, not another platform credential client.
 // Permit one exact same-origin POST call only when its two callers and the
 // actual finite, signed-member server composition are present together.
@@ -159,7 +185,10 @@ function checkSharedBrowserCarrier(files) {
     withoutComments(source ?? '')
       .replace(/\s+/g, '')
       .replaceAll('"', "'");
-  const visible = withoutComments(files[file]);
+  const source = withoutComments(files[file]);
+  const panelImport =
+    "import { mountMessagingPanel } from './message-panel.js';";
+  const visible = source.replace(panelImport, '');
   const code = compact(files[file]);
   const native = compact(files['shared-browser/native.js']);
   const handler = compact(files['shared-browser/plugin.js']);
@@ -171,7 +200,9 @@ function checkSharedBrowserCarrier(files) {
   const count = (source, pattern) => [...source.matchAll(pattern)].length;
   const request =
     "constresponse=awaitfetcher(newURL(`auriga/shared/browser/${kind}`,base),{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify({channel,endpoint,payload}),signal,},);";
+  checkMessagingPanel(files, reject);
   if (
+    !source.includes(panelImport) ||
     !code.includes("constbase=newURL('./',document.baseURI);") ||
     !code.includes('constfetcher=globalThis.fetch.bind(globalThis);') ||
     !code.includes(
@@ -186,7 +217,10 @@ function checkSharedBrowserCarrier(files) {
       "constresponse=awaitsend('stream',channel,endpoint,payload,signal);",
     ) ||
     !code.includes(
-      "constresult=awaitrpc.call('/api',`aurigaShared/${endpoint}`,{args:request===undefined?{}:{request}},signal,);",
+      "constregistrations=mountMessaging(ctx,React,primitives,rpc,'aurigaShared',);",
+    ) ||
+    !code.includes(
+      'exportconstbrowserBootstrap=`(${installBrowserTransport.toString()})(${mountMessagingPanel.toString()});`;',
     ) ||
     // 2026-11-21 review (SHARED-AUTO-PRESET): shared profile forbids
     // api-settings-controller, so native ui-agent-preset never mounts. Hero
@@ -198,20 +232,14 @@ function checkSharedBrowserCarrier(files) {
     !code.includes(
       "constresult=awaitrpc.call('/api','agentPresets/select',{args:{agentId,agentPreset}},signal,);",
     ) ||
-    !code.includes(
-      "name:'conversation.hero.agentPreset',priority:-1",
-    ) ||
+    !code.includes("name:'conversation.hero.agentPreset',priority:-1") ||
     !code.includes('globalThis.__DSH_TRANSPORT__={rpc,ownsHost:false};') ||
     count(visible, /\bfetcher\b/g) !== 2 ||
     count(visible, /\bfetch\b/g) !== 1 ||
     count(visible, /\bbase\b/g) !== 2 ||
     count(visible, /\bkind\b/g) !== 3 ||
     count(visible, /\bsend\b/g) !== 3 ||
-    count(code, /rpc\.call\(/g) !== 3 ||
-    count(visible, /\bread\s*\(/g) !== 4 ||
-    [...visible.matchAll(/\bread\s*\(\s*(['"])([^'"]+)\1/g)]
-      .map((match) => match[2])
-      .join(',') !== 'messagingSessions,messagingSettings,messagingSettings' ||
+    count(code, /rpc\.call\(/g) !== 2 ||
     count(code, /\bnewURL\(/g) !== 2 ||
     transportFeatures(files[file]).join(',') !== 'call:fetcher' ||
     /\b(?:token|identity|bearer|authorization|cookie|access_token|refresh_token|serviceJwt)\b|\b(?:import|require)\b/i.test(
@@ -283,7 +311,10 @@ function checkDedicatedBrowserCarrier(files) {
     withoutComments(source ?? '')
       .replace(/\s+/g, '')
       .replaceAll('"', "'");
-  const visible = withoutComments(files[file]);
+  const source = withoutComments(files[file]);
+  const panelImport =
+    "import { mountMessagingPanel } from '../shared-browser/message-panel.js';";
+  const visible = source.replace(panelImport, '');
   const code = compact(files[file]);
   const browser = compact(files['dedicated/browser.js']);
   const host = compact(files['dedicated/host.js']);
@@ -299,7 +330,9 @@ function checkDedicatedBrowserCarrier(files) {
   };
   const request =
     "constresponse=awaitfetcher(newURL(`auriga/dedicated/browser/${kind}`,base),{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify({channel,endpoint,payload}),signal,},);";
+  checkMessagingPanel(files, reject);
   if (
+    !source.includes(panelImport) ||
     !code.includes("constbase=newURL('./',document.baseURI);") ||
     !code.includes('constfetcher=globalThis.fetch.bind(globalThis);') ||
     !code.includes(
@@ -314,12 +347,24 @@ function checkDedicatedBrowserCarrier(files) {
       "constresponse=awaitsend('stream',channel,endpoint,payload,signal,);",
     ) ||
     !code.includes('globalThis.__DSH_TRANSPORT__={ownsHost:true,rpc:{') ||
+    !code.includes(
+      "returnmountMessaging(ctx,React,primitives,rpc,'aurigaDedicated',true,);",
+    ) ||
+    !code.includes(
+      "constresult=awaitrpc.call('/api','aurigaDedicated/hostStatus',{args:{}},signal,);",
+    ) ||
+    !code.includes(
+      "returnrpc.call('/api','aurigaDedicated/messagePreferences',{args:input??{}},signal,);",
+    ) ||
+    !code.includes(
+      'exportconstdedicatedBootstrap=`(${installDedicatedBrowser.toString()})(${mountMessagingPanel.toString()});`;',
+    ) ||
     count(visible, /\bfetcher\b/g) !== 2 ||
     count(visible, /\bfetch\b/g) !== 1 ||
     count(visible, /\bbase\b/g) !== 2 ||
     count(visible, /\bkind\b/g) !== 3 ||
     count(visible, /\bsend\b/g) !== 3 ||
-    count(visible, /\brpc\b/g) !== 2 ||
+    count(visible, /\brpc\b/g) !== 7 ||
     count(code, /\bnewURL\(/g) !== 2 ||
     transportFeatures(files[file]).join(',') !== 'call:fetcher' ||
     /\b(?:token|identity|bearer|authorization|cookie|access_token|refresh_token|serviceJwt|import|require)\b/i.test(
@@ -332,7 +377,7 @@ function checkDedicatedBrowserCarrier(files) {
     "typeofreq.headers['auriga-identity']!=='string'",
     "constrow=awaithost.admit(req.headers['auriga-identity'],{method:req.method,canonicalPath:path,});",
     'constsignal=globalThis.AbortSignal.any([abort.signal,row.abort.signal,row.native.signal,]);',
-    'awaithost.check(row);signal.throwIfAborted();if(index)',
+    'awaithost.check(row);signal.throwIfAborted();if(asset){constscript=awaitreadFile(newURL(asset,import.meta.url));awaithost.check(row);signal.throwIfAborted();',
     'constresult=awaithost.call(row,input,signal);',
     'constsource=awaithost.open(row,input,signal);',
     'awaitdelay(1000,undefined,{signal});awaithost.check(row);',
@@ -352,8 +397,10 @@ function checkDedicatedBrowserCarrier(files) {
     '!ctx.typertGateway.claimsEndpoint(endpoint)',
     'awaitcheckArguments(row.member,input.payload.args);',
     'awaitprepare(row,input,false);signal.throwIfAborted();',
-    'awaitprepare(row,input,true);signal.throwIfAborted();',
-    'constcreated=awaitruntime.create(row.member,ports.sessions,{});',
+    "constcurrent=awaitruntime.authorize(row.member,'session/page',sessionId,);",
+    'awaitowns(row.member,sessionId);result={ok:true,value};',
+    "awaitprepare(row,input,true);constworkspace=input.endpoint==='workspace/follow'?awaitrestoreWorkspace(row,signal):undefined;signal.throwIfAborted();",
+    'constcreated=awaitruntime.create(row.member,ports.sessions,{agentPreset:preset.id,});',
     'forawait(letframeofsource){awaitcheck(row.member);signal.throwIfAborted();',
     'awaitcheck(row.member);signal.throwIfAborted();yieldframe;',
   ])
@@ -371,13 +418,14 @@ function checkDedicatedBrowserCarrier(files) {
     "if(!lstatSync(initial.nodeSocket).isSocket())fail('common.unavailable');",
     'consttransport=createSharedNodeTransport(initial.nodeSocket);',
     'constbridge=createDedicatedNodeBridge({transport,settings,binding});',
-    'profileValidator:(context,expected)=>assertDedicatedProfile(context,expected,resources),',
+    'profileValidator:(context,expected)=>assertDedicatedProfile(context,expected,resources,scopeOf),',
     'sameBinding(placementBinding(result),binding);',
     'sameBinding(current,binding);',
     'sameBinding(result.binding,binding);',
     "runtime=createSharedRuntime({...options,ports,expectedMode:'dedicated',});",
     'resources=createDedicatedResources(ctx,{binding,',
-    'host=createDedicatedHost(ctx,{runtime,ports,binding,resources});',
+    'host=createDedicatedHost(ctx,{runtime,ports,binding,resources,messaging,networkPreferences:',
+    'installSharedMessageTool(ctx,{settings,send:downstream.send})',
     "ctx.on('connection/request',(_req,res)=>{res.writeHead(403,{'cache-control':'no-store'});res.end();})",
   ])
     if (!provider.includes(shape)) reject();
@@ -413,12 +461,12 @@ function checkDedicatedBrowserCarrier(files) {
   )
     reject();
   // Supplement, never replace, the request/binding/current-fence semantics
-  // above with the two reviewed f90a4ca9 dispatch implementations.
+  // above with exact fingerprints of both dispatch implementations.
   if (
     createHash('sha256').update(browser).digest('hex') !==
-      '87a5622f605746335a8f6ddcfb183cfd1334ecd30efb7fe61b881d9ad1558ddf' ||
+      '32dfe5b75152384b6851048f7a9ae92004c6147fa297226896c0efdee94a4185' ||
     createHash('sha256').update(host).digest('hex') !==
-      '81fc4149551219b5dc4534ba2859410b679c960e4121d50711e25dc4ce8aac9d'
+      '99a7d5ba762b7345b38e55eb3f336bdefdf21f89875460c65b757068f3e2dd35'
   )
     reject();
   return true;

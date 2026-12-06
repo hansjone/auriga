@@ -54,29 +54,35 @@ type RecoverySnapshot struct {
 	Executions  []ExecutionRecord `json:"-"`
 }
 
-func recoverySnapshot(tx *bbolt.Tx, id string) (RecoverySnapshot, error) {
+func recoverySnapshot(tx *bbolt.Tx, id string, preparation ReleaseCandidate) (RecoverySnapshot, error) {
 	var out RecoverySnapshot
 	records, err := readExecutions(tx)
 	if err != nil {
 		return out, err
 	}
-	var target *ExecutionRecord
+	var candidate ReleaseCandidate
 	for i := range records {
 		if records[i].InstanceID == id {
-			target = &records[i]
+			candidate = records[i].Candidate
+		}
+		if preparation != (ReleaseCandidate{}) && (records[i].InstanceID == id || records[i].Candidate.Partition == preparation.Partition) {
+			return out, fmt.Errorf("initial preparation recovery requires no execution in its release partition")
 		}
 	}
-	if target == nil {
+	if preparation != (ReleaseCandidate{}) {
+		candidate = preparation
+	}
+	if candidate == (ReleaseCandidate{}) {
 		return out, fmt.Errorf("recovery requires a recorded actual execution")
 	}
-	intent, err := readIntents(tx, target.Candidate.Partition)
+	intent, err := readIntents(tx, candidate.Partition)
 	if err != nil {
 		return out, err
 	}
-	if intent == nil || intent.Candidate != target.Candidate {
+	if intent == nil || intent.Candidate != candidate {
 		return out, ErrReleaseUnresolved
 	}
-	high, found, err := readReleaseActivation(tx, target.Candidate.Partition)
+	high, found, err := readReleaseActivation(tx, candidate.Partition)
 	if err != nil {
 		return out, err
 	}
@@ -92,8 +98,9 @@ func recoverySnapshot(tx *bbolt.Tx, id string) (RecoverySnapshot, error) {
 		Intent     *releaseIntent
 		High       ReleaseCandidate
 		Node       string
+		Instance   string
 		Executions []ExecutionRecord
-	}{intent, high, meta.NodeID, records})
+	}{intent, high, meta.NodeID, id, records})
 	if err != nil {
 		return out, err
 	}
@@ -101,11 +108,26 @@ func recoverySnapshot(tx *bbolt.Tx, id string) (RecoverySnapshot, error) {
 }
 
 func (s *Store) InspectInterruptedExecution(id string) (RecoverySnapshot, error) {
+	return s.inspectInterrupted(id, ReleaseCandidate{})
+}
+
+func (s *Store) InspectInterruptedPreparation(id string, candidate ReleaseCandidate) (RecoverySnapshot, error) {
+	if err := candidate.validate(); err != nil {
+		return RecoverySnapshot{}, err
+	}
+	return s.inspectInterrupted(id, candidate)
+}
+
+func (s *Store) inspectInterrupted(id string, preparation ReleaseCandidate) (RecoverySnapshot, error) {
 	var out RecoverySnapshot
 	if !s.offlineRecovery {
 		return out, fmt.Errorf("recovery requires the offline store")
 	}
-	err := s.db.View(func(tx *bbolt.Tx) error { var err error; out, err = recoverySnapshot(tx, id); return err })
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		var err error
+		out, err = recoverySnapshot(tx, id, preparation)
+		return err
+	})
 	return out, err
 }
 
@@ -114,10 +136,24 @@ func (s *Store) InspectInterruptedExecution(id string) (RecoverySnapshot, error)
 // callback must verify signed evidence and definite stopped Engine identities.
 // This never runs from normal startup and changes only the exact bound intent.
 func (s *Store) RecoverInterruptedExecution(ctx context.Context, id, expect string, verify func(context.Context, RecoverySnapshot) error) error {
+	return s.recoverInterrupted(ctx, id, expect, ReleaseCandidate{}, verify)
+}
+
+// RecoverInterruptedPreparation clears only the intent of a committed release
+// with no execution records in its partition. The runtime must prove the
+// exact initial preparation failed before running and retire its container.
+func (s *Store) RecoverInterruptedPreparation(ctx context.Context, id, expect string, candidate ReleaseCandidate, verify func(context.Context, RecoverySnapshot) error) error {
+	if err := candidate.validate(); err != nil {
+		return err
+	}
+	return s.recoverInterrupted(ctx, id, expect, candidate, verify)
+}
+
+func (s *Store) recoverInterrupted(ctx context.Context, id, expect string, preparation ReleaseCandidate, verify func(context.Context, RecoverySnapshot) error) error {
 	if !s.offlineRecovery || !digestID(expect) || verify == nil {
 		return fmt.Errorf("offline recovery requires exact expectation and verifier")
 	}
-	snapshot, err := s.InspectInterruptedExecution(id)
+	snapshot, err := s.inspectInterrupted(id, preparation)
 	if err != nil {
 		return err
 	}
@@ -131,7 +167,7 @@ func (s *Store) RecoverInterruptedExecution(ctx context.Context, id, expect stri
 		return err
 	}
 	return s.db.Update(func(tx *bbolt.Tx) error {
-		fresh, err := recoverySnapshot(tx, id)
+		fresh, err := recoverySnapshot(tx, id, preparation)
 		if err != nil {
 			return err
 		}

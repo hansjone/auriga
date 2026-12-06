@@ -51,6 +51,8 @@ export function createSessionRegistration({
   const operations = createKeyedMutex();
   /** @type {(()=>void)|undefined} */
   let unregister;
+  /** @type {((input:unknown, execution:any)=>Promise<any>)|undefined} */
+  let joinSession;
   const current = () => {
     if (closed) throw new Error('registration retired');
     assertCurrent();
@@ -86,6 +88,9 @@ export function createSessionRegistration({
     get status() {
       return { available: !!unregister && !closed, reason };
     },
+    async ensure(/** @type {any} */ execution) {
+      return await joinSession?.({}, execution);
+    },
     async start() {
       current();
       const host = await createNativeHostPort({ ctx });
@@ -112,7 +117,7 @@ export function createSessionRegistration({
       reason = 'recovery_unavailable';
       await recovery.recoverLocalRegistrations();
       current();
-      unregister = ctx.tools.register({
+      const definition = {
         name: 'auriga_network_join',
         description:
           'Durably register this native session’s opaque Auriga DSH address. Registration grants no sending, source or execution permission.',
@@ -297,7 +302,9 @@ export function createSessionRegistration({
             }),
           );
         },
-      });
+      };
+      unregister = ctx.tools.register(definition);
+      joinSession = definition.execute;
       current();
       reason = 'ready';
     },
@@ -306,6 +313,7 @@ export function createSessionRegistration({
       if (reason === 'ready') reason = 'stopped';
       unregister?.();
       unregister = undefined;
+      joinSession = undefined;
     },
   };
 }

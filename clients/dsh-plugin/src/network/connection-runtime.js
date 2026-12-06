@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { NatsTransport, createWsSocketFactory } from './transport/index.js';
 import { createFileLedgerStore } from './host/store.js';
 import { loadConnectionLedger } from './host/ledger.js';
+import { formatAddress } from './host/address.js';
 import { openV2TrustStore as openTrustStore } from './trust/v2-store.js';
 import { startTrustRefresh } from './trust/refresh-loop.js';
 import { canonicalize } from './trust/jcs.js';
@@ -375,6 +376,8 @@ export async function openConnectionRuntime(options) {
         ready: sourceProof,
         signal: sourceAbort.signal,
         assertCurrent: sourceCurrent,
+        hostSessionForLocal: (local) =>
+          ledger.peek().bindings[local]?.hostSessionId,
         now,
       }),
     });
@@ -438,6 +441,7 @@ export async function openConnectionRuntime(options) {
         ledger,
         prepared,
         source,
+        ensureSession: (execution) => capability.ensure(execution),
         transport: entry.facade,
         ready: proof,
         trust,
@@ -806,7 +810,7 @@ export async function openConnectionRuntime(options) {
     entry.transport = transport;
     /** @type {import('./session/memory-pipe.js').TransportLike} */
     const facade = {
-      send: (bytes) => transport.send(bytes),
+      send: (bytes, hostSessionId) => transport.send(bytes, hostSessionId),
       stop: () => entry.stop(),
       onMessage(listener) {
         entry.listeners.add(listener);
@@ -1057,6 +1061,25 @@ export async function openConnectionRuntime(options) {
               const disposers =
                 typeof ctx.on === 'function'
                   ? [
+                      ctx.on(
+                        'agent/request',
+                        (
+                          /** @type {any} */ request,
+                          /** @type {() => unknown} */ next,
+                        ) => {
+                          const id = request.agent?.session?.id;
+                          if (
+                            id &&
+                            !Object.values(
+                              sessionLedger?.peek().bindings ?? {},
+                            ).some((binding) => binding.hostSessionId === id)
+                          )
+                            void registrationCapability
+                              ?.ensure(request)
+                              .catch(() => {});
+                          return next();
+                        },
+                      ),
                       ctx.on('session/disposed', (/** @type {any} */ session) =>
                         stopSession(session.id),
                       ),
@@ -1076,17 +1099,21 @@ export async function openConnectionRuntime(options) {
                   stableRegistries.delete(stable);
                   if (hostContext === ctx) {
                     hostContext = undefined;
-                    if (sourceCapability)
-                      void sourceCapability.stopAll().catch(() => {});
-                    else
-                      void sessionLedger
-                        ?.update((draft) => {
-                          for (const local of Object.keys(
-                            draft.sourceControl?.entries ?? {},
-                          ))
-                            stopSource(draft, local, 'host_unavailable');
-                        })
-                        .catch(() => {});
+                    // Runtime close owns durable retirement. Its disposal is
+                    // also used when the same host is about to reconnect.
+                    if (!closed) {
+                      if (sourceCapability)
+                        void sourceCapability.stopAll().catch(() => {});
+                      else
+                        void sessionLedger
+                          ?.update((draft) => {
+                            for (const local of Object.keys(
+                              draft.sourceControl?.entries ?? {},
+                            ))
+                              stopSource(draft, local, 'host_unavailable');
+                          })
+                          .catch(() => {});
+                    }
                     retireRegistration(false);
                   }
                   for (const dispose of disposers) dispose();
@@ -1146,7 +1173,11 @@ export async function openConnectionRuntime(options) {
         [...messengers].map((messenger) => messenger.idle()),
       );
       await Promise.allSettled([...writes]);
+      // Transport failure retires this runtime's access immediately. Preserve
+      // its source lineage so the next signed READY can verify it again.
       if (
+        why !== 'unavailable' &&
+        why !== 'message_backpressure' &&
         Object.keys(sessionLedger?.peek().sourceControl?.entries ?? {}).length
       )
         await sessionLedger
@@ -1215,6 +1246,14 @@ export async function openConnectionRuntime(options) {
       return {
         available: !closed,
         connected: ready,
+        ...(ready && sessionLedger
+          ? {
+              systemAddress: formatAddress({
+                ...sessionLedger.identity,
+                local: '0',
+              }),
+            }
+          : {}),
         isolation: networkIsolation,
         reason,
         state: closed

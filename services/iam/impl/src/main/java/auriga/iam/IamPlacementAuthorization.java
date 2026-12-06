@@ -3,32 +3,38 @@ package auriga.iam;
 import auriga.common.context.TenantContext;
 import auriga.common.security.*;
 import auriga.iam.api.*;
-import java.time.*;
 
 /** No cached JWT permission or timestamp can replace the current IAM session and role state. */
 final class IamPlacementAuthorization implements PlacementAuthorization {
   private final IamStore store;
   private final SessionManager sessions;
   private final PermissionResolver permissions;
-  private final Clock clock;
+  private final CredentialInstallationScope installation;
 
   IamPlacementAuthorization(
-      IamStore store, SessionManager sessions, PermissionResolver permissions, Clock clock) {
+      IamStore store,
+      SessionManager sessions,
+      PermissionResolver permissions,
+      CredentialInstallationScope installation) {
     this.store = store;
     this.sessions = sessions;
     this.permissions = permissions;
-    this.clock = clock;
+    this.installation = installation;
   }
 
   public void requireRead() {
-    require(false);
+    require("workspace.placements.read", false);
   }
 
   public void requireWrite() {
-    require(true);
+    require("workspace.placements.write", false);
   }
 
-  private void require(boolean write) {
+  public void requireHeadquartersAccess() {
+    require(HEADQUARTERS_ACCESS, true);
+  }
+
+  private void require(String permission, boolean headquarters) {
     var caller =
         AuthorizationRules.currentPrincipal()
             .orElseThrow(() -> IamError.error("unauthenticated", 401));
@@ -36,6 +42,7 @@ final class IamPlacementAuthorization implements PlacementAuthorization {
         caller.type() == PrincipalType.USER
             && caller.isAdminContext()
             && TenantContext.require().equals(caller.tenantId())
+            && (!headquarters || installation.permits(caller.tenantId()))
             && caller.sessionId() != null,
         "forbidden",
         403);
@@ -49,7 +56,6 @@ final class IamPlacementAuthorization implements PlacementAuthorization {
                   && !session.has("managedInstance"),
               "unauthenticated",
               401);
-          String permission = "workspace.placements." + (write ? "write" : "read");
           IamError.require(
               permissions
                   .resolve(caller.tenantId(), caller.subject(), "admin")

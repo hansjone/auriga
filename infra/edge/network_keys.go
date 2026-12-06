@@ -64,7 +64,7 @@ func (g *Gateway) proxyNetworkKeys(w http.ResponseWriter, r *http.Request, audie
 		writeProblem(w, problem(status, code, http.StatusText(status), "network keys request rejected", rid))
 	}
 	path := r.URL.Path
-	if g.collabURL == nil || (path != "/api/collab/v1/network/keys" && path != "/api/collab/v1/network/keys/announcement") || r.URL.EscapedPath() != path {
+	if g.collabURL == nil || !networkKeysReadPath(path) || r.URL.EscapedPath() != path {
 		fail(404, "common.not_found")
 		return
 	}
@@ -91,4 +91,19 @@ func (g *Gateway) proxyNetworkKeys(w http.ResponseWriter, r *http.Request, audie
 		}
 	}
 	g.proxyAPI(w, r, g.collabURL, audience, clientIP, rid)
+}
+
+func networkKeysReadPath(path string) bool {
+	switch path {
+	case "/api/collab/v1/network/keys", "/api/collab/v1/network/keys/announcement",
+		"/api/collab/v2/network/keys", "/api/collab/v2/network/keys/announcement",
+		"/api/collab/v2/network/bootstrap/controls":
+		return true
+	default:
+		return false
+	}
+}
+
+func networkPublicControlRead(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/api/collab/v2/network/bootstrap/controls"
 }

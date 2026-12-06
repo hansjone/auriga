@@ -5,6 +5,20 @@ import { setup, iso } from './message-fixture.mjs';
 import { signingInput } from '../../src/network/trust/verifier.js';
 import { installSharedMessageTool } from '../../src/shared/message-tool.js';
 import { fixture } from './production-message-fixture.mjs';
+test('manual join retries the signed message context without submitting a message', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  const request = await f.open();
+  const address = await f.ports.downstream.join(request);
+  const retried = await f.ports.downstream.join(request);
+  assert.deepEqual(address, retried);
+  assert.deepEqual(address, { realm: '2', node: '64', local: '7' });
+  assert.equal(
+    f.events.some((event) => event.operation === 'send'),
+    false,
+  );
+});
+
 test('production send registers true native context then forwards only the bound K request and original body', async () => {
   const f = fixture();
   try {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
 import MetricCard from '../admin/overview/MetricCard.vue';
@@ -11,7 +11,7 @@ import {
   runtimeRows,
   type OverviewData,
 } from '../admin/overview/loadOverview';
-import { iconPaths } from '../admin/navigation';
+import { headquartersAccessKey, iconPaths } from '../admin/navigation';
 import '../admin/overview/overview.css';
 
 const refreshIcon = 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6';
@@ -252,7 +252,12 @@ function instancesHint() {
   return t('instancesHint');
 }
 
-const rows = computed(() => runtimeRows(data.value));
+const headquartersAccess = inject(headquartersAccessKey, undefined);
+const rows = computed(() =>
+  runtimeRows(data.value).filter(
+    (row) => row.key !== 'headquarters' || headquartersAccess?.value,
+  ),
+);
 const showPartialNotice = computed(
   () => !loading.value && data.value.partialFailures > 0 && !!notice.value,
 );

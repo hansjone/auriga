@@ -119,9 +119,9 @@ AURIGA_DATA_ROOT='/share/Container/auriga-test' sh '/absolute/deploy-nas/scripts
 
 `start.sh` 的核心配置生成不运行消息投影；消息配置在单独的非致命边界内生成，任一步骤失败都记录降级，核心启动省略失败的消息挂载。拿不到轮换快照且已有网络策略时，跳过网络预算投影，原文件保持不变；没有策略时才使用封存初始材料生成。消息启动仍须通过原有门禁，不能以核心启动成功代替消息 READY。
 
-当前 `status.sh` 不主动验证消息网络 READY，也不会推送消息降级告警。运维须查看 start/恢复命令的 `message_network` 输出，以及 `collab-renew` 的小时 JSON 日志和消息容器健康状态；出现降级时按日志给出的命令恢复，不能只凭核心服务正常判断消息可用。此限制仍待后续独立改进。
+`status.sh`、`auriga status` / `doctor` 与部署收据读取 `<data>/config/message-network/status.json`，区分未启用、待激活、维护离线、降级、容器就绪（原 SERVICES_READY）与消息就绪。`message_ready` 仍须受权公告验签与入口检查通过；`status.sh` 不替代公告钩子。出现降级时按恢复命令或小时 JSON 中的 `messageRecoveryCommand` 处理，不能只凭核心服务正常判断消息可用。
 
-普通 `start.sh` 和消息恢复命令在非离线模式下会恢复续期调度，清除此前手动设置的 pause；单独 pause 不会跨下一次普通 start 保持。需要持续离线维护时使用 `sh deploy-nas/scripts/start.sh --network-offline`，并在需要跨后续调用保持离线时设置 `AURIGA_MESSAGE_NETWORK_OFFLINE=1`，恢复前明确清除该开关。
+普通 `start.sh` 和消息恢复命令在非离线模式下会恢复续期调度，清除此前手动设置的 pause；单独 pause 不会跨下一次普通 start 保持。需要持续离线维护时：在 `site.json` 设 `server.install.messageNetwork.maintenanceOffline=true`（推荐，跨 deploy/start 保持），或临时使用 `start.sh --network-offline` / `AURIGA_MESSAGE_NETWORK_OFFLINE=1`。站点意图优先于自动恢复；清除意图并再次 deploy/start 后才会拉起消息。
 
 覆盖不足 48h 的小时任务告警会附当前或下一个可准备时段的准确 UTC 起止：UTC 00:00–06:00、12:00–18:00（北京时间 08:00–14:00、20:00–次日02:00，截止点可用）。正在窗口内则立即准备，错过后不能调钟或缩短离线窗口。
 

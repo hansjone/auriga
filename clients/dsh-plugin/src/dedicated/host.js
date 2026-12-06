@@ -1,9 +1,14 @@
 // @ts-nocheck
 import { canonical, fail } from '../shared/protocol.js';
 import { placementBinding } from '../shared/runtime.js';
+import { memberWorkspace } from '../shared/member-files.js';
 import { sameBinding } from './intent.js';
 
 const sessionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const messageSettingsEndpoint = 'aurigaDedicated/messagingSettings';
+const messageSessionsEndpoint = 'aurigaDedicated/messagingSessions';
+const messagePreferencesEndpoint = 'aurigaDedicated/messagePreferences';
+const defaultWorkspaceTitle = '默认工作区';
 const mutations = new Set([
   'pluginManager/installBundle',
   'pluginManager/setBundleEnabled',
@@ -26,9 +31,10 @@ const forbidden = new Set([
  * exists solely so rc.3 matches interaction answers to their real event stream. */
 export function createDedicatedHost(
   ctx,
-  { runtime, ports, binding, resources },
+  { runtime, ports, binding, resources, messaging, networkPreferences },
 ) {
   sameBinding(binding, binding);
+  const workspacePath = memberWorkspace(binding);
   const records = new Map();
   let closed = false;
   async function check(member) {
@@ -53,6 +59,63 @@ export function createDedicatedHost(
         return false;
       throw error;
     }
+  }
+  async function ownedSessions(
+    row,
+    signal,
+    payload = { args: { _request: {} } },
+  ) {
+    const result = await ctx.typertGateway.dispatchRpc(
+      'session/list',
+      payload,
+      signal,
+      row.native,
+    );
+    if (!result.ok) return result;
+    if (!Array.isArray(result.value?.items)) fail('common.unavailable');
+    const items = [];
+    for (const item of result.value.items)
+      if (await visible(row.member, item.sessionId)) items.push(item);
+    return { ...result, value: { ...result.value, items } };
+  }
+  async function defaultWorkspace() {
+    const registry = ctx.workspaceRegistry;
+    const workspace =
+      (await registry.resolveByPath(workspacePath)) ??
+      (await registry.create(workspacePath, defaultWorkspaceTitle));
+    if (workspace.path !== workspacePath) fail('shared.binding_mismatch');
+    return workspace;
+  }
+  async function restoreWorkspace(row, signal) {
+    const workspace = await defaultWorkspace();
+    const sessions = await ownedSessions(row, signal);
+    if (!sessions.ok) fail('common.unavailable');
+    const attached = new Set(workspace.sessionIds);
+    for (const { sessionId, cwd } of sessions.value.items.toReversed()) {
+      if (cwd !== workspacePath || attached.has(sessionId)) continue;
+      await owns(row.member, sessionId);
+      await workspace.attachSession(sessionId);
+    }
+    await check(row.member);
+    signal.throwIfAborted();
+    return workspace;
+  }
+  async function workspaceView(member, workspace) {
+    const sessionIds = [];
+    for (const id of workspace.sessionIds) {
+      if (await visible(member, id)) sessionIds.push(id);
+    }
+    return {
+      workspaceId: workspace.id,
+      path: workspace.path,
+      title:
+        workspace.title === 'workspace'
+          ? defaultWorkspaceTitle
+          : workspace.title,
+      sessionIds,
+      createdAt: workspace.createdAt,
+      updatedAt: workspace.updatedAt,
+    };
   }
   async function retire(key, row) {
     if (records.get(key) === row) records.delete(key);
@@ -167,12 +230,64 @@ export function createDedicatedHost(
         stream ||
         !input.payload.args?.request ||
         Object.keys(input.payload.args.request).some(
-          (key) => key !== 'sessionId',
+          (key) => !['sessionId', 'workspaceId', 'agentPreset'].includes(key),
         )
       )
         fail('common.validation_failed');
-      if (input.payload.args.request.sessionId !== undefined)
-        await owns(row.member, input.payload.args.request.sessionId);
+      const { sessionId, agentPreset } = input.payload.args.request;
+      if (
+        agentPreset !== undefined &&
+        (typeof agentPreset !== 'string' || !agentPreset)
+      )
+        fail('common.validation_failed');
+      if (sessionId !== undefined) await owns(row.member, sessionId);
+      return;
+    }
+    if (
+      [
+        'workspace/initializeDefault',
+        'workspace/follow',
+        messageSessionsEndpoint,
+        'aurigaDedicated/hostStatus',
+      ].includes(endpoint)
+    ) {
+      if (
+        stream !== (endpoint === 'workspace/follow') ||
+        !input.payload.args ||
+        Object.keys(input.payload.args).length !== 0
+      )
+        fail('common.validation_failed');
+      return;
+    }
+    if (endpoint === messageSettingsEndpoint) {
+      if (stream || !messaging) fail('common.unavailable');
+      const args = input.payload.args;
+      if (
+        !args ||
+        Array.isArray(args) ||
+        typeof args !== 'object' ||
+        Object.keys(args).some(
+          (key) => !['sessionId', 'enabled'].includes(key),
+        ) ||
+        (Object.hasOwn(args, 'enabled') && typeof args.enabled !== 'boolean')
+      )
+        fail('common.validation_failed');
+      await owns(row.member, args.sessionId);
+      return;
+    }
+    if (endpoint === messagePreferencesEndpoint) {
+      if (stream || !networkPreferences) fail('common.unavailable');
+      const args = input.payload.args;
+      const keys = Object.keys(args ?? {})
+        .sort()
+        .join(',');
+      if (
+        !args ||
+        typeof args !== 'object' ||
+        Array.isArray(args) ||
+        !['', 'preferences,revision'].includes(keys)
+      )
+        fail('common.validation_failed');
       return;
     }
     if (
@@ -212,8 +327,91 @@ export function createDedicatedHost(
     signal.throwIfAborted();
     let result;
     if (input.endpoint === 'session/create') {
-      const created = await runtime.create(row.member, ports.sessions, {});
+      const { workspaceId, agentPreset } = input.payload.args.request;
+      const workspace = await defaultWorkspace();
+      if (workspaceId !== undefined && workspaceId !== workspace.id)
+        fail('shared.binding_mismatch');
+      const preset = await ctx.agentPresets.resolve(agentPreset);
+      if (preset.broken) fail('common.unavailable');
+      const created = await runtime.create(row.member, ports.sessions, {
+        agentPreset: preset.id,
+      });
+      await workspace.attachSession(created.sessionId);
+      if (messaging) {
+        void messaging.register(created).catch((error) => {
+          ctx.logger?.warn?.('Auriga dedicated message registration failed', {
+            code: error?.code ?? 'common.unavailable',
+          });
+        });
+      }
       result = { ok: true, value: { sessionId: created.sessionId } };
+    } else if (input.endpoint === 'workspace/initializeDefault') {
+      const workspace = await restoreWorkspace(row, signal);
+      result = {
+        ok: true,
+        value: { workspace: await workspaceView(row.member, workspace) },
+      };
+    } else if (input.endpoint === 'aurigaDedicated/hostStatus') {
+      result = {
+        ok: true,
+        value: {
+          subject: binding.memberId,
+          messagingConfigured: !!messaging,
+          messagingReady: messaging?.isReceiveReady() ?? false,
+        },
+      };
+    } else if (input.endpoint === messagePreferencesEndpoint) {
+      const args = input.payload.args;
+      try {
+        const value = Object.keys(args).length
+          ? await networkPreferences.save(args)
+          : await networkPreferences.load();
+        result = { ok: true, value };
+      } catch (error) {
+        if (error.message === 'invalidSettings')
+          fail('common.validation_failed');
+        if (error.message === 'networkPreferencesConflict')
+          fail('common.conflict');
+        throw error;
+      }
+    } else if (input.endpoint === messageSessionsEndpoint) {
+      if (!messaging) fail('common.unavailable');
+      const sessions = await ownedSessions(row, signal);
+      if (!sessions.ok) fail('common.unavailable');
+      result = {
+        ok: true,
+        value: sessions.value.items.map(({ sessionId, title }, index) => ({
+          sessionId,
+          label: title?.trim() || `会话 ${index + 1}`,
+        })),
+      };
+    } else if (input.endpoint === messageSettingsEndpoint) {
+      const { sessionId, enabled } = input.payload.args;
+      const current = await runtime.authorize(
+        row.member,
+        'session/page',
+        sessionId,
+      );
+      let value;
+      try {
+        value =
+          enabled === undefined
+            ? await messaging.status(current)
+            : await messaging.setReceive(current, enabled);
+      } catch (error) {
+        const code = /^(common|shared|network)\.[a-z_]{1,40}$/.test(error?.code)
+          ? error.code
+          : 'common.unavailable';
+        console.warn('Auriga dedicated message settings unavailable', {
+          code,
+          stage: error?.messageStage ?? 'settings',
+        });
+        throw error;
+      }
+      await owns(row.member, sessionId);
+      result = { ok: true, value };
+    } else if (input.endpoint === 'session/list') {
+      result = await ownedSessions(row, signal, input.payload);
     } else
       result = await ctx.typertGateway.dispatchRpc(
         input.endpoint,
@@ -223,10 +421,7 @@ export function createDedicatedHost(
       );
     if (input.endpoint === '$events/result' && result.ok)
       row.events.delete(input.payload.args.eventId);
-    if (
-      result.ok &&
-      ['session/list', 'session/search'].includes(input.endpoint)
-    ) {
+    if (result.ok && input.endpoint === 'session/search') {
       if (!Array.isArray(result.value?.items)) fail('common.unavailable');
       const items = [];
       for (const item of result.value.items)
@@ -239,6 +434,10 @@ export function createDedicatedHost(
   }
   async function open(row, input, signal) {
     await prepare(row, input, true);
+    const workspace =
+      input.endpoint === 'workspace/follow'
+        ? await restoreWorkspace(row, signal)
+        : undefined;
     signal.throwIfAborted();
     const source = await ctx.typertGateway.wireStream.open(
       input.endpoint,
@@ -249,11 +448,37 @@ export function createDedicatedHost(
     );
     async function* filtered() {
       let clientId;
+      let lastWorkspace;
       const delivered = new Set();
       try {
         for await (let frame of source) {
           await check(row.member);
           signal.throwIfAborted();
+          if (workspace) {
+            const registry = ctx.workspaceRegistry;
+            const current = registry.get(workspace.id);
+            if (!current || current.path !== workspacePath)
+              fail('shared.revoked');
+            const view = await workspaceView(row.member, current);
+            const sessionIds = new Set(view.sessionIds);
+            const value = {
+              items: [view],
+              archivedSessionIds: registry.archivedSessionIds.filter((id) =>
+                sessionIds.has(id),
+              ),
+              pinnedSessionIds: registry.pinnedSessionIds.filter((id) =>
+                sessionIds.has(id),
+              ),
+            };
+            const snapshot = canonical(value);
+            if (snapshot !== lastWorkspace) {
+              await check(row.member);
+              signal.throwIfAborted();
+              yield { type: lastWorkspace ? 'replace' : 'baseline', value };
+              lastWorkspace = snapshot;
+            }
+            continue;
+          }
           if (input.endpoint === 'session/control') {
             if (frame.type === 'baseline') {
               const projections = {};

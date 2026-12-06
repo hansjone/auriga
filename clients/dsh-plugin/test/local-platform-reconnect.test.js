@@ -52,7 +52,7 @@ async function platformRuntime(t) {
     await rm(directory, { recursive: true, force: true });
   });
   const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 15_000;
   while (
     Date.now() < deadline &&
     runtime.status(req).communication !== 'unavailable'

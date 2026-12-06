@@ -273,6 +273,21 @@ export function createSharedMessageManager(
     return pumping;
   };
   return {
+    isReceiveReady() {
+      return (
+        !closed &&
+        !failed &&
+        [...entries.values()].some(
+          (entry) =>
+            entry.last?.enabled === true &&
+            !entry.last.pending &&
+            !entry.error &&
+            !entry.paused &&
+            !entry.controller.signal.aborted &&
+            !fenced(entry.binding),
+        )
+      );
+    },
     async start() {
       await open();
       if (closed || timer) return;
@@ -281,10 +296,17 @@ export function createSharedMessageManager(
       }, intervalMs);
       timer.unref?.();
     },
+    async register(binding) {
+      const entry = await ensure(binding);
+      return view(binding, entry).address;
+    },
     async status(binding) {
       const entry = await ensure(binding);
       return serial(entry, async () => {
         entry.last = await entry.receiver.observe();
+        entry.error = entry.receiver.failures().length
+          ? 'common.unavailable'
+          : null;
         return view(binding, entry);
       });
     },

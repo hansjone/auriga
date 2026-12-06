@@ -53,17 +53,20 @@ const actualSdk = normal.createDedicatedInstalledSdkResolver({
 });
 const caseInput = join(root, 'case-input');
 fs.mkdirSync(caseInput, { recursive: true });
-for (const name of fs.readdirSync(join(root, 'input')))
+for (const entry of fs.readdirSync(join(root, 'input'), { withFileTypes: true })) {
+  if (!entry.isFile()) continue;
   fs.writeFileSync(
-    join(caseInput, name),
-    fs.readFileSync(join(root, 'input', name)),
+    join(caseInput, entry.name),
+    fs.readFileSync(join(root, 'input', entry.name)),
   );
+}
 const mappings = [
   ['/run/auriga/dedicated-prepared', join(root, 'output')],
   ['/run/auriga/dedicated-resources', join(root, 'cache')],
   ['/run/auriga', caseInput],
   ['/home/dsh/.host', join(root, 'home')],
   ['/opt/auriga-dsh', aurigaRoot],
+  ['/opt/dsh/auriga-managed-entry.json', join(root, 'auriga-managed-entry.json')],
   ['/opt/dsh', sdkRoot],
   [
     '/opt/auriga-tools/pnpm',
@@ -136,6 +139,8 @@ const normalizer = {
     }),
 };
 const importModule = async (url) => {
+  if (url.includes('/dsh-cmdline/'))
+    return import(pathToFileURL(require.resolve('@deepseek-ai/dsh-cmdline')).href);
   if (url === 'file:///opt/auriga-dsh/src/shared/protocol.js') return protocol;
   if (url === 'file:///opt/auriga-dsh/src/dedicated/profile-resolution.js')
     return normalizer;
@@ -154,7 +159,12 @@ const importModule = async (url) => {
   return {
     ...sdk,
     initProfile: (dir, bundles) => sdk.initProfile(map(dir), bundles),
+    writeProfileBundles: (dir, manifest, bundles) =>
+      sdk.writeProfileBundles(map(dir), manifest, bundles),
     loadProfileDirectory: (_name, dir) => load(dir),
+    resolveBundleDir: (name, packageName, anchor, profile) =>
+      unmap(sdk.resolveBundleDir(name, packageName, map(anchor), map(profile))),
+    loadOverlayPatches: (name, path) => sdk.loadOverlayPatches(name, map(path)),
     readProfilePatches: (name, context, loaded) =>
       sdk.readProfilePatches(
         name,
@@ -199,6 +209,9 @@ const importModule = async (url) => {
       return {
         aurigaDedicated: {},
         pluginManager: {},
+        settings: {},
+        agentPresets: { resolve: async () => ({ id: 'standard' }) },
+        clientModules: { graph: () => ({ batches: [{ phase: 'bootstrap' }] }) },
         skills: {},
         webServer: {
           register() {
@@ -346,7 +359,8 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   );
   fs.writeFileSync(
     map(p.profile + '/cordis.patch.yml'),
-    '- id: approved-resource\n  config: {value: user}\n',
+    '- id: approved-resource\n  config: {value: user}\n' +
+      '- id: agent-default-model\n  config: {provider: custom, model: manual-model}\n',
   );
   fs.writeFileSync(
     map(p.home + '/cordis.patch.yml'),
@@ -366,9 +380,12 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
     'Fixture',
   );
   const signals = new Map();
+  fs.writeFileSync(join(root, 'auriga-managed-entry.json'), '[]\n');
   const ctx = await createDedicatedPoolLauncher({
     files,
+    requireFrom: () => require,
     importModule,
+    interfaces: () => ({ eth0: [{ address: '192.0.2.2', internal: false }] }),
     env: {
       AURIGA_MODE: 'dedicated',
       AURIGA_INSTANCE_ID: input.binding.physicalInstanceId,
@@ -379,8 +396,40 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.ok(ctx);
   assert.equal(boots, 1);
   assert.equal(packages, 1);
-  assert.equal(lastArgs[1], p.output + '/config.json');
-  assert.deepEqual(lastArgs[2], []);
+  assert.equal(lastArgs[1].replaceAll('\\', '/'), '/opt/dsh/auriga-managed-entry.json');
+  const nativeEntries = sdk.composeEntries([lastArgs[2]]);
+  const row = (id) => nativeEntries.find((entry) => entry.id === id);
+  assert.equal(row('agent-preset-registry').config.default, 'standard');
+  const standard = row('preset-standard').config.plugins;
+  const planning = standard.find((entry) => entry.id === 'planning');
+  const delegation = standard.find((entry) => entry.id === 'delegation');
+  assert.equal(
+    planning.config.find((entry) => entry.id === 'plan-mode').name,
+    '@deepseek-ai/dsh-plan-mode',
+  );
+  assert.equal(
+    delegation.config.find((entry) => entry.id === 'tool-subagent-list-agents').name,
+    '@deepseek-ai/dsh-tool-subagent-control/list-agents',
+  );
+  assert.equal(row('settings-controller').name, '@deepseek-ai/dsh-api-settings-controller');
+  assert.equal(row('ui-settings-models').name, '@deepseek-ai/dsh-client-ui-settings-models');
+  assert.deepEqual(row('agent-default-model').config, { provider: 'custom', model: 'manual-model' });
+  const reloadEntries = sdk.composeEntries([sdk.readProfilePatches('dsh', {
+    ...lastContext,
+    dir: map(lastContext.dir),
+    home: map(lastContext.home),
+    installAnchor: join(sdkRoot, 'package.json'),
+    patchPath: map(lastContext.patchPath),
+  })]);
+  assert.deepEqual(reloadEntries, nativeEntries);
+  const desktopDefaults = sdk.loadOverlayPatches('dsh', join(aurigaRoot, 'cordis.patch.yml'));
+  assert.deepEqual(row('ui-settings-general').config,
+    desktopDefaults.find((patch) => patch.id === 'ui-settings-general').config);
+  assert.equal(row('ui-settings-models').config.credentialOnboarding, false);
+  assert.equal(row('web-runtime').config.openBrowser, false);
+  assert.equal(row('session-telemetry-otel').disabled, true);
+  assert.equal(row('webserver').config.host, '192.0.2.2');
+  assert.equal(row('auriga-dsh').name, 'file:///opt/auriga-dsh/src/dedicated/plugin.js');
   assert.equal(lastArgs[4], 'file:///opt/dsh/package.json');
   assert.equal(lastContext.dir, p.profile);
   assert.equal(lastContext.packageManager.args[0], p.pnpm);
@@ -395,7 +444,7 @@ await test('unapproved bytes, protected baseline changes, tool drift and output 
   const configFile = map(p.profile + '/cordis.patch.yml'),
     user = fs.readFileSync(configFile);
   emptyOutput();
-  fs.writeFileSync(configFile, '- id: jobs\n  disabled: true\n');
+  fs.writeFileSync(configFile, '- id: webserver\n  disabled: true\n');
   await assert.rejects(prepare);
   fs.writeFileSync(configFile, user);
   const resourceFile = map(

@@ -99,6 +99,7 @@ type siteInstall struct {
 	DesktopConfirmFingerprint *string                `json:"desktopConfirmFingerprint"`
 	Runtime                   *installRuntimeOptions `json:"runtime"`
 	UACMaterialsDir           *string                `json:"uacMaterialsDir"`
+	MessageNetwork            *siteMessageNetwork    `json:"messageNetwork"`
 }
 
 type siteSign struct {
@@ -799,6 +800,20 @@ func (s *siteServer) validate() error {
 	}
 	if in.UACMaterialsDir != nil {
 		if err := checkConfigPath("server.install.uacMaterialsDir", *in.UACMaterialsDir); err != nil {
+			return err
+		}
+	}
+	if in.MessageNetwork != nil {
+		if err := in.MessageNetwork.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *siteMessageNetwork) validate() error {
+	if m.MaterialsDir != nil {
+		if err := checkConfigPath("server.install.messageNetwork.materialsDir", *m.MaterialsDir); err != nil {
 			return err
 		}
 	}

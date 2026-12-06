@@ -7,6 +7,8 @@ import { digest } from '../trust/verifier.js';
 import { isUint64String } from '../host/address.js';
 import { canonicalize } from '../trust/jcs.js';
 import { cursorEvidencePrefix, isTerminalEvidence } from './recovery.js';
+import { MailboxError } from './client.js';
+import { logEvent } from '../../observability/index.js';
 
 /** Explicit, same-tenant ordinary-session intake. HostPort is the public native
  * adapter; it proves provider acceptance before any host_accepted receipt.
@@ -48,6 +50,17 @@ export function createDurableInbox({
       ].includes(message)
         ? message
         : 'network.outcome_unknown';
+      if (failures.get(key)?.code !== code)
+        logEvent('WARN', 'Durable inbox operation failed', {
+          scope,
+          code,
+          stage: ledger.peek().durable?.inbound[id]?.stage,
+          protocolCode:
+            error instanceof MailboxError &&
+            /^network\.[a-z_]{1,40}$/.test(error.code)
+              ? error.code
+              : undefined,
+        });
       failures.delete(key);
       failures.set(key, { scope, id, code });
       const oldest = failures.keys().next().value;
@@ -293,11 +306,16 @@ export function createDurableInbox({
           result.recipient_id !== id ||
           !isUint64String(result.state_version) ||
           result.state_version !== wire.state_version ||
-          !['admitted', 'already_admitted'].includes(result.result)
+          !['admitted', 'already_admitted'].includes(result.result) ||
+          (result.result === 'admitted' &&
+            result.admitted_epoch !== ready.epoch)
         )
           throw new Error('invalid admission');
         await change(id, (v) => {
           v.admission = result;
+          // A new signed grant can follow an AttemptBegin from a prior READY.
+          // Already-admitted replays still cannot grant another invocation.
+          if (result.result === 'admitted') v.epoch = result.admitted_epoch;
           v.stage = 'admitted';
         });
       }

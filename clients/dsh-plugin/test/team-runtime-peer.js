@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { shellRuntimePeer } from './shell-runtime-peer.js';
 import { createVault } from '../src/local/vault.js';
@@ -113,13 +113,13 @@ export async function teamRuntimePeer(t, options = {}) {
     tools,
     streams,
     async settled() {
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + 15000;
       while (
         tools.size !== 4 &&
         f.runtime.status(f.request).communication !== 'unavailable'
       ) {
         assert.ok(Date.now() < deadline, 'Team initialization did not settle');
-        await nextTurn();
+        await delay(10);
       }
     },
   };

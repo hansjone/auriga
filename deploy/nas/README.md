@@ -221,10 +221,27 @@ PKCS#8；三个 active 用途为 `business_delivery`、`protocol_response`、`ma
 
 全新数据根：按原流程执行 `init.sh`，它会封存原安装材料后生成独立 collab 激活材料；
 然后执行 `start.sh`。已有 NAS：备份原安装根、数据库、审批材料及 uid/gid/mode，换入
-本次精确提交构建并核 SHA 的公开 NAS 包与镜像，保持原 access 和 runtime 输入，再执行：
+本次精确提交构建并核 SHA 的公开 NAS 包与镜像，保持原 access 和 runtime 输入。
+
+**msgnet v2 首配**（`installation.json` finalize 闭包）：先由 IAM
+`POST /api/iam/v1/admin/network/realm` 取得权威 tenant/realm，离线 prepare/sign/finalize 后：
 
 ```sh
 export AURIGA_DATA_ROOT=/srv/container/auriga-test
+sh deploy-nas/scripts/verify-msgnet-installation.sh /secure/msgnet-finalized
+sh deploy-nas/scripts/stage-msgnet-installation.sh /secure/msgnet-finalized
+sh deploy-nas/scripts/start.sh
+sh deploy-nas/scripts/status.sh
+```
+
+正式 `auriga install`/`deploy` 在站点配置 `materialsDir` 指向该 finalize 目录时会自动校验材料闭包并暂存。启用前由运行链路校验签名。
+勿把 v2 目录交给 `activate-collab.sh`，也勿重命名叶子或重置原根。
+
+**legacy `input.json` 激活**（仅旧材料）：
+
+```sh
+export AURIGA_DATA_ROOT=/srv/container/auriga-test
+export AURIGA_COLLAB_INPUT_DIR=/secure/legacy-collab-input
 sh deploy-nas/scripts/activate-collab.sh
 sh deploy-nas/scripts/start.sh
 sh deploy-nas/scripts/status.sh
@@ -234,9 +251,10 @@ sh deploy-nas/scripts/status.sh
 `error` 表示请求或探测执行失败，`unavailable` 表示缺少端口、可读证书或探测工具。
 `platform_health_source=host` 检查宿主机发布端口。宿主缺少证书或工具时，脚本尝试在 Platform
 容器内检查 8081，标记为 `container`；此时宿主机发布端口的可达性仍待验证。
+`message_network_status` 对历史 `message_ready` 会核对 `evidenceAt` 与材料是否仍在，缺证据时降为 degraded。
 
-`activate-collab.sh` 仅停止固定 NAS project 的 platform/edge/network/collab，保留数据卷与
-已有实例；容器安装模式使用原有离线 helper，无宿主 Go 编译需求。
+`activate-collab.sh`（legacy）在停机前先 `-verify-input`；停 edge/platform/network/collab 后
+任意失败路径都会 `--network-offline` 恢复核心并复验。容器安装模式使用原有离线 helper，无宿主 Go 编译需求。
 原 `config/materials` 和 bootstrap receipt 不重写。独立 `config/collab-source` 收据绑定原
 收据、输入材料与呈现来源；`.pending` 残留、元数据变化、材料篡改都失败关闭，不自动修复。
 `render.sh` / `start.sh` 重复执行只校验和补齐缺少的运行副本，不轮换密钥或覆盖漂移文件。

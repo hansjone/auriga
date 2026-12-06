@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { setup } from './message-fixture.mjs';
 import { createMemoryLedgerStore } from '../../src/network/host/store.js';
 import { openSharedInboxLedger } from '../../src/shared/message-inbox-ledger.js';
@@ -99,6 +100,35 @@ test('reopening refuses changed K, native or platform registration authority', a
       );
       await f.contexts.close();
     });
+});
+
+test('an unused inbox retains its address across a signed reconnect', async () => {
+  const f = await fixture();
+  const ledger = await openSharedInboxLedger({
+    context: f.context,
+    store: f.inboxStore,
+  });
+  await ledger.close();
+  const bindingId = randomUUID();
+  const context = {
+    ...f.context,
+    connection: {
+      ...f.context.connection,
+      epoch: String(BigInt(f.context.connection.epoch) + 1n),
+      bootId: randomUUID(),
+      channelNonce: randomUUID(),
+    },
+    nativeBinding: { ...f.context.nativeBinding, bindingId },
+    nativeWitness: { ...f.context.nativeWitness, binding_id: bindingId },
+  };
+  const rotated = await openSharedInboxLedger({ context, store: f.inboxStore });
+  assert.equal(
+    rotated.peek().locals['7'].registrationId,
+    f.registration.registration_id,
+  );
+  assert.equal(rotated.peek().bindings['7'].bindingId, bindingId);
+  await rotated.close();
+  await f.contexts.close();
 });
 
 test('an uncertain inbox commit poisons that writer and never overwrites the prior receipt evidence', async () => {

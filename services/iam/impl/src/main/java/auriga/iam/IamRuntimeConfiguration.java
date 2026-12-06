@@ -51,8 +51,22 @@ public class IamRuntimeConfiguration {
 
   @Bean
   PlacementAuthorization iamPlacementAuthorization(
-      IamStore store, SessionManager sessions, PermissionResolver permissions, Clock clock) {
-    return new IamPlacementAuthorization(store, sessions, permissions, clock);
+      IamStore store,
+      SessionManager sessions,
+      PermissionResolver permissions,
+      auriga.iam.api.CredentialInstallationScope installation) {
+    return new IamPlacementAuthorization(store, sessions, permissions, installation);
+  }
+
+  @Bean
+  IamPlatformSystemAgents iamPlatformSystemAgents(
+      IamStore store,
+      SessionManager sessions,
+      PermissionResolver permissions,
+      PlacementAuthorization admin,
+      auriga.iam.api.CredentialInstallationScope installation,
+      Clock clock) {
+    return new IamPlatformSystemAgents(store, sessions, permissions, admin, installation, clock);
   }
 
   @Bean
@@ -473,8 +487,9 @@ public class IamRuntimeConfiguration {
       IamNetworkAuthority authority,
       IamGrpcSessions transportGuard,
       Clock clock,
-      IamNetworkSourceAuthority sources) {
-    return new IamGrpcNetworkAuthority(authority, clock, sources);
+      IamNetworkSourceAuthority sources,
+      org.springframework.beans.factory.ObjectProvider<SharedMessages> shared) {
+    return new IamGrpcNetworkAuthority(authority, clock, sources, shared.getIfAvailable());
   }
 
   @Bean

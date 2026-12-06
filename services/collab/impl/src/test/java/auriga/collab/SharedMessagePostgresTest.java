@@ -89,6 +89,11 @@ class SharedMessagePostgresTest {
                       .setSourceBinding(UUID.randomUUID().toString())
                       .setSourceRevision(1)
                       .setPolicyRevision(1)
+                      .setConnectionEpoch(
+                          r.getCapability().getBinding().getMode()
+                                  == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED
+                              ? 1
+                              : 0)
                       .setNotBefore(
                           Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.SECONDS).toString())
                       .setExpiresAt(
@@ -116,6 +121,20 @@ class SharedMessagePostgresTest {
     for (var limit : NetworkAuthority.Limit.values()) limits.put(limit, limit.defaultValue());
     when(iam.check(any())).thenReturn(new NetworkAuthority.Decision(true, "allowed", limits));
     when(iam.active(anyString(), anyString())).thenReturn(true);
+    when(iam.authorize(any(), anyString(), anyString()))
+        .thenAnswer(
+            call -> {
+              NetworkAuthorityConnection connection = call.getArgument(0);
+              var target = contexts.get(connection.getSharedContextId());
+              assertNotNull(target);
+              assertEquals(target.getNode(), connection.getNode());
+              assertEquals(target.getRealm(), connection.getRealm());
+              var message = JSON.readTree(call.<String>getArgument(1));
+              var source = JSON.readTree(call.<String>getArgument(2));
+              assertEquals(target.getNode(), message.path("to").path("node").asString());
+              assertEquals(message.path("from").path("node"), source.path("node"));
+              return Instant.now().plusSeconds(20);
+            });
     when(iam.activeBatch(anyList()))
         .thenAnswer(
             call -> {
@@ -168,6 +187,12 @@ class SharedMessagePostgresTest {
         () -> {
           var a = new Native();
           var b = new Native();
+          b.cap =
+              b.cap.toBuilder()
+                  .setBinding(
+                      b.cap.getBinding().toBuilder()
+                          .setMode(DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED))
+                  .build();
           var first = invoke(a, "context", a.contextBody());
           var second = invoke(b, "context", b.contextBody());
           assertEquals(6, first.path("sourceGet").path("source").path("registration").size());
@@ -233,6 +258,63 @@ class SharedMessagePostgresTest {
           assertEquals(1, page.path("items").size());
           assertTrue(page.path("page").has("server_auth"));
           assertTrue(page.path("items").get(0).has("server_auth"));
+          var item = page.path("items").get(0);
+          var message = item.path("message");
+          assertEquals("hello", message.path("body").path("text").asString());
+          assertEquals(stored.path("message_id"), message.path("message_id"));
+          var recipient = item.path("recipients").get(0);
+          var receipt =
+              frame("receipt")
+                  .put("operation_id", UUID.randomUUID().toString())
+                  .put("epoch", "1")
+                  .put("delivery_id", item.path("delivery_id").asString())
+                  .put("mail_seq", item.path("mail_seq").asString());
+          receipt
+              .putArray("results")
+              .addObject()
+              .put("recipient_id", recipient.path("recipient_id").asString())
+              .put("expected_state_version", recipient.path("state_version").asString())
+              .put("message_digest", NetworkJson.digest(message))
+              .put("host_request_id", UUID.randomUUID().toString())
+              .put("status", "host_accepted")
+              .put("accepted_by", "session")
+              .put("acceptance_mode", "inbox_only")
+              .put("execution_status", "not_applicable")
+              .put(
+                  "evidence_digest",
+                  NetworkJson.digest(JSON.createObjectNode().put("received", true)))
+              .set("target", message.path("to"));
+          var committed = invoke(b, "receive", b.receiveBody("receipt", receipt));
+          assertEquals("receipt_committed", committed.path("type").asString());
+          assertEquals(
+              "host_accepted",
+              committed.path("results").get(0).path("transport_status").asString());
+          assertEquals(item.path("mail_seq"), committed.path("committed_cursor"));
+          var replayed = invoke(b, "receive", b.receiveBody("receipt", receipt));
+          assertTrue(replayed.has("server_auth"));
+          assertEquals(committed.path("operation_id"), replayed.path("operation_id"));
+          assertEquals(committed.path("results"), replayed.path("results"));
+          assertEquals(committed.path("committed_cursor"), replayed.path("committed_cursor"));
+          b.boot = UUID.randomUUID().toString();
+          contexts.compute(
+              b.operation,
+              (id, prior) ->
+                  prior.toBuilder()
+                      .setBootId(b.boot)
+                      .setChannelNonce(UUID.randomUUID().toString())
+                      .setOperationId(UUID.randomUUID().toString())
+                      .setConnectionEpoch(2)
+                      .build());
+          var resumed = invoke(b, "context", b.contextBody());
+          assertEquals(second.path("registration"), resumed.path("registration"));
+          assertEquals(
+              second.path("connection").path("node"), resumed.path("connection").path("node"));
+          assertEquals("2", resumed.path("connection").path("epoch").asString());
+          assertTrue(resumed.path("mailbox").path("receiveEnabled").asBoolean());
+          assertEquals("1", resumed.path("mailbox").path("committedCursor").asString());
+          assertThrows(
+              RuntimeException.class,
+              () -> invoke(b, "receive", b.receiveBody("receipt", receipt)));
           new TransactionTemplate(manager)
               .executeWithoutResult(
                   s -> {
@@ -278,9 +360,8 @@ class SharedMessagePostgresTest {
   }
 
   static final class Native {
-    final String operation = UUID.randomUUID().toString(),
-        boot = UUID.randomUUID().toString(),
-        nativeId = UUID.randomUUID().toString();
+    final String operation = UUID.randomUUID().toString(), nativeId = UUID.randomUUID().toString();
+    String boot = UUID.randomUUID().toString();
     SharedDshCapability cap =
         SharedDshCapability.newBuilder()
             .setSchemaVersion(1)

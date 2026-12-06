@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, login } from './fixtures.mjs';
 import { BusinessProxy } from '../business.mjs';
+import { NetworkProxy } from '../network.mjs';
 import { trustedConfig } from '../platform.mjs';
 import * as core from '../network-core.mjs';
 import { createWsSocketFactory } from '../../dsh-plugin/src/network/transport/ws-socket.js';
@@ -50,8 +51,64 @@ const waitFor = async (condition) => {
   }
 };
 
+test('a full source revoke fence retires the link so the outbox can retry', async () => {
+  const owner = 'desktop-host';
+  const stream = { id: 'network-stream' };
+  const proxy = new NetworkProxy(
+    { on() {}, assert() {} },
+    { peers: new Map(), checkPeer() {} },
+    { get: () => stream, streams: new Map() },
+    { core },
+  );
+  let closed = false;
+  const connection = {
+    owner,
+    pending: new Map(),
+    streams: new Set([stream.id]),
+    ready: {},
+    epoch: '1',
+    controller: new AbortController(),
+    sources: new Map(),
+    stoppedSources: new Set(Array.from({ length: 512 }, () => randomUUID())),
+    link: {
+      async send() {
+        assert.fail('a source must stay fenced until reconnect');
+      },
+      async close() {
+        closed = true;
+      },
+    },
+  };
+  proxy.links.set(owner, connection);
+  const frameWire = Buffer.from(
+    JSON.stringify({
+      app_version: '1.0',
+      type: 'source_revoke',
+      request_id: randomUUID(),
+      epoch: '1',
+      boot_id: randomUUID(),
+      source_binding: randomUUID(),
+      operation_id: randomUUID(),
+    }),
+  ).toString('base64');
+  await assert.rejects(
+    () =>
+      proxy.execute(
+        { operation: 'network_send' },
+        { streamId: stream.id, frameWire },
+        undefined,
+        owner,
+        undefined,
+      ),
+    { code: 'common.forbidden' },
+  );
+  assert.equal(closed, true);
+  assert.equal(proxy.links.has(owner), false);
+  assert.equal(connection.controller.signal.aborted, true);
+});
+
 test(
-  'Desktop bridge uses real NATS/WSS, root trust, signed raw frames, current source observations and owner fences',
+  'Desktop discovers pins and uses real NATS/WSS, signed frames, current source observations and owner fences',
   { skip: skipNoServer, timeout: 30000 },
   async (t) => {
     const server = await startNatsServer({ binary: natsBinary });
@@ -93,8 +150,8 @@ test(
     };
     f.platform.config = trustedConfig({
       platformOrigin: 'https://example.com',
-      network: { realm: '2', wssUrl: server.url, roots: testRoots },
     });
+    const advertised = 'wss://example.com/net/v1/ws';
     const keyWire = JSON.stringify(
         signedV2Keyset(publication.payload, f.claims.tid),
       ),
@@ -120,6 +177,18 @@ test(
         ),
       );
       const path = new URL(url).pathname;
+      if (path === '/api/iam/v1/network/config')
+        return Response.json({
+          schemaVersion: 1,
+          tenant: identity.tenant,
+          device: identity.device,
+          platformOrigin: 'https://example.com',
+          network: {
+            realm: identity.realm,
+            wssUrl: advertised,
+            roots: testRoots,
+          },
+        });
       if (path.endsWith('/keys/announcement'))
         return new Response(announcementWire);
       if (path.endsWith('/keys')) return new Response(keyWire);
@@ -173,16 +242,23 @@ test(
     t.after(() => {
       globalThis.fetch = originalFetch;
     });
-    const createSocket = createWsSocketFactory({ ca: server.rootPem });
     const networkCore = {
       ...core,
+      createWsSocketFactory(options) {
+        assert.equal(options.origin, 'https://example.com');
+        return createWsSocketFactory({ ...options, ca: server.rootPem });
+      },
       NatsLink: class extends core.NatsLink {
         constructor(options) {
-          super({ ...options, createSocket });
+          assert.equal(options.url, advertised);
+          // Route the approved public URL to the real local WSS test broker.
+          super({ ...options, url: server.url });
         }
       },
     };
-    f.platform.audience = async () => f.tokens;
+    f.platform.audience = async () => {
+      assert.fail('network operations use the existing device token');
+    };
     const proxy = new BusinessProxy(f.broker, controlFetch, undefined, {
       networkDirectory: directory,
       networkCore,
@@ -227,7 +303,7 @@ test(
       downSubject: upSubject,
       inboxPrefix: replyPrefix + '.server',
       auth: { token: randomUUID() },
-      createSocket,
+      createSocket: createWsSocketFactory({ ca: server.rootPem }),
       onMessage: (bytes) =>
         outbound.push(JSON.parse(Buffer.from(bytes).toString('utf8'))),
     });
@@ -245,11 +321,11 @@ test(
     };
     const openMessage = {
       ...envelope(f.broker),
-      call: { operation: 'network_open', input: { executionContextId } },
+      call: { operation: 'network_open', input: {} },
     };
     const opened = await Promise.all([
       proxy.call(openMessage, peer.id),
-      call('network_open', { executionContextId }),
+      call('network_open', {}),
     ]);
     for (const result of opened) {
       assert.ok(result.output, failure?.stack ?? JSON.stringify(result.error));
@@ -258,7 +334,6 @@ test(
         { ...identity, created: false },
       );
       assert.deepEqual(result.output.body.binding, {
-        executionContextId,
         shellEpoch: f.broker.epoch,
         revision: f.broker.revision,
       });
@@ -272,8 +347,7 @@ test(
       false,
     );
     assert.equal(
-      (await call('network_open', { executionContextId })).output.body
-        .registration.created,
+      (await call('network_open', {})).output.body.registration.created,
       false,
     );
     assert.equal(
@@ -295,10 +369,11 @@ test(
       { ...subscription, action: 'credit', creditBytes: 1048576 },
       peer.id,
     );
-    const send = (frame) =>
+    const send = (frame, sourceContext) =>
       call('network_send', {
         streamId,
         frameWire: Buffer.from(JSON.stringify(frame)).toString('base64'),
+        ...(sourceContext ? { executionContextId: sourceContext } : {}),
       });
     const ready = {
       app_version: '1.0',
@@ -329,6 +404,32 @@ test(
     await credited;
     assert.deepEqual(Buffer.from(events[0].data, 'base64'), rawReady);
     assert.equal((await send(ready)).error.code, 'common.forbidden');
+    const recipient = randomUUID();
+    const admit = {
+      app_version: '1.0',
+      type: 'execution_admit',
+      request_id: randomUUID(),
+      boot_id: ready.boot_id,
+      connection_epoch: '1',
+      recipient_id: recipient,
+      host_request_id: recipient,
+      attempt_id: randomUUID(),
+      target: {
+        version: 1,
+        realm: '2',
+        node: '64',
+        local: '1',
+        type: 'session',
+      },
+    };
+    assert.equal(
+      (await send({ ...admit, connection_epoch: '2' })).error.code,
+      'common.forbidden',
+    );
+    assert.ok((await send(admit)).output, failure?.stack);
+    await waitFor(() =>
+      outbound.some((frame) => frame.request_id === admit.request_id),
+    );
     const sourceBinding = randomUUID();
     const registration = {
       registration_id: randomUUID(),
@@ -398,7 +499,8 @@ test(
       registration,
       native_witness: witness,
     };
-    assert.ok((await send(get)).output, failure?.stack);
+    assert.equal((await send(get)).error.code, 'common.forbidden');
+    assert.ok((await send(get, executionContextId)).output, failure?.stack);
     await serverLink.send(
       seal(
         {
@@ -446,7 +548,7 @@ test(
       'common.forbidden',
     );
     const lateGet = { ...get, request_id: randomUUID() };
-    assert.ok((await send(lateGet)).output);
+    assert.ok((await send(lateGet, executionContextId)).output);
     await serverLink.send(
       seal(
         {
@@ -621,4 +723,79 @@ test('public control and durable receipt operations work without a NATS link and
     ),
   );
   assert.equal(posts, 2);
+});
+
+test('fixed network discovery rejects other identities and keeps its first pins across broker restarts', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'auriga-network-config-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const f = fixture();
+  await login(f);
+  t.after(() => f.broker.close());
+  const origin = f.platform.config.platformOrigin;
+  let response = {
+    schemaVersion: 1,
+    tenant: f.claims.tid,
+    device: f.claims.did,
+    platformOrigin: origin,
+    network: {
+      realm: '2',
+      roots: testRoots,
+      wssUrl: origin.replace(/^https:/, 'wss:') + '/net/v1/ws',
+    },
+  };
+  f.platform.audience = async () => f.tokens;
+  const fetcher = async (url, init) => {
+    assert.equal(String(url), origin + '/api/iam/v1/network/config');
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.headers.Authorization, 'Bearer ' + f.tokens.access_token);
+    return Response.json(response);
+  };
+  const open = () =>
+    new BusinessProxy(f.broker, fetcher, undefined, {
+      networkDirectory: directory,
+      networkCore: core,
+    });
+  const discover = (proxy) =>
+    proxy.call(
+      {
+        ...envelope(f.broker),
+        call: { operation: 'network_configuration', input: {} },
+      },
+      'test-peer',
+    );
+  const before = open();
+  t.after(() => before.close());
+  const accepted = response;
+  response = { ...accepted, tenant: randomUUID() };
+  assert.equal((await discover(before)).error.code, 'common.forbidden');
+  assert.deepEqual(readdirSync(directory), []);
+  response = {
+    ...accepted,
+    network: {
+      ...accepted.network,
+      wssUrl: 'wss://other.example.com/net/v1/ws',
+    },
+  };
+  assert.equal((await discover(before)).error.code, 'common.forbidden');
+  response = accepted;
+  assert.deepEqual((await discover(before)).output.body, accepted);
+  before.close();
+
+  const after = open();
+  t.after(() => after.close());
+  const otherRoot = generateKeyPairSync('ed25519')
+    .publicKey.export({ type: 'spki', format: 'der' })
+    .toString('base64url');
+  response = {
+    ...accepted,
+    network: {
+      ...accepted.network,
+      roots: [{ kid: 'next', public_key_spki: otherRoot }],
+    },
+  };
+  assert.equal((await discover(after)).error.code, 'common.forbidden');
+  response = accepted;
+  assert.deepEqual((await discover(after)).output.body, accepted);
 });

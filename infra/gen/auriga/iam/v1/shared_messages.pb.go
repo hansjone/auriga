@@ -125,8 +125,10 @@ type SharedMessageContext struct {
 	SourceBinding  string `protobuf:"bytes,14,opt,name=source_binding,json=sourceBinding,proto3" json:"source_binding,omitempty"`
 	SourceRevision uint64 `protobuf:"varint,15,opt,name=source_revision,json=sourceRevision,proto3" json:"source_revision,omitempty"`
 	PolicyRevision uint64 `protobuf:"varint,16,opt,name=policy_revision,json=policyRevision,proto3" json:"policy_revision,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// A platform system agent keeps its mailbox and advances this epoch on host restart.
+	ConnectionEpoch uint64 `protobuf:"varint,17,opt,name=connection_epoch,json=connectionEpoch,proto3" json:"connection_epoch,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SharedMessageContext) Reset() {
@@ -267,6 +269,13 @@ func (x *SharedMessageContext) GetSourceRevision() uint64 {
 func (x *SharedMessageContext) GetPolicyRevision() uint64 {
 	if x != nil {
 		return x.PolicyRevision
+	}
+	return 0
+}
+
+func (x *SharedMessageContext) GetConnectionEpoch() uint64 {
+	if x != nil {
+		return x.ConnectionEpoch
 	}
 	return 0
 }
@@ -529,7 +538,7 @@ const file_auriga_iam_v1_shared_messages_proto_rawDesc = "" +
 	"\foperation_id\x18\x03 \x01(\tR\voperationId\x12\x17\n" +
 	"\aboot_id\x18\x04 \x01(\tR\x06bootId\x12*\n" +
 	"\x11native_binding_id\x18\x05 \x01(\tR\x0fnativeBindingId\x126\n" +
-	"\x17native_binding_revision\x18\x06 \x01(\tR\x15nativeBindingRevision\"\xf4\x04\n" +
+	"\x17native_binding_revision\x18\x06 \x01(\tR\x15nativeBindingRevision\"\x9f\x05\n" +
 	"\x14SharedMessageContext\x12A\n" +
 	"\abinding\x18\x01 \x01(\v2'.auriga.node.v1.SharedDshSessionBindingR\abinding\x12\x1d\n" +
 	"\n" +
@@ -550,7 +559,8 @@ const file_auriga_iam_v1_shared_messages_proto_rawDesc = "" +
 	"expires_at\x18\r \x01(\tR\texpiresAt\x12%\n" +
 	"\x0esource_binding\x18\x0e \x01(\tR\rsourceBinding\x12'\n" +
 	"\x0fsource_revision\x18\x0f \x01(\x04R\x0esourceRevision\x12'\n" +
-	"\x0fpolicy_revision\x18\x10 \x01(\x04R\x0epolicyRevision\"a\n" +
+	"\x0fpolicy_revision\x18\x10 \x01(\x04R\x0epolicyRevision\x12)\n" +
+	"\x10connection_epoch\x18\x11 \x01(\x04R\x0fconnectionEpoch\"a\n" +
 	" OpenSharedMessageContextResponse\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.auriga.iam.v1.SharedMessageContextR\acontext\"j\n" +
 	"\x1fReadSharedMessageContextRequest\x12\x1d\n" +

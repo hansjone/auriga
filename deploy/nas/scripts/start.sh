@@ -7,6 +7,9 @@ set -eu
 
 load_stack_env
 case "${1:-}" in '') ;; --network-offline) [ "$#" = 1 ] || die 'unexpected start arguments'; export AURIGA_MESSAGE_NETWORK_OFFLINE=1 ;; *) die 'Usage: start.sh [--network-offline]' ;; esac
+if [ -f "$AURIGA_DATA_ROOT/config/message-network/intent.json" ] && [ "$(message_network_site_mode)" != enabled ]; then
+  export AURIGA_MESSAGE_NETWORK_OFFLINE=1
+fi
 require_cmd docker
 
 [ -f "$(marker_path)" ] || die "not initialized; run init.sh first"
@@ -67,7 +70,8 @@ run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" restart --no-deps agent
 
 # Messages are an optional availability domain. Their PG/state/key checks never
 # authorize a core login/model service or weaken the network signature guards.
-if [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ "$NAS_COLLAB_CONFIG_DEGRADED" = 1 ]; then
+# Core-only deployment and direct recovery share the message-network intent check.
+if [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ "$NAS_COLLAB_CONFIG_DEGRADED" = 1 ] || [ -f "$AURIGA_DATA_ROOT/config/message-network/intent.json" ]; then
   sh "$NAS_ROOT/scripts/start-collab-network.sh" || :
 fi
 

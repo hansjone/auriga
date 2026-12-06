@@ -560,9 +560,17 @@ export async function openNetworkRuntime(options) {
               'preview attempt unavailable',
             );
           const blocked = adapter.inboundPolicy.isBlocked(from);
-          const retained = !blocked && (await retain(entry));
-          if (blocked || !retained)
-            audit(blocked ? 'contact_blocked' : 'intake_backpressure');
+          const acceptsNew =
+            (await options.acceptsNewConversations?.()) !== false;
+          const retained = acceptsNew && !blocked && (await retain(entry));
+          if (!acceptsNew || blocked || !retained)
+            audit(
+              !acceptsNew
+                ? 'contact_denied'
+                : blocked
+                  ? 'contact_blocked'
+                  : 'intake_backpressure',
+            );
           await consent.request(request);
           let decision = await consent.getRequest(controlContext, {
             layer: 'conversation',
@@ -682,6 +690,13 @@ export async function openNetworkRuntime(options) {
             );
             continue;
           }
+          if ((await options.acceptsNewConversations?.()) === false) {
+            audit('contact_denied');
+            receipts.push(
+              ...(await adapter.reject(page, item, 'consent_denied')),
+            );
+            continue;
+          }
           if (!entry || !(await retain(entry))) {
             audit('intake_backpressure');
             receipts.push(
@@ -693,6 +708,13 @@ export async function openNetworkRuntime(options) {
             await consent.withAuthorization(entry.request, async () => {
               active();
               if (!connected) throw new Error('network offline');
+              if ((await options.acceptsNewConversations?.()) === false) {
+                audit('contact_denied');
+                receipts.push(
+                  ...(await adapter.reject(page, item, 'consent_denied')),
+                );
+                return;
+              }
               receipts.push(
                 ...(await adapter.deliver({ ...page, items: [item] })),
               );

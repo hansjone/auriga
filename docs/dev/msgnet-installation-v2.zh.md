@@ -4,6 +4,22 @@
 
 源码入口为 `auriga.collab.network.keys.MsgnetInstallationOperator`。先沿正式源码和开发套件构建包含本入口的 platform executable jar，独立核对其来源与 SHA-256。不能用尚未包含该类的旧 jar。根私钥仅供原离线根设施上的 `sign` 阶段读取，不能进入 NAS、源码、镜像、prepare/finalize 目录或日志。
 
+## 获取待签站点的租户和 realm
+
+全新站点在离线签名前，由已登录且具有 `iam.network.manage` 的管理员经正常 HTTPS
+管理入口调用 `POST /api/iam/v1/admin/network/realm`，请求体为空。返回的
+`{tenant, realm}` 取自当前管理会话和 IAM 的持久分配，作为既有安装材料中
+`tenantId` 与 `realm` 的权威输入。重复调用返回相同的值；存量站点可用来对照
+原材料。此操作只分配 realm，设备和节点仍由桌面在完成现有设备批准后自行登记。
+
+## 已批准设备读取公开配置
+
+`GET /api/iam/v1/network/config` 通过站点的 HTTPS IAM 入口，使用现有的设备 Bearer
+凭据。读取阶段校验租户的持久 realm 和设备当前权限，复用已有只读安装投影。
+返回包含 `schemaVersion`、`tenant`、`device`、`platformOrigin` 和公开的
+`network` 对象。该接口可在消息节点登记前读取，成功仅表示存在符合当前租户的
+安装配置。客户端取得配置后再按现有注册、取票与严格 READY 流程入网。
+
 ## 固定启动器
 
 ```sh
@@ -143,6 +159,12 @@ NAS-only spec 为安装文件格式 version1：`version,tenantId,realm,rootKid,r
 NAS 唯一安装器必须从**原 checked collab 安装源**再次比 tenant/realm/rootKid/fingerprint，不能从 spec/authority 自选新根。全新 NAS realm 若尚未登记该根 DER 和原安装事实，上游受信根登记仍是独立前置；本工具不生成 v1 假签包过渡，根登记缺失要明确 required。向实际 collab UID10002 投影 secret 时使用其独占可读0600，不能以0640组读规避原 `ProtectedKeyFiles` 检查。
 
 工具 `configured` 仅表示文件闭包校验通过。首次生产调用仍由原 `MsgnetRenewal.install → KEK入库 → reconcile` 判定；PG已有v1 row会拒绝普通首装，不能用 fresh 清单绕过迁移。
+
+Linux 网关可以通过 `protocolSigning.v2` 消费 network 组件获授权的 `ProtocolMaterial`。该模式使用 `materialFile`、独立更新的 `rootControlFile` 和安装登记的 `rootPublicFile`、`rootKeyId`、`rootFingerprint`、`tenant`、`realm`、`installationId`，以 `stateFile` 持久保存已验证的控制与清单版本。网关核原根、运行授权、active protocol key 公私匹配和连接的租户及 realm。v2 材料失效时停止使用该签名者。此前已验证的控制撤销在重启后继续生效。
+
+签名材料投影器使用同一 `auriga-ai-gateway` 二进制独立运行，入口为 `--network-projector-config`。首次装配可加 `--project-once` 等待投影完成，随后运行常驻投影器更新控制与材料。受保护的 JSON 配置包含安装绑定的 `collabOrigin`、`caFile`、`clientCertFile`、`clientKeyFile`、`identityKeyFile`、`sealingKeyFile`、`gatewayId`，以及与网关相同字段的 `projection`。投影器用批准的安装签名身份请求 Collab 密封材料，用登记的 X25519 私钥解封。该私钥须为 PKCS#8 DER；网关进程不挂载这份私钥。输出卷使用模式 `0700`，输出固定为 `protocol.json`、`control.json`、`projector-state.json`。网关只读挂载投影卷，在自己的可写状态卷使用独立 `stateFile`。
+
+正式 NAS 切换仍依赖为这两进程装配经批准的安装身份、独立卷和 Collab v2 运行配置，并完成受控迁移。安装目录中的 `runtime-private.der` 属于运行授权签发者，网关只消费 `protocol_response` 用途的 `ProtocolMaterial`。仅投影签名材料不会发布 TLS 叶子或确认交接，标准部署的暂存状态仍为待激活。
 
 ## 已有 v1：显式迁移计划包装
 

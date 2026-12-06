@@ -35,8 +35,21 @@ export function createSharedMessageContext(
         request.taskId !== task.id
       )
         fail('shared.binding_mismatch');
-      await trust.open();
-      const proof = await native.capture(task.execution, binding);
+      let proof;
+      try {
+        await trust.open();
+        proof = await native.capture(task.execution, binding);
+      } catch (error) {
+        throw Object.assign(
+          new Error('Unable to prepare native message identity', {
+            cause: error,
+          }),
+          {
+            code: error?.code ?? 'common.unavailable',
+            messageStage: 'native-identity',
+          },
+        );
+      }
       const outgoing = {
         tenantId: binding.tenantId,
         sessionId: binding.sessionId,
@@ -47,7 +60,20 @@ export function createSharedMessageContext(
         nativeWitness: proof.witness,
       };
       proof.check();
-      const response = await call('messageContext', outgoing, signal);
+      let response;
+      try {
+        response = await call('messageContext', outgoing, signal);
+      } catch (error) {
+        throw Object.assign(
+          new Error('Unable to open platform message context', {
+            cause: error,
+          }),
+          {
+            code: error?.code ?? 'common.unavailable',
+            messageStage: 'platform-context',
+          },
+        );
+      }
       const check = () => {
         if (closed || signal?.aborted || task.execution.signal?.aborted) fail();
         proof.check();

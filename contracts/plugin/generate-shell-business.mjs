@@ -341,13 +341,20 @@ for (const [operation, input, output] of [
     obj({ available: { type: 'boolean' } }),
   ],
   [
+    'network_configuration',
+    obj({}),
+    expand(
+      { $ref: '#/components/schemas/DeviceNetworkConfiguration' },
+      'openapi/iam-network-client.yaml',
+    ),
+  ],
+  [
     'network_open',
-    obj({ executionContextId: uuid }),
+    obj({}),
     obj({
       streamId: uuid,
       registration: { $ref: '#/$defs/ShellAuthNetworkRegistration' },
       binding: obj({
-        executionContextId: uuid,
         shellEpoch: uuid,
         revision: integer,
       }),
@@ -386,7 +393,14 @@ for (const [operation, input, output] of [
   ],
   [
     'network_send',
-    obj({ streamId: uuid, frameWire: wire('network/protocol.schema.json') }),
+    obj(
+      {
+        streamId: uuid,
+        frameWire: wire('network/protocol.schema.json'),
+        executionContextId: uuid,
+      },
+      ['streamId', 'frameWire'],
+    ),
     obj({ sequence: integer }),
   ],
   [
@@ -469,10 +483,9 @@ for (const [operation, input, output] of [
     operation,
     input: i,
     output: o,
-    audience:
-      operation.startsWith('team_') || operation === 'network_submit'
-        ? 'auriga.ai-gateway'
-        : 'auriga',
+    // Network submission is verified by IAM's device access service, which
+    // accepts the same device token as registration and ticket issuance.
+    audience: operation.startsWith('team_') ? 'auriga.ai-gateway' : 'auriga',
     permission:
       operation === 'getPublicNetworkControl'
         ? null
@@ -495,25 +508,31 @@ for (const [operation, input, output] of [
       : {}),
     stream: operation.includes('open'),
     retry: 'never',
-    route: operation.startsWith('upload_')
-      ? 'broker:upload'
-      : operation === 'getNetworkKeys'
-        ? '/api/collab/v2/network/keys'
-        : operation === 'getNetworkKeyAnnouncement'
-          ? '/api/collab/v2/network/keys/announcement'
-          : operation === 'getPublicNetworkControl'
-            ? '/api/collab/v2/network/bootstrap/controls'
-            : operation === 'confirmNetworkControl'
-              ? '/api/collab/v2/network/controls/receipts'
-              : operation.startsWith('team_')
-                ? '/ai/mcp'
-                : operation === 'network_submit'
-                  ? '/api/ai/v1/network/submit'
-                  : operation.startsWith('network_')
-                    ? 'broker:nats'
-                    : operation === 'profile_read'
-                      ? '/api/iam/v1/me/device-profile'
-                      : '/api/iam/v1/login/providers',
+    ...(operation === 'network_configuration'
+      ? { authentication: 'bearer', method: 'get' }
+      : {}),
+    route:
+      operation === 'network_configuration'
+        ? '/api/iam/v1/network/config'
+        : operation.startsWith('upload_')
+          ? 'broker:upload'
+          : operation === 'getNetworkKeys'
+            ? '/api/collab/v2/network/keys'
+            : operation === 'getNetworkKeyAnnouncement'
+              ? '/api/collab/v2/network/keys/announcement'
+              : operation === 'getPublicNetworkControl'
+                ? '/api/collab/v2/network/bootstrap/controls'
+                : operation === 'confirmNetworkControl'
+                  ? '/api/collab/v2/network/controls/receipts'
+                  : operation.startsWith('team_')
+                    ? '/ai/mcp'
+                    : operation === 'network_submit'
+                      ? '/api/ai/v1/network/submit'
+                      : operation.startsWith('network_')
+                        ? 'broker:nats'
+                        : operation === 'profile_read'
+                          ? '/api/iam/v1/me/device-profile'
+                          : '/api/iam/v1/login/providers',
   });
   arms.push(
     obj({
@@ -733,6 +752,8 @@ for (const operation of operations) {
     ['statusCode', 'body'],
   );
   operation.scope = 'auriga.connect';
+  if (operation.operation === 'listNetworkSystems')
+    operation.route = '/api/iam/v1' + operation.route;
   if (
     operation.operation.startsWith('team_') ||
     operation.operation.startsWith('network_') ||

@@ -54,7 +54,7 @@ func TestDeployHealthExplicitOfflinePolicy(t *testing.T) {
 					if coreFailed && (err == nil || !strings.Contains(err.Error(), "platform")) {
 						t.Fatalf("core failure hidden: %v", err)
 					}
-					if collab && offline && coreFailed && !strings.Contains(err.Error(), "离线维护被主动停止") {
+					if collab && offline && coreFailed && !strings.Contains(err.Error(), "消息网络进入维护离线") {
 						t.Fatalf("missing maintenance diagnosis: %v", err)
 					}
 				})

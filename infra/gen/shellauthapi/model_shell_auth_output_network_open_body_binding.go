@@ -21,9 +21,8 @@ var _ MappedNullable = &ShellAuthOutputNetworkOpenBodyBinding{}
 
 // ShellAuthOutputNetworkOpenBodyBinding struct for ShellAuthOutputNetworkOpenBodyBinding
 type ShellAuthOutputNetworkOpenBodyBinding struct {
-	ExecutionContextId string `json:"executionContextId"`
-	ShellEpoch         string `json:"shellEpoch"`
-	Revision           int64  `json:"revision"`
+	ShellEpoch string `json:"shellEpoch"`
+	Revision   int64  `json:"revision"`
 }
 
 type _ShellAuthOutputNetworkOpenBodyBinding ShellAuthOutputNetworkOpenBodyBinding
@@ -32,9 +31,8 @@ type _ShellAuthOutputNetworkOpenBodyBinding ShellAuthOutputNetworkOpenBodyBindin
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthOutputNetworkOpenBodyBinding(executionContextId string, shellEpoch string, revision int64) *ShellAuthOutputNetworkOpenBodyBinding {
+func NewShellAuthOutputNetworkOpenBodyBinding(shellEpoch string, revision int64) *ShellAuthOutputNetworkOpenBodyBinding {
 	this := ShellAuthOutputNetworkOpenBodyBinding{}
-	this.ExecutionContextId = executionContextId
 	this.ShellEpoch = shellEpoch
 	this.Revision = revision
 	return &this
@@ -46,30 +44,6 @@ func NewShellAuthOutputNetworkOpenBodyBinding(executionContextId string, shellEp
 func NewShellAuthOutputNetworkOpenBodyBindingWithDefaults() *ShellAuthOutputNetworkOpenBodyBinding {
 	this := ShellAuthOutputNetworkOpenBodyBinding{}
 	return &this
-}
-
-// GetExecutionContextId returns the ExecutionContextId field value
-func (o *ShellAuthOutputNetworkOpenBodyBinding) GetExecutionContextId() string {
-	if o == nil {
-		var ret string
-		return ret
-	}
-
-	return o.ExecutionContextId
-}
-
-// GetExecutionContextIdOk returns a tuple with the ExecutionContextId field value
-// and a boolean to check if the value has been set.
-func (o *ShellAuthOutputNetworkOpenBodyBinding) GetExecutionContextIdOk() (*string, bool) {
-	if o == nil {
-		return nil, false
-	}
-	return &o.ExecutionContextId, true
-}
-
-// SetExecutionContextId sets field value
-func (o *ShellAuthOutputNetworkOpenBodyBinding) SetExecutionContextId(v string) {
-	o.ExecutionContextId = v
 }
 
 // GetShellEpoch returns the ShellEpoch field value
@@ -130,7 +104,6 @@ func (o ShellAuthOutputNetworkOpenBodyBinding) MarshalJSON() ([]byte, error) {
 
 func (o ShellAuthOutputNetworkOpenBodyBinding) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
-	toSerialize["executionContextId"] = o.ExecutionContextId
 	toSerialize["shellEpoch"] = o.ShellEpoch
 	toSerialize["revision"] = o.Revision
 	return toSerialize, nil
@@ -141,7 +114,6 @@ func (o *ShellAuthOutputNetworkOpenBodyBinding) UnmarshalJSON(data []byte) (err 
 	// by unmarshalling the object into a generic map with string keys and checking
 	// that every required field exists as a key in the generic map.
 	requiredProperties := []string{
-		"executionContextId",
 		"shellEpoch",
 		"revision",
 	}

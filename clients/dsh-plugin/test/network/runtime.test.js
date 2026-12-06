@@ -144,6 +144,7 @@ async function fixture(t, overrides = {}, runtimeOptions = {}) {
     ports,
     getAccess: async () => 'native-access',
     authorizeLocal: async (context) => context === 'authenticated',
+    acceptsNewConversations: runtimeOptions.acceptsNewConversations,
     ctx: {
       logger: runtimeOptions.logger,
       tools: {
@@ -916,47 +917,55 @@ test('consent publication contains only this batch and never forwards another so
   assert.equal(JSON.stringify(batch.metadata).includes('preview'), false);
 });
 
-test('blocked contact previews publish a denied decision and audit without a host acceptance receipt', async (t) => {
-  const events = [];
-  const { runtime, frames } = await fixture(t, {
-    publishConsent: async (batch) => events.push(...batch),
-    deliveries: (signer) => {
-      const raw = signer.delivery('preview');
-      return [
-        {
-          app_version: '1.0',
-          type: 'contact_prompt',
-          epoch: '7',
-          delivery_id: raw.delivery_id,
-          mail_seq: raw.mail_seq,
-          contact_id: 'contact-preview',
-          contact_scope: 'conversation',
-          request_version: '1',
-          state_version: '1',
-          recipient: raw.recipients[0],
-          from: raw.message.from,
-          source_context: raw.source_context,
-          expires_at: raw.message.expires_at,
-          preview: 'private preview',
+for (const policy of ['blocked', 'receiving disabled'])
+  test(`${policy} first contact publishes a denial without a host acceptance receipt`, async (t) => {
+    const events = [];
+    const { runtime, frames } = await fixture(
+      t,
+      {
+        publishConsent: async (batch) => events.push(...batch),
+        deliveries: (signer) => {
+          const raw = signer.delivery('preview');
+          return [
+            {
+              app_version: '1.0',
+              type: 'contact_prompt',
+              epoch: '7',
+              delivery_id: raw.delivery_id,
+              mail_seq: raw.mail_seq,
+              contact_id: 'contact-preview',
+              contact_scope: 'conversation',
+              request_version: '1',
+              state_version: '1',
+              recipient: raw.recipients[0],
+              from: raw.message.from,
+              source_context: raw.source_context,
+              expires_at: raw.message.expires_at,
+              preview: 'private preview',
+            },
+          ];
         },
-      ];
-    },
+      },
+      { acceptsNewConversations: async () => policy !== 'receiving disabled' },
+    );
+    if (policy === 'blocked')
+      await runtime.adapter.inboundPolicy.blockSource(peer('418'));
+    await runtime.start();
+    assert.ok(
+      events.some(
+        (event) =>
+          event.requestId === 'contact-preview' && event.status === 'denied',
+      ),
+    );
+    const reason = policy === 'blocked' ? 'contact_blocked' : 'contact_denied';
+    assert.ok(runtime.diagnostics.runtime[reason] > 0);
+    assert.equal(runtime.status.connected, true);
+    assert.equal(
+      frames.some((frame) => frame.type === 'receipt'),
+      false,
+    );
+    assert.equal(runtime.adapter.pendingReceipts().length, 0);
   });
-  await runtime.adapter.inboundPolicy.blockSource(peer('418'));
-  await runtime.start();
-  assert.ok(
-    events.some(
-      (event) =>
-        event.requestId === 'contact-preview' && event.status === 'denied',
-    ),
-  );
-  assert.ok(runtime.diagnostics.runtime.contact_blocked > 0);
-  assert.equal(
-    frames.some((frame) => frame.type === 'receipt'),
-    false,
-  );
-  assert.equal(runtime.adapter.pendingReceipts().length, 0);
-});
 
 test('uncertain submission reconciliation never exceeds three durable attempts across restarts', async (t) => {
   let world = await fixture(t, {

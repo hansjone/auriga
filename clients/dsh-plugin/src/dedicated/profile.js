@@ -16,7 +16,7 @@ export const DEDICATED_PROFILE_DIR =
 
 /** Attest the actual public services/configuration of this dedicated process.
  * A selected resource file or an always-true injected callback is not proof. */
-export function assertDedicatedProfile(ctx, expected, resources) {
+export function assertDedicatedProfile(ctx, expected, resources, scopeOf) {
   if (
     canonical(expected) !== canonical(DEDICATED_PROFILE) ||
     !resources?.isCurrent()
@@ -71,17 +71,23 @@ export function assertDedicatedProfile(ctx, expected, resources) {
     )
       return false;
     if (name === 'tools' || name === 'ToolRuntime') {
+      const hostFibers = fibers.filter(
+        (fiber) => scopeOf(fiber.ctx) === undefined,
+      );
       if (
-        fibers.length !== 1 ||
-        fibers[0].state !== 2 ||
-        fibers[0].config?.mode !== 'native'
+        hostFibers.length !== 1 ||
+        hostFibers[0].state !== 2 ||
+        hostFibers[0].config?.mode !== 'native'
       )
         return false;
       tools = true;
     }
     if (name === 'skill-filesystem') {
-      if (fibers.length !== 1 || fibers[0].state !== 2) return false;
-      const config = fibers[0].config;
+      const hostFibers = fibers.filter(
+        (fiber) => scopeOf(fiber.ctx) === undefined,
+      );
+      if (hostFibers.length !== 1 || hostFibers[0].state !== 2) return false;
+      const config = hostFibers[0].config;
       if (
         config?.includeDefaultRoots !== true ||
         config.providerName !== 'auriga-dedicated-local' ||
@@ -99,6 +105,7 @@ export function assertDedicatedProfile(ctx, expected, resources) {
 export function createDedicatedProfileHandler({
   ctx,
   resources,
+  scopeOf,
   physicalInstanceId,
 }) {
   return async (req, res) => {
@@ -113,7 +120,12 @@ export function createDedicatedProfileHandler({
     let valid = false;
     try {
       await resources.verify();
-      valid = assertDedicatedProfile(ctx, DEDICATED_PROFILE, resources);
+      valid = assertDedicatedProfile(
+        ctx,
+        DEDICATED_PROFILE,
+        resources,
+        scopeOf,
+      );
     } catch {
       /* failed closed */
     }

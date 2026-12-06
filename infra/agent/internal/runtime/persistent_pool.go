@@ -211,6 +211,11 @@ func (m *PersistentPools) ensureMode(ctx context.Context, binding *nodev1.Shared
 	if err != nil {
 		return err
 	}
+	if binding.Mode == nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED {
+		if err = m.releaseInitialDedicatedGate(ctx, binding); err != nil {
+			return err
+		}
+	}
 	if err = m.Pools.AuthorizePoolStart(ctx, pool, views, m.Resources); err != nil {
 		return err
 	}

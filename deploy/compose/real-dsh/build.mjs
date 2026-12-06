@@ -56,6 +56,8 @@ if (action === 'check') {
   writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
   writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
 } else if (action === 'manifest') {
+  // Cordis resolves native profile expressions against the boot entry's directory.
+  writeFileSync('/opt/dsh/auriga-managed-entry.json', '[]\n', { mode: 0o444 });
   const pluginFiles = pluginPackageFiles('/opt/auriga-dsh');
   await managedBrokerChecks('/opt/auriga-dsh');
   const runtime = await runtimeChecks(

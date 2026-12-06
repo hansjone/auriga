@@ -1263,6 +1263,29 @@ public class NetworkMailboxWireService {
             .put("account", c.getClientAccount()));
   }
 
+  static NetworkAuthorityConnection recordedConnection(String json) {
+    require(json != null && !json.isEmpty(), NetworkErrors.UNAUTHORIZED);
+    var binding = NetworkJson.parse(json);
+    var builder =
+        NetworkAuthorityConnection.newBuilder()
+            .setTenantId(binding.path("tenant").asString())
+            .setRealm(binding.path("realm").asString())
+            .setNode(binding.path("node").asString());
+    if ("shared_node_http".equals(binding.path("transport").asString())) {
+      builder.setSharedContextId(binding.path("context_id").asString());
+    } else {
+      builder
+          .setIngress(binding.path("ingress").asString())
+          .setServerId(binding.path("server").asString())
+          .setClientId(binding.path("client").asString())
+          .setClientAccount(binding.path("account").asString());
+    }
+    var connection = builder.build();
+    require(bindingJson(connection).equals(json), NetworkErrors.UNAUTHORIZED);
+    NetworkAuthorityClient.binding(connection);
+    return connection;
+  }
+
   private static long number(Map<String, Object> row, String key) {
     return ((Number) row.get(key)).longValue();
   }

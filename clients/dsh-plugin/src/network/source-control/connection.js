@@ -5,7 +5,7 @@ import { assertSourceResult } from './frames.js';
 
 /** One authenticated RPC over the existing mailbox subjects. The controller
  * owns the two per-node lanes; this layer never invents business operations.
- * @param {{transport:import('../session/memory-pipe.js').TransportLike,trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,identity:import('../host/ledger.js').LedgerIdentity,ready:{epoch:string,channelNonce:string,bootId:string},signal:AbortSignal,assertCurrent:()=>void,now:()=>number}} options */
+ * @param {{transport:import('../session/memory-pipe.js').TransportLike,trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,identity:import('../host/ledger.js').LedgerIdentity,ready:{epoch:string,channelNonce:string,bootId:string},signal:AbortSignal,assertCurrent:()=>void,hostSessionForLocal?:(local:string)=>string|undefined,now:()=>number}} options */
 export function connectionSourceClient({
   transport,
   trust,
@@ -13,6 +13,7 @@ export function connectionSourceClient({
   ready,
   signal,
   assertCurrent,
+  hostSessionForLocal,
   now,
 }) {
   const transportEpoch = transport.epoch;
@@ -35,6 +36,11 @@ export function connectionSourceClient({
         throw new Error('source connection changed');
     };
     current();
+    const fromSession =
+      request.type === 'source_get' ||
+      (request.type === 'source_register' && request.mode === 'issue')
+        ? hostSessionForLocal?.(request.registration.local)
+        : undefined;
     let off = () => {},
       timer;
     /** @type {()=>void} */ let abort = () => {};
@@ -82,7 +88,7 @@ export function connectionSourceClient({
           })().catch(reject);
         });
         current();
-        void transport.send(encodeJson(request)).catch(reject);
+        void transport.send(encodeJson(request), fromSession).catch(reject);
       });
     } finally {
       finished = true;

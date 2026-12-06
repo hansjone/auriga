@@ -138,6 +138,31 @@ func TestSharedResolveReusesSameGenerationWithinOneSecond(t *testing.T) {
 	}
 }
 
+func TestHeadquartersUsesSeparateOperatorAndRuntimeSessions(t *testing.T) {
+	client := &sharedRPCFixture{}
+	authority, binding := sharedAuthorityFixture(t, client)
+	binding["mode"] = "dedicated"
+	expected, err := sharedProtoBinding(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.resolve = func(_ context.Context, req *workspacev1.ResolveSharedDshRequest) (*workspacev1.ResolveSharedDshResponse, error) {
+		if req.PlatformSessionId != sharedTestID {
+			return nil, errors.New("operator access revoked")
+		}
+		return &workspacev1.ResolveSharedDshResponse{
+			Binding: expected, State: "ready", AuthGeneration: 1, RuntimeSessionId: pathInstanceB,
+		}, nil
+	}
+	runtime, err := authority.RuntimeSession(t.Context(), binding, sharedTestID)
+	if err != nil || runtime != pathInstanceB {
+		t.Fatalf("runtime identity = %q, %v", runtime, err)
+	}
+	if _, err := authority.RuntimeSession(t.Context(), binding, runtime); err == nil {
+		t.Fatal("the runtime session was accepted as a browser operator")
+	}
+}
+
 func TestSharedProductionWatchClosesOnAuthorityLoss(t *testing.T) {
 	client := &sharedRPCFixture{}
 	authority, binding := sharedAuthorityFixture(t, client)

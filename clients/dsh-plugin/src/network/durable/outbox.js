@@ -24,7 +24,7 @@ export async function saveProducerEpoch(ledger, epoch) {
 }
 
 /** Same immutable request is the recovery query. No automatic replacement key.
- * @param {{ledger:import('../host/ledger.js').Ledger,submit:(request:import('../../generated/network/SubmitRequest.js').SubmitRequest,signal:AbortSignal)=>Promise<Uint8Array>,assertCurrent:()=>void,signal?:AbortSignal,now?:()=>number}} options */
+ * @param {{ledger:import('../host/ledger.js').Ledger,submit:(request:import('../../generated/network/SubmitRequest.js').SubmitRequest,signal:AbortSignal,hostSessionId?:string)=>Promise<Uint8Array>,assertCurrent:()=>void,signal?:AbortSignal,now?:()=>number}} options */
 export function createDurableOutbox({
   ledger,
   submit,
@@ -113,6 +113,7 @@ export function createDurableOutbox({
         const bytes = await submit(
           structuredClone(saved.request),
           abort.signal,
+          binding?.hostSessionId,
         );
         current();
         execution?.throwIfAborted();

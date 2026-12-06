@@ -50,8 +50,11 @@ func managedPathAllowed(r *http.Request) bool {
 		return false
 	}
 	if r.Method == http.MethodGet {
+		if networkKeysReadPath(path) {
+			return true
+		}
 		switch path {
-		case "/oauth2/jwks", "/.well-known/openid-configuration", "/api/collab/v1/network/keys", "/api/collab/v1/network/keys/announcement", "/api/iam/v1/network/systems", "/ai/v1/models":
+		case "/oauth2/jwks", "/.well-known/openid-configuration", "/api/iam/v1/network/systems", "/ai/v1/models":
 			return true
 		case "/net/v1/ws":
 			return isUpgradeRequest(r)

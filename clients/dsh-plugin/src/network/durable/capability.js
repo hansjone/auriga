@@ -3,6 +3,7 @@ import {
   registrationSession,
 } from '../host/native/host-port.js';
 import { createAgentSendTool, mapSendReceipt } from '../tools/send.js';
+import { registerDirectoryTool } from '../tools/directory.js';
 import { createDurableOutbox } from './outbox.js';
 import { createDurableInbox } from './inbox.js';
 import { createMailboxClient } from './client.js';
@@ -19,14 +20,16 @@ import {
 
 /** Small default-device capability; all identities come from native execution,
  * typed-local bindings and the verified source controller, never tool input.
- * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,prepared:import('../runtime-types.js').PreparedConnection,source:ReturnType<typeof import('../source-control/controller.js').createSourceControl>,transport:import('../session/memory-pipe.js').TransportLike,ready:any,trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,signal:AbortSignal,assertCurrent:()=>void,now:()=>number}} options */
+ * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,prepared:import('../runtime-types.js').PreparedConnection,source:ReturnType<typeof import('../source-control/controller.js').createSourceControl>,ensureSession?:(execution:any)=>Promise<{status:string}|undefined>,transport:import('../session/memory-pipe.js').TransportLike,ready:any,trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,signal:AbortSignal,assertCurrent:()=>void,now:()=>number}} options */
 export function createDeviceMessaging(options) {
   const {
     ctx,
     ledger,
     prepared,
     source,
+    ensureSession,
     transport,
+    ready,
     signal,
     assertCurrent,
     now,
@@ -34,6 +37,7 @@ export function createDeviceMessaging(options) {
   let closed = false,
     reason = 'not_ready';
   /** @type {(()=>void)|undefined} */ let unregister;
+  /** @type {(()=>void)|undefined} */ let unregisterDirectory;
   /** @type {(()=>void)|undefined} */ let off;
   /** @type {ReturnType<typeof setInterval>|undefined} */ let timer;
   /** @type {ReturnType<typeof createDurableInbox>|undefined} */ let inbox;
@@ -61,10 +65,10 @@ export function createDeviceMessaging(options) {
   });
   const outbox = createDurableOutbox({
     ledger,
-    submit: async (request, active) => {
+    submit: async (request, active, hostSessionId) => {
       current();
       if (!prepared.submit) throw new Error('device submit unavailable');
-      return prepared.submit(request, active);
+      return prepared.submit(request, active, hostSessionId);
     },
     assertCurrent: current,
     signal,
@@ -102,8 +106,31 @@ export function createDeviceMessaging(options) {
         client,
         assertCurrent: current,
       });
+      if (prepared.listSystems)
+        unregisterDirectory = registerDirectoryTool({
+          ctx,
+          realm: ledger.identity.realm,
+          current,
+          list: prepared.listSystems,
+        });
       const tool = createAgentSendTool({
         ledger,
+        ensureSource:
+          ensureSession &&
+          (async (execution) => {
+            const native = registrationSession(ctx, execution);
+            if (
+              Object.values(ledger.peek().bindings).some(
+                (binding) => binding.hostSessionId === native.id,
+              )
+            )
+              return;
+            const registration = await ensureSession(execution);
+            if (registration?.status !== 'registered')
+              throw new Error('network.local_registration_required');
+            current();
+            native.check();
+          }),
         localAddress: (local) => ({
           version: 1,
           realm: ledger.identity.realm,
@@ -152,6 +179,9 @@ export function createDeviceMessaging(options) {
               sourceReject('source_inactive')) ||
             (observation.source.source_binding !== entry.head &&
               sourceReject('head_mismatch')) ||
+            ((observation.server_auth?.audience?.epoch !== ready.epoch ||
+              observation.server_auth?.channel_nonce !== ready.channelNonce) &&
+              sourceReject('observation_generation_changed')) ||
             ((!Number.isFinite(expiresAt) || now() >= expiresAt) &&
               sourceReject('observation_expired')) ||
             (state.bindings[address.local]?.hostSessionId !== hostSessionId &&
@@ -338,6 +368,7 @@ export function createDeviceMessaging(options) {
     close() {
       closed = true;
       unregister?.();
+      unregisterDirectory?.();
       off?.();
       clearInterval(timer);
     },

@@ -65,7 +65,8 @@ public class SharedTaskRuntimeConfiguration {
       SharedDshSessions ownership,
       SharedTaskTokens tokens,
       Clock clock,
-      Environment environment) {
+      Environment environment,
+      IamPlatformSystemAgents systemAgents) {
     return new SharedTasks(
         store,
         sessions,
@@ -76,7 +77,11 @@ public class SharedTaskRuntimeConfiguration {
         clock,
         () ->
             environment.getProperty(
-                "auriga.iam.shared-tasks.allow-raw-agent-token", Boolean.class, true));
+                "auriga.iam.shared-tasks.allow-raw-agent-token", Boolean.class, true),
+        systemAgents,
+        () ->
+            environment.getProperty(
+                "auriga.iam.system-agents.headquarters.model.enabled", Boolean.class, false));
   }
 
   @Bean
@@ -86,8 +91,12 @@ public class SharedTaskRuntimeConfiguration {
 
   @Bean
   SharedMessages sharedMessages(
-      IamStore store, SharedTasks tasks, IamNetworkAuthority network, Clock clock) {
-    return new SharedMessages(store, tasks, network, clock);
+      IamStore store,
+      SharedTasks tasks,
+      IamNetworkAuthority network,
+      Clock clock,
+      CredentialInstallationScope installation) {
+    return new SharedMessages(store, tasks, network, clock, installation::permits);
   }
 
   @Bean

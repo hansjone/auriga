@@ -98,13 +98,23 @@ public class SharedDshGrpc extends SharedDshServiceGrpc.SharedDshServiceImplBase
       ResolveSharedDshRequest r, StreamObserver<ResolveSharedDshResponse> o) {
     caller(Set.of("svc:edge", "svc:agent", "svc:iam", "svc:ai-gateway", "svc:collab"));
     tenant(r.getTenantId());
-    var p =
-        authority.resolve(
-            UUID.fromString(r.getMemberId()),
-            UUID.fromString(r.getPlacementId()),
-            UUID.fromString(r.getPlatformSessionId()));
+    UUID subject = UUID.fromString(r.getMemberId()),
+        placement = UUID.fromString(r.getPlacementId());
+    UUID session = UUID.fromString(r.getPlatformSessionId());
+    boolean fromEdge =
+        AuthorizationRules.currentPrincipal()
+            .filter(p -> "svc:edge".equals(p.subject()))
+            .isPresent();
+    var response = ResolveSharedDshResponse.newBuilder();
+    SharedDshAuthority.Placement p;
+    if (fromEdge) {
+      var resolved = authority.resolveEntry(subject, placement, session);
+      p = resolved.placement();
+      if (!session.equals(resolved.runtimeSession()))
+        response.setRuntimeSessionId(resolved.runtimeSession().toString());
+    } else p = authority.resolve(subject, placement, session);
     o.onNext(
-        ResolveSharedDshResponse.newBuilder()
+        response
             .setBinding(p.binding())
             .setState(p.state())
             .setAuthGeneration(p.authGeneration())

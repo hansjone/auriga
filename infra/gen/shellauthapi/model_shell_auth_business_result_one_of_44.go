@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf44{}
 
 // ShellAuthBusinessResultOneOf44 struct for ShellAuthBusinessResultOneOf44
 type ShellAuthBusinessResultOneOf44 struct {
-	RequestId string                    `json:"requestId"`
-	Operation string                    `json:"operation"`
-	Output    ShellAuthOutputUploadOpen `json:"output"`
+	RequestId string                     `json:"requestId"`
+	Operation string                     `json:"operation"`
+	Output    ShellAuthOutputNetworkOpen `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf44 ShellAuthBusinessResultOneOf44
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf44 ShellAuthBusinessResultOneOf44
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf44(requestId string, operation string, output ShellAuthOutputUploadOpen) *ShellAuthBusinessResultOneOf44 {
+func NewShellAuthBusinessResultOneOf44(requestId string, operation string, output ShellAuthOutputNetworkOpen) *ShellAuthBusinessResultOneOf44 {
 	this := ShellAuthBusinessResultOneOf44{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf44) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf44) GetOutput() ShellAuthOutputUploadOpen {
+func (o *ShellAuthBusinessResultOneOf44) GetOutput() ShellAuthOutputNetworkOpen {
 	if o == nil {
-		var ret ShellAuthOutputUploadOpen
+		var ret ShellAuthOutputNetworkOpen
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf44) GetOutput() ShellAuthOutputUploadOpen {
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf44) GetOutputOk() (*ShellAuthOutputUploadOpen, bool) {
+func (o *ShellAuthBusinessResultOneOf44) GetOutputOk() (*ShellAuthOutputNetworkOpen, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf44) GetOutputOk() (*ShellAuthOutputUploadOp
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf44) SetOutput(v ShellAuthOutputUploadOpen) {
+func (o *ShellAuthBusinessResultOneOf44) SetOutput(v ShellAuthOutputNetworkOpen) {
 	o.Output = v
 }
 

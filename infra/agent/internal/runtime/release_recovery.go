@@ -21,28 +21,8 @@ func (d *Docker) RecoverInterruptedRuntime(ctx context.Context, store *state.Sto
 		return zero, err
 	}
 	verify := func(ctx context.Context, snapshot state.RecoverySnapshot) error {
-		agent, err := d.Client.ContainerInspect(ctx, stoppedAgent)
-		if err != nil {
+		if err := d.verifyStoppedRecoveryAgent(ctx, stoppedAgent); err != nil {
 			return err
-		}
-		if agent == nil || agent["Id"] != stoppedAgent || !definitelyStopped(agent) {
-			return fmt.Errorf("original agent container is not definitely stopped")
-		}
-		cfg, _ := agent["Config"].(map[string]any)
-		labels, _ := cfg["Labels"].(map[string]any)
-		if labels["com.docker.compose.service"] != "agent" {
-			return fmt.Errorf("stopped container is not the original compose agent")
-		}
-		mounts, _ := agent["Mounts"].([]any)
-		bound := false
-		for _, raw := range mounts {
-			m, _ := raw.(map[string]any)
-			if m["Type"] == "bind" && m["Source"] == filepath.Clean(d.DataRoot) && m["Destination"] == filepath.Clean(d.DataRoot) {
-				bound = true
-			}
-		}
-		if !bound {
-			return fmt.Errorf("stopped agent does not bind the original data root")
 		}
 		known := map[string]state.ExecutionRecord{}
 		present := map[string]bool{}
@@ -116,4 +96,31 @@ func definitelyStopped(insp map[string]any) bool {
 	s, _ := insp["State"].(map[string]any)
 	running, ok := s["Running"].(bool)
 	return ok && !running && s["Restarting"] == false && s["Paused"] == false && s["Dead"] == false && (s["Status"] == "exited" || s["Status"] == "created")
+}
+
+func (d *Docker) verifyStoppedRecoveryAgent(ctx context.Context, stoppedAgent string) error {
+	agent, err := d.Client.ContainerInspect(ctx, stoppedAgent)
+	if err != nil {
+		return err
+	}
+	if agent == nil || agent["Id"] != stoppedAgent || !definitelyStopped(agent) {
+		return fmt.Errorf("original agent container is not definitely stopped")
+	}
+	cfg, _ := agent["Config"].(map[string]any)
+	labels, _ := cfg["Labels"].(map[string]any)
+	if labels["com.docker.compose.service"] != "agent" {
+		return fmt.Errorf("stopped container is not the original compose agent")
+	}
+	mounts, _ := agent["Mounts"].([]any)
+	bound := false
+	for _, raw := range mounts {
+		m, _ := raw.(map[string]any)
+		if m["Type"] == "bind" && m["Source"] == filepath.Clean(d.DataRoot) && m["Destination"] == filepath.Clean(d.DataRoot) {
+			bound = true
+		}
+	}
+	if !bound {
+		return fmt.Errorf("stopped agent does not bind the original data root")
+	}
+	return nil
 }

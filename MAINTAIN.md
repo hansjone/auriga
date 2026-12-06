@@ -107,6 +107,34 @@ Linux 服务器允许低峰构建。显式 `sudo ./bin/auriga-cli bundle --build
 
 将产物及摘要送入服务器，在安装目录执行 `sudo ./auriga upgrade /media/auriga-offline-0.2.0-site.3.tar`，然后 doctor、正常页面登录与资源安装实测。升级先冷备份数据和已确认归属的 local named volumes；保留上一安装包、私钥备份和现场补丁。
 
+## 消息网络：首次启用、升级恢复与显式维护
+
+`auriga install` / `deploy` / `upgrade` / `rollback` 与 NAS `start.sh` 共用同一语义：切换途中消息组件进入维护离线，核心登录与模型先恢复健康；随后按站点持久配置自动恢复消息网络。普通消息失败只降级消息、不回滚核心；若激活流程曾停止 edge/platform，任一失败路径须恢复并复验核心，核心恢复失败则正式部署失败。
+
+在 `/etc/auriga/site.json` 的 `server.install.messageNetwork` 表达意图（安装后同步到 `<data>/config/message-network/intent.json`）：
+
+```json
+"messageNetwork": {
+  "enabled": true,
+  "materialsDir": "/secure/approved-collab-input",
+  "maintenanceOffline": false
+}
+```
+
+`enabled` 未写表示未配置；显式 `enabled: false` 与「未配置」区分，且优先于已有封存材料。公开 WSS 仍由受信 `access` / `AURIGA_COLLAB_PUBLIC_ORIGIN` 决定，站点配置不另设 `publicWssUrl`。
+
+- 已批准的 legacy `input.json` 可交由标准 `install` / `deploy` 首次启用。部署会在停机前验证材料，封存后恢复并复验核心服务。
+- **v2 材料准备**：
+  1. 原根已在离线根设施登记；勿重置或替换原根。
+  2. 核心与 IAM 可用后，管理员以 `iam.network.manage` 调用 `POST /api/iam/v1/admin/network/realm`，取得**当前租户**与**稳定 realm**。
+  3. 离线跑 `scripts/network/msgnet-installation.mjs` 的 prepare → sign → finalize，计划里填入该权威 `tenantId`/`realm` 与原根材料；finalize 产出 `installation.json`、`installation.sha256` 及固定相邻附件（见 `docs/dev/msgnet-installation-v2.zh.md`）。
+  4. 可将 finalize 目录设为 `materialsDir`，让 `install` / `deploy` 暂存并核对材料；存在封存来源时还会比对租户、realm 和原根。部署返回待激活。启用前须完成独立原根登记并让 Collab 与网关消费并验证同一签名代际；已有 v1 数据的站点沿原受控迁移流程处理。
+  5. `activate-collab.sh` 专用于 legacy `input.json`。
+- **重复部署 / 升级 / 回滚**：已启用且站点未请求 v2 切换时，从既有封存恢复消息网络，保留原 realm、签名历史和数据。
+- **仅改 site.json / 只切指针 / 仅 operator**：仍同步消息意图（维护开关、显式停用、材料路径），不依赖镜像或编排变化。
+- **显式维护离线**：设 `maintenanceOffline: true`（或临时 `AURIGA_MESSAGE_NETWORK_OFFLINE=1` / `start.sh --network-offline`）。清除后再次 deploy/start 才拉起消息；重复运行须同样生效。
+- **状态**：`auriga status`、`doctor`、部署收据 `messageNetwork` 与 NAS `status.sh` 区分 `disabled` / `pending_activation` / `maintenance_offline` / `degraded` / `containers_ready` / `message_ready`。`message_ready`/`containers_ready` 须带本轮 `evidenceAt`；缺证据或材料已失时不得继续显示就绪。细节见 `deploy/offline/README-OFFLINE.md` 与 `docs/dev/nas-network-renewal.md`。
+
 ## 跟进上游：不用 Git
 
 1. 在旧源码目录 `changes export`，补丁放源码外并备份。

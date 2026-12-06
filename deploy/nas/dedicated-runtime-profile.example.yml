@@ -64,7 +64,7 @@
   name: '@deepseek-ai/dsh-agent-default-model'
   config:
     provider: auriga-shared
-    model: gpt-6.1-sol
+    model: auriga
 - id: skills
   name: '@deepseek-ai/dsh-skill'
 - id: private-skills

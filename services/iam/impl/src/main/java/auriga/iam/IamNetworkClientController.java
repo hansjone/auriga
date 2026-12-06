@@ -81,7 +81,7 @@ public class IamNetworkClientController {
     }
   }
 
-  private static String bearer(HttpServletRequest request) {
+  static String bearer(HttpServletRequest request) {
     var headers = Collections.list(request.getHeaders("Authorization"));
     if (headers.size() != 1) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
     String header = headers.getFirst();
@@ -102,7 +102,7 @@ public class IamNetworkClientController {
         .systemAddress(node.systemAddress());
   }
 
-  private static void noStore(HttpServletResponse response) {
+  static void noStore(HttpServletResponse response) {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Pragma", "no-cache");
   }

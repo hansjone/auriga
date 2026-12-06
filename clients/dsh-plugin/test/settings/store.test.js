@@ -8,6 +8,38 @@ import {
   probe,
   createSettingsStore,
 } from '../../src/settings/store.js';
+import { createNetworkPreferences } from '../../src/settings/network-preferences.js';
+
+test('network profile updates persist separately and reject stale saves or system address edits', async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), 'auriga-network-preferences-'),
+  );
+  try {
+    const store = createNetworkPreferences(directory);
+    const original = await store.load();
+    const first = await store.save({
+      ...original,
+      preferences: {
+        ...original.preferences,
+        displayName: ' 总部 ',
+        preset: 'standard',
+      },
+    });
+    assert.equal(first.preferences.displayName, '总部');
+    assert.notEqual(first.revision, original.revision);
+    await assert.rejects(store.save(original), /networkPreferencesConflict/);
+    await assert.rejects(
+      store.save({
+        ...first,
+        preferences: { ...first.preferences, systemAddress: 'aur1:1.1.0' },
+      }),
+      /invalidSettings/,
+    );
+    assert.deepEqual(await createNetworkPreferences(directory).load(), first);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('platform changes invalidate credentials before persistence and publish after persistence; failed invalidation preserves saved values', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'auriga-settings-order-'));

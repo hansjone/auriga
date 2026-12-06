@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 class DeviceResourcePermissionsTest {
   static final String USE = "auriga.connect.resources.use";
   static final String READ = "resource.packages.read";
+  static final String MESSAGE_READ = "collab.msgnet.read";
 
   @Test
   void catalogMapsOnlyDesktopReadAndInstallationPermission() {
@@ -31,6 +32,11 @@ class DeviceResourcePermissionsTest {
     assertEquals(Set.of(USE), TokenService.devicePermissions(Set.of(USE)));
     assertEquals(Set.of(), TokenService.devicePermissions(Set.of(READ)));
     assertEquals(Set.of(), TokenService.devicePermissions(Set.of()));
+    assertEquals(
+        Set.of("auriga.connect.collab.use", MESSAGE_READ),
+        TokenService.devicePermissions(
+            Set.of("auriga.connect.collab.use", "collab.msgnet.projection.read")));
+    assertEquals(Set.of(), TokenService.devicePermissions(Set.of(MESSAGE_READ)));
   }
 
   @Test
@@ -40,7 +46,9 @@ class DeviceResourcePermissionsTest {
         Set.of("auriga.connect.write", "auriga.connect.admin", "auriga.connect.grant"));
     var projected = TokenService.devicePermissions(effective);
     assertEquals(
-        Set.of("auriga.connect.collab.use", "auriga.connect.models.invoke", USE, READ), projected);
+        Set.of(
+            "auriga.connect.collab.use", "auriga.connect.models.invoke", USE, READ, MESSAGE_READ),
+        projected);
     assertFalse(projected.stream().anyMatch(p -> p.matches(".*\\.(write|admin|grant)(\\..*)?")));
     assertFalse(TokenService.allowedPermission(READ, "device"));
   }
@@ -100,7 +108,8 @@ class DeviceResourcePermissionsTest {
             "auriga.connect.collab.use",
             "auriga.connect.models.invoke",
             USE,
-            READ);
+            READ,
+            MESSAGE_READ);
     for (var issued :
         Map.of(
                 standard.accessToken(),
@@ -108,7 +117,7 @@ class DeviceResourcePermissionsTest {
                 nativeToken,
                 expected,
                 managed.accessToken(),
-                Set.of("auriga.connect.collab.use", USE, READ))
+                Set.of("auriga.connect.collab.use", USE, READ, MESSAGE_READ))
             .entrySet()) {
       var actual = new HashSet<String>();
       tokens.verify(issued.getKey()).path("perms").forEach(p -> actual.add(p.asString()));

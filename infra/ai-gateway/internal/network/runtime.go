@@ -112,7 +112,7 @@ func (r *Runtime) Close() {
 			_ = r.collab.Close()
 		}
 		if r.signer != nil {
-			clear(r.signer.key)
+			r.signer.close()
 		}
 		if r.auth != nil {
 			r.auth.Close()

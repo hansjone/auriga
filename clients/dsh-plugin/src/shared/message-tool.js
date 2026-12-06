@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { inputSchema, encoding } from '../generated/network/contract.js';
 import validateInput from '../generated/network/validate-input.js';
-import { parseAddressText } from '../network/host/address.js';
+import { formatAddress, parseAddressText } from '../network/host/address.js';
 import { snapshotInput } from '../network/tools/json-input.js';
 import { mapSendReceipt } from '../network/tools/send.js';
 import { executionSession } from './task-context.js';
@@ -22,8 +22,45 @@ function messageId(sessionId, callId) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** This registers SEND only. Receive remains a trusted, durable background path. */
-export function installSharedMessageTool(ctx, { settings }) {
+/** Retry with the current native session and the same signed v2 context as send. */
+export function installSharedMessageJoinTool(ctx, join) {
+  return ctx.tools.register({
+    name: 'auriga_network_join',
+    description: '当前会话的消息网络临时故障时，重试登记并返回会话地址。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args, execution) {
+      const input = snapshotInput(args);
+      if (
+        !input ||
+        Array.isArray(input) ||
+        typeof input !== 'object' ||
+        Object.keys(input).length
+      )
+        fail('common.validation_failed');
+      const sessionId = executionSession(ctx, execution);
+      execution.signal?.throwIfAborted();
+      const address = await join(sessionId, execution.signal, execution);
+      execution.signal?.throwIfAborted();
+      return { status: 'registered', address: formatAddress(address) };
+    },
+  });
+}
+
+/** Receive remains a trusted, durable background path. */
+export function installSharedMessageTool(
+  ctx,
+  {
+    settings,
+    send = (...args) => {
+      if (!ctx.aurigaShared?.downstream?.send) fail('common.unavailable');
+      return ctx.aurigaShared.downstream.send(...args);
+    },
+  },
+) {
   return ctx.tools.register({
     name: 'auriga_send_message',
     description: '从当前已授权会话向 Auriga 会话地址发送消息',
@@ -57,9 +94,8 @@ export function installSharedMessageTool(ctx, { settings }) {
       );
       if (target.node === '0' || target.local === '0')
         fail('common.validation_failed');
-      if (execution.signal?.aborted || !ctx.aurigaShared?.downstream?.send)
-        fail('common.unavailable');
-      const result = await ctx.aurigaShared.downstream.send(
+      if (execution.signal?.aborted) fail('common.unavailable');
+      const result = await send(
         sessionId,
         {
           messageId: messageId(sessionId, execution.callId),
