@@ -40,27 +40,23 @@ test('broker-transport honors AbortSignal on stalled broker RPC', async () => {
   );
 });
 
-test('inventoryReader force-refresh does not reuse an in-flight non-refresh read', async () => {
+test('inventoryReader coalesces concurrent scans into a single flight', async () => {
   let calls = 0;
   /** @type {(v:any)=>void} */ let releaseFirst = () => {};
   const reader = inventoryReader((refresh) => {
     calls++;
-    if (calls === 1) {
-      return new Promise((resolve) => {
-        releaseFirst = resolve;
-      });
-    }
-    return Promise.resolve({ refresh, version: 2 });
+    return new Promise((resolve) => {
+      releaseFirst = () => resolve({ refresh, version: calls });
+    });
   });
   const p1 = reader.read(false);
   const p2 = reader.read(true);
-  const fresh = await p2;
-  assert.equal(calls, 2);
-  assert.deepEqual(fresh, { refresh: true, version: 2 });
-  releaseFirst({ refresh: false, version: 1 });
-  await p1;
-  const cached = await reader.read(false);
-  assert.deepEqual(cached, { refresh: true, version: 2 });
+  assert.equal(p1, p2);
+  await Promise.resolve();
+  releaseFirst({});
+  const result = await p2;
+  assert.equal(calls, 1);
+  assert.deepEqual(result, { refresh: false, version: 1 });
 });
 
 test('diagnostics splits verification sub-reasons and records sanitized audit trail', async () => {

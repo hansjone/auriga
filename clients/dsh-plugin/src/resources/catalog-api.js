@@ -76,7 +76,7 @@ export function catalogApi({
     check();
     const isGet = body === undefined && !form;
     const timeoutMs = binary ? 180000 : 30000;
-    const maxAttempts = isGet ? 3 : 1;
+    const maxAttempts = isGet && binary ? 3 : 1;
     let response;
     for (let attempt = 0; ; attempt++) {
       check();

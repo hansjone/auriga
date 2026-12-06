@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import {
   findMaintenanceDiagnostic,
   pluginMaintenanceError,
@@ -60,7 +61,7 @@ test('mergeSkillPatch upgrades shared provider with comments or whitespace varia
       ],
     },
   ];
-  const upgraded = mergeSkillPatch(commented, parse, 'C:\\dsh', {
+  const upgraded = mergeSkillPatch(commented, parse, resolve('dsh'), {
     polling: true,
   });
   assert.ok(upgraded.includes('watchUsePolling: true'));
