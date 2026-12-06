@@ -666,29 +666,9 @@ export class Supervisor {
       );
       if (effective >= Date.parse(verified.lease.expiresAt))
         throw new Error('lease_expired');
-      if (
-        fresh &&
-        old?.guardian.state === 'private_only' &&
-        !(await this.tree.isStopped())
-      ) {
-        if (!this.activationConsented(candidate.ledger)) {
-          Object.assign(this.activationPrompt, {
-            stamp,
-            trust: this.trust,
-            recheckAt: Math.min(
-              sample.wallMillis + 30000,
-              Date.parse(verified.lease.expiresAt),
-            ),
-            recheckMono: sample.monotonicMillis + 30000,
-          });
-          this.privateOnly = true;
-          return { privateOnly: true, activationRestartRequired: true };
-        }
-        await this.tree.stopTree();
-        stoppedForRestart = true;
-        this.clearRestartNotice();
-        await this.recoverLock();
-      }
+      // Skills are scanned dynamically by DSH sessions and do not require restarting
+      // the running DSH process when transitioning from private_only to active.
+      this.clearRestartNotice();
       this.guardian.locked((lock) => {
         const ledgers = observeSharedLedgers(this.home);
         if (

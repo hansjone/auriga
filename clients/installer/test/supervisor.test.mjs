@@ -389,100 +389,35 @@ for (const mode of [
     assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
   });
 
-test('cross-host receipt is revalidated after stopping private tree before commit', async (t) => {
+test('cross-host receipt tampered before commit is rejected without stopping private tree', async (t) => {
   const { supervisor, tree, receiptFile, runPrivate } =
     await crossHostFixture(t);
   runPrivate();
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  const notice = JSON.parse(readFileSync(supervisor.restartNotice));
-  assert.equal(
-    supervisor.chooseActivationRestart({
-      requestId: notice.requestId,
-      decision: 'restart',
-      identity: notice,
-    }),
-    true,
-  );
-  const stop = tree.stopTree;
-  tree.stopTree = async () => {
-    await stop();
-    const receipt = JSON.parse(readFileSync(receiptFile));
-    receipt.hostId = id(10);
-    durableJson(receiptFile, receipt);
-  };
+  const receipt = JSON.parse(readFileSync(receiptFile));
+  receipt.hostId = id(10);
+  durableJson(receiptFile, receipt);
   assert.equal((await supervisor.reconcile()).privateOnly, true);
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
+  assert.equal(await tree.isStopped(), false);
 });
 
-test('the in-page restart remains available after deferral in the same launcher', async (t) => {
-  const { supervisor, tree, ledger, runPrivate } = await crossHostFixture(t);
-  runPrivate();
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  const notice = JSON.parse(readFileSync(supervisor.restartNotice));
-  const request = { requestId: notice.requestId, identity: ledger };
-  assert.equal(notice.state, 'pending');
-  assert.equal(
-    supervisor.chooseActivationRestart({
-      ...request,
-      requestId: id(10),
-      decision: 'restart',
-    }),
-    false,
-  );
-  assert.equal(
-    supervisor.chooseActivationRestart({
-      ...request,
-      identity: { ...ledger, ownerId: id(10) },
-      decision: 'restart',
-    }),
-    false,
-  );
-  assert.equal(
-    supervisor.chooseActivationRestart({ ...request, decision: 'later' }),
-    true,
-  );
-  assert.deepEqual(JSON.parse(readFileSync(supervisor.restartNotice)), {
-    ...notice,
-    state: 'deferred',
-  });
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  assert.equal(await tree.isStopped(), false);
-  assert.equal(supervisor.guardian.cleared(), true);
-
-  // An advisory on disk cannot supply a decision.
-  durableJson(supervisor.restartNotice, { ...notice, state: 'approved' });
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  assert.equal(await tree.isStopped(), false);
-  assert.equal(
-    supervisor.chooseActivationRestart({ ...request, decision: 'restart' }),
-    true,
-  );
-  assert.deepEqual(await supervisor.reconcile(), {
-    active: true,
-    restart: true,
-  });
-  assert.equal(await tree.isStopped(), true);
-  assert.equal(existsSync(supervisor.restartNotice), false);
-  assert.equal(
-    supervisor.chooseActivationRestart({ ...request, decision: 'restart' }),
-    false,
-  );
-});
-
-test('revocation wins over a restart already requested by the panel', async (t) => {
+test('shared skill activation from private_only activates in place without restarting DSH', async (t) => {
   const { supervisor, tree, runPrivate } = await crossHostFixture(t);
   runPrivate();
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  const notice = JSON.parse(readFileSync(supervisor.restartNotice));
-  const request = {
-    requestId: notice.requestId,
-    identity: notice,
-    decision: 'restart',
-  };
-  assert.equal(supervisor.chooseActivationRestart(request), true);
+  assert.deepEqual(await supervisor.reconcile(), {
+    active: true,
+    restart: false,
+  });
+  assert.equal(await tree.isStopped(), false);
+  assert.equal(existsSync(supervisor.restartNotice), false);
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+});
+
+test('revocation blocks shared skill activation from private_only without stopping DSH', async (t) => {
+  const { supervisor, tree, runPrivate } = await crossHostFixture(t);
+  runPrivate();
   supervisor.shellSnapshot = () => ({ state: 'revoked' });
   assert.equal((await supervisor.reconcile()).privateOnly, true);
-  assert.equal(supervisor.chooseActivationRestart(request), false);
   assert.equal(existsSync(supervisor.restartNotice), false);
   assert.equal(await tree.isStopped(), false); // Already isolated, no shared view to revoke.
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');

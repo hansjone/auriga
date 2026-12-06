@@ -170,7 +170,7 @@ test('ordinary first shared activation authorizes staging without stopping the r
 });
 
 test(
-  'F4 delayed shared activation relaunches a real child in the same desktop session',
+  'F4 delayed shared activation activates in place without restarting DSH child',
   { timeout: 15000 },
   async (t) => {
     const f = harness(t);
@@ -189,8 +189,6 @@ test(
     f.ledger.processedDisableReceiptIds.push(state.lastDisableReceiptId);
     stage(f, true, join(f.home, receipt.quarantinePath, 'example-resource'));
     f.s.startedAt = Date.now() - 10000;
-    let deferred = false,
-      restartRequested = false;
     let child,
       starts = 0,
       notices = 0;
@@ -218,46 +216,22 @@ test(
       },
       poll: async () => {
         await delay(10);
-        if (restartRequested || !existsSync(f.s.restartNotice)) return;
-        const notice = JSON.parse(readFileSync(f.s.restartNotice));
-        const choice = { requestId: notice.requestId, identity: f.ledger };
-        assert.equal(starts, 1);
-        assert.equal(exited(), false);
-        if (deferred) {
-          assert.equal(notice.state, 'deferred');
-          assert.equal(
-            f.s.chooseActivationRestart({ ...choice, decision: 'restart' }),
-            true,
-          );
-          restartRequested = true;
-        } else {
-          assert.equal(notice.state, 'pending');
-          assert.equal(
-            f.s.chooseActivationRestart({ ...choice, decision: 'later' }),
-            true,
-          );
-          deferred = true;
-        }
       },
       start: () => {
         starts++;
         child = spawn(
           process.execPath,
-          [
-            '-e',
-            starts === 1
-              ? 'setInterval(()=>{},1000)'
-              : 'setTimeout(()=>process.exit(0),80)',
-          ],
-          { stdio: 'ignore' },
+          ['-e', 'setTimeout(()=>process.exit(0),120)'],
+          {
+            stdio: 'ignore',
+          },
         );
         return child;
       },
     });
-    assert.equal(starts, 2);
-    assert.equal(deferred, true);
-    assert.equal(restartRequested, true);
-    assert.equal(notices, 1);
+    assert.equal(starts, 1);
+    assert.equal(notices, 0);
+    assert.equal(existsSync(f.s.restartNotice), false);
     assert.equal(f.s.guardian.read().guardian.state, 'active');
   },
 );
