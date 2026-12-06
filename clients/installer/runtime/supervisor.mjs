@@ -752,6 +752,7 @@ export class Supervisor {
           lastMonotonicMillis: sample.monotonicMillis,
           leaseDeadlineMonotonicMillis:
             old?.guardian.state === 'active' &&
+            old.clock.bootId === sample.bootId &&
             Date.parse(verified.lease.expiresAt) <=
               Date.parse(old.guardian.lease.expiresAt)
               ? Math.min(old.clock.leaseDeadlineMonotonicMillis, deadline)

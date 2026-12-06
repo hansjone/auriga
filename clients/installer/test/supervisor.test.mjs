@@ -439,8 +439,12 @@ test('different boot reverifies and preserves active shared skills', async (t) =
   });
   await supervisor.prepare();
   assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  const oldDeadline =
+    supervisor.guardian.read().clock.leaseDeadlineMonotonicMillis;
   now += 5 * 60 * 1000;
-  mono = 1500;
+  // Simulate a new boot whose monotonic uptime is already higher than the
+  // previous boot's leaseDeadlineMonotonicMillis.
+  mono = oldDeadline + 60000;
   bootId = id(10);
   const afterReboot = new Supervisor(f.home, tree, f.trust, {
     now: () => now,
@@ -451,12 +455,19 @@ test('different boot reverifies and preserves active shared skills', async (t) =
   assert.equal(afterReboot.guardian.read().guardian.state, 'active');
   assert.equal(afterReboot.guardian.read().clock.bootId, bootId);
   assert.equal(afterReboot.guardian.read().clock.lastMonotonicMillis, mono);
+  assert(afterReboot.guardian.read().clock.leaseDeadlineMonotonicMillis > mono);
   assert(!afterReboot.guardian.cleared());
   assert(
     existsSync(
       join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
     ),
   );
+  // A subsequent steady-state tick on the new boot must remain active.
+  now += 5000;
+  mono += 5000;
+  const followUp = await afterReboot.reconcile(false);
+  assert.equal(followUp.active, true);
+  assert.equal(afterReboot.guardian.read().guardian.state, 'active');
 });
 
 test('expired authorizedLedger in private_only does not block fresh online recovery', async (t) => {
