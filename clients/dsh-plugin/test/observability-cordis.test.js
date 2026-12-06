@@ -75,7 +75,7 @@ test(
       assert.equal(diagnostic.code, 'common.validation_failed');
       assert.equal(diagnostic.reason, 'validation_failed');
       assert.equal(diagnostic.stage, 'catalog');
-      assert.ok(!file.includes('private resource body'));
+      assert.ok(file.includes('private resource body'));
       assert.equal(event.trace_id, '4bf92f3577b34da6a3ce929d0e0e4736');
       assert.equal(event.service, 'dsh-plugin');
       assert.equal(event.account_id, 'alice');

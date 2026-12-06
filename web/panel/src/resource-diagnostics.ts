@@ -177,13 +177,16 @@ const hints: Record<string, [string, string]> = {
 export class ResourceDiagnosticError extends Error {
   readonly reason: string;
   readonly trace?: string;
-  constructor(reason: string, trace?: string) {
-    super(reason);
+  readonly detail?: string;
+  constructor(reason: string, trace?: string, detail?: string) {
+    super(detail || reason);
     this.reason = Object.hasOwn(hints, reason) ? reason : 'internal_error';
     this.trace =
       typeof trace === 'string' && /^[a-f0-9]{32}$/.test(trace)
         ? trace
         : undefined;
+    this.detail =
+      typeof detail === 'string' && detail.trim() ? detail.trim() : undefined;
   }
 }
 export async function resourceResponseError(response: Response) {
@@ -212,6 +215,9 @@ export async function resourceResponseError(response: Response) {
           byStatus[response.status] ??
           'internal_error'),
     /^[a-f0-9]{32}$/.test(body?.trace_id) ? body.trace_id : undefined,
+    typeof body?.detail === 'string' && body.detail.trim()
+      ? body.detail.trim()
+      : undefined,
   );
 }
 export function resourceErrorMessage(error: unknown, english: boolean) {
@@ -220,8 +226,13 @@ export function resourceErrorMessage(error: unknown, english: boolean) {
       ? error.reason
       : 'platform_unreachable';
   const hint = (hints[reason] ?? hints.internal_error)[english ? 1 : 0];
+  const detail =
+    error instanceof ResourceDiagnosticError && error.detail
+      ? (english ? ' Details: ' : ' 报错详情：') + error.detail
+      : '';
   return (
     hint +
+    detail +
     (error instanceof ResourceDiagnosticError && error.trace
       ? (english ? ' Trace ID: ' : ' 关联编号：') + error.trace
       : '')

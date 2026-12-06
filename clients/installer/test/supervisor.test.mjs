@@ -389,121 +389,85 @@ for (const mode of [
     assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
   });
 
-test('cross-host receipt is revalidated after stopping private tree before commit', async (t) => {
+test('cross-host receipt tampered before commit is rejected without stopping private tree', async (t) => {
   const { supervisor, tree, receiptFile, runPrivate } =
     await crossHostFixture(t);
   runPrivate();
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  const notice = JSON.parse(readFileSync(supervisor.restartNotice));
-  assert.equal(
-    supervisor.chooseActivationRestart({
-      requestId: notice.requestId,
-      decision: 'restart',
-      identity: notice,
-    }),
-    true,
-  );
-  const stop = tree.stopTree;
-  tree.stopTree = async () => {
-    await stop();
-    const receipt = JSON.parse(readFileSync(receiptFile));
-    receipt.hostId = id(10);
-    durableJson(receiptFile, receipt);
-  };
+  const receipt = JSON.parse(readFileSync(receiptFile));
+  receipt.hostId = id(10);
+  durableJson(receiptFile, receipt);
   assert.equal((await supervisor.reconcile()).privateOnly, true);
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
+  assert.equal(await tree.isStopped(), false);
 });
 
-test('the in-page restart remains available after deferral in the same launcher', async (t) => {
-  const { supervisor, tree, ledger, runPrivate } = await crossHostFixture(t);
-  runPrivate();
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  const notice = JSON.parse(readFileSync(supervisor.restartNotice));
-  const request = { requestId: notice.requestId, identity: ledger };
-  assert.equal(notice.state, 'pending');
-  assert.equal(
-    supervisor.chooseActivationRestart({
-      ...request,
-      requestId: id(10),
-      decision: 'restart',
-    }),
-    false,
-  );
-  assert.equal(
-    supervisor.chooseActivationRestart({
-      ...request,
-      identity: { ...ledger, ownerId: id(10) },
-      decision: 'restart',
-    }),
-    false,
-  );
-  assert.equal(
-    supervisor.chooseActivationRestart({ ...request, decision: 'later' }),
-    true,
-  );
-  assert.deepEqual(JSON.parse(readFileSync(supervisor.restartNotice)), {
-    ...notice,
-    state: 'deferred',
-  });
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  assert.equal(await tree.isStopped(), false);
-  assert.equal(supervisor.guardian.cleared(), true);
-
-  // An advisory on disk cannot supply a decision.
-  durableJson(supervisor.restartNotice, { ...notice, state: 'approved' });
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  assert.equal(await tree.isStopped(), false);
-  assert.equal(
-    supervisor.chooseActivationRestart({ ...request, decision: 'restart' }),
-    true,
-  );
-  assert.deepEqual(await supervisor.reconcile(), {
-    active: true,
-    restart: true,
-  });
-  assert.equal(await tree.isStopped(), true);
-  assert.equal(existsSync(supervisor.restartNotice), false);
-  assert.equal(
-    supervisor.chooseActivationRestart({ ...request, decision: 'restart' }),
-    false,
-  );
-});
-
-test('revocation wins over a restart already requested by the panel', async (t) => {
+test('shared skill activation from private_only activates in place without restarting DSH', async (t) => {
   const { supervisor, tree, runPrivate } = await crossHostFixture(t);
   runPrivate();
-  assert.equal((await supervisor.reconcile()).activationRestartRequired, true);
-  const notice = JSON.parse(readFileSync(supervisor.restartNotice));
-  const request = {
-    requestId: notice.requestId,
-    identity: notice,
-    decision: 'restart',
-  };
-  assert.equal(supervisor.chooseActivationRestart(request), true);
+  assert.deepEqual(await supervisor.reconcile(), {
+    active: true,
+    restart: false,
+  });
+  assert.equal(await tree.isStopped(), false);
+  assert.equal(existsSync(supervisor.restartNotice), false);
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+});
+
+test('revocation blocks shared skill activation from private_only without stopping DSH', async (t) => {
+  const { supervisor, tree, runPrivate } = await crossHostFixture(t);
+  runPrivate();
   supervisor.shellSnapshot = () => ({ state: 'revoked' });
   assert.equal((await supervisor.reconcile()).privateOnly, true);
-  assert.equal(supervisor.chooseActivationRestart(request), false);
   assert.equal(existsSync(supervisor.restartNotice), false);
   assert.equal(await tree.isStopped(), false); // Already isolated, no shared view to revoke.
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
 });
 
-test('different boot cannot reuse cached active trust', async (t) => {
+test('different boot reverifies and preserves active shared skills', async (t) => {
   const f = resourceFixture(tempBase(t));
-  let bootId = id(9);
+  let now = Date.now(),
+    mono = 10000,
+    bootId = id(9);
   const tree = {
     record: { launcher: null, root: null, children: [] },
     isStopped: async () => true,
     stopTree: async () => {},
   };
   const supervisor = new Supervisor(f.home, tree, f.trust, {
-    time: () => ({ bootId, monotonicMillis: 1000 }),
+    now: () => now,
+    time: () => ({ bootId, monotonicMillis: mono }),
   });
   await supervisor.prepare();
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  const oldDeadline =
+    supervisor.guardian.read().clock.leaseDeadlineMonotonicMillis;
+  now += 5 * 60 * 1000;
+  // Simulate a new boot whose monotonic uptime is already higher than the
+  // previous boot's leaseDeadlineMonotonicMillis.
+  mono = oldDeadline + 60000;
   bootId = id(10);
-  await supervisor.reconcile(true);
-  assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
-  assert(supervisor.guardian.cleared());
+  const afterReboot = new Supervisor(f.home, tree, f.trust, {
+    now: () => now,
+    time: () => ({ bootId, monotonicMillis: mono }),
+  });
+  const outcome = await afterReboot.reconcile(true);
+  assert.equal(outcome.active, true);
+  assert.equal(afterReboot.guardian.read().guardian.state, 'active');
+  assert.equal(afterReboot.guardian.read().clock.bootId, bootId);
+  assert.equal(afterReboot.guardian.read().clock.lastMonotonicMillis, mono);
+  assert(afterReboot.guardian.read().clock.leaseDeadlineMonotonicMillis > mono);
+  assert(!afterReboot.guardian.cleared());
+  assert(
+    existsSync(
+      join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+    ),
+  );
+  // A subsequent steady-state tick on the new boot must remain active.
+  now += 5000;
+  mono += 5000;
+  const followUp = await afterReboot.reconcile(false);
+  assert.equal(followUp.active, true);
+  assert.equal(afterReboot.guardian.read().guardian.state, 'active');
 });
 
 test('expired authorizedLedger in private_only does not block fresh online recovery', async (t) => {
@@ -669,3 +633,38 @@ test('expired authorizedLedger in private_only does not block fresh online recov
     3,
   );
 });
+
+for (const mode of ['clock_rollback', 'lease_expired'])
+  test(`host reboot still isolates shared skills on ${mode}`, async (t) => {
+    const f = resourceFixture(tempBase(t));
+    let now = Date.now(),
+      mono = 10000,
+      bootId = id(9);
+    let stopped = true;
+    const tree = {
+      record: { launcher: null, root: null, children: [] },
+      isStopped: async () => stopped,
+      stopTree: async () => {
+        stopped = true;
+      },
+    };
+    const beforeReboot = new Supervisor(f.home, tree, f.trust, {
+      now: () => now,
+      time: () => ({ bootId, monotonicMillis: mono }),
+    });
+    await beforeReboot.prepare();
+    assert.equal(beforeReboot.guardian.read().guardian.state, 'active');
+
+    bootId = id(10);
+    mono = 1500;
+    if (mode === 'clock_rollback') now -= 120001;
+    if (mode === 'lease_expired') now += 3600001;
+    const afterReboot = new Supervisor(f.home, tree, f.trust, {
+      now: () => now,
+      time: () => ({ bootId, monotonicMillis: mono }),
+    });
+    const outcome = await afterReboot.reconcile(true);
+    assert.equal(outcome.privateOnly, true);
+    assert.equal(afterReboot.guardian.read().guardian.state, 'private_only');
+    assert.equal(afterReboot.guardian.read().guardian.reason, mode);
+  });

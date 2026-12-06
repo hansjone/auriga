@@ -2055,7 +2055,7 @@ it.each(['DISABLED', 'REMOVED'])(
 );
 
 it.each([
-  ['applied', 'Installed · 1.0.0'],
+  ['applied', 'Installed'],
   ['applying', 'Installing…'],
   ['pending_restart', 'Activation unconfirmed · 1.0.0'],
   ['overridden', 'Overridden by a same-name skill'],
@@ -3143,7 +3143,7 @@ it('shows the new vote immediately and reloads the current server order after a 
   }
 });
 
-it('keeps plugin Retry clickable when state is failed without pluginFailure or known observation', async () => {
+it('falls back to clickable Install when plugin state is failed without pluginFailure (e.g. after uninstall/clear)', async () => {
   const f = desktopFixture();
   f.row.state = 'failed';
   const w = await render(
@@ -3153,19 +3153,88 @@ it('keeps plugin Retry clickable when state is failed without pluginFailure or k
         ? Promise.resolve(
             json({
               identity: desktopOwner,
-              items: [{ ...f.row, pluginObservation: { state: 'unknown' } }],
-              localInventory: { plugins: 'unknown', skills: 'available' },
+              items: [
+                { ...f.row, pluginObservation: { state: 'not_installed' } },
+              ],
+              localInventory: { plugins: 'available', skills: 'available' },
             }),
           )
         : f.fetch(path, init),
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
   const action = w.get('.resource-card-action');
-  expect(action.text()).toBe('Retry');
+  expect(action.text()).toBe('Install');
   expect((action.element as HTMLButtonElement).disabled).toBe(false);
   await action.trigger('click');
   await flushPromises();
   expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(true);
+});
+
+it('shows Installed instead of Retry when a plugin is already installed locally but failed activation', async () => {
+  const f = desktopFixture();
+  f.row.state = 'failed';
+  const w = await render(
+    'plugin',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [
+                {
+                  ...f.row,
+                  pluginFailure: {
+                    reason: 'plugin_activation_failed',
+                    stage: 'plugin',
+                    trace_id: 'a'.repeat(32),
+                    detail: 'TypeError: boot failed',
+                  },
+                  pluginObservation: {
+                    state: 'installed',
+                    installed: true,
+                    enabled: true,
+                    version: f.version.version,
+                  },
+                },
+              ],
+              localInventory: { plugins: 'available', skills: 'available' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Installed');
+  expect((action.element as HTMLButtonElement).disabled).toBe(true);
+  expect(w.find('.resource-card-alert').exists()).toBe(true);
+});
+
+it('shows plugin install progress bar when applying even if pluginObservation is not_installed', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applying';
+  const w = await render(
+    'plugin',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [
+                {
+                  ...f.row,
+                  pluginObservation: { state: 'not_installed' },
+                },
+              ],
+              localInventory: { plugins: 'available', skills: 'available' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const slot = w.get('.resource-card .resource-install-progress')
+    .element as HTMLElement;
+  expect(slot.hidden).toBe(false);
+  expect(slot.querySelector('progress')?.hidden).toBe(false);
 });
 
 it('keeps already-installed plugin fenced when native localInventory is unknown (no dead Install click)', async () => {

@@ -498,7 +498,7 @@ export class SkillPanel {
         : undefined;
     if (row && serverFailure) {
       this.pluginActionErrors.delete(row.resource.identity.packageId);
-      const { reason, trace_id, stage } = serverFailure;
+      const { reason, trace_id, stage, detail } = serverFailure;
       const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
       if (compactPack) {
         const pill = document.createElement('button');
@@ -526,11 +526,15 @@ export class SkillPanel {
           'notice',
         ),
       );
+      if (detail) {
+        card.append(element('pre', detail, 'native-plugin-error'));
+      }
       this.appendCopyDiagnostic(card, {
         packageId: row.resource.identity.packageId,
         reason,
         stage,
         trace_id,
+        detail,
       });
       return;
     }
@@ -587,6 +591,7 @@ export class SkillPanel {
       reason: string;
       stage?: string;
       trace_id?: string;
+      detail?: string;
     },
   ) {
     if (typeof navigator?.clipboard?.writeText !== 'function') return;
@@ -598,6 +603,7 @@ export class SkillPanel {
           `reason=${info.reason}`,
           ...(info.stage ? [`stage=${info.stage}`] : []),
           ...(info.trace_id ? [`trace_id=${info.trace_id}`] : []),
+          ...(info.detail ? [`detail=${info.detail}`] : []),
         ].join(' ');
         void navigator.clipboard.writeText(text).then(() => {
           copyBtn.textContent = this.text('已复制', 'Copied');
@@ -862,7 +868,8 @@ export class SkillPanel {
           isQueued ||
           this.desktop?.isTrackingPlugin(packageId) ||
           row?.state === 'pending_restart' ||
-          (row?.state === 'applying' && !row.pluginObservation)
+          (row?.state === 'applying' &&
+            row.pluginObservation?.state !== 'installed')
         : !!operation || this.desktop?.pendingPluginResult;
       slot.hidden = !tracked;
       if (!tracked) continue;
@@ -1033,6 +1040,8 @@ export class SkillPanel {
     return (
       kind === 'plugin' &&
       row?.state === 'failed' &&
+      Boolean(row.pluginFailure) &&
+      row.pluginObservation?.state !== 'installed' &&
       row.resource.identity.versionId === versionId &&
       (row.resource.desiredState ??
         (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED'
@@ -2271,24 +2280,25 @@ export class SkillPanel {
     row?: Installation,
     version?: Version,
   ): { label: string; help?: true } | undefined {
-    // Failed installs keep Retry free; badge/notice carry the stage headline.
-    // Always pass 'plugin': this helper is plugin-only, and this.kind may be
-    // 'skill' while the market filter is "all" after visiting the Skills tab.
-    if (
-      row?.state === 'failed' &&
-      this.retryPluginInstall(
-        row,
-        version?.id ?? pack.defaultVersionId ?? row.resource.identity.versionId,
-        'plugin',
-      )
-    )
-      return undefined;
     const nativeObserved = this.nativeObservation(pack, version);
     const observed =
       nativeObserved && nativeObserved.state !== 'unknown'
         ? nativeObserved
         : (row?.pluginObservation ?? nativeObserved);
     if (observed?.state !== 'installed') {
+      // Failed installs that were not installed keep Retry free; cleared failures
+      // or uninstalled plugins fall back to Install.
+      if (
+        row?.state === 'failed' &&
+        this.retryPluginInstall(
+          row,
+          version?.id ??
+            pack.defaultVersionId ??
+            row.resource.identity.versionId,
+          'plugin',
+        )
+      )
+        return undefined;
       if (row?.state === 'pending_restart') {
         const desired =
           row.resource.desiredState ??
@@ -2484,8 +2494,7 @@ export class SkillPanel {
             ? this.text('已停用', 'Disabled')
             : row.state === 'overridden'
               ? this.text('被同名技能覆盖', 'Overridden by a same-name skill')
-              : this.text('已安装 · ', 'Installed · ') +
-                row.resource.identity.version
+              : this.text('已安装', 'Installed')
           : installed
             ? upgrade
               ? this.text('更新', 'Update')
@@ -2510,7 +2519,7 @@ export class SkillPanel {
     if (options?.emphasize) {
       button.className = 'primary resource-detail-action';
     } else {
-      button.className = installed ? 'primary' : 'secondary';
+      button.className = upgrade && !sameVersion ? 'primary' : 'secondary';
       button.classList.add('resource-card-action');
     }
     return button;
@@ -2969,22 +2978,11 @@ export class SkillPanel {
       if (options?.removed) {
         this.pluginActionErrors.delete(packId);
         const existingRow = this.installation(packId);
-        if (this.desktop && existingRow && existingRow.state !== 'removed') {
+        if (this.desktop && existingRow?.state === 'failed') {
           try {
-            if (existingRow.state === 'failed') {
-              await this.desktop.runRepair('clear_stale_failures');
-            }
-            await this.desktop.act(
-              {
-                action: 'remove',
-                packageId: packId,
-                versionId: existingRow.resource.identity.versionId,
-                revision: existingRow.selectionRevision ?? 0,
-              },
-              'plugin',
-            );
+            await this.desktop.runRepair('clear_stale_failures');
           } catch {
-            // Best-effort cleanup of platform installation row after native uninstall.
+            // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
           }
           if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
             return;
@@ -4366,26 +4364,11 @@ export class SkillPanel {
             }
             this.mineNativeBundles.delete(pkgName);
             this.mineExpandedPlugin = undefined;
-            if (
-              this.desktop &&
-              platformRow &&
-              platformRow.state !== 'removed'
-            ) {
+            if (this.desktop && platformRow?.state === 'failed') {
               try {
-                if (platformRow.state === 'failed') {
-                  await this.desktop.runRepair('clear_stale_failures');
-                }
-                await this.desktop.act(
-                  {
-                    action: 'remove',
-                    packageId: platformRow.resource.identity.packageId,
-                    versionId: platformRow.resource.identity.versionId,
-                    revision: platformRow.selectionRevision ?? 0,
-                  },
-                  'plugin',
-                );
+                await this.desktop.runRepair('clear_stale_failures');
               } catch {
-                // Best-effort cleanup of platform installation row after native uninstall.
+                // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
               }
             }
             return this.desktop?.refresh(undefined, undefined, true, {

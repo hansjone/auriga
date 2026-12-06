@@ -900,7 +900,7 @@ export function desktopSkills({ home, time = hostTime }) {
         if (existsSync(rejectionFile)) {
           assertLocalPath(rejectionFile);
           const stat = lstatSync(rejectionFile);
-          if (stat.isFile() && stat.size <= 4096) {
+          if (stat.isFile() && stat.size <= 16384) {
             const parsed = parseStrictJson(readFileSync(rejectionFile), true);
             if (
               parsed?.schemaVersion === 1 &&
@@ -928,6 +928,29 @@ export function desktopSkills({ home, time = hostTime }) {
         }
       } catch {
         // Ignore unreadable state.json; caller falls back to local_apply_timeout.
+      }
+      return undefined;
+    },
+    /** Read raw native guardian rejection detail from last-rejection.json. */
+    readGuardianDiagnosticDetail() {
+      try {
+        const rejectionFile = join(guardian, 'last-rejection.json');
+        if (existsSync(rejectionFile)) {
+          assertLocalPath(rejectionFile);
+          const stat = lstatSync(rejectionFile);
+          if (stat.isFile() && stat.size <= 16384) {
+            const parsed = parseStrictJson(readFileSync(rejectionFile), true);
+            if (
+              parsed?.schemaVersion === 1 &&
+              typeof parsed.detail === 'string' &&
+              parsed.detail.trim()
+            ) {
+              return parsed.detail.trim().slice(0, 2000);
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed or unsafe advisory sidecar.
       }
       return undefined;
     },
@@ -972,6 +995,7 @@ export function desktopSkills({ home, time = hostTime }) {
         return {
           failedPackageIds,
           reason: this.readGuardianDiagnostic() ?? 'local_apply_timeout',
+          detail: this.readGuardianDiagnosticDetail(),
         };
       });
     },

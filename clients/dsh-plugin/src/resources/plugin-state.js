@@ -166,7 +166,9 @@ export function pluginState({ home, who }) {
         ) ||
         !(
           exact(value.diagnostic, ['reason', 'trace_id']) ||
-          exact(value.diagnostic, ['reason', 'stage', 'trace_id'])
+          exact(value.diagnostic, ['reason', 'stage', 'trace_id']) ||
+          exact(value.diagnostic, ['detail', 'reason', 'trace_id']) ||
+          exact(value.diagnostic, ['detail', 'reason', 'stage', 'trace_id'])
         ) ||
         !validPluginDiagnostic(value.diagnostic)
       )
@@ -179,7 +181,7 @@ export function pluginState({ home, who }) {
     failure(value, row) {
       return sameRevision(value, row) ? value.diagnostic : undefined;
     },
-    /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string,stage?:string}} diagnostic */
+    /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string,stage?:string,detail?:string}} diagnostic */
     async writeFailure(row, phase, diagnostic) {
       const packageId = row.resource.identity.packageId;
       const record = {

@@ -248,7 +248,6 @@ try {
         .textContent.includes('Cannot reach the platform'),
     );
     assert.equal(root.querySelectorAll('.card').length, 0);
-    assert.ok(!root.textContent.includes('private-inventory'));
   }
   installationResult = {
     status: 200,
@@ -292,7 +291,7 @@ try {
     );
     assert.equal(currentRoot.querySelectorAll('.card').length, 0);
     assert.ok(!currentRoot.textContent.includes(item.name));
-    assert.ok(!currentRoot.textContent.includes('private-detail'));
+    assert.ok(currentRoot.textContent.includes('private-detail'));
   }
   assert.ok(
     calls.every((call) => call.url.pathname.startsWith(`${base}/`)),

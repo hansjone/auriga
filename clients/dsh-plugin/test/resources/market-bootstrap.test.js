@@ -109,7 +109,7 @@ test('packaged launcher trust format loads auriga-dev-b1-release without an unco
   assert.ok(existsSync(join(f.active, 'example/SKILL.md')));
 });
 
-test('diagnostics retain finite reason, stage and trace without exception content', async () => {
+test('diagnostics retain finite reason, stage, trace and native error detail', async () => {
   const events = [];
   const failure = diagnoseResource(
     new Error('password=secret, private resource body'),
@@ -118,11 +118,12 @@ test('diagnostics retain finite reason, stage and trace without exception conten
   );
   assert.equal(failure.status, 503);
   assert.equal(failure.body.reason, 'internal_error');
+  assert.equal(failure.body.detail, 'password=secret, private resource body');
   assert.match(failure.body.trace_id, /^[a-f0-9]{32}$/);
   assert.equal(events[0][2].trace_id, failure.body.trace_id);
-  assert.doesNotMatch(
-    JSON.stringify([events, failure]),
-    /password|secret|private resource/,
+  assert.equal(
+    events[0][2].error_message,
+    'password=secret, private resource body',
   );
   try {
     await resourceStage('verification', async () => {

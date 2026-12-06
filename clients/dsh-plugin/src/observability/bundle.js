@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { logDirectory, mask } from './index.js';
+import { logDirectory } from './index.js';
 import { redactBundleRecord } from './bundle-record.js';
 import { storeZip } from './zip.js';
 
@@ -373,10 +373,8 @@ export async function createDiagnosticBundle({
     },
   ]);
 
-  const logDirectory = { plugin: mask(plugin), desktop: mask(desktop) };
-  const snapshotJson = mask(
-    JSON.stringify({ ...snapshot, logDirectory, sources }),
-  );
+  const logDirectory = { plugin, desktop };
+  const snapshotJson = JSON.stringify({ ...snapshot, logDirectory, sources });
   files.set('diagnostics-snapshot.json', Buffer.from(snapshotJson));
   const manifest = {
     generatedAt,

@@ -349,7 +349,7 @@ export function catalogService(options) {
       ? { errorCode: 'resource.apply_failed' }
       : {}),
   });
-  /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string,stage?:string}} value @param {boolean} [recorded] */
+  /** @param {any} row @param {'prepare'|'host'} phase @param {{reason:string,trace_id:string,stage?:string,detail?:string}} value @param {boolean} [recorded] */
   async function recordPluginFailure(row, phase, value, recorded = false) {
     api.check();
     const diagnostic = {
@@ -357,6 +357,9 @@ export function catalogService(options) {
       trace_id: value.trace_id,
       ...(typeof value.stage === 'string' && value.stage
         ? { stage: value.stage }
+        : {}),
+      ...(typeof value.detail === 'string' && value.detail.trim()
+        ? { detail: value.detail.trim().slice(0, 4000) }
         : {}),
     };
     if (!recorded && plugins) {
@@ -405,13 +408,14 @@ export function catalogService(options) {
       }
     });
   }
-  /** @type {Map<string, {reason:string, stage:string, trace_id:string, selectionRevision:number, generation:number}>} */
+  /** @type {Map<string, {reason:string, stage:string, trace_id:string, detail?:string, selectionRevision:number, generation:number}>} */
   const skillFailures = new Map();
   /** Attach guardian/timeout failure diagnostics to failed skill rows.
    * @param {any[]} rows */
   function attachSkillFailures(rows) {
     if (cloud) return rows;
     const guardianReason = desktop?.readGuardianDiagnostic?.();
+    const guardianDetail = desktop?.readGuardianDiagnosticDetail?.();
     return rows.map((row) => {
       if (row.resource.identity.kind !== 'skill') return row;
       const pkgId = row.resource.identity.packageId;
@@ -438,6 +442,7 @@ export function catalogService(options) {
               reason: stored.reason,
               stage: stored.stage,
               trace_id: stored.trace_id,
+              ...(stored.detail ? { detail: stored.detail } : {}),
             },
           };
         }
@@ -450,6 +455,7 @@ export function catalogService(options) {
             reason: guardianReason,
             stage: 'guardian',
             trace_id: '',
+            ...(guardianDetail ? { detail: guardianDetail } : {}),
           },
         };
       }
@@ -1707,12 +1713,14 @@ export function catalogService(options) {
             if (waitFailure?.failedPackageIds?.length) {
               const traceId = randomUUID().replaceAll('-', '');
               const reason = waitFailure.reason || 'local_apply_timeout';
+              const detail = waitFailure.detail;
               recordResourceAudit({
                 operation: 'skill_guardian_wait',
                 kind: 'skill',
                 stage: 'guardian',
                 status: 'error',
                 reason,
+                ...(detail ? { detail } : {}),
                 traceId,
               });
               for (const pkgId of waitFailure.failedPackageIds) {
@@ -1723,6 +1731,7 @@ export function catalogService(options) {
                   reason,
                   stage: 'guardian',
                   trace_id: traceId,
+                  ...(detail ? { detail } : {}),
                   selectionRevision: matched?.selectionRevision ?? 0,
                   generation: matched?.generation ?? 0,
                 });

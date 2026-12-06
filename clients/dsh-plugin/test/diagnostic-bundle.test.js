@@ -51,8 +51,9 @@ test('bundle archives a tray startup failure on the first line after a UTF-8 BOM
     level: 'WARN',
     event: 'launcher_error',
     reason: 'start_failed',
+    raw: 'launcher start failed: hidden-launch-details',
   });
-  assert.equal(zip.includes('hidden-launch-details'), false);
+  assert.equal(zip.includes('hidden-launch-details'), true);
 });
 
 test('bundle archives bounded tails and rotations for multiple sources with valid ZIP and manifest hashes', async (t) => {
@@ -144,12 +145,17 @@ test('bundle archives bounded tails and rotations for multiple sources with vali
     assert.equal(bytes, files.get(name).length);
     assert.ok(bytes <= 2 * 1024 * 1024);
   }
-  const plugin = files.get('plugin-logs/auriga-dsh-0.jsonl').toString();
-  assert.deepEqual(JSON.parse(plugin), {
-    ts: '2026-12-04T08:30:00.000Z',
-    stage: 'ipc_business',
-    state: 'unavailable',
-  });
+  const pluginLines = files
+    .get('plugin-logs/auriga-dsh-0.jsonl')
+    .toString()
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  const lastPluginRecord = pluginLines.at(-1);
+  assert.equal(lastPluginRecord.ts, '2026-12-04T08:30:00.000Z');
+  assert.equal(lastPluginRecord.stage, 'ipc_business');
+  assert.equal(lastPluginRecord.state, 'unavailable');
+  assert.equal(lastPluginRecord.stack, secrets[7]);
   for (const [name, content] of [
     ['plugin-logs/auriga-dsh-0.jsonl.1', 'ipc_connection'],
     ['desktop-launch.jsonl', 'launcher_started'],
@@ -165,17 +171,20 @@ test('bundle archives bounded tails and rotations for multiple sources with vali
       level: 'WARN',
       event: 'launcher_error',
       reason: 'start_failed',
+      raw: 'launcher start failed: C:\\Users\\secret-tray\\launcher.exe',
     },
     {
       ts: '2026-12-04 09:01:01',
       level: 'WARN',
       event: 'launcher_error',
       reason: 'stderr',
+      raw: '[stderr] Bearer hidden-tray-token',
     },
     {
       ts: '2026-12-04 09:01:02',
       level: 'INFO',
       event: 'launcher_started',
+      raw: 'http://127.0.0.1:12721/?token=hidden-tray-url',
     },
   ]);
   assert.deepEqual(parseTray('desktop-tray.log.1'), [
@@ -184,20 +193,17 @@ test('bundle archives bounded tails and rotations for multiple sources with vali
       level: 'WARN',
       event: 'launcher_exited',
       exit_code: 37,
+      raw: 'launcher exited 37',
     },
   ]);
   assert.deepEqual(parseTray('desktop-tray.log.old'), [
-    { ts: '2026-12-04 08:00:00', event: 'platform', state: 'authenticated' },
+    {
+      ts: '2026-12-04 08:00:00',
+      event: 'platform',
+      state: 'authenticated',
+      raw: 'platform authenticated hidden-platform-reason',
+    },
   ]);
-  assert.ok(
-    [
-      'secret-tray',
-      'hidden-tray-token',
-      'hidden-tray-url',
-      'hidden-platform-reason',
-    ].every((secret) => !bundle.zip.includes(secret)),
-  );
-  assert.ok(secrets.every((secret) => !bundle.zip.includes(secret)));
   const snapshot = JSON.parse(files.get('diagnostics-snapshot.json'));
   assert.equal(snapshot.authState, 'authenticated');
   assert.deepEqual(snapshot.logDirectory, {
