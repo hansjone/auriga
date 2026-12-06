@@ -22,6 +22,13 @@ const reasons = new Set([
   'trust_roots_missing',
   'trust_roots_invalid',
   'signature_invalid',
+  'clock_skew',
+  'trust_root_kid_missing',
+  'release_expired',
+  'revocation_expired',
+  'artifact_revoked',
+  'rollback_detected',
+  'local_apply_timeout',
   'platform_unreachable',
   'storage_unavailable',
   'host_busy',
@@ -125,6 +132,70 @@ const systemCodes = new Set(
 export function resourceFailure(code, reason, stage) {
   return Object.assign(new Error(code), { code, reason, stage });
 }
+const verificationRuleReasons = new Map([
+  ['release_expired', 'release_expired'],
+  ['revocation_expired', 'revocation_expired'],
+  ['revoked', 'artifact_revoked'],
+  ['rollback', 'rollback_detected'],
+  ['watermark_alias', 'rollback_detected'],
+  ['clock_rollback', 'clock_skew'],
+  ['clock_reverify', 'clock_skew'],
+  ['lease_expired', 'release_expired'],
+  ['renewal_cutoff', 'release_expired'],
+  ['downgrade_expired', 'release_expired'],
+]);
+
+const MAX_RESOURCE_AUDITS = 100;
+/** @type {Array<{at:string,operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,traceId?:string,durationMs?:number}>} */
+const resourceAudits = [];
+
+/** Record bounded, sanitized resource operation audit entries (never paths, credentials or skill bodies).
+ * @param {{operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,traceId?:string,durationMs?:number}} entry */
+export function recordResourceAudit(entry) {
+  const item = {
+    at: new Date().toISOString(),
+    operation: String(entry.operation || 'unknown').slice(0, 48),
+    ...(entry.kind === 'plugin' || entry.kind === 'skill'
+      ? { kind: entry.kind }
+      : {}),
+    ...(typeof entry.packageId === 'string' && entry.packageId.length <= 64
+      ? { packageId: entry.packageId }
+      : {}),
+    ...(typeof entry.versionId === 'string' && entry.versionId.length <= 64
+      ? { versionId: entry.versionId }
+      : {}),
+    stage: stages.has(entry.stage) ? entry.stage : 'catalog',
+    status:
+      entry.status === 'ok'
+        ? /** @type {const} */ ('ok')
+        : /** @type {const} */ ('error'),
+    ...(entry.reason && reasons.has(entry.reason)
+      ? { reason: entry.reason }
+      : {}),
+    ...(typeof entry.traceId === 'string' &&
+    /^[a-f0-9]{32}$/.test(entry.traceId)
+      ? { traceId: entry.traceId }
+      : {}),
+    ...(typeof entry.durationMs === 'number' &&
+    Number.isFinite(entry.durationMs)
+      ? { durationMs: Math.max(0, Math.round(entry.durationMs)) }
+      : {}),
+  };
+  resourceAudits.push(item);
+  if (resourceAudits.length > MAX_RESOURCE_AUDITS)
+    resourceAudits.splice(0, resourceAudits.length - MAX_RESOURCE_AUDITS);
+}
+
+/** Return the newest sanitized resource audit records.
+ * @param {number} [limit] */
+export function recentResourceAudits(limit = 30) {
+  const capped = Math.max(
+    1,
+    Math.min(MAX_RESOURCE_AUDITS, Number(limit) || 30),
+  );
+  return resourceAudits.slice(-capped).reverse();
+}
+
 /** @template T @param {string} stage @param {()=>Promise<T>} work */
 export async function resourceStage(stage, work) {
   try {
@@ -135,8 +206,13 @@ export async function resourceStage(stage, work) {
     );
     if (!e.stage) e.stage = stage;
     // The strict verifier deliberately throws fixed rule names rather than HTTP errors.
-    if (stage === 'verification' && !e.code)
-      e.code = 'resource.signature_invalid';
+    if (stage === 'verification') {
+      if (!e.code) e.code = 'resource.signature_invalid';
+      if (!e.reason && typeof e.message === 'string') {
+        const mapped = verificationRuleReasons.get(e.message);
+        if (mapped) e.reason = mapped;
+      }
+    }
     throw e;
   }
 }
@@ -190,6 +266,13 @@ export function diagnoseResource(error, stage, log = logEvent) {
     ...body,
     ...(errorNames.has(error?.name) ? { error_type: error.name } : {}),
     ...(systemCodes.has(error?.code) ? { error_code: error.code } : {}),
+  });
+  recordResourceAudit({
+    operation: 'failure',
+    stage: body.stage,
+    status: 'error',
+    reason: body.reason,
+    traceId: body.trace_id,
   });
   return {
     status: statuses[/** @type {keyof typeof statuses} */ (code)],

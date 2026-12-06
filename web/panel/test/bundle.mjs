@@ -169,18 +169,19 @@ assert.doesNotMatch(
   'native bundle must not contain a Vue runtime',
 );
 assert.ok(
-  Buffer.byteLength(source) < 170_000,
+  Buffer.byteLength(source) < 205_000,
   // Includes bounded background recovery, inventory soft-fail retention, inline
   // progress, restart guidance, bilingual market fields, app-store detail chrome,
-  // install/card diagnostics polish, native plugin status tab and the full MIT
-  // notice. No runtime dependency was added; keep a bounded budget for the
-  // expanded native panel.
-  'native market UI and diagnostics must stay below their 170 kB uncompressed budget',
+  // install/card diagnostics polish, native plugin status tab, doctor/self-repair
+  // drawer, private skill management/submission UI, update preview, batch update
+  // progress and the full MIT notice. No runtime dependency was added; keep a
+  // bounded budget for the expanded native panel.
+  'native market UI and diagnostics must stay below their 205 kB uncompressed budget',
 );
 const gzipBytes = gzipSync(source).byteLength;
 assert.ok(
-  gzipBytes < 52_000,
-  'the native panel must stay below its 52 kB gzip transfer budget',
+  gzipBytes < 60_000,
+  'the native panel must stay below its 60 kB gzip transfer budget',
 );
 console.log(
   JSON.stringify({

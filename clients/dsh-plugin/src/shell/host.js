@@ -110,7 +110,7 @@ export function createShellUiHandler({ auth, uiOrigin }) {
     }
     res.writeHead(200, {
       'content-type': 'text/javascript; charset=utf-8',
-      'cache-control': 'private, max-age=300',
+      'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'content-length': body.length,
     });

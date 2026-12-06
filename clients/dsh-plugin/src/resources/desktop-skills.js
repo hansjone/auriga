@@ -1081,9 +1081,12 @@ export function desktopSkills({ home, time = hostTime }) {
           }
         lock.check();
         commitMoves(cacheMoves);
+        lock.renew?.();
         const staging = join(directory, 'staging', transactionId);
         mkdirSync(staging, { recursive: true });
+        let writtenFiles = 0;
         for (const [path, bytes] of tree(who, value.installations)) {
+          if (++writtenFiles % 25 === 0) lock.renew?.();
           const target = join(staging, path);
           assertLocalPath(target);
           mkdirSync(dirname(target), { recursive: true });
@@ -1095,6 +1098,7 @@ export function desktopSkills({ home, time = hostTime }) {
             closeSync(fd);
           }
         }
+        lock.renew?.();
         const tx = {
           schemaVersion: 1,
           ...identity(who),
@@ -1244,8 +1248,14 @@ export function desktopSkills({ home, time = hostTime }) {
             lock.check();
             commitMoves([[staging, active]]);
           } catch (error) {
-            if (existsSync(backup) && !existsSync(active))
-              commitMoves([[backup, active]]);
+            if (existsSync(backup) && !existsSync(active)) {
+              try {
+                lock.check();
+                commitMoves([[backup, active]]);
+              } catch {
+                /* Keep the original activation error if rollback also fails. */
+              }
+            }
             throw error;
           }
           tx.phase = 'switched';

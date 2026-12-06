@@ -74,33 +74,55 @@ export function catalogApi({
     )
       refuse('common.validation_failed');
     check();
-    const response = await resourceStage('platform', () =>
-      resourceRequest(runtime, path, {
-        check: checkCurrent
-          ? () => {
-              check();
-              checkCurrent();
-            }
-          : check,
-        assertCurrent,
-        method: body === undefined && !form ? 'GET' : 'POST',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.timeout(30000),
-        headers: {
-          accept: binary ? 'application/octet-stream' : 'application/json',
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-          ...(body === undefined && !form
-            ? {}
-            : {
-                'idempotency-key': key ?? randomUUID(),
-                'if-match': etag ?? '"0"',
-              }),
-        },
-        body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
-      }),
-    );
-    check();
+    const isGet = body === undefined && !form;
+    const timeoutMs = binary ? 180000 : 30000;
+    const maxAttempts = isGet && binary ? 3 : 1;
+    let response;
+    for (let attempt = 0; ; attempt++) {
+      check();
+      response = await resourceStage('platform', () =>
+        resourceRequest(runtime, path, {
+          check: checkCurrent
+            ? () => {
+                check();
+                checkCurrent();
+              }
+            : check,
+          assertCurrent,
+          method: isGet ? 'GET' : 'POST',
+          credentials: 'omit',
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            accept: binary ? 'application/octet-stream' : 'application/json',
+            ...(body === undefined
+              ? {}
+              : { 'content-type': 'application/json' }),
+            ...(isGet
+              ? {}
+              : {
+                  'idempotency-key': key ?? randomUUID(),
+                  'if-match': etag ?? '"0"',
+                }),
+          },
+          body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
+        }),
+      );
+      check();
+      const retryableStatus =
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
+      if (response.ok || !retryableStatus || attempt + 1 >= maxAttempts) break;
+      await response.body?.cancel();
+      const retryAfterSec = Number(response.headers.get('retry-after'));
+      const waitMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(5000, Math.round(retryAfterSec * 1000))
+          : 300 * 3 ** attempt;
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
     if (!response.ok) {
       await response.body?.cancel();
       refuse(

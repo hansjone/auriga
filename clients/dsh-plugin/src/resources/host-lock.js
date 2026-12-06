@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
@@ -128,10 +129,51 @@ export function clockBootId(raw) {
 }
 
 /** @param {string} path */
+function isNetworkPath(path) {
+  if (typeof path !== 'string') return false;
+  if (/^\\\\\?\\UNC\\/i.test(path)) return true;
+  if (/^\\\\\?\\/.test(path)) return false;
+  return path.startsWith('\\\\') || path.startsWith('//');
+}
+
+/** @param {string} path */
+function windowsReparsePoint(path) {
+  const helperOut = execPackagedWinHelper(['ntfs-check', path]);
+  if (helperOut !== undefined) {
+    const data = parseStrictJson(Buffer.from(helperOut));
+    if (!data?.reparse) return false;
+    if (data.reparsePath)
+      return (
+        resolve(data.reparsePath).toLowerCase() === resolve(path).toLowerCase()
+      );
+    return true;
+  }
+  const result = execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH; if (-not $p) { throw 'missing path' }; $a=(Get-Item -LiteralPath $p -Force).Attributes; if ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' } else { 'ok' }",
+    ],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10000,
+      env: { ...process.env, AURIGA_GUARDIAN_PATH: path },
+    },
+  ).trim();
+  if (result === 'reparse') return true;
+  if (result === 'ok') return false;
+  throw new Error('guardian path reparse probe failed');
+}
+
+/** @param {string} path */
 export function assertLocalPath(path) {
-  if (!isAbsolute(path) || path.startsWith('\\\\') || path.startsWith('//'))
+  if (!isAbsolute(path) || isNetworkPath(path))
     throw new Error('local absolute path required');
-  let current = parse(resolve(path)).root;
+  const resolved = resolve(path);
+  let current = parse(resolved).root;
   if (process.platform === 'win32' && !checkedDrives.has(current)) {
     if (!/^[A-Za-z]:\\$/.test(current))
       throw new Error('local NTFS volume required');
@@ -156,7 +198,48 @@ export function assertLocalPath(path) {
     }
     checkedDrives.add(current);
   }
-  for (const part of resolve(path).slice(current.length).split(/[\\/]/)) {
+  if (process.platform === 'win32') {
+    let targetInfo = null;
+    try {
+      targetInfo = lstatSync(resolved);
+    } catch (error) {
+      if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+    }
+    if (targetInfo) {
+      if (targetInfo.isSymbolicLink())
+        throw new Error('guardian path contains a link');
+      const canonical = realpathSync.native(resolved);
+      if (isNetworkPath(canonical))
+        throw new Error('local absolute path required');
+      // Align with installer/runtime/host-lock.mjs: allow legitimate local
+      // ancestor redirections (e.g. C:\Users -> D:\Users junctions) while
+      // rejecting a target that is itself a reparse point or different object.
+      if (canonical.toLowerCase() !== resolved.toLowerCase()) {
+        if (windowsReparsePoint(resolved))
+          throw new Error('guardian path contains a link');
+        const left = lstatSync(resolved, { bigint: true });
+        const right = lstatSync(canonical, { bigint: true });
+        if (left.dev !== right.dev || left.ino !== right.ino)
+          throw new Error('guardian path alias');
+      }
+      return;
+    }
+    let probe = dirname(resolved);
+    while (true) {
+      try {
+        const canonical = realpathSync.native(probe);
+        if (isNetworkPath(canonical))
+          throw new Error('local absolute path required');
+        return;
+      } catch (error) {
+        if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+        const parent = dirname(probe);
+        if (parent === probe) return;
+        probe = parent;
+      }
+    }
+  }
+  for (const part of resolved.slice(current.length).split(/[\\/]/)) {
     if (!part) continue;
     current = join(current, part);
     let info;
@@ -175,16 +258,7 @@ export function assertLocalPath(path) {
     )
       throw new Error('unsupported or non-local guardian filesystem');
     const canonical = realpathSync.native(current);
-    // Windows casing and native 8.3 names spell the same inode differently from
-    // realpath; only reject when the resolved target is a different object.
-    if (process.platform === 'win32') {
-      if (canonical.toLowerCase() !== current.toLowerCase()) {
-        const left = lstatSync(current, { bigint: true });
-        const right = lstatSync(canonical, { bigint: true });
-        if (left.dev !== right.dev || left.ino !== right.ino)
-          throw new Error('guardian path alias');
-      }
-    } else if (canonical !== current) {
+    if (canonical !== current) {
       throw new Error('guardian path alias');
     }
   }
@@ -280,13 +354,191 @@ export function acquireHostLock(dataHome, role = 'C', time = hostTime) {
     )
       throw new Error('host lock ownership lost or expired');
   };
+  const renew = () => {
+    check();
+    const now = time();
+    owner.monotonicMillis = now.monotonicMillis;
+    owner.bootId = now.bootId;
+    durableJson(join(lock, 'owner.json'), owner);
+  };
   return {
-    owner,
+    get owner() {
+      return Object.freeze({ ...owner });
+    },
     check,
+    renew,
     release() {
       check();
       unlinkSync(join(lock, 'owner.json'));
       rmdirSync(lock);
     },
+  };
+}
+
+/** @param {number} pid */
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return /** @type {any} */ (error)?.code === 'EPERM';
+  }
+}
+
+/** Read-only inspection of host.lock.d for diagnostics and doctor endpoints.
+ * @param {string} dataHome @param {typeof hostTime} [time] */
+export function inspectHostLock(dataHome, time = hostTime) {
+  const lock = join(dataHome, 'auriga', 'guardian', 'host.lock.d');
+  let dirInfo;
+  try {
+    dirInfo = lstatSync(lock);
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code === 'ENOENT')
+      return { occupied: false, stale: false };
+    throw error;
+  }
+  if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) {
+    return { occupied: true, corrupt: true, stale: false };
+  }
+  const dirAgeMillis = Math.max(0, Date.now() - dirInfo.mtimeMs);
+  const ownerFile = join(lock, 'owner.json');
+  let rawOwner;
+  try {
+    const fileInfo = lstatSync(ownerFile);
+    if (fileInfo.isSymbolicLink() || fileInfo.size > 65536)
+      return {
+        occupied: true,
+        corrupt: true,
+        stale: dirAgeMillis > 60000,
+        ageMillis: dirAgeMillis,
+      };
+    rawOwner = requireSchema(
+      'UnifiedHostLockOwner',
+      parseStrictJson(readFileSync(ownerFile), true),
+    );
+  } catch (error) {
+    const missing = /** @type {any} */ (error)?.code === 'ENOENT';
+    return {
+      occupied: true,
+      corrupt: !missing,
+      missingOwner: missing,
+      ageMillis: dirAgeMillis,
+      stale: dirAgeMillis > 60000,
+    };
+  }
+  const now = time();
+  const bootMatch = now.bootId === rawOwner.bootId;
+  const leaseDurationMillis = rawOwner.leaseDurationMillis || 30000;
+  const ageMillis = bootMatch
+    ? Math.max(0, now.monotonicMillis - rawOwner.monotonicMillis)
+    : dirAgeMillis;
+  const expired = !bootMatch || ageMillis > leaseDurationMillis;
+  const pidAlive = bootMatch && isPidAlive(rawOwner.pid);
+  const stale = !bootMatch || (!pidAlive && expired);
+  return {
+    occupied: true,
+    stale,
+    expired,
+    pidAlive,
+    bootMatch,
+    ageMillis,
+    owner: {
+      role: rawOwner.role,
+      pid: rawOwner.pid,
+      lockId: rawOwner.lockId,
+      createdAt: rawOwner.createdAt,
+      leaseDurationMillis,
+    },
+  };
+}
+
+/** Controlled repair primitive: reclaim host.lock.d only when provably stale
+ * (different host boot, or C-role dead owner with expired lease, or orphaned >60s without owner.json).
+ * Uses atomic directory rename + re-verification to prevent TOCTOU removal of a newly acquired live lock.
+ * @param {string} dataHome @param {typeof hostTime} [time] */
+export function reclaimStaleHostLock(dataHome, time = hostTime) {
+  assertLocalPath(dataHome);
+  const parent = join(dataHome, 'auriga', 'guardian');
+  assertLocalPath(parent);
+  const lock = join(parent, 'host.lock.d');
+  assertLocalPath(lock);
+  const status = inspectHostLock(dataHome, time);
+  if (!status.occupied)
+    return { reclaimed: false, reason: 'not_occupied', status };
+  if (!status.stale) return { reclaimed: false, reason: 'lock_active', status };
+  // C-side repair must never reclaim an E-role lock on the same host boot.
+  if (
+    status.owner?.role &&
+    status.owner.role !== 'C' &&
+    status.bootMatch !== false
+  ) {
+    return { reclaimed: false, reason: 'foreign_role_active_boot', status };
+  }
+  const reclaimDir = join(parent, 'host.lock.d.reclaim.' + randomUUID());
+  try {
+    renameSync(lock, reclaimDir);
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code === 'ENOENT')
+      return { reclaimed: false, reason: 'not_occupied', status };
+    throw error;
+  }
+  const movedOwnerFile = join(reclaimDir, 'owner.json');
+  let verified = false;
+  try {
+    if (status.owner?.lockId) {
+      const actual = requireSchema(
+        'UnifiedHostLockOwner',
+        parseStrictJson(readFileSync(movedOwnerFile), true),
+      );
+      if (actual.lockId !== status.owner.lockId) {
+        renameSync(reclaimDir, lock);
+        return { reclaimed: false, reason: 'owner_changed', status };
+      }
+      verified = true;
+    } else {
+      // Expected missing/corrupt owner; abort and restore if a valid live owner appeared.
+      try {
+        const info = lstatSync(movedOwnerFile);
+        if (!info.isSymbolicLink() && info.size <= 65536) {
+          const actual = requireSchema(
+            'UnifiedHostLockOwner',
+            parseStrictJson(readFileSync(movedOwnerFile), true),
+          );
+          if (actual.lockId) {
+            renameSync(reclaimDir, lock);
+            return { reclaimed: false, reason: 'owner_changed', status };
+          }
+        }
+      } catch {
+        /* still missing/corrupt as expected */
+      }
+      verified = true;
+    }
+  } catch (error) {
+    if (!verified) {
+      try {
+        renameSync(reclaimDir, lock);
+      } catch {
+        /* best effort restore */
+      }
+    }
+    throw error;
+  }
+  try {
+    unlinkSync(movedOwnerFile);
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
+  }
+  rmdirSync(reclaimDir);
+  return {
+    reclaimed: true,
+    reason:
+      status.bootMatch === false
+        ? 'boot_changed'
+        : status.missingOwner
+          ? 'orphan_dir'
+          : 'dead_expired_owner',
+    status,
   };
 }

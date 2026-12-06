@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { pluginFailureHeadline } from '../src/resource-diagnostics';
+import {
+  diagnosticRepairHint,
+  pluginFailureHeadline,
+  resourceErrorMessage,
+  ResourceDiagnosticError,
+} from '../src/resource-diagnostics';
 
 describe('pluginFailureHeadline', () => {
   it.each([
@@ -24,6 +29,12 @@ describe('pluginFailureHeadline', () => {
       'Install failed',
     ],
     [{ reason: 'signature_invalid' }, '校验失败', 'Verification failed'],
+    [{ reason: 'clock_skew' }, '校验失败', 'Verification failed'],
+    [{ reason: 'release_expired' }, '校验失败', 'Verification failed'],
+    [{ reason: 'revocation_expired' }, '校验失败', 'Verification failed'],
+    [{ reason: 'artifact_revoked' }, '校验失败', 'Verification failed'],
+    [{ reason: 'rollback_detected' }, '校验失败', 'Verification failed'],
+    [{ reason: 'local_apply_timeout' }, '安装失败', 'Install failed'],
     [{ reason: 'platform_unreachable' }, '下载失败', 'Download failed'],
     [{ reason: 'state_conflict' }, '安装失败', 'Install failed'],
     [{ reason: 'plugin_install_network' }, '安装失败', 'Install failed'],
@@ -31,5 +42,37 @@ describe('pluginFailureHeadline', () => {
   ] as const)('maps %j', (failure, zh, en) => {
     expect(pluginFailureHeadline(failure, false)).toBe(zh);
     expect(pluginFailureHeadline(failure, true)).toBe(en);
+  });
+});
+
+describe('fine-grained diagnostics and repair hints', () => {
+  it('renders localized messages for granular verification and timeout reasons', () => {
+    for (const reason of [
+      'clock_skew',
+      'trust_root_kid_missing',
+      'release_expired',
+      'revocation_expired',
+      'artifact_revoked',
+      'rollback_detected',
+      'local_apply_timeout',
+    ]) {
+      const err = new ResourceDiagnosticError(reason);
+      expect(err.reason).toBe(reason);
+      expect(resourceErrorMessage(err, false).length).toBeGreaterThan(8);
+      expect(resourceErrorMessage(err, true).length).toBeGreaterThan(8);
+    }
+  });
+
+  it('recommends controlled self-repair actions for recoverable failures', () => {
+    expect(diagnosticRepairHint('host_busy')).toBe('reclaim_stale_lock');
+    expect(diagnosticRepairHint('local_apply_timeout')).toBe(
+      'reclaim_stale_lock',
+    );
+    expect(diagnosticRepairHint('revocation_expired')).toBe(
+      'refresh_trust_and_sync',
+    );
+    expect(diagnosticRepairHint('storage_unavailable')).toBe('clean_orphans');
+    expect(diagnosticRepairHint('apply_failed')).toBe('clear_stale_failures');
+    expect(diagnosticRepairHint('not_found')).toBeUndefined();
   });
 });

@@ -194,6 +194,29 @@ export function checkedLocalStat(path, expected) {
   return current;
 }
 
+const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+const windowsRenameDelaysMs = [50, 120, 250, 500];
+
+export function renameWithRetry(source, target) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(source, target);
+      return;
+    } catch (error) {
+      const code = error?.code;
+      if (
+        process.platform === 'win32' &&
+        (code === 'EBUSY' || code === 'EACCES' || code === 'EPERM') &&
+        attempt < windowsRenameDelaysMs.length
+      ) {
+        Atomics.wait(sleepBuffer, 0, 0, windowsRenameDelaysMs[attempt]);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
 export function durableWrite(file, content) {
   assertLocalPath(file);
   const temporary = `${file}.${randomUUID()}.tmp`;
@@ -204,7 +227,16 @@ export function durableWrite(file, content) {
   } finally {
     closeSync(fd);
   }
-  renameSync(temporary, file);
+  try {
+    renameWithRetry(temporary, file);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      /* Preserve original rename error. */
+    }
+    throw error;
+  }
   if (process.platform !== 'win32') {
     const parent = openSync(dirname(file), 'r');
     try {

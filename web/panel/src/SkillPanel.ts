@@ -21,9 +21,11 @@ import {
   resourceIcon,
 } from './market-ui';
 import {
+  diagnosticRepairHint,
   pluginFailureHeadline,
   resourceErrorMessage,
   ResourceDiagnosticError,
+  type ResourceRepairAction,
 } from './resource-diagnostics';
 import {
   catalogRequest,
@@ -114,6 +116,65 @@ export class SkillPanel {
   private skillInstallRequest?: string;
   private notice = '';
   private failed = false;
+  private doctorOpen = false;
+  private doctorLoading = false;
+  private doctorData?: {
+    environment?: { platform?: string; localPathOk?: boolean };
+    trust?: {
+      loaded?: boolean;
+      releaseKids?: string[];
+      revocationKids?: string[];
+      reason?: string;
+    };
+    guardian?: { state?: string; leaseRemainingMs?: number };
+    locks?: { hostLock?: { occupied?: boolean; stale?: boolean } };
+    reconciliation?: {
+      failedPlugins?: number;
+      orphans?: {
+        stagingCount?: number;
+        tempPluginCount?: number;
+        recoveredCount?: number;
+      };
+    };
+  };
+  private doctorError = '';
+  private repairNotice = '';
+  private mineSourceFilter: 'all' | 'platform' | 'local' = 'all';
+  private batchUpdate?: {
+    total: number;
+    done: number;
+    succeeded: number;
+    failed: string[];
+    cancelled: boolean;
+    running: boolean;
+  };
+  private mineExpandedPlugin?: string;
+  private mineNativeBundles = new Map<string, NativePluginBundle>();
+  private mineNativeBusy = new Set<string>();
+  private mineSearchInput?: HTMLInputElement;
+  private confirmDeletePrivateSkill?: string;
+  private confirmUninstallPlugin?: string;
+  private privateEditor?: {
+    mode: 'create' | 'edit';
+    name: string;
+    enabled: boolean;
+    revision?: string;
+    source: string;
+    busy?: boolean;
+    error?: string;
+  };
+  private privateSubmit?: {
+    name: string;
+    snapshotId: string;
+    targets: Array<{ id: string; name: string }>;
+    packageId: string;
+    version: string;
+    license: string;
+    author: string;
+    reason: string;
+    busy?: boolean;
+    error?: string;
+  };
   private source = new Map<string, string>();
   private searchTimer?: ReturnType<typeof setTimeout>;
   private searchSeq = 0;
@@ -515,34 +576,220 @@ export class SkillPanel {
     copyBtn.className = 'secondary';
     const actions = element('div', undefined, 'resource-actions');
     actions.append(copyBtn);
-    if (
-      this.desktop &&
-      [
-        'plugin_install_network',
-        'plugin_install_timeout',
-        'platform_unreachable',
-      ].includes(info.reason)
-    ) {
+    if (this.desktop) {
       const exportBtn = this.button(
         this.text('导出诊断包', 'Export diagnostics'),
         () => {
           exportBtn.disabled = true;
-          void this.exportDiagnosticsBundle().finally(() => {
+          exportBtn.textContent = this.text('正在导出…', 'Exporting…');
+          void this.exportDiagnosticsBundle().then((ok) => {
             exportBtn.disabled = false;
+            exportBtn.textContent = ok
+              ? this.text('已导出诊断包', 'Exported')
+              : this.text('导出失败，点击重试', 'Export failed, retry');
           });
         },
       );
       exportBtn.className = 'secondary';
       actions.append(exportBtn);
+      const repairAction = diagnosticRepairHint(info.reason);
+      if (repairAction) {
+        const repairBtn = this.button(
+          this.repairActionLabel(repairAction),
+          () => {
+            void this.triggerRepair(repairAction);
+          },
+        );
+        repairBtn.className = 'secondary';
+        actions.append(repairBtn);
+      }
     }
     card.append(actions);
   }
 
-  private async exportDiagnosticsBundle() {
+  private repairActionLabel(action: ResourceRepairAction): string {
+    switch (action) {
+      case 'reclaim_stale_lock':
+        return this.text('回收僵尸锁', 'Reclaim stale lock');
+      case 'clean_orphans':
+        return this.text('清理孤儿缓存', 'Clean orphan cache');
+      case 'refresh_trust_and_sync':
+        return this.text('刷新信任根并同步', 'Refresh trust & sync');
+      case 'clear_stale_failures':
+        return this.text('清除陈旧失败态', 'Clear stale failures');
+    }
+  }
+
+  private async loadDoctor() {
+    if (!this.desktop || this.doctorLoading) return;
+    this.doctorLoading = true;
+    this.doctorError = '';
+    this.render();
+    try {
+      this.doctorData = (await this.desktop.fetchDoctor(
+        this.controller?.signal,
+      )) as typeof this.doctorData;
+    } catch (error) {
+      this.doctorError = resourceErrorMessage(error, !this.zh);
+    } finally {
+      this.doctorLoading = false;
+      this.render();
+    }
+  }
+
+  private async triggerRepair(action: ResourceRepairAction) {
+    if (!this.desktop) return;
+    this.repairNotice = this.text('正在执行修复…', 'Running repair…');
+    this.render();
+    try {
+      const res = await this.desktop.runRepair(action, this.controller?.signal);
+      this.repairNotice = res?.changed
+        ? this.text(
+            '修复完成，正在刷新状态。',
+            'Repair completed; refreshing state.',
+          )
+        : this.text(
+            '检查完成，无需清理或当前锁仍活跃。',
+            'Check complete; nothing stale to clean.',
+          );
+      if (this.doctorOpen) void this.loadDoctor();
+    } catch (error) {
+      this.repairNotice = resourceErrorMessage(error, !this.zh);
+    } finally {
+      this.render();
+    }
+  }
+
+  private renderDoctorPanel(): HTMLElement {
+    const panel = element('section', undefined, 'card resource-doctor-panel');
+    const head = element('div', undefined, 'resource-card-footer');
+    head.append(
+      element(
+        'strong',
+        this.text('资源市场诊断与自愈', 'Resource Market Diagnostics'),
+      ),
+    );
+    const headActions = element('div', undefined, 'resource-actions');
+    const reload = this.button(
+      this.text('重新检测', 'Re-check'),
+      () => {
+        void this.loadDoctor();
+      },
+      this.doctorLoading,
+    );
+    reload.className = 'secondary';
+    const exportBtn = this.button(
+      this.text('导出诊断包', 'Export bundle'),
+      () => {
+        exportBtn.disabled = true;
+        void this.exportDiagnosticsBundle().then((ok) => {
+          exportBtn.disabled = false;
+          this.repairNotice = ok
+            ? this.text('诊断包已导出。', 'Diagnostics bundle exported.')
+            : this.text(
+                '诊断包导出失败，请检查桌面设置服务。',
+                'Diagnostics export failed.',
+              );
+          this.render();
+        });
+      },
+    );
+    exportBtn.className = 'secondary';
+    const closeBtn = this.button(this.text('收起', 'Close'), () => {
+      this.doctorOpen = false;
+      this.render();
+    });
+    closeBtn.className = 'secondary';
+    headActions.append(reload, exportBtn, closeBtn);
+    head.append(headActions);
+    panel.append(head);
+    if (this.repairNotice)
+      panel.append(element('p', this.repairNotice, 'notice'));
+    if (this.doctorLoading) {
+      panel.append(
+        element(
+          'p',
+          this.text('正在采集本机诊断信息…', 'Collecting diagnostics…'),
+          'muted',
+        ),
+      );
+      return panel;
+    }
+    if (this.doctorError) {
+      panel.append(element('p', this.doctorError, 'notice'));
+      return panel;
+    }
+    const d = this.doctorData;
+    if (d) {
+      const leaseMs = d.guardian?.leaseRemainingMs;
+      const leaseText =
+        typeof leaseMs === 'number'
+          ? leaseMs > 0
+            ? this.text(
+                `剩余 ${Math.ceil(leaseMs / 60000)} 分钟`,
+                `${Math.ceil(leaseMs / 60000)}m remaining`,
+              )
+            : this.text('已过期', 'Expired')
+          : this.text('未知', 'Unknown');
+      const lockText = d.locks?.hostLock?.occupied
+        ? d.locks.hostLock.stale
+          ? this.text('已占用（疑似僵尸锁）', 'Occupied (stale)')
+          : this.text('正常占用中', 'Active')
+        : this.text('空闲', 'Idle');
+      const orphans = d.reconciliation?.orphans ?? {};
+      const orphanTotal =
+        (orphans.stagingCount ?? 0) +
+        (orphans.tempPluginCount ?? 0) +
+        (orphans.recoveredCount ?? 0);
+      panel.append(
+        fieldList([
+          [
+            this.text('运行环境', 'Environment'),
+            `${d.environment?.platform ?? '-'} · ${d.environment?.localPathOk ? this.text('路径正常', 'Path OK') : this.text('路径受限', 'Path restricted')}`,
+          ],
+          [
+            this.text('信任根', 'Trust roots'),
+            d.trust?.loaded
+              ? `release=${(d.trust.releaseKids ?? []).length}, revocation=${(d.trust.revocationKids ?? []).length}`
+              : (d.trust?.reason ?? this.text('未加载', 'Not loaded')),
+          ],
+          [
+            this.text('守护进程与租约', 'Guardian & lease'),
+            `${d.guardian?.state ?? 'unavailable'} · ${leaseText}`,
+          ],
+          [this.text('宿主锁状态', 'Host lock'), lockText],
+          [
+            this.text('孤儿与失败项', 'Orphans & failures'),
+            this.text(
+              `孤儿 ${orphanTotal} 项 · 插件失败 ${d.reconciliation?.failedPlugins ?? 0} 项`,
+              `${orphanTotal} orphans · ${d.reconciliation?.failedPlugins ?? 0} failed plugins`,
+            ),
+          ],
+        ]),
+      );
+      const repairBar = element('div', undefined, 'resource-actions');
+      for (const act of [
+        'refresh_trust_and_sync',
+        'reclaim_stale_lock',
+        'clean_orphans',
+        'clear_stale_failures',
+      ] as ResourceRepairAction[]) {
+        const b = this.button(this.repairActionLabel(act), () => {
+          void this.triggerRepair(act);
+        });
+        b.className = 'secondary';
+        repairBar.append(b);
+      }
+      panel.append(repairBar);
+    }
+    return panel;
+  }
+
+  private async exportDiagnosticsBundle(): Promise<boolean> {
     // Resource-scoped context.fetch rewrites absolute settings paths under
     // /auriga/resources/; use the page fetch for the settings host only.
     const pageFetch = globalThis.fetch?.bind(globalThis);
-    if (!pageFetch) return;
+    if (!pageFetch) return false;
     try {
       const response = await pageFetch('/auriga/settings/diagnostics/export', {
         method: 'POST',
@@ -552,7 +799,7 @@ export class SkillPanel {
         },
         body: '{}',
       });
-      if (!response.ok) return;
+      if (!response.ok) return false;
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -560,8 +807,9 @@ export class SkillPanel {
       link.download = 'auriga-diagnostics.zip';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
     } catch {
-      /* ignore transient export failures */
+      return false;
     }
   }
 
@@ -955,20 +1203,22 @@ export class SkillPanel {
       this.desktop?.snapshot?.installations.cloudUnavailable === true
     );
   }
+  private get detailBlocked() {
+    return !!this.desktop && !this.desktop.snapshot;
+  }
   private async open(pack: Package) {
-    if (this.actionsBlocked) return;
+    if (this.detailBlocked) return;
     const marketKey = marketQueryKey(this.marketQuery());
     const cached = this.desktop?.versions.get(pack.id);
-    if (cached) {
-      // Cached detail opens immediately (0ms), then refreshes in the background.
+    if (cached || this.actionsBlocked) {
+      // Cached or offline detail opens immediately so users can inspect overview
+      // and local native plugin status even while cloud actions are blocked.
       this.pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
-      // Set versions before resolving package name so we never inspect using
-      // the previous detail's version list.
       this.expandedVersionIds = new Set();
-      this.versions = cached.items;
-      this.versionCursor = cached.nextCursor;
+      this.versions = cached?.items ?? [];
+      this.versionCursor = cached?.nextCursor;
       const openInstalled = this.installation(pack.id);
       this.resetNativeBundleState();
       this.detailTab = this.hasNativeStatusTab(pack, openInstalled)
@@ -979,8 +1229,9 @@ export class SkillPanel {
         if (pkgName) void this.loadNativeBundle(pkgName);
       }
       this.render();
+      if (this.actionsBlocked || !this.desktop) return;
       try {
-        const value = await this.desktop!.versionsFor(
+        const value = await this.desktop.versionsFor(
           pack,
           this.controller!.signal,
         );
@@ -1610,7 +1861,18 @@ export class SkillPanel {
   private headerActions() {
     const host = this.actionsHost;
     if (!host) return;
-    host.replaceChildren(this.refreshButton());
+    const buttons: HTMLElement[] = [this.refreshButton()];
+    if (this.desktop) {
+      const doctorBtn = this.button(this.text('诊断', 'Diagnostics'), () => {
+        this.doctorOpen = !this.doctorOpen;
+        if (this.doctorOpen) void this.loadDoctor();
+        else this.render();
+      });
+      doctorBtn.className = 'secondary resource-doctor-btn';
+      doctorBtn.setAttribute('aria-expanded', String(this.doctorOpen));
+      buttons.unshift(doctorBtn);
+    }
+    host.replaceChildren(...buttons);
   }
 
   private syncMarketChrome() {
@@ -2272,7 +2534,7 @@ export class SkillPanel {
     const details = document.createElement('button');
     details.type = 'button';
     details.className = 'resource-card-detail-btn';
-    details.disabled = this.actionsBlocked;
+    details.disabled = this.detailBlocked;
     details.textContent = this.text('详情', 'Details');
     details.onclick = (event) => {
       event.stopPropagation();
@@ -3002,6 +3264,78 @@ export class SkillPanel {
     const main = element('section', undefined, 'resource-detail-main');
     main.setAttribute('aria-label', this.text('资源介绍', 'Resource overview'));
     if (summary) main.append(element('p', summary, 'resource-detail-summary'));
+    const installedRow = this.installation(pack.id);
+    if (
+      defaultVersion &&
+      installedRow &&
+      installedRow.state !== 'removed' &&
+      installedRow.resource.identity.versionId !== defaultVersion.id
+    ) {
+      const currentVer = this.versions.find(
+        (v) => v.id === installedRow.resource.identity.versionId,
+      );
+      const addedPerms: string[] = [];
+      const curPerms = currentVer?.manifest?.permissions;
+      const nextPerms = defaultVersion.manifest?.permissions;
+      if (curPerms && nextPerms) {
+        const diffList = (
+          next: string[] | undefined,
+          cur: string[] | undefined,
+          prefix: string,
+        ) => {
+          const curSet = new Set(cur ?? []);
+          for (const item of next ?? []) {
+            if (!curSet.has(item)) addedPerms.push(`${prefix}:${item}`);
+          }
+        };
+        diffList(nextPerms.tools, curPerms.tools, this.text('工具', 'tool'));
+        diffList(
+          nextPerms.outboundHosts,
+          curPerms.outboundHosts,
+          this.text('外连', 'outbound'),
+        );
+        diffList(
+          nextPerms.dataAccess,
+          curPerms.dataAccess,
+          this.text('数据', 'data'),
+        );
+      }
+      const upgradeBox = element(
+        'div',
+        undefined,
+        'card resource-upgrade-preview',
+      );
+      upgradeBox.append(
+        element(
+          'strong',
+          this.text(
+            `可更新预览：${installedRow.resource.identity.version} → ${defaultVersion.version}`,
+            `Update preview: ${installedRow.resource.identity.version} → ${defaultVersion.version}`,
+          ),
+        ),
+      );
+      if (defaultVersion.changeNotes?.trim()) {
+        upgradeBox.append(
+          element(
+            'p',
+            this.text('更新说明：', 'Release notes: ') +
+              defaultVersion.changeNotes.trim(),
+            'muted',
+          ),
+        );
+      }
+      if (addedPerms.length) {
+        upgradeBox.append(
+          element(
+            'p',
+            this.text('新增权限：', 'Added permissions: ') +
+              addedPerms.join('、'),
+            'notice',
+          ),
+        );
+      }
+      main.append(upgradeBox);
+    }
     if (pack.market?.tags?.length) {
       const tags = element('div', undefined, 'resource-detail-tags');
       for (const tag of pack.market.tags)
@@ -3387,8 +3721,577 @@ export class SkillPanel {
           'muted',
         ),
       );
+    if (
+      local &&
+      this.kind === 'skill' &&
+      local.provider === 'private' &&
+      this.desktop
+    ) {
+      this.appendPrivateSkillActions(card, local);
+    }
+    if (this.kind === 'plugin' && this.context.nativePluginManager) {
+      this.appendMyPluginNativeActions(card, entry);
+    }
     if (row) this.appendMyPlatformDetails(card, row);
     return card;
+  }
+
+  private async settingsSkillsRequest(body?: Record<string, unknown>) {
+    const pageFetch = globalThis.fetch?.bind(globalThis);
+    if (!pageFetch) throw new Error('settings_unavailable');
+    const response = await pageFetch('/auriga/settings/skills', {
+      method: body ? 'POST' : 'GET',
+      headers: body
+        ? {
+            'content-type': 'application/json',
+            'x-auriga-settings': '1',
+          }
+        : undefined,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(data?.reason || `HTTP ${response.status}`);
+      throw err;
+    }
+    return data;
+  }
+
+  private appendPrivateSkillActions(card: HTMLElement, item: LocalResource) {
+    const enabled = item.enabled !== false;
+    const actions = element('div', undefined, 'resource-actions');
+    const editBtn = this.button(this.text('编辑', 'Edit'), () => {
+      void (async () => {
+        try {
+          const data = await this.settingsSkillsRequest({
+            action: 'read',
+            name: item.name,
+            enabled,
+          });
+          this.privateSubmit = undefined;
+          this.privateEditor = {
+            mode: 'edit',
+            name: item.name,
+            enabled,
+            revision: data.revision,
+            source: String(data.source ?? ''),
+          };
+          this.render();
+        } catch {
+          this.notice = this.text(
+            '读取私有技能失败，请检查文件权限或刷新。',
+            'Failed to read private skill.',
+          );
+          this.render();
+        }
+      })();
+    });
+    editBtn.className = 'secondary';
+
+    const toggleBtn = this.button(
+      enabled ? this.text('禁用', 'Disable') : this.text('启用', 'Enable'),
+      () => {
+        void (async () => {
+          try {
+            const data = await this.settingsSkillsRequest({
+              action: 'read',
+              name: item.name,
+              enabled,
+            });
+            await this.settingsSkillsRequest({
+              action: enabled ? 'disable' : 'enable',
+              name: item.name,
+              enabled,
+              revision: data.revision,
+            });
+            this.notice = enabled
+              ? this.text('已禁用私有技能。', 'Private skill disabled.')
+              : this.text('已启用私有技能。', 'Private skill enabled.');
+            await this.desktop?.refresh(undefined, undefined, true, {
+              installationsOnly: true,
+              view: this.controller?.signal,
+            });
+          } catch {
+            this.notice = this.text(
+              '切换私有技能状态失败，可能存在并发修改或锁冲突。',
+              'Failed to toggle private skill state.',
+            );
+          } finally {
+            this.render();
+          }
+        })();
+      },
+    );
+    toggleBtn.className = 'secondary';
+
+    const submitBtn = this.button(
+      this.text('提交共享', 'Submit to market'),
+      () => {
+        void (async () => {
+          try {
+            const data = await this.settingsSkillsRequest({
+              action: 'read',
+              name: item.name,
+              enabled,
+            });
+            const frozen = await this.settingsSkillsRequest({
+              action: 'freeze',
+              name: item.name,
+              enabled,
+              revision: data.revision,
+            });
+            const targetsRes = this.desktop
+              ? await this.desktop
+                  .submissionTargets(frozen.snapshotId, this.controller?.signal)
+                  .catch(() => ({ items: [] }))
+              : { items: [] };
+            this.privateEditor = undefined;
+            this.privateSubmit = {
+              name: item.name,
+              snapshotId: frozen.snapshotId,
+              targets: targetsRes.items ?? [],
+              packageId: targetsRes.items?.[0]?.id ?? '',
+              version: '1.0.0',
+              license: 'MIT',
+              author: '',
+              reason: '',
+            };
+            this.render();
+          } catch {
+            this.notice = this.text(
+              '冻结私有技能失败，请检查 SKILL.md 格式后重试。',
+              'Failed to freeze private skill for submission.',
+            );
+            this.render();
+          }
+        })();
+      },
+      this.actionsBlocked,
+    );
+    submitBtn.className = 'secondary';
+
+    const confirmKey = `${enabled ? 'on' : 'off'}:${item.name}`;
+    const confirmingDelete = this.confirmDeletePrivateSkill === confirmKey;
+    const removeBtn = this.button(
+      confirmingDelete
+        ? this.text('确认删除', 'Confirm delete')
+        : this.text('删除', 'Delete'),
+      () => {
+        if (!confirmingDelete) {
+          this.confirmDeletePrivateSkill = confirmKey;
+          this.render();
+          return;
+        }
+        this.confirmDeletePrivateSkill = undefined;
+        void (async () => {
+          try {
+            const data = await this.settingsSkillsRequest({
+              action: 'read',
+              name: item.name,
+              enabled,
+            });
+            await this.settingsSkillsRequest({
+              action: 'remove',
+              name: item.name,
+              enabled,
+              revision: data.revision,
+            });
+            this.notice = this.text(
+              '已删除私有技能。',
+              'Private skill deleted.',
+            );
+            await this.desktop?.refresh(undefined, undefined, true, {
+              installationsOnly: true,
+              view: this.controller?.signal,
+            });
+          } catch {
+            this.notice = this.text(
+              '删除私有技能失败。',
+              'Failed to delete private skill.',
+            );
+          } finally {
+            this.render();
+          }
+        })();
+      },
+    );
+    removeBtn.className = 'secondary';
+
+    actions.append(editBtn, toggleBtn, submitBtn, removeBtn);
+    const footer = element('div', undefined, 'resource-card-footer');
+    footer.append(actions);
+    card.append(footer);
+  }
+
+  private renderPrivateSkillEditor(): HTMLElement {
+    const ed = this.privateEditor!;
+    const box = element('section', undefined, 'card resource-private-editor');
+    box.append(
+      element(
+        'strong',
+        ed.mode === 'create'
+          ? this.text('新建私有技能', 'New private skill')
+          : this.text(
+              `编辑私有技能：${ed.name}`,
+              `Edit private skill: ${ed.name}`,
+            ),
+      ),
+    );
+    if (ed.error) box.append(element('p', ed.error, 'notice'));
+    const textarea = document.createElement('textarea');
+    textarea.rows = 10;
+    textarea.style.width = '100%';
+    textarea.value = ed.source;
+    textarea.oninput = () => {
+      ed.source = textarea.value;
+    };
+    box.append(textarea);
+    const actions = element('div', undefined, 'resource-actions');
+    const saveBtn = this.button(
+      ed.busy ? this.text('保存中…', 'Saving…') : this.text('保存', 'Save'),
+      () => {
+        void (async () => {
+          ed.busy = true;
+          ed.error = undefined;
+          this.render();
+          try {
+            if (ed.mode === 'create') {
+              await this.settingsSkillsRequest({
+                action: 'create',
+                source: ed.source,
+              });
+              this.notice = this.text(
+                '私有技能已创建。',
+                'Private skill created.',
+              );
+            } else {
+              await this.settingsSkillsRequest({
+                action: 'edit',
+                name: ed.name,
+                enabled: ed.enabled,
+                revision: ed.revision,
+                source: ed.source,
+              });
+              this.notice = this.text(
+                '私有技能已更新。',
+                'Private skill updated.',
+              );
+            }
+            this.privateEditor = undefined;
+            await this.desktop?.refresh(undefined, undefined, true, {
+              installationsOnly: true,
+              view: this.controller?.signal,
+            });
+          } catch {
+            ed.error = this.text(
+              '保存失败：请检查 YAML frontmatter（需包含合法 name 与 description）且无重名冲突。',
+              'Save failed: check YAML frontmatter (valid name & description) and name conflicts.',
+            );
+          } finally {
+            ed.busy = false;
+            this.render();
+          }
+        })();
+      },
+      !!ed.busy,
+    );
+    const cancelBtn = this.button(this.text('取消', 'Cancel'), () => {
+      this.privateEditor = undefined;
+      this.render();
+    });
+    cancelBtn.className = 'secondary';
+    actions.append(saveBtn, cancelBtn);
+    box.append(actions);
+    return box;
+  }
+
+  private renderPrivateSkillSubmit(): HTMLElement {
+    const sub = this.privateSubmit!;
+    const box = element('section', undefined, 'card resource-private-submit');
+    box.append(
+      element(
+        'strong',
+        this.text(`提交共享审核：${sub.name}`, `Submit to market: ${sub.name}`),
+      ),
+    );
+    if (sub.error) box.append(element('p', sub.error, 'notice'));
+    const mkInput = (
+      label: string,
+      val: string,
+      onChange: (v: string) => void,
+      placeholder = '',
+    ) => {
+      const wrap = element('label', undefined, 'resource-field');
+      wrap.append(element('span', label, 'muted'));
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = val;
+      inp.placeholder = placeholder;
+      inp.oninput = () => onChange(inp.value);
+      wrap.append(inp);
+      return wrap;
+    };
+    if (sub.targets.length > 0) {
+      const targetWrap = element('label', undefined, 'resource-field');
+      targetWrap.append(
+        element('span', this.text('目标资源包', 'Target package'), 'muted'),
+      );
+      const select = document.createElement('select');
+      const createOpt = document.createElement('option');
+      createOpt.value = '';
+      createOpt.textContent = this.text(
+        '作为新资源包提交',
+        'Submit as new package',
+      );
+      select.append(createOpt);
+      for (const target of sub.targets) {
+        const opt = document.createElement('option');
+        opt.value = target.id;
+        opt.textContent = this.text(
+          `更新已有包：${target.name}`,
+          `Update existing: ${target.name}`,
+        );
+        select.append(opt);
+      }
+      select.value = sub.packageId;
+      select.onchange = () => {
+        sub.packageId = select.value;
+      };
+      targetWrap.append(select);
+      box.append(targetWrap);
+    }
+    box.append(
+      mkInput(
+        this.text('版本号', 'Version'),
+        sub.version,
+        (v) => (sub.version = v),
+        '1.0.0',
+      ),
+      mkInput(
+        this.text('作者', 'Author'),
+        sub.author,
+        (v) => (sub.author = v),
+        'Team / Name',
+      ),
+      mkInput(
+        this.text('许可证', 'License'),
+        sub.license,
+        (v) => (sub.license = v),
+        'MIT',
+      ),
+      mkInput(
+        this.text('提交说明', 'Submission reason'),
+        sub.reason,
+        (v) => (sub.reason = v),
+        this.text('简述用途与变更', 'Describe purpose and changes'),
+      ),
+    );
+    const actions = element('div', undefined, 'resource-actions');
+    const submitBtn = this.button(
+      sub.busy
+        ? this.text('提交中…', 'Submitting…')
+        : this.text('确认送审', 'Submit for review'),
+      () => {
+        void (async () => {
+          if (!sub.version.trim() || !sub.author.trim() || !sub.reason.trim()) {
+            sub.error = this.text(
+              '请填写版本号、作者和提交说明。',
+              'Version, author, and reason are required.',
+            );
+            this.render();
+            return;
+          }
+          sub.busy = true;
+          sub.error = undefined;
+          this.render();
+          try {
+            await this.desktop!.submitSnapshot(
+              {
+                snapshotId: sub.snapshotId,
+                version: sub.version.trim(),
+                license: sub.license.trim() || 'MIT',
+                author: sub.author.trim(),
+                reason: sub.reason.trim(),
+                permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+                key: crypto.randomUUID().replaceAll('-', ''),
+                ...(sub.packageId ? { packageId: sub.packageId } : {}),
+              },
+              this.controller?.signal,
+            );
+            this.privateSubmit = undefined;
+            this.notice = this.text(
+              '已提交至资源市场审核。',
+              'Submitted to resource market for review.',
+            );
+          } catch (error) {
+            sub.error = resourceErrorMessage(error, !this.zh);
+          } finally {
+            sub.busy = false;
+            this.render();
+          }
+        })();
+      },
+      !!sub.busy || this.actionsBlocked,
+    );
+    const cancelBtn = this.button(this.text('取消', 'Cancel'), () => {
+      this.privateSubmit = undefined;
+      this.render();
+    });
+    cancelBtn.className = 'secondary';
+    actions.append(submitBtn, cancelBtn);
+    box.append(actions);
+    return box;
+  }
+
+  private resolveMyPluginPackageName(entry: MyResource): string | undefined {
+    if (entry.source === 'local') return entry.item.name;
+    const row = entry.row;
+    if (!row) return undefined;
+    if (row.nativeResourceId?.startsWith('plugin:')) {
+      return row.nativeResourceId.slice('plugin:'.length);
+    }
+    const summary = this.summaries.get(row.resource.identity.packageId);
+    return summary?.manifest?.kind === 'plugin'
+      ? summary.manifest.plugin.packageName
+      : undefined;
+  }
+
+  private appendMyPluginNativeActions(card: HTMLElement, entry: MyResource) {
+    const manager = this.context.nativePluginManager;
+    if (!manager) return;
+    const pkgName = this.resolveMyPluginPackageName(entry);
+    if (!pkgName) return;
+    const expanded = this.mineExpandedPlugin === pkgName;
+    const busy = this.mineNativeBusy.has(pkgName);
+    const actions = element('div', undefined, 'resource-actions');
+    const manageBtn = this.button(
+      expanded
+        ? this.text('收起状态管理', 'Hide status')
+        : this.text('状态管理', 'Manage status'),
+      () => {
+        this.mineExpandedPlugin = expanded ? undefined : pkgName;
+        if (!expanded && !this.mineNativeBundles.has(pkgName)) {
+          this.mineNativeBusy.add(pkgName);
+          this.render();
+          void manager
+            .inspect(pkgName)
+            .then((bundle) => {
+              if (bundle) this.mineNativeBundles.set(pkgName, bundle);
+            })
+            .catch(() => {})
+            .finally(() => {
+              this.mineNativeBusy.delete(pkgName);
+              this.render();
+            });
+        } else {
+          this.render();
+        }
+      },
+      busy,
+    );
+    manageBtn.className = 'secondary';
+    actions.append(manageBtn);
+    const footer = element('div', undefined, 'resource-card-footer');
+    footer.append(actions);
+    card.append(footer);
+
+    if (!expanded) return;
+    const bundle = this.mineNativeBundles.get(pkgName);
+    if (busy) {
+      card.append(
+        element(
+          'p',
+          this.text('正在读取本机插件状态…', 'Inspecting native plugin…'),
+          'muted',
+        ),
+      );
+      return;
+    }
+    if (!bundle) {
+      card.append(
+        element(
+          'p',
+          this.text(
+            '未在本机插件管理器中找到该包。',
+            'Not found in native plugin manager.',
+          ),
+          'muted',
+        ),
+      );
+      return;
+    }
+    const nativeBox = element('div', undefined, 'resource-actions');
+    const toggleBundle = this.button(
+      bundle.enabled
+        ? this.text('停用插件', 'Disable plugin')
+        : this.text('启用插件', 'Enable plugin'),
+      () => {
+        this.mineNativeBusy.add(pkgName);
+        this.render();
+        void manager
+          .setBundleEnabled(pkgName, !bundle.enabled)
+          .then(() => manager.inspect(pkgName))
+          .then((next) => {
+            if (next) this.mineNativeBundles.set(pkgName, next);
+            return this.desktop?.refresh(undefined, undefined, true, {
+              installationsOnly: true,
+              view: this.controller?.signal,
+            });
+          })
+          .catch(() => {
+            this.notice = this.text(
+              '切换本机插件状态失败。',
+              'Failed to toggle native plugin.',
+            );
+          })
+          .finally(() => {
+            this.mineNativeBusy.delete(pkgName);
+            this.render();
+          });
+      },
+      busy,
+    );
+    toggleBundle.className = 'secondary';
+    const confirmingUninstall = this.confirmUninstallPlugin === pkgName;
+    const uninstallBundle = this.button(
+      confirmingUninstall
+        ? this.text('确认卸载插件', 'Confirm uninstall')
+        : this.text('卸载插件', 'Uninstall plugin'),
+      () => {
+        if (!confirmingUninstall) {
+          this.confirmUninstallPlugin = pkgName;
+          this.render();
+          return;
+        }
+        this.confirmUninstallPlugin = undefined;
+        this.mineNativeBusy.add(pkgName);
+        this.render();
+        void manager
+          .removeBundle(pkgName)
+          .then(() => {
+            this.mineNativeBundles.delete(pkgName);
+            this.mineExpandedPlugin = undefined;
+            return this.desktop?.refresh(undefined, undefined, true, {
+              installationsOnly: true,
+              view: this.controller?.signal,
+            });
+          })
+          .catch(() => {
+            this.notice = this.text(
+              '卸载本机插件失败。',
+              'Failed to uninstall native plugin.',
+            );
+          })
+          .finally(() => {
+            this.mineNativeBusy.delete(pkgName);
+            this.render();
+          });
+      },
+      busy,
+    );
+    uninstallBundle.className = 'secondary';
+    nativeBox.append(toggleBundle, uninstallBundle);
+    card.append(nativeBox);
   }
 
   private appendMyPlatformDetails(card: HTMLElement, row: Installation) {
@@ -3577,6 +4480,48 @@ export class SkillPanel {
       loading.setAttribute('role', 'status');
       this.root.append(loading);
     }
+    if (this.doctorOpen && this.desktop) {
+      this.root.append(this.renderDoctorPanel());
+    }
+    if (this.confirmation) {
+      const pending = this.confirmation;
+      const confirmBar = element('div', undefined, 'card resource-confirm-bar');
+      confirmBar.append(
+        element(
+          'p',
+          this.text(
+            '检测到同名或冲突版本，确认要继续安装此精确版本吗？',
+            'A conflicting name or version was detected. Install this exact version anyway?',
+          ),
+          'notice',
+        ),
+      );
+      const confirmActions = element('div', undefined, 'resource-actions');
+      confirmActions.append(
+        this.button(
+          this.text('仍然安装此精确版本', 'Install this exact version anyway'),
+          () =>
+            this.action(
+              pending.packageId,
+              pending.versionId,
+              pending.action,
+              pending.token,
+              pending.key,
+              pending.kind,
+            ),
+        ),
+        Object.assign(
+          this.button(this.text('取消', 'Cancel'), () => {
+            this.confirmation = undefined;
+            this.notice = '';
+            this.render();
+          }),
+          { className: 'secondary' },
+        ),
+      );
+      confirmBar.append(confirmActions);
+      this.root.append(confirmBar);
+    }
     if (this.selected && !this.mine) {
       this.renderMarketDetail(this.selected);
       const detail = this.root.querySelector('.resource-detail');
@@ -3586,9 +4531,17 @@ export class SkillPanel {
       const cards = element('div', undefined, 'cards');
       const queryLower = this.search.trim().toLowerCase();
       const rawMyResources = this.mine ? this.myResources() : [];
+      const sourceFilteredMine =
+        this.mine && this.mineSourceFilter !== 'all'
+          ? rawMyResources.filter((entry) =>
+              this.mineSourceFilter === 'platform'
+                ? entry.source === 'platform'
+                : entry.source === 'local',
+            )
+          : rawMyResources;
       const myResources =
         this.mine && queryLower
-          ? rawMyResources.filter((entry) => {
+          ? sourceFilteredMine.filter((entry) => {
               const haystack = [
                 entry.name,
                 entry.source === 'local' ? (entry.item.description ?? '') : '',
@@ -3598,7 +4551,89 @@ export class SkillPanel {
                 .toLowerCase();
               return haystack.includes(queryLower);
             })
-          : rawMyResources;
+          : sourceFilteredMine;
+      if (this.mine) {
+        const mineBar = element('div', undefined, 'market-toolbar');
+        const wasMineFocused =
+          !!this.mineSearchInput && active === this.mineSearchInput;
+        const selStart = wasMineFocused
+          ? this.mineSearchInput!.selectionStart
+          : null;
+        const selEnd = wasMineFocused
+          ? this.mineSearchInput!.selectionEnd
+          : null;
+        if (!this.mineSearchInput) {
+          const input = document.createElement('input');
+          input.type = 'search';
+          input.className = 'market-search-input';
+          input.oninput = (event) => {
+            this.search = input.value;
+            if ((event as InputEvent).isComposing) return;
+            this.render();
+          };
+          input.addEventListener('compositionend', () => {
+            this.search = input.value;
+            this.render();
+          });
+          this.mineSearchInput = input;
+        }
+        const input = this.mineSearchInput;
+        if (input.value !== this.search) input.value = this.search;
+        input.placeholder = this.text('搜索我的资源…', 'Search my resources…');
+        if (wasMineFocused) {
+          queueMicrotask(() => {
+            input.focus();
+            if (selStart != null && selEnd != null)
+              input.setSelectionRange(selStart, selEnd);
+          });
+        }
+        const sourceFilters = element('div', undefined, 'market-kind-filters');
+        for (const [val, zhLabel, enLabel] of [
+          ['all', '全部来源', 'All'],
+          ['platform', '平台受管', 'Managed'],
+          ['local', '本机私有', 'Local'],
+        ] as const) {
+          const btn = element(
+            'button',
+            this.text(zhLabel, enLabel),
+            'market-kind-filter',
+          ) as HTMLButtonElement;
+          btn.type = 'button';
+          btn.setAttribute(
+            'aria-pressed',
+            String(this.mineSourceFilter === val),
+          );
+          btn.onclick = () => {
+            this.mineSourceFilter = val;
+            this.render();
+          };
+          sourceFilters.append(btn);
+        }
+        mineBar.append(sourceFilters, input);
+        if (this.kind === 'skill' && this.desktop) {
+          const createBtn = this.button(
+            this.text('新建私有技能', 'New private skill'),
+            () => {
+              this.privateSubmit = undefined;
+              this.privateEditor = {
+                mode: 'create',
+                name: '',
+                enabled: true,
+                source:
+                  '---\nname: my-skill\ndescription: 简短描述该技能用途\n---\n\n# 技能说明\n',
+              };
+              this.render();
+            },
+          );
+          createBtn.className = 'secondary';
+          mineBar.append(createBtn);
+        }
+        this.root.append(mineBar);
+        if (this.privateEditor)
+          this.root.append(this.renderPrivateSkillEditor());
+        if (this.privateSubmit)
+          this.root.append(this.renderPrivateSkillSubmit());
+      }
       const upgradablePlugins = !this.mine
         ? displayed.filter((pack) => {
             if (pack.kind !== 'plugin' || !pack.defaultVersionId) return false;
@@ -3612,12 +4647,16 @@ export class SkillPanel {
             const row = this.installation(pack.id);
             const observed =
               this.nativeObservation(pack) ?? row?.pluginObservation;
-            if (this.statusFilter === 'upgradable')
+            if (this.statusFilter === 'upgradable') {
+              if (!pack.defaultVersionId) return false;
+              if (pack.kind === 'plugin')
+                return !!this.pluginUpgrade(pack, row, pack.defaultVersionId);
               return (
-                pack.kind === 'plugin' &&
-                !!pack.defaultVersionId &&
-                !!this.pluginUpgrade(pack, row, pack.defaultVersionId)
+                !!row &&
+                row.state !== 'removed' &&
+                row.resource.identity.versionId !== pack.defaultVersionId
               );
+            }
             if (this.statusFilter === 'failed')
               return (
                 row?.state === 'failed' || this.pluginActionErrors.has(pack.id)
@@ -3629,29 +4668,112 @@ export class SkillPanel {
             );
           })
         : displayed;
-      if (upgradablePlugins.length > 1 && this.desktop) {
-        const updateAll = this.button(
-          this.text(
-            `全部更新 (${upgradablePlugins.length})`,
-            `Update all (${upgradablePlugins.length})`,
+      if (
+        this.batchUpdate &&
+        (this.batchUpdate.running || this.batchUpdate.done > 0)
+      ) {
+        const b = this.batchUpdate;
+        const bar = element('div', undefined, 'card resource-batch-bar');
+        bar.append(
+          element(
+            'p',
+            b.running
+              ? this.text(
+                  `正在批量更新：${b.done}/${b.total}（成功 ${b.succeeded}，失败 ${b.failed.length}）…`,
+                  `Updating ${b.done}/${b.total} (${b.succeeded} ok, ${b.failed.length} failed)…`,
+                )
+              : this.text(
+                  `批量更新完成：成功 ${b.succeeded}/${b.total}${b.failed.length ? `，失败 ${b.failed.length} 项（${b.failed.join('、')}）` : ''}`,
+                  `Batch update finished: ${b.succeeded}/${b.total} succeeded${b.failed.length ? `, ${b.failed.length} failed (${b.failed.join(', ')})` : ''}`,
+                ),
+            'notice',
           ),
+        );
+        const barActions = element('div', undefined, 'resource-actions');
+        if (b.running) {
+          const stop = this.button(
+            this.text('停止剩余更新', 'Stop remaining'),
+            () => {
+              b.cancelled = true;
+              this.render();
+            },
+          );
+          stop.className = 'secondary';
+          barActions.append(stop);
+        } else {
+          const dismiss = this.button(this.text('关闭', 'Dismiss'), () => {
+            this.batchUpdate = undefined;
+            this.render();
+          });
+          dismiss.className = 'secondary';
+          barActions.append(dismiss);
+        }
+        bar.append(barActions);
+        this.root.append(bar);
+      }
+      if (upgradablePlugins.length > 1 && this.desktop) {
+        const running = this.batchUpdate?.running === true;
+        const updateAll = this.button(
+          running && this.batchUpdate
+            ? this.text(
+                `更新中 (${this.batchUpdate.done}/${this.batchUpdate.total})`,
+                `Updating (${this.batchUpdate.done}/${this.batchUpdate.total})`,
+              )
+            : this.text(
+                `全部更新 (${upgradablePlugins.length})`,
+                `Update all (${upgradablePlugins.length})`,
+              ),
           () => {
             void (async () => {
+              const state = {
+                total: upgradablePlugins.length,
+                done: 0,
+                succeeded: 0,
+                failed: [] as string[],
+                cancelled: false,
+                running: true,
+              };
+              this.batchUpdate = state;
+              this.render();
               for (const pack of upgradablePlugins) {
+                if (state.cancelled) break;
                 if (!pack.defaultVersionId) continue;
-                await this.action(
-                  pack.id,
-                  pack.defaultVersionId,
-                  'install',
-                  undefined,
-                  crypto.randomUUID(),
-                  'plugin',
-                  true,
-                );
+                this.failed = false;
+                this.pluginActionErrors.delete(pack.id);
+                let threw = false;
+                try {
+                  await this.action(
+                    pack.id,
+                    pack.defaultVersionId,
+                    'install',
+                    undefined,
+                    crypto.randomUUID(),
+                    'plugin',
+                    true,
+                  );
+                } catch {
+                  threw = true;
+                } finally {
+                  if (
+                    threw ||
+                    this.failed ||
+                    this.pluginActionErrors.has(pack.id)
+                  ) {
+                    state.failed.push(
+                      marketTitle(pack, this.zh ? 'zh-CN' : 'en'),
+                    );
+                  } else {
+                    state.succeeded++;
+                  }
+                  state.done++;
+                  this.render();
+                }
               }
+              state.running = false;
+              this.render();
             })();
           },
-          this.actionsBlocked,
+          this.actionsBlocked || running,
         );
         updateAll.className = 'secondary market-update-all';
         this.marketCountEl?.after(updateAll);
@@ -3697,14 +4819,36 @@ export class SkillPanel {
             cards.append(tile);
           }
         }
-        if (this.packages.length && !displayed.length && !this.pending) {
+        if (
+          this.packages.length &&
+          !filteredDisplayed.length &&
+          !this.pending
+        ) {
           const notice = element(
             'p',
-            this.text('没有符合条件的资源。', 'No matching resources.'),
+            this.text(
+              this.statusFilter === 'all'
+                ? '没有符合条件的资源。'
+                : '当前页没有符合该状态筛选的资源。',
+              this.statusFilter === 'all'
+                ? 'No matching resources.'
+                : 'No resources on this page match the current status filter.',
+            ),
             'notice',
           );
           notice.setAttribute('role', 'status');
           cards.append(notice);
+          if (this.statusFilter !== 'all') {
+            const reset = this.button(
+              this.text('清除状态筛选', 'Clear status filter'),
+              () => {
+                this.statusFilter = 'all';
+                this.render();
+              },
+            );
+            reset.className = 'secondary';
+            cards.append(reset);
+          }
         }
         for (const pack of filteredDisplayed) {
           const version = this.summaries.get(pack.id),
@@ -3894,23 +5038,6 @@ export class SkillPanel {
         this.marketPager();
         cards.scrollTop = scrollTop;
       }
-    }
-    if (this.confirmation) {
-      const pending = this.confirmation;
-      this.root.append(
-        this.button(
-          this.text('仍然安装此精确版本', 'Install this exact version anyway'),
-          () =>
-            this.action(
-              pending.packageId,
-              pending.versionId,
-              pending.action,
-              pending.token,
-              pending.key,
-              pending.kind,
-            ),
-        ),
-      );
     }
   }
 }

@@ -409,6 +409,10 @@ export function catalogRoutes(options) {
         api.check();
         return send(200, { operation: s.pluginOperation?.() ?? null });
       }
+      if (!write && path === 'doctor') {
+        api.check();
+        return send(200, await s.doctor());
+      }
       if (!write && path === 'installations') {
         // A cold scan should not delay the independent platform ledger request.
         const [snapshot, result] = await Promise.all([
@@ -516,6 +520,17 @@ export function catalogRoutes(options) {
         }
       } else if (path === 'observe' && exact(input, ['packageId', 'preset']))
         result = await s.observe(input.packageId, input.preset);
+      else if (
+        path === 'repair' &&
+        exact(input, ['action']) &&
+        [
+          'reclaim_stale_lock',
+          'clean_orphans',
+          'refresh_trust_and_sync',
+          'clear_stale_failures',
+        ].includes(input.action)
+      )
+        result = await s.repair(input.action);
       else if (path === 'submission-targets' && exact(input, ['snapshotId']))
         result = await s.targets(input.snapshotId);
       else if (
