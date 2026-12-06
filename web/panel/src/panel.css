@@ -1171,31 +1171,43 @@ button.resource-version-toggle:hover {
   border: none;
   border-radius: 999px;
   overflow: hidden;
-  background: var(--resource-line, rgba(148, 163, 184, 0.28));
-  accent-color: var(--dsw-alias-state-business-primary, #7c6cf6);
+  background: var(
+    --resource-line,
+    color-mix(in srgb, currentColor 18%, transparent)
+  );
+  accent-color: var(--dsw-alias-state-business-primary, currentColor);
 }
 .resource-install-progress progress::-webkit-progress-bar {
-  background: var(--resource-line, rgba(148, 163, 184, 0.28));
+  background: var(
+    --resource-line,
+    color-mix(in srgb, currentColor 18%, transparent)
+  );
   border-radius: 999px;
 }
 .resource-install-progress progress::-webkit-progress-value {
-  background: var(--dsw-alias-state-business-primary, #7c6cf6);
+  background: var(--dsw-alias-state-business-primary, currentColor);
   border-radius: 999px;
 }
 .resource-install-progress progress::-moz-progress-bar {
-  background: var(--dsw-alias-state-business-primary, #7c6cf6);
+  background: var(--dsw-alias-state-business-primary, currentColor);
   border-radius: 999px;
 }
 .resource-install-progress progress:indeterminate {
   background-image: linear-gradient(
     90deg,
     transparent 0%,
-    var(--dsw-alias-state-business-primary, #7c6cf6) 35%,
-    var(--dsw-alias-state-business-primary, #7c6cf6) 65%,
+    var(--dsw-alias-state-business-primary, currentColor) 35%,
+    var(--dsw-alias-state-business-primary, currentColor) 65%,
     transparent 100%
   );
   background-size: 200% 100%;
   animation: auriga-progress-indeterminate 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .resource-install-progress progress:indeterminate {
+    animation: none;
+    background-position: center;
+  }
 }
 .resource-install-progress progress:indeterminate::-webkit-progress-bar {
   background: transparent;
