@@ -1039,6 +1039,8 @@ export class SkillPanel {
     return (
       kind === 'plugin' &&
       row?.state === 'failed' &&
+      Boolean(row.pluginFailure) &&
+      row.pluginObservation?.state !== 'installed' &&
       row.resource.identity.versionId === versionId &&
       (row.resource.desiredState ??
         (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED'
@@ -2277,24 +2279,25 @@ export class SkillPanel {
     row?: Installation,
     version?: Version,
   ): { label: string; help?: true } | undefined {
-    // Failed installs keep Retry free; badge/notice carry the stage headline.
-    // Always pass 'plugin': this helper is plugin-only, and this.kind may be
-    // 'skill' while the market filter is "all" after visiting the Skills tab.
-    if (
-      row?.state === 'failed' &&
-      this.retryPluginInstall(
-        row,
-        version?.id ?? pack.defaultVersionId ?? row.resource.identity.versionId,
-        'plugin',
-      )
-    )
-      return undefined;
     const nativeObserved = this.nativeObservation(pack, version);
     const observed =
       nativeObserved && nativeObserved.state !== 'unknown'
         ? nativeObserved
         : (row?.pluginObservation ?? nativeObserved);
     if (observed?.state !== 'installed') {
+      // Failed installs that were not installed keep Retry free; cleared failures
+      // or uninstalled plugins fall back to Install.
+      if (
+        row?.state === 'failed' &&
+        this.retryPluginInstall(
+          row,
+          version?.id ??
+            pack.defaultVersionId ??
+            row.resource.identity.versionId,
+          'plugin',
+        )
+      )
+        return undefined;
       if (row?.state === 'pending_restart') {
         const desired =
           row.resource.desiredState ??
@@ -2974,22 +2977,11 @@ export class SkillPanel {
       if (options?.removed) {
         this.pluginActionErrors.delete(packId);
         const existingRow = this.installation(packId);
-        if (this.desktop && existingRow && existingRow.state !== 'removed') {
+        if (this.desktop && existingRow?.state === 'failed') {
           try {
-            if (existingRow.state === 'failed') {
-              await this.desktop.runRepair('clear_stale_failures');
-            }
-            await this.desktop.act(
-              {
-                action: 'remove',
-                packageId: packId,
-                versionId: existingRow.resource.identity.versionId,
-                revision: existingRow.selectionRevision ?? 0,
-              },
-              'plugin',
-            );
+            await this.desktop.runRepair('clear_stale_failures');
           } catch {
-            // Best-effort cleanup of platform installation row after native uninstall.
+            // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
           }
           if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
             return;
@@ -4371,26 +4363,11 @@ export class SkillPanel {
             }
             this.mineNativeBundles.delete(pkgName);
             this.mineExpandedPlugin = undefined;
-            if (
-              this.desktop &&
-              platformRow &&
-              platformRow.state !== 'removed'
-            ) {
+            if (this.desktop && platformRow?.state === 'failed') {
               try {
-                if (platformRow.state === 'failed') {
-                  await this.desktop.runRepair('clear_stale_failures');
-                }
-                await this.desktop.act(
-                  {
-                    action: 'remove',
-                    packageId: platformRow.resource.identity.packageId,
-                    versionId: platformRow.resource.identity.versionId,
-                    revision: platformRow.selectionRevision ?? 0,
-                  },
-                  'plugin',
-                );
+                await this.desktop.runRepair('clear_stale_failures');
               } catch {
-                // Best-effort cleanup of platform installation row after native uninstall.
+                // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
               }
             }
             return this.desktop?.refresh(undefined, undefined, true, {
