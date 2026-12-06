@@ -59,7 +59,7 @@ try {
     [
       ...preload,
       '--test',
-      ...(process.platform === 'win32' &&
+      ...((process.platform === 'win32' || process.env.CI === 'true') &&
       !args.some((arg) => arg.startsWith('--test-concurrency'))
         ? ['--test-concurrency=2']
         : []),

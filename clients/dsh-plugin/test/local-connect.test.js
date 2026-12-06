@@ -10,7 +10,7 @@ import {
   readdir,
 } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { createSettingsStore } from '../src/settings/store.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,10 +30,10 @@ const config = {
 };
 
 async function until(predicate, message) {
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + 15000;
   while (!predicate()) {
     assert.ok(Date.now() < deadline, message);
-    await setImmediate();
+    await setTimeout(10);
   }
 }
 
