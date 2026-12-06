@@ -369,7 +369,9 @@ export class Supervisor {
             await this.tree.stopTree();
             await this.recoverLock();
             await this.guardian.disable('lease_expired');
+            this.activeExpected = undefined;
             this.privateOnly = true;
+            this.writeRejectionNotice(new Error('lease_expired'));
             return { privateOnly: true, restart: true };
           }
           if (error.code === 'EEXIST' && busyNow - this.busySince > 30000) {
@@ -419,7 +421,9 @@ export class Supervisor {
         }
         if (!old) throw error;
         await this.guardian.disable('verification_failed');
+        this.activeExpected = undefined;
         this.privateOnly = true;
+        this.writeRejectionNotice(error);
         return { privateOnly: true };
       }
     }
@@ -465,7 +469,10 @@ export class Supervisor {
           old &&
           (old.guardian.state !== 'private_only' || !this.guardian.cleared())
         ) {
-          await this.guardian.disable(current ? 'identity_changed' : 'revoked');
+          const disableReason = current ? 'identity_changed' : 'revoked';
+          await this.guardian.disable(disableReason);
+          this.activeExpected = undefined;
+          this.writeRejectionNotice(new Error(disableReason));
           restart = true;
         }
         this.privateOnly = true;

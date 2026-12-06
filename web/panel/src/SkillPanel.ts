@@ -2981,6 +2981,8 @@ export class SkillPanel {
           } catch {
             // Best-effort cleanup of platform installation row after native uninstall.
           }
+          if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
+            return;
         }
         this.nativeBundle = null;
         this.nativeBundlePackageName = packageName;

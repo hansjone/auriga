@@ -428,14 +428,20 @@ export function catalogService(options) {
       }
       const stored = skillFailures.get(pkgId);
       if (stored) {
-        return {
-          ...row,
-          skillFailure: {
-            reason: stored.reason,
-            stage: stored.stage,
-            trace_id: stored.trace_id,
-          },
-        };
+        if (
+          stored.selectionRevision === row.selectionRevision &&
+          stored.generation === row.generation
+        ) {
+          return {
+            ...row,
+            skillFailure: {
+              reason: stored.reason,
+              stage: stored.stage,
+              trace_id: stored.trace_id,
+            },
+          };
+        }
+        skillFailures.delete(pkgId);
       }
       if (guardianReason) {
         return {
@@ -1832,11 +1838,11 @@ export function catalogService(options) {
           } else {
             synchronized = { items, reportPending: false };
           }
-          synchronized = {
-            ...synchronized,
-            items: attachSkillFailures(synchronized.items),
-          };
         }
+        synchronized = {
+          ...synchronized,
+          items: attachSkillFailures(synchronized.items),
+        };
         // User-controlled waiting can last hours; explicit reads still refresh immediately.
         fastFollow = hostBusy || waiting === true || localApplying;
         // A contended writer is not progress: avoid hammering the guardian and
@@ -2846,6 +2852,9 @@ export function catalogService(options) {
               }
             }
           }
+          const clearedSkills = skillFailures.size;
+          skillFailures.clear();
+          cleared += clearedSkills;
           invalidatePluginSync();
           options.invalidateInventory?.();
           recordResourceAudit({
