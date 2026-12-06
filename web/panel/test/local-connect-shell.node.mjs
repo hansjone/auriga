@@ -21,6 +21,7 @@ import { Socket } from 'node:net';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { createSettingsStore } from '../../../clients/dsh-plugin/src/settings/store.js';
 import { createSettingsHandler } from '../../../clients/dsh-plugin/src/settings/host.js';
+import { createNetworkPreferences } from '../../../clients/dsh-plugin/src/settings/network-preferences.js';
 
 const deferred = () => {
   let resolve;
@@ -106,6 +107,7 @@ const localBoot = (connected) => ({
   },
   fetchBase: null,
 });
+const testSystemAddress = 'aur1:1.a.0';
 
 test('desktop login prefetches after idle and replaces the scope on generation change or logout', async () => {
   let loggedIn = false;
@@ -512,6 +514,7 @@ async function exerciseRealSettings(delayed) {
     const handler = createSettingsHandler({
       uiOrigin: 'https://instance.example.com',
       store,
+      networkPreferences: createNetworkPreferences(directory),
       auth: { requestRejection: () => undefined },
       activeOrigin: 'https://example.com',
       deviceName: 'Auriga DSH',
@@ -533,7 +536,11 @@ async function exerciseRealSettings(delayed) {
                 loggedIn: true,
                 connected: true,
                 account: { subject: 'alice', displayName: 'alice' },
-                network: { connected: true, state: 'ready' },
+                network: {
+                  connected: true,
+                  state: 'ready',
+                  systemAddress: testSystemAddress,
+                },
                 connection: localBoot(true).connection,
                 csrf: 'native-csrf',
               }
@@ -629,7 +636,11 @@ async function exerciseRealSettings(delayed) {
       await flush();
     };
     await openSettingsNav('消息网络');
-    assert.match(settings.root.textContent, /本机端点.*已收消息3/);
+    assert.match(
+      settings.root.textContent,
+      /DSH 系统地址（URL）aur1:1\.a\.0.*已收消息3/,
+    );
+    assert.doesNotMatch(settings.root.textContent, /公有控制包|本机端点/);
     await openSettingsNav('账户');
     assert.match(settings.root.textContent, /alice/);
     await openSettingsNav('平台连接');
@@ -695,7 +706,7 @@ for (const delayed of ['none', 'asset', 'status']) {
   );
 }
 
-test('local connection state drives the real shell entry and endpoint/acceptance settings', async () => {
+test('local connection state drives the real shell entry and system address settings', async () => {
   for (const connected of [true, false]) {
     const host = surfaceHost(async (url) =>
       String(url).endsWith('/auriga/shell/status')
@@ -707,6 +718,11 @@ test('local connection state drives the real shell entry and endpoint/acceptance
             communication: connected ? 'ready' : 'idle',
             platform: 'authenticated',
             brokerAvailable: true,
+            network: {
+              connected,
+              state: connected ? 'ready' : 'idle',
+              ...(connected ? { systemAddress: testSystemAddress } : {}),
+            },
             csrf: 'local-csrf',
             account: { subject: 'alice' },
           })
@@ -728,10 +744,11 @@ test('local connection state drives the real shell entry and endpoint/acceptance
       assert.ok(network);
       network.click();
       await flush();
-      assert.match(
-        settings.root.textContent,
-        /本机端点00000000-0000-4000-8000-000000000001/,
+      assert.equal(
+        settings.root.textContent.includes(testSystemAddress),
+        connected,
       );
+      assert.doesNotMatch(settings.root.textContent, /本机端点|公有控制包/);
       assert.match(settings.root.textContent, /已收消息3/);
       assert.doesNotMatch(settings.root.textContent, /尚未配置总部连接/);
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
