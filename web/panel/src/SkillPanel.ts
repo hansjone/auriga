@@ -488,17 +488,34 @@ export class SkillPanel {
     row?: Installation,
     packageId?: string,
     versionId?: string,
+    compactPack?: Package,
   ) {
-    if (
-      row?.resource.identity.kind === 'plugin' &&
-      row.state === 'failed' &&
-      row.pluginFailure
-    ) {
+    const serverFailure =
+      row?.state === 'failed'
+        ? row.resource.identity.kind === 'plugin'
+          ? row.pluginFailure
+          : row.skillFailure
+        : undefined;
+    if (row && serverFailure) {
       this.pluginActionErrors.delete(row.resource.identity.packageId);
-      const { reason, trace_id, stage } = row.pluginFailure;
-      card.append(
-        this.badge(pluginFailureHeadline({ reason, stage }, !this.zh)),
-      );
+      const { reason, trace_id, stage } = serverFailure;
+      const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
+      if (compactPack) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'resource-card-alert';
+        pill.textContent = this.text(
+          `状态异常 · ${headline} · 查看原因`,
+          `Issue · ${headline} · View details`,
+        );
+        pill.onclick = (event) => {
+          event.stopPropagation();
+          void this.open(compactPack);
+        };
+        card.append(pill);
+        return;
+      }
+      card.append(this.badge(headline));
       card.append(
         element(
           'p',
@@ -535,9 +552,26 @@ export class SkillPanel {
       this.pluginActionErrors.delete(id);
       return;
     }
-    card.append(
-      this.badge(pluginFailureHeadline({ reason: local.reason }, !this.zh)),
+    const localHeadline = pluginFailureHeadline(
+      { reason: local.reason },
+      !this.zh,
     );
+    if (compactPack) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'resource-card-alert';
+      pill.textContent = this.text(
+        `状态异常 · ${localHeadline} · 查看原因`,
+        `Issue · ${localHeadline} · View details`,
+      );
+      pill.onclick = (event) => {
+        event.stopPropagation();
+        void this.open(compactPack);
+      };
+      card.append(pill);
+      return;
+    }
+    card.append(this.badge(localHeadline));
     card.append(element('p', local.message, 'notice'));
     this.appendCopyDiagnostic(card, {
       packageId: id,
@@ -2928,6 +2962,28 @@ export class SkillPanel {
         );
       }
       if (options?.removed) {
+        this.pluginActionErrors.delete(packId);
+        const existingRow = this.installation(packId);
+        if (this.desktop && existingRow && existingRow.state !== 'removed') {
+          try {
+            if (existingRow.state === 'failed') {
+              await this.desktop.runRepair('clear_stale_failures');
+            }
+            await this.desktop.act(
+              {
+                action: 'remove',
+                packageId: packId,
+                versionId: existingRow.resource.identity.versionId,
+                revision: existingRow.selectionRevision ?? 0,
+              },
+              'plugin',
+            );
+          } catch {
+            // Best-effort cleanup of platform installation row after native uninstall.
+          }
+          if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
+            return;
+        }
         this.nativeBundle = null;
         this.nativeBundlePackageName = packageName;
         this.detailTab = 'overview';
@@ -3048,6 +3104,7 @@ export class SkillPanel {
     if (bundle.error) {
       wrap.append(element('p', bundle.error, 'native-plugin-error'));
     }
+    this.pluginFailure(wrap, this.installation(pack.id), pack.id);
 
     const api = this.context?.nativePluginManager;
     const header = element('div', undefined, 'native-plugin-header');
@@ -3106,9 +3163,22 @@ export class SkillPanel {
     header.append(info, controls);
     wrap.append(header);
 
-    const activeCount = bundle.components.filter(
-      (c) => c.fiberPhase === 'active',
+    const failedCount = bundle.components.filter(
+      (c) => c.fiberPhase === 'failed' || Boolean(c.error),
     ).length;
+    const activeCount = bundle.components.filter(
+      (c) => c.fiberPhase === 'active' && !c.error,
+    ).length;
+    const compSummaryPartsZh = [`共 ${bundle.components.length} 个`];
+    const compSummaryPartsEn = [`${bundle.components.length} total`];
+    if (activeCount > 0 || failedCount === 0) {
+      compSummaryPartsZh.push(`${activeCount} 运行中`);
+      compSummaryPartsEn.push(`${activeCount} running`);
+    }
+    if (failedCount > 0) {
+      compSummaryPartsZh.push(`${failedCount} 异常`);
+      compSummaryPartsEn.push(`${failedCount} failed`);
+    }
     const compSection = element('section', undefined, 'native-plugin-section');
     const compHead = element('div', undefined, 'native-plugin-section-head');
     compHead.append(
@@ -3116,8 +3186,8 @@ export class SkillPanel {
       element(
         'span',
         this.text(
-          `共 ${bundle.components.length} 个 · ${activeCount} 运行中`,
-          `${bundle.components.length} total · ${activeCount} running`,
+          compSummaryPartsZh.join(' · '),
+          compSummaryPartsEn.join(' · '),
         ),
         'muted',
       ),
@@ -3151,20 +3221,32 @@ export class SkillPanel {
           undefined,
           'native-plugin-component-right',
         );
-        const isActive = comp.fiberPhase === 'active';
+        const isFailed = comp.fiberPhase === 'failed' || Boolean(comp.error);
+        const isActive = !isFailed && comp.fiberPhase === 'active';
+        const isLoading =
+          !isFailed &&
+          (comp.fiberPhase === 'loading' || comp.fiberPhase === 'pending');
         const statePill = element('span', undefined, 'native-plugin-state');
         const dot = element('span', undefined, 'native-plugin-dot');
         dot.dataset.active = String(isActive);
+        if (isFailed) {
+          dot.dataset.state = 'failed';
+          statePill.dataset.state = 'failed';
+        }
         statePill.append(
           dot,
           document.createTextNode(
-            isActive
-              ? this.text('运行中', 'Running')
-              : !bundle.enabled
-                ? this.text('主插件已停用', 'Plugin disabled')
-                : comp.enabled
-                  ? this.text('已启用', 'Enabled')
-                  : this.text('已停用', 'Disabled'),
+            isFailed
+              ? this.text('异常', 'Failed')
+              : isActive
+                ? this.text('运行中', 'Running')
+                : isLoading
+                  ? this.text('启动中', 'Starting')
+                  : !bundle.enabled
+                    ? this.text('主插件已停用', 'Plugin disabled')
+                    : comp.enabled
+                      ? this.text('已启用', 'Enabled')
+                      : this.text('已停用', 'Disabled'),
           ),
         );
         right.append(statePill);
@@ -3263,8 +3345,9 @@ export class SkillPanel {
     const layout = element('div', undefined, 'resource-detail-layout');
     const main = element('section', undefined, 'resource-detail-main');
     main.setAttribute('aria-label', this.text('资源介绍', 'Resource overview'));
-    if (summary) main.append(element('p', summary, 'resource-detail-summary'));
     const installedRow = this.installation(pack.id);
+    this.pluginFailure(main, installedRow, pack.id);
+    if (summary) main.append(element('p', summary, 'resource-detail-summary'));
     if (
       defaultVersion &&
       installedRow &&
@@ -4268,9 +4351,38 @@ export class SkillPanel {
         this.render();
         void manager
           .removeBundle(pkgName)
-          .then(() => {
+          .then(async () => {
+            const platformRow =
+              entry.source === 'platform' ? entry.row : undefined;
+            if (platformRow) {
+              this.pluginActionErrors.delete(
+                platformRow.resource.identity.packageId,
+              );
+            }
             this.mineNativeBundles.delete(pkgName);
             this.mineExpandedPlugin = undefined;
+            if (
+              this.desktop &&
+              platformRow &&
+              platformRow.state !== 'removed'
+            ) {
+              try {
+                if (platformRow.state === 'failed') {
+                  await this.desktop.runRepair('clear_stale_failures');
+                }
+                await this.desktop.act(
+                  {
+                    action: 'remove',
+                    packageId: platformRow.resource.identity.packageId,
+                    versionId: platformRow.resource.identity.versionId,
+                    revision: platformRow.selectionRevision ?? 0,
+                  },
+                  'plugin',
+                );
+              } catch {
+                // Best-effort cleanup of platform installation row after native uninstall.
+              }
+            }
             return this.desktop?.refresh(undefined, undefined, true, {
               installationsOnly: true,
               view: this.controller?.signal,
@@ -4961,7 +5073,7 @@ export class SkillPanel {
                 ),
               ),
             );
-          this.pluginFailure(card, row, pack.id);
+          this.pluginFailure(card, row, pack.id, undefined, pack);
           if (
             this.resourceKind(pack) === 'skill' &&
             this.sharedAvailable === false &&
@@ -4985,6 +5097,7 @@ export class SkillPanel {
             row?.installationRevision ?? null,
             row?.state ?? null,
             row?.pluginFailure?.trace_id ?? null,
+            row?.skillFailure?.reason ?? null,
             row?.pluginObservation?.state ?? null,
             row?.pluginObservation?.version ?? null,
           ]);

@@ -116,6 +116,34 @@ const hints: Record<string, [string, string]> = {
     '插件不兼容此 DSH 版本。',
     'Incompatible DSH version.',
   ],
+  plugin_schema_invalid: [
+    '插件自身配置 Schema 不兼容（如 additionalProperties 格式错误），包已写入但 DSH 激活失败。这不是平台故障，请联系插件作者修复后发布新版本。',
+    'The plugin JSON schema is incompatible. The package was written, but DSH failed to activate it. Contact the plugin author to fix it.',
+  ],
+  plugin_activation_failed: [
+    '插件包已写入本机，但 DSH 激活该版本失败（常见原因：插件自身配置或启动报错）。请查看「状态」页组件异常，或联系插件作者排查。',
+    'The plugin package was written, but DSH failed to activate it. Check the Status tab for component errors or contact the plugin author.',
+  ],
+  plugin_version_mismatch: [
+    '插件安装后的实际版本与目标版本不一致，升级未生效。请刷新确认本机版本后重试。',
+    'The installed plugin version does not match the target version. Refresh to confirm the local version and retry.',
+  ],
+  guardian_lease_expired: [
+    '本机守护器旧授权租约已过期，本次共享技能未取得激活许可。请点击「刷新在线授权并同步」或重启桌面端后重试。',
+    'The local guardian lease expired so this shared skill could not activate. Refresh online trust and sync or restart Desktop.',
+  ],
+  fresh_trust_required: [
+    '本机守护器需要本次启动后新签发的在线授权才能恢复共享技能。请点击「刷新在线授权并同步」后重试。',
+    'The local guardian requires a freshly signed online trust envelope issued after this startup. Refresh online trust and sync, then retry.',
+  ],
+  guardian_verification_failed: [
+    '本机守护器安全校验未通过，共享技能保持隔离状态。请打开诊断与自修复面板检查或刷新在线授权。',
+    'Local guardian verification failed and shared skills remain isolated. Open Diagnostics & Self-Repair to inspect or refresh trust.',
+  ],
+  identity_changed: [
+    '本机登录账号或主机身份与上次授权记录不一致，守护器已隔离共享技能。请重新登录并刷新同步。',
+    'Local account or host identity differs from the previous authorization. Sign in again and refresh.',
+  ],
   plugin_install_cancelled: ['安装已取消。', 'Install cancelled.'],
   plugin_not_active: [
     'DSH 未确认插件加载，请查看日志。',
@@ -258,11 +286,16 @@ export function diagnosticRepairHint(
     reason === 'trust_roots_invalid' ||
     reason === 'trust_root_kid_missing' ||
     reason === 'revocation_expired' ||
-    reason === 'release_expired'
+    reason === 'release_expired' ||
+    reason === 'guardian_lease_expired' ||
+    reason === 'fresh_trust_required' ||
+    reason === 'guardian_verification_failed' ||
+    reason === 'identity_changed'
   )
     return 'refresh_trust_and_sync';
   if (reason === 'storage_unavailable' || reason === 'plugin_install_disk_full')
     return 'clean_orphans';
-  if (reason === 'apply_failed') return 'clear_stale_failures';
+  if (reason === 'apply_failed' || reason === 'plugin_version_mismatch')
+    return 'clear_stale_failures';
   return undefined;
 }

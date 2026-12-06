@@ -505,3 +505,101 @@ test('different boot cannot reuse cached active trust', async (t) => {
   assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
   assert(supervisor.guardian.cleared());
 });
+
+test('expired authorizedLedger in private_only does not block fresh online recovery', async (t) => {
+  const home = tempBase(t);
+  let now = Date.now(),
+    mono = 1000,
+    stopped = true;
+  const f1 = resourceFixture(home, now, 3600000);
+  const tree = {
+    record: { launcher: null, root: null, children: [] },
+    isStopped: async () => stopped,
+    stopTree: async () => {
+      stopped = true;
+    },
+  };
+  const supervisor = new Supervisor(home, tree, f1.trust, {
+    now: () => now,
+    time: () => ({ bootId: id(9), monotonicMillis: mono }),
+  });
+  await supervisor.prepare();
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  assert(existsSync(supervisor.authorizedLedger));
+
+  // Advance clock beyond old lease + envelope expiry -> enters private_only.
+  stopped = false;
+  now += 7200000;
+  mono += 7200000;
+  await supervisor.reconcile();
+  assert.equal(supervisor.guardian.read().guardian.state, 'private_only');
+  assert(supervisor.guardian.cleared());
+  const rejectionFile = join(
+    supervisor.guardian.directory,
+    'last-rejection.json',
+  );
+  assert(existsSync(rejectionFile));
+  assert.equal(
+    JSON.parse(readFileSync(rejectionFile, 'utf8')).reason,
+    'lease_expired',
+  );
+
+  // Re-install a fresh signed online skill while the expired authorizedLedger
+  // still exists on disk. Guardian must verify the new snapshot instead of
+  // failing on the expired authorizedLedger.
+  stopped = true;
+  const f2 = resourceFixture(home, now, 3600000);
+  supervisor.trust = f2.trust;
+  supervisor.startedAt = now - 1000;
+  const txId = id(99);
+  const staging = join(f2.directory, 'staging', txId, 'example-resource');
+  mkdirSync(staging, { recursive: true });
+  cpSync(join(home, 'auriga/skills-active/current/example-resource'), staging, {
+    recursive: true,
+  });
+  // Clear skills-active/current again so it mirrors private_only cleared state.
+  unlinkSync(
+    join(home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+  );
+  mkdirSync(join(f2.directory, 'transactions'), { recursive: true });
+  f2.ledger.revision = 2;
+  f2.ledger.selectionRevision = 2;
+  f2.ledger.generation = 2;
+  f2.ledger.processedDisableReceiptIds = [
+    supervisor.guardian.read().lastDisableReceiptId,
+  ];
+  f2.ledger.installations[0].selectionRevision = 2;
+  f2.ledger.installations[0].generation = 2;
+  f2.ledger.installations[0].state = 'applying';
+  durableJson(join(f2.directory, 'ledger.json'), f2.ledger);
+  durableJson(join(f2.directory, 'transactions', `${txId}.json`), {
+    schemaVersion: 1,
+    transactionId: txId,
+    tenantId: f2.ledger.tenantId,
+    ownerId: f2.ledger.ownerId,
+    hostId: f2.ledger.hostId,
+    writer: 'plugin',
+    operation: 'install',
+    phase: 'prepared',
+    expectedLedgerRevision: 2,
+    selectionRevision: 2,
+    generation: 2,
+    receiptId: id(6),
+    recordedAt: new Date(now).toISOString(),
+  });
+  // Remove empty skill dir so guardian.cleared() is true.
+  const { rmSync } = await import('node:fs');
+  rmSync(join(home, 'auriga/skills-active/current/example-resource'), {
+    recursive: true,
+    force: true,
+  });
+
+  const recovered = await supervisor.reconcile();
+  assert.equal(
+    recovered.active,
+    true,
+    `unexpected privateReason: ${supervisor.privateReason}`,
+  );
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  assert.equal(existsSync(rejectionFile), false);
+});

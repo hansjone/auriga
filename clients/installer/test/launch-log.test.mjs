@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter, once } from 'node:events';
+import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { performance } from 'node:perf_hooks';
-import { Worker } from 'node:worker_threads';
 import fs, {
   constants,
   existsSync,
@@ -56,49 +55,30 @@ function replaceFs(t, name, replacement) {
 
 async function launchAfterBriefContention(t, home, file) {
   const lock = join(dirname(file), '.desktop-launch.lock');
-  // The launch path is synchronous. A worker can release the real lock while
-  // the other launcher waits, even with the test's wall clock frozen.
-  const holder = new Worker(
-    `
-    const { parentPort, workerData } = require('node:worker_threads');
-    import(workerData.module).then(({ acquireOperationLock }) => {
-      const release = acquireOperationLock(workerData.lock, 0, { bestEffort: true });
-      parentPort.once('message', () => {
-        setTimeout(() => { release(); parentPort.close(); }, 25);
-      });
-      parentPort.postMessage('ready');
-    });
-  `,
-    {
-      eval: true,
-      workerData: {
-        lock,
-        module: new URL('../runtime/operation-lock.mjs', import.meta.url).href,
-      },
-    },
-  );
-  const finished = once(holder, 'exit');
-  void finished.catch(() => {});
+  // Hold the real operation lock in-process and release it right after the
+  // first contended renameSync fails, avoiding Worker scheduling starvation on
+  // busy CI runners while still exercising the real contention retry loop.
+  const release = acquireOperationLock(lock, 0, { bestEffort: true });
+  let contended = false;
+  let released = false;
   try {
-    assert.deepEqual(await once(holder, 'message'), ['ready']);
-    let contended = false;
     replaceFs(t, 'renameSync', (rename, source, target) => {
       try {
         return rename(source, target);
       } catch (error) {
         if (target === lock && !contended) {
           contended = true;
-          holder.postMessage('release');
+          release();
+          released = true;
         }
         throw error;
       }
     });
     const contender = createKnownLaunchLogger(home);
     assert.ok(contended);
-    assert.deepEqual(await finished, [0]);
     return contender;
   } finally {
-    await holder.terminate();
+    if (!released) release();
   }
 }
 

@@ -880,24 +880,79 @@ export function desktopSkills({ home, time = hostTime }) {
         });
       return waiting;
     },
+    /** Read advisory guardian rejection reason (strict enum allowlist). */
+    readGuardianDiagnostic() {
+      const reasonMap = /** @type {Record<string, string>} */ ({
+        lease_expired: 'guardian_lease_expired',
+        fresh_trust_required: 'fresh_trust_required',
+        release_expired: 'release_expired',
+        revocation_expired: 'revocation_expired',
+        artifact_revoked: 'artifact_revoked',
+        revoked: 'artifact_revoked',
+        clock_skew: 'clock_skew',
+        clock_rollback: 'clock_skew',
+        rollback_detected: 'rollback_detected',
+        identity_changed: 'identity_changed',
+        verification_failed: 'guardian_verification_failed',
+      });
+      try {
+        const rejectionFile = join(guardian, 'last-rejection.json');
+        if (existsSync(rejectionFile)) {
+          assertLocalPath(rejectionFile);
+          const stat = lstatSync(rejectionFile);
+          if (stat.isFile() && stat.size <= 4096) {
+            const parsed = parseStrictJson(readFileSync(rejectionFile), true);
+            if (
+              parsed?.schemaVersion === 1 &&
+              typeof parsed.reason === 'string' &&
+              Object.hasOwn(reasonMap, parsed.reason)
+            ) {
+              return reasonMap[parsed.reason];
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed or unsafe advisory sidecar.
+      }
+      try {
+        const stateFile = join(guardian, 'state.json');
+        if (existsSync(stateFile)) {
+          const state = record(stateFile, 'UnifiedGuardianStateFile');
+          if (
+            state?.guardian?.state === 'private_only' &&
+            typeof state.guardian.reason === 'string' &&
+            Object.hasOwn(reasonMap, state.guardian.reason)
+          ) {
+            return reasonMap[state.guardian.reason];
+          }
+        }
+      } catch {
+        // Ignore unreadable state.json; caller falls back to local_apply_timeout.
+      }
+      return undefined;
+    },
     /** A timed out prepared snapshot cannot be activated by a late permit.
      * @param {any} who @param {any[]} rows */
     failGuardianWait(who, rows) {
       return locked((lock) => {
         try {
           this.awaitingGuardian(who, rows);
-          return;
+          return undefined;
         } catch (error) {
           if (!(/** @type {any} */ (error).guardianWaitExpired)) throw error;
         }
         const value = ledger(who);
-        if (!value) return;
+        if (!value) return undefined;
+        /** @type {string[]} */
+        const failedPackageIds = [];
         for (const row of value.installations)
           if (
             row.state === 'applying' &&
             desiredState(row.resource) === 'ENABLED'
-          )
+          ) {
             row.state = 'failed';
+            failedPackageIds.push(row.resource.identity.packageId);
+          }
         value.revision++;
         save(who, value, lock);
         for (const file of readdirSync(join(root(who), 'transactions'))) {
@@ -914,6 +969,10 @@ export function desktopSkills({ home, time = hostTime }) {
             durableJson(path, { ...tx, phase: 'rolled_back' });
           }
         }
+        return {
+          failedPackageIds,
+          reason: this.readGuardianDiagnostic() ?? 'local_apply_timeout',
+        };
       });
     },
     /** A changed metadata CAS invalidates a prepared permit; retry only the exact current selection.

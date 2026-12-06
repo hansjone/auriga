@@ -336,18 +336,41 @@ export function resourceHost(ctx) {
           requestId,
           ...(prior && { enabled: false }),
         });
+        const versionMismatch = Boolean(
+          prior && result?.version && result.version !== selection?.version,
+        );
         if (
           !result ||
           result.error ||
           result.target !== name ||
           (prior && result.version !== selection?.version) ||
           !['applied', 'restart-required'].includes(result.application)
-        )
-          throw nativePluginFailure(result, 'install', requestId);
+        ) {
+          const packageWritten =
+            result?.packageResult?.ok === true ||
+            (result?.target === name &&
+              !result?.packageResult?.kind &&
+              Boolean(
+                selection?.version && result?.version === selection.version,
+              ));
+          throw nativePluginFailure(
+            result
+              ? {
+                  ...result,
+                  ...(versionMismatch ? { versionMismatch: true } : {}),
+                  ...(packageWritten && !result.packageResult
+                    ? { packageResult: { ok: true } }
+                    : {}),
+                }
+              : result,
+            'install',
+            requestId,
+          );
+        }
         return { restartRequired: result.application === 'restart-required' };
       } catch (error) {
         if (/** @type {any} */ (error)?.nativePluginOperation) throw error;
-        throw nativePluginFailure(undefined, 'install', requestId);
+        throw nativePluginFailure(undefined, 'install', requestId, error);
       } finally {
         reader.invalidate();
         dispose?.();

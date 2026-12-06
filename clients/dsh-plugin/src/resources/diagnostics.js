@@ -48,6 +48,13 @@ const reasons = new Set([
   'plugin_install_permission',
   'plugin_install_build_blocked',
   'plugin_install_incompatible',
+  'plugin_schema_invalid',
+  'plugin_activation_failed',
+  'plugin_version_mismatch',
+  'fresh_trust_required',
+  'guardian_lease_expired',
+  'guardian_verification_failed',
+  'identity_changed',
   'plugin_install_cancelled',
   'plugin_not_active',
   'archive_invalid_format',
@@ -70,15 +77,38 @@ const nativeInstallReasons = new Map([
 ]);
 
 /** Classify the public DSH result without copying pnpm output, paths or URLs.
- * @param {any} outcome @param {string} phase @param {string} [requestId] */
-export function nativePluginFailure(outcome, phase, requestId) {
+ * @param {any} outcome @param {string} phase @param {string} [requestId] @param {any} [thrown] */
+export function nativePluginFailure(outcome, phase, requestId, thrown) {
+  const err = outcome?.error ?? thrown;
+  const errName = typeof err?.name === 'string' ? err.name : '';
+  const errCode = typeof err?.code === 'string' ? err.code : '';
+  const errMsg = typeof err?.message === 'string' ? err.message : '';
+  const schemaInvalid =
+    errName === 'JsonSchemaError' ||
+    errCode === 'schema-invalid' ||
+    /JsonSchemaError|unsupported JSON schema|additionalProperties/i.test(
+      errMsg,
+    );
+  const activationFailed =
+    errCode === 'activation-failed' ||
+    /did not activate|activation failed/i.test(errMsg) ||
+    (outcome?.application === 'failed' && outcome?.packageResult?.ok === true);
+  const permissionError = ['EBUSY', 'EPERM', 'EACCES'].includes(errCode);
   const reason =
     outcome?.application === 'cancelled'
       ? 'plugin_install_cancelled'
-      : outcome?.error?.code === 'incompatible-version'
-        ? 'plugin_install_incompatible'
-        : (nativeInstallReasons.get(outcome?.packageResult?.kind) ??
-          'apply_failed');
+      : schemaInvalid
+        ? 'plugin_schema_invalid'
+        : errCode === 'incompatible-version'
+          ? 'plugin_install_incompatible'
+          : (nativeInstallReasons.get(outcome?.packageResult?.kind) ??
+            (outcome?.versionMismatch
+              ? 'plugin_version_mismatch'
+              : activationFailed
+                ? 'plugin_activation_failed'
+                : permissionError
+                  ? 'plugin_install_permission'
+                  : 'apply_failed'));
   return Object.assign(
     resourceFailure('resource.apply_failed', reason, 'plugin'),
     {
@@ -93,6 +123,7 @@ const stages = new Set([
   'catalog',
   'policy_cache',
   'plugin',
+  'guardian',
   'storage',
   'trust_roots',
   'download',

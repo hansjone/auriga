@@ -301,3 +301,68 @@ it('does not inspect the previous pack name when opening uncached detail (R1 #7)
   await openPack(wrapper, 'Plugin B');
   expect(inspect.mock.calls.map((c) => c[0])).toEqual(['@example/b']);
 });
+
+it('shows failed status and error for components with fiberPhase=failed', async () => {
+  const inspect = vi.fn(async (name: string) => ({
+    name,
+    version: '1.5.5',
+    enabled: true,
+    installed: true,
+    components: [
+      {
+        entryId: 'entry-1',
+        moduleName: name,
+        title: 'CNMS Helper',
+        enabled: true,
+        fiberPhase: 'failed',
+        error: 'JsonSchemaError: unsupported JSON schema',
+      },
+    ],
+  }));
+  const nativePluginManager = {
+    inspect,
+    setBundleEnabled: vi.fn(),
+    setPluginEnabled: vi.fn(),
+    removeBundle: vi.fn(),
+  } satisfies NativePluginManager;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/installations')
+      return Response.json({
+        items: [installation(packA.id, id(4), '@example/a')],
+        sharedAvailable: true,
+        identity: { ownerId: id(3), tenantId: id(1) },
+      });
+    if (path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packA, id(4), '@example/a')],
+      });
+    if (path.includes('catalog/packages')) {
+      if (path.includes('kind=skill'))
+        return Response.json(
+          path.includes('page=') ? { items: [], total: 0 } : { items: [] },
+        );
+      return Response.json(
+        path.includes('page=')
+          ? { items: [packA], total: 1 }
+          : { items: [packA] },
+      );
+    }
+    return Response.json({});
+  });
+  const wrapper = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'zh-CN',
+    fetch: fetch as PanelContext['fetch'],
+    catalogSession: { ownerId: id(3), generation: 'generation-1' },
+    nativePluginManager,
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  await openPack(wrapper, '插件甲');
+  expect(wrapper.text()).toContain('共 1 个 · 1 异常');
+  expect(wrapper.text()).toContain('异常');
+  expect(wrapper.text()).toContain('JsonSchemaError: unsupported JSON schema');
+  const dot = wrapper.get('.native-plugin-dot').element as HTMLElement;
+  expect(dot.dataset.state).toBe('failed');
+});
