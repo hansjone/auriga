@@ -172,12 +172,21 @@ public final class SharedDshPlacements implements SharedDshAuthority {
     var agent = requireRuntimeSubject(row);
     if (agent == null) inputs.requireSession(tenant(), member, session);
     else live(agent.runtimeSession().equals(session));
+    requireReadyPlacement(row, false);
+  }
+
+  private void requireReadyPlacement(Map<String, Object> row, boolean waitForPreparation) {
     var pool =
         store.one(
             "SELECT * FROM shared_dsh_pool WHERE tenant_id=? AND id=?",
             tenant(),
             row.get("pool_id"));
-    live(pool.get("authorization_digest").equals(inputs.authorizationSetDigest(tenant(), member)));
+    live(
+        pool.get("authorization_digest")
+            .equals(inputs.authorizationSetDigest(tenant(), (UUID) row.get("member_id"))));
+    if (waitForPreparation
+        && ("pending".equals(row.get("state")) || "pending".equals(pool.get("state"))))
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
     live(row.get("state").equals("ready") && pool.get("state").equals("ready"));
   }
 
@@ -343,6 +352,18 @@ public final class SharedDshPlacements implements SharedDshAuthority {
 
   public record HeadquartersOpen(Placement placement, UUID operatorHandle) {}
 
+  PlatformSystemAgents.NetworkAddress reserveSystemNetworkAddress(SharedDshBinding requested) {
+    return locked(
+        () -> {
+          var row = member(UUID.fromString(requested.getMemberId()));
+          matched(binding(row).equals(requested));
+          var agent = requireRuntimeSubject(row);
+          if (agent == null) throw new AurigaException(CommonErrors.NOT_FOUND);
+          requireReadyPlacement(row, true);
+          return systemAgents.reserveNetworkAddress(requested);
+        });
+  }
+
   public HeadquartersOpen openHeadquarters() {
     var hq = headquarters();
     conflict("ready".equals(hq.state()));
@@ -370,6 +391,19 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   }
 
   public boolean confirmInitial(SharedDshRuntimeReceipt receipt) {
+    return confirmInitial(receipt, entry::ready);
+  }
+
+  boolean observeInitial(SharedDshRuntimeIntent command, SharedDshRuntimeReceipt receipt) {
+    return confirms(command, receipt, now()) && entry.ready(command.getBinding());
+  }
+
+  boolean confirmInitial(SharedDshRuntimeReceipt receipt, SharedDshBinding observed) {
+    return confirmInitial(receipt, observed::equals);
+  }
+
+  private boolean confirmInitial(
+      SharedDshRuntimeReceipt receipt, java.util.function.Predicate<SharedDshBinding> observed) {
     return locked(
         () -> {
           var row =
@@ -379,7 +413,8 @@ public final class SharedDshPlacements implements SharedDshAuthority {
                   UUID.fromString(receipt.getOperationId()));
           conflict(row.get("state").equals("pending"));
           var expected = intent(row.get("id").toString(), binding(row), "prepare-empty");
-          if (!confirms(expected, receipt, now()) || !entry.ready(binding(row))) return false;
+          if (!confirms(expected, receipt, now()) || !observed.test(expected.getBinding()))
+            return false;
           requireRuntimeSubject(row);
           var pool =
               store.one(

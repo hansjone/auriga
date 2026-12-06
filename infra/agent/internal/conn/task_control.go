@@ -3,6 +3,7 @@ package conn
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
@@ -11,6 +12,32 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
+
+func (s *Session) ReserveSystemNetworkAddress(ctx context.Context, b *nodev1.SharedDshBinding) (string, string, error) {
+	conn, live, epoch, err := s.taskConnection()
+	if err != nil {
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(live, cancel)
+	defer stop()
+	out, err := workspacev1.NewSharedDshServiceClient(conn).ReserveSystemNetworkAddress(
+		metadata.NewOutgoingContext(ctx, nil), &workspacev1.ReserveSystemNetworkAddressRequest{Binding: b})
+	if err != nil {
+		return "", "", err
+	}
+	if out == nil || out.Role == "" || ctx.Err() != nil || !s.sameTaskConnection(conn, epoch) {
+		return "", "", fmt.Errorf("unconfirmed system network address")
+	}
+	realm, realmErr := strconv.ParseUint(out.Realm, 10, 64)
+	node, nodeErr := strconv.ParseUint(out.Node, 10, 64)
+	if realmErr != nil || nodeErr != nil || realm == 0 || node == 0 ||
+		strconv.FormatUint(realm, 10) != out.Realm || strconv.FormatUint(node, 10) != out.Node {
+		return "", "", fmt.Errorf("invalid system network address")
+	}
+	return fmt.Sprintf("aur1:%x.%x.0", realm, node), out.Role, nil
+}
 
 type controlTask struct {
 	binding *nodev1.SharedDshSessionBinding

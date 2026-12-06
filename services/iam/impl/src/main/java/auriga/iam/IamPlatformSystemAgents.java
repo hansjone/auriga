@@ -6,6 +6,7 @@ import auriga.common.error.CommonErrors;
 import auriga.common.persistence.UuidV7;
 import auriga.common.security.AuthorizationRules;
 import auriga.contracts.node.v1.DshInstanceMode;
+import auriga.contracts.node.v1.SharedDshBinding;
 import auriga.contracts.node.v1.SharedDshSessionBinding;
 import auriga.iam.api.CredentialInstallationScope;
 import auriga.iam.api.PermissionResolver;
@@ -105,6 +106,62 @@ final class IamPlatformSystemAgents implements PlatformSystemAgents {
                       instance);
           if (updated != 1) throw new AurigaException(CommonErrors.CONFLICT);
           return findInside(subject);
+        });
+  }
+
+  @Override
+  public NetworkAddress reserveNetworkAddress(SharedDshBinding binding) {
+    UUID partition = TenantContext.require();
+    if (!installation.permits(partition)
+        || !partition.toString().equals(binding.getTenantId())
+        || binding.getMode() != DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED) denied();
+    return store.tx(
+        () -> {
+          store.lock("network-authority");
+          var subject = UUID.fromString(binding.getMemberId());
+          var agent = findInside(subject);
+          if (agent == null
+              || agent.placement() == null
+              || !agent.placement().toString().equals(binding.getPlacementId())
+              || !agent.instance().toString().equals(binding.getPhysicalInstanceId())) denied();
+          var config = store.get("network_config", "organization", false);
+          if (config != null && !config.path("enabled").asBoolean(true)) denied();
+
+          var jdbc = store.networkJdbc();
+          var present =
+              jdbc.query(
+                  """
+              SELECT r.realm::text,a.node::text
+              FROM iam.platform_system_network_address a JOIN iam.network_realm r USING (tenant_id)
+              WHERE a.tenant_id=? AND a.agent_id=?
+              """,
+                  (row, index) ->
+                      new NetworkAddress(row.getString(1), row.getString(2), agent.role()),
+                  partition,
+                  subject);
+          if (!present.isEmpty()) return present.getFirst();
+
+          IamNetworkAuthority.ensureRealm(jdbc);
+          var reserved =
+              jdbc.query(
+                  """
+              WITH allocated AS (
+                UPDATE iam.network_realm SET next_node=next_node+1
+                WHERE tenant_id=? AND next_node<=18446744073709551615
+                RETURNING tenant_id,realm,(next_node-1) AS node
+              ), reserved AS (
+                INSERT INTO iam.platform_system_network_address(tenant_id,agent_id,node)
+                SELECT tenant_id,?,node FROM allocated
+                RETURNING node
+              )
+              SELECT realm::text,reserved.node::text FROM allocated JOIN reserved USING (node)
+              """,
+                  (row, index) ->
+                      new NetworkAddress(row.getString(1), row.getString(2), agent.role()),
+                  partition,
+                  subject);
+          if (reserved.isEmpty()) throw new AurigaException(CommonErrors.UNAVAILABLE);
+          return reserved.getFirst();
         });
   }
 

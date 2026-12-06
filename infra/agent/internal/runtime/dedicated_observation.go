@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -144,6 +146,15 @@ func (m *PersistentPools) watchDedicated(ctx context.Context, bindings []*nodev1
 	}
 	if err == nil {
 		err = m.Resources.Verify(ctx, pool, views)
+	}
+	if err == nil {
+		relay, pathErr := m.Pools.Layout.Path(pool, "control", "host-relay")
+		if pathErr == nil {
+			if _, statErr := os.Lstat(filepath.Join(relay, pendingDedicatedHostTrust)); statErr == nil {
+				_ = m.ensureMode(ctx, bindings[0], nil)
+				return
+			}
+		}
 	}
 	status, reason := "rejected", "cleanup-unconfirmed"
 	if err != nil {

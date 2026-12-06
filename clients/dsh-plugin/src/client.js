@@ -663,11 +663,6 @@ window.__ModuleLoader__.load({
 .auriga-control-import-row{display:flex;align-items:center;gap:8px;min-width:0}
 .auriga-control-import-row .auriga-setting-filepicker{flex:1}
 .auriga-control-import-row .auriga-setting-action{flex:none;min-width:88px}
-.auriga-receive-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap}
-.auriga-receive-search{flex:1;min-width:160px;max-width:280px}
-.auriga-receive-count{font-size:12px;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}
-.auriga-receive-list{display:flex;flex-direction:column;gap:0;min-width:0;max-height:360px;overflow:auto}
-.auriga-receive-list .auriga-setting-row:last-child{border-bottom:0}
 .auriga-setting-action,.auriga-settings a.auriga-setting-action{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:0;min-height:32px;padding:0 12px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
 .auriga-setting-action.has-icon{gap:6px}
 .auriga-setting-action-icon{flex:none}
@@ -1664,6 +1659,47 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
     return {
       inject: ['slots', 'locale', 'theme'],
       apply(ctx) {
+        const dedicatedHost = globalThis.__AURIGA_DEDICATED_BROWSER__;
+        const DedicatedInbox = dedicatedHost?.inbox(ctx, React, primitives);
+        const hostFetch = async (input, options) => {
+          if (!dedicatedHost) return fetch(input, options);
+          const url = localURL(input).href;
+          if (url === localURL('auriga/settings/network-preferences').href) {
+            const result = await dedicatedHost.messagePreferences(
+              options?.body ? JSON.parse(options.body) : undefined,
+              options?.signal,
+            );
+            if (result.ok) return Response.json(result.value);
+            const status = result.error?.code === 'common.conflict' ? 409 : 503;
+            return Response.json({ reason: result.error?.code }, { status });
+          }
+          if ((options?.method ?? 'GET') !== 'GET') return fetch(input, options);
+          const shell = url === localURL('auriga/shell/status').href;
+          if (!shell && url !== localURL('auriga/settings/state').href)
+            return fetch(input, options);
+          const status = await dedicatedHost.readStatus(options?.signal);
+          if (shell)
+            return Response.json({
+              mode: 'managed',
+              configured: true,
+              loggedIn: true,
+              connected: true,
+              account: {
+                subject: status.subject,
+                displayName: 'Auriga 托管身份',
+              },
+              network: { connected: status.messagingReady === true },
+              capabilities: { consent: false },
+            });
+          return Response.json({
+            mode: 'managed',
+            deployment: 'cloud',
+            platformOrigin: window.location.origin,
+            activeOrigin: window.location.origin,
+            messagingConfigured: status.messagingConfigured,
+            exportAvailable: false,
+          });
+        };
         globalThis.__AURIGA_SHARED_BROWSER__?.installMessaging(
           ctx,
           React,
@@ -2080,6 +2116,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return nativePending;
         };
         const requestBootstrap = async (signal) => {
+          if (dedicatedHost) {
+            const status = await dedicatedHost.readStatus(signal);
+            return {
+              mode: 'managed',
+              source: 'native',
+              connection: { connected: true },
+              messagingConfigured: status.messagingConfigured,
+            };
+          }
           const controller = new AbortController();
           controllers.add(controller);
           const abort = () => controller.abort();
@@ -2234,7 +2279,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             requestBootstrap(controller.signal)
               .then(async (boot) => {
                 currentBoot = boot;
-                if (panel && alive && !disposed) {
+                if (panel && boot.source !== 'native' && alive && !disposed) {
                   setPhase({ status: 'loading', boot });
                   await ensurePanel(boot, controller.signal);
                   if (alive && !disposed) readyBoot = boot;
@@ -3030,11 +3075,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   setView(() =>
                     module.createSettingsView(React, {
                       localURL,
-                      fetcher: fetch,
+                      fetcher: hostFetch,
                       openLogin: (mode) => openPlatformLogin(mode),
                       subscribeIdentity,
                       identityChanged,
                       useLocalStatus,
+                      dedicatedClient: Boolean(dedicatedHost),
                       beginShellSignOut,
                       navigate: (url) => window.location.assign(url),
                     }),
@@ -3555,7 +3601,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             request = active;
             const timeout = later(() => active.abort(), 5000);
             const readStatus = async () => {
-              const response = await fetch(localURL(path), {
+              const response = await hostFetch(localURL(path), {
                 credentials: 'same-origin',
                 cache: 'no-store',
                 redirect: 'error',
@@ -6282,11 +6328,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const boot = phase.status === 'ready' ? phase.boot : undefined;
           // Desktop is a loopback DSH host. Start its identity route even
           // when the resource bundle is missing or has failed integrity checks.
-          const local = phase.boot
-            ? phase.boot.mode !== 'managed'
-            : ['127.0.0.1', '[::1]', 'localhost'].includes(
-                window.location.hostname,
-              );
+          const local =
+            !dedicatedHost &&
+            (phase.boot
+              ? phase.boot.mode !== 'managed'
+              : ['127.0.0.1', '[::1]', 'localhost'].includes(
+                  window.location.hostname,
+                ));
           const [shell, reloadShell] = useLocalStatus(
             'auriga/shell/status',
             4000,
@@ -6294,9 +6342,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             local || phase.boot?.mode === 'managed',
           );
           const [uac] = useLocalStatus('auriga/uac/status', 15000, local);
-          const nativeDesktop = phase.boot
-            ? phase.boot.mode !== 'managed'
-            : !!desktop;
+          const nativeDesktop =
+            !!dedicatedHost ||
+            (phase.boot ? phase.boot.mode !== 'managed' : !!desktop);
           const nativeMine = nativeDesktop && tab === 'mine';
           React.useEffect(() => {
             if (nativeDesktop && !desktop?.required) void readNativeInventory();
@@ -6318,6 +6366,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               : undefined;
           const resourcesReady =
             !!boot &&
+            boot.source !== 'native' &&
             (boot.mode === 'managed' ||
               (boot.mode === 'connect' &&
                 (!!catalogSession || shell?.loggedIn === true)));
@@ -6696,7 +6745,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     })
                   : platformBlocked(),
             ),
-            panel('inbox', h(ConsentSection)),
+            panel(
+              'inbox',
+              DedicatedInbox ? h(DedicatedInbox) : h(ConsentSection),
+            ),
             panel(
               'appearance',
               tab === 'appearance' && h(ThemePage, { renderSlot }),

@@ -18,6 +18,7 @@ export const BUILTIN_TOOL_NAMES = new Set([
   ...BASE_TOOL_NAMES,
   'auriga_send_message',
   'auriga_network_join',
+  'auriga_find_dsh',
 ]);
 /** Only classified evidence is published, never raw transport errors.
  * @param {any} error */

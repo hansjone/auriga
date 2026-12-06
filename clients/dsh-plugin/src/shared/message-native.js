@@ -29,10 +29,7 @@ export function createSharedMessageNative(ctx, { now = Date.now } = {}) {
     async capture(execution, binding) {
       if (closed || execution?.signal?.aborted) fail();
       validate('SessionBinding', binding);
-      if (
-        binding.mode !== 'shared' ||
-        execution?.agent?.session?.id !== binding.sessionId
-      )
+      if (execution?.agent?.session?.id !== binding.sessionId)
         fail('shared.binding_mismatch');
       const identity = canonical(binding);
       let row = rows.get(binding.sessionId);

@@ -2,6 +2,7 @@ package auriga.workspace.grpc;
 
 import static auriga.workspace.persistence.WorkspaceStore.*;
 
+import auriga.common.context.TenantContext;
 import auriga.common.error.*;
 import auriga.common.grpc.GrpcErrors;
 import auriga.contracts.node.v1.*;
@@ -127,6 +128,32 @@ public final class NodeSessions implements AutoCloseable {
   /** Node mTLS listener only. Never publish as a bean on the service-JWT listener. */
   public BindableService admissionService() {
     return new SharedDshServiceGrpc.SharedDshServiceImplBase() {
+      @Override
+      public void reserveSystemNetworkAddress(
+          ReserveSystemNetworkAddressRequest request,
+          StreamObserver<ReserveSystemNetworkAddressResponse> output) {
+        try {
+          if (!request.hasBinding() || !request.getUnknownFields().asMap().isEmpty())
+            throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+          var address =
+              currentTaskCall(
+                  null,
+                  null,
+                  session ->
+                      sharedRuntime.reserveSystemNetworkAddress(
+                          session.node, request.getBinding()));
+          output.onNext(
+              ReserveSystemNetworkAddressResponse.newBuilder()
+                  .setRealm(address.realm())
+                  .setNode(address.node())
+                  .setRole(address.role())
+                  .build());
+          output.onCompleted();
+        } catch (RuntimeException error) {
+          output.onError(NodeGrpcServer.status(error));
+        }
+      }
+
       @Override
       public void admitSharedDshTask(
           AdmitSharedDshTaskRequest request, StreamObserver<AdmitSharedDshTaskResponse> output) {
@@ -416,6 +443,7 @@ public final class NodeSessions implements AutoCloseable {
       try {
         java.util.List<SessionResponse> responses = new java.util.ArrayList<>();
         enrollment.identity(leaf);
+        var initialEntry = observeInitialEntry(request);
         lease.guard(
             () -> {
               if (!hello) {
@@ -548,7 +576,8 @@ public final class NodeSessions implements AutoCloseable {
                     && sharedRuntime != null
                     && sharedPreparation) {
                   for (var sent : List.copyOf(sharedInFlight.values())) {
-                    if (sharedRuntime.receipt(node, sent, request.getSharedDshRuntimeReceipt())) {
+                    if (sharedRuntime.receipt(
+                        node, sent, request.getSharedDshRuntimeReceipt(), initialEntry)) {
                       sharedInFlight.remove(sent.id());
                       break;
                     }
@@ -607,6 +636,26 @@ public final class NodeSessions implements AutoCloseable {
       } catch (RuntimeException e) {
         fail(e);
       }
+    }
+
+    private Optional<SharedDshBinding> observeInitialEntry(SessionRequest request) {
+      if (!hello
+          || !inventory
+          || sharedRuntime == null
+          || !sharedPreparation
+          || !request.hasSharedDshRuntimeReceipt()
+          || !request.getSharedDshRuntimeReceipt().getAction().equals("prepare-empty"))
+        return Optional.empty();
+      return TenantContext.call(
+          tenant,
+          () -> {
+            for (var sent : sharedInFlight.values()) {
+              var observed =
+                  sharedRuntime.observeInitial(sent, request.getSharedDshRuntimeReceipt());
+              if (observed.isPresent()) return observed;
+            }
+            return Optional.empty();
+          });
     }
 
     synchronized void checkTimeouts() {

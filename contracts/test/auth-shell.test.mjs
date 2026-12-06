@@ -132,7 +132,12 @@ test('every projected identity parameter retains its location, requirement and b
   const affected = [];
   for (const definition of operations.filter((op) => op.source)) {
     const spec = specs.get(definition.source);
-    const item = spec.paths[definition.route];
+    const item =
+      spec.paths[definition.route] ??
+      Object.entries(spec.paths).find(([path]) =>
+        spec.servers?.some(({ url }) => url + path === definition.route),
+      )?.[1];
+    assert.ok(item, definition.operation);
     const op = item[definition.method];
     const params = [...(item.parameters ?? []), ...(op.parameters ?? [])]
       .map((param) => {

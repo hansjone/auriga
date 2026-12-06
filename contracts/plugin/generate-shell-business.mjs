@@ -350,12 +350,11 @@ for (const [operation, input, output] of [
   ],
   [
     'network_open',
-    obj({ executionContextId: uuid }),
+    obj({}),
     obj({
       streamId: uuid,
       registration: { $ref: '#/$defs/ShellAuthNetworkRegistration' },
       binding: obj({
-        executionContextId: uuid,
         shellEpoch: uuid,
         revision: integer,
       }),
@@ -394,7 +393,14 @@ for (const [operation, input, output] of [
   ],
   [
     'network_send',
-    obj({ streamId: uuid, frameWire: wire('network/protocol.schema.json') }),
+    obj(
+      {
+        streamId: uuid,
+        frameWire: wire('network/protocol.schema.json'),
+        executionContextId: uuid,
+      },
+      ['streamId', 'frameWire'],
+    ),
     obj({ sequence: integer }),
   ],
   [
@@ -477,10 +483,9 @@ for (const [operation, input, output] of [
     operation,
     input: i,
     output: o,
-    audience:
-      operation.startsWith('team_') || operation === 'network_submit'
-        ? 'auriga.ai-gateway'
-        : 'auriga',
+    // Network submission is verified by IAM's device access service, which
+    // accepts the same device token as registration and ticket issuance.
+    audience: operation.startsWith('team_') ? 'auriga.ai-gateway' : 'auriga',
     permission:
       operation === 'getPublicNetworkControl'
         ? null
@@ -747,6 +752,8 @@ for (const operation of operations) {
     ['statusCode', 'body'],
   );
   operation.scope = 'auriga.connect';
+  if (operation.operation === 'listNetworkSystems')
+    operation.route = '/api/iam/v1' + operation.route;
   if (
     operation.operation.startsWith('team_') ||
     operation.operation.startsWith('network_') ||

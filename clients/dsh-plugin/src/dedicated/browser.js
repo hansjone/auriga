@@ -5,6 +5,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { dedicatedBootstrap } from './bootstrap.js';
 import { fail } from '../shared/protocol.js';
 
+export const dedicatedBrowserAssets = new Map([
+  ['/auriga/settings/view.js', '../settings/view.js'],
+  ['/auriga/settings/ui.js', '../settings/ui.js'],
+  ['/auriga/settings/icons.js', '../settings/icons.js'],
+  ['/auriga/shell-ui/overview.js', '../shell/overview.js'],
+]);
+
 async function json(req) {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
     fail('common.validation_failed');
@@ -53,11 +60,13 @@ export function createDedicatedBrowser(ctx, { host, distIndex }) {
     active.add(abort);
     res.once('close', disconnect);
     try {
-      const path = req.url;
+      const assetPath = req.url?.split('?', 1)[0];
+      const asset = dedicatedBrowserAssets.get(assetPath);
+      const path = asset ? assetPath : req.url;
       const index = path === '/' || path === '/index.html';
       if (
         closed ||
-        (index
+        (index || asset
           ? req.method !== 'GET'
           : req.method !== 'POST' ||
             ![
@@ -82,6 +91,18 @@ export function createDedicatedBrowser(ctx, { host, distIndex }) {
       ]);
       await host.check(row);
       signal.throwIfAborted();
+      if (asset) {
+        const script = await readFile(new URL(asset, import.meta.url));
+        await host.check(row);
+        signal.throwIfAborted();
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(script);
+        return;
+      }
       if (index) {
         const raw = await readFile(distIndex, 'utf8');
         const html = ctx.webServer

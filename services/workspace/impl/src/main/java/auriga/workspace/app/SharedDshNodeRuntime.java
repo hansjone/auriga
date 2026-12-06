@@ -3,6 +3,7 @@ package auriga.workspace.app;
 import static auriga.workspace.domain.SharedDshPolicy.intent;
 
 import auriga.contracts.node.v1.*;
+import auriga.iam.api.PlatformSystemAgents;
 import auriga.workspace.persistence.WorkspaceStore;
 import java.util.*;
 
@@ -87,11 +88,44 @@ public final class SharedDshNodeRuntime {
 
   /** Receipt may advance only the exact immutable command sent on this fenced session. */
   public boolean receipt(UUID node, Delivery sent, SharedDshRuntimeReceipt receipt) {
+    return receipt(node, sent, receipt, placements::confirmInitial);
+  }
+
+  /** Observe the entry before acquiring the tenant write lock used to confirm it. */
+  public Optional<SharedDshBinding> observeInitial(Delivery sent, SharedDshRuntimeReceipt receipt) {
     var command = sent.intent();
-    if (!receipt.getOperationId().equals(command.getOperationId())
-        || !receipt.getBinding().equals(command.getBinding())
-        || !receipt.getAction().equals(command.getAction())
-        || !current(command)) return false;
+    if (!command.getAction().equals("prepare-empty") || !matches(command, receipt))
+      return Optional.empty();
+    return placements.observeInitial(command, receipt)
+        ? Optional.of(command.getBinding())
+        : Optional.empty();
+  }
+
+  public boolean receipt(
+      UUID node,
+      Delivery sent,
+      SharedDshRuntimeReceipt receipt,
+      Optional<SharedDshBinding> observed) {
+    return receipt(
+        node,
+        sent,
+        receipt,
+        reply -> observed.isPresent() && placements.confirmInitial(reply, observed.get()));
+  }
+
+  private static boolean matches(SharedDshRuntimeIntent command, SharedDshRuntimeReceipt receipt) {
+    return receipt.getOperationId().equals(command.getOperationId())
+        && receipt.getBinding().equals(command.getBinding())
+        && receipt.getAction().equals(command.getAction());
+  }
+
+  private boolean receipt(
+      UUID node,
+      Delivery sent,
+      SharedDshRuntimeReceipt receipt,
+      java.util.function.Predicate<SharedDshRuntimeReceipt> confirmInitial) {
+    var command = sent.intent();
+    if (!matches(command, receipt) || !current(command)) return false;
     var owner = owners(UUID.fromString(command.getBinding().getPhysicalInstanceId()));
     if (owner.isEmpty()
         ? !legacyStopOwner(node, command)
@@ -101,7 +135,7 @@ public final class SharedDshNodeRuntime {
             ? placements.legacyStopReceipt(receipt)
             : command.getAction().equals("stop-pool")
                 ? placements.receipt(receipt)
-                : placements.confirmInitial(receipt);
+                : confirmInitial.test(receipt);
     if (!accepted) return false;
     // Same tenant transaction as confirmInitial. Sending a frame never acknowledges the outbox.
     placements.delivered(sent.id());
@@ -447,6 +481,21 @@ public final class SharedDshNodeRuntime {
 
   public void admit(UUID node, UUID holder, SharedDshSessionBinding binding, String task) {
     placements.admit(node, holder, binding, task);
+  }
+
+  /** The caller holds the NodeControl lease and Workspace tenant lock. */
+  public PlatformSystemAgents.NetworkAddress reserveSystemNetworkAddress(
+      UUID node, SharedDshBinding binding) {
+    auriga.workspace.domain.SharedDshPolicy.valid(
+        binding.getUnknownFields().asMap().isEmpty()
+            && binding.getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED
+            && auriga.workspace.domain.SharedDshPolicy.uuid(binding.getPhysicalInstanceId())
+            && auriga.workspace.domain.SharedDshPolicy.uuid(binding.getMemberId()));
+    var owner = store.node(node);
+    if (Boolean.TRUE.equals(owner.get("revoked")))
+      throw new auriga.common.error.AurigaException(auriga.common.error.CommonErrors.FORBIDDEN);
+    requireOwner(node, binding);
+    return placements.reserveSystemNetworkAddress(binding);
   }
 
   /** Read-only authority check before a cold connection waits; Admit rechecks it atomically. */

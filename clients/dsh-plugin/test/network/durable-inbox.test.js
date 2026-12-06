@@ -95,7 +95,8 @@ async function fixture(t, options = {}) {
           attempt_id: f.attempt_id,
           result: 'entered',
         };
-      else if (f.type === 'execution_admit')
+      else if (f.type === 'execution_admit') {
+        await options.beforeAdmit?.(f);
         result = {
           type: 'admit_result',
           recipient_id: f.recipient_id,
@@ -104,7 +105,7 @@ async function fixture(t, options = {}) {
           state_version: '9',
           admission_id: 'admission-1',
         };
-      else if (f.type === 'receipt') {
+      } else if (f.type === 'receipt') {
         assert.equal(
           store.snapshot().durable.inbound[f.results[0].recipient_id].stage,
           'accepted',
@@ -497,6 +498,31 @@ test('already_admitted 不授予第二次宿主调用许可', async (t) => {
   await f.inbox.setReceive('1', true);
   await assert.rejects(f.inbox.deliver(f.delivery()), /second invocation/);
   assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 0);
+});
+
+test('重连后新签发的准入允许保留原收件尝试并完成回执', async (t) => {
+  const options = {
+    beforeAdmit: () => {
+      throw new Error('disconnected before admission');
+    },
+  };
+  const f = await fixture(t, options);
+  await f.inbox.setReceive('1', true);
+  await assert.rejects(
+    f.inbox.deliver(f.delivery()),
+    /disconnected before admission/,
+  );
+  const attempt = f.ledger.peek().durable.inbound['recipient-1'].attemptId;
+  await f.ledger.update((draft) => {
+    draft.durable.inbound['recipient-1'].epoch = '6';
+  });
+  options.beforeAdmit = undefined;
+  await f.inbox.deliver(f.delivery());
+  const recipient = f.ledger.peek().durable.inbound['recipient-1'];
+  assert.equal(recipient.attemptId, attempt);
+  assert.equal(recipient.epoch, '7');
+  assert.equal(recipient.stage, 'committed');
+  assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
 });
 
 test('关闭接收的A不阻塞同页B及continuation，保留A原邮件且游标不跨缺口', async (t) => {

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -54,6 +55,14 @@ type dedicatedLaunchState struct {
 	ContainerID, Meta, Output, Cache, ProfileDigest, ConfigDigest, ImageID string
 }
 
+const pendingDedicatedHostTrust = "dedicated-host.next.json"
+
+// Stage the installation-owned addition without changing the file that the
+// live native Host has pinned. Only a fenced, drained launch applies it.
+func StageDedicatedHostTrust(directory string, raw []byte) error {
+	return unifiedAtomicMode(filepath.Join(directory, pendingDedicatedHostTrust), raw, 0444)
+}
+
 func (m *PersistentPools) dedicatedLaunchPath(pool string) (string, error) {
 	return m.Pools.Layout.Path(pool, "control", "dedicated-launch-state")
 }
@@ -98,6 +107,37 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 	if err != nil {
 		return err
 	}
+	newRelease := record != nil && !proto.Equal(record.DSH, full.Dsh)
+	if record != nil && record.Generation > full.Generation {
+		return fmt.Errorf("dedicated runtime generation moved backwards")
+	}
+	if newRelease {
+		_, candidate, err := m.Driver.Activation.verify(full.Dsh)
+		if err != nil || candidate.Partition != record.Candidate.Partition || candidate.Sequence <= record.Candidate.Sequence {
+			return fmt.Errorf("dedicated replacement requires a newer approved release")
+		}
+		// A missing image must leave the admitted process running.
+		if err = m.Driver.Client.PullImage(ctx, full.Dsh.Image); err != nil {
+			return err
+		}
+	}
+	pendingHost := filepath.Join(relay, pendingDedicatedHostTrust)
+	trust, err := dedicatedRead(m.Pools.Layout.Root, pendingHost, 256*1024)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if trust != nil {
+		current, err := dedicatedRead(m.Pools.Layout.Root, filepath.Join(relay, "dedicated-host.json"), 256*1024)
+		var desired map[string]json.RawMessage
+		if err != nil || json.Unmarshal(trust, &desired) != nil || len(desired["messageTrust"]) == 0 {
+			return fmt.Errorf("invalid dedicated Host message trust projection")
+		}
+		delete(desired, "messageTrust")
+		base, err := json.Marshal(desired)
+		if err != nil || !bytes.Equal(base, current) {
+			return fmt.Errorf("dedicated Host message trust base changed")
+		}
+	}
 	if previous.Binding != nil {
 		if !proto.Equal(previous.Binding, b) || previous.Phase != "running" || record == nil || record.ContainerID != previous.ContainerID {
 			return fmt.Errorf("dedicated previous execution/preparation unconfirmed")
@@ -115,19 +155,25 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 		if err = unifiedRead(file, &saved); err != nil || saved.Container != record.ContainerID || saved.PID != process.pid || !saved.StartedAt.Equal(process.startedAt) {
 			return fmt.Errorf("dedicated process lifetime changed")
 		}
-		if restart == nil {
+		if restart == nil && trust == nil && !newRelease {
 			if err = m.writeDedicatedPolicy(previous.Meta, views[0]); err != nil {
 				return err
 			}
+			// Replayed prepare intents still arrive while Workspace probes ingress.
+			// Keep the already verified endpoint through that probe. Start revokes
+			// the old route before rebuilding it, so only use it after withdrawal.
+			if _, err = m.Driver.Endpoint(b.PhysicalInstanceId); err == nil {
+				return nil
+			}
 			return m.Driver.Activation.Recover(ctx, b.PhysicalInstanceId, record.Generation, func(ctx context.Context) error { return m.Driver.Start(ctx, b.PhysicalInstanceId) })
 		}
-		if previous.RestartedIntentDigest == intentDigest || restart.Status != "restart-required" || restart.IntentDigest != intentDigest || restart.ViewID != views[0].ViewId || restart.HostInstanceID == previous.PreviousHost {
+		if restart != nil && (previous.RestartedIntentDigest == intentDigest || restart.Status != "restart-required" || restart.IntentDigest != intentDigest || restart.ViewID != views[0].ViewId || restart.HostInstanceID == previous.PreviousHost) {
 			return fmt.Errorf("dedicated restart already attempted or superseded")
 		}
 	} else if record != nil {
 		return fmt.Errorf("dedicated existing process lacks its launch evidence")
 	}
-	if record != nil && (record.Generation != full.Generation || !proto.Equal(record.DSH, full.Dsh)) {
+	if record != nil && record.Generation != full.Generation && !newRelease {
 		return fmt.Errorf("dedicated original signed runtime changed")
 	}
 	m.closePoolIngress(b.PhysicalInstanceId)
@@ -201,6 +247,17 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 			return fmt.Errorf("dedicated old process stop unconfirmed")
 		}
 	}
+	if trust != nil {
+		if err = fence(); err != nil {
+			return err
+		}
+		if err = os.Rename(pendingHost, filepath.Join(relay, "dedicated-host.json")); err != nil {
+			return err
+		}
+		if err = unifiedSyncDirectory(relay); err != nil {
+			return err
+		}
+	}
 	container := &PoolContainer{Mode: "dedicated", Members: members, Skills: skills, Meta: meta, Relay: relay, DedicatedPrepared: output, DedicatedCache: cache}
 	if backend, ok := m.Pools.Layout.Quota.(interface {
 		MountPool(context.Context, string) (storage.PoolMount, error)
@@ -263,6 +320,11 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 		}
 		spec := &Spec{Full: full, InstanceID: b.PhysicalInstanceId, Generation: full.Generation, Image: full.Dsh.Image, CPUMillis: full.GetResources().GetCpuMillis(), MemoryMB: full.GetResources().GetMemoryMb(), PIDs: full.GetResources().GetPids(), HostUID: uid, HomeBind: members, MetaBind: meta, ListenPort: port, Pool: container,
 			Env: map[string]string{"AURIGA_MODE": "dedicated", "AURIGA_INSTANCE_ID": b.PhysicalInstanceId, "AURIGA_TENANT_ID": b.TenantId, "HOME": "/home/dsh/.host", "DSH_HOME": "/home/dsh/.host/.dsh", "DSH_TELEMETRY_DISABLED": "1", "DSH_TELEMETRY_MODE": "DISABLED", "COREPACK_ENABLE_NETWORK": "0"}}
+		if proxy := full.GetNetwork().GetEgressProxy(); m.Driver.EgressContainer != "" && proxy == "http://"+egressHost+":3128" {
+			spec.Env["HTTP_PROXY"] = proxy
+			spec.Env["HTTPS_PROXY"] = proxy
+			spec.Env["NO_PROXY"] = "localhost,127.0.0.1,::1"
+		}
 		if err = m.Driver.prepareDedicated(active, spec, attempt, output, cache, fence); err != nil {
 			return err
 		}

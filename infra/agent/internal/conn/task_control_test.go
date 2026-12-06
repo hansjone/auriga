@@ -76,6 +76,16 @@ func (a *transportTaskAuthority) ReleaseSharedDshTask(ctx context.Context, in *w
 	return &workspacev1.ReleaseSharedDshTaskResponse{Fenced: true, Binding: in.Binding, TaskId: in.TaskId}, nil
 }
 
+func (a *transportTaskAuthority) ReserveSystemNetworkAddress(ctx context.Context, in *workspacev1.ReserveSystemNetworkAddressRequest) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+	if err := a.check(ctx); err != nil {
+		return nil, err
+	}
+	if in.GetBinding().GetMode() != nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED {
+		return nil, status.Error(codes.PermissionDenied, "system placement required")
+	}
+	return &workspacev1.ReserveSystemNetworkAddressResponse{Realm: "1", Node: "42", Role: "headquarters"}, nil
+}
+
 func taskTransportFixture(t *testing.T) (*Session, *transportTaskAuthority) {
 	t.Helper()
 	a := &transportTaskAuthority{}
@@ -174,6 +184,25 @@ func TestTaskControlRequiresActualSessionTLSConnection(t *testing.T) {
 	}
 	if err = s.ReleaseSharedTask(t.Context(), b, id); err != nil {
 		t.Fatal("new current holder could not drain exact old reservation", err)
+	}
+}
+
+func TestSystemNetworkAddressUsesCurrentNodeControl(t *testing.T) {
+	s, _ := taskTransportFixture(t)
+	stop := runTaskTransport(t, s)
+	binding := &nodev1.SharedDshBinding{Mode: nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED}
+	address, role, err := s.ReserveSystemNetworkAddress(t.Context(), binding)
+	if err != nil || address != "aur1:1.2a.0" || role != "headquarters" {
+		t.Fatalf("reservation: %q, %q, %v", address, role, err)
+	}
+	stop()
+	if _, _, err = s.ReserveSystemNetworkAddress(t.Context(), binding); err == nil {
+		t.Fatal("offline NodeControl returned a reservation")
+	}
+	runTaskTransport(t, s)
+	address, role, err = s.ReserveSystemNetworkAddress(t.Context(), binding)
+	if err != nil || address != "aur1:1.2a.0" || role != "headquarters" {
+		t.Fatalf("reservation after reconnect: %q, %q, %v", address, role, err)
 	}
 }
 

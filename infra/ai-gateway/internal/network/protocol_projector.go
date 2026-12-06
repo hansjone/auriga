@@ -45,6 +45,7 @@ type ProtocolProjectorConfig struct {
 	IdentityKeyFile string                  `json:"identityKeyFile"`
 	SealingKeyFile  string                  `json:"sealingKeyFile"`
 	GatewayID       string                  `json:"gatewayId"`
+	ControlTargetID string                  `json:"controlTargetId,omitempty"`
 	Projection      ProtocolSigningV2Config `json:"projection"`
 }
 
@@ -111,7 +112,8 @@ func RunProtocolProjector(ctx context.Context, cfg ProtocolProjectorConfig, once
 func openProtocolProjector(cfg ProtocolProjectorConfig) (*protocolProjector, error) {
 	origin, err := url.Parse(cfg.CollabOrigin)
 	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
-		cfg.CollabOrigin != "https://"+origin.Host || !opaqueID.MatchString(cfg.GatewayID) {
+		cfg.CollabOrigin != "https://"+origin.Host || !opaqueID.MatchString(cfg.GatewayID) ||
+		(cfg.ControlTargetID != "" && !opaqueID.MatchString(cfg.ControlTargetID)) {
 		return nil, errors.New("network projector: fixed HTTPS Collab origin and gateway identity required")
 	}
 	projection := cfg.Projection
@@ -234,6 +236,11 @@ func (p *protocolProjector) refresh(ctx context.Context) error {
 	}
 	if slices.Contains(latest.RevokedInstallationIds, p.config.Projection.InstallationID) {
 		return errors.New("network projector: installation revoked")
+	}
+	if p.config.ControlTargetID != "" {
+		if err := p.confirmInstallationControl(ctx, floor, latest); err != nil {
+			return err
+		}
 	}
 	publication, err := p.request(ctx, projectionKeysetPath, nil)
 	if err != nil {
@@ -409,6 +416,10 @@ func (p *protocolProjector) openMaterial(raw []byte, bundleDigest, publicationDi
 }
 
 func (p *protocolProjector) request(ctx context.Context, path string, body []byte) ([]byte, error) {
+	return p.requestWithEmpty(ctx, path, body, false)
+}
+
+func (p *protocolProjector) requestWithEmpty(ctx context.Context, path string, body []byte, allowEmpty bool) ([]byte, error) {
 	method := http.MethodGet
 	if body != nil {
 		method = http.MethodPost
@@ -426,6 +437,9 @@ func (p *protocolProjector) request(ctx context.Context, path string, body []byt
 		return nil, errors.New("network projector: Collab TLS request failed")
 	}
 	defer response.Body.Close()
+	if allowEmpty && response.StatusCode == http.StatusNoContent {
+		return nil, nil
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("network projector: Collab returned HTTP %d", response.StatusCode)
 	}

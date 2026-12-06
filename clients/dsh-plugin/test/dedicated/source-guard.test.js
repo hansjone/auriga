@@ -252,7 +252,7 @@ test('AUTH-K dedicated admission requires the actual profile, full E/W binding a
     [
       'dedicated profile proof',
       provider,
-      'assertDedicatedProfile(context, expected, resources)',
+      'assertDedicatedProfile(context, expected, resources, scopeOf)',
       'true',
     ],
     [

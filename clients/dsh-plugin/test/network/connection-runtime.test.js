@@ -1426,14 +1426,22 @@ test('real registration writes preserve an independent empty receipt checkpoint 
   assert.equal(request.pending_registration, null);
   await waitFor(() => sourceRequests.length > 1, 'same source op retried');
   assert.equal(sourceRequests[1].operation_id, sourceRequests[0].operation_id);
+  transport.transition('stopped', transport.epoch);
   await f.runtime.close();
   const reopened = await fixture(t, {
+    ctx: host.ctx,
     ledger: store,
     registration: { created: false },
     result,
+    source: (request) => sourceRequests.push(request),
   });
   await reopened.runtime.start();
   assert.equal(reopened.runtime.status.connected, true);
+  await waitFor(
+    () => sourceRequests.length > 2,
+    'source resumed after runtime replacement',
+  );
+  assert.equal(sourceRequests[2].operation_id, sourceRequests[0].operation_id);
   assert.equal(
     reopened.sent[0].request.receipt_checkpoint.checkpoint_revision,
     '0',
@@ -1441,11 +1449,15 @@ test('real registration writes preserve an independent empty receipt checkpoint 
   const saved = JSON.parse(await readFile(join(dir, 'ledger.json'), 'utf8'));
   assert.deepEqual(saved.locals, before.locals);
   assert.deepEqual(saved.bindings, before.bindings);
+  assert.equal(saved.sourceControl.entries['1'].stopped, false);
   assert.deepEqual(
     saved.sourceControl.operations,
     before.sourceControl.operations,
   );
   assert.ok(saved.revision >= before.revision);
+  await reopened.runtime.close();
+  const stopped = JSON.parse(await readFile(join(dir, 'ledger.json'), 'utf8'));
+  assert.equal(stopped.sourceControl.entries['1'].stopped, true);
 });
 
 test('a nonzero receipt history is preserved and never bypasses the real receiptReady gate', async (t) => {

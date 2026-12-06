@@ -165,6 +165,8 @@ class SharedDshPostgresTest {
         .thenThrow(
             new auriga.common.error.AurigaException(auriga.common.error.CommonErrors.FORBIDDEN));
     var headquarters = new SharedDshPlacements(store, inputs, binding -> true, clock, platform);
+    var nodeRuntime = new SharedDshNodeRuntime(store, headquarters);
+    var node = UUID.randomUUID();
     disabled.add(subject); // The system subject has no member authorization.
     TenantContext.run(
         tenant,
@@ -178,6 +180,33 @@ class SharedDshPostgresTest {
           store.tx(
               () -> {
                 store.jdbc.update(
+                    """
+                    INSERT INTO node(id,tenant_id,name,hostname,os,arch,agent_version,sealing_key,
+                      certificate_serial,certificate_expires_at,joined_at)
+                    VALUES(?,?,'system-test','example.com','linux','amd64','test',?,
+                      'system-network-node',now()+interval '1 day',now())
+                    """,
+                    node,
+                    tenant,
+                    new byte[32]);
+                store.jdbc.update(
+                    "INSERT INTO shared_dsh_pool_node(tenant_id,pool_id,node_id) VALUES(?,?,?)",
+                    tenant,
+                    state.get().instance(),
+                    node);
+                return null;
+              });
+          assertEquals(
+              auriga.common.error.CommonErrors.UNAVAILABLE,
+              assertThrows(
+                      auriga.common.error.AurigaException.class,
+                      () -> store.tx(() -> nodeRuntime.reserveSystemNetworkAddress(node, binding)))
+                  .errorCode());
+          org.mockito.Mockito.verify(platform, org.mockito.Mockito.never())
+              .reserveNetworkAddress(binding);
+          store.tx(
+              () -> {
+                store.jdbc.update(
                     "UPDATE shared_dsh_pool SET state='ready' WHERE tenant_id=? AND id=?",
                     tenant,
                     state.get().instance());
@@ -188,6 +217,11 @@ class SharedDshPostgresTest {
                 return null;
               });
           assertEquals(handle, headquarters.openHeadquarters().operatorHandle());
+          var address =
+              new auriga.iam.api.PlatformSystemAgents.NetworkAddress("1", "17", "headquarters");
+          org.mockito.Mockito.when(platform.reserveNetworkAddress(binding)).thenReturn(address);
+          assertEquals(
+              address, store.tx(() -> nodeRuntime.reserveSystemNetworkAddress(node, binding)));
           assertEquals(
               runtime,
               headquarters.resolveEntry(subject, state.get().placement(), handle).runtimeSession());

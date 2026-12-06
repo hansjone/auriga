@@ -1,8 +1,9 @@
 // @ts-nocheck
 /* global document, TextDecoder */
+import { mountMessagingPanel } from '../shared-browser/message-panel.js';
 /** Real native UI transport. No identity, token or owner credential is stored
  * in the browser; each same-origin call is admitted again by Edge and Host. */
-export function installDedicatedBrowser() {
+export function installDedicatedBrowser(mountMessaging = mountMessagingPanel) {
   const base = new URL('./', document.baseURI);
   const fetcher = globalThis.fetch.bind(globalThis);
   async function send(kind, channel, endpoint, payload, signal) {
@@ -83,5 +84,36 @@ export function installDedicatedBrowser() {
       },
     },
   };
+  const rpc = globalThis.__DSH_TRANSPORT__.rpc;
+  globalThis.__AURIGA_DEDICATED_BROWSER__ = {
+    async readStatus(signal) {
+      const result = await rpc.call(
+        '/api',
+        'aurigaDedicated/hostStatus',
+        { args: {} },
+        signal,
+      );
+      if (!result.ok) throw new Error('dedicated host status unavailable');
+      return result.value;
+    },
+    async messagePreferences(input, signal) {
+      return rpc.call(
+        '/api',
+        'aurigaDedicated/messagePreferences',
+        { args: input ?? {} },
+        signal,
+      );
+    },
+    inbox(ctx, React, primitives) {
+      return mountMessaging(
+        ctx,
+        React,
+        primitives,
+        rpc,
+        'aurigaDedicated',
+        true,
+      );
+    },
+  };
 }
-export const dedicatedBootstrap = `(${installDedicatedBrowser.toString()})();`;
+export const dedicatedBootstrap = `(${installDedicatedBrowser.toString()})(${mountMessagingPanel.toString()});`;

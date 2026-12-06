@@ -130,7 +130,7 @@ export class BusinessProxy {
         }
         if (isStreamOp) {
           if (operation === 'network_open')
-            this.host.resolve(owner, input.executionContextId, 'session');
+            this.host.checkPeer(this.host.peers.get(owner));
           const cached = await previous.result;
           if (cached.output?.body?.streamId) {
             this.streams.get(cached.output.body.streamId, owner);

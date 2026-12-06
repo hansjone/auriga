@@ -10,7 +10,8 @@ import { createNativeModelLifecycle } from '../ai/native-credentials.js';
 import { randomBytes, createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { readFileSync, lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createNetworkPreferences } from '../settings/network-preferences.js';
 import { setImmediate as defer } from 'node:timers';
 import { desktopUpdater, desktopStartupFailure } from './desktop.js';
 import { createVault } from './vault.js';
@@ -460,7 +461,6 @@ export async function createConnectRuntime({
       ? createBrokerNetworkProvider({
           broker,
           contexts,
-          ctx,
           issuer: config.issuer ?? config.platformOrigin,
           origin: config.platformOrigin,
           installation: config.network,
@@ -475,6 +475,12 @@ export async function createConnectRuntime({
       : undefined;
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
+    async acceptsNewConversations() {
+      const store = createNetworkPreferences(
+        join(dirname(directory), 'auriga-settings'),
+      );
+      return (await store.load()).preferences.acceptNewConversations;
+    },
     ctx,
     installation: config.network,
     offlineControl: controlInstallation,

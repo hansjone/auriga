@@ -712,6 +712,48 @@ public final class MsgnetControlLedger {
         "scope_denied");
   }
 
+  JsonNode pendingNetworkInstallationControl(
+      String target, java.security.cert.X509Certificate certificate) {
+    var pin = networkControlPeer(target, certificate);
+    return renewal.run(
+        () -> {
+          var row = row(pin.targetId());
+          if (row == null) throw failure("projection_pending");
+          var pack = row.path("package");
+          var control = renewal.requiredState().path("control");
+          require(
+              pin.identityId().equals(text(row, "identity_id"))
+                  && pin.signingSpki().equals(text(row, "identity_spki"))
+                  && control.equals(pack.path("control"))
+                  && !contains(control.path("payload").path("revoked_installation_ids"), pin.identityId())
+                  && !row.path("isolation").path("identity_compromised").asBoolean(),
+              "identity_quarantined");
+          return row.has("receipt") ? null : pack;
+        });
+  }
+
+  JsonNode confirmNetworkInstallationControl(
+      String target, JsonNode receipt, java.security.cert.X509Certificate certificate) {
+    var pin = networkControlPeer(target, certificate);
+    require(
+        pin.targetId().equals(text(receipt, "target_id"))
+            && pin.identityId().equals(text(receipt, "identity_id")),
+        "scope_denied");
+    return confirmBound(receipt);
+  }
+
+  private Identity networkControlPeer(
+      String target, java.security.cert.X509Certificate certificate) {
+    var pin = identities.get(target);
+    require(
+        pin != null
+            && "network".equals(pin.component())
+            && pin.subject().equals(certificate.getSubjectX500Principal().getName(
+                javax.security.auth.x500.X500Principal.RFC2253)),
+        "scope_denied");
+    return pin;
+  }
+
   private ObjectNode row(String target) {
     var rows =
         jdbc.query(

@@ -71,7 +71,10 @@ test('join awaits both native barriers and durable binding, is concurrent-idempo
     properties: {},
     additionalProperties: false,
   });
-  const results = await Promise.all([f.join(), f.join()]);
+  const results = await Promise.all([
+    f.capability.ensure({ agent: f.agent }),
+    f.join(),
+  ]);
   assert.deepEqual(results, [
     { status: 'registered', address: 'aur1:2.40.1' },
     { status: 'registered', address: 'aur1:2.40.1' },

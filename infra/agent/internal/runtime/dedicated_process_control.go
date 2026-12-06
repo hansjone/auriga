@@ -52,6 +52,10 @@ func (d *Docker) lockPoolProcess(ctx context.Context, id string) (func(), error)
 }
 
 func (d *Docker) preparationForCleanup(id string) (*dedicatedLaunchState, *dedicatedHelperJournal, error) {
+	return d.readDedicatedPreparation(id, nil)
+}
+
+func (d *Docker) readDedicatedPreparation(id string, offline *state.RecoverySnapshot) (*dedicatedLaunchState, *dedicatedHelperJournal, error) {
 	if !poolUUID.MatchString(id) || !filepath.IsAbs(d.DataRoot) {
 		return nil, nil, nil
 	}
@@ -83,7 +87,9 @@ func (d *Docker) preparationForCleanup(id string) (*dedicatedLaunchState, *dedic
 		if d.Activation == nil || d.Activation.Store == nil {
 			return nil, nil, fmt.Errorf("dedicated cleanup release state unavailable")
 		}
-		if err = d.Activation.Store.CheckReleaseExecution(launch.Candidate); err != nil && !errors.Is(err, state.ErrReleaseRollback) && !errors.Is(err, state.ErrReleaseConflict) {
+		err = d.Activation.Store.CheckReleaseExecution(launch.Candidate)
+		matchingOfflineIntent := offline != nil && offline.InstanceID == id && offline.Candidate == launch.Candidate && errors.Is(err, state.ErrReleaseUnresolved)
+		if err != nil && !matchingOfflineIntent && !errors.Is(err, state.ErrReleaseRollback) && !errors.Is(err, state.ErrReleaseConflict) {
 			return nil, nil, err
 		}
 	}

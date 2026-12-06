@@ -42,6 +42,12 @@ func TestDedicatedRendererExportsClosedPreparation(t *testing.T) {
 	if err != nil || len(digest) != 64 {
 		t.Fatal(digest, err)
 	}
+	for _, target := range []string{"dedicated-resources", "dedicated-prepared", "skills-active/current"} {
+		info, err := os.Lstat(filepath.Join(meta, target))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("missing nested mount point %s: %v", target, err)
+		}
+	}
 	if again, err := RenderDedicatedPool(profile, "00000000-0000-4000-8000-000000000002", meta, 7860, input, intent); err != nil || digest != again {
 		t.Fatal("same immutable input changed", err)
 	}
@@ -62,7 +68,7 @@ func TestDedicatedFrozenProfileSealAndTrustedSlots(t *testing.T) {
 	trusted := strings.ReplaceAll(string(raw), "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000009")
 	trusted = strings.Replace(trusted, "host: 127.0.0.1", "host: 0.0.0.0", 1)
 	trusted = strings.Replace(trusted, "port: 7860", "port: 7871", 1)
-	trusted = strings.Replace(trusted, "model: gpt-6.1-sol", "model: approved-platform-model", 1)
+	trusted = strings.Replace(trusted, "model: auriga", "model: approved-platform-model", 1)
 	if err = ValidateDedicatedPoolProfile([]byte(trusted)); err != nil {
 		t.Fatal("trusted renderer slot rejected", err)
 	}

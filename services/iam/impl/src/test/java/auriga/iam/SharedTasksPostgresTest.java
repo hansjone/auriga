@@ -14,6 +14,7 @@ import java.security.KeyPairGenerator;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -257,6 +258,47 @@ class SharedTasksPostgresTest {
               () ->
                   directory.bindHeadquarters(
                       created.subject(), bound.placement(), UUID.randomUUID()));
+          var placement =
+              SharedDshBinding.newBuilder()
+                  .setTenantId(f.tenant.toString())
+                  .setMemberId(bound.subject().toString())
+                  .setPlacementId(bound.placement().toString())
+                  .setPhysicalInstanceId(bound.instance().toString())
+                  .setMode(DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED)
+                  .setEpoch(1)
+                  .setRevision(1)
+                  .build();
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  directory.reserveNetworkAddress(
+                      placement.toBuilder()
+                          .setPhysicalInstanceId(UUID.randomUUID().toString())
+                          .build()));
+          var address = directory.reserveNetworkAddress(placement);
+          assertEquals("headquarters", address.role());
+          assertEquals(address, directory.reserveNetworkAddress(placement));
+          // Workspace checks generations before asking IAM. The new current placement still
+          // uses the same identity even after it restarts with a newer generation.
+          assertEquals(
+              address,
+              directory.reserveNetworkAddress(
+                  placement.toBuilder().setEpoch(2).setRevision(2).build()));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  TenantContext.call(
+                      UUID.randomUUID(), () -> directory.reserveNetworkAddress(placement)));
+          store.tx(
+              () -> {
+                assertEquals(
+                    1,
+                    jdbc.queryForObject(
+                        "SELECT count(*) FROM iam.platform_system_network_address", Integer.class));
+                assertEquals(
+                    0, jdbc.queryForObject("SELECT count(*) FROM iam.network_node", Integer.class));
+                return null;
+              });
           var binding =
               f.binding.toBuilder()
                   .setMemberId(bound.subject().toString())
@@ -265,13 +307,14 @@ class SharedTasksPostgresTest {
                   .setPlatformSessionId(bound.runtimeSession().toString())
                   .setMode(DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED)
                   .build();
+          var currentBinding = new AtomicReference<>(binding);
           var tasks =
               new SharedTasks(
                   store,
                   f.sessions,
                   f.uac,
                   permissions,
-                  (pool, session) -> binding,
+                  (pool, session) -> currentBinding.get(),
                   f.tokens,
                   CLOCK,
                   () -> true,
@@ -328,6 +371,70 @@ class SharedTasksPostgresTest {
                   authority.open(
                       restart.toBuilder()
                           .setAuthenticatedNodeId(UUID.randomUUID().toString())
+                          .build()));
+
+          var anotherSession =
+              binding.toBuilder().setSessionId(UUID.randomUUID().toString()).build();
+          currentBinding.set(anotherSession);
+          var anotherCap =
+              tasks
+                  .begin(
+                      task.toBuilder()
+                          .setBinding(anotherSession)
+                          .setTaskId(UUID.randomUUID().toString())
+                          .build())
+                  .getCapability();
+          var anotherJoin =
+              restart.toBuilder()
+                  .setCapability(anotherCap)
+                  .setOperationId(UUID.randomUUID().toString())
+                  .setNativeBindingId(UUID.randomUUID().toString())
+                  .build();
+          var another = authority.open(anotherJoin);
+          assertEquals(anotherSession, another.getBinding());
+          assertEquals(rejoined.getRealm(), another.getRealm());
+          assertNotEquals(rejoined.getNode(), another.getNode());
+          assertEquals(another, authority.open(anotherJoin));
+          currentBinding.set(binding);
+          assertEquals(rejoined, authority.open(restart));
+
+          var next =
+              binding.toBuilder()
+                  .setSessionId(UUID.randomUUID().toString())
+                  .setEpoch(binding.getEpoch() + 1)
+                  .setRevision(binding.getRevision() + 1)
+                  .setAuthGeneration(binding.getAuthGeneration() + 1)
+                  .build();
+          currentBinding.set(next);
+          var nextCap =
+              tasks
+                  .begin(
+                      task.toBuilder()
+                          .setBinding(next)
+                          .setTaskId(UUID.randomUUID().toString())
+                          .build())
+                  .getCapability();
+          var replacement =
+              restart.toBuilder()
+                  .setCapability(nextCap)
+                  .setOperationId(UUID.randomUUID().toString())
+                  .setNativeBindingId(UUID.randomUUID().toString())
+                  .build();
+          assertThrows(
+              auriga.common.error.AurigaException.class, () -> authority.open(replacement));
+          var freshJoin = replacement.toBuilder().setBootId(UUID.randomUUID().toString()).build();
+          var replaced = authority.open(freshJoin);
+          assertEquals(next, replaced.getBinding());
+          assertEquals(joined.getRealm(), replaced.getRealm());
+          assertNotEquals(joined.getNode(), replaced.getNode());
+          assertEquals(replaced, authority.open(freshJoin));
+          assertThrows(auriga.common.error.AurigaException.class, () -> authority.open(restart));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  authority.read(
+                      ReadSharedMessageContextRequest.newBuilder()
+                          .setContextId(joined.getContextId())
                           .build()));
           verifyNoInteractions(permissions, f.uac);
           verify(f.sessions, never()).activeById(bound.runtimeSession().toString());

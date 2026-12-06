@@ -10,6 +10,7 @@ const operations = new Set([
   'register',
   'lookup',
   'resourceSnapshot',
+  'reserveSystemNetworkAddress',
   'beginTask',
   'issueCapability',
   'finishTask',

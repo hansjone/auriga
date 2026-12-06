@@ -1,9 +1,9 @@
 name: Plugin
 on:
   push:
-    paths: ['clients/dsh-plugin/**', 'clients/shell-auth/**', 'contracts/plugin/**', 'contracts/network/**', 'web/pnpm-lock.yaml', '.github/workflows/plugin.yml']
+    paths: ['clients/dsh-plugin/**', 'clients/shell-auth/**', 'clients/installer/upstream.json', 'contracts/plugin/**', 'contracts/network/**', 'web/pnpm-lock.yaml', '.github/workflows/plugin.yml']
   pull_request:
-    paths: ['clients/dsh-plugin/**', 'clients/shell-auth/**', 'contracts/plugin/**', 'contracts/network/**', 'web/pnpm-lock.yaml', '.github/workflows/plugin.yml']
+    paths: ['clients/dsh-plugin/**', 'clients/shell-auth/**', 'clients/installer/upstream.json', 'contracts/plugin/**', 'contracts/network/**', 'web/pnpm-lock.yaml', '.github/workflows/plugin.yml']
 permissions:
   contents: read
 jobs:
@@ -25,7 +25,7 @@ jobs:
         run: pnpm install --frozen-lockfile --filter auriga-dsh... --filter . --store-dir "$(pnpm store path)"
       - name: Install pinned contract tools
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix services/contracts
-      - name: Install pinned rc.3 public host
+      - name: Install pinned DSH public host
         run: npm ci --ignore-scripts --prefix clients/dsh-plugin/test/public-host
       - name: Require public host verification
         shell: bash

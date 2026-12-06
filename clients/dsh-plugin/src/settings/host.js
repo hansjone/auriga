@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import { createSettingsStore, probe } from './store.js';
+import { createNetworkPreferences } from './network-preferences.js';
 import { validateBrowserOrigin } from '../managed/host-auth.js';
 import { createPrivateSkills } from '../resources/private-skills.js';
 import {
@@ -83,6 +84,9 @@ export function installSettings(
           path: '/auriga/settings',
           handler: createSettingsHandler({
             store,
+            networkPreferences: createNetworkPreferences(
+              join(scoped.profileContext.dir, 'auriga-settings'),
+            ),
             desktop,
             proxy,
             networkControl,
@@ -109,9 +113,10 @@ export function installSettings(
   return { getStore };
 }
 
-/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
+/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,networkPreferences?:ReturnType<typeof createNetworkPreferences>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
 export function createSettingsHandler({
   store,
+  networkPreferences,
   desktop,
   proxy,
   auth,
@@ -271,6 +276,36 @@ export function createSettingsHandler({
       }
       if (req.method === 'GET' && path === '/auriga/settings/state')
         return json(200, snapshot());
+      if (
+        path === '/auriga/settings/network-preferences' &&
+        networkPreferences
+      ) {
+        if (req.method === 'GET')
+          return json(200, await networkPreferences.load());
+        if (!write) return json(405, { reason: 'invalidSettings' });
+        if (
+          count('x-auriga-settings') !== 1 ||
+          req.headers['x-auriga-settings'] !== '1' ||
+          count('content-type') !== 1 ||
+          req.headers['content-type']?.split(';')[0].trim() !==
+            'application/json'
+        )
+          return json(403, { reason: 'forbidden' });
+        const parts = [];
+        let length = 0;
+        for await (const part of req) {
+          length += part.length;
+          if (length > 8192) return json(413, { reason: 'invalidSettings' });
+          parts.push(part);
+        }
+        let input;
+        try {
+          input = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        } catch {
+          return json(400, { reason: 'invalidSettings' });
+        }
+        return json(200, await networkPreferences.save(input));
+      }
       const handoff = path?.startsWith('/auriga/settings/handoff/')
         ? path.slice('/auriga/settings/handoff/'.length)
         : undefined;
@@ -574,6 +609,8 @@ export function createSettingsHandler({
       const code =
         /** @type {{code?:string}} */ (error)?.code ??
         (error instanceof Error ? error.message : '');
+      if (code === 'networkPreferencesConflict')
+        return json(409, { reason: code });
       const clientCodes = [
         'invalidOrigin',
         'httpsRequired',

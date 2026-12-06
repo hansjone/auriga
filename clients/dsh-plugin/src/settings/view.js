@@ -140,16 +140,37 @@ const messages = {
     protocol: '协议版本',
     version: '插件版本',
     source: '界面来源',
-    endpoint: '本机端点',
+    endpoint: 'DSH 系统地址（URL）',
+    directoryProfile: '网络名片',
+    directoryProfileHint:
+      '这些资料保存在此 DSH。身份目录接通后可供有权限的成员查找。',
+    directoryId: '展示 ID',
+    directoryName: '显示姓名',
+    directoryDepartment: '部门标签',
+    directoryClient: '客户端标签',
+    directoryDescription: '用途描述',
+    networkDefaults: '新对话默认设置',
+    networkDefaultsHint:
+      '留空使用客户端默认值。首联自动建会话接通后读取这些设置。',
+    networkPreset: '预设 ID',
+    networkWorkspace: '工作区 ID',
+    networkModel: '模型 ID',
+    networkSave: '保存消息网络设置',
+    networkSaved: '已保存到此 DSH',
+    networkPreferencesLoadFailed: '暂时无法读取设置，请重试。',
+    networkPreferencesSaveFailed: '暂时无法保存，请重试。',
+    networkPreferencesConflict: '设置在另一处更新了。重新读取后再保存。',
+    networkAutomatic: '登录平台后自动入网',
+    networkVerified: '平台核验身份',
+    networkClientType: '部署类型',
+    networkDedicated: '独享客户端',
+    networkLocal: '本地客户端',
+    networkManaged: '平台托管',
+    networkAcceptNew: '接收新对话',
+    networkAcceptNewHint: '关闭后不为首次联系创建会话，仍保持入网。',
     received: '已收消息',
     reason: '原因',
-    receive: '接收消息',
-    receiveHint: '开启后，此会话可接收成员消息。',
-    receiveEmpty: '暂无已登记会话',
-    receivePending: '设置待确认',
-    receiveRetry: '重试',
-    receiveSearch: '搜索会话',
-    receiveEnabledCount: '已开启',
+    networkRetry: '重试',
     unavailable: '状态服务不可用',
     auth: 'DSH 主人认证已失效',
     forbidden: 'DSH 拒绝访问',
@@ -357,16 +378,39 @@ const messages = {
     protocol: 'Protocol version',
     version: 'Plugin version',
     source: 'UI source',
-    endpoint: 'Local endpoint',
+    endpoint: 'DSH system URL',
+    directoryProfile: 'Network profile',
+    directoryProfileHint:
+      'Saved on this DSH. Authorized members can find it once directory publishing is connected.',
+    directoryId: 'Public ID',
+    directoryName: 'Display name',
+    directoryDepartment: 'Department label',
+    directoryClient: 'Client label',
+    directoryDescription: 'Description',
+    networkDefaults: 'New conversation defaults',
+    networkDefaultsHint:
+      'Leave blank to use client defaults. First-contact sessions will read these settings once that flow is connected.',
+    networkPreset: 'Preset ID',
+    networkWorkspace: 'Workspace ID',
+    networkModel: 'Model ID',
+    networkSave: 'Save network settings',
+    networkSaved: 'Saved on this DSH',
+    networkPreferencesLoadFailed: 'Could not read settings. Try again.',
+    networkPreferencesSaveFailed: 'Could not save settings. Try again.',
+    networkPreferencesConflict:
+      'Settings were updated elsewhere. Reload and try again.',
+    networkAutomatic: 'Joins automatically after platform sign-in',
+    networkVerified: 'Verified platform identity',
+    networkClientType: 'Deployment type',
+    networkDedicated: 'Dedicated client',
+    networkLocal: 'Local client',
+    networkManaged: 'Platform managed',
+    networkAcceptNew: 'Accept new conversations',
+    networkAcceptNewHint:
+      'Turn off to stop creating sessions for first contacts while staying on the network.',
     received: 'Received messages',
     reason: 'Reason',
-    receive: 'Receive messages',
-    receiveHint: 'Allow member messages to this session.',
-    receiveEmpty: 'No registered sessions',
-    receivePending: 'Awaiting confirmation',
-    receiveRetry: 'Retry',
-    receiveSearch: 'Search sessions',
-    receiveEnabledCount: 'Enabled',
+    networkRetry: 'Retry',
     unavailable: 'Status service unavailable',
     auth: 'DSH owner authentication expired',
     forbidden: 'DSH denied access',
@@ -437,7 +481,7 @@ const messages = {
   },
 };
 
-/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined]}} ports */
+/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined],dedicatedClient?:boolean}} ports */
 export function createSettingsView(
   React,
   {
@@ -449,6 +493,7 @@ export function createSettingsView(
     identityChanged,
     beginShellSignOut,
     useLocalStatus,
+    dedicatedClient,
   },
 ) {
   const useStatus = useLocalStatus ?? (() => []);
@@ -476,189 +521,161 @@ export function createSettingsView(
     DesktopSummaryCard,
   } = ui;
 
-  /** Real session display name from messaging snapshot fields only. */
-  function sessionDisplayName(/** @type {any} */ session) {
-    for (const key of ['title', 'name', 'label', 'sessionId']) {
-      const value = session?.[key];
-      if (typeof value === 'string' && value.trim()) return value.trim();
-    }
-    if (typeof session?.local === 'string' && session.local.trim())
-      return session.local.trim();
-    return '';
-  }
-
-  function sessionEnabled(/** @type {any} */ session) {
-    if (typeof session?.enabled === 'boolean') return session.enabled;
-    if (typeof session?.receiveEnabled === 'boolean')
-      return session.receiveEnabled;
-    return false;
-  }
   const useRef = (/** @type {any} */ initial) =>
     typeof React.useRef === 'function'
       ? React.useRef(initial)
       : React.useState({ current: initial })[0];
-  function useReceiveSettings(
-    /** @type {{t:typeof messages.zh,account:any,revision:number}} */ {
-      t,
-      account,
-      revision,
-    },
-  ) {
-    const [sessions, setSessions] = React.useState(null);
+  function NetworkPreferencesView(/** @type {{t:typeof messages.zh}} */ { t }) {
+    const path = 'auriga/settings/network-preferences';
+    const [saved, setSaved] = React.useState(null);
+    const [draft, setDraft] = React.useState(null);
+    const [message, setMessage] = React.useState('');
     const [busy, setBusy] = React.useState(false);
-    const [error, setError] = React.useState('');
-    const [query, setQuery] = React.useState('');
-    const [refresh, reload] = React.useReducer(
+    const [retry, reload] = React.useReducer(
       (/** @type {number} */ n) => n + 1,
       0,
     );
     React.useEffect(() => {
       let live = true;
-      if (account?.loggedIn)
-        void fetcher(localURL('auriga/shell/messaging/snapshot'), {
-          credentials: 'same-origin',
-          cache: 'no-store',
+      setSaved(null);
+      setDraft(null);
+      setMessage('');
+      void call(path)
+        .then((value) => {
+          if (!live) return;
+          setSaved(value);
+          setDraft(value.preferences);
         })
-          .then(async (response) => {
-            if (!response.ok) throw new Error('unavailable');
-            const value = await response.json();
-            if (!Array.isArray(value.sessions)) throw new Error('unavailable');
-            if (live) {
-              setSessions(value.sessions);
-              setError('');
-            }
-          })
-          .catch(() => {
-            if (live) setError(t.unavailable);
-          });
+        .catch(() => {
+          if (live) setMessage(t.networkPreferencesLoadFailed);
+        });
       return () => {
         live = false;
       };
-    }, [account, revision, refresh, t]);
-    const writeReceive = async (
-      /** @type {any} */ session,
-      /** @type {boolean} */ enabled,
-    ) => {
-      setBusy(true);
-      setError('');
-      try {
-        const response = await fetcher(
-          localURL('auriga/shell/messaging/receive'),
-          {
-            method: 'POST',
-            credentials: 'same-origin',
-            redirect: 'error',
-            signal: AbortSignal.timeout(15000),
-            headers: {
-              'content-type': 'application/json',
-              ...(account.csrf ? { 'x-auriga-csrf': account.csrf } : {}),
-            },
-            body: JSON.stringify({ local: session.local, enabled }),
+    }, [retry, t]);
+    const field = (
+      /** @type {string} */ key,
+      /** @type {string} */ label,
+      /** @type {number} */ maxLength,
+      placeholder = '',
+    ) =>
+      h(SettingRow, {
+        key,
+        label,
+        control: h(SettingInput, {
+          'aria-label': label,
+          value: draft[key],
+          maxLength,
+          placeholder,
+          disabled: busy,
+          onChange: (/** @type {any} */ event) => {
+            const value = event.target.value;
+            setDraft((/** @type {Record<string,string>} */ current) => ({
+              ...current,
+              [key]: value,
+            }));
+            setMessage('');
           },
+        }),
+      });
+    const save = async () => {
+      setBusy(true);
+      setMessage('');
+      try {
+        const value = await call(path, {
+          revision: saved.revision,
+          preferences: draft,
+        });
+        setSaved(value);
+        setDraft(value.preferences);
+        setMessage(t.networkSaved);
+      } catch (error) {
+        setMessage(
+          /** @type {Error} */ (error).message === 'statusHttp:409'
+            ? t.networkPreferencesConflict
+            : t.networkPreferencesSaveFailed,
         );
-        if (!response.ok) throw new Error('unavailable');
-      } catch {
-        setError(t.receivePending);
       } finally {
         setBusy(false);
-        reload();
       }
     };
-
-    const list = sessions ?? [];
-    const needle = query.trim().toLowerCase();
-    const visible = needle
-      ? list.filter((/** @type {any} */ session) => {
-          const hay = [
-            sessionDisplayName(session),
-            session.local,
-            session.address,
-          ]
-            .filter((v) => typeof v === 'string' && v)
-            .join(' ')
-            .toLowerCase();
-          return hay.includes(needle);
-        })
-      : list;
-    const enabledCount = list.filter((/** @type {any} */ s) =>
-      sessionEnabled(s),
-    ).length;
-    const showTools = list.length > 8;
-
+    if (!draft)
+      return message
+        ? h(SettingsCard, {
+            title: t.directoryProfile,
+            notice: h(SettingStatus, { tone: 'error' }, message),
+            actions: h(SettingAction, { onClick: reload }, t.networkRetry),
+          })
+        : null;
     return h(
-      SettingsCard,
-      {
-        icon: 'MessagesSquare',
-        title: t.receive,
-        description: t.receiveHint,
-      },
-      showTools &&
-        h(
-          'div',
-          { className: 'auriga-receive-toolbar' },
-          h(SettingInput, {
-            className: 'auriga-receive-search',
-            'aria-label': t.receiveSearch,
-            placeholder: t.receiveSearch,
-            value: query,
-            disabled: busy,
-            onChange: (/** @type {any} */ e) => setQuery(e.target.value),
-          }),
-          h(
-            'span',
-            { className: 'auriga-receive-count' },
-            `${t.receiveEnabledCount} ${enabledCount}/${list.length}`,
-          ),
-        ),
-      list.length === 0 &&
-        h('p', { className: 'auriga-settings-card-empty' }, t.receiveEmpty),
-      list.length > 0 &&
-        h(
-          'div',
-          { className: 'auriga-receive-list' },
-          ...visible.map((/** @type {any} */ session) => {
-            const name = sessionDisplayName(session);
-            const address =
-              typeof session.address === 'string' && session.address
-                ? session.address
-                : '';
-            const description = [
-              address,
-              session.pending ? t.receivePending : '',
-            ]
-              .filter(Boolean)
-              .join(' · ');
-            return h(SettingRow, {
-              key: session.local,
-              icon: 'MessageSquare',
-              label: name,
-              description: description || undefined,
-              control: h(
-                'div',
-                { className: 'auriga-setting-row-actions' },
-                h(SettingSwitch, {
-                  'aria-label': name || String(session.local ?? ''),
-                  checked: sessionEnabled(session),
-                  disabled: busy || !account?.csrf || session.pending,
-                  onChange: (/** @type {boolean} */ enabled) =>
-                    writeReceive(session, enabled),
-                }),
-                session.pending &&
-                  h(
-                    SettingAction,
-                    {
-                      compact: true,
-                      disabled: busy || !account?.csrf,
-                      onClick: () =>
-                        writeReceive(session, session.pendingEnabled),
-                    },
-                    t.receiveRetry,
-                  ),
+      React.Fragment,
+      null,
+      h(
+        SettingsCard,
+        {
+          icon: 'User',
+          title: t.directoryProfile,
+          description: t.directoryProfileHint,
+        },
+        field('displayName', t.directoryName, 120),
+        field('publicId', t.directoryId, 80),
+        field('department', t.directoryDepartment, 120),
+        field('clientLabel', t.directoryClient, 80),
+        field('description', t.directoryDescription, 480),
+      ),
+      h(
+        SettingsCard,
+        {
+          icon: 'Settings',
+          title: t.networkDefaults,
+          description: t.networkDefaultsHint,
+          notice:
+            message &&
+            h(
+              SettingStatus,
+              { tone: message === t.networkSaved ? 'default' : 'error' },
+              message,
+            ),
+          actions: h(
+            React.Fragment,
+            null,
+            message === t.networkPreferencesConflict &&
+              h(
+                SettingAction,
+                { disabled: busy, onClick: reload },
+                t.networkRetry,
               ),
-            });
+            h(
+              SettingAction,
+              {
+                primary: true,
+                disabled: busy || draft === saved.preferences,
+                onClick: save,
+              },
+              t.networkSave,
+            ),
+          ),
+        },
+        h(SettingRow, {
+          label: t.networkAcceptNew,
+          description: t.networkAcceptNewHint,
+          control: h(SettingSwitch, {
+            'aria-label': t.networkAcceptNew,
+            checked: draft.acceptNewConversations === true,
+            disabled: busy,
+            onChange: (/** @type {boolean} */ enabled) => {
+              setDraft((/** @type {Record<string,unknown>} */ current) => ({
+                ...current,
+                acceptNewConversations: enabled,
+              }));
+              setMessage('');
+            },
           }),
-        ),
-      error && h(SettingStatus, { tone: 'error' }, error),
+        }),
+        field('preset', t.networkPreset, 160, 'standard'),
+        field('workspace', t.networkWorkspace, 160),
+        field('model', t.networkModel, 240, 'auriga'),
+      ),
     );
   }
 
@@ -1984,11 +2001,10 @@ export function createSettingsView(
         : undefined;
     const connectionTone = cloudTone;
     const platformConnectionLabel = cloudStatusLabel;
-    const receiveControls = useReceiveSettings({ t, account, revision });
     const showConsent =
       loggedIn && account?.capabilities?.consent === true && consent;
     const showDesktop = !managed && !!state?.desktop;
-    const showPlatform = !managed;
+    const showPlatform = !managed || !!state?.activeOrigin;
     const showProxy = !managed && !!state?.proxy;
     const identityValue = managed
       ? name
@@ -2275,96 +2291,110 @@ export function createSettingsView(
             active: active === 'platform',
             'aria-label': t.platform,
           },
-          h(PlatformCard, {
-            title: t.aurigaCloud,
-            status: h(StatusIndicator, {
-              tone: connectionTone,
-              label: platformConnectionLabel,
-            }),
-            notice:
-              state && state.platformOrigin !== state.activeOrigin
-                ? h(SettingStatus, { tone: 'warn' }, t.pending)
-                : null,
-            actions: [
-              h(
-                SettingAction,
-                {
-                  key: 'test',
-                  compact: true,
-                  disabled: busy || !address.trim(),
-                  onClick: () =>
-                    run(async () => {
-                      const result = await call('auriga/settings/test', {
-                        platformOrigin: address,
-                      });
-                      setNotice(
-                        result.reachable
-                          ? t.reachable
-                          : result.reason === 'http'
-                            ? t.http + result.status
-                            : (t[
-                                /** @type {keyof typeof t} */ (result.reason)
-                              ] ?? t.unavailable),
-                      );
-                    }),
-                },
-                t.test,
-              ),
-              h(
-                SettingAction,
-                {
-                  key: 'save',
-                  primary: true,
-                  compact: true,
-                  disabled:
-                    busy ||
-                    !state ||
-                    address.trim() === (state?.platformOrigin ?? '').trim(),
-                  onClick: () =>
-                    run(async () => {
-                      try {
-                        await call('auriga/settings/save', {
-                          platformOrigin: address,
-                          deployment: state?.deployment ?? 'local',
-                        });
-                      } finally {
-                        await readState();
-                      }
-                      setNotice(t.saved);
-                    }),
-                },
-                t.save,
-              ),
-            ],
-            children: h(
-              'div',
-              { className: 'auriga-platform-card-fields' },
-              h(
-                'div',
-                { className: 'auriga-platform-field' },
-                h(
-                  'label',
-                  {
-                    className: 'auriga-platform-field-label',
-                    htmlFor: 'auriga-platform-address',
-                  },
-                  t.address,
+          managed
+            ? h(PlatformCard, {
+                title: t.aurigaCloud,
+                status: h(StatusIndicator, {
+                  tone: connectionTone,
+                  label: platformConnectionLabel,
+                }),
+                children: h(SettingReadonly, {
+                  label: t.address,
+                  value: state?.activeOrigin ?? t.notProvided,
+                }),
+              })
+            : h(PlatformCard, {
+                title: t.aurigaCloud,
+                status: h(StatusIndicator, {
+                  tone: connectionTone,
+                  label: platformConnectionLabel,
+                }),
+                notice:
+                  state && state.platformOrigin !== state.activeOrigin
+                    ? h(SettingStatus, { tone: 'warn' }, t.pending)
+                    : null,
+                actions: [
+                  h(
+                    SettingAction,
+                    {
+                      key: 'test',
+                      compact: true,
+                      disabled: busy || !address.trim(),
+                      onClick: () =>
+                        run(async () => {
+                          const result = await call('auriga/settings/test', {
+                            platformOrigin: address,
+                          });
+                          setNotice(
+                            result.reachable
+                              ? t.reachable
+                              : result.reason === 'http'
+                                ? t.http + result.status
+                                : (t[
+                                    /** @type {keyof typeof t} */ (
+                                      result.reason
+                                    )
+                                  ] ?? t.unavailable),
+                          );
+                        }),
+                    },
+                    t.test,
+                  ),
+                  h(
+                    SettingAction,
+                    {
+                      key: 'save',
+                      primary: true,
+                      compact: true,
+                      disabled:
+                        busy ||
+                        !state ||
+                        address.trim() === (state?.platformOrigin ?? '').trim(),
+                      onClick: () =>
+                        run(async () => {
+                          try {
+                            await call('auriga/settings/save', {
+                              platformOrigin: address,
+                              deployment: state?.deployment ?? 'local',
+                            });
+                          } finally {
+                            await readState();
+                          }
+                          setNotice(t.saved);
+                        }),
+                    },
+                    t.save,
+                  ),
+                ],
+                children: h(
+                  'div',
+                  { className: 'auriga-platform-card-fields' },
+                  h(
+                    'div',
+                    { className: 'auriga-platform-field' },
+                    h(
+                      'label',
+                      {
+                        className: 'auriga-platform-field-label',
+                        htmlFor: 'auriga-platform-address',
+                      },
+                      t.address,
+                    ),
+                    h(
+                      PlatformAddressField,
+                      null,
+                      h(SettingInput, {
+                        id: 'auriga-platform-address',
+                        'aria-label': t.address,
+                        value: address,
+                        disabled: busy || !state,
+                        onChange: (/** @type {any} */ event) =>
+                          setAddress(event.target.value),
+                      }),
+                    ),
+                  ),
                 ),
-                h(
-                  PlatformAddressField,
-                  null,
-                  h(SettingInput, {
-                    id: 'auriga-platform-address',
-                    'aria-label': t.address,
-                    value: address,
-                    disabled: busy || !state,
-                    onChange: (/** @type {any} */ event) =>
-                      setAddress(event.target.value),
-                  }),
-                ),
-              ),
-            ),
-          }),
+              }),
         ),
       showProxy &&
         h(
@@ -2485,6 +2515,7 @@ export function createSettingsView(
           {
             icon: 'Radio',
             title: t.networkTitle,
+            description: t.networkAutomatic,
             status: h(StatusIndicator, {
               tone: statusError
                 ? 'error'
@@ -2503,8 +2534,7 @@ export function createSettingsView(
             'div',
             { className: 'auriga-network-info' },
             (() => {
-              const endpoint =
-                network?.address ?? account?.connection?.endpointId ?? '';
+              const endpoint = network?.systemAddress ?? '';
               return endpoint
                 ? h(
                     'div',
@@ -2534,6 +2564,19 @@ export function createSettingsView(
                   )
                 : null;
             })(),
+            account?.account?.subject &&
+              h(SettingReadonly, {
+                label: t.networkVerified,
+                value: account.account.subject,
+              }),
+            h(SettingReadonly, {
+              label: t.networkClientType,
+              value: dedicatedClient
+                ? t.networkDedicated
+                : managed
+                  ? t.networkManaged
+                  : t.networkLocal,
+            }),
             h(
               'div',
               { className: 'auriga-network-info-row' },
@@ -2552,75 +2595,7 @@ export function createSettingsView(
             ),
           ),
         ),
-        h(
-          SettingsCard,
-          {
-            icon: 'Package',
-            title: t.controlFile,
-            notice: !state?.networkControl?.available
-              ? h(SettingStatus, { tone: 'warn' }, t.controlMissing)
-              : controlReceipt
-                ? h(
-                    SettingStatus,
-                    null,
-                    h(
-                      'a',
-                      {
-                        className: 'auriga-setting-action',
-                        download: 'auriga-control-receipt.json',
-                        href:
-                          'data:application/json;charset=utf-8,' +
-                          encodeURIComponent(JSON.stringify(controlReceipt)),
-                      },
-                      t.controlReceipt,
-                    ),
-                  )
-                : null,
-          },
-          h(
-            'div',
-            { className: 'auriga-control-import-row' },
-            h(SettingFilePicker, {
-              accept: '.json,application/json',
-              'aria-label': t.controlFile,
-              placeholder: t.controlPick,
-              clearLabel: t.controlClear,
-              disabled: busy || !state?.networkControl?.available,
-              file: controlFile,
-              onChange: (/** @type {File|null} */ file) =>
-                run(async () => {
-                  setControlReceipt(null);
-                  setControlFile(null);
-                  setControlText('');
-                  if (!file) return;
-                  if (file.size > 32 * 1024 * 1024)
-                    throw new Error('invalidSettings');
-                  const text = await file.text();
-                  setControlFile(file);
-                  setControlText(text);
-                }),
-            }),
-            h(
-              SettingAction,
-              {
-                primary: true,
-                disabled:
-                  busy || !controlText || !state?.networkControl?.available,
-                onClick: () =>
-                  run(async () => {
-                    const result = await call(
-                      'auriga/settings/network-control',
-                      { packageJson: controlText },
-                    );
-                    setControlReceipt(result.receipt);
-                    setNotice(t.controlSaved);
-                  }),
-              },
-              t.controlImport,
-            ),
-          ),
-        ),
-        loggedIn && receiveControls,
+        active === 'network' && loggedIn && h(NetworkPreferencesView, { t }),
       ),
       h(
         SettingsPanel,
@@ -2659,6 +2634,75 @@ export function createSettingsView(
           active: active === 'diagnostics',
           'aria-label': t.diagnostics,
         },
+        state?.networkControl?.available &&
+          h(
+            SettingsCard,
+            {
+              icon: 'Package',
+              title: t.controlFile,
+              notice: !state?.networkControl?.available
+                ? h(SettingStatus, { tone: 'warn' }, t.controlMissing)
+                : controlReceipt
+                  ? h(
+                      SettingStatus,
+                      null,
+                      h(
+                        'a',
+                        {
+                          className: 'auriga-setting-action',
+                          download: 'auriga-control-receipt.json',
+                          href:
+                            'data:application/json;charset=utf-8,' +
+                            encodeURIComponent(JSON.stringify(controlReceipt)),
+                        },
+                        t.controlReceipt,
+                      ),
+                    )
+                  : null,
+            },
+            h(
+              'div',
+              { className: 'auriga-control-import-row' },
+              h(SettingFilePicker, {
+                accept: '.json,application/json',
+                'aria-label': t.controlFile,
+                placeholder: t.controlPick,
+                clearLabel: t.controlClear,
+                disabled: busy || !state?.networkControl?.available,
+                file: controlFile,
+                onChange: (/** @type {File|null} */ file) =>
+                  run(async () => {
+                    setControlReceipt(null);
+                    setControlFile(null);
+                    setControlText('');
+                    if (!file) return;
+                    if (file.size > 32 * 1024 * 1024)
+                      throw new Error('invalidSettings');
+                    const text = await file.text();
+                    setControlFile(file);
+                    setControlText(text);
+                  }),
+              }),
+              h(
+                SettingAction,
+                {
+                  primary: true,
+                  disabled:
+                    busy || !controlText || !state?.networkControl?.available,
+                  onClick: () =>
+                    run(async () => {
+                      const result = await call(
+                        'auriga/settings/network-control',
+                        { packageJson: controlText },
+                      );
+                      setControlReceipt(result.receipt);
+                      setNotice(t.controlSaved);
+                    }),
+                },
+                t.controlImport,
+              ),
+            ),
+          ),
         h(
           SettingsCard,
           {

@@ -29,6 +29,9 @@ service SharedDshService {
   // The internal service-JWT listener intentionally does not implement these writes.
   rpc AdmitSharedDshTask(AdmitSharedDshTaskRequest) returns (AdmitSharedDshTaskResponse);
   rpc ReleaseSharedDshTask(ReleaseSharedDshTaskRequest) returns (ReleaseSharedDshTaskResponse);
+  // Node mTLS only. Allocates the stable system identity address without a native session.
+  // Reservation by itself does not grant a message network connection or a send permission.
+  rpc ReserveSystemNetworkAddress(ReserveSystemNetworkAddressRequest) returns (ReserveSystemNetworkAddressResponse);
 }
 
 message GetSharedDshPoolRequest {
@@ -118,4 +121,14 @@ message ReleaseSharedDshTaskResponse {
   bool fenced = 1;
   auriga.node.v1.SharedDshSessionBinding binding = 2;
   string task_id = 3;
+}
+
+message ReserveSystemNetworkAddressRequest {
+  auriga.node.v1.SharedDshBinding binding = 1;
+}
+
+message ReserveSystemNetworkAddressResponse {
+  string realm = 1;
+  string node = 2;
+  string role = 3;
 }

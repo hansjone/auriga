@@ -130,6 +130,28 @@ export function createSharedDownstream({ runtime, ports, sdk }) {
   }
   return {
     adapter: new SharedModelAdapter(),
+    async join(sessionId, signal, execution) {
+      const { binding, task, capability, check } = await authorize(
+        sessionId,
+        'message.send',
+        signal,
+        undefined,
+        execution,
+      );
+      try {
+        const address = await ports.join({
+          tenantId: binding.tenantId,
+          sessionId: binding.sessionId,
+          taskId: task.taskId,
+          capability,
+          signal: task.signal,
+        });
+        await check();
+        return address;
+      } finally {
+        await task.close?.();
+      }
+    },
     send: (sessionId, input, signal, execution) =>
       message('message.send', sessionId, input, signal, execution),
     receive: (sessionId, input, signal, execution) =>

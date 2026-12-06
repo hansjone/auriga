@@ -161,11 +161,7 @@ export class NetworkProxy {
     }
     if (definition.operation === 'network_open') {
       let registeredHere = false;
-      const execution = this.host.resolve(
-        owner,
-        input.executionContextId,
-        'session',
-      );
+      this.host.checkPeer(this.host.peers.get(owner));
       let record = this.links.get(owner);
       if (!record) {
         if (!this.directory)
@@ -178,6 +174,7 @@ export class NetworkProxy {
           controller: new AbortController(),
           pending: new Map(),
           sources: new Map(),
+          stoppedSources: new Set(),
           streams: new Set(),
           queue: Promise.resolve(),
           sequence: 0,
@@ -190,7 +187,6 @@ export class NetworkProxy {
       }
       await record.opening;
       signal.throwIfAborted();
-      this.host.resolve(owner, input.executionContextId, 'session');
       this.check(record);
       const registration = record.registration;
       if (
@@ -211,7 +207,6 @@ export class NetworkProxy {
         record.streams.delete(stream.id);
         if (!record.streams.size) this.closeLink(record);
       });
-      stream.executionContextId = execution.id;
       record.streams.add(stream.id);
       return {
         statusCode: 200,
@@ -219,7 +214,6 @@ export class NetworkProxy {
           streamId: stream.id,
           registration: { ...registration, created },
           binding: {
-            executionContextId: execution.id,
             shellEpoch: context.epoch,
             revision: context.revision,
           },
@@ -231,9 +225,19 @@ export class NetworkProxy {
         record = this.links.get(owner);
       if (!record || !record.streams.has(stream.id)) throw fail();
       this.check(record);
-      this.host.resolve(owner, stream.executionContextId);
       const frame = wire(input.frameWire, core.parseStrictJson);
       schema('protocol', 'Upstream', frame.value);
+      const sourceSessionRequired =
+        frame.value.type === 'source_get' ||
+        (frame.value.type === 'source_register' &&
+          frame.value.mode === 'issue');
+      if (sourceSessionRequired !== (input.executionContextId !== undefined))
+        throw fail();
+      const checkSource = () => {
+        if (sourceSessionRequired)
+          this.host.resolve(owner, input.executionContextId, 'session');
+      };
+      checkSource();
       for (const [key, value] of record.pending)
         if (value.until <= performance.now()) record.pending.delete(key);
       if (
@@ -251,30 +255,33 @@ export class NetworkProxy {
       } else if (
         !record.ready ||
         !record.epoch ||
-        frame.value.epoch !== record.epoch
+        (frame.value.type === 'execution_admit'
+          ? frame.value.connection_epoch
+          : frame.value.epoch) !== record.epoch
       )
         throw fail();
       if (frame.value.type === 'source_revoke') {
-        const source = record.sources.get(frame.value.source_binding);
-        const execution = this.host.resolve(owner, stream.executionContextId);
-        if (source && source.hostSessionId !== execution.hostSessionId)
+        const binding = frame.value.source_binding;
+        if (
+          record.stoppedSources.size >= 512 &&
+          !record.stoppedSources.has(binding)
+        )
           throw fail();
-        if (source) {
-          source.state = 'stopped';
-          source.stopped = true;
-        }
+        record.stoppedSources.add(binding);
+        const source = record.sources.get(binding);
+        if (source) source.state = 'stopped';
       }
       record.pending.set(frame.value.request_id, {
         until: performance.now() + 30000,
-        executionId: stream.executionContextId,
+        executionId: input.executionContextId,
         frame: frame.value,
       });
       signal.throwIfAborted();
-      this.host.resolve(owner, stream.executionContextId);
+      checkSource();
       await record.link.send(frame.bytes);
       this.check(record);
       signal.throwIfAborted();
-      this.host.resolve(owner, stream.executionContextId);
+      checkSource();
       return { statusCode: 200, body: { sequence: record.sequence++ } };
     }
     if (definition.operation === 'network_submit') {
@@ -531,13 +538,10 @@ export class NetworkProxy {
         url: prepared.url,
         ...ticket.subjects,
         auth: ticket.auth,
-        ...(this.resolveWsAgent && record.core.createWsSocketFactory
-          ? {
-              createSocket: record.core.createWsSocketFactory({
-                resolveAgent: this.resolveWsAgent,
-              }),
-            }
-          : {}),
+        createSocket: record.core.createWsSocketFactory({
+          origin: prepared.origin,
+          resolveAgent: this.resolveWsAgent,
+        }),
         onMessage: (bytes) => {
           if (record.closed) return;
           if (
@@ -681,11 +685,22 @@ export class NetworkProxy {
       await record.prepared.refresh(record.trust, record.controller.signal);
       this.check(record);
     }
-    if (frame.source?.source_binding) {
+    if (frame.type === 'source_get_result' && frame.source?.source_binding) {
       const request = record.pending.get(requestId);
-      if (!request) throw fail();
-      const execution = this.host.resolve(record.owner, request.executionId),
-        source = frame.source;
+      if (!request?.executionId) throw fail();
+      const source = frame.source;
+      let execution;
+      try {
+        execution = this.host.resolve(
+          record.owner,
+          request.executionId,
+          'session',
+        );
+      } catch {
+        // A late response for a retired conversation cannot grant sending.
+        record.pending.delete(requestId);
+        return;
+      }
       const previous = record.sources.get(source.source_binding);
       if (previous && previous.hostSessionId !== execution.hostSessionId)
         throw fail();
@@ -695,63 +710,54 @@ export class NetworkProxy {
         BigInt(source.revision) < BigInt(previous.revision)
       )
         throw fail();
-      let expires = 0;
-      if (frame.type === 'source_get_result') {
-        const sent = request.frame,
-          witness = sent.native_witness;
-        if (
-          sent.type !== 'source_get' ||
-          sent.source_binding !== source.source_binding ||
-          frame.witness_id !== witness.witness_id ||
-          ['binding_id', 'binding_revision'].some(
-            (k) => witness[k] !== source.native_binding[k],
-          ) ||
-          Object.keys(source.registration).some(
-            (k) => source.registration[k] !== sent.registration[k],
-          ) ||
-          Date.parse(frame.observed_at) > Date.now() + 30000 ||
-          Date.parse(frame.observed_at) < Date.now() - 30000
-        )
-          throw fail();
-        expires = Math.min(
-          Date.parse(source.expires_at),
-          Date.parse(frame.valid_until),
-          Date.parse(witness.valid_until),
-          Date.parse(frame.server_auth.not_after),
-        );
-        if (
-          source.state === 'active' &&
-          (!Number.isFinite(expires) ||
-            expires <= Date.now() ||
-            Date.parse(source.not_before) > Date.now() ||
-            expires > Date.now() + 30000)
-        )
-          throw fail();
-      }
+      const sent = request.frame,
+        witness = sent.native_witness;
+      if (
+        sent.type !== 'source_get' ||
+        sent.source_binding !== source.source_binding ||
+        frame.witness_id !== witness.witness_id ||
+        ['binding_id', 'binding_revision'].some(
+          (k) => witness[k] !== source.native_binding[k],
+        ) ||
+        Object.keys(source.registration).some(
+          (k) => source.registration[k] !== sent.registration[k],
+        ) ||
+        Date.parse(frame.observed_at) > Date.now() + 30000 ||
+        Date.parse(frame.observed_at) < Date.now() - 30000
+      )
+        throw fail();
+      const expires = Math.min(
+        Date.parse(source.expires_at),
+        Date.parse(frame.valid_until),
+        Date.parse(witness.valid_until),
+        Date.parse(frame.server_auth.not_after),
+      );
+      if (
+        source.state === 'active' &&
+        (!Number.isFinite(expires) ||
+          expires <= Date.now() ||
+          Date.parse(source.not_before) > Date.now() ||
+          expires > Date.now() + 30000)
+      )
+        throw fail();
       // Mutation receipts never grant SEND authority. Only a fresh signed GET
       // observation of the named native binding can temporarily enable submit.
       record.sources.set(source.source_binding, {
         hostSessionId: execution.hostSessionId,
         expires,
-        state:
-          frame.type === 'source_get_result' && !previous?.stopped
-            ? source.state
-            : 'stopped',
+        state: record.stoppedSources.has(source.source_binding)
+          ? 'stopped'
+          : source.state,
         revision: source.revision,
-        stopped: previous?.stopped ?? false,
       });
     }
     if (frame.type === 'source_revoke_result') {
       const source = record.sources.get(frame.source_binding);
-      if (source) {
-        source.state = 'stopped';
-        source.stopped = true;
-      }
+      if (source) source.state = 'stopped';
     }
     for (const id of [...record.streams]) {
       const stream = this.streams.streams.get(id);
       if (stream && !stream.terminal) {
-        this.host.resolve(record.owner, stream.executionContextId);
         this.streams.push(stream, bytes);
       }
     }
@@ -771,6 +777,7 @@ export class NetworkProxy {
       if (stream) this.streams.end(stream, 'error', 'common.unavailable');
     }
     record.sources.clear();
+    record.stoppedSources?.clear();
   }
   close() {
     this.changed();

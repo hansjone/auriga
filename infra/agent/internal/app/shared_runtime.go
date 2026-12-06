@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hansjone/auriga/infra/agent/internal/config"
+	"github.com/hansjone/auriga/infra/agent/internal/conn"
 	"github.com/hansjone/auriga/infra/agent/internal/ingress"
 	"github.com/hansjone/auriga/infra/agent/internal/renderer"
 	"github.com/hansjone/auriga/infra/agent/internal/runtime"
@@ -114,12 +115,18 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 		if b.TenantId != client.Settings.TenantID {
 			return "", fmt.Errorf("shared tenant mismatch")
 		}
-		if directory := started[b.PhysicalInstanceId]; directory != "" {
+		previousRelay := started[b.PhysicalInstanceId]
+		if previousRelay != "" {
 			old := startedBindings[b.PhysicalInstanceId]
-			if old == nil || old.Mode != b.Mode || (b.Mode == nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED && !proto.Equal(old, b)) {
+			if old == nil || old.Mode != b.Mode {
 				return "", fmt.Errorf("dedicated Host binding requires explicit rebuild")
 			}
-			return directory, nil
+			if b.Mode != nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED || proto.Equal(old, b) {
+				return previousRelay, nil
+			}
+			if _, err := os.Lstat(filepath.Join(previousRelay, "dedicated-host.json")); !os.IsNotExist(err) {
+				return "", fmt.Errorf("dedicated Host binding requires explicit rebuild")
+			}
 		}
 		directory, err := pools.Layout.Path(b.PhysicalInstanceId, "control", "host-relay")
 		if err != nil {
@@ -165,6 +172,9 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 				if marshalErr != nil || string(previous) != string(old) {
 					return "", fmt.Errorf("pool host configuration requires maintenance")
 				}
+				if err = runtime.StageDedicatedHostTrust(directory, raw); err != nil {
+					return "", err
+				}
 			}
 		} else if os.IsNotExist(e) {
 			if e = os.WriteFile(path, raw, 0444); e != nil {
@@ -173,13 +183,31 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 		} else {
 			return "", e
 		}
-		relay := sharednode.NewRelay(client, b.PhysicalInstanceId)
-		relay.Admission = admission
-		relay.VerifyPeer = func(call context.Context, pid int, start string) (string, error) {
-			return docker.VerifyPoolPeer(call, b.PhysicalInstanceId, pid, start)
-		}
-		if _, err = relay.Start(ctx, filepath.Join(directory, "shared-node.sock"), uid); err != nil {
-			return "", err
+		if previousRelay == "" {
+			relay := sharednode.NewRelay(client, b.PhysicalInstanceId)
+			relay.Admission = admission
+			if b.Mode == nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED {
+				pool := b.PhysicalInstanceId
+				relay.ReserveSystemNetworkAddress = func(call context.Context, requested *nodev1.SharedDshBinding) (string, string, error) {
+					hostMu.Lock()
+					matches := proto.Equal(requested, startedBindings[pool])
+					hostMu.Unlock()
+					if !matches {
+						return "", "", fmt.Errorf("shared.binding_mismatch")
+					}
+					control, ok := admission.Control.(*conn.Session)
+					if !ok {
+						return "", "", fmt.Errorf("common.unavailable")
+					}
+					return control.ReserveSystemNetworkAddress(call, requested)
+				}
+			}
+			relay.VerifyPeer = func(call context.Context, pid int, start string) (string, error) {
+				return docker.VerifyPoolPeer(call, b.PhysicalInstanceId, pid, start)
+			}
+			if _, err = relay.Start(ctx, filepath.Join(directory, "shared-node.sock"), uid); err != nil {
+				return "", err
+			}
 		}
 		started[b.PhysicalInstanceId] = directory
 		startedBindings[b.PhysicalInstanceId] = proto.Clone(b).(*nodev1.SharedDshBinding)

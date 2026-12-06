@@ -7,6 +7,7 @@ import auriga.common.error.AurigaException;
 import auriga.common.error.CommonErrors;
 import auriga.contracts.iam.v1.*;
 import auriga.contracts.node.v1.DshInstanceMode;
+import auriga.contracts.node.v1.SharedDshSessionBinding;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -102,8 +103,6 @@ final class SharedMessages {
     var jdbc = store.networkJdbc();
     UUID partition = TenantContext.require();
     UUID subject = uuid(r.getCapability().getBinding().getMemberId());
-    UUID boot = uuid(r.getBootId());
-    UUID operation = uuid(r.getOperationId());
     var current =
         jdbc.query(
             """
@@ -115,25 +114,45 @@ final class SharedMessages {
             subject);
     if (current.size() != 1) denied();
     UUID contextId = current.getFirst();
-    if (contextId == null) {
-      recordJoin(partition, subject, boot, operation);
-      var joined =
-          allocate(r, expiry, nativeKey(r), Secrets.hash("platform-system-agent:" + subject), true);
-      if (jdbc.update(
-              "UPDATE iam.platform_system_agent SET message_context_id=? WHERE tenant_id=? AND id=?",
-              uuid(joined.getContextId()),
-              partition,
-              subject)
-          != 1) denied();
-      return joined;
-    }
+    if (contextId == null) return allocatePlatformAgent(r, expiry, partition, subject, true);
 
     var saved = store.get("shared_message_context", contextId.toString(), true);
     if (saved == null || saved.path("revoked").asBoolean()) denied();
     var previous = decode(saved);
-    if (!previous.getBinding().equals(r.getCapability().getBinding())
-        || !previous.getAuthenticatedNodeId().equals(r.getAuthenticatedNodeId())
+    if (!previous.getAuthenticatedNodeId().equals(r.getAuthenticatedNodeId())
         || previous.getConnectionEpoch() < 1) denied();
+    var binding = r.getCapability().getBinding();
+    var anchor = previous.getBinding();
+    if (!anchor.toBuilder().setSessionId(binding.getSessionId()).build().equals(binding)) {
+      if (!newPlatformGeneration(previous.getBinding(), binding)) denied();
+      jdbc.update(
+          """
+          UPDATE iam.shared_message_context SET data=jsonb_set(data,'{revoked}','true'::jsonb)
+          WHERE tenant_id=? AND data->'binding'->>'memberId'=?
+            AND data->'binding'->>'placementId'=? AND data->>'revoked'='false'
+          """,
+          partition,
+          anchor.getMemberId(),
+          anchor.getPlacementId());
+      return allocatePlatformAgent(r, expiry, partition, subject, true);
+    }
+    if (!anchor.equals(binding)) {
+      var sessions =
+          jdbc.query(
+              """
+          SELECT data::text FROM iam.shared_message_context
+          WHERE tenant_id=? AND session_key=? AND data->>'revoked'='false' FOR UPDATE
+          """,
+              (row, index) -> Json.read(row.getString(1)),
+              partition,
+              platformSessionKey(binding));
+      if (sessions.isEmpty()) return allocatePlatformAgent(r, expiry, partition, subject, false);
+      saved = sessions.getFirst();
+      previous = decode(saved);
+      if (!previous.getBinding().equals(binding)
+          || !previous.getAuthenticatedNodeId().equals(r.getAuthenticatedNodeId())
+          || previous.getConnectionEpoch() < 1) denied();
+    }
     var renewed = previous.toBuilder();
     if (previous.getBootId().equals(r.getBootId())) {
       if ((!previous.getContextId().equals(r.getOperationId())
@@ -142,7 +161,7 @@ final class SharedMessages {
           || !previous.getNativeBindingRevision().equals(r.getNativeBindingRevision())) denied();
     } else {
       // Retaining every boot and operation prevents an old, still-valid signed call taking over.
-      recordJoin(partition, subject, boot, operation);
+      recordJoin(partition, subject, r);
       renewed
           .setConnectionEpoch(Math.addExact(previous.getConnectionEpoch(), 1))
           .setOperationId(r.getOperationId())
@@ -167,18 +186,70 @@ final class SharedMessages {
     return joined;
   }
 
-  private void recordJoin(UUID partition, UUID subject, UUID boot, UUID operation) {
+  private SharedMessageContext allocatePlatformAgent(
+      OpenSharedMessageContextRequest r,
+      Instant expiry,
+      UUID partition,
+      UUID subject,
+      boolean anchor) {
+    recordJoin(partition, subject, r);
+    var joined =
+        allocate(r, expiry, nativeKey(r), platformSessionKey(r.getCapability().getBinding()), true);
+    if (anchor
+        && store
+                .networkJdbc()
+                .update(
+                    "UPDATE iam.platform_system_agent SET message_context_id=? WHERE tenant_id=? AND id=?",
+                    uuid(joined.getContextId()),
+                    partition,
+                    subject)
+            != 1) denied();
+    return joined;
+  }
+
+  private static String platformSessionKey(SharedDshSessionBinding binding) {
+    return Secrets.hash("platform-system-agent:" + bindingJson(binding));
+  }
+
+  private static boolean newPlatformGeneration(
+      SharedDshSessionBinding previous, SharedDshSessionBinding current) {
+    return current.getEpoch() > previous.getEpoch()
+        && current.getRevision() > previous.getRevision()
+        && current.getAuthGeneration() > previous.getAuthGeneration()
+        && !current.getSessionId().equals(previous.getSessionId())
+        && current.equals(
+            previous.toBuilder()
+                .setEpoch(current.getEpoch())
+                .setRevision(current.getRevision())
+                .setAuthGeneration(current.getAuthGeneration())
+                .setSessionId(current.getSessionId())
+                .build());
+  }
+
+  private void recordJoin(UUID partition, UUID subject, OpenSharedMessageContextRequest r) {
+    var binding = r.getCapability().getBinding();
+    var boot = uuid(r.getBootId());
     if (store
             .networkJdbc()
             .update(
                 """
-        INSERT INTO iam.platform_system_agent_join(tenant_id,agent_id,boot_id,operation_id)
-        VALUES(?,?,?,?) ON CONFLICT DO NOTHING
+        INSERT INTO iam.platform_system_agent_join
+          (tenant_id,agent_id,boot_id,operation_id,session_id,placement_epoch)
+        SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
+          SELECT 1 FROM iam.platform_system_agent_join
+          WHERE tenant_id=? AND agent_id=? AND boot_id=? AND placement_epoch<>?
+        ) ON CONFLICT DO NOTHING
         """,
                 partition,
                 subject,
                 boot,
-                operation)
+                uuid(r.getOperationId()),
+                uuid(binding.getSessionId()),
+                binding.getEpoch(),
+                partition,
+                subject,
+                boot,
+                binding.getEpoch())
         != 1) denied();
   }
 
@@ -190,15 +261,7 @@ final class SharedMessages {
       boolean systemAgent) {
     var jdbc = store.networkJdbc();
     UUID partition = TenantContext.require();
-    jdbc.update(
-        """
-        INSERT INTO iam.network_realm(tenant_id,realm)
-        SELECT ?,nextval('iam.network_realm_number')::numeric+9223372036854775809
-        WHERE NOT EXISTS(SELECT 1 FROM iam.network_realm WHERE tenant_id=?)
-        ON CONFLICT(tenant_id) DO NOTHING
-        """,
-        partition,
-        partition);
+    IamNetworkAuthority.ensureRealm(jdbc);
     var nodes =
         jdbc.query(
             """

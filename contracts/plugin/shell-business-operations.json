@@ -884,7 +884,7 @@
     {
       "operation": "listNetworkSystems",
       "method": "get",
-      "route": "/network/systems",
+      "route": "/api/iam/v1/network/systems",
       "source": "openapi/iam-network.yaml",
       "permission": "auriga.connect.collab.use",
       "audience": "auriga",
@@ -1060,7 +1060,7 @@
       "operation": "network_submit",
       "input": "ShellAuthInput_network_submit",
       "output": "ShellAuthOutput_network_submit",
-      "audience": "auriga.ai-gateway",
+      "audience": "auriga",
       "permission": "auriga.connect.collab.use",
       "stream": false,
       "retry": "never",

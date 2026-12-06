@@ -122,6 +122,7 @@ export interface FullRuntimeOptions {
   ctx: any;
   getAccess(): Promise<string>;
   authorizeLocal(context: unknown): Promise<boolean>;
+  acceptsNewConversations?(): Promise<boolean>;
   now?: () => number;
   onRevoked?: () => void;
   onClosed?: (reason: string) => void;
@@ -154,9 +155,13 @@ export interface PreparedConnection {
   url: string;
   origin: string;
   roots: NetworkInstallation['roots'];
+  listSystems?(
+    cursor?: string,
+  ): Promise<{ items: Array<Record<string, string>>; nextCursor?: string }>;
   submit?(
     request: import('../generated/network/SubmitRequest.js').SubmitRequest,
     signal: AbortSignal,
+    hostSessionId?: string,
   ): Promise<Uint8Array>;
   register(signal: AbortSignal): Promise<DeviceRegistration>;
   getTicket(

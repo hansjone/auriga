@@ -178,6 +178,27 @@ func (m *PoolMaterializer) DedicatedIntent(pool string, view *nodev1.SharedDshRe
 	return cache, state.DedicatedIntent, nil
 }
 
+// Advance only the binding of a closed initial preparation. Keep all resource
+// watermarks and require Verify to publish the authenticated new view as usual.
+func (m *PoolMaterializer) rebindInitialDedicated(aborted dedicatedLaunchState, next *nodev1.SharedDshBinding) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	root, _, err := m.paths(next.PhysicalInstanceId)
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(root, "state.json")
+	var state poolResourceState
+	if err = unifiedRead(file, &state); err != nil {
+		return err
+	}
+	if state.SchemaVersion != 1 || state.Tenant != next.TenantId || state.Pool != next.PhysicalInstanceId || state.Pending != "" || state.DedicatedIntent != aborted.IntentDigest || !(proto.Equal(state.Dedicated, aborted.Binding) || proto.Equal(state.Dedicated, next)) {
+		return fmt.Errorf("initial preparation resource ledger changed")
+	}
+	state.Dedicated = next
+	return unifiedAtomic(file, state)
+}
+
 func (m *PoolMaterializer) exposeDedicatedResource(pool, root, kind, name, description, manifestDigest, artifactDigest string, manifest, payload []byte) error {
 	cache, _, err := m.dedicatedPaths(pool)
 	if err != nil {

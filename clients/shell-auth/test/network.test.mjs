@@ -185,18 +185,23 @@ test(
     t.after(() => {
       globalThis.fetch = originalFetch;
     });
-    const createSocket = createWsSocketFactory({ ca: server.rootPem });
     const networkCore = {
       ...core,
+      createWsSocketFactory(options) {
+        assert.equal(options.origin, 'https://example.com');
+        return createWsSocketFactory({ ...options, ca: server.rootPem });
+      },
       NatsLink: class extends core.NatsLink {
         constructor(options) {
           assert.equal(options.url, advertised);
           // Route the approved public URL to the real local WSS test broker.
-          super({ ...options, url: server.url, createSocket });
+          super({ ...options, url: server.url });
         }
       },
     };
-    f.platform.audience = async () => f.tokens;
+    f.platform.audience = async () => {
+      assert.fail('network operations use the existing device token');
+    };
     const proxy = new BusinessProxy(f.broker, controlFetch, undefined, {
       networkDirectory: directory,
       networkCore,
@@ -241,7 +246,7 @@ test(
       downSubject: upSubject,
       inboxPrefix: replyPrefix + '.server',
       auth: { token: randomUUID() },
-      createSocket,
+      createSocket: createWsSocketFactory({ ca: server.rootPem }),
       onMessage: (bytes) =>
         outbound.push(JSON.parse(Buffer.from(bytes).toString('utf8'))),
     });
@@ -259,11 +264,11 @@ test(
     };
     const openMessage = {
       ...envelope(f.broker),
-      call: { operation: 'network_open', input: { executionContextId } },
+      call: { operation: 'network_open', input: {} },
     };
     const opened = await Promise.all([
       proxy.call(openMessage, peer.id),
-      call('network_open', { executionContextId }),
+      call('network_open', {}),
     ]);
     for (const result of opened) {
       assert.ok(result.output, failure?.stack ?? JSON.stringify(result.error));
@@ -272,7 +277,6 @@ test(
         { ...identity, created: false },
       );
       assert.deepEqual(result.output.body.binding, {
-        executionContextId,
         shellEpoch: f.broker.epoch,
         revision: f.broker.revision,
       });
@@ -286,8 +290,7 @@ test(
       false,
     );
     assert.equal(
-      (await call('network_open', { executionContextId })).output.body
-        .registration.created,
+      (await call('network_open', {})).output.body.registration.created,
       false,
     );
     assert.equal(
@@ -309,10 +312,11 @@ test(
       { ...subscription, action: 'credit', creditBytes: 1048576 },
       peer.id,
     );
-    const send = (frame) =>
+    const send = (frame, sourceContext) =>
       call('network_send', {
         streamId,
         frameWire: Buffer.from(JSON.stringify(frame)).toString('base64'),
+        ...(sourceContext ? { executionContextId: sourceContext } : {}),
       });
     const ready = {
       app_version: '1.0',
@@ -343,6 +347,32 @@ test(
     await credited;
     assert.deepEqual(Buffer.from(events[0].data, 'base64'), rawReady);
     assert.equal((await send(ready)).error.code, 'common.forbidden');
+    const recipient = randomUUID();
+    const admit = {
+      app_version: '1.0',
+      type: 'execution_admit',
+      request_id: randomUUID(),
+      boot_id: ready.boot_id,
+      connection_epoch: '1',
+      recipient_id: recipient,
+      host_request_id: recipient,
+      attempt_id: randomUUID(),
+      target: {
+        version: 1,
+        realm: '2',
+        node: '64',
+        local: '1',
+        type: 'session',
+      },
+    };
+    assert.equal(
+      (await send({ ...admit, connection_epoch: '2' })).error.code,
+      'common.forbidden',
+    );
+    assert.ok((await send(admit)).output, failure?.stack);
+    await waitFor(() =>
+      outbound.some((frame) => frame.request_id === admit.request_id),
+    );
     const sourceBinding = randomUUID();
     const registration = {
       registration_id: randomUUID(),
@@ -412,7 +442,8 @@ test(
       registration,
       native_witness: witness,
     };
-    assert.ok((await send(get)).output, failure?.stack);
+    assert.equal((await send(get)).error.code, 'common.forbidden');
+    assert.ok((await send(get, executionContextId)).output, failure?.stack);
     await serverLink.send(
       seal(
         {
@@ -460,7 +491,7 @@ test(
       'common.forbidden',
     );
     const lateGet = { ...get, request_id: randomUUID() };
-    assert.ok((await send(lateGet)).output);
+    assert.ok((await send(lateGet, executionContextId)).output);
     await serverLink.send(
       seal(
         {

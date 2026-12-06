@@ -68,7 +68,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
               require(devices.credential(identity.tenant(), identity.account(), identity.device()));
               Node existing = nodeByDevice(identity.device());
               if (existing != null) return existing.node();
-              ensureRealm();
+              ensureRealm(jdbc);
               var values =
                   jdbc.query(
                       """
@@ -746,7 +746,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     admin();
     return transaction(
         () -> {
-          boolean created = ensureRealm();
+          boolean created = ensureRealm(jdbc);
           String realm =
               jdbc.queryForObject(
                   "SELECT realm::text FROM iam.network_realm WHERE tenant_id=?",
@@ -761,7 +761,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         });
   }
 
-  private boolean ensureRealm() {
+  static boolean ensureRealm(JdbcTemplate jdbc) {
     UUID tenant = TenantContext.require();
     return jdbc.update(
             """

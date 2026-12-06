@@ -8,7 +8,7 @@ import {
 
 /** Provider lifetime and login lifetime are independent. Late register/prepare
  * responses cannot resurrect an old login or a disposed native provider.
- * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number}}} options */
+ * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,acceptsNewConversations?:()=>Promise<boolean>,open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number}}} options */
 export function createNetworkLifecycle(options) {
   const installation = options.installation;
   let authenticated = false;
@@ -69,6 +69,7 @@ export function createNetworkLifecycle(options) {
         let failure = diagnostics.scope('identity_prepare');
         let candidate;
         let ended = false;
+        let closeReason = 'stopped';
         /** @type {()=>void} */
         let notifyClosed = () => {};
         const endedPromise = new Promise((resolve) => {
@@ -97,8 +98,10 @@ export function createNetworkLifecycle(options) {
             ctx: options.ctx,
             getAccess: options.getAccess,
             authorizeLocal: options.authorizeLocal,
+            acceptsNewConversations: options.acceptsNewConversations,
             onClosed(/** @type {string} */ why) {
               if (ended) return;
+              closeReason = why;
               if (valid()) {
                 runtime = undefined;
                 phase = 'unavailable';
@@ -147,7 +150,9 @@ export function createNetworkLifecycle(options) {
           await Promise.race([
             candidate.start(),
             endedPromise.then(() => {
-              throw new Error('network runtime closed during start');
+              throw new Error(
+                'network runtime closed during start: ' + closeReason,
+              );
             }),
           ]);
           if (!valid()) {
@@ -157,7 +162,7 @@ export function createNetworkLifecycle(options) {
           if (!ended) phase = 'running';
           await endedPromise;
           if (!valid()) return;
-          throw new Error('network runtime closed');
+          throw new Error('network runtime closed: ' + closeReason);
         } catch (error) {
           abort.signal.removeEventListener('abort', notifyClosed);
           if (!valid()) return;
