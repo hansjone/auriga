@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf45{}
 
 // ShellAuthBusinessResultOneOf45 struct for ShellAuthBusinessResultOneOf45
 type ShellAuthBusinessResultOneOf45 struct {
-	RequestId string                      `json:"requestId"`
-	Operation string                      `json:"operation"`
-	Output    ShellAuthOutputUploadFinish `json:"output"`
+	RequestId string                    `json:"requestId"`
+	Operation string                    `json:"operation"`
+	Output    ShellAuthOutputUploadOpen `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf45 ShellAuthBusinessResultOneOf45
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf45 ShellAuthBusinessResultOneOf45
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf45(requestId string, operation string, output ShellAuthOutputUploadFinish) *ShellAuthBusinessResultOneOf45 {
+func NewShellAuthBusinessResultOneOf45(requestId string, operation string, output ShellAuthOutputUploadOpen) *ShellAuthBusinessResultOneOf45 {
 	this := ShellAuthBusinessResultOneOf45{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf45) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf45) GetOutput() ShellAuthOutputUploadFinish {
+func (o *ShellAuthBusinessResultOneOf45) GetOutput() ShellAuthOutputUploadOpen {
 	if o == nil {
-		var ret ShellAuthOutputUploadFinish
+		var ret ShellAuthOutputUploadOpen
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf45) GetOutput() ShellAuthOutputUploadFinish
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf45) GetOutputOk() (*ShellAuthOutputUploadFinish, bool) {
+func (o *ShellAuthBusinessResultOneOf45) GetOutputOk() (*ShellAuthOutputUploadOpen, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf45) GetOutputOk() (*ShellAuthOutputUploadFi
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf45) SetOutput(v ShellAuthOutputUploadFinish) {
+func (o *ShellAuthBusinessResultOneOf45) SetOutput(v ShellAuthOutputUploadOpen) {
 	o.Output = v
 }
 

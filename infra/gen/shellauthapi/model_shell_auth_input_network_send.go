@@ -23,7 +23,8 @@ var _ MappedNullable = &ShellAuthInputNetworkSend{}
 type ShellAuthInputNetworkSend struct {
 	StreamId string `json:"streamId"`
 	// 解码后最多65536字节，必须严格验证 network/protocol.schema.json；保留原始受签字节，不经生成模型重序列化。
-	FrameWire string `json:"frameWire" validate:"regexp=^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"`
+	FrameWire          string  `json:"frameWire" validate:"regexp=^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"`
+	ExecutionContextId *string `json:"executionContextId,omitempty"`
 }
 
 type _ShellAuthInputNetworkSend ShellAuthInputNetworkSend
@@ -95,6 +96,38 @@ func (o *ShellAuthInputNetworkSend) SetFrameWire(v string) {
 	o.FrameWire = v
 }
 
+// GetExecutionContextId returns the ExecutionContextId field value if set, zero value otherwise.
+func (o *ShellAuthInputNetworkSend) GetExecutionContextId() string {
+	if o == nil || IsNil(o.ExecutionContextId) {
+		var ret string
+		return ret
+	}
+	return *o.ExecutionContextId
+}
+
+// GetExecutionContextIdOk returns a tuple with the ExecutionContextId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputNetworkSend) GetExecutionContextIdOk() (*string, bool) {
+	if o == nil || IsNil(o.ExecutionContextId) {
+		return nil, false
+	}
+	return o.ExecutionContextId, true
+}
+
+// HasExecutionContextId returns a boolean if a field has been set.
+func (o *ShellAuthInputNetworkSend) HasExecutionContextId() bool {
+	if o != nil && !IsNil(o.ExecutionContextId) {
+		return true
+	}
+
+	return false
+}
+
+// SetExecutionContextId gets a reference to the given string and assigns it to the ExecutionContextId field.
+func (o *ShellAuthInputNetworkSend) SetExecutionContextId(v string) {
+	o.ExecutionContextId = &v
+}
+
 func (o ShellAuthInputNetworkSend) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -107,6 +140,9 @@ func (o ShellAuthInputNetworkSend) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["streamId"] = o.StreamId
 	toSerialize["frameWire"] = o.FrameWire
+	if !IsNil(o.ExecutionContextId) {
+		toSerialize["executionContextId"] = o.ExecutionContextId
+	}
 	return toSerialize, nil
 }
 
