@@ -151,6 +151,9 @@ export class SkillPanel {
   private mineExpandedPlugin?: string;
   private mineNativeBundles = new Map<string, NativePluginBundle>();
   private mineNativeBusy = new Set<string>();
+  private mineSearchInput?: HTMLInputElement;
+  private confirmDeletePrivateSkill?: string;
+  private confirmUninstallPlugin?: string;
   private privateEditor?: {
     mode: 'create' | 'edit';
     name: string;
@@ -3867,35 +3870,51 @@ export class SkillPanel {
     );
     submitBtn.className = 'secondary';
 
-    const removeBtn = this.button(this.text('删除', 'Delete'), () => {
-      void (async () => {
-        try {
-          const data = await this.settingsSkillsRequest({
-            action: 'read',
-            name: item.name,
-            enabled,
-          });
-          await this.settingsSkillsRequest({
-            action: 'remove',
-            name: item.name,
-            enabled,
-            revision: data.revision,
-          });
-          this.notice = this.text('已删除私有技能。', 'Private skill deleted.');
-          await this.desktop?.refresh(undefined, undefined, true, {
-            installationsOnly: true,
-            view: this.controller?.signal,
-          });
-        } catch {
-          this.notice = this.text(
-            '删除私有技能失败。',
-            'Failed to delete private skill.',
-          );
-        } finally {
+    const confirmKey = `${enabled ? 'on' : 'off'}:${item.name}`;
+    const confirmingDelete = this.confirmDeletePrivateSkill === confirmKey;
+    const removeBtn = this.button(
+      confirmingDelete
+        ? this.text('确认删除', 'Confirm delete')
+        : this.text('删除', 'Delete'),
+      () => {
+        if (!confirmingDelete) {
+          this.confirmDeletePrivateSkill = confirmKey;
           this.render();
+          return;
         }
-      })();
-    });
+        this.confirmDeletePrivateSkill = undefined;
+        void (async () => {
+          try {
+            const data = await this.settingsSkillsRequest({
+              action: 'read',
+              name: item.name,
+              enabled,
+            });
+            await this.settingsSkillsRequest({
+              action: 'remove',
+              name: item.name,
+              enabled,
+              revision: data.revision,
+            });
+            this.notice = this.text(
+              '已删除私有技能。',
+              'Private skill deleted.',
+            );
+            await this.desktop?.refresh(undefined, undefined, true, {
+              installationsOnly: true,
+              view: this.controller?.signal,
+            });
+          } catch {
+            this.notice = this.text(
+              '删除私有技能失败。',
+              'Failed to delete private skill.',
+            );
+          } finally {
+            this.render();
+          }
+        })();
+      },
+    );
     removeBtn.className = 'secondary';
 
     actions.append(editBtn, toggleBtn, submitBtn, removeBtn);
@@ -4012,6 +4031,35 @@ export class SkillPanel {
       wrap.append(inp);
       return wrap;
     };
+    if (sub.targets.length > 0) {
+      const targetWrap = element('label', undefined, 'resource-field');
+      targetWrap.append(
+        element('span', this.text('目标资源包', 'Target package'), 'muted'),
+      );
+      const select = document.createElement('select');
+      const createOpt = document.createElement('option');
+      createOpt.value = '';
+      createOpt.textContent = this.text(
+        '作为新资源包提交',
+        'Submit as new package',
+      );
+      select.append(createOpt);
+      for (const target of sub.targets) {
+        const opt = document.createElement('option');
+        opt.value = target.id;
+        opt.textContent = this.text(
+          `更新已有包：${target.name}`,
+          `Update existing: ${target.name}`,
+        );
+        select.append(opt);
+      }
+      select.value = sub.packageId;
+      select.onchange = () => {
+        sub.packageId = select.value;
+      };
+      targetWrap.append(select);
+      box.append(targetWrap);
+    }
     box.append(
       mkInput(
         this.text('版本号', 'Version'),
@@ -4095,10 +4143,24 @@ export class SkillPanel {
     return box;
   }
 
+  private resolveMyPluginPackageName(entry: MyResource): string | undefined {
+    if (entry.source === 'local') return entry.item.name;
+    const row = entry.row;
+    if (!row) return undefined;
+    if (row.nativeResourceId?.startsWith('plugin:')) {
+      return row.nativeResourceId.slice('plugin:'.length);
+    }
+    const summary = this.summaries.get(row.resource.identity.packageId);
+    return summary?.manifest?.kind === 'plugin'
+      ? summary.manifest.plugin.packageName
+      : undefined;
+  }
+
   private appendMyPluginNativeActions(card: HTMLElement, entry: MyResource) {
     const manager = this.context.nativePluginManager;
     if (!manager) return;
-    const pkgName = entry.source === 'local' ? entry.item.name : entry.name;
+    const pkgName = this.resolveMyPluginPackageName(entry);
+    if (!pkgName) return;
     const expanded = this.mineExpandedPlugin === pkgName;
     const busy = this.mineNativeBusy.has(pkgName);
     const actions = element('div', undefined, 'resource-actions');
@@ -4190,9 +4252,18 @@ export class SkillPanel {
       busy,
     );
     toggleBundle.className = 'secondary';
+    const confirmingUninstall = this.confirmUninstallPlugin === pkgName;
     const uninstallBundle = this.button(
-      this.text('卸载插件', 'Uninstall plugin'),
+      confirmingUninstall
+        ? this.text('确认卸载插件', 'Confirm uninstall')
+        : this.text('卸载插件', 'Uninstall plugin'),
       () => {
+        if (!confirmingUninstall) {
+          this.confirmUninstallPlugin = pkgName;
+          this.render();
+          return;
+        }
+        this.confirmUninstallPlugin = undefined;
         this.mineNativeBusy.add(pkgName);
         this.render();
         void manager
@@ -4483,15 +4554,39 @@ export class SkillPanel {
           : sourceFilteredMine;
       if (this.mine) {
         const mineBar = element('div', undefined, 'market-toolbar');
-        const input = document.createElement('input');
-        input.type = 'search';
-        input.className = 'market-search-input';
-        input.value = this.search;
+        const wasMineFocused =
+          !!this.mineSearchInput && active === this.mineSearchInput;
+        const selStart = wasMineFocused
+          ? this.mineSearchInput!.selectionStart
+          : null;
+        const selEnd = wasMineFocused
+          ? this.mineSearchInput!.selectionEnd
+          : null;
+        if (!this.mineSearchInput) {
+          const input = document.createElement('input');
+          input.type = 'search';
+          input.className = 'market-search-input';
+          input.oninput = (event) => {
+            this.search = input.value;
+            if ((event as InputEvent).isComposing) return;
+            this.render();
+          };
+          input.addEventListener('compositionend', () => {
+            this.search = input.value;
+            this.render();
+          });
+          this.mineSearchInput = input;
+        }
+        const input = this.mineSearchInput;
+        if (input.value !== this.search) input.value = this.search;
         input.placeholder = this.text('搜索我的资源…', 'Search my resources…');
-        input.oninput = () => {
-          this.search = input.value;
-          this.render();
-        };
+        if (wasMineFocused) {
+          queueMicrotask(() => {
+            input.focus();
+            if (selStart != null && selEnd != null)
+              input.setSelectionRange(selStart, selEnd);
+          });
+        }
         const sourceFilters = element('div', undefined, 'market-kind-filters');
         for (const [val, zhLabel, enLabel] of [
           ['all', '全部来源', 'All'],
@@ -4643,6 +4738,9 @@ export class SkillPanel {
               for (const pack of upgradablePlugins) {
                 if (state.cancelled) break;
                 if (!pack.defaultVersionId) continue;
+                this.failed = false;
+                this.pluginActionErrors.delete(pack.id);
+                let threw = false;
                 try {
                   await this.action(
                     pack.id,
@@ -4653,12 +4751,20 @@ export class SkillPanel {
                     'plugin',
                     true,
                   );
-                  state.succeeded++;
                 } catch {
-                  state.failed.push(
-                    marketTitle(pack, this.zh ? 'zh-CN' : 'en'),
-                  );
+                  threw = true;
                 } finally {
+                  if (
+                    threw ||
+                    this.failed ||
+                    this.pluginActionErrors.has(pack.id)
+                  ) {
+                    state.failed.push(
+                      marketTitle(pack, this.zh ? 'zh-CN' : 'en'),
+                    );
+                  } else {
+                    state.succeeded++;
+                  }
                   state.done++;
                   this.render();
                 }

@@ -1514,12 +1514,15 @@ export async function downloadPackage(
         throw error;
       const backoffMs = 300 * 3 ** attempt;
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, backoffMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(signal.reason ?? new Error('aborted'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, backoffMs);
         if (signal) {
-          const onAbort = () => {
-            clearTimeout(timer);
-            reject(signal.reason ?? new Error('aborted'));
-          };
           if (signal.aborted) {
             onAbort();
             return;

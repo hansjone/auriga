@@ -37,7 +37,6 @@ export async function validateArchive(archive, expected) {
   /** @type {'header'|'data'|'trailing'} */ let mode = 'header';
   let currentPath = '';
   let currentRemaining = 0;
-  let currentPad = 0;
   let captureCurrent = false;
   /** @type {Buffer[]} */ let currentChunks = [];
   /** @type {Buffer} */ let carry = Buffer.alloc(0);
@@ -55,7 +54,6 @@ export async function validateArchive(archive, expected) {
         if (captureCurrent)
           currentChunks.push(Buffer.from(block.subarray(0, take)));
         currentRemaining -= take;
-        currentPad = take < 512 ? 512 - take : 0;
       }
       if (currentRemaining === 0) {
         if (captureCurrent) {
@@ -128,8 +126,9 @@ export async function validateArchive(archive, expected) {
       fail('archive_invalid_format');
     if (kind !== 53) {
       fileNames.add(normalized);
+      const lowerNorm = normalized.toLowerCase();
       const isPkgJson =
-        normalized.endsWith('/package.json') || normalized === 'package.json';
+        lowerNorm.endsWith('/package.json') || lowerNorm === 'package.json';
       if (isPkgJson && size > 1048576) fail('archive_manifest_mismatch');
       if (size === 0) {
         if (isPkgJson) pkgFiles.set(normalized, Buffer.alloc(0));
@@ -137,7 +136,6 @@ export async function validateArchive(archive, expected) {
         mode = 'data';
         currentPath = normalized;
         currentRemaining = size;
-        currentPad = 0;
         captureCurrent = isPkgJson;
         currentChunks = [];
       }
@@ -225,6 +223,5 @@ export async function validateArchive(archive, expected) {
       if (!/^@deepseek-ai\/dsh(?:$|-)/.test(peer))
         fail('archive_peer_disallowed');
   }
-  void currentPad;
   return { name: manifest.name, version: manifest.version };
 }

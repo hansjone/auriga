@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
@@ -361,7 +362,9 @@ export function acquireHostLock(dataHome, role = 'C', time = hostTime) {
     durableJson(join(lock, 'owner.json'), owner);
   };
   return {
-    owner,
+    get owner() {
+      return Object.freeze({ ...owner });
+    },
     check,
     renew,
     release() {
@@ -451,22 +454,83 @@ export function inspectHostLock(dataHome, time = hostTime) {
 }
 
 /** Controlled repair primitive: reclaim host.lock.d only when provably stale
- * (different host boot, dead owner with expired lease, or orphaned >60s without owner.json).
+ * (different host boot, or C-role dead owner with expired lease, or orphaned >60s without owner.json).
+ * Uses atomic directory rename + re-verification to prevent TOCTOU removal of a newly acquired live lock.
  * @param {string} dataHome @param {typeof hostTime} [time] */
 export function reclaimStaleHostLock(dataHome, time = hostTime) {
   assertLocalPath(dataHome);
+  const parent = join(dataHome, 'auriga', 'guardian');
+  assertLocalPath(parent);
+  const lock = join(parent, 'host.lock.d');
+  assertLocalPath(lock);
   const status = inspectHostLock(dataHome, time);
   if (!status.occupied)
     return { reclaimed: false, reason: 'not_occupied', status };
   if (!status.stale) return { reclaimed: false, reason: 'lock_active', status };
-  const lock = join(dataHome, 'auriga', 'guardian', 'host.lock.d');
-  const ownerFile = join(lock, 'owner.json');
+  // C-side repair must never reclaim an E-role lock on the same host boot.
+  if (
+    status.owner?.role &&
+    status.owner.role !== 'C' &&
+    status.bootMatch !== false
+  ) {
+    return { reclaimed: false, reason: 'foreign_role_active_boot', status };
+  }
+  const reclaimDir = join(parent, 'host.lock.d.reclaim.' + randomUUID());
   try {
-    unlinkSync(ownerFile);
+    renameSync(lock, reclaimDir);
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code === 'ENOENT')
+      return { reclaimed: false, reason: 'not_occupied', status };
+    throw error;
+  }
+  const movedOwnerFile = join(reclaimDir, 'owner.json');
+  let verified = false;
+  try {
+    if (status.owner?.lockId) {
+      const actual = requireSchema(
+        'UnifiedHostLockOwner',
+        parseStrictJson(readFileSync(movedOwnerFile), true),
+      );
+      if (actual.lockId !== status.owner.lockId) {
+        renameSync(reclaimDir, lock);
+        return { reclaimed: false, reason: 'owner_changed', status };
+      }
+      verified = true;
+    } else {
+      // Expected missing/corrupt owner; abort and restore if a valid live owner appeared.
+      try {
+        const info = lstatSync(movedOwnerFile);
+        if (!info.isSymbolicLink() && info.size <= 65536) {
+          const actual = requireSchema(
+            'UnifiedHostLockOwner',
+            parseStrictJson(readFileSync(movedOwnerFile), true),
+          );
+          if (actual.lockId) {
+            renameSync(reclaimDir, lock);
+            return { reclaimed: false, reason: 'owner_changed', status };
+          }
+        }
+      } catch {
+        /* still missing/corrupt as expected */
+      }
+      verified = true;
+    }
+  } catch (error) {
+    if (!verified) {
+      try {
+        renameSync(reclaimDir, lock);
+      } catch {
+        /* best effort restore */
+      }
+    }
+    throw error;
+  }
+  try {
+    unlinkSync(movedOwnerFile);
   } catch (error) {
     if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
   }
-  rmdirSync(lock);
+  rmdirSync(reclaimDir);
   return {
     reclaimed: true,
     reason:

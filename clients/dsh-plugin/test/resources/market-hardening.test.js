@@ -113,6 +113,7 @@ test('host-lock inspect/reclaim protects active locks, reclaims boot-changed sta
     assert.equal(refused.reclaimed, false);
     assert.equal(refused.reason, 'lock_active');
 
+    assert.equal(Object.isFrozen(lock.owner), true);
     ticks += 20000;
     lock.renew();
     ticks += 20000;
@@ -121,6 +122,27 @@ test('host-lock inspect/reclaim protects active locks, reclaims boot-changed sta
 
     const lockDir = join(dir, 'auriga', 'guardian', 'host.lock.d');
     mkdirSync(lockDir, { recursive: true });
+    writeFileSync(
+      join(lockDir, 'owner.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        lockId: '00000000-0000-4000-8000-000000000002',
+        role: 'E',
+        pid: 999999,
+        processStartedAt: '2026-12-06T00:00:00.000Z',
+        createdAt: '2026-12-06T00:00:00.000Z',
+        bootId: bootA,
+        monotonicMillis: 1000,
+        leaseDurationMillis: 30000,
+      }),
+    );
+    const blockedForeign = reclaimStaleHostLock(dir, () => ({
+      bootId: bootA,
+      monotonicMillis: 50000,
+    }));
+    assert.equal(blockedForeign.reclaimed, false);
+    assert.equal(blockedForeign.reason, 'foreign_role_active_boot');
+
     writeFileSync(
       join(lockDir, 'owner.json'),
       JSON.stringify({

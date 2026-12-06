@@ -864,8 +864,10 @@ function finish(root) {
           .map((name) => {
             const full = join(backupRoot, name);
             try {
-              const st = statSync(full);
-              return st.isDirectory() ? { full, mtimeMs: st.mtimeMs } : null;
+              const st = lstatSync(full);
+              return !st.isSymbolicLink() && st.isDirectory()
+                ? { full, mtimeMs: st.mtimeMs }
+                : null;
             } catch {
               return null;
             }

@@ -2433,10 +2433,14 @@ export function catalogService(options) {
           assertLocalPath(home);
         } catch (error) {
           localPathOk = false;
-          localPathReason =
-            error instanceof Error
-              ? error.message.slice(0, 80)
-              : 'invalid_path';
+          const msg = error instanceof Error ? error.message : '';
+          localPathReason = msg.includes('link')
+            ? 'path_link'
+            : msg.includes('alias')
+              ? 'path_alias'
+              : msg.includes('local') || msg.includes('NTFS')
+                ? 'non_local_path'
+                : 'path_unavailable';
         }
       }
       let bootIdAvailable = false;
@@ -2500,7 +2504,23 @@ export function catalogService(options) {
       let privateLock = /** @type {any} */ ({ occupied: false, stale: false });
       if (!cloud && home) {
         try {
-          hostLock = inspectHostLock(home);
+          const rawLock = inspectHostLock(home);
+          hostLock = {
+            occupied: rawLock.occupied === true,
+            stale: rawLock.stale === true,
+            ...(rawLock.expired !== undefined
+              ? { expired: rawLock.expired }
+              : {}),
+            ...(rawLock.bootMatch !== undefined
+              ? { bootMatch: rawLock.bootMatch }
+              : {}),
+            ...(rawLock.ageMillis !== undefined
+              ? { ageMillis: rawLock.ageMillis }
+              : {}),
+            ...(rawLock.corrupt ? { corrupt: true } : {}),
+            ...(rawLock.missingOwner ? { missingOwner: true } : {}),
+            ...(rawLock.owner?.role ? { role: rawLock.owner.role } : {}),
+          };
         } catch {
           hostLock = { occupied: false, error: true };
         }
@@ -2606,152 +2626,164 @@ export function catalogService(options) {
     /** Controlled self-healing actions; never bypasses trust or signature checks.
      * @param {'reclaim_stale_lock'|'clean_orphans'|'refresh_trust_and_sync'|'clear_stale_failures'} action */
     async repair(action) {
-      const started = performance.now();
-      const home = options.home;
-      if (action === 'reclaim_stale_lock') {
-        if (cloud || !home)
-          return { action, ok: true, changed: false, detail: 'cloud_mode' };
-        const hostResult = reclaimStaleHostLock(home);
-        let privateReclaimed = false;
-        const pLock = join(home, 'auriga', 'private-skills', 'write.lock.d');
-        try {
-          const info = lstatSync(pLock);
-          if (
-            info.isDirectory() &&
-            !info.isSymbolicLink() &&
-            Date.now() - info.mtimeMs > 120000
-          ) {
-            rmdirSync(pLock);
-            privateReclaimed = true;
+      api.check();
+      return serial(async () => {
+        api.check();
+        const started = performance.now();
+        const home = options.home;
+        if (action === 'reclaim_stale_lock') {
+          if (cloud || !home)
+            return { action, ok: true, changed: false, detail: 'cloud_mode' };
+          const hostResult = reclaimStaleHostLock(home);
+          let privateReclaimed = false;
+          const pLock = join(home, 'auriga', 'private-skills', 'write.lock.d');
+          try {
+            assertLocalPath(pLock);
+            const info = lstatSync(pLock);
+            if (
+              info.isDirectory() &&
+              !info.isSymbolicLink() &&
+              Date.now() - info.mtimeMs > 120000
+            ) {
+              rmdirSync(pLock);
+              privateReclaimed = true;
+            }
+          } catch {
+            /* ignore */
           }
-        } catch {
-          /* ignore */
+          const changed = hostResult.reclaimed || privateReclaimed;
+          recordResourceAudit({
+            operation: 'repair:reclaim_stale_lock',
+            stage: 'storage',
+            status: 'ok',
+            durationMs: performance.now() - started,
+          });
+          return {
+            action,
+            ok: true,
+            changed,
+            hostLockReclaimed: hostResult.reclaimed,
+            hostLockReason: hostResult.reason,
+            privateLockReclaimed: privateReclaimed,
+          };
         }
-        const changed = hostResult.reclaimed || privateReclaimed;
-        recordResourceAudit({
-          operation: 'repair:reclaim_stale_lock',
-          stage: 'storage',
-          status: 'ok',
-          durationMs: performance.now() - started,
-        });
-        return {
-          action,
-          ok: true,
-          changed,
-          hostLockReclaimed: hostResult.reclaimed,
-          hostLockReason: hostResult.reason,
-          privateLockReclaimed: privateReclaimed,
-        };
-      }
-      if (action === 'clean_orphans') {
-        if (cloud || !home)
-          return { action, ok: true, changed: false, removed: 0 };
-        const cutoff = Date.now() - 10 * 60 * 1000;
-        let removed = 0;
-        const sweepDir = async (
-          /** @type {string} */ dir,
-          /** @type {(name:string)=>boolean} */ match,
-        ) => {
-          if (!existsSync(dir)) return;
-          for (const name of readdirSync(dir)) {
-            if (!match(name)) continue;
-            const full = join(dir, name);
-            try {
-              const st = lstatSync(full);
-              if (st.isSymbolicLink() || st.mtimeMs > cutoff) continue;
-              await rm(full, {
-                recursive: true,
-                force: true,
-                maxRetries: 3,
-                retryDelay: 50,
-              });
-              removed++;
-            } catch {
-              /* ignore individual busy entries */
+        if (action === 'clean_orphans') {
+          if (cloud || !home)
+            return { action, ok: true, changed: false, removed: 0 };
+          const cutoff = Date.now() - 10 * 60 * 1000;
+          let removed = 0;
+          const sweepDir = async (
+            /** @type {string} */ dir,
+            /** @type {(name:string)=>boolean} */ match,
+          ) => {
+            if (!existsSync(dir)) return;
+            assertLocalPath(dir);
+            for (const name of readdirSync(dir)) {
+              if (!match(name)) continue;
+              const full = join(dir, name);
+              try {
+                const st = lstatSync(full);
+                if (st.isSymbolicLink() || st.mtimeMs > cutoff) continue;
+                await rm(full, {
+                  recursive: true,
+                  force: true,
+                  maxRetries: 3,
+                  retryDelay: 50,
+                });
+                removed++;
+              } catch {
+                /* ignore individual busy entries */
+              }
+            }
+          };
+          if (installingPlugins.size === 0) {
+            await sweepDir(marketTarballRoot(), (n) =>
+              n.startsWith('auriga-plugin-'),
+            );
+          }
+          await sweepDir(
+            join(home, 'auriga', 'private-skills', 'temporary'),
+            (n) => n.endsWith('.recovered'),
+          );
+          recordResourceAudit({
+            operation: 'repair:clean_orphans',
+            stage: 'storage',
+            status: 'ok',
+            durationMs: performance.now() - started,
+          });
+          return { action, ok: true, changed: removed > 0, removed };
+        }
+        if (action === 'refresh_trust_and_sync') {
+          cachedTrust = undefined;
+          retryAfter = 0;
+          failures = 0;
+          nextRefresh = 0;
+          backoffBypassed = false;
+          busyRefreshes = 0;
+          invalidatePluginSync();
+          options.invalidateInventory?.();
+          options.pluginHost?.invalidate?.();
+          let trustReloaded = false;
+          try {
+            await trust();
+            trustReloaded = true;
+          } catch {
+            trustReloaded = false;
+          }
+          recordResourceAudit({
+            operation: 'repair:refresh_trust_and_sync',
+            stage: 'trust_roots',
+            status: trustReloaded ? 'ok' : 'error',
+            ...(trustReloaded ? {} : { reason: 'trust_roots_invalid' }),
+            durationMs: performance.now() - started,
+          });
+          return { action, ok: true, changed: true, trustReloaded };
+        }
+        if (action === 'clear_stale_failures') {
+          if (cloud || !home)
+            return { action, ok: true, changed: false, cleared: 0 };
+          let cleared = 0;
+          const failDir = join(
+            home,
+            'auriga',
+            'resources',
+            who.tenantId,
+            who.ownerId,
+            who.hostId,
+            'skills',
+            'plugin-installations',
+          );
+          if (existsSync(failDir)) {
+            assertLocalPath(failDir);
+            for (const name of readdirSync(failDir)) {
+              if (!name.endsWith('.failure')) continue;
+              const full = join(failDir, name);
+              try {
+                const st = lstatSync(full);
+                if (st.isSymbolicLink() || !st.isFile()) continue;
+                await rm(full, {
+                  force: true,
+                  maxRetries: 3,
+                  retryDelay: 50,
+                });
+                cleared++;
+              } catch {
+                /* ignore */
+              }
             }
           }
-        };
-        await sweepDir(marketTarballRoot(), (n) =>
-          n.startsWith('auriga-plugin-'),
-        );
-        await sweepDir(
-          join(home, 'auriga', 'private-skills', 'temporary'),
-          (n) => n.endsWith('.recovered'),
-        );
-        recordResourceAudit({
-          operation: 'repair:clean_orphans',
-          stage: 'storage',
-          status: 'ok',
-          durationMs: performance.now() - started,
-        });
-        return { action, ok: true, changed: removed > 0, removed };
-      }
-      if (action === 'refresh_trust_and_sync') {
-        cachedTrust = undefined;
-        retryAfter = 0;
-        failures = 0;
-        nextRefresh = 0;
-        backoffBypassed = false;
-        busyRefreshes = 0;
-        invalidatePluginSync();
-        options.invalidateInventory?.();
-        options.pluginHost?.invalidate?.();
-        let trustReloaded = false;
-        try {
-          await trust();
-          trustReloaded = true;
-        } catch {
-          trustReloaded = false;
+          invalidatePluginSync();
+          options.invalidateInventory?.();
+          recordResourceAudit({
+            operation: 'repair:clear_stale_failures',
+            stage: 'plugin',
+            status: 'ok',
+            durationMs: performance.now() - started,
+          });
+          return { action, ok: true, changed: cleared > 0, cleared };
         }
-        recordResourceAudit({
-          operation: 'repair:refresh_trust_and_sync',
-          stage: 'trust_roots',
-          status: trustReloaded ? 'ok' : 'error',
-          ...(trustReloaded ? {} : { reason: 'trust_roots_invalid' }),
-          durationMs: performance.now() - started,
-        });
-        return { action, ok: true, changed: true, trustReloaded };
-      }
-      if (action === 'clear_stale_failures') {
-        if (cloud || !home)
-          return { action, ok: true, changed: false, cleared: 0 };
-        let cleared = 0;
-        const failDir = join(
-          home,
-          'auriga',
-          'resources',
-          who.tenantId,
-          who.ownerId,
-          who.hostId,
-          'skills',
-          'plugin-installations',
-        );
-        if (existsSync(failDir)) {
-          for (const name of readdirSync(failDir)) {
-            if (!name.endsWith('.failure')) continue;
-            try {
-              await rm(join(failDir, name), {
-                force: true,
-                maxRetries: 3,
-                retryDelay: 50,
-              });
-              cleared++;
-            } catch {
-              /* ignore */
-            }
-          }
-        }
-        invalidatePluginSync();
-        options.invalidateInventory?.();
-        recordResourceAudit({
-          operation: 'repair:clear_stale_failures',
-          stage: 'plugin',
-          status: 'ok',
-          durationMs: performance.now() - started,
-        });
-        return { action, ok: true, changed: cleared > 0, cleared };
-      }
-      refuse('common.validation_failed');
+        refuse('common.validation_failed');
+      });
     },
   };
 }
