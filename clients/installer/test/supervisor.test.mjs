@@ -544,9 +544,12 @@ test('expired authorizedLedger in private_only does not block fresh online recov
     'lease_expired',
   );
 
-  // Re-install a fresh signed online skill while the expired authorizedLedger
-  // still exists on disk. Guardian must verify the new snapshot instead of
-  // failing on the expired authorizedLedger.
+  // Simulate an older client leaving an expired authorizedLedger behind on disk
+  // while already in private_only, then re-install a fresh signed online skill.
+  // Guardian must verify the new snapshot, clear the legacy expired
+  // authorizedLedger on activation, and stay active after commit().
+  durableJson(supervisor.authorizedLedger, f1.ledger);
+  assert(existsSync(supervisor.authorizedLedger));
   stopped = true;
   const f2 = resourceFixture(home, now, 3600000);
   supervisor.trust = f2.trust;
@@ -602,4 +605,67 @@ test('expired authorizedLedger in private_only does not block fresh online recov
   );
   assert.equal(supervisor.guardian.read().guardian.state, 'active');
   assert.equal(existsSync(rejectionFile), false);
+  // Stale expired authorizedLedger must be removed once recovery activates from cleared view.
+  assert.equal(existsSync(supervisor.authorizedLedger), false);
+
+  // Simulate commit() moving staged skill into skills-active/current and marking pending_restart.
+  const activeSkillDir = join(
+    home,
+    'auriga/skills-active/current/example-resource',
+  );
+  mkdirSync(activeSkillDir, { recursive: true });
+  cpSync(staging, activeSkillDir, { recursive: true });
+  const pkg = f2.ledger.installations[0].resource.identity;
+  const receiptDir = join(f2.directory, 'receipts', pkg.packageId);
+  mkdirSync(receiptDir, { recursive: true });
+  durableJson(join(receiptDir, `${pkg.versionId}.json`), {
+    schemaVersion: 1,
+    tenantId: f2.ledger.tenantId,
+    ownerId: f2.ledger.ownerId,
+    hostId: f2.ledger.hostId,
+    recordType: 'installation',
+    writer: 'plugin',
+    receiptId: id(6),
+    resource: f2.ledger.installations[0].resource,
+    installationRevision: f2.ledger.installations[0].installationRevision,
+    selectionRevision: 2,
+    generation: 2,
+    recordedAt: new Date(now).toISOString(),
+  });
+  f2.ledger.revision = 3;
+  f2.ledger.installations[0].state = 'pending_restart';
+  durableJson(join(f2.directory, 'ledger.json'), f2.ledger);
+  durableJson(join(f2.directory, 'transactions', `${txId}.json`), {
+    schemaVersion: 1,
+    transactionId: txId,
+    tenantId: f2.ledger.tenantId,
+    ownerId: f2.ledger.ownerId,
+    hostId: f2.ledger.hostId,
+    writer: 'plugin',
+    operation: 'install',
+    phase: 'committed',
+    expectedLedgerRevision: 2,
+    selectionRevision: 2,
+    generation: 2,
+    receiptId: id(6),
+    recordedAt: new Date(now).toISOString(),
+  });
+
+  // Post-commit reconcile must remain active and persist the fresh authorizedLedger
+  // instead of crashing on a stale expired authorizedLedger.
+  stopped = false;
+  now += 5000;
+  mono += 5000;
+  const postCommit = await supervisor.reconcile();
+  assert.equal(
+    postCommit.active,
+    true,
+    `unexpected post-commit privateReason: ${supervisor.privateReason}`,
+  );
+  assert.equal(supervisor.guardian.read().guardian.state, 'active');
+  assert(existsSync(supervisor.authorizedLedger));
+  assert.equal(
+    JSON.parse(readFileSync(supervisor.authorizedLedger, 'utf8')).revision,
+    3,
+  );
 });

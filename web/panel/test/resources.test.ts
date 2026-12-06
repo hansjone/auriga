@@ -518,7 +518,7 @@ it('skips the queued market follow-up after switching to My resources', async ()
   }
 });
 
-it('keeps a profile plugin residue off My resources and fences installation from the market summary', async () => {
+it('keeps a profile plugin residue off My resources and falls back to Install on the market summary', async () => {
   const f = desktopFixture();
   Object.assign(f.pack, { packageName: '@example/npm-original' });
   const native = {
@@ -536,8 +536,8 @@ it('keeps a profile plugin residue off My resources and fences installation from
     },
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
-  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
-  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+  expect(w.get('.resource-card-action').text()).toBe('Install');
+  expect(w.get('.resource-card-action').element.disabled).toBe(false);
   await click(w, 'My resources');
   expect(w.find('.resource-card').exists()).toBe(false);
 });
@@ -807,12 +807,13 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   wrappers.push(w);
   await flushPromises();
   expect(w.findAll('article.resource-card')).toHaveLength(12);
-  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe('Install');
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(pages).toEqual([1]);
   await click(w, 'Skills');
   expect(w.findAll('article.resource-card')).toHaveLength(12);
   expect(w.get('.resource-card').text()).toContain('Resource 1');
+  expect(w.get('.resource-card-action').text()).toBe('Install');
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
   expect(pages).toEqual([1, 1]);
   release(json({ identity: desktopOwner, items: [] }));
@@ -1176,7 +1177,7 @@ it.each([
   [undefined, 'available', 'Installed · Version unconfirmed'],
   ['dev', 'available', 'Installed · Local version dev'],
   ['01.2.0', 'available', 'Installed · Local version 01.2.0'],
-  ['1.2.0', 'unknown', 'Status unconfirmed'],
+  ['1.2.0', 'unknown', 'Install'],
   ['1.2.0', 'available', 'Installed · Local version 1.2.0', 'draft'],
 ])(
   'checks signed CNMS identity without writing: %s/%s → %s',
@@ -1244,8 +1245,8 @@ it.each([
       expect(w.find('.resource-update-help').exists()).toBe(false);
       const action = w.get('.resource-card-action');
       expect(action.text()).toBe(label);
-      expect(action.element.disabled).toBe(true);
-      action.element.click();
+      expect(action.element.disabled).toBe(label !== 'Install');
+      if (label !== 'Install') action.element.click();
     }
     await w.get('.resource-card').trigger('click');
     await flushPromises();
@@ -1253,7 +1254,9 @@ it.each([
       w.find('.resource-detail-actions .resource-update-help').exists(),
     ).toBe(newer);
     await click(w, 'Versions');
-    expect(w.find('.resource-version-install').exists()).toBe(false);
+    expect(w.find('.resource-version-install').exists()).toBe(
+      label === 'Install',
+    );
     const versionActions = w.get('.resource-version-row-actions');
     expect(versionActions.text()).toContain(label);
     expect(
@@ -1270,7 +1273,7 @@ it.each([
 
 it.each([
   ['@other/cnms-file-assistant', 'Install'],
-  [undefined, 'Status unconfirmed'],
+  [undefined, 'Install'],
 ])(
   'does not infer CNMS ownership from a basename: %s',
   async (manifestName, expected) => {
@@ -1314,7 +1317,7 @@ it.each([
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
     expect(w.get('.resource-card-action').text()).toBe(expected);
-    expect(w.get('.resource-card-action').element.disabled).toBe(!manifestName);
+    expect(w.get('.resource-card-action').element.disabled).toBe(false);
     expect(fetch.mock.calls.some(([path]) => path === 'catalog/actions')).toBe(
       false,
     );
@@ -1836,9 +1839,7 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
   expect(w.text()).toContain(f.pack.name);
   expect(w.text()).not.toContain(refreshedName);
   expect(w.find('[role="alert"]').exists()).toBe(false);
-  expect(
-    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
-  ).toBe(true); // Already installed at this version, not a redundant update.
+  expect(w.get('.resource-card-action').text()).toBe('Install');
   expect(f.requests.every(({ path }) => path !== 'catalog/actions')).toBe(true);
 });
 
@@ -1924,7 +1925,7 @@ it('preserves card nodes and focus through an unchanged background refresh', asy
   expect(w.get('.cards').element).toBe(cards);
   expect(w.get('.resource-card-action').element).toBe(action);
   expect(cards.scrollTop).toBe(73);
-  expect(action.disabled).toBe(true); // Same installed version remains fenced.
+  expect(action.textContent).toBe('Install');
 });
 
 it('retains the complete market read-only when background reconciliation is busy', async () => {
@@ -1984,7 +1985,7 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await flushPromises();
     expect(w.find('.resource-read-notice').exists()).toBe(false);
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+    expect(w.get('.resource-card-action').text()).toBe('Install');
     expect(f.requests.some(({ path }) => path === 'catalog/actions')).toBe(
       false,
     );
@@ -1999,9 +2000,9 @@ it('offers a working retry after background busy recovery is exhausted', async (
 });
 
 it.each([
-  ['applied', 'Status unconfirmed'],
-  ['disabled', 'Status unconfirmed'],
-  ['overridden', 'Status unconfirmed'],
+  ['applied', 'Install'],
+  ['disabled', 'Install'],
+  ['overridden', 'Install'],
 ])(
   'labels same-version %s without offering an update',
   async (state, label) => {
@@ -2013,16 +2014,16 @@ it.each([
     expect(w.get('.resource-card-action').text()).toBe(label);
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
-    ).toBe(true);
+    ).toBe(false);
   },
 );
 
 it.each([
-  ['0.9.0', 'Status unconfirmed'],
-  ['1.0.0', 'Status unconfirmed'],
-  ['2.0.0', 'Status unconfirmed'],
-  ['unknown', 'Status unconfirmed'],
-  ['1.0.0-rc.10', 'Status unconfirmed'],
+  ['0.9.0', 'Install'],
+  ['1.0.0', 'Install'],
+  ['2.0.0', 'Install'],
+  ['unknown', 'Install'],
+  ['1.0.0-rc.10', 'Install'],
 ])(
   'never offers update or version switching for installed %s',
   async (current, label) => {
@@ -2046,7 +2047,7 @@ it.each(['DISABLED', 'REMOVED'])(
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+    expect(w.get('.resource-card-action').text()).toBe('Restart DSH required');
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -2092,7 +2093,9 @@ it('shows an installed restart-required result without offering another install'
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Installed · restart DSH required',
+  );
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -2308,9 +2311,11 @@ it.each([
         w
           .findAll('button')
           .some((button) =>
-            ['Update', 'Install', 'Install this exact version'].includes(
-              button.text(),
-            ),
+            (scenario === 'missing availability' ||
+            scenario === 'unknown inventory'
+              ? ['Update']
+              : ['Update', 'Install', 'Install this exact version']
+            ).includes(button.text()),
           ),
       ).toBe(false);
     check();
@@ -2349,7 +2354,7 @@ it('does not label an uncompleted plugin installation as an update', async () =>
   const w = await render('plugin', f.fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe('Status unconfirmed');
+  expect(w.get('.resource-card-action').text()).toBe('Installing…');
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -2664,9 +2669,7 @@ for (const kind of ['plugin', 'skill'] as const)
         action: 'install',
       });
       expect(r.init?.headers).toMatchObject({ 'x-auriga-catalog': '1' });
-      expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Status unconfirmed' : 'Installing…',
-      );
+      expect(w.get('.resource-card-action').text()).toBe('Installing…');
       expect(w.text()).not.toContain('Select version');
     });
     it('shows list metadata without old levels or version picker', async () => {
@@ -2677,9 +2680,7 @@ for (const kind of ['plugin', 'skill'] as const)
       expect(w.text()).not.toContain('Select version');
       expect(w.text()).not.toContain('Not installed');
       expect(w.text()).not.toContain('未安装');
-      expect(w.get('.resource-card-action').text()).toBe(
-        kind === 'plugin' ? 'Status unconfirmed' : 'Installing…',
-      );
+      expect(w.get('.resource-card-action').text()).toBe('Installing…');
     });
     it.each(['required', 'default', 'optional'])(
       'enforces %s controls',
@@ -2946,15 +2947,9 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
         : f.fetch(path, init),
     );
     const button = w.get('.resource-card-action');
-    expect(button.text()).toBe(
-      state === 'installed'
-        ? 'Installed'
-        : state === 'not_installed'
-          ? 'Install'
-          : 'Status unconfirmed',
-    );
+    expect(button.text()).toBe(state === 'installed' ? 'Installed' : 'Install');
     expect((button.element as HTMLButtonElement).disabled).toBe(
-      state !== 'not_installed',
+      state === 'installed',
     );
     await w.get('.resource-card').trigger('click');
     await flushPromises();
@@ -2963,7 +2958,7 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
       w
         .findAll('button')
         .some((b) => b.text() === 'Install this exact version'),
-    ).toBe(state === 'not_installed');
+    ).toBe(state !== 'installed');
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
     await click(w, 'My resources');
     expect(w.text()).toContain(
@@ -2999,7 +2994,7 @@ it.each([
   {
     state: 'removed',
     observation: undefined,
-    label: 'Status unconfirmed',
+    label: 'Install',
   },
 ])(
   'uses native version/status and never offers lifecycle writes: $label',
@@ -3019,7 +3014,7 @@ it.each([
     expect(w.get('.resource-card-action').text()).toBe(label);
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
-    ).toBe(true);
+    ).toBe(label !== 'Install');
     await click(w, 'My resources');
     expect(w.get('.resource-version-label').text()).toBe(
       observation?.version ?? '—',
@@ -3146,4 +3141,82 @@ it('shows the new vote immediately and reloads the current server order after a 
     finish();
     catalog.dispose();
   }
+});
+
+it('keeps plugin Retry clickable when state is failed without pluginFailure or known observation', async () => {
+  const f = desktopFixture();
+  f.row.state = 'failed';
+  const w = await render(
+    'plugin',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [{ ...f.row, pluginObservation: { state: 'unknown' } }],
+              localInventory: { plugins: 'unknown', skills: 'available' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Retry');
+  expect((action.element as HTMLButtonElement).disabled).toBe(false);
+  await action.trigger('click');
+  await flushPromises();
+  expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(true);
+});
+
+it('keeps already-installed plugin fenced when native localInventory is unknown (no dead Install click)', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  const w = await render(
+    'plugin',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [
+                {
+                  ...f.row,
+                  pluginObservation: {
+                    state: 'installed',
+                    installed: true,
+                    enabled: true,
+                    version: f.version.version,
+                  },
+                },
+              ],
+              localInventory: { plugins: 'unknown', skills: 'available' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Installed');
+  expect((action.element as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('falls back to Install for skills when local skill inventory is unknown', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  const w = await render(
+    'skill',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [],
+              localInventory: { plugins: 'available', skills: 'unknown' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Install');
+  expect((action.element as HTMLButtonElement).disabled).toBe(false);
 });

@@ -1161,6 +1161,10 @@ test('刷新后下载进度可见并可取消，强制更新不能关闭检查�
     const tree = fixture.render();
     assert.match(text(tree), /最低可用版本/);
     assert.match(text(tree), /1.0 \/ 2.0 MiB/);
+    assert.doesNotMatch(
+      text(tree),
+      /新版本已在后台准备好|restart Auriga DSH|close Auriga DSH/,
+    );
     assert.equal(
       nodes(tree).find((n) => n.type === 'progress').props.value,
       1048576,

@@ -323,6 +323,14 @@ export class Supervisor {
       // Best-effort cleanup of advisory diagnostic sidecar.
     }
   }
+  clearAuthorizedLedger() {
+    try {
+      assertLocalPath(this.authorizedLedger);
+      if (existsSync(this.authorizedLedger)) unlinkSync(this.authorizedLedger);
+    } catch {
+      // Best-effort cleanup of stale authorized ledger after view isolation.
+    }
+  }
   async prepareForUpdate() {
     await this.recoverLock();
     // Updates need exclusive, stopped writers, not successful plugin maintenance.
@@ -342,8 +350,11 @@ export class Supervisor {
         observeLedgers(this.home, { needsTransactions: () => false }).some(
           (s) => s.ledger.installations.some(sharedSkillEnabled),
         ))
-    )
+    ) {
       await this.guardian.disable('verification_failed');
+      this.activeExpected = undefined;
+      this.clearAuthorizedLedger();
+    }
     await this.reconcile(true);
   }
   async reconcile(startup = false) {
@@ -370,6 +381,7 @@ export class Supervisor {
             await this.recoverLock();
             await this.guardian.disable('lease_expired');
             this.activeExpected = undefined;
+            this.clearAuthorizedLedger();
             this.privateOnly = true;
             this.writeRejectionNotice(new Error('lease_expired'));
             return { privateOnly: true, restart: true };
@@ -422,6 +434,7 @@ export class Supervisor {
         if (!old) throw error;
         await this.guardian.disable('verification_failed');
         this.activeExpected = undefined;
+        this.clearAuthorizedLedger();
         this.privateOnly = true;
         this.writeRejectionNotice(error);
         return { privateOnly: true };
@@ -472,6 +485,7 @@ export class Supervisor {
           const disableReason = current ? 'identity_changed' : 'revoked';
           await this.guardian.disable(disableReason);
           this.activeExpected = undefined;
+          this.clearAuthorizedLedger();
           this.writeRejectionNotice(new Error(disableReason));
           restart = true;
         }
@@ -503,6 +517,8 @@ export class Supervisor {
       if (old?.guardian.state === 'active' || !this.guardian.cleared()) {
         if (!old) throw new Error('unowned shared view; startup blocked');
         await this.guardian.disable('identity_changed');
+        this.activeExpected = undefined;
+        this.clearAuthorizedLedger();
       }
       this.privateOnly = Boolean(old);
       return { privateOnly: true };
@@ -781,8 +797,10 @@ export class Supervisor {
           )
             durableJson(this.authorizedLedger, candidate.ledger);
           this.activeExpected = verified.expected;
-        } else if (!this.activeExpected && this.guardian.cleared())
-          this.activeExpected = verified.expected;
+        } else if (this.guardian.cleared()) {
+          this.clearAuthorizedLedger();
+          this.activeExpected ??= verified.expected;
+        }
         this.lastState = state;
       });
       this.privateOnly = false;
@@ -831,6 +849,7 @@ export class Supervisor {
           : 'verification_failed',
       );
       this.activeExpected = undefined;
+      this.clearAuthorizedLedger();
       this.privateOnly = true;
       this.writeRejectionNotice(error);
       return { privateOnly: true, restart: true };

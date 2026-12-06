@@ -1411,8 +1411,8 @@ export function createSettingsView(
               ? `v${desktop.pendingVersion} · ${t.awaitingInstall}`
               : t.awaitingInstall,
           }),
-        (availableVersion || downloading || restartRequired) &&
-          h(SettingStatus, null, t.updateRestart),
+        // Only after desktop-pending exists; available/downloading must not claim ready.
+        restartRequired && h(SettingStatus, null, t.updateRestart),
       ),
       h(
         SettingsCard,
