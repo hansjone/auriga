@@ -947,8 +947,8 @@ sealed class TrayApp : ApplicationContext
         UpdateMenu();
     }
 
-    /// Wait briefly for the local loopback DSH web server to serve a non-empty 200
-    /// response before launching the browser, avoiding blank pages right after restart.
+    /// Wait briefly for the local loopback DSH web server to accept HTTP requests
+    /// (any 2xx/3xx/4xx response) before launching the browser, avoiding blank pages right after restart.
     void WaitForDshReady(string targetUrl, Process mine, int maxWaitMs)
     {
         Uri parsed;
@@ -978,9 +978,14 @@ sealed class TrayApp : ApplicationContext
             {
                 if (we.Response != null)
                 {
+                    var errResp = we.Response as HttpWebResponse;
+                    bool ready = errResp != null && (int)errResp.StatusCode >= 200 && (int)errResp.StatusCode < 500;
                     we.Response.Close();
-                    Thread.Sleep(250);
-                    return;
+                    if (ready)
+                    {
+                        Thread.Sleep(250);
+                        return;
+                    }
                 }
             }
             catch (Exception) { }

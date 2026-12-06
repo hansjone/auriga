@@ -544,9 +544,12 @@ test('expired authorizedLedger in private_only does not block fresh online recov
     'lease_expired',
   );
 
-  // Re-install a fresh signed online skill while the expired authorizedLedger
-  // still exists on disk. Guardian must verify the new snapshot instead of
-  // failing on the expired authorizedLedger.
+  // Simulate an older client leaving an expired authorizedLedger behind on disk
+  // while already in private_only, then re-install a fresh signed online skill.
+  // Guardian must verify the new snapshot, clear the legacy expired
+  // authorizedLedger on activation, and stay active after commit().
+  durableJson(supervisor.authorizedLedger, f1.ledger);
+  assert(existsSync(supervisor.authorizedLedger));
   stopped = true;
   const f2 = resourceFixture(home, now, 3600000);
   supervisor.trust = f2.trust;

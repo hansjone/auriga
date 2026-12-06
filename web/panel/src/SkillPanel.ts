@@ -2283,16 +2283,26 @@ export class SkillPanel {
       )
     )
       return undefined;
+    const nativeObserved = this.nativeObservation(pack, version);
     const observed =
-      this.nativeObservation(pack, version) ?? row?.pluginObservation;
+      nativeObserved && nativeObserved.state !== 'unknown'
+        ? nativeObserved
+        : (row?.pluginObservation ?? nativeObserved);
     if (observed?.state !== 'installed') {
-      if (row?.state === 'pending_restart')
+      if (row?.state === 'pending_restart') {
+        const desired =
+          row.resource.desiredState ??
+          (row.resource.enabled ? 'ENABLED' : 'DISABLED');
         return {
-          label: this.text(
-            '已安装，待重启 DSH',
-            'Installed · restart DSH required',
-          ),
+          label:
+            desired === 'ENABLED'
+              ? this.text(
+                  '已安装，待重启 DSH',
+                  'Installed · restart DSH required',
+                )
+              : this.text('待重启 DSH 生效', 'Restart DSH required'),
         };
+      }
       return undefined;
     }
     const target = version?.version ?? pack.market?.version;

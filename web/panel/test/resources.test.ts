@@ -518,7 +518,7 @@ it('skips the queued market follow-up after switching to My resources', async ()
   }
 });
 
-it('keeps a profile plugin residue off My resources and fences installation from the market summary', async () => {
+it('keeps a profile plugin residue off My resources and falls back to Install on the market summary', async () => {
   const f = desktopFixture();
   Object.assign(f.pack, { packageName: '@example/npm-original' });
   const native = {
@@ -2047,9 +2047,7 @@ it.each(['DISABLED', 'REMOVED'])(
     const w = await render('plugin', f.fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
     });
-    expect(w.get('.resource-card-action').text()).toBe(
-      'Installed · restart DSH required',
-    );
+    expect(w.get('.resource-card-action').text()).toBe('Restart DSH required');
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -3168,6 +3166,38 @@ it('keeps plugin Retry clickable when state is failed without pluginFailure or k
   await action.trigger('click');
   await flushPromises();
   expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(true);
+});
+
+it('keeps already-installed plugin fenced when native localInventory is unknown (no dead Install click)', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  const w = await render(
+    'plugin',
+    (path, init) =>
+      path === 'catalog/installations'
+        ? Promise.resolve(
+            json({
+              identity: desktopOwner,
+              items: [
+                {
+                  ...f.row,
+                  pluginObservation: {
+                    state: 'installed',
+                    installed: true,
+                    enabled: true,
+                    version: f.version.version,
+                  },
+                },
+              ],
+              localInventory: { plugins: 'unknown', skills: 'available' },
+            }),
+          )
+        : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Installed');
+  expect((action.element as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('falls back to Install for skills when local skill inventory is unknown', async () => {
