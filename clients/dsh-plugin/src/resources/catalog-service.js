@@ -1178,6 +1178,7 @@ export function catalogService(options) {
             'resource.apply_failed',
             'plugin_install_disk_full',
             'storage',
+            `Insufficient disk space in ${tmpRoot}: free=${Math.round(freeBytes / (1024 * 1024))}MB, required=${Math.round(requiredBytes / (1024 * 1024))}MB`,
           );
         }
       } catch (error) {

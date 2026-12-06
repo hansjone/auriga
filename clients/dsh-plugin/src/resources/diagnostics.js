@@ -91,22 +91,36 @@ function extractNativeErrorDetail(outcome, thrown) {
     else if (msg) parts.push(msg);
     else if (header) parts.push(header);
   }
+  const pushUnique = (value) => {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    if (trimmed && !parts.some((existing) => existing.includes(trimmed))) {
+      parts.push(trimmed);
+    }
+  };
   const pkg = outcome?.packageResult;
   if (pkg && typeof pkg === 'object') {
-    const pkgParts = [
+    for (const p of [
       typeof pkg.kind === 'string' && pkg.kind
         ? `packageResult.kind=${pkg.kind}`
         : '',
-      typeof pkg.message === 'string' && pkg.message.trim()
-        ? pkg.message.trim()
-        : '',
-      typeof pkg.stderr === 'string' && pkg.stderr.trim()
-        ? pkg.stderr.trim()
-        : '',
-      typeof pkg.error === 'string' && pkg.error.trim() ? pkg.error.trim() : '',
-    ].filter(Boolean);
-    for (const p of pkgParts) {
-      if (!parts.some((existing) => existing.includes(p))) parts.push(p);
+      typeof pkg.message === 'string' ? pkg.message : '',
+      typeof pkg.stderr === 'string' ? pkg.stderr : '',
+      typeof pkg.error === 'string' ? pkg.error : '',
+    ]) {
+      pushUnique(p);
+    }
+  }
+  if (outcome && typeof outcome === 'object') {
+    for (const field of ['message', 'reason', 'stderr']) {
+      pushUnique(outcome[field]);
+    }
+    if (Array.isArray(outcome.errors)) {
+      for (const item of outcome.errors) {
+        if (typeof item === 'string') pushUnique(item);
+        else if (item && typeof item === 'object') {
+          pushUnique(item.message || item.error || item.code);
+        }
+      }
     }
   }
   if (!parts.length && outcome && typeof outcome === 'object') {
@@ -202,9 +216,16 @@ export function validPluginDiagnostic(value) {
   );
 }
 /** Local diagnostic reasons supplement existing contract error codes.
- * @param {string} code @param {string} reason @param {string} stage */
-export function resourceFailure(code, reason, stage) {
-  return Object.assign(new Error(code), { code, reason, stage });
+ * @param {string} code @param {string} reason @param {string} stage @param {string} [detail] */
+export function resourceFailure(code, reason, stage, detail) {
+  return Object.assign(new Error(code), {
+    code,
+    reason,
+    stage,
+    ...(typeof detail === 'string' && detail.trim()
+      ? { detail: detail.trim() }
+      : {}),
+  });
 }
 const verificationRuleReasons = new Map([
   ['release_expired', 'release_expired'],

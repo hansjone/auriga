@@ -366,3 +366,82 @@ it('shows failed status and error for components with fiberPhase=failed', async 
   const dot = wrapper.get('.native-plugin-dot').element as HTMLElement;
   expect(dot.dataset.state).toBe('failed');
 });
+
+it('falls back to live native component errors in the top failure alert when persisted pluginFailure has no detail', async () => {
+  const inspect = vi.fn(async (name: string) => ({
+    name,
+    version: '1.5.5',
+    enabled: true,
+    installed: true,
+    error: 'bundle activation error',
+    components: [
+      {
+        entryId: 'entry-1',
+        moduleName: name,
+        title: 'CNMS Helper',
+        enabled: true,
+        fiberPhase: 'failed',
+        error: 'JsonSchemaError: unsupported JSON schema',
+      },
+    ],
+  }));
+  const nativePluginManager = {
+    inspect,
+    setBundleEnabled: vi.fn(),
+    setPluginEnabled: vi.fn(),
+    removeBundle: vi.fn(),
+  } satisfies NativePluginManager;
+  const failedRow = {
+    ...installation(packA.id, id(4), '@example/a'),
+    state: 'failed',
+    pluginFailure: {
+      reason: 'apply_failed',
+      stage: 'plugin',
+      trace_id: 'd55628522df844dd88c74ca4999bd877',
+    },
+  };
+  const fetch = vi.fn(async (path: string) => {
+    if (path === 'catalog/installations')
+      return Response.json({
+        items: [failedRow],
+        sharedAvailable: true,
+        identity: { ownerId: id(3), tenantId: id(1) },
+      });
+    if (path.includes('/versions?'))
+      return Response.json({
+        items: [versionFor(packA, id(4), '@example/a')],
+      });
+    if (path.includes('catalog/packages')) {
+      if (path.includes('kind=skill'))
+        return Response.json(
+          path.includes('page=') ? { items: [], total: 0 } : { items: [] },
+        );
+      return Response.json(
+        path.includes('page=')
+          ? { items: [packA], total: 1 }
+          : { items: [packA] },
+      );
+    }
+    return Response.json({});
+  });
+  const wrapper = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'zh-CN',
+    fetch: fetch as PanelContext['fetch'],
+    catalogSession: { ownerId: id(3), generation: 'generation-1' },
+    nativePluginManager,
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  await openPack(wrapper, '插件甲');
+  const detailPre = wrapper.get('pre.native-plugin-error');
+  expect(detailPre.text()).toContain('bundle activation error');
+  expect(detailPre.text()).toContain(
+    'CNMS Helper: JsonSchemaError: unsupported JSON schema',
+  );
+  // bundle.error is already surfaced inside the top failure alert, so do not duplicate it as a standalone <p> above.
+  expect(
+    wrapper.findAll('p.native-plugin-error').map((n) => n.text()),
+  ).not.toContain('bundle activation error');
+});
