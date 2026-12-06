@@ -68,6 +68,16 @@ function trayRecord(line) {
   return undefined;
 }
 
+/** @param {unknown} value */
+export function diagnosticVersion(value) {
+  return typeof value === 'string' &&
+    /^v?\d{1,5}(?:\.\d{1,5}){1,3}(?:-(?:alpha|beta|rc|dev|preview|nightly)(?:[.-]?\d{1,8})?)?$/i.test(
+      value,
+    )
+    ? value
+    : undefined;
+}
+
 /** Retain native log records without redaction or truncation for full diagnostics.
  * @param {string} line @param {boolean} tray */
 export function redactBundleRecord(line, tray) {
