@@ -37,7 +37,7 @@ export function mergeSkillPatch(
   source,
   parse,
   dataHome,
-  { polling = false, existingOnly = false, _fallbackUsed = false } = {},
+  { polling = false, existingOnly = false } = {},
 ) {
   if (!isAbsolute(dataHome)) throw new Error('DSH_HOME must be absolute');
   const rows = parse(source) ?? [];
@@ -104,41 +104,6 @@ export function mergeSkillPatch(
               source.slice(end);
             return mergeSkillPatch(upgraded, parse, dataHome, { polling });
           }
-        }
-      }
-      // Fallback: semantics already proved identical to SHARED_ROW; insert
-      // watchUsePolling right after the unique `watch: true` inside the
-      // auriga-shared-skills block regardless of minor formatting/comments.
-      const newline = source.includes('\r\n') ? '\r\n' : '\n';
-      const anchor = source.indexOf('id: auriga-shared-skills');
-      if (
-        !_fallbackUsed &&
-        anchor >= 0 &&
-        source.lastIndexOf('id: auriga-shared-skills') === anchor
-      ) {
-        const afterAnchor = source.slice(anchor);
-        // Bound the search to the auriga-shared-skills item block only.
-        const nextItem = /\r?\n[ \t]{0,4}-[ \t]+(?:id:|insert:)/.exec(
-          afterAnchor.slice(1),
-        );
-        const blockSlice = nextItem
-          ? afterAnchor.slice(0, nextItem.index + 1)
-          : afterAnchor;
-        const match = /^([ \t]*)watch:\s*true[ \t]*(?:#[^\r\n]*)?$/m.exec(
-          blockSlice,
-        );
-        if (match && match.index !== undefined) {
-          const insertAt = anchor + match.index + match[0].length;
-          const upgraded =
-            source.slice(0, insertAt) +
-            newline +
-            match[1] +
-            'watchUsePolling: true' +
-            source.slice(insertAt);
-          return mergeSkillPatch(upgraded, parse, dataHome, {
-            polling,
-            _fallbackUsed: true,
-          });
         }
       }
     }

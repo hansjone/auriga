@@ -1,12 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import {
   findMaintenanceDiagnostic,
   pluginMaintenanceError,
   recentMaintenanceDiagnostics,
 } from '../runtime/plugin-maintenance-error.mjs';
-import { mergeSkillPatch, SHARED_ROW } from '../runtime/skill-config.mjs';
 import { Supervisor } from '../runtime/supervisor.mjs';
 
 test('plugin maintenance emits bounded diagnostics, never raw child output', () => {
@@ -36,35 +34,6 @@ test('plugin maintenance emits bounded diagnostics, never raw child output', () 
     assert.ok(!JSON.stringify(recorded).includes('SECRET'));
   }
   assert.ok(recentMaintenanceDiagnostics(10).length >= 4);
-});
-
-test('mergeSkillPatch upgrades shared provider with comments or whitespace variations', () => {
-  const commented = SHARED_ROW.replace('watch: true', 'watch: true # keep');
-  const parse = (src) => [
-    {
-      insert: [
-        {
-          id: 'auriga-shared-skills',
-          name: '@deepseek-ai/dsh-skill-filesystem',
-          config: {
-            providerName: 'auriga-shared',
-            includeDefaultRoots: false,
-            customSkillDirs: [
-              "process.getBuiltinModule('node:path').join(process.env.DSH_HOME, 'auriga', 'skills-active', 'current')",
-            ],
-            watch: true,
-            ...(src.includes('watchUsePolling: true')
-              ? { watchUsePolling: true }
-              : {}),
-          },
-        },
-      ],
-    },
-  ];
-  const upgraded = mergeSkillPatch(commented, parse, resolve('dsh'), {
-    polling: true,
-  });
-  assert.ok(upgraded.includes('watchUsePolling: true'));
 });
 
 test('update preparation never touches broken plugin isolation', async () => {
