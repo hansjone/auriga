@@ -195,7 +195,7 @@ test('actual connect runtime inherits shell identity without platform credential
   assert.equal(runtime.getAccess, undefined);
   assert.equal(runtime.status({ headers: {} }).loggedIn, false);
 });
-test('Team initialization backs off to 60 seconds and resets on reconnect or new identity', async (t) => {
+test('Team initialization backs off to 300 seconds and resets on reconnect or new identity', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const directory = await mkdtemp(join(tmpdir(), 'auriga-team-retry-'));
   const connection = brokerFixture();
@@ -234,26 +234,28 @@ test('Team initialization backs off to 60 seconds and resets on reconnect or new
   };
   await waitForFailure();
   assert.equal(attempts, 1);
-  for (const delay of [5000, 10000, 20000, 40000, 60000, 60000])
+  for (const delay of [
+    5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000,
+  ])
     await retryAfter(delay);
   const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
   assert.equal(runtime.status(req).communication, 'unavailable');
   await runtime.command(req, 'reconnect');
   await waitForFailure();
-  assert.equal(attempts, 8);
+  assert.equal(attempts, 10);
   await retryAfter(5000);
   connection.transition('authenticated', {});
   await nextTurn();
-  assert.equal(attempts, 9, 'same identity revision retains its retry delay');
+  assert.equal(attempts, 11, 'same identity revision retains its retry delay');
   await retryAfter(10000);
   connection.transition('authenticated', { memberId: randomUUID() });
   await waitForFailure();
-  assert.equal(attempts, 11);
+  assert.equal(attempts, 13);
   await retryAfter(5000);
   await runtime.close();
-  t.mock.timers.tick(60000);
+  t.mock.timers.tick(300000);
   await nextTurn();
-  assert.equal(attempts, 12);
+  assert.equal(attempts, 14);
 });
 test('successful Team initialization resets the retry delay for the same authority', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

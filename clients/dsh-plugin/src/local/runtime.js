@@ -637,7 +637,7 @@ export async function createConnectRuntime({
             void beginTeam();
           }, teamRetryDelay);
           teamRetry.unref();
-          teamRetryDelay = Math.min(teamRetryDelay * 2, 60_000);
+          teamRetryDelay = Math.min(teamRetryDelay * 2, 300_000);
         }
       }
     }

@@ -9,13 +9,17 @@ import {
 import { diagnosticCode, localFailureDiagnostic } from './diagnostic.js';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
+const MAX_LEASE_TTL_MS = 30000;
+const LEASE_TTL_CLOCK_SKEW_MS = 2000;
 const LEASE_PROBE_LEAD_MS = 10000;
 const LEASE_PROBE_TIMEOUT_MS = 5000;
 const uuid = (/** @type {any} */ v) =>
   typeof v === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
-const fail = (code = 'common.unauthenticated') =>
-  Object.assign(new Error(code), { code });
+const fail = (
+  code = 'common.unauthenticated',
+  /** @type {{detail?:string,ttl_ms?:number,event_type?:string}} */ extra = {},
+) => Object.assign(new Error(code), { code, ...extra });
 const identity = (/** @type {any} */ s) => JSON.stringify(s?.identity ?? null);
 
 /** Consumes only an OS-authenticated C transport. It must never be mounted as
@@ -207,7 +211,9 @@ export function createShellState(options) {
       typeof value.expiresAt !== 'string' ||
       !Number.isFinite(expiry)
     )
-      throw fail('common.validation_failed');
+      throw fail('common.validation_failed', {
+        detail: closed ? 'closed' : 'invalid_envelope',
+      });
     // Callers correlate events to the active IPC connection and request.
     // A newer denial of the same authority still fences it after lease expiry.
     const expiredDenial =
@@ -215,8 +221,14 @@ export function createShellState(options) {
       value.shellEpoch === epoch &&
       value.revision > lastRevision &&
       ['signed_out', 'revoked', 'reauth_required'].includes(value.state);
-    if (!(ttl > 0 && ttl <= 30000) && !expiredDenial)
-      throw fail('common.validation_failed');
+    if (
+      !(ttl > 0 && ttl <= MAX_LEASE_TTL_MS + LEASE_TTL_CLOCK_SKEW_MS) &&
+      !expiredDenial
+    )
+      throw fail('common.validation_failed', {
+        detail: ttl <= 0 ? 'ttl_expired' : 'ttl_future',
+        ttl_ms: Math.round(ttl),
+      });
     if (
       value.state === 'authenticated' &&
       (!value.identity ||
@@ -224,14 +236,16 @@ export function createShellState(options) {
           uuid(value.identity[key]),
         ))
     )
-      throw fail('common.validation_failed');
+      throw fail('common.validation_failed', { detail: 'invalid_identity' });
     if (
       ['signed_out', 'authenticating', 'revoked'].includes(value.state) &&
       value.identity
     )
-      throw fail('common.validation_failed');
+      throw fail('common.validation_failed', { detail: 'unexpected_identity' });
     if (value.state !== 'authenticated' && value.uacLoginInfo)
-      throw fail('common.validation_failed');
+      throw fail('common.validation_failed', {
+        detail: 'unexpected_uac_login_info',
+      });
     if (!discover && epoch && value.shellEpoch !== epoch) {
       if (probing) {
         // Only a correlated snapshot reply can signal a new epoch here.
@@ -275,7 +289,7 @@ export function createShellState(options) {
       (lastState !== value.state || lastIdentity !== identity(value))
     )
       throw fail('common.conflict');
-    const receivedDeadline = mono() + ttl;
+    const receivedDeadline = mono() + Math.min(ttl, MAX_LEASE_TTL_MS);
     const nextDeadline =
       epoch === value.shellEpoch && expiry <= lastExpiry
         ? Math.min(deadline, receivedDeadline)
@@ -604,7 +618,13 @@ export function createShellState(options) {
       const event = await options.transport.send(command);
       if (closed || g !== generation || c !== connection) return;
       if (event?.requestId !== command.requestId || event.type !== 'snapshot')
-        throw fail('common.validation_failed');
+        throw fail('common.validation_failed', {
+          detail:
+            event?.requestId !== command.requestId
+              ? 'request_id_mismatch'
+              : 'unexpected_event_type',
+          event_type: typeof event?.type === 'string' ? event.type : undefined,
+        });
       // Discovery may learn a new shell epoch, but never roll back this epoch.
       if (
         event.snapshot?.shellEpoch === epoch &&
@@ -623,10 +643,39 @@ export function createShellState(options) {
             if (e.type === 'snapshot' || e.type === 'changed')
               accept(e.snapshot);
             else if (e.type === 'error') {
+              diagnostics.record(
+                'WARN',
+                'broker',
+                'ipc_subscribe',
+                {
+                  state: 'unavailable',
+                  reason: 'platform',
+                  code: e.code ?? 'common.unavailable',
+                  detail: 'subscription_error_event',
+                  event_type: e.type,
+                },
+                30000,
+              );
               invalidate();
               recover();
             }
-          } catch {
+          } catch (error) {
+            const { category, code } = localFailureDiagnostic(error);
+            const err = /** @type {any} */ (error);
+            diagnostics.record(
+              'WARN',
+              'broker',
+              'ipc_subscribe',
+              {
+                state: 'unavailable',
+                reason: category,
+                code,
+                detail: err?.detail,
+                ttl_ms: err?.ttl_ms,
+                event_type: typeof e?.type === 'string' ? e.type : undefined,
+              },
+              30000,
+            );
             invalidate();
             recover();
           }
@@ -649,11 +698,19 @@ export function createShellState(options) {
     } catch (error) {
       if (c === connection && !closed) {
         const { category, code } = localFailureDiagnostic(error);
+        const err = /** @type {any} */ (error);
         diagnostics.record(
           'WARN',
           'broker',
           'ipc_connect',
-          { reason: category, code, state: 'unavailable' },
+          {
+            reason: category,
+            code,
+            state: 'unavailable',
+            detail: err?.detail,
+            ttl_ms: err?.ttl_ms,
+            event_type: err?.event_type,
+          },
           30000,
         );
         if (connected) options.onConnection?.('disconnected');

@@ -299,7 +299,9 @@ export function catalogService(options) {
                   }
                 : {}),
             });
-          } catch {
+          } catch (error) {
+            if (/** @type {any} */ (error)?.code === 'common.conflict')
+              continue;
             reportPending = true;
           }
         }
@@ -719,8 +721,9 @@ export function catalogService(options) {
             pluginReport(row, state),
             optionsOverride.checkReport,
           );
-        } catch {
+        } catch (error) {
           guard();
+          if (/** @type {any} */ (error)?.code === 'common.conflict') continue;
           row.reportPending = true;
         }
       }
