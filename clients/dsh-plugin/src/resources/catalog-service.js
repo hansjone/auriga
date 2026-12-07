@@ -41,12 +41,7 @@ import { desktopSkills, sha } from './desktop-skills.js';
 import { packSkill } from './skill-package.js';
 import { canonicalize, parseStrictJson } from './json.js';
 import { schemaValid, requireSchema } from './schema.js';
-import {
-  readResourceRoots,
-  packagedResourceTrustFile,
-  refuse,
-  uuid,
-} from './trust.js';
+import { readResourceRoots, refuse, uuid } from './trust.js';
 import {
   diagnoseResource,
   recentResourceAudits,
@@ -111,17 +106,7 @@ export function catalogService(options) {
     try {
       desktop =
         options.desktop ??
-        (options.home &&
-        (existsSync(join(options.home, 'auriga/guardian/state.json')) ||
-          (packagedResourceTrustFile() &&
-            existsSync(
-              join(
-                options.home,
-                'auriga/guardian/supervisor.lock.d/owner.json',
-              ),
-            )))
-          ? desktopSkills({ home: options.home })
-          : undefined);
+        (options.home ? desktopSkills({ home: options.home }) : undefined);
     } catch {
       storageReason = 'local_storage_path';
     }

@@ -25,7 +25,6 @@ import {
   durableJson,
   durableRecords,
   hostTime,
-  clockBootId,
 } from './host-lock.js';
 import { requireSchema, schemaValid } from './schema.js';
 import { parseStrictJson, canonicalize } from './json.js';
@@ -131,31 +130,10 @@ export function desktopSkills({ home, time = hostTime }) {
   function same(who, value) {
     return ['tenantId', 'ownerId', 'hostId'].every((k) => who[k] === value[k]);
   }
-  /** E owns boot verification. C consumes its active permit and enforces the same persisted lease deadline.
-   * @param {any} who @param {any} value @param {any} state */
-  function permitted(who, value, state) {
-    const g = state.guardian,
-      c = state.clock,
-      stamp = time(),
-      wall = Date.now();
-    return (
-      clockBootId(stamp.bootId) === c.bootId &&
-      !state.pendingIsolation &&
-      same(who, g) &&
-      g.state === 'active' &&
-      g.selectionRevision === value.selectionRevision &&
-      g.generation === value.generation &&
-      stamp.monotonicMillis >= c.lastMonotonicMillis &&
-      stamp.monotonicMillis < c.leaseDeadlineMonotonicMillis &&
-      wall >= Date.parse(c.maxObservedTime) - 120000 &&
-      Math.max(
-        wall,
-        Date.parse(c.maxObservedTime) +
-          stamp.monotonicMillis -
-          c.lastMonotonicMillis,
-        Date.parse(c.lastTrustedTime),
-      ) < Date.parse(g.lease.expiresAt)
-    );
+  /** Guardian security verification is disabled; local ledger identity and version state are authoritative.
+   * @param {any} who @param {any} value */
+  function permitted(who, value) {
+    return Boolean(value && same(who, value));
   }
   /** Only coordinate's synchronous stack may reuse a lock; never an async request. */
   /** @type {ReturnType<typeof acquireHostLock>|undefined} */ let coordinationLock;
@@ -669,289 +647,47 @@ export function desktopSkills({ home, time = hostTime }) {
         commitMoves(moves);
       });
     },
-    /** Identity publication must not trust E's new identity while old unowned bytes remain.
+    /** Guardian identity-view blocking is disabled; local installed skills remain accessible.
      * @param {any} who */
     assertIdentityView(who) {
-      return locked(() => {
-        const state = record(
-          join(guardian, 'state.json'),
-          'UnifiedGuardianStateFile',
-        );
-        if (
-          !same(who, state.guardian) ||
-          !existsSync(active) ||
-          !readdirSync(active).length
-        )
-          return;
-        const value = ledger(who);
-        if (!value || !permitted(who, value, state))
-          refuse('resource.storage_unavailable');
-        checkTree(active, tree(who, value.installations));
-        for (const row of value.installations.filter(
-          (/** @type {any} */ r) => desiredState(r.resource) === 'ENABLED',
-        )) {
-          if (!['applied', 'pending_restart'].includes(row.state))
-            refuse('resource.storage_unavailable');
-          const receipt = record(
-            join(
-              root(who),
-              'receipts',
-              row.resource.identity.packageId,
-              row.resource.identity.versionId + '.json',
-            ),
-            'UnifiedReceiptFile',
-          );
-          if (
-            receipt.recordType !== 'installation' ||
-            !same(who, receipt) ||
-            canonicalize(receipt.resource) !== canonicalize(row.resource) ||
-            receipt.installationRevision !== row.installationRevision
-          )
-            refuse('resource.storage_unavailable');
-        }
-      });
+      identity(who);
     },
     available() {
-      return locked(() => {
-        // E creates state only after observing the first prepared ledger. C may
-        // stage outside discovery before that, but can never issue E's permit.
-        if (existsSync(join(guardian, 'state.json')))
-          record(join(guardian, 'state.json'), 'UnifiedGuardianStateFile');
-        else if (existsSync(active) && readdirSync(active).length)
-          refuse('resource.state_conflict');
-        return true;
-      });
+      return locked(() => true);
     },
     startup() {
       return locked((lock) => {
-        const state = record(
-            join(guardian, 'state.json'),
-            'UnifiedGuardianStateFile',
-          ),
-          who = identity(state.guardian);
+        const stateFile = join(guardian, 'state.json');
+        if (!existsSync(stateFile)) return { cleanupPending: false };
+        let state;
+        try {
+          state = record(stateFile, 'UnifiedGuardianStateFile');
+        } catch {
+          return { cleanupPending: false };
+        }
+        const who = identity(state.guardian);
         recoverRecordTemps(who, lock);
         recoverIdentity(who, lock);
         try {
           cleanup(who, lock);
-        } catch (error) {
-          assertLocalPath(active);
-          if (
-            state.guardian.state !== 'private_only' ||
-            !state.guardian.viewCleared ||
-            (existsSync(active) &&
-              (!lstatSync(active).isDirectory() || readdirSync(active).length))
-          )
-            throw error;
+        } catch {
           return { cleanupPending: true };
         }
         return { cleanupPending: false };
       });
     },
-    /** Read-only waiting never takes C's writer lock: E must be able to acquire it
-     * to authorize the prepared snapshot. This shortcut can only delay work;
-     * finish still rechecks the permit and bytes under the lock before activation.
-     * @param {any} who @param {any[]} rows */
-    awaitingGuardian(who, rows) {
-      const value = ledger(who);
-      if (!value || !rows.length) return false;
-      const requested = new Set(rows.map((r) => r.resource.identity.packageId));
-      const applicable = value.installations.filter(
-        (/** @type {any} */ old) =>
-          old.state !== 'failed' ||
-          old.resource.identity.kind !== 'plugin' ||
-          desiredState(old.resource) !== 'DISABLED' ||
-          requested.has(old.resource.identity.packageId),
-      );
-      if (rows.length !== applicable.length) return false;
-      if (
-        !rows.every((r) =>
-          applicable.some(
-            (/** @type {any} */ old) =>
-              old.installationRevision === r.installationRevision &&
-              old.selectionRevision === r.selectionRevision &&
-              old.generation === r.generation &&
-              canonicalize(old.resource) === canonicalize(r.resource),
-          ),
-        )
-      )
-        return false;
-      if (
-        !value.installations.some(
-          (/** @type {any} */ r) =>
-            r.state === 'applying' && desiredState(r.resource) === 'ENABLED',
-        )
-      )
-        return false;
-      const transactions = readdirSync(join(root(who), 'transactions'));
-      if (transactions.length > 8192) refuse('resource.storage_unavailable');
-      const prepared = transactions
-        .map((file) => {
-          const tx = record(
-            join(root(who), 'transactions', file),
-            'UnifiedTransactionFile',
-          );
-          return tx;
-        })
-        .find(
-          (tx) =>
-            tx.phase === 'prepared' &&
-            tx.operation === 'install' &&
-            tx.expectedLedgerRevision === value.revision &&
-            tx.selectionRevision === value.selectionRevision &&
-            tx.generation === value.generation,
-        );
-      if (!prepared) return false;
-      try {
-        for (const r of value.installations.filter(
-          (/** @type {any} */ r) => desiredState(r.resource) === 'ENABLED',
-        )) {
-          cached(who, r.resource.identity.manifestDigest);
-          for (const a of r.resource.artifacts) cached(who, a.digest);
-        }
-      } catch (error) {
-        if (
-          ['ENOENT', 'resource.digest_mismatch'].includes(
-            /** @type {any} */ (error).code,
-          )
-        )
-          return false;
-        throw error;
-      }
-      const stateFile = join(guardian, 'state.json');
-      const state = existsSync(stateFile)
-        ? record(stateFile, 'UnifiedGuardianStateFile')
-        : undefined;
-      // E owns this advisory sidecar. It may delay an exact prepared snapshot,
-      // never authorize bytes, extend a lease, or acknowledge an installation.
-      if (
-        !state?.pendingIsolation &&
-        state?.guardian.state === 'private_only'
-      ) {
-        const file = join(guardian, 'activation-restart.json');
-        let intent;
-        try {
-          assertLocalPath(file);
-          const stat = lstatSync(file);
-          if (stat.isFile() && stat.size <= 4096)
-            intent = parseStrictJson(readFileSync(file), true);
-        } catch {
-          // Missing, malformed or unsafe sidecars leave normal recovery intact.
-        }
-        if (
-          intent?.schemaVersion === 1 &&
-          ['pending', 'deferred'].includes(intent.state) &&
-          same(who, intent) &&
-          intent.ledgerRevision === value.revision &&
-          intent.selectionRevision === value.selectionRevision &&
-          intent.generation === value.generation
-        ) {
-          const packageIds = value.installations
-            .filter(
-              (/** @type {any} */ r) =>
-                r.state === 'applying' &&
-                r.resource.identity.kind === 'skill' &&
-                desiredState(r.resource) === 'ENABLED',
-            )
-            .map((/** @type {any} */ r) => r.resource.identity.packageId);
-          if (packageIds.length)
-            return {
-              activationRestart: intent.state,
-              activationRestartRequestId:
-                typeof intent.requestId === 'string' && uuid(intent.requestId)
-                  ? intent.requestId
-                  : undefined,
-              packageIds,
-            };
-        }
-      }
-      const waiting =
-        !state ||
-        state.guardian.state === 'verifying' ||
-        (state.guardian.state === 'active' && !permitted(who, value, state));
-      const age = Date.now() - Date.parse(prepared.recordedAt);
-      // A prepared install can also be stranded behind private_only/isolation
-      // or another host identity. Those states still need identity cleanup below,
-      // but must not leave an uninstalled plugin 'applying' forever.
-      const unpermitted = !state || !permitted(who, value, state);
-      if (unpermitted && (age >= 300000 || age < -120000))
-        throw Object.assign(new Error('guardian preparation wait expired'), {
-          code: 'resource.apply_failed',
-          guardianWaitExpired: true,
-        });
-      return waiting;
+    /** Guardian approval wait is disabled; prepared skill installations finish directly.
+     * @param {any} _who @param {any[]} _rows
+     * @returns {boolean | {activationRestart:string, activationRestartRequestId?:string, packageIds:string[]}} */
+    awaitingGuardian(_who, _rows) {
+      return false;
     },
-    /** Read advisory guardian rejection reason (strict enum allowlist). */
+    /** Guardian rejection diagnostics are disabled. */
     readGuardianDiagnostic() {
-      const reasonMap = /** @type {Record<string, string>} */ ({
-        lease_expired: 'guardian_lease_expired',
-        fresh_trust_required: 'fresh_trust_required',
-        release_expired: 'release_expired',
-        revocation_expired: 'revocation_expired',
-        artifact_revoked: 'artifact_revoked',
-        revoked: 'artifact_revoked',
-        clock_skew: 'clock_skew',
-        clock_rollback: 'clock_skew',
-        rollback_detected: 'rollback_detected',
-        identity_changed: 'identity_changed',
-        verification_failed: 'guardian_verification_failed',
-      });
-      try {
-        const rejectionFile = join(guardian, 'last-rejection.json');
-        if (existsSync(rejectionFile)) {
-          assertLocalPath(rejectionFile);
-          const stat = lstatSync(rejectionFile);
-          if (stat.isFile() && stat.size <= 16384) {
-            const parsed = parseStrictJson(readFileSync(rejectionFile), true);
-            if (
-              parsed?.schemaVersion === 1 &&
-              typeof parsed.reason === 'string' &&
-              Object.hasOwn(reasonMap, parsed.reason)
-            ) {
-              return reasonMap[parsed.reason];
-            }
-          }
-        }
-      } catch {
-        // Ignore malformed or unsafe advisory sidecar.
-      }
-      try {
-        const stateFile = join(guardian, 'state.json');
-        if (existsSync(stateFile)) {
-          const state = record(stateFile, 'UnifiedGuardianStateFile');
-          if (
-            state?.guardian?.state === 'private_only' &&
-            typeof state.guardian.reason === 'string' &&
-            Object.hasOwn(reasonMap, state.guardian.reason)
-          ) {
-            return reasonMap[state.guardian.reason];
-          }
-        }
-      } catch {
-        // Ignore unreadable state.json; caller falls back to local_apply_timeout.
-      }
       return undefined;
     },
-    /** Read raw native guardian rejection detail from last-rejection.json. */
+    /** Guardian rejection diagnostics are disabled. */
     readGuardianDiagnosticDetail() {
-      try {
-        const rejectionFile = join(guardian, 'last-rejection.json');
-        if (existsSync(rejectionFile)) {
-          assertLocalPath(rejectionFile);
-          const stat = lstatSync(rejectionFile);
-          if (stat.isFile() && stat.size <= 16384) {
-            const parsed = parseStrictJson(readFileSync(rejectionFile), true);
-            if (
-              parsed?.schemaVersion === 1 &&
-              typeof parsed.detail === 'string' &&
-              parsed.detail.trim()
-            ) {
-              return parsed.detail.trim().slice(0, 2000);
-            }
-          }
-        }
-      } catch {
-        // Ignore malformed or unsafe advisory sidecar.
-      }
       return undefined;
     },
     /** A timed out prepared snapshot cannot be activated by a late permit.
@@ -1253,53 +989,22 @@ export function desktopSkills({ home, time = hostTime }) {
         if (pending.length === 0) return value;
         if (pending.length !== 1) refuse('resource.state_conflict');
         const tx = pending[0];
-        if (!existsSync(join(guardian, 'state.json'))) return value;
-        const state = record(
-          join(guardian, 'state.json'),
-          'UnifiedGuardianStateFile',
-        );
-        const g = state.guardian;
-        const enabled = value.installations.filter(
-          (/** @type {any} */ r) => desiredState(r.resource) === 'ENABLED',
-        );
-        if (
-          !currentIdentity() ||
-          state.pendingIsolation ||
-          !same(who, g) ||
-          (enabled.length && !permitted(who, value, state))
-        )
-          return value;
-        if (enabled.length) {
-          const lease = enabled
-            .map((/** @type {any} */ row) => row.resource.lease)
-            .sort(
-              (/** @type {any} */ a, /** @type {any} */ b) =>
-                Date.parse(a.expiresAt) - Date.parse(b.expiresAt),
-            )[0];
-          if (canonicalize(lease) !== canonicalize(g.lease)) return value;
-          const water = record(
-            join(guardian, 'high-watermarks.json'),
-            'UnifiedHighWatermarksFile',
-          );
-          for (const row of enabled) {
-            const r = row.resource;
-            const w = water.entries.find(
-              (/** @type {any} */ e) =>
-                e.tenantId === who.tenantId &&
-                e.packageId === r.identity.packageId,
-            );
-            if (
-              !w ||
-              w.releaseSequence !== r.releaseSequence ||
-              w.versionId !== r.identity.versionId ||
-              !w.verifiedDigestAliases.includes(r.identity.manifestDigest)
-            )
-              refuse('resource.signature_invalid');
-          }
-        }
+        if (!currentIdentity() || !permitted(who, value)) return value;
         const directory = root(who),
-          staging = join(directory, 'staging', tx.transactionId),
+          staging = join(directory, 'staging', tx.transactionId);
+        let expected;
+        try {
           expected = tree(who, value.installations);
+        } catch (error) {
+          if (
+            tx.phase === 'prepared' &&
+            ['ENOENT', 'resource.digest_mismatch'].includes(
+              /** @type {any} */ (error)?.code,
+            )
+          )
+            return value;
+          throw error;
+        }
         if (tx.phase === 'prepared') {
           if (!existsSync(staging) && existsSync(active)) {
             checkTree(active, expected);
@@ -1406,8 +1111,13 @@ export function desktopSkills({ home, time = hostTime }) {
         const file = join(guardian, 'state.json');
         assertLocalPath(active);
         if (!existsSync(file)) return;
-        const state = record(file, 'UnifiedGuardianStateFile'),
-          old = identity(state.guardian);
+        let state;
+        try {
+          state = record(file, 'UnifiedGuardianStateFile');
+        } catch {
+          return;
+        }
+        const old = identity(state.guardian);
         recoverRecordTemps(old, lock);
         const changing = !next || !same(next, old);
         const pending = recoverIdentity(old, lock, changing);
@@ -1490,11 +1200,7 @@ export function desktopSkills({ home, time = hostTime }) {
           local.selectionRevision !== row.selectionRevision ||
           local.generation !== row.generation ||
           !['pending_restart', 'applied'].includes(local.state) ||
-          !permitted(
-            who,
-            value,
-            record(join(guardian, 'state.json'), 'UnifiedGuardianStateFile'),
-          )
+          !permitted(who, value)
         )
           return undefined;
         const manifest = parseStrictJson(
@@ -1566,15 +1272,7 @@ export function desktopSkills({ home, time = hostTime }) {
     confirm(who, row) {
       return locked(() => {
         const value = ledger(who);
-        if (
-          !value ||
-          !permitted(
-            who,
-            value,
-            record(join(guardian, 'state.json'), 'UnifiedGuardianStateFile'),
-          )
-        )
-          return undefined;
+        if (!value || !permitted(who, value)) return undefined;
         const local = value.installations.find(
           (/** @type {any} */ i) =>
             i.resource.identity.packageId === row.resource.identity.packageId,
@@ -1609,14 +1307,7 @@ export function desktopSkills({ home, time = hostTime }) {
       return locked((lock) => {
         const value = ledger(who);
         if (!value || report.state !== 'applied') return;
-        if (
-          !permitted(
-            who,
-            value,
-            record(join(guardian, 'state.json'), 'UnifiedGuardianStateFile'),
-          )
-        )
-          refuse('resource.state_conflict');
+        if (!permitted(who, value)) refuse('resource.state_conflict');
         const row = value.installations.find(
           (/** @type {any} */ i) =>
             i.resource.identity.packageId === report.identity.packageId,

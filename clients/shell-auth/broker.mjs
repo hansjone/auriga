@@ -6,6 +6,7 @@ import { requireValid } from './schema.mjs';
 import { InlineLogin } from './inline-login.mjs';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
+const IPC_HEARTBEAT_MS = 10000;
 const KEEPALIVE_MS = 180000;
 const KEEPALIVE_TOKEN_MARGIN_MS = 120000;
 const WAKE_SETTLE_MS = 2000;
@@ -21,29 +22,62 @@ const transportFailureCodes = new Set([
   'EAI_AGAIN',
   'EPIPE',
   'ETIMEDOUT',
+  'ERR_SOCKET_CLOSED',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_HTTP2_SESSION_ERROR',
+  'UND_ERR_ABORTED',
   'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CLOSED',
   'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_DESTROYED',
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_SOCKET',
 ]);
 
+const deterministicTlsCodes = new Set([
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
 function transientHealthFailure(error) {
-  // Fetch can wrap a transport error, and JWKS lookup can wrap the fetch error.
-  for (const failure of [error, error?.cause, error?.cause?.cause]) {
-    if (Number.isInteger(failure?.status)) {
+  // Fetch can wrap transport errors in cause chains or AggregateError.errors
+  // (e.g. Node dual-stack IPv4/IPv6 Happy Eyeballs failures).
+  const queue = [error];
+  const seen = new Set();
+  let matchedTransport = false;
+  let matchedFetchTypeError = false;
+  for (let i = 0; i < queue.length && seen.size < 16; i++) {
+    const failure = queue[i];
+    if (!failure || typeof failure !== 'object' || seen.has(failure)) continue;
+    seen.add(failure);
+    if (Number.isInteger(failure.status)) {
       const { status } = failure;
       return (
         status === 408 || status === 429 || (status >= 500 && status < 600)
       );
     }
+    if (deterministicTlsCodes.has(failure.code)) return false;
     if (
-      failure?.name === 'AbortError' ||
-      failure?.name === 'TimeoutError' ||
-      transportFailureCodes.has(failure?.code)
+      failure.name === 'AbortError' ||
+      failure.name === 'TimeoutError' ||
+      transportFailureCodes.has(failure.code)
     )
-      return true;
+      matchedTransport = true;
+    if (
+      failure instanceof TypeError &&
+      /fetch failed/i.test(String(failure.message ?? '')) &&
+      !/redirect/i.test(String(failure.cause ?? ''))
+    )
+      matchedFetchTypeError = true;
+    if (failure.cause) queue.push(failure.cause);
+    if (Array.isArray(failure.errors)) {
+      for (const nested of failure.errors) queue.push(nested);
+    }
   }
-  return false;
+  return matchedTransport || matchedFetchTypeError;
 }
 const conflict = () =>
   Object.assign(new Error('common.conflict'), {
@@ -556,7 +590,7 @@ export class Broker extends EventEmitter {
     };
     this.on('changed', publish);
     publish(); // listener installed before initial projection
-    const timer = setInterval(publish, 30000);
+    const timer = setInterval(publish, IPC_HEARTBEAT_MS);
     timer.unref();
     return () => {
       clearInterval(timer);
@@ -1562,7 +1596,6 @@ export class Broker extends EventEmitter {
           await this.flushRotation();
           if (generation !== this.generation || this.closed)
             return { rotated: false, generation };
-          if (staleLinkProbe()) return { rotated: false, generation };
         }
         const refreshMargin = this.refreshMargin();
         const refresh =
@@ -1589,9 +1622,6 @@ export class Broker extends EventEmitter {
             toRevoke = next;
           return { rotated: false, generation };
         }
-        // A consumed refresh grant still needs its checkpoint even when the
-        // result can no longer restore authority across a grace boundary.
-        if (staleLinkProbe()) return { rotated: false, generation };
         const verified = await this.validateTokens(next, this.claims);
         // An unchanged credential deadline must not gain monotonic lifetime
         // when a no-rotation probe follows a backward wall-clock jump.
@@ -1605,7 +1635,6 @@ export class Broker extends EventEmitter {
             toRevoke = next;
           return { rotated: false, generation };
         }
-        if (staleLinkProbe()) return { rotated: false, generation };
         const issuer = this.issuer();
         // Validation above is mandatory even for a no-op health check. Only
         // skip persistence when no refresh or outstanding write needs durability.
@@ -1626,7 +1655,8 @@ export class Broker extends EventEmitter {
             toRevoke = next;
           return { rotated: false, generation };
         }
-        if (staleLinkProbe()) return { rotated: false, generation };
+        // A verified response restores authenticated state even if the link grace
+        // boundary elapsed while the network round-trip was in flight.
         this.acceptVerified(verified);
         if (
           this.state !== 'authenticated' ||

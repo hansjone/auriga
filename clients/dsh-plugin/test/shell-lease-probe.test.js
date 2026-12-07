@@ -215,13 +215,13 @@ test('a 4-second initial subscription lease can renew through a probe before har
 test('a delayed subscription renews the lease after one short snapshot retry without fencing', async (t) => {
   const f = await setup(t);
   const check = f.state.fence();
-  await f.advance(25000);
+  await f.advance(20000);
   assert.equal(f.probes.length, 1);
-  await f.advance(2000);
+  await f.advance(5000);
   assert.equal(f.probes.length, 2);
   f.probes[1]();
   await f.advance(0);
-  await f.advance(3001);
+  await f.advance(5001);
   assert.equal(f.state.current().state, 'authenticated');
   assert.doesNotThrow(check);
   assert.deepEqual(f.invalidations, []);
@@ -232,12 +232,11 @@ test('late lease replies cannot cross hard expiry, disconnect, epoch switch, log
     await t.test(boundary, async (t) => {
       const f = await setup(t);
       const check = f.state.fence();
-      await f.advance(25000);
+      await f.advance(20000);
       assert.equal(f.probes.length, 1);
       if (boundary === 'expiry') {
-        await f.advance(2000);
-        await f.advance(2000);
-        await f.advance(1000);
+        await f.advance(5000);
+        await f.advance(5000);
         f.probes[1]();
       } else if (boundary === 'disconnect') {
         f.disconnect();

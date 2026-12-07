@@ -20,7 +20,7 @@ import {
   resourceStage,
 } from '../../src/resources/diagnostics.js';
 
-test('first signed skill installation can prepare before guardian state exists; only guardian can activate it', async (t) => {
+test('first signed skill installation activates directly even before guardian state exists', async (t) => {
   const f = catalogFixture(t, undefined, {
     releaseKid: 'auriga-dev-b1-release',
   });
@@ -38,17 +38,11 @@ test('first signed skill installation can prepare before guardian state exists; 
     key: 'first-desktop-install',
   });
   assert.equal(accepted.accepted, true);
-  assert.equal(accepted.installation.state, 'applying');
-  assert.equal(existsSync(f.active), false);
-  assert.equal(existsSync(join(f.home, 'auriga/guardian/state.json')), false);
-  await service.list();
-  assert.equal(existsSync(f.active), false);
-  f.allow();
-  await service.list();
   assert.match(
     readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
     /Verified body/,
   );
+  await service.list();
   assert.equal(f.getRow().state, 'pending_restart');
 });
 
@@ -224,7 +218,7 @@ test('independent installer supervisor authorizes the first prepared signed ledg
     revision: 0,
     key: 'real-supervisor-first-install',
   });
-  assert.equal(existsSync(f.active), false);
+  assert.equal(existsSync(join(f.active, 'example/SKILL.md')), true);
   await supervisor.reconcile();
   assert.equal(
     supervisor.guardian.read()?.guardian.state,
