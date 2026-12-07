@@ -1916,12 +1916,16 @@ public final class CatalogWorkflow {
           var pack = pkg(r, p, false);
           boolean reviewer =
               actor.isAdminContext() && actor.hasPermission("resource.versions.review");
+          boolean publisher =
+              actor.isAdminContext() && actor.hasPermission("resource.versions.publish");
+          boolean adminAccess = reviewer || publisher;
           if (reviewer) access.administrator(actor, "resource.versions.review");
-          var v = ver(r, p, id, reviewer);
+          else if (publisher) access.administrator(actor, "resource.versions.publish");
+          var v = ver(r, p, id, adminAccess);
           if (revoked(v)) throw missing();
           boolean author = r.account().equals(v.get("author_id"));
           if (!author
-              && !reviewer
+              && !adminAccess
               && (!v.get("state").equals("published")
                   || !Boolean.TRUE.equals(pack.get("enabled"))
                   || revoked(v))) throw missing();

@@ -10,6 +10,7 @@ import {
   resourceCatalogApi as api,
   catalogKey,
   catalogRevisionEtag,
+  downloadCatalogArchive,
   type CatalogReview,
   type CatalogVersion,
 } from '../../admin/resourceCatalogApi';
@@ -67,6 +68,7 @@ const files = shallowRef<PreviewFile[]>([]);
 const previous = shallowRef<PreviewFile[]>([]);
 const previousVersion = shallowRef<CatalogVersion>();
 const previewError = ref('');
+const downloading = ref(false);
 const comparison = ref('');
 const confirming = ref(false);
 const pending = ref<{
@@ -234,6 +236,22 @@ const changes = computed(() =>
 
 function can(permission: string) {
   return !!member.value?.permissions.includes(permission);
+}
+async function downloadArchive() {
+  if (!selected.value || downloading.value) return;
+  downloading.value = true;
+  previewError.value = '';
+  try {
+    await downloadCatalogArchive(selected.value);
+    notice.value = t('downloadArchiveDone');
+  } catch (e) {
+    previewError.value =
+      e instanceof Error && e.message === 'no_downloadable_artifact'
+        ? t('downloadArchiveUnavailable')
+        : failure(e);
+  } finally {
+    downloading.value = false;
+  }
 }
 function failure(e: unknown) {
   if (isApiError(e)) {
@@ -613,6 +631,15 @@ onBeforeUnmount(() => {
               @click="preview()"
             >
               {{ t(selected.kind === 'skill' ? 'preview' : 'previewArchive') }}
+            </ElButton>
+            <ElButton
+              v-if="selected.manifest.artifacts.length > 0"
+              data-testid="catalog-download-archive"
+              :disabled="busy || downloading"
+              :loading="downloading"
+              @click="downloadArchive"
+            >
+              {{ t(downloading ? 'downloadingArchive' : 'downloadArchive') }}
             </ElButton>
             <ElButton
               v-if="review.previousPublishedVersionId"
