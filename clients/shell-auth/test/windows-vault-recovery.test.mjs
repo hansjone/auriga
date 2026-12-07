@@ -109,5 +109,21 @@ test(
       /secure failed \(secure:access_denied\)/,
     );
     assert.equal(existsSync(fresh), false);
+
+    // Transient helper crash ("shell helper unavailable") must NEVER quarantine
+    // an existing healthy directory containing credentials.
+    const healthy = join(dir, 'healthy');
+    assert.equal(privateDirectory(healthy, helper), healthy);
+    writeFileSync(join(healthy, 'credentials.dpapi'), 'keep-me');
+    const transientFail = compileStub(
+      'transient-fail',
+      'using System;class F{static int Main(){Console.Error.WriteLine("shell helper unavailable");return 1;}}',
+    );
+    assert.throws(() => resolvePrivateDirectory(healthy, transientFail, []));
+    assert.equal(readFileSync(join(healthy, 'credentials.dpapi'), 'utf8'), 'keep-me');
+    assert.equal(
+      readdirSync(dir).filter((name) => name.startsWith('.broken-healthy-')).length,
+      0,
+    );
   },
 );

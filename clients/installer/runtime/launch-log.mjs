@@ -208,7 +208,7 @@ export function classifyLaunchError(error, stage) {
     if (
       stage === 'shell_auth_start' &&
       typeof message === 'string' &&
-      (/\bsecure\b/.test(message) ||
+      (/secure failed \(secure:[a-z_]+\)|\bsecure:[a-z_]+\b/.test(message) ||
         /wrong directory owner|vault key permissions/.test(message))
     )
       return { reason: 'vault_acl_failed' };

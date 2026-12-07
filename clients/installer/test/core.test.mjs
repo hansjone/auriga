@@ -30,6 +30,7 @@ import {
 } from '../runtime/core.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
 import { DESKTOP_CORE_DIR, verifyPackage } from '../runtime/verify.mjs';
+import { classifyLaunchError } from '../runtime/launch-log.mjs';
 
 const noSmoke = () => {};
 
@@ -1242,9 +1243,20 @@ test('purge removes dedicated data with DSH runtime files, readonly entries, kee
     installHash,
     'vault',
   );
+  const rootLockHash = createHash('sha256')
+    .update(resolve(f.root).toLowerCase())
+    .digest('hex')
+    .slice(0, 24);
+  const staleLockDir = join(
+    fakeLocalAppData,
+    'AurigaDesktop',
+    'locks',
+    `auriga-desktop-update-state-${rootLockHash}.lock`,
+  );
   if (process.platform === 'win32') {
     mkdirSync(fallbackDir, { recursive: true });
     writeFileSync(join(fallbackDir, 'credentials.dpapi'), 'stale');
+    mkdirSync(staleLockDir, { recursive: true });
     process.env.LOCALAPPDATA = fakeLocalAppData;
     t.after(() => {
       if (localAppData === undefined) delete process.env.LOCALAPPDATA;
@@ -1258,9 +1270,31 @@ test('purge removes dedicated data with DSH runtime files, readonly entries, kee
   if (process.platform === 'win32') {
     assert.equal(existsSync(dirname(fallbackDir)), false);
     assert.equal(existsSync(join(fakeLocalAppData, 'Auriga DSH')), false);
+    assert.equal(existsSync(staleLockDir), false);
     assert.equal(
       existsSync(join(fakeLocalAppData, 'AurigaDesktop', 'locks')),
       false,
     );
   }
+});
+
+test('classifyLaunchError separates vault ACL failures from generic broker_start_failed', () => {
+  assert.deepEqual(
+    classifyLaunchError(
+      new Error('secure failed (secure:access_denied)'),
+      'shell_auth_start',
+    ),
+    { reason: 'vault_acl_failed' },
+  );
+  assert.deepEqual(
+    classifyLaunchError(new Error('wrong directory owner'), 'shell_auth_start'),
+    { reason: 'vault_acl_failed' },
+  );
+  assert.deepEqual(
+    classifyLaunchError(
+      new Error('unrelated secure transport error'),
+      'shell_auth_start',
+    ),
+    { reason: 'broker_start_failed' },
+  );
 });

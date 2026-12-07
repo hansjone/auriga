@@ -14,6 +14,7 @@ import {
   maskProxyUrl,
   normalizeMatchPattern,
   normalizeProxyUrl,
+  parseWindowsProxyOverride,
   readBoundedJsonFile,
   resolveProxy,
   startLocalProxyServer,
@@ -636,4 +637,67 @@ test('local routing proxy forwards HTTP, real bidirectional CONNECT, rejects sel
     echoServer.server.close();
     directServer.server.close();
   }
+});
+
+test('parseWindowsProxyOverride translates Windows IPv4 wildcards so intranet addresses bypass system proxy', () => {
+  const parsed = parseWindowsProxyOverride(
+    'localhost;127.*;198.51.*;192.*;203.0.113.*;192.0.2.10:8080;*.corp.local;<local>',
+  );
+  assert.equal(parsed.bypassLocal, true);
+  assert.deepEqual(parsed.noProxy, [
+    'localhost',
+    '127.0.0.0/8',
+    '198.51.0.0/16',
+    '192.0.0.0/8',
+    '203.0.113.0/24',
+    '192.0.2.10',
+    '*.corp.local',
+  ]);
+  const sysCfg = validateProxyConfig({
+    mode: 'system',
+    globalProxy: '',
+    noProxy: [],
+    rules: [],
+  });
+  const fakeSystem = {
+    enabled: true,
+    globalProxy: 'http://127.0.0.1:7897',
+    httpProxy: 'http://127.0.0.1:7897',
+    httpsProxy: 'http://127.0.0.1:7897',
+    noProxy: parsed.noProxy,
+    bypassLocal: parsed.bypassLocal,
+    source: 'windows_registry',
+  };
+  assert.deepEqual(
+    resolveProxy('198.51.100.13', 8080, sysCfg, {
+      protocol: 'http:',
+      systemProxy: fakeSystem,
+    }),
+    { action: 'direct', proxy: '', matchedBy: 'system_noProxy:198.51.0.0/16' },
+  );
+  assert.deepEqual(
+    resolveProxy('203.0.113.50', 443, sysCfg, {
+      protocol: 'https:',
+      systemProxy: fakeSystem,
+    }),
+    { action: 'direct', proxy: '', matchedBy: 'system_noProxy:203.0.113.0/24' },
+  );
+  assert.deepEqual(
+    resolveProxy('192.0.2.10', 8080, sysCfg, {
+      protocol: 'http:',
+      systemProxy: fakeSystem,
+    }),
+    { action: 'direct', proxy: '', matchedBy: 'system_noProxy:192.0.0.0/8' },
+  );
+  assert.deepEqual(
+    resolveProxy('api.github.com', 443, sysCfg, {
+      protocol: 'https:',
+      systemProxy: fakeSystem,
+    }),
+    {
+      action: 'proxy',
+      proxy: 'http://127.0.0.1:7897',
+      matchedBy: 'systemProxy',
+    },
+  );
 });

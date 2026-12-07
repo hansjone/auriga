@@ -1,10 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   rmSync,
   readFileSync,
   writeFileSync,
@@ -18,7 +16,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { once } from 'node:events';
 import { Buffer } from 'node:buffer';
 import { buildHelper } from '../windows/build.mjs';
-import { Vault, privateDirectory, resolvePrivateDirectory } from '../vault.mjs';
+import { Vault } from '../vault.mjs';
 import { createInterface } from 'node:readline';
 import { BusinessProxy } from '../business.mjs';
 import { startIpc, connectIpc } from '../ipc.mjs';
@@ -206,61 +204,6 @@ test(
       execFileSync(helper, ['secure', data], { encoding: 'utf8' }),
     );
     assert.equal(second.protectedAcl, true);
-  },
-);
-test(
-  'resolvePrivateDirectory quarantines and recreates a broken directory and cleans up failed fresh dirs',
-  { skip: process.platform !== 'win32', timeout: 15000 },
-  async (t) => {
-    const directory = mkdtempSync(join(tmpdir(), 'auriga-shell-recover-'));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
-    const helper = buildHelper(join(directory, 'helper.exe'));
-    const badPrimary = join(directory, 'primary');
-    mkdirSync(badPrimary);
-    writeFileSync(join(badPrimary, 'stale.txt'), 'old');
-    // A fake helper that fails once on the original directory (simulating an
-    // unrecoverable existing ACL) and succeeds after quarantine/recreate.
-    const csc = join(
-      process.env.SystemRoot ?? 'C:\\Windows',
-      'Microsoft.NET/Framework64/v4.0.30319/csc.exe',
-    );
-    const compileStub = (name, body) => {
-      const src = join(directory, `${name}.cs`);
-      const out = join(directory, `${name}.exe`);
-      writeFileSync(src, body);
-      execFileSync(csc, ['/nologo', '/target:exe', `/out:${out}`, src], {
-        windowsHide: true,
-        stdio: 'pipe',
-      });
-      return out;
-    };
-    const marker = join(directory, 'once.flag');
-    const fakeHelper = compileStub(
-      'fake-helper',
-      `using System;using System.Diagnostics;using System.IO;class F{static int Main(string[] a){var m=${JSON.stringify(marker)};if(!File.Exists(m)){File.WriteAllText(m,"1");Console.Error.WriteLine("secure:access_denied");return 1;}var p=Process.Start(new ProcessStartInfo(${JSON.stringify(helper)},a[0]+" \\""+a[1]+"\\""){UseShellExecute=false});p.WaitForExit();return p.ExitCode;}}`,
-    );
-    const resolved = resolvePrivateDirectory(badPrimary, fakeHelper, [
-      join(directory, 'fallback'),
-    ]);
-    assert.equal(resolved, badPrimary);
-    assert.ok(existsSync(badPrimary));
-    const broken = readdirSync(directory).filter((name) =>
-      name.startsWith('.broken-primary-'),
-    );
-    assert.equal(broken.length, 1);
-    assert.equal(readFileSync(join(directory, broken[0], 'stale.txt'), 'utf8'), 'old');
-    // When privateDirectory fails on a freshly created directory, it must not
-    // leave an empty half-hardened directory behind.
-    const fresh = join(directory, 'fresh-fail');
-    const alwaysFail = compileStub(
-      'fail-helper',
-      'using System;class F{static int Main(){Console.Error.WriteLine("secure:access_denied");return 1;}}',
-    );
-    assert.throws(
-      () => privateDirectory(fresh, alwaysFail),
-      /secure failed \(secure:access_denied\)/,
-    );
-    assert.equal(existsSync(fresh), false);
   },
 );
 test(

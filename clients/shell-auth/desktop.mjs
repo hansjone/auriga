@@ -6,12 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Broker } from './broker.mjs';
 import { createPlatform, trustedConfig } from './platform.mjs';
-import {
-  Vault,
-  safePath,
-  privateDirectory,
-  resolvePrivateDirectory,
-} from './vault.mjs';
+import { Vault, safePath, resolvePrivateDirectory } from './vault.mjs';
 import { valid } from './schema.mjs';
 import { createLoopback } from './loopback.mjs';
 import { startIpc } from './ipc.mjs';

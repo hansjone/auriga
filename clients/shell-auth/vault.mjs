@@ -100,15 +100,18 @@ function quarantineBrokenDirectory(target) {
   return !existsSync(target);
 }
 
+const RECOVERABLE_ACL_ERROR_RE =
+  /\bsecure:(?:owner_mismatch|acl_unprotected|acl_inherited|acl_deny|acl_extra_sid|acl_missing_user|access_denied|privilege_denied)\b|wrong directory owner/;
+
 function ensurePrivateWithRecovery(target, helper) {
   try {
     return privateDirectory(target, helper);
   } catch (error) {
     const message = String(error?.message ?? '');
-    if (
-      /Windows shell helper required|reparse path rejected/.test(message) ||
-      !existsSync(target)
-    )
+    // Only quarantine and recreate when the failure explicitly points to
+    // directory ACL/ownership corruption — never discard a healthy vault on
+    // transient helper crashes, timeouts, or AV blocks.
+    if (!RECOVERABLE_ACL_ERROR_RE.test(message) || !existsSync(target))
       throw error;
     try {
       if (quarantineBrokenDirectory(target))

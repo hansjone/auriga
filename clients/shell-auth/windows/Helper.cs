@@ -180,7 +180,10 @@ public static class Helper {
       if (rule.IsInherited) return "secure:acl_inherited";
       if (rule.AccessControlType != AccessControlType.Allow) return "secure:acl_deny";
       if (user.Equals(rule.IdentityReference)) {
-        if ((rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl) hasUserFullControl = true;
+        if ((rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl &&
+            (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0 &&
+            (rule.InheritanceFlags & (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit)) == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit))
+          hasUserFullControl = true;
       } else if (!systemSid.Equals(rule.IdentityReference)) {
         return "secure:acl_extra_sid";
       }

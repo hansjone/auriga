@@ -153,7 +153,8 @@ export async function startShellAuth({
     const detailSuffix =
       detail && fallbackDetail && fallbackDetail !== detail
         ? `${detail}|fallback:${fallbackDetail}`
-        : (detail ?? (fallbackDetail ? `fallback:${fallbackDetail}` : undefined));
+        : (detail ??
+          (fallbackDetail ? `fallback:${fallbackDetail}` : undefined));
     console.error(
       `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}${detailSuffix ? '/' + detailSuffix : ''}]`,
     );

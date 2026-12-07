@@ -1812,7 +1812,7 @@ export function uninstall({ root, purgeData = false }) {
     session.close();
   }
   if (purgeData) {
-    cleanupOperationLocks(root, result.dataHome);
+    cleanupOperationLocks(root, result.dataKept ? null : result.dataHome);
     if (!result.dataKept) removeEmptyParent(result.dataHome);
   }
   if (!result.pending.length) {
@@ -1895,19 +1895,26 @@ function cleanupOperationLocks(root, dataHome) {
   if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return;
   const locksDir = join(process.env.LOCALAPPDATA, 'AurigaDesktop', 'locks');
   if (!existsSync(locksDir)) return;
-  const scopes = ['version', 'transfer', 'update', 'data'];
+  const scopes = ['version', 'transfer', 'update', 'update-state', 'data'];
   for (const targetPath of [root, dataHome].filter(Boolean)) {
     const key = resolve(targetPath).toLowerCase();
     const hash = createHash('sha256').update(key).digest('hex').slice(0, 24);
     for (const scope of scopes) {
       for (const prefix of ['auriga-desktop-', '.auriga-desktop-']) {
-        const lockFile = join(locksDir, `${prefix}${scope}-${hash}.lock`);
+        const lockPath = join(locksDir, `${prefix}${scope}-${hash}.lock`);
         try {
-          if (!existsSync(lockFile)) continue;
-          assertLocalPath(lockFile);
-          rmWithRetry(lockFile, { force: true, retries: 2, retryDelay: 50 });
+          if (!existsSync(lockPath)) continue;
+          assertLocalPath(lockPath);
+          const info = lstatSync(lockPath);
+          if (info.isDirectory()) {
+            // pathOperationLock uses lock directories; only remove empty ones
+            // so an active lock holder is never disturbed.
+            rmdirSync(lockPath);
+          } else if (info.isFile()) {
+            rmWithRetry(lockPath, { force: true, retries: 2, retryDelay: 50 });
+          }
         } catch {
-          /* Best-effort cleanup of released per-install lock files. */
+          /* Best-effort cleanup of released per-install lock entries. */
         }
       }
     }
@@ -1915,17 +1922,17 @@ function cleanupOperationLocks(root, dataHome) {
   removeEmptyDirSafe(locksDir);
 }
 
+function canonicalLinuxBase(dir) {
+  if (process.platform !== 'linux') return dir;
+  try {
+    return existsSync(dir) ? realpathSync(dir) : dir;
+  } catch {
+    return dir;
+  }
+}
+
 function removeShellAuthFallbacks(root) {
-  const effectiveRoot =
-    process.platform === 'linux' && existsSync(root)
-      ? (() => {
-          try {
-            return realpathSync(root);
-          } catch {
-            return root;
-          }
-        })()
-      : root;
+  const effectiveRoot = canonicalLinuxBase(root);
   const resolvedRoot = resolve(effectiveRoot);
   const rootVariants = new Set([resolvedRoot]);
   if (process.platform === 'win32' && /^[A-Za-z]:\\/.test(resolvedRoot)) {
@@ -1947,14 +1954,18 @@ function removeShellAuthFallbacks(root) {
     for (const installHash of new Set(hashes))
       targets.push(join(winFallbackRoot, installHash));
   } else if (process.platform === 'linux') {
-    const stateHome =
-      process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+    const stateHome = canonicalLinuxBase(
+      process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
+    );
+    const runtimeDir = process.env.XDG_RUNTIME_DIR
+      ? canonicalLinuxBase(process.env.XDG_RUNTIME_DIR)
+      : null;
     for (const installHash of new Set(hashes)) {
       targets.push(join(stateHome, 'auriga-shell-auth', installHash));
-      if (process.env.XDG_RUNTIME_DIR && typeof process.getuid === 'function') {
+      if (runtimeDir && typeof process.getuid === 'function') {
         targets.push(
           join(
-            process.env.XDG_RUNTIME_DIR,
+            runtimeDir,
             `auriga-shell-auth-${process.getuid()}`,
             installHash,
           ),
@@ -2470,6 +2481,9 @@ async function launchLocked({
         spawn(
           nodeBin(dir),
           [
+            ...(process.allowedNodeEnvironmentFlags?.has('--use-system-ca')
+              ? ['--use-system-ca']
+              : []),
             ...(control
               ? [
                   '--import',
