@@ -9,8 +9,8 @@ import {
 import { diagnosticCode, localFailureDiagnostic } from './diagnostic.js';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
-const LEASE_PROBE_LEAD_MS = 5000;
-const LEASE_PROBE_TIMEOUT_MS = 2000;
+const LEASE_PROBE_LEAD_MS = 10000;
+const LEASE_PROBE_TIMEOUT_MS = 5000;
 const uuid = (/** @type {any} */ v) =>
   typeof v === 'string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);

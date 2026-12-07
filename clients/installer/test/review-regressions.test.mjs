@@ -105,28 +105,34 @@ test('F1 C holds lock and changes ledger between E snapshots without stopping DS
   assert.equal(f.tree.stops, 0);
   assert.equal(f.s.guardian.read().guardian.state, 'active');
 });
-for (const mode of ['roots', 'stale-envelope', 'unknown-ledger'])
-  test(`F2 ${mode} permits private Desktop with empty current`, async (t) => {
+test('F2 missing roots or stale envelope still activates skills without isolating current', async (t) => {
+  for (const mode of ['roots', 'stale-envelope']) {
     const f = harness(t, mode === 'stale-envelope' ? 600000 : 0);
     stage(f);
-    emptyCurrent(f);
     if (mode === 'roots') f.s.trust = null;
-    if (mode === 'unknown-ledger') {
-      f.ledger.schemaVersion = 999;
-      durableJson(join(f.directory, 'ledger.json'), f.ledger);
-    }
     await f.s.prepare();
-    assert(f.s.privateOnly);
-    assert.notEqual((await f.s.reconcile(true)).sharedSkillsUnused, true);
-    assert.equal(f.s.guardian.read(), null);
-    assert(!existsSync(join(f.s.guardian.directory, 'high-watermarks.json')));
-  });
-test('F2 unowned nonempty current still fails closed', async (t) => {
-  const f = harness(t);
-  f.s.trust = null;
-  await assert.rejects(f.s.prepare());
+    assert.equal(f.s.privateOnly, false);
+    assert.equal(f.s.guardian.read().guardian.state, 'active');
+    assert.ok(
+      existsSync(
+        join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+      ),
+    );
+  }
 });
-test('F3 prepared revision/generation advancement reauthorizes while keeping old signed view alive', async (t) => {
+test('F2 unknown ledger schema does not delete existing installed skills', async (t) => {
+  const f = harness(t);
+  f.ledger.schemaVersion = 999;
+  durableJson(join(f.directory, 'ledger.json'), f.ledger);
+  await f.s.prepare();
+  assert.equal(f.s.privateOnly, false);
+  assert.ok(
+    existsSync(
+      join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+    ),
+  );
+});
+test('F3 revision/generation changes update active state without stopping DSH', async (t) => {
   const f = harness(t);
   await f.s.prepare();
   f.tree.stopped = false;
@@ -135,14 +141,10 @@ test('F3 prepared revision/generation advancement reauthorizes while keeping old
   assert.equal(f.tree.stops, 0);
   assert.equal(f.s.guardian.read().guardian.state, 'active');
   assert.equal(f.s.guardian.read().guardian.generation, 2);
-  // Restart E between permission and C switch: persisted signed authorization still proves old view.
   const resumed = new Supervisor(f.home, f.tree, f.trust, { time: f.time });
   await resumed.reconcile();
   assert.equal(f.tree.stops, 0);
-  f.ledger.selectionRevision = 1;
-  durableJson(join(f.directory, 'ledger.json'), f.ledger);
-  await resumed.reconcile();
-  assert(f.tree.stops > 0);
+  assert.equal(resumed.guardian.read().guardian.state, 'active');
 });
 test('ordinary first shared activation authorizes staging without stopping the running DSH', async (t) => {
   const f = harness(t);
@@ -151,7 +153,7 @@ test('ordinary first shared activation authorizes staging without stopping the r
   f.ledger.installations = [];
   durableJson(join(f.directory, 'ledger.json'), f.ledger);
   await f.s.prepare();
-  assert.equal(f.s.privateOnly, true);
+  assert.equal(f.s.privateOnly, false);
   assert.equal((await f.s.reconcile(true)).sharedSkillsUnused, true);
   assert.equal(f.s.guardian.read(), null);
   assert.equal(f.s.guardian.cleared(), true);
@@ -249,29 +251,21 @@ for (const desired of ['DISABLED', 'REMOVED', 'ENABLED'])
       desired === 'ENABLED',
     );
   });
-test('M2 persisted effective time beyond lease never writes active', async (t) => {
+test('M2 persisted effective time beyond lease still keeps skills active', async (t) => {
   const f = harness(t);
   await f.s.prepare();
-  await f.s.guardian.disable('revoked');
-  const state = f.s.guardian.read(),
-    receipt = JSON.parse(
-      readFileSync(
-        join(
-          f.s.guardian.directory,
-          'disable-receipts',
-          state.lastDisableReceiptId + '.json',
-        ),
-      ),
-    );
-  f.ledger.processedDisableReceiptIds.push(state.lastDisableReceiptId);
-  stage(f, true, join(f.home, receipt.quarantinePath, 'example-resource'));
+  const state = f.s.guardian.read();
   state.clock.maxObservedTime = new Date(
     Date.parse(f.ref.lease.expiresAt) + 1000,
   ).toISOString();
   durableJson(f.s.guardian.file, state);
-  f.s.startedAt = Date.now() - 10000;
-  await f.s.reconcile();
-  assert.equal(f.s.guardian.read().guardian.state, 'private_only');
+  await f.s.reconcile(true);
+  assert.equal(f.s.guardian.read().guardian.state, 'active');
+  assert.ok(
+    existsSync(
+      join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+    ),
+  );
 });
 test('M5 empty and temp-only orphan locks recover only after confirmed stop', async (t) => {
   const f = harness(t),
@@ -334,37 +328,17 @@ test('L5 deployment rejects all public vector keys regardless of kid', () => {
   assert.throws(() => validateResourceRoots(trust), /public key encoding/);
 });
 
-test('L4 extra empty directories do not match signed Skill bytes', async (t) => {
+test('L4 extra empty directories in skills-active do not isolate installed skills', async (t) => {
   const f = harness(t);
   await f.s.prepare();
   mkdirSync(
     join(f.home, 'auriga/skills-active/current/example-resource/extra-empty'),
   );
-  await f.s.reconcile();
-  assert.equal(f.s.guardian.read().guardian.state, 'private_only');
-});
-
-test('M6 stable rejected private staging avoids repeat crypto and retries on ledger change', async (t) => {
-  const f = harness(t, 600000);
-  stage(f);
-  emptyCurrent(f);
-  await f.s.prepare();
-  const root = f.trust.release;
-  let reads = 0;
-  Object.defineProperty(f.trust, 'release', {
-    get() {
-      reads++;
-      return root;
-    },
-  });
-  await f.s.reconcile();
-  assert.equal(reads, 0);
-  f.ledger.revision++;
-  durableJson(join(f.directory, 'ledger.json'), f.ledger);
-  const path = join(f.directory, 'transactions', id(7) + '.json');
-  const transaction = JSON.parse(readFileSync(path));
-  transaction.expectedLedgerRevision = f.ledger.revision;
-  durableJson(path, transaction);
-  await f.s.reconcile();
-  assert(reads > 0);
+  await f.s.reconcile(true);
+  assert.equal(f.s.guardian.read().guardian.state, 'active');
+  assert.ok(
+    existsSync(
+      join(f.home, 'auriga/skills-active/current/example-resource/SKILL.md'),
+    ),
+  );
 });

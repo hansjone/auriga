@@ -942,3 +942,54 @@ test('a valid complete URI and manual login preserve prefill and require confirm
   assert.match(new URL(f.opened[0]).pathname, /^\/device\/[A-Z]{8}$/);
   await f.broker.close();
 });
+
+test('AggregateError and fetch TypeError keep authenticated during keepalive grace', async () => {
+  for (const err of [
+    Object.assign(new TypeError('fetch failed'), {
+      cause: new AggregateError([
+        Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+      ]),
+    }),
+    Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('closed'), { code: 'UND_ERR_CLOSED' }),
+    }),
+    new TypeError('fetch failed'),
+  ]) {
+    const f = fixture();
+    await login(f);
+    assert.equal(f.broker.state, 'authenticated');
+    f.platform.profile = async () => {
+      throw err;
+    };
+    await f.broker.check();
+    assert.equal(f.broker.state, 'authenticated');
+    assert.equal(f.broker.linkHealth.state, 'degraded');
+    await f.broker.close();
+  }
+});
+
+test('subscribe pushes heartbeat snapshots every 10s well before the 30s lease expires', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = fixture();
+  await login(f);
+  const pushed = [];
+  const snap = f.broker.snapshot();
+  const stop = f.broker.subscribe(
+    {
+      protocolVersion: 1,
+      requestId: randomUUID(),
+      shellEpoch: snap.shellEpoch,
+      expectedRevision: snap.revision,
+      action: 'subscribe',
+    },
+    'owner-1',
+    (event) => pushed.push(event),
+  );
+  assert.equal(pushed.length, 1);
+  t.mock.timers.tick(10000);
+  assert.equal(pushed.length, 2);
+  t.mock.timers.tick(10000);
+  assert.equal(pushed.length, 3);
+  stop();
+  await f.broker.close();
+});
