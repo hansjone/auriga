@@ -33,6 +33,26 @@ directory "$RUNTIME/edge" 0 65532 750
 directory "$RUNTIME/network" 10001 10001 700
 directory "$RUNTIME/platform" 10001 10001 700
 directory "$RUNTIME/db" 0 0 700
+if [ -f "$SOURCE/msgnet-v2.marker" ]; then
+  directory "$RUNTIME/projector" 10001 10001 700
+  directory "$RUNTIME/projection" 10001 10001 700
+  directory "$RUNTIME/network-state" 10001 10001 700
+  for name in authority.json control.json runtime-private.der kek.bin identities.json installation.json installation.sha256 root-public.der collab.properties browser.crt ca.crt server.crt server.key client.crt client.key; do
+    project "$SOURCE/collab-installation/$name" "$RUNTIME/collab/$name" 10002 10002 600
+  done
+  if [ -f "$SOURCE/collab-installation/node-control-pins.json" ]; then
+    project "$SOURCE/collab-installation/node-control-pins.json" "$RUNTIME/collab/node-control-pins.json" 10002 10002 600
+  fi
+  for name in ca.crt edge-collab.crt edge-collab.key; do project "$SOURCE/pki/$name" "$RUNTIME/edge/$name" 0 65532 640; done
+  project "$SOURCE/edge.config.json" "$RUNTIME/edge/edge.config.json" 0 65532 640
+  for name in ca.crt projector.crt projector.key identity.der sealing.der root-public.der config.json; do
+    project "$SOURCE/projector/$name" "$RUNTIME/projector/$name" 10001 10001 600
+  done
+  for name in runtime.json root-public.der; do project "$SOURCE/network/$name" "$RUNTIME/network/$name" 10001 10001 600; done
+  for name in platform.properties gateway.secret collab.secret managed-network.json; do project "$SOURCE/network-platform/$name" "$RUNTIME/platform/$name" 10001 10001 600; done
+  project "$SOURCE/roles.sql" "$RUNTIME/db/roles.sql" 0 0 600
+  exit 0
+fi
 if [ "${3:-}" != --rotated ]; then
   for name in root.der signed.json announcement.json business.der protocol.der management.der collab.properties browser.crt ca.crt server.crt server.key client.crt client.key; do
     project "$SOURCE/collab-installation/$name" "$RUNTIME/collab/$name" 10002 10002 600

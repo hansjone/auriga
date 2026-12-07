@@ -21,7 +21,8 @@ degraded() {
   _recovery_data=$(printf '%s' "$AURIGA_DATA_ROOT" | sed "s/'/'\"'\"'/g")
   _recovery_script=$(printf '%s' "$NAS_ROOT/scripts/start-collab-network.sh" | sed "s/'/'\"'\"'/g")
   printf "message_network_recovery: AURIGA_DATA_ROOT='%s' sh '%s'\n" "$_recovery_data" "$_recovery_script" >&2
-  run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || :
+  run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker 2>/dev/null \
+    || run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || :
   record_status 1
   exit 1
 }
@@ -35,7 +36,8 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
     sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || _stop_error=1
   fi
-  run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
+  run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker collab-renew 2>/dev/null \
+    || run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
   if [ "$_stop_error" = 1 ]; then
     printf '%s\n' 'message_network=degraded maintenance_stop_failed' >&2
     record_status 3
@@ -46,14 +48,32 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   record_status 1
   exit 0
 fi
+_is_v2=0
+if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+  _is_v2=1
+fi
 # One lock budget (30s), then only an already running PG may be awaited (120s).
-sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" startup-check || degraded readiness_failed
+if [ "$_is_v2" = 0 ]; then
+  sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" startup-check || degraded readiness_failed
+fi
 sh "$NAS_ROOT/scripts/render-collab.sh" || degraded render_failed
 _edge_before=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps -q edge) || degraded edge_inspection_failed
 # A degraded core start uses the base edge configuration. Recover its actual
 # consumer as well as the message producers; Compose leaves an unchanged edge alone.
-if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never collab network edge; then
-  degraded startup_failed
+if [ "$_is_v2" = 1 ]; then
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never collab; then
+    degraded startup_failed
+  fi
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" run --rm --no-deps network-projector --network-projector-config /etc/auriga/projector/config.json --project-once; then
+    degraded projector_bootstrap_failed
+  fi
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never network-projector network edge; then
+    degraded startup_failed
+  fi
+else
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never collab network edge; then
+    degraded startup_failed
+  fi
 fi
 _edge_after=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps -q edge) || degraded edge_inspection_failed
 [ -n "$_edge_after" ] || degraded edge_missing

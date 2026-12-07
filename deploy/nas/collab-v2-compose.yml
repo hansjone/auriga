@@ -1,0 +1,38 @@
+# Msgnet v2 runtime overlay: adds network-projector and switches network gateway
+# from legacy protocol.key to read-only v2 projection + dedicated state volume.
+services:
+  network-projector:
+    profiles: [collab-network]
+    image: ${AURIGA_IMAGE_EDGE}
+    user: '10001:10001'
+    entrypoint: ['/auriga-ai-gateway']
+    command: ['--network-projector-config', '/etc/auriga/projector/config.json']
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    depends_on:
+      collab: { condition: service_healthy }
+    volumes:
+      - ${AURIGA_DATA_ROOT}/config/collab-runtime/projector:/etc/auriga/projector:ro
+      - ${AURIGA_DATA_ROOT}/config/collab-runtime/projection:/run/auriga-network
+    networks: [internal]
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+
+  network:
+    profiles: [collab-network]
+    depends_on:
+      collab: { condition: service_healthy }
+      network-projector: { condition: service_started }
+    volumes: !override
+      - ${AURIGA_DATA_ROOT}/config/network-policy/broker.conf:/etc/auriga/network/broker.conf:ro
+      - ${AURIGA_DATA_ROOT}/config/network-policy/runtime.json:/etc/auriga/network/runtime.json:ro
+      - ${AURIGA_DATA_ROOT}/config/collab-runtime/network/root-public.der:/etc/auriga/network/root-public.der:ro
+      - ${AURIGA_DATA_ROOT}/config/collab-runtime/projection:/run/auriga-network:ro
+      - ${AURIGA_DATA_ROOT}/config/collab-runtime/network-state:/var/lib/auriga-network-state
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/ca.crt:/etc/auriga/pki/ca.crt:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/gateway.crt:/etc/auriga/pki/gateway.crt:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/gateway.key:/etc/auriga/pki/gateway.key:ro
+      - ${AURIGA_DATA_ROOT}/network-tokens:/run/auriga-network-token:ro
