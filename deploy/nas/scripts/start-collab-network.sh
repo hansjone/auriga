@@ -21,8 +21,11 @@ degraded() {
   _recovery_data=$(printf '%s' "$AURIGA_DATA_ROOT" | sed "s/'/'\"'\"'/g")
   _recovery_script=$(printf '%s' "$NAS_ROOT/scripts/start-collab-network.sh" | sed "s/'/'\"'\"'/g")
   printf "message_network_recovery: AURIGA_DATA_ROOT='%s' sh '%s'\n" "$_recovery_data" "$_recovery_script" >&2
-  run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker 2>/dev/null \
-    || run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || :
+  if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+    run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker || :
+  else
+    run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || :
+  fi
   record_status 1
   exit 1
 }
@@ -36,8 +39,11 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
     sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || _stop_error=1
   fi
-  run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker collab-renew 2>/dev/null \
-    || run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
+  if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+    run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker collab-renew || _stop_error=1
+  else
+    run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
+  fi
   if [ "$_stop_error" = 1 ]; then
     printf '%s\n' 'message_network=degraded maintenance_stop_failed' >&2
     record_status 3
