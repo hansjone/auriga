@@ -49,7 +49,7 @@ export const elapsedMs = (started) =>
   Math.max(0, Math.round(performance.now() - started));
 
 /** @typedef {{state?:string,reason?:string,code?:unknown,trace_id?:unknown,correlation_id?:unknown,duration_ms?:number}} EventFields */
-/** @typedef {EventFields & {action?:string,status?:number,retryable?:boolean,backoff_ms?:number,from_state?:string,to_state?:string,auth_state?:string,from_connectivity?:string,connectivity?:string}} LogFields */
+/** @typedef {EventFields & {action?:string,status?:number,retryable?:boolean,backoff_ms?:number,from_state?:string,to_state?:string,auth_state?:string,from_connectivity?:string,connectivity?:string,detail?:string,ttl_ms?:number,event_type?:string}} LogFields */
 /** @typedef {{ts:string,category:string,stage:string,state?:string,reason?:string,code?:string,trace_id?:string,correlation_id?:string,duration_ms?:number}} ConnectionEvent */
 
 /** One owner runtime, with no references to IPC payloads or identities.
@@ -77,7 +77,18 @@ export function createConnectionDiagnostics({
         auth_state,
         from_connectivity,
         connectivity,
+        detail,
+        ttl_ms,
+        event_type,
       } = fields;
+      const safeToken = (/** @type {unknown} */ v) =>
+        typeof v === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(v) ? v : undefined;
+      const safeDetail = safeToken(detail);
+      const safeEventType = safeToken(event_type);
+      const safeTtlMs =
+        typeof ttl_ms === 'number' && Number.isFinite(ttl_ms)
+          ? Math.round(ttl_ms)
+          : undefined;
       const code = diagnosticCode(fields.code);
       const trace_id = diagnosticId(fields.trace_id);
       const status = diagnosticStatus(fields.status);
@@ -125,6 +136,9 @@ export function createConnectionDiagnostics({
         auth_state,
         from_connectivity,
         connectivity,
+        detail: safeDetail,
+        ttl_ms: safeTtlMs,
+        event_type: safeEventType,
       });
     },
     snapshot() {

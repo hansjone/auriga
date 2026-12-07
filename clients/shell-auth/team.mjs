@@ -133,6 +133,15 @@ export class TeamProxy {
     if (!response.ok)
       throw Object.assign(new Error('remote Team unavailable'), {
         status: response.status,
+        businessError: {
+          code: 'common.unavailable',
+          retryable: response.status >= 500 || response.status === 429,
+          ...(Number.isInteger(response.status) &&
+          response.status >= 400 &&
+          response.status <= 599
+            ? { upstreamStatus: response.status }
+            : {}),
+        },
       });
     if (definition.route.startsWith('/ai/team/node/')) {
       const result = JSON.parse(raw.toString('utf8'));
@@ -194,7 +203,20 @@ export class TeamProxy {
         await boundedBody(initialized);
         this.broker.assert(context);
         signal.throwIfAborted();
-        if (!initialized.ok) throw new Error('MCP initialize failed');
+        if (!initialized.ok)
+          throw Object.assign(new Error('MCP initialize failed'), {
+            status: initialized.status,
+            businessError: {
+              code: 'common.unavailable',
+              retryable:
+                initialized.status >= 500 || initialized.status === 429,
+              ...(Number.isInteger(initialized.status) &&
+              initialized.status >= 400 &&
+              initialized.status <= 599
+                ? { upstreamStatus: initialized.status }
+                : {}),
+            },
+          });
       }
       if (!definition.stream) {
         const output = {

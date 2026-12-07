@@ -429,3 +429,11 @@ test('failed logout stops background recovery and fences old discovery revision'
   await f.shell.connect();
   assert.equal(f.shell.current(), undefined);
 });
+
+test('accepts small clock-skew ttl up to 32s while rejecting larger future ttl', async (t) => {
+  const f = await fixture(t);
+  f.event({ expiresAt: new Date(Date.now() + 31500).toISOString() });
+  assert.equal(f.shell.current()?.state, 'authenticated');
+  f.event({ expiresAt: new Date(Date.now() + 35000).toISOString() });
+  assert.equal(f.shell.current(), undefined);
+});

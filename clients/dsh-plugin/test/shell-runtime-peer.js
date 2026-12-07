@@ -17,7 +17,7 @@ export async function shellRuntimePeer(t, options = {}) {
   await options.setup?.(directory, connection);
   const runtime = await createConnectRuntime({
     directory,
-    config: { platformOrigin: '' },
+    config: { platformOrigin: '', ...options.config },
     ctx: options.ctx ?? {},
     connection,
   });

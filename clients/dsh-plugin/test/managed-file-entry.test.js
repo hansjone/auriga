@@ -569,7 +569,10 @@ test(
       modelWrites.length > 0,
       'an actual new key replaces the prior value',
     );
-    assert.ok(calls.some((call) => call.path === '/ai/mcp'));
+    assert.equal(
+      calls.some((call) => call.path === '/ai/mcp'),
+      false,
+    );
     await until(() =>
       calls.some(
         (call) => call.path === '/api/workspace/v1/instance/heartbeat',

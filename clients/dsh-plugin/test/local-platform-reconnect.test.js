@@ -34,7 +34,7 @@ async function platformRuntime(t) {
   };
   const directory = await mkdtemp(join(tmpdir(), 'auriga-platform-reconnect-'));
   const runtime = await createConnectRuntime({
-    config: {},
+    config: { legacyTeam: true },
     directory,
     connection,
     ctx: {
@@ -192,7 +192,7 @@ test('first scan and immediate retry share one admission and preserve its MFA st
   };
   const directory = await mkdtemp(join(tmpdir(), 'auriga-first-scan-'));
   const runtime = await createConnectRuntime({
-    config: {},
+    config: { legacyTeam: true },
     directory,
     connection,
     ctx: { tools: { register: () => () => {} } },

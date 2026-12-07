@@ -402,7 +402,7 @@ export class Broker extends EventEmitter {
       state === 'authenticating' && this.attempt?.owner === pageOwner
         ? this.attempt.inline?.view()
         : undefined;
-    return requireValid('ShellAuthSnapshot', {
+    const candidate = {
       protocolVersion: 1,
       shellEpoch: this.epoch,
       revision: this.revision,
@@ -424,7 +424,20 @@ export class Broker extends EventEmitter {
       this.attempt.owner === pageOwner
         ? { deviceAttempt: this.attempt.display }
         : {}),
-    });
+    };
+    try {
+      return requireValid('ShellAuthSnapshot', candidate);
+    } catch (error) {
+      this.log({
+        stage: 'shell_identity',
+        phase: 'end',
+        state,
+        result: 'failure',
+        reason: 'snapshot_validation_failed',
+        errorCode: error?.code ?? 'common.validation_failed',
+      });
+      throw error;
+    }
   }
   guard(epoch = this.epoch, revision = this.revision) {
     if (this.closed || this.snapshot().state !== 'authenticated')
