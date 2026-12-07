@@ -318,10 +318,9 @@ test('tampered original manifest and logout during download never create shared 
       url.pathname.endsWith('/manifest')
         ? new Response(Buffer.concat([f.raw, Buffer.from(' ')]))
         : f.fetchImpl(url, options);
-  await assert.rejects(
-    service(f, { fetchImpl }).apply(action(f)),
-    /manifest_binding/,
-  );
+  await assert.rejects(service(f, { fetchImpl }).apply(action(f)), {
+    code: 'resource.signature_invalid',
+  });
   assert.equal(existsSync(f.directory), false);
   assert.equal(existsSync(f.active), false);
   const fetchLogout = async (url, options) => {
@@ -605,4 +604,20 @@ test('identity switch clears an owned old view and an E disable receipt is retai
   const revision = first.revision;
   assert.equal(f.desktop.read(f.who).revision, revision);
   assert.ok(existsSync(join(receipts, receiptId + '.json')));
+});
+
+test('expired skill release envelope (>24h old) installs and activates without release_expired error', async (t) => {
+  const f = catalogFixture(t, undefined, {
+    nowMillis: Date.now() - 48 * 3600 * 1000,
+  });
+  const s = service(f, {
+    roots: async () => ({ releaseKeys: new Map(), revocationKeys: new Map() }),
+  });
+  const accepted = await s.apply(action(f));
+  assert.equal(accepted.accepted, true);
+  assert.match(
+    readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
+    /Verified body/,
+  );
+  assert.equal((await s.observe(f.packageId, 'standard')).state, 'applied');
 });
