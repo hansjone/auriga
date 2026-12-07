@@ -78,6 +78,7 @@ const nativeInstallReasons = new Map([
 /** Format raw error details from DSH install/runtime outcomes for direct diagnostics.
  * @param {any} outcome @param {any} [thrown] */
 function extractNativeErrorDetail(outcome, thrown) {
+  /** @type {string[]} */
   const parts = [];
   const err = outcome?.error ?? thrown;
   if (typeof err === 'string' && err.trim()) {
@@ -91,6 +92,7 @@ function extractNativeErrorDetail(outcome, thrown) {
     else if (msg) parts.push(msg);
     else if (header) parts.push(header);
   }
+  /** @param {any} value */
   const pushUnique = (value) => {
     const trimmed = typeof value === 'string' ? value.trim() : '';
     if (trimmed && !parts.some((existing) => existing.includes(trimmed))) {
@@ -118,7 +120,10 @@ function extractNativeErrorDetail(outcome, thrown) {
       for (const item of outcome.errors) {
         if (typeof item === 'string') pushUnique(item);
         else if (item && typeof item === 'object') {
-          pushUnique(item.message || item.error || item.code);
+          const text = [item.message, item.error, item.code].find(
+            (v) => typeof v === 'string' && v.trim(),
+          );
+          if (text) pushUnique(text);
         }
       }
     }

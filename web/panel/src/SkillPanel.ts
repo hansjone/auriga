@@ -3153,12 +3153,21 @@ export class SkillPanel {
     }
     const installedRow = this.installation(pack.id);
     const bundleErrorDetail = this.nativeBundleErrors(bundle);
+    const localActionError = this.pluginActionErrors.get(pack.id);
+    const hasActiveLocalFailure =
+      Boolean(localActionError) &&
+      !(
+        installedRow &&
+        installedRow.state === 'applied' &&
+        installedRow.resource.identity.versionId === localActionError?.versionId
+      );
     const failureCoversBundleError =
-      installedRow?.state === 'failed' &&
-      Boolean(installedRow.pluginFailure) &&
       Boolean(bundle.error?.trim()) &&
-      (!installedRow.pluginFailure?.detail?.trim() ||
-        installedRow.pluginFailure.detail.includes(bundle.error!.trim()));
+      ((installedRow?.state === 'failed' &&
+        Boolean(installedRow.pluginFailure) &&
+        (!installedRow.pluginFailure?.detail?.trim() ||
+          installedRow.pluginFailure.detail.includes(bundle.error!.trim()))) ||
+        hasActiveLocalFailure);
     if (bundle.error && !failureCoversBundleError) {
       wrap.append(element('p', bundle.error, 'native-plugin-error'));
     }

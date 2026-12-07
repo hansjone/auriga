@@ -123,7 +123,7 @@ export function catalogHost(ctx) {
         refuse(
           'resource.apply_failed',
           resolved.error
-            ? `Failed to resolve DSH agent: ${String(resolved.error)}`
+            ? `Failed to resolve DSH agent: ${typeof resolved.error?.message === 'string' && resolved.error.message.trim() ? resolved.error.message.trim() : String(resolved.error)}`
             : 'Failed to resolve DSH agent for skill observation',
         );
       const scope = scopeOf(resolved.agent.ctx);
