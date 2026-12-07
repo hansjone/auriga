@@ -3,9 +3,14 @@ import { open, constants, realpath, lstat } from 'node:fs/promises';
 import { isAbsolute, dirname, join, basename } from 'node:path';
 import { canonicalize, parseStrictJson } from './json.js';
 
-/** @param {string} [code] @returns {never} */
-export function refuse(code = 'resource.signature_invalid') {
-  throw Object.assign(new Error(code), { code });
+/** @param {string} [code] @param {string} [detail] @returns {never} */
+export function refuse(code = 'resource.signature_invalid', detail) {
+  throw Object.assign(new Error(code), {
+    code,
+    ...(typeof detail === 'string' && detail.trim()
+      ? { detail: detail.trim() }
+      : {}),
+  });
 }
 /** @param {any} v @param {string[]} keys */
 export function exact(v, keys) {

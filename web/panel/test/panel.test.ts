@@ -122,6 +122,8 @@ it('has no product palette, font stack or standalone theme controls', () => {
   expect(css).toContain('font: inherit');
   expect(css).toContain('--dsw-alias-state-error-primary');
   expect(css).toContain('--dsw-focus-ring-color');
+  expect(css).toContain('progress:indeterminate::-webkit-progress-value');
+  expect(css).toContain('background-repeat: no-repeat');
   expect(wrapper.attributes('data-theme')).toBe(null);
   expect(wrapper.findAll('select,[data-theme-toggle]')).toHaveLength(0);
 });

@@ -1157,10 +1157,10 @@ button.resource-version-toggle:hover {
 }
 @keyframes auriga-progress-indeterminate {
   0% {
-    background-position: 200% 0;
+    background-position: -67% 0;
   }
   100% {
-    background-position: -200% 0;
+    background-position: 167% 0;
   }
 }
 .resource-install-progress progress {
@@ -1196,20 +1196,24 @@ button.resource-version-toggle:hover {
   background-image: linear-gradient(
     90deg,
     transparent 0%,
-    var(--dsw-alias-state-business-primary, currentColor) 35%,
-    var(--dsw-alias-state-business-primary, currentColor) 65%,
+    var(--dsw-alias-state-business-primary, currentColor) 20%,
+    var(--dsw-alias-state-business-primary, currentColor) 80%,
     transparent 100%
   );
-  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  background-size: 40% 100%;
   animation: auriga-progress-indeterminate 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .resource-install-progress progress:indeterminate {
     animation: none;
-    background-position: center;
+    background-position: 50% 0;
   }
 }
 .resource-install-progress progress:indeterminate::-webkit-progress-bar {
+  background: transparent;
+}
+.resource-install-progress progress:indeterminate::-webkit-progress-value {
   background: transparent;
 }
 .resource-install-progress progress:indeterminate::-moz-progress-bar {

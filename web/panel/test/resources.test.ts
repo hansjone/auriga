@@ -2073,7 +2073,9 @@ it.each([
     });
     const action = w.get('.resource-card-action');
     expect(action.text()).toBe(label);
-    expect((action.element as HTMLButtonElement).disabled).toBe(true);
+    expect((action.element as HTMLButtonElement).disabled).toBe(
+      state !== 'pending_restart',
+    );
     expect(w.text()).not.toContain('Version unconfirmed');
     expect(w.text()).not.toContain('restart');
     const slots = w.findAll('.resource-card .resource-install-progress');
@@ -2086,6 +2088,38 @@ it.each([
     } else expect(slots).toHaveLength(0);
   },
 );
+
+it('lets users click Activation unconfirmed on a marketplace skill card to observe and confirm it', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'pending_restart';
+  const observeCalls: unknown[] = [];
+  const wrappedFetch: PanelContext['fetch'] = async (path, init) => {
+    if (path === 'catalog/observe') {
+      observeCalls.push(JSON.parse(String(init?.body ?? '{}')));
+      f.row.state = 'applied';
+      return Response.json({
+        state: 'applied',
+        source: { provider: 'auriga', path: '/shared/skills/demo' },
+      });
+    }
+    return f.fetch(path, init);
+  };
+  const w = await render('skill', wrappedFetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  const action = w.get('.resource-card-action');
+  expect(action.text()).toBe('Activation unconfirmed · 1.0.0');
+  expect((action.element as HTMLButtonElement).disabled).toBe(false);
+  await action.trigger('click');
+  await flushPromises();
+  expect(observeCalls).toEqual([
+    { packageId: f.row.resource.identity.packageId, preset: 'standard' },
+  ]);
+  expect(w.get('.resource-card-action').text()).toBe('Installed');
+  expect(
+    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
+  ).toBe(true);
+});
 
 it('shows an installed restart-required result without offering another install', async () => {
   const f = desktopFixture();

@@ -51,7 +51,11 @@ export function catalogHost(ctx) {
     /** Read all globally visible native skills without loading content or creating sessions. */
     async list() {
       const skills = getSkills();
-      if (typeof skills?.list !== 'function') refuse('resource.apply_failed');
+      if (typeof skills?.list !== 'function')
+        refuse(
+          'resource.apply_failed',
+          'DSH skills host capability is unavailable',
+        );
       // skills.list for the current cwd is a complete observation; only an
       // explicit snapshot may report incomplete discovery as unknown.
       const snapshot =
@@ -61,7 +65,11 @@ export function catalogHost(ctx) {
               skills: await skills.list({ cwd: process.cwd() }),
               complete: true,
             };
-      if (!Array.isArray(snapshot.skills)) refuse('resource.apply_failed');
+      if (!Array.isArray(snapshot.skills))
+        refuse(
+          'resource.apply_failed',
+          'DSH skills host returned an invalid skill list',
+        );
       return {
         ...snapshot,
         skills: snapshot.skills.filter(
@@ -99,7 +107,10 @@ export function catalogHost(ctx) {
         !skills?.list ||
         !skills?.get
       )
-        refuse('resource.apply_failed');
+        refuse(
+          'resource.apply_failed',
+          `DSH skill observer host capability is unavailable (preset=${String(preset)})`,
+        );
       const { scopeOf } = await import(
         pathToFileURL(resolveScopeModule()).href
       );
@@ -108,9 +119,19 @@ export function catalogHost(ctx) {
         agentPreset: preset,
       });
       const resolved = await sessionController.resolveAgent(session.sessionId);
-      if (!resolved.agent || resolved.error) refuse('resource.apply_failed');
+      if (!resolved.agent || resolved.error)
+        refuse(
+          'resource.apply_failed',
+          resolved.error
+            ? `Failed to resolve DSH agent: ${typeof resolved.error?.message === 'string' && resolved.error.message.trim() ? resolved.error.message.trim() : String(resolved.error)}`
+            : 'Failed to resolve DSH agent for skill observation',
+        );
       const scope = scopeOf(resolved.agent.ctx);
-      if (!scope) refuse('resource.apply_failed');
+      if (!scope)
+        refuse(
+          'resource.apply_failed',
+          'Failed to resolve DSH agent scope for skill observation',
+        );
       const options = { cwd: process.cwd(), scope },
         rows = await skills.list(options),
         found = rows.find((/** @type {any} */ row) => row.name === name);

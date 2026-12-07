@@ -86,7 +86,10 @@ export function resourceHost(ctx) {
   function manager() {
     const host = ctx?.get?.('pluginManager') ?? ctx?.pluginManager;
     if (!host || typeof host.listBundles !== 'function')
-      refuse('resource.apply_failed');
+      refuse(
+        'resource.apply_failed',
+        'DSH pluginManager host capability is unavailable',
+      );
     return host;
   }
   async function readSnapshot() {
@@ -97,7 +100,10 @@ export function resourceHost(ctx) {
       hasEntries ? host.listPlugins() : [],
     ]);
     if (!Array.isArray(rows) || !Array.isArray(entries))
-      refuse('resource.apply_failed');
+      refuse(
+        'resource.apply_failed',
+        'DSH pluginManager returned an invalid bundle/plugin list',
+      );
 
     const byName = new Map();
     const covered = new Set();
@@ -292,7 +298,10 @@ export function resourceHost(ctx) {
         !isAbsolute(file) ||
         !file.endsWith('.tgz')
       )
-        refuse('resource.apply_failed');
+        refuse(
+          'resource.apply_failed',
+          `Invalid plugin install target: name=${String(name)}, file=${String(file)}`,
+        );
       const actual = await this.observe(name, true);
       const prior = selection?.prior;
       if (

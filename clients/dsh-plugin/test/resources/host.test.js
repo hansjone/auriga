@@ -253,3 +253,27 @@ test('market sources accept temporary-root aliases without treating arbitrary lo
     false,
   );
 });
+
+test('apply_failed host capability errors and native error arrays preserve concrete detail', async () => {
+  const { diagnoseResource, nativePluginFailure } =
+    await import('../../src/resources/diagnostics.js');
+  const host = resourceHost({});
+  await assert.rejects(
+    () => host.install('relative.tgz', 'bad name'),
+    (error) => {
+      const diag = diagnoseResource(error, 'host', () => {});
+      assert.equal(diag.body.reason, 'apply_failed');
+      assert.match(diag.body.detail ?? '', /Invalid plugin install target/);
+      return true;
+    },
+  );
+  const err = nativePluginFailure(
+    {
+      target: '@example/demo',
+      application: 'failed',
+      errors: [{ message: 'schema mismatch in tool config' }],
+    },
+    'install',
+  );
+  assert.match(err.detail ?? '', /schema mismatch in tool config/);
+});

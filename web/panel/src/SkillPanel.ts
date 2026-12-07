@@ -483,12 +483,32 @@ export class SkillPanel {
         ? 'Published'
         : value.replaceAll('_', ' ');
   }
+  private nativeBundleErrors(
+    bundle?: NativePluginBundle | null,
+  ): string | undefined {
+    if (!bundle) return undefined;
+    const parts: string[] = [];
+    const pushUnique = (text?: string) => {
+      const trimmed = text?.trim();
+      if (trimmed && !parts.includes(trimmed)) parts.push(trimmed);
+    };
+    pushUnique(bundle.error);
+    for (const comp of bundle.components ?? []) {
+      const err = comp.error?.trim();
+      if (!err) continue;
+      const label = comp.title?.trim() || comp.moduleName?.trim();
+      pushUnique(label && !err.includes(label) ? `${label}: ${err}` : err);
+    }
+    return parts.length ? parts.join('\n') : undefined;
+  }
+
   private pluginFailure(
     card: HTMLElement,
     row?: Installation,
     packageId?: string,
     versionId?: string,
     compactPack?: Package,
+    fallbackDetail?: string,
   ) {
     const serverFailure =
       row?.state === 'failed'
@@ -499,6 +519,7 @@ export class SkillPanel {
     if (row && serverFailure) {
       this.pluginActionErrors.delete(row.resource.identity.packageId);
       const { reason, trace_id, stage, detail } = serverFailure;
+      const effectiveDetail = detail?.trim() || fallbackDetail?.trim();
       const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
       if (compactPack) {
         const pill = document.createElement('button');
@@ -526,15 +547,15 @@ export class SkillPanel {
           'notice',
         ),
       );
-      if (detail) {
-        card.append(element('pre', detail, 'native-plugin-error'));
+      if (effectiveDetail) {
+        card.append(element('pre', effectiveDetail, 'native-plugin-error'));
       }
       this.appendCopyDiagnostic(card, {
         packageId: row.resource.identity.packageId,
         reason,
         stage,
         trace_id,
-        detail,
+        detail: effectiveDetail,
       });
       return;
     }
@@ -577,10 +598,15 @@ export class SkillPanel {
     }
     card.append(this.badge(localHeadline));
     card.append(element('p', local.message, 'notice'));
+    const localFallback = fallbackDetail?.trim();
+    if (localFallback && !local.message.includes(localFallback)) {
+      card.append(element('pre', localFallback, 'native-plugin-error'));
+    }
     this.appendCopyDiagnostic(card, {
       packageId: id,
       reason: local.reason,
       trace_id: local.trace_id,
+      ...(localFallback ? { detail: localFallback } : {}),
     });
   }
 
@@ -2477,6 +2503,11 @@ export class SkillPanel {
     const inProgress =
       this.skillInstallRequest === pack.id || row?.state === 'applying';
     const awaitingObservation = row?.state === 'pending_restart';
+    const canObserve =
+      awaitingObservation &&
+      !(this.hostBusy || this.pendingRestart) &&
+      (row.resource.desiredState ??
+        (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED';
     const label = inProgress
       ? row?.activationRestart
         ? this.installationStatus(row)
@@ -2508,18 +2539,34 @@ export class SkillPanel {
     const button = this.button(
       label,
       () =>
-        this.action(pack.id, defaultId, 'install', undefined, undefined, kind),
+        canObserve && row
+          ? this.observe(row)
+          : this.action(
+              pack.id,
+              defaultId,
+              'install',
+              undefined,
+              undefined,
+              kind,
+            ),
       sameVersion ||
-        awaitingObservation ||
+        (awaitingObservation && !canObserve) ||
         inProgress ||
         this.actionsBlocked ||
         !this.sharedAvailable ||
-        (version && version.state !== 'published'),
+        (!canObserve && version && version.state !== 'published'),
     );
+    if (canObserve) {
+      button.title = this.text(
+        '点击在新会话中检查来源并确认生效',
+        'Click to check source in a new session and confirm activation',
+      );
+    }
     if (options?.emphasize) {
       button.className = 'primary resource-detail-action';
     } else {
-      button.className = upgrade && !sameVersion ? 'primary' : 'secondary';
+      button.className =
+        (upgrade && !sameVersion) || canObserve ? 'primary' : 'secondary';
       button.classList.add('resource-card-action');
     }
     return button;
@@ -3104,10 +3151,34 @@ export class SkillPanel {
       wrap.append(empty);
       return wrap;
     }
-    if (bundle.error) {
+    const installedRow = this.installation(pack.id);
+    const bundleErrorDetail = this.nativeBundleErrors(bundle);
+    const localActionError = this.pluginActionErrors.get(pack.id);
+    const hasActiveLocalFailure =
+      Boolean(localActionError) &&
+      !(
+        installedRow &&
+        installedRow.state === 'applied' &&
+        installedRow.resource.identity.versionId === localActionError?.versionId
+      );
+    const failureCoversBundleError =
+      Boolean(bundle.error?.trim()) &&
+      ((installedRow?.state === 'failed' &&
+        Boolean(installedRow.pluginFailure) &&
+        (!installedRow.pluginFailure?.detail?.trim() ||
+          installedRow.pluginFailure.detail.includes(bundle.error!.trim()))) ||
+        hasActiveLocalFailure);
+    if (bundle.error && !failureCoversBundleError) {
       wrap.append(element('p', bundle.error, 'native-plugin-error'));
     }
-    this.pluginFailure(wrap, this.installation(pack.id), pack.id);
+    this.pluginFailure(
+      wrap,
+      installedRow,
+      pack.id,
+      undefined,
+      undefined,
+      bundleErrorDetail,
+    );
 
     const api = this.context?.nativePluginManager;
     const header = element('div', undefined, 'native-plugin-header');
