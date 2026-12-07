@@ -117,6 +117,7 @@ test('server applying without desktop or while pending restart does not cause se
 test('applying snapshots follow once per second without acquiring C writer locks', async (t) => {
   const f = catalogFixture(t);
   let now = 0;
+  f.desktop.awaitingGuardian = () => true;
   const service = catalogService({
     ...f,
     now: () => now,

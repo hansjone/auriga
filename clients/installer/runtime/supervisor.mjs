@@ -228,38 +228,6 @@ export class Supervisor {
     rmdirSync(retired);
   }
 
-  // Called only under the host lock. A retained receipt belongs to its own
-  // identity, not necessarily the candidate or the now-active guardian.
-  disableReceipt(state, ledgers) {
-    const receiptId = state?.lastDisableReceiptId;
-    if (!receiptId) return null;
-    const receipt = readRecord(
-      join(this.guardian.directory, 'disable-receipts', `${receiptId}.json`),
-      'UnifiedReceiptFile',
-    );
-    if (
-      receipt.recordType !== 'disable' ||
-      receipt.writer !== 'guardian' ||
-      receipt.receiptId !== receiptId ||
-      receipt.transactionId !== receiptId ||
-      receipt.quarantinePath !==
-        `auriga/skills-active/quarantine/${receiptId}` ||
-      receipt.processStopped !== true ||
-      receipt.viewCleared !== true ||
-      receipt.newSessionRequired !== true
-    )
-      throw new Error('invalid disable receipt');
-    const owners = ledgers.filter(({ ledger }) =>
-      identityMatches(ledger, receipt),
-    );
-    if (
-      owners.length !== 1 ||
-      !owners[0].ledger.processedDisableReceiptIds.includes(receiptId)
-    )
-      throw new Error('disable receipt not reconciled');
-    return receipt;
-  }
-
   snapshot() {
     return this.guardian.locked(() => {
       let state = null;
@@ -366,7 +334,16 @@ export class Supervisor {
       this.privateOnly = false;
       return { active: false, privateOnly: false, sharedSkillsUnused: true };
     }
-    const candidate = candidates[0];
+    const shellIdentity = this.shellSnapshot?.()?.identity;
+    const candidate =
+      (shellIdentity
+        ? candidates.find(
+            (entry) =>
+              entry.ledger.tenantId === shellIdentity.tenantId &&
+              entry.ledger.ownerId === shellIdentity.memberId &&
+              entry.ledger.hostId === shellIdentity.deviceId,
+          )
+        : undefined) ?? candidates[0];
     const nowMs = this.now();
     if (
       !startup &&

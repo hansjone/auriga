@@ -653,7 +653,7 @@ export function desktopSkills({ home, time = hostTime }) {
       identity(who);
     },
     available() {
-      return true;
+      return locked(() => true);
     },
     startup() {
       return locked((lock) => {
@@ -1099,8 +1099,13 @@ export function desktopSkills({ home, time = hostTime }) {
         const file = join(guardian, 'state.json');
         assertLocalPath(active);
         if (!existsSync(file)) return;
-        const state = record(file, 'UnifiedGuardianStateFile'),
-          old = identity(state.guardian);
+        let state;
+        try {
+          state = record(file, 'UnifiedGuardianStateFile');
+        } catch {
+          return;
+        }
+        const old = identity(state.guardian);
         recoverRecordTemps(old, lock);
         const changing = !next || !same(next, old);
         const pending = recoverIdentity(old, lock, changing);

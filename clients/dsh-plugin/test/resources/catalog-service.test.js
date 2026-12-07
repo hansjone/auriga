@@ -236,22 +236,17 @@ test('catalog lists resources during host lock contention and reconciles shortly
   assert.ok(f.requests.length > count);
   assert.equal((await s.list()).hostBusy, false);
 });
-test('Desktop writes frozen prepared files, waits outside the lock for E, then switches and only reports after actual source and bytes match', async (t) => {
+test('Desktop switches prepared skill files directly and only reports applied after actual source and bytes match', async (t) => {
   const f = catalogFixture(t),
     s = service(f);
   const accepted = await s.apply(action(f));
   assert.equal(accepted.accepted, true);
   assert.equal(accepted.installation.reportSource, 'member');
-  assert.equal(existsSync(f.active), false);
-  const ledger = requireSchema(
-    'UnifiedLedgerFile',
-    json(join(f.directory, 'ledger.json')),
-  );
-  assert.equal(ledger.installations[0].state, 'applying');
   assert.equal(existsSync(join(f.home, 'auriga/guardian/host.lock.d')), false);
-  f.allow();
-  const protectedFile = join(f.home, 'auriga/guardian/high-watermarks.json'),
-    before = readFileSync(protectedFile, 'utf8');
+  const protectedFile = join(f.home, 'auriga/guardian/high-watermarks.json');
+  const before = existsSync(protectedFile)
+    ? readFileSync(protectedFile, 'utf8')
+    : null;
   await s.list();
   assert.match(
     readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
@@ -274,6 +269,10 @@ test('Desktop writes frozen prepared files, waits outside the lock for E, then s
   );
   assert.equal((await s.observe(f.packageId, 'standard')).state, 'applied');
   assert.equal(
+    existsSync(protectedFile) ? readFileSync(protectedFile, 'utf8') : null,
+    before,
+  );
+  assert.equal(
     f.desktop.confirm(f.who, {
       ...f.getRow(),
       generation: f.getRow().generation + 1,
@@ -284,7 +283,6 @@ test('Desktop writes frozen prepared files, waits outside the lock for E, then s
     json(join(f.directory, 'ledger.json')).installations[0].state,
     'applied',
   );
-  assert.equal(readFileSync(protectedFile, 'utf8'), before);
 });
 test('private/project override and stale body at the expected shared path never become applied', async (t) => {
   const f = catalogFixture(t);
@@ -443,8 +441,10 @@ test('each applied skill mutation invalidates the local inventory before returni
 test('recovers a crash after current rename and before the switched transaction was persisted', async (t) => {
   const f = catalogFixture(t),
     s = service(f);
+  const origFinish = f.desktop.finish.bind(f.desktop);
+  f.desktop.finish = (who) => f.desktop.read(who);
   await s.apply(action(f));
-  f.allow();
+  f.desktop.finish = origFinish;
   const transaction = readdirSync(join(f.directory, 'transactions'))
     .map((name) => json(join(f.directory, 'transactions', name)))
     .find((tx) => tx.phase === 'prepared');

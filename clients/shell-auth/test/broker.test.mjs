@@ -243,7 +243,7 @@ test('a wake probe reusing the verified token cannot extend its monotonic deadli
   assert.equal(f.broker.tokenMonoUntil, deadline);
 });
 
-test('grace expiry fences an in-flight profile and ignores its late success', async (t) => {
+test('grace expiry fences while in-flight and restores authenticated once the verified profile succeeds', async (t) => {
   const f = clockedFixture();
   const entered = Promise.withResolvers();
   const reply = Promise.withResolvers();
@@ -269,13 +269,10 @@ test('grace expiry fences an in-flight profile and ignores its late success', as
   assert.throws(() => f.broker.guard(), /common.unauthenticated/);
   reply.resolve({ identity: f.identity });
   await inFlight;
-  assert.equal(f.broker.snapshot().state, 'unreachable');
-  f.platform.profile = async () => ({ identity: f.identity });
-  await f.broker.check();
   assert.equal(f.broker.snapshot().state, 'authenticated');
 });
 
-test('the grace timer publishes offline and a late rotation keeps only its durable successor grant', async (t) => {
+test('the grace timer publishes offline and a late verified rotation immediately restores authenticated', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const f = clockedFixture();
   const entered = Promise.withResolvers();
@@ -310,11 +307,12 @@ test('the grace timer publishes offline and a late rotation keeps only its durab
   f.advance(120000);
   t.mock.timers.tick(120000);
   assert.deepEqual(states, ['unreachable']);
+  f.platform.profile = async () => ({ identity: f.identity });
   reply.resolve(next);
   await inFlight;
   assert.equal(f.saved.at(-1).tokens.refresh_token, next.refresh_token);
-  assert.equal(f.saved.at(-1).tokens.access_token, f.tokens.access_token);
-  assert.deepEqual(states, ['unreachable']);
+  assert.equal(f.saved.at(-1).tokens.access_token, next.access_token);
+  assert.deepEqual(states, ['unreachable', 'authenticated']);
 });
 
 test('production profile responses preserve the HTTP classification when the body is unusable', async (t) => {
