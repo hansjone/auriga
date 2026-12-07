@@ -136,7 +136,11 @@ export class TeamProxy {
         businessError: {
           code: 'common.unavailable',
           retryable: response.status >= 500 || response.status === 429,
-          upstreamStatus: response.status,
+          ...(Number.isInteger(response.status) &&
+          response.status >= 400 &&
+          response.status <= 599
+            ? { upstreamStatus: response.status }
+            : {}),
         },
       });
     if (definition.route.startsWith('/ai/team/node/')) {
@@ -206,7 +210,11 @@ export class TeamProxy {
               code: 'common.unavailable',
               retryable:
                 initialized.status >= 500 || initialized.status === 429,
-              upstreamStatus: initialized.status,
+              ...(Number.isInteger(initialized.status) &&
+              initialized.status >= 400 &&
+              initialized.status <= 599
+                ? { upstreamStatus: initialized.status }
+                : {}),
             },
           });
       }

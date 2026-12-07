@@ -596,7 +596,7 @@ export function createShellState(options) {
       throw fail('common.conflict');
     }
     if (event?.requestId !== command.requestId)
-      throw fail('common.validation_failed');
+      throw fail('common.validation_failed', { detail: 'request_id_mismatch' });
     if (event.type === 'snapshot' || event.type === 'changed')
       accept(event.snapshot, discover);
     else if (event.type !== 'ack') throw fail('common.unavailable');

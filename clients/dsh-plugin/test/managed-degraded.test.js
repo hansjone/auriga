@@ -62,9 +62,7 @@ for (const credential of [
       if (
         (credential === 'closing-snapshot' && message.action === 'snapshot') ||
         (credential === 'closing-profile' &&
-          message.call?.operation === 'profile_read') ||
-        (credential === 'closing-team' &&
-          message.call?.operation === 'team_initialize')
+          message.call?.operation === 'profile_read')
       ) {
         entered.resolve();
         return new Promise(() => {});
