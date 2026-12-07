@@ -27,6 +27,7 @@ services:
       collab: { condition: service_healthy }
       network-projector: { condition: service_started }
     volumes: !override
+      - ${AURIGA_DATA_ROOT}/config/materials/network:/etc/auriga/network:ro
       - ${AURIGA_DATA_ROOT}/config/network-policy/broker.conf:/etc/auriga/network/broker.conf:ro
       - ${AURIGA_DATA_ROOT}/config/network-policy/runtime.json:/etc/auriga/network/runtime.json:ro
       - ${AURIGA_DATA_ROOT}/config/collab-runtime/network/root-public.der:/etc/auriga/network/root-public.der:ro

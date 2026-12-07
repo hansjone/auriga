@@ -7,6 +7,9 @@ set -eu
 load_stack_env
 require_cmd docker
 [ -f "$(marker_path)" ] || die 'initialize NAS first'
+if [ "${AURIGA_INSTALL_MODE:-host}" = container ]; then
+  die 'msgnet v2 activation currently requires AURIGA_INSTALL_MODE=host'
+fi
 
 _inst=${AURIGA_MSGNET_INSTALLATION_DIR:-$AURIGA_DATA_ROOT/config/message-network/installation}
 _root_pub=${AURIGA_MSGNET_ROOT_PUBLIC_FILE:-}
@@ -15,8 +18,11 @@ _seal_key=${AURIGA_MSGNET_PROJECTOR_SEALING_KEY:-}
 [ -n "$_root_pub" ] || die 'AURIGA_MSGNET_ROOT_PUBLIC_FILE required for msgnet v2 activation'
 [ -n "$_id_key" ] || die 'AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY required for msgnet v2 activation'
 [ -n "$_seal_key" ] || die 'AURIGA_MSGNET_PROJECTOR_SEALING_KEY required for msgnet v2 activation'
-for _p in "$_inst" "$_root_pub" "$_id_key" "$_seal_key"; do
-  case "$_p" in /*) ;; *) die "msgnet v2 path must be canonical absolute: $_p" ;; esac
+case "$_inst" in /*) ;; *) die "msgnet v2 installation dir must be canonical absolute: $_inst" ;; esac
+[ -d "$_inst" ] && [ ! -L "$_inst" ] && [ "$(readlink -f -- "$_inst")" = "$_inst" ] || die "invalid msgnet v2 installation dir: $_inst"
+for _p in "$_root_pub" "$_id_key" "$_seal_key"; do
+  case "$_p" in /*) ;; *) die "msgnet v2 file must be canonical absolute: $_p" ;; esac
+  [ -f "$_p" ] && [ ! -L "$_p" ] && [ "$(readlink -f -- "$_p")" = "$_p" ] || die "invalid msgnet v2 file: $_p"
 done
 
 _boot=$(bootstrap_binary)
@@ -43,7 +49,8 @@ trap 'exit 143' TERM
 printf '%s\n' 'collab_activation_core_stop_attempted'
 run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop edge network network-projector collab platform 2>/dev/null \
   || run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop edge network platform
-_running=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps --status running -q platform edge network)
+_running=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps --status running -q platform edge network collab network-projector 2>/dev/null \
+  || run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps --status running -q platform edge network)
 [ -z "$_running" ] || die 'NAS control processes still running after stop'
 
 "$_boot" collab-v2 \

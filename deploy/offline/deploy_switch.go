@@ -61,7 +61,8 @@ var composeCrossCheckFiles = []string{
 	"shared-runtime-compose.yml", "managed-identity-compose.yml", "collab-compose.yml", "collab-v2-compose.yml",
 }
 
-// edgeContainerRecreate：只换容器时重建的 edge 侧服务（跳过 panel-prepare 与 network-broker）。
+// edgeContainerRecreate：只换容器时重建的 edge 侧服务（跳过 panel-prepare 与 network-broker；
+// collab-network 下的 network-projector 同属消息网络，交由 start-collab-network.sh 管理）。
 var edgeContainerRecreate = []string{"edge", "ai-relay", "egress", "panel-renew", "network"}
 
 // composeImageEnvRe 匹配 image: 值里的第一个（主）${AURIGA_IMAGE_*} / ${AURIGA_INSTALLER_IMAGE} 插值。

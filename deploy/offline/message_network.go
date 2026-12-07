@@ -236,7 +236,7 @@ func resolveMessageNetworkDecision(data string, intent messageNetworkIntent) mes
 		st.Reason = "collab_source_pending"
 		return st
 	}
-	if looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+	if looksLikeMsgnetV2Installation(intent.MaterialsDir) && !collabSourceIsV2(data) {
 		st.Status = msgNetStatusPendingActivation
 		st.Reason = "v2_installation_awaiting_runtime"
 		return st
@@ -531,9 +531,9 @@ func activateMsgnetV2Materials(s state, intent messageNetworkIntent) error {
 	}
 	envFile := filepath.Join(s.Data, "stack.env")
 	if err := upsertStackEnv(envFile, map[string]string{
-		"AURIGA_MSGNET_ROOT_PUBLIC_FILE":         intent.RootPublicFile,
-		"AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY":   intent.ProjectorIdentityKeyFile,
-		"AURIGA_MSGNET_PROJECTOR_SEALING_KEY":    intent.ProjectorSealingKeyFile,
+		"AURIGA_MSGNET_ROOT_PUBLIC_FILE":       intent.RootPublicFile,
+		"AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY": intent.ProjectorIdentityKeyFile,
+		"AURIGA_MSGNET_PROJECTOR_SEALING_KEY":  intent.ProjectorSealingKeyFile,
 	}); err != nil {
 		return err
 	}
@@ -673,7 +673,7 @@ func currentMessageNetworkView(s state) messageNetworkStatus {
 			return st
 		}
 		// 无实时探测时，仅当封存材料仍在且非显式关闭/维护时保留上次证据说明，并标注可能过期。
-		if intent.MaintenanceOffline || intent.EnabledConfigured && !intent.Enabled || looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+		if intent.MaintenanceOffline || intent.EnabledConfigured && !intent.Enabled || (looksLikeMsgnetV2Installation(intent.MaterialsDir) && !collabSourceIsV2(s.Data)) {
 			return resolveMessageNetworkDecision(s.Data, intent)
 		}
 		if !collabSourcePresent(s.Data) {

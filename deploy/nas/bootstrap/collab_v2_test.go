@@ -46,6 +46,15 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	_, wrongIDPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongIDPrivDER, err := x509.MarshalPKCS8PrivateKey(wrongIDPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	sealPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -63,11 +72,15 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	keyDir := t.TempDir()
 	rootPubPath := filepath.Join(keyDir, "root-public.der")
 	idKeyPath := filepath.Join(keyDir, "identity.der")
+	wrongIDKeyPath := filepath.Join(keyDir, "wrong-identity.der")
 	sealKeyPath := filepath.Join(keyDir, "sealing.der")
 	if err := os.WriteFile(rootPubPath, rootSPKI, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(idKeyPath, idPrivDER, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrongIDKeyPath, wrongIDPrivDER, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(sealKeyPath, sealPrivDER, 0600); err != nil {
@@ -81,16 +94,19 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		sum := sha256.Sum256(body)
 		return collabV2LeafRef{Path: name, SHA256: hex.EncodeToString(sum[:])}
 	}
-	authRef := writeLeaf("authority.json", []byte(`{"payload":{"installation_id":"inst-nas-v2"}}`+"\n"))
+	authRef := writeLeaf("authority.json", []byte(`{"payload":{"runtime_kid":"rt-1"}}`+"\n"))
 	ctrlRef := writeLeaf("control.json", []byte(`{"payload":{"control_revision":"1"}}`+"\n"))
 	rtRef := writeLeaf("runtime-private.der", []byte("runtime-private-key-bytes"))
 	kekRef := writeLeaf("kek.bin", make([]byte, 32))
 	identitiesBody, err := json.Marshal(map[string]any{
 		"pins": []map[string]any{{
-			"identity_id":      "proj-nas-1",
-			"component":        "network",
-			"public_key_spki":  base64.RawURLEncoding.EncodeToString(idPubSPKI),
-			"sealing_key_spki": base64.RawURLEncoding.EncodeToString(sealPubSPKI),
+			"identity_id":  "proj-nas-1",
+			"component":    "network",
+			"gateway_id":   "gw-nas-1",
+			"target_id":    "target-nas-1",
+			"subject":      "CN=network-projector",
+			"signing_spki": base64.RawURLEncoding.EncodeToString(idPubSPKI),
+			"sealing_spki": base64.RawURLEncoding.EncodeToString(sealPubSPKI),
 		}},
 	})
 	if err != nil {
@@ -130,9 +146,12 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	}
 	defer v2.Clear()
 
-	// Wrong tenant must fail closed.
+	// Wrong tenant or mismatched projector key must fail closed.
 	if _, err := readCollabV2Input(instDir, rootPubPath, idKeyPath, sealKeyPath, "00000000-0000-0000-0000-000000000000"); err == nil {
 		t.Fatal("expected tenant mismatch error")
+	}
+	if _, err := readCollabV2Input(instDir, rootPubPath, wrongIDKeyPath, sealKeyPath, cfg.TenantID()); err == nil {
+		t.Fatal("expected mismatched projector identity key error")
 	}
 
 	base, out := t.TempDir(), t.TempDir()
@@ -175,8 +194,12 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	if err := json.Unmarshal(projRaw, &projCfg); err != nil {
 		t.Fatal(err)
 	}
-	if projCfg["gatewayId"] != "proj-nas-1" || projCfg["collabOrigin"] != "https://collab:8085" {
+	if projCfg["gatewayId"] != "gw-nas-1" || projCfg["controlTargetId"] != "target-nas-1" || projCfg["collabOrigin"] != "https://collab:8085" {
 		t.Fatalf("unexpected projector config: %v", projCfg)
+	}
+	projSection, ok := projCfg["projection"].(map[string]any)
+	if !ok || projSection["installationId"] != "proj-nas-1" {
+		t.Fatalf("unexpected projector projection section: %v", projCfg["projection"])
 	}
 
 	var netCfg map[string]any
@@ -190,6 +213,10 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	signing, ok := netCfg["protocolSigning"].(map[string]any)
 	if !ok || signing["v2"] == nil {
 		t.Fatalf("network runtime.json missing protocolSigning.v2: %v", netCfg)
+	}
+	v2Section, ok := signing["v2"].(map[string]any)
+	if !ok || v2Section["installationId"] != "proj-nas-1" {
+		t.Fatalf("unexpected protocolSigning.v2: %v", signing["v2"])
 	}
 	if _, err := os.Stat(filepath.Join(out, "network", "sealing.der")); !os.IsNotExist(err) {
 		t.Fatal("sealing key must not be placed in network directory")

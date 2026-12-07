@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/hansjone/auriga/deploy/bootstrap/collab"
 	"github.com/hansjone/auriga/infra/gen/deploymentconfig"
 )
 
@@ -45,6 +46,9 @@ type collabV2InstallationSpec struct {
 type collabV2Input struct {
 	Spec            collabV2InstallationSpec
 	InstallationID  string
+	GatewayID       string
+	ControlTargetID string
+	ProjectorCN     string
 	RootPublicDER   []byte
 	IdentityKeyDER  []byte
 	SealingKeyDER   []byte
@@ -87,23 +91,12 @@ var (
 	v2TokenIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 )
 
-func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBytes {
-		return nil, fmt.Errorf("invalid file %s", filepath.Base(path))
-	}
-	return os.ReadFile(path)
-}
-
 func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealingKeyFile, expectedTenant string) (*collabV2Input, error) {
-	instRaw, err := readBoundedRegularFile(filepath.Join(installationDir, "installation.json"), 1048576)
+	instRaw, err := collab.ReadFile(filepath.Join(installationDir, "installation.json"), 1048576, false)
 	if err != nil {
 		return nil, fmt.Errorf("msgnet v2 installation.json: %w", err)
 	}
-	shaRaw, err := readBoundedRegularFile(filepath.Join(installationDir, "installation.sha256"), 4096)
+	shaRaw, err := collab.ReadFile(filepath.Join(installationDir, "installation.sha256"), 4096, false)
 	if err != nil {
 		return nil, fmt.Errorf("msgnet v2 installation.sha256: %w", err)
 	}
@@ -126,28 +119,30 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 	}
 
 	leaves := map[string]struct {
-		ref   collabV2LeafRef
-		limit int64
+		ref    collabV2LeafRef
+		limit  int64
+		secret bool
 	}{
-		"authority.json":      {spec.Authority, 1048576},
-		"control.json":        {spec.Control, 1048576},
-		"runtime-private.der": {spec.RuntimePrivate, 8192},
-		"kek.bin":             {spec.Kek, 8192},
-		"identities.json":     {spec.Identities, 1048576},
+		"authority.json":      {spec.Authority, 1048576, false},
+		"control.json":        {spec.Control, 1048576, false},
+		"runtime-private.der": {spec.RuntimePrivate, 8192, true},
+		"kek.bin":             {spec.Kek, 8192, true},
+		"identities.json":     {spec.Identities, 1048576, false},
 	}
 	hasNodePins := spec.NodeControlPins != nil
 	if hasNodePins {
 		leaves["node-control-pins.json"] = struct {
-			ref   collabV2LeafRef
-			limit int64
-		}{*spec.NodeControlPins, 1048576}
+			ref    collabV2LeafRef
+			limit  int64
+			secret bool
+		}{*spec.NodeControlPins, 1048576, false}
 	}
 	files := make(map[string][]byte, len(leaves))
 	for name, entry := range leaves {
 		if entry.ref.Path != name || !v2SHA256Re.MatchString(entry.ref.SHA256) {
 			return nil, fmt.Errorf("msgnet v2 leaf reference invalid: %s", name)
 		}
-		data, err := readBoundedRegularFile(filepath.Join(installationDir, name), entry.limit)
+		data, err := collab.ReadFile(filepath.Join(installationDir, name), entry.limit, entry.secret)
 		if err != nil {
 			return nil, fmt.Errorf("msgnet v2 leaf %s: %w", name, err)
 		}
@@ -158,16 +153,7 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 		files[name] = data
 	}
 
-	var authDoc struct {
-		Payload struct {
-			InstallationID string `json:"installation_id"`
-		} `json:"payload"`
-	}
-	if err := json.Unmarshal(files["authority.json"], &authDoc); err != nil || !v2TokenIDRe.MatchString(authDoc.Payload.InstallationID) {
-		return nil, fmt.Errorf("msgnet v2 authority.json missing valid payload.installation_id")
-	}
-
-	rootPub, err := readBoundedRegularFile(rootPublicFile, 1024)
+	rootPub, err := collab.ReadFile(rootPublicFile, 1024, false)
 	if err != nil {
 		return nil, fmt.Errorf("msgnet v2 root-public.der: %w", err)
 	}
@@ -183,7 +169,7 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 		return nil, fmt.Errorf("msgnet v2 root-public.der must be Ed25519")
 	}
 
-	idKeyRaw, err := readBoundedRegularFile(identityKeyFile, 8192)
+	idKeyRaw, err := collab.ReadFile(identityKeyFile, 8192, true)
 	if err != nil {
 		return nil, fmt.Errorf("msgnet v2 projector identity key: %w", err)
 	}
@@ -201,7 +187,7 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 	}
 	idPubB64 := base64.RawURLEncoding.EncodeToString(idPubSPKI)
 
-	sealKeyRaw, err := readBoundedRegularFile(sealingKeyFile, 8192)
+	sealKeyRaw, err := collab.ReadFile(sealingKeyFile, 8192, true)
 	if err != nil {
 		return nil, fmt.Errorf("msgnet v2 projector sealing key: %w", err)
 	}
@@ -221,27 +207,52 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 
 	var identitiesDoc struct {
 		Pins []struct {
-			IdentityID     string `json:"identity_id"`
-			Component      string `json:"component"`
-			PublicKeySPKI  string `json:"public_key_spki"`
-			SealingKeySPKI string `json:"sealing_key_spki"`
+			IdentityID  string `json:"identity_id"`
+			Component   string `json:"component"`
+			GatewayID   string `json:"gateway_id"`
+			TargetID    string `json:"target_id"`
+			Subject     string `json:"subject"`
+			SigningSPKI string `json:"signing_spki"`
+			SealingSPKI string `json:"sealing_spki"`
 		} `json:"pins"`
 	}
 	if err := json.Unmarshal(files["identities.json"], &identitiesDoc); err != nil {
 		return nil, fmt.Errorf("msgnet v2 identities.json invalid: %w", err)
 	}
+	var gatewayID, targetID, projectorCN string
 	matchedPin := false
 	for _, pin := range identitiesDoc.Pins {
-		if pin.IdentityID == spec.ProjectorIdentityID {
-			if pin.PublicKeySPKI != "" && pin.PublicKeySPKI != idPubB64 {
-				return nil, fmt.Errorf("msgnet v2 projector identity key does not match identities.json pin")
-			}
-			if pin.SealingKeySPKI != "" && pin.SealingKeySPKI != sealPubB64 {
-				return nil, fmt.Errorf("msgnet v2 projector sealing key does not match identities.json pin")
-			}
-			matchedPin = true
-			break
+		if pin.IdentityID != spec.ProjectorIdentityID {
+			continue
 		}
+		if pin.Component != "network" {
+			return nil, fmt.Errorf("msgnet v2 projector pin component must be network")
+		}
+		if pin.SigningSPKI == "" || pin.SigningSPKI != idPubB64 {
+			return nil, fmt.Errorf("msgnet v2 projector identity key does not match identities.json signing_spki")
+		}
+		if pin.SealingSPKI == "" || pin.SealingSPKI != sealPubB64 {
+			return nil, fmt.Errorf("msgnet v2 projector sealing key does not match identities.json sealing_spki")
+		}
+		if !v2TokenIDRe.MatchString(pin.GatewayID) {
+			return nil, fmt.Errorf("msgnet v2 projector pin missing valid gateway_id")
+		}
+		gatewayID = pin.GatewayID
+		if pin.TargetID != "" {
+			if !v2TokenIDRe.MatchString(pin.TargetID) {
+				return nil, fmt.Errorf("msgnet v2 projector pin invalid target_id")
+			}
+			targetID = pin.TargetID
+		}
+		projectorCN = "network-projector"
+		if pin.Subject != "" {
+			if !strings.HasPrefix(pin.Subject, "CN=") || strings.ContainsAny(pin.Subject[3:], ",/\\\r\n") || strings.TrimSpace(pin.Subject[3:]) == "" {
+				return nil, fmt.Errorf("msgnet v2 projector pin subject must be canonical CN=<name>")
+			}
+			projectorCN = pin.Subject[3:]
+		}
+		matchedPin = true
+		break
 	}
 	if !matchedPin {
 		return nil, fmt.Errorf("msgnet v2 projectorIdentityId %q not found in identities.json", spec.ProjectorIdentityID)
@@ -249,7 +260,10 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 
 	return &collabV2Input{
 		Spec:            spec,
-		InstallationID:  authDoc.Payload.InstallationID,
+		InstallationID:  spec.ProjectorIdentityID,
+		GatewayID:       gatewayID,
+		ControlTargetID: targetID,
+		ProjectorCN:     projectorCN,
 		RootPublicDER:   rootPub,
 		IdentityKeyDER:  idKeyRaw,
 		SealingKeyDER:   sealKeyRaw,
@@ -266,6 +280,11 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 	}
 	if publicOrigin == "" {
 		publicOrigin = cfg.PortalURL()
+	}
+	for _, dir := range []string{"collab-installation", "pki", "network", "network-platform", "projector"} {
+		if err := os.Mkdir(filepath.Join(out, dir), 0700); err != nil && !os.IsExist(err) {
+			return err
+		}
 	}
 	caPEM, err := os.ReadFile(filepath.Join(base, "pki", "ca.crt"))
 	if err != nil {
@@ -296,14 +315,14 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 	if !ok {
 		return fmt.Errorf("collab CA key type refused")
 	}
-	browserCRT, err := os.ReadFile(filepath.Join(base, "browser-tls", "browser.crt"))
-	if err != nil {
-		return err
+	projectorCN := v.ProjectorCN
+	if projectorCN == "" {
+		projectorCN = "network-projector"
 	}
 	serverCRT, serverKEY := mustIssue(caKey, ca, "collab", "auriga://collab/nas", []string{"collab", "collab.network.internal"}, []net.IP{net.ParseIP("127.0.0.1")}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	clientCRT, clientKEY := mustIssue(caKey, ca, "collab-iam", "auriga://collab/nas", nil, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 	edgeCRT, edgeKEY := mustIssue(caKey, ca, "edge-collab", "auriga://edge/collab-nas", nil, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
-	projCRT, projKEY := mustIssue(caKey, ca, "network-projector", "auriga://network-projector/nas", nil, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	projCRT, projKEY := mustIssue(caKey, ca, projectorCN, "auriga://network-projector/nas", nil, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 
 	writeFile(filepath.Join(out, "pki", "ca.crt"), caPEM, 0600)
 	writeFile(filepath.Join(out, "pki", "edge-collab.crt"), edgeCRT, 0600)
@@ -339,31 +358,32 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 	p.WriteString("auriga.collab.control-plane.enabled=true\nauriga.collab.control-plane.org-target=platform:9091\n")
 	p.WriteString("auriga.collab.network.key-operations.enabled=false\n")
 	p.WriteString("auriga.collab.network.auto-renew.enabled=true\n")
-	for name, value := range map[string]string{
-		"tenant-id":        v.Spec.TenantID,
-		"realm":            v.Spec.Realm,
-		"root-kid":         v.Spec.RootKid,
-		"root-fingerprint": v.Spec.RootFingerprint,
-		"root-public-file": "/etc/auriga/collab/root-public.der",
+	for _, kv := range []struct{ k, v string }{
+		{"tenant-id", v.Spec.TenantID},
+		{"realm", v.Spec.Realm},
+		{"root-kid", v.Spec.RootKid},
+		{"root-fingerprint", v.Spec.RootFingerprint},
+		{"root-public-file", "/etc/auriga/collab/root-public.der"},
 	} {
-		fmt.Fprintf(&p, "auriga.collab.network.key-operations.%s=%s\n", name, value)
+		fmt.Fprintf(&p, "auriga.collab.network.key-operations.%s=%s\n", kv.k, kv.v)
 	}
-	for name, value := range map[string]string{
-		"kek-secret-file":       "/etc/auriga/collab/kek.bin",
-		"kek-id":                v.Spec.KekID,
-		"authority-source":      "/etc/auriga/collab/authority.json",
-		"control-source":        "/etc/auriga/collab/control.json",
-		"runtime-private-file":  "/etc/auriga/collab/runtime-private.der",
-		"identities-file":       "/etc/auriga/collab/identities.json",
-		"projector-identity-id": v.Spec.ProjectorIdentityID,
-		"projection-directory":  "/run/auriga-network",
+	for _, kv := range []struct{ k, v string }{
+		{"kek-secret-file", "/etc/auriga/collab/kek.bin"},
+		{"kek-id", v.Spec.KekID},
+		{"authority-source", "/etc/auriga/collab/authority.json"},
+		{"control-source", "/etc/auriga/collab/control.json"},
+		{"runtime-private-file", "/etc/auriga/collab/runtime-private.der"},
+		{"identities-file", "/etc/auriga/collab/identities.json"},
+		{"projector-identity-id", v.Spec.ProjectorIdentityID},
+		{"projection-directory", "/run/auriga-network"},
 	} {
-		fmt.Fprintf(&p, "auriga.collab.network.auto-renew.%s=%s\n", name, value)
+		fmt.Fprintf(&p, "auriga.collab.network.auto-renew.%s=%s\n", kv.k, kv.v)
 	}
 	if v.HasNodePins {
 		p.WriteString("auriga.collab.network.auto-renew.node-control-pins-file=/etc/auriga/collab/node-control-pins.json\n")
 	}
 
+	// browser.crt is the JWKS TLS trust leaf; NAS platform uses the internal CA.
 	collabFiles := map[string][]byte{
 		"collab.properties":   []byte(p.String()),
 		"ca.crt":              caPEM,
@@ -371,7 +391,7 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 		"server.key":          serverKEY,
 		"client.crt":          clientCRT,
 		"client.key":          clientKEY,
-		"browser.crt":         browserCRT,
+		"browser.crt":         caPEM,
 		"root-public.der":     v.RootPublicDER,
 		"authority.json":      v.Files["authority.json"],
 		"control.json":        v.Files["control.json"],
@@ -401,13 +421,14 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
  END IF;
 END $$;
 CREATE SCHEMA IF NOT EXISTS collab AUTHORIZATION auriga_collab_owner;
-ALTER ROLE auriga_collab_owner IN DATABASE auriga SET search_path = collab;
-ALTER ROLE auriga_collab_app IN DATABASE auriga SET search_path = collab;
-REVOKE ALL ON SCHEMA collab FROM PUBLIC;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname='collab' AND nspowner=(SELECT oid FROM pg_roles WHERE rolname='auriga_collab_owner')) THEN
+  RAISE EXCEPTION 'collab schema owner refused';
+ END IF;
+END $$;
 GRANT USAGE ON SCHEMA collab TO auriga_collab_app;
-GRANT CREATE, USAGE ON SCHEMA collab TO auriga_collab_owner;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA collab TO auriga_collab_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA collab TO auriga_collab_app;
+ALTER ROLE auriga_collab_owner SET search_path TO collab;
+ALTER ROLE auriga_collab_app SET search_path TO collab;
 ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO auriga_collab_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USAGE,SELECT ON SEQUENCES TO auriga_collab_app;
 `, ownerPass, appPass)
@@ -460,14 +481,14 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 	writeFile(filepath.Join(out, "projector", "identity.der"), v.IdentityKeyDER, 0600)
 	writeFile(filepath.Join(out, "projector", "sealing.der"), v.SealingKeyDER, 0600)
 	writeFile(filepath.Join(out, "projector", "root-public.der"), v.RootPublicDER, 0600)
-	writeJSON(filepath.Join(out, "projector", "config.json"), map[string]any{
+	projConfig := map[string]any{
 		"collabOrigin":    "https://collab:8085",
 		"caFile":          "/etc/auriga/projector/ca.crt",
 		"clientCertFile":  "/etc/auriga/projector/projector.crt",
 		"clientKeyFile":   "/etc/auriga/projector/projector.key",
 		"identityKeyFile": "/etc/auriga/projector/identity.der",
 		"sealingKeyFile":  "/etc/auriga/projector/sealing.der",
-		"gatewayId":       v.Spec.ProjectorIdentityID,
+		"gatewayId":       v.GatewayID,
 		"projection": map[string]any{
 			"materialFile":    "/run/auriga-network/protocol.json",
 			"rootControlFile": "/run/auriga-network/control.json",
@@ -479,7 +500,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 			"tenant":          v.Spec.TenantID,
 			"realm":           v.Spec.Realm,
 		},
-	}, 0600)
+	}
+	if v.ControlTargetID != "" {
+		projConfig["controlTargetId"] = v.ControlTargetID
+	}
+	writeJSON(filepath.Join(out, "projector", "config.json"), projConfig, 0600)
 
 	// Network gateway consumes the read-only v2 projection and keeps its own writable state file.
 	var runtime map[string]any
