@@ -46,7 +46,8 @@ def check_sealed_binding(spec):
     for field, setting in (("tenantId", "tenant-id"), ("realm", "realm"), ("rootKid", "root-kid"), ("rootFingerprint", "root-fingerprint")):
         if spec[field] != settings[prefix + setting]:
             raise ValueError("sealed installation mismatch")
-    if spec["rootFingerprint"] != "sha256:" + sha(read(sealed / "root.der", 1024, protected=True)):
+    root_leaf = "root-public.der" if (source / "msgnet-v2.marker").exists() else "root.der"
+    if spec["rootFingerprint"] != "sha256:" + sha(read(sealed / root_leaf, 1024, protected=True)):
         raise ValueError("sealed public key mismatch")
 
 def stage():

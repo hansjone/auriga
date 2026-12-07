@@ -46,21 +46,23 @@ var imageComposeServices = map[string][]string{
 	"ALLOY":    {"alloy-prepare", "alloy"},
 }
 
-// collabOverlayImageServices：collab-compose.yml 增加的服务 → 插值来源。
+// collabOverlayImageServices：collab-compose.yml / collab-v2-compose.yml 增加的服务 → 插值来源。
 var collabOverlayImageServices = map[string]string{
-	"collab":       "AURIGA_IMAGE_PLATFORM",
-	"collab-db":    "AURIGA_IMAGE_POSTGRES",
-	"collab-renew": "AURIGA_INSTALLER_IMAGE",
+	"collab":            "AURIGA_IMAGE_PLATFORM",
+	"collab-db":         "AURIGA_IMAGE_POSTGRES",
+	"collab-renew":      "AURIGA_INSTALLER_IMAGE",
+	"network-projector": "AURIGA_IMAGE_EDGE",
 }
 
 // composeCrossCheckFiles：run_compose（lib.sh）可能叠加的仓库内 compose 文件。交叉核对时
 // 全部解析：除主 compose 与 collab overlay 外，其余文件不得引入 AURIGA 镜像插值。
 var composeCrossCheckFiles = []string{
 	"docker-compose.yml", "oneclick-compose.yml", "resource-downgrade-compose.yml",
-	"shared-runtime-compose.yml", "managed-identity-compose.yml", "collab-compose.yml",
+	"shared-runtime-compose.yml", "managed-identity-compose.yml", "collab-compose.yml", "collab-v2-compose.yml",
 }
 
-// edgeContainerRecreate：只换容器时重建的 edge 侧服务（跳过 panel-prepare 与 network-broker）。
+// edgeContainerRecreate：只换容器时重建的 edge 侧服务（跳过 panel-prepare 与 network-broker；
+// collab-network 下的 network-projector 同属消息网络，交由 start-collab-network.sh 管理）。
 var edgeContainerRecreate = []string{"edge", "ai-relay", "egress", "panel-renew", "network"}
 
 // composeImageEnvRe 匹配 image: 值里的第一个（主）${AURIGA_IMAGE_*} / ${AURIGA_INSTALLER_IMAGE} 插值。

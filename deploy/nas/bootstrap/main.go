@@ -73,6 +73,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "collab-v2" {
+		if err := nasCollabV2Command(os.Args[1:]); err != nil {
+			fatalf("%v", err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "collab" || os.Args[1] == "collab-base") {
 		if err := nasCollabCommand(os.Args[1:]); err != nil {
 			fatalf("%v", err)

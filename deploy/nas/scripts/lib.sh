@@ -675,7 +675,12 @@ run_compose() (
   if [ -s "$_runtime_private/rotation.yml" ]; then set -- -f "$_runtime_private/rotation.yml" "$@"; fi
   if [ -s "$_runtime_private/runtime.yml" ]; then set -- -f "$_runtime_private/runtime.yml" "$@"; fi
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ]; then
-    if [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then set -- -f "$NAS_ROOT/collab-compose.yml" "$@"; fi
+    if [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then
+      if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+        set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"
+      fi
+      set -- -f "$NAS_ROOT/collab-compose.yml" "$@"
+    fi
     case "${AURIGA_COLLAB_RENEW_ENABLED:-false}" in
       true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ]; then set -- --profile collab-renew "$@"; fi ;;
       false) ;;
@@ -764,11 +769,18 @@ EOF
   if [ -s "$_private/runtime.yml" ]; then set -- -f "$_private/runtime.yml" "$@"; fi
   _collab=$(cat "$_private/collab.enabled")
   case "$_collab" in
-    1) set -- -f "$NAS_ROOT/collab-compose.yml" "$@" ;;
+    1) if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"; fi
+       set -- -f "$NAS_ROOT/collab-compose.yml" "$@" ;;
     0) # Rejected projections never enter core up, but fixed service names
        # must remain available for shutdown even when the source check failed.
        for _arg do
-         case "$_arg" in stop|down) _collab=1; set -- -f "$NAS_ROOT/collab-compose.yml" "$@"; break ;; esac
+         case "$_arg" in stop|down)
+           _collab=1
+           if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"; fi
+           set -- -f "$NAS_ROOT/collab-compose.yml" "$@"
+           break
+           ;;
+         esac
        done ;;
     *) die 'invalid privileged collab Compose decision' ;;
   esac

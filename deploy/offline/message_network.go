@@ -33,18 +33,24 @@ const (
 // siteMessageNetwork：site.json 只表达启用意图、已验签材料目录与显式维护离线。
 // 公开 WSS 仍由受信 access / AURIGA_COLLAB_PUBLIC_ORIGIN 决定，不在此重复。
 type siteMessageNetwork struct {
-	Enabled            *bool   `json:"enabled,omitempty"`
-	MaterialsDir       *string `json:"materialsDir,omitempty"`
-	MaintenanceOffline *bool   `json:"maintenanceOffline,omitempty"`
+	Enabled                  *bool   `json:"enabled,omitempty"`
+	MaterialsDir             *string `json:"materialsDir,omitempty"`
+	RootPublicFile           *string `json:"rootPublicFile,omitempty"`
+	ProjectorIdentityKeyFile *string `json:"projectorIdentityKeyFile,omitempty"`
+	ProjectorSealingKeyFile  *string `json:"projectorSealingKeyFile,omitempty"`
+	MaintenanceOffline       *bool   `json:"maintenanceOffline,omitempty"`
 }
 
 // messageNetworkIntent 跨进程意图。EnabledConfigured 区分「未配置」与「显式 enabled:false」。
 type messageNetworkIntent struct {
-	EnabledConfigured  bool   `json:"enabledConfigured"`
-	Enabled            bool   `json:"enabled"`
-	MaterialsDir       string `json:"materialsDir,omitempty"`
-	MaintenanceOffline bool   `json:"maintenanceOffline"`
-	UpdatedAt          string `json:"updatedAt"`
+	EnabledConfigured        bool   `json:"enabledConfigured"`
+	Enabled                  bool   `json:"enabled"`
+	MaterialsDir             string `json:"materialsDir,omitempty"`
+	RootPublicFile           string `json:"rootPublicFile,omitempty"`
+	ProjectorIdentityKeyFile string `json:"projectorIdentityKeyFile,omitempty"`
+	ProjectorSealingKeyFile  string `json:"projectorSealingKeyFile,omitempty"`
+	MaintenanceOffline       bool   `json:"maintenanceOffline"`
+	UpdatedAt                string `json:"updatedAt"`
 }
 
 type messageNetworkStatus struct {
@@ -102,6 +108,15 @@ func stagedMsgnetInstallation(data string) bool {
 	return err == nil
 }
 
+func collabSourceIsV2(data string) bool {
+	_, err := os.Lstat(filepath.Join(data, "config", "collab-source", "msgnet-v2.marker"))
+	return err == nil
+}
+
+func hasCompleteMsgnetV2RuntimeInputs(intent messageNetworkIntent) bool {
+	return intent.RootPublicFile != "" && intent.ProjectorIdentityKeyFile != "" && intent.ProjectorSealingKeyFile != ""
+}
+
 func messageNetworkFromSite(cfg *siteConfig) messageNetworkIntent {
 	intent := messageNetworkIntent{UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
 	if cfg == nil || cfg.Server == nil || cfg.Server.Install == nil || cfg.Server.Install.MessageNetwork == nil {
@@ -117,6 +132,15 @@ func messageNetworkFromSite(cfg *siteConfig) messageNetworkIntent {
 	}
 	if mn.MaterialsDir != nil {
 		intent.MaterialsDir = strings.TrimSpace(*mn.MaterialsDir)
+	}
+	if mn.RootPublicFile != nil {
+		intent.RootPublicFile = strings.TrimSpace(*mn.RootPublicFile)
+	}
+	if mn.ProjectorIdentityKeyFile != nil {
+		intent.ProjectorIdentityKeyFile = strings.TrimSpace(*mn.ProjectorIdentityKeyFile)
+	}
+	if mn.ProjectorSealingKeyFile != nil {
+		intent.ProjectorSealingKeyFile = strings.TrimSpace(*mn.ProjectorSealingKeyFile)
 	}
 	return intent
 }
@@ -212,7 +236,7 @@ func resolveMessageNetworkDecision(data string, intent messageNetworkIntent) mes
 		st.Reason = "collab_source_pending"
 		return st
 	}
-	if looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+	if looksLikeMsgnetV2Installation(intent.MaterialsDir) && !collabSourceIsV2(data) {
 		st.Status = msgNetStatusPendingActivation
 		st.Reason = "v2_installation_awaiting_runtime"
 		return st
@@ -328,7 +352,7 @@ func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkO
 			st.Recovery = messageNetworkStageCommand(s.Data, s.Package, intent.MaterialsDir)
 			return messageNetworkOutcome{Status: st}
 		}
-		if collabSourcePresent(s.Data) {
+		if collabSourcePresent(s.Data) && !collabSourceIsV2(s.Data) {
 			st.Reason = "v2_installation_staged_pending_gateway_projection"
 			st.Recovery = "先完成同一 v2 代际的网关签名材料投影与验证；已有 v1 数据须按原流程迁移"
 			return messageNetworkOutcome{Status: st}
@@ -337,10 +361,26 @@ func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkO
 	if !collabSourcePresent(s.Data) {
 		switch {
 		case stagedMsgnetInstallation(s.Data):
-			st.Status = msgNetStatusPendingActivation
-			st.Reason = "v2_installation_staged_missing_root_seal"
-			st.Recovery = "先完成独立原根登记与 v2 网关材料投影；已有 v1 数据须按原流程迁移"
-			return messageNetworkOutcome{Status: st}
+			if hasCompleteMsgnetV2RuntimeInputs(intent) {
+				if err := activateMsgnetV2Materials(s, intent); err != nil {
+					var core *coreRestoreError
+					if errors.As(err, &core) {
+						st.Status = msgNetStatusDegraded
+						st.Reason = "core_restore_failed_after_activation: " + core.Error()
+						st.Recovery = "sudo ./auriga doctor；必要时 auriga rollback"
+						return messageNetworkOutcome{Status: st, CoreErr: err}
+					}
+					st.Status = msgNetStatusPendingActivation
+					st.Reason = "v2_activation_failed: " + err.Error()
+					st.Recovery = messageNetworkActivateV2Command(s.Data, s.Package)
+					return messageNetworkOutcome{Status: st}
+				}
+			} else {
+				st.Status = msgNetStatusPendingActivation
+				st.Reason = "v2_installation_staged_missing_root_seal"
+				st.Recovery = "先完成独立原根登记与 v2 网关材料投影（配置 rootPublicFile、projectorIdentityKeyFile、projectorSealingKeyFile）；已有 v1 数据须按原流程迁移"
+				return messageNetworkOutcome{Status: st}
+			}
 		case looksLikeLegacyCollabInput(intent.MaterialsDir):
 			if err := activateMessageNetworkMaterials(s, intent.MaterialsDir); err != nil {
 				var core *coreRestoreError
@@ -474,6 +514,56 @@ func stageMsgnetV2Installation(s state, materialsDir string) error {
 	return command(os.Stdin, os.Stdout, env, "sh", script, materialsDir)
 }
 
+func messageNetworkActivateV2Command(data, packageDir string) string {
+	script := filepath.Join(packageDir, "deploy-nas", "scripts", "activate-collab-v2.sh")
+	return fmt.Sprintf("AURIGA_DATA_ROOT=%q sh %q", data, script)
+}
+
+func activateMsgnetV2Materials(s state, intent messageNetworkIntent) error {
+	for field, path := range map[string]string{
+		"server.install.messageNetwork.rootPublicFile":           intent.RootPublicFile,
+		"server.install.messageNetwork.projectorIdentityKeyFile": intent.ProjectorIdentityKeyFile,
+		"server.install.messageNetwork.projectorSealingKeyFile":  intent.ProjectorSealingKeyFile,
+	} {
+		if err := checkConfigPath(field, path); err != nil {
+			return err
+		}
+	}
+	envFile := filepath.Join(s.Data, "stack.env")
+	if err := upsertStackEnv(envFile, map[string]string{
+		"AURIGA_MSGNET_ROOT_PUBLIC_FILE":       intent.RootPublicFile,
+		"AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY": intent.ProjectorIdentityKeyFile,
+		"AURIGA_MSGNET_PROJECTOR_SEALING_KEY":  intent.ProjectorSealingKeyFile,
+	}); err != nil {
+		return err
+	}
+	env := []string{
+		"AURIGA_DATA_ROOT=" + s.Data,
+		"NAS_ROOT=" + filepath.Join(s.Package, "deploy-nas"),
+		"STACK_ENV=" + envFile,
+		"AURIGA_MSGNET_INSTALLATION_DIR=" + messageNetworkInstallationDir(s.Data),
+		"AURIGA_MSGNET_ROOT_PUBLIC_FILE=" + intent.RootPublicFile,
+		"AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY=" + intent.ProjectorIdentityKeyFile,
+		"AURIGA_MSGNET_PROJECTOR_SEALING_KEY=" + intent.ProjectorSealingKeyFile,
+	}
+	var buf bytes.Buffer
+	cmd := exec.Command("sh", filepath.Join(s.Package, "deploy-nas/scripts/activate-collab-v2.sh"))
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout = io.MultiWriter(os.Stdout, &buf)
+	cmd.Stderr = io.MultiWriter(os.Stderr, &buf)
+	err := cmd.Run()
+	combined := buf.String()
+	if err != nil && strings.Contains(combined, "core_restore_failed_after_activation_stop") {
+		return &coreRestoreError{err: fmt.Errorf("%w；核心重启命令失败", err)}
+	}
+	if strings.Contains(combined, "collab_activation_core_stop_attempted") {
+		if healthErr := waitDeployHealthyFor(s, 2*time.Minute); healthErr != nil {
+			return &coreRestoreError{err: errors.Join(err, healthErr)}
+		}
+	}
+	return err
+}
+
 func activateMessageNetworkMaterials(s state, materialsDir string) error {
 	if err := checkConfigPath("server.install.messageNetwork.materialsDir", materialsDir); err != nil {
 		return err
@@ -583,7 +673,7 @@ func currentMessageNetworkView(s state) messageNetworkStatus {
 			return st
 		}
 		// 无实时探测时，仅当封存材料仍在且非显式关闭/维护时保留上次证据说明，并标注可能过期。
-		if intent.MaintenanceOffline || intent.EnabledConfigured && !intent.Enabled || looksLikeMsgnetV2Installation(intent.MaterialsDir) {
+		if intent.MaintenanceOffline || intent.EnabledConfigured && !intent.Enabled || (looksLikeMsgnetV2Installation(intent.MaterialsDir) && !collabSourceIsV2(s.Data)) {
 			return resolveMessageNetworkDecision(s.Data, intent)
 		}
 		if !collabSourcePresent(s.Data) {
