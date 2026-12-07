@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -10,8 +11,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, parse } from 'node:path';
+import { delimiter, dirname, join, parse, resolve } from 'node:path';
 import {
   CrashError,
   DESKTOP_DSH_PORT,
@@ -1206,4 +1208,59 @@ test('active shared state prevents rollback into a version without guardian', (t
   );
   rollback({ root: f.root, smoke: noSmoke });
   assert.equal(readState(f.root).current, before.previous);
+});
+
+test('purge removes dedicated data with DSH runtime files, readonly entries, keep-data reinstall, and shell-auth fallback', (t) => {
+  const f = fixture(t);
+  put(f, { name: 'a' });
+  // Simulate files created by DSH / Auriga during normal desktop runs.
+  mkdirSync(join(f.dataHome, 'skills'), { recursive: true });
+  mkdirSync(join(f.dataHome, 'storages'), { recursive: true });
+  writeFileSync(join(f.dataHome, '.anonymous-user-id'), 'anon-1');
+  writeFileSync(join(f.dataHome, '.credentials.yaml'), 'cred: 1\n');
+  writeFileSync(join(f.dataHome, 'auriga-appearance.json'), '{}');
+  const roFile = join(f.dataHome, 'skills', 'readonly.txt');
+  writeFileSync(roFile, 'locked');
+  chmodSync(roFile, 0o444);
+
+  // Keep-data uninstall followed by reinstalling into the exact same root
+  // must retain exclusive ownership so a subsequent purge still removes data.
+  assert.equal(uninstall({ root: f.root, purgeData: false }).dataKept, true);
+  assert.equal(existsSync(f.dataHome), true);
+  put(f, { name: 'b' });
+
+  const localAppData = process.env.LOCALAPPDATA;
+  const fakeLocalAppData = join(f.base, 'localappdata');
+  const installHash = createHash('sha256')
+    .update(resolve(f.root))
+    .digest('hex')
+    .slice(0, 16);
+  const fallbackDir = join(
+    fakeLocalAppData,
+    'Auriga DSH',
+    'shell-auth-local',
+    installHash,
+    'vault',
+  );
+  if (process.platform === 'win32') {
+    mkdirSync(fallbackDir, { recursive: true });
+    writeFileSync(join(fallbackDir, 'credentials.dpapi'), 'stale');
+    process.env.LOCALAPPDATA = fakeLocalAppData;
+    t.after(() => {
+      if (localAppData === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = localAppData;
+    });
+  }
+
+  const result = uninstall({ root: f.root, purgeData: true });
+  assert.equal(result.dataKept, false);
+  assert.equal(existsSync(f.dataHome), false);
+  if (process.platform === 'win32') {
+    assert.equal(existsSync(dirname(fallbackDir)), false);
+    assert.equal(existsSync(join(fakeLocalAppData, 'Auriga DSH')), false);
+    assert.equal(
+      existsSync(join(fakeLocalAppData, 'AurigaDesktop', 'locks')),
+      false,
+    );
+  }
 });

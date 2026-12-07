@@ -169,10 +169,32 @@ public static class Helper {
       for (string line; (line = Line(reader, 4194304)) != null;) { Output.WriteLine(line); Output.Flush(); }
     }
   }
+  static string CheckSecure(string path, SecurityIdentifier user, SecurityIdentifier systemSid) {
+    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return "secure:reparse";
+    var result = Directory.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access);
+    var rules = result.GetAccessRules(true, true, typeof(SecurityIdentifier));
+    if (!user.Equals(result.GetOwner(typeof(SecurityIdentifier)))) return "secure:owner_mismatch";
+    if (!result.AreAccessRulesProtected) return "secure:acl_unprotected";
+    bool hasUserFullControl = false;
+    foreach (FileSystemAccessRule rule in rules) {
+      if (rule.IsInherited) return "secure:acl_inherited";
+      if (rule.AccessControlType != AccessControlType.Allow) return "secure:acl_deny";
+      if (user.Equals(rule.IdentityReference)) {
+        if ((rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl) hasUserFullControl = true;
+      } else if (!systemSid.Equals(rule.IdentityReference)) {
+        return "secure:acl_extra_sid";
+      }
+    }
+    if (!hasUserFullControl) return "secure:acl_missing_user";
+    return null;
+  }
   static void Secure(string path) {
     if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("secure:reparse");
     var user = new SecurityIdentifier(Sid);
     var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+    // Already hardened to our exact fail-closed policy: stay idempotent without
+    // requiring WRITE_DAC on subsequent launches.
+    if (CheckSecure(path, user, systemSid) == null) return;
     var security = new DirectorySecurity(); security.SetAccessRuleProtection(true, false);
     // Writing the owner needs WRITE_OWNER, which a Modify-only parent grant (common on
     // non-profile drives) does not give. Only take ownership when it is not ours already;
@@ -182,21 +204,8 @@ public static class Helper {
     Directory.SetAccessControl(path, security);
     // Fail closed unless owner = user, ACL inheritance is disabled, current user has explicit
     // FullControl, and no other user or group (except optional LocalSystem) has access.
-    var result = Directory.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access);
-    var rules = result.GetAccessRules(true, true, typeof(SecurityIdentifier));
-    if (!user.Equals(result.GetOwner(typeof(SecurityIdentifier)))) throw new IOException("secure:owner_mismatch");
-    if (!result.AreAccessRulesProtected) throw new IOException("secure:acl_unprotected");
-    bool hasUserFullControl = false;
-    foreach (FileSystemAccessRule rule in rules) {
-      if (rule.IsInherited) throw new IOException("secure:acl_inherited");
-      if (rule.AccessControlType != AccessControlType.Allow) throw new IOException("secure:acl_deny");
-      if (user.Equals(rule.IdentityReference)) {
-        if ((rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl) hasUserFullControl = true;
-      } else if (!systemSid.Equals(rule.IdentityReference)) {
-        throw new IOException("secure:acl_extra_sid");
-      }
-    }
-    if (!hasUserFullControl) throw new IOException("secure:acl_missing_user");
+    var failure = CheckSecure(path, user, systemSid);
+    if (failure != null) throw new IOException(failure);
   }
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool MoveFileEx(string source, string target, uint flags);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint GetFileAttributes(string path);
@@ -258,7 +267,7 @@ public static class Helper {
       if (args.Length == 1 && args[0] == "durable-move-v1") return DurableMove();
       if (args.Length == 2 && args[0] == "server") Server(args[1]);
       else if (args.Length == 2 && args[0] == "client") Client(args[1]);
-      else if (args.Length == 2 && args[0] == "secure") { Secure(args[1]); Emit(new { sid = Sid, protectedAcl = Directory.GetAccessControl(args[1]).AreAccessRulesProtected }); }
+      else if (args.Length == 2 && args[0] == "secure") { Secure(args[1]); Emit(new { sid = Sid, protectedAcl = Directory.GetAccessControl(args[1], AccessControlSections.Access).AreAccessRulesProtected }); }
       else if (args.Length == 1 && (args[0] == "protect" || args[0] == "unprotect")) {
         byte[] value = Convert.FromBase64String(Line(Input, 2097152));
         byte[] entropy = Encoding.UTF8.GetBytes("auriga.shell-auth.v1");

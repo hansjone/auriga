@@ -138,6 +138,7 @@ const failureReasons = new Set([
   'dsh_stop_timeout',
   'dsh_nonzero_exit',
   'dsh_signaled',
+  'vault_acl_failed',
 ]);
 // Tray.test verifies that Tray.cs accepts the same finite vocabulary.
 export const LAUNCH_FAILURE_CODES = Object.freeze([
@@ -203,7 +204,15 @@ export function classifyLaunchError(error, stage) {
           : codeReasons.get(code);
       return { reason, code };
     }
-    const reason = knownMessages.get(ownValue('message')) ?? fallback;
+    const message = ownValue('message');
+    if (
+      stage === 'shell_auth_start' &&
+      typeof message === 'string' &&
+      (/\bsecure\b/.test(message) ||
+        /wrong directory owner|vault key permissions/.test(message))
+    )
+      return { reason: 'vault_acl_failed' };
+    const reason = knownMessages.get(message) ?? fallback;
     return reason === 'instance_running'
       ? { reason, code: 'desktop.in_use' }
       : { reason };

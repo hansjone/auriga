@@ -196,8 +196,14 @@ export function redact(input) {
       input.department.trim().length > 0;
   return result;
 }
-export function createLog(directory, helper, identity = () => ({})) {
-  privateDirectory(directory, helper);
+export function createLog(
+  directory,
+  helper,
+  identity = () => ({}),
+  { alreadySecured = false } = {},
+) {
+  if (alreadySecured) safePath(directory);
+  else privateDirectory(directory, helper);
   const file = join(directory, 'auriga-shell-auth.jsonl');
   return (event) => {
     safePath(file);

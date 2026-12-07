@@ -40,7 +40,7 @@ static class Desktop
         "update_replaced", "update_not_configured", "update_smoke_failed", "lock_invalid", "local_volume_required",
         "ntfs_required", "guardian_state_invalid", "guardian_isolation_failed", "guardian_writers_alive",
         "dsh_spawn_failed", "volume_check_failed", "release_invalid", "update_failed", "guardian_prepare_failed",
-        "broker_start_failed", "dsh_supervision_failed", "unexpected_failure", "lock_access_denied",
+        "broker_start_failed", "vault_acl_failed", "dsh_supervision_failed", "unexpected_failure", "lock_access_denied",
         "dsh_start_timeout", "dsh_stop_timeout", "dsh_nonzero_exit", "dsh_signaled",
     };
 
