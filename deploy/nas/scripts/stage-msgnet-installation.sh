@@ -4,7 +4,20 @@
 set -eu
 umask 077
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
-[ "$#" = 1 ] && [ "$(id -u)" = 0 ] || die 'Usage: root sh stage-msgnet-installation.sh <finalize-output-dir>'
+[ "$#" = 1 ] || die 'Usage: sh stage-msgnet-installation.sh <finalize-output-dir>'
+if [ "${NAS_INSTALLER_ACTIVE:-}" != 1 ]; then
+  if [ -z "${AURIGA_INSTALL_MODE:-}" ]; then
+    if [ -n "${AURIGA_DATA_ROOT:-}" ] && [ -f "$AURIGA_DATA_ROOT/stack.env" ]; then
+      load_stack_env
+    elif [ -f "$NAS_ROOT/stack.env" ]; then
+      load_stack_env
+    fi
+  fi
+  if [ "${AURIGA_INSTALL_MODE:-host}" = container ]; then
+    exec sh "$NAS_ROOT/scripts/installer.sh" stage-msgnet "$1"
+  fi
+fi
+[ "$(id -u)" = 0 ] || die 'Usage: root sh stage-msgnet-installation.sh <finalize-output-dir>'
 python3 - "$1" "$AURIGA_DATA_ROOT/config" <<'PY'
 import hashlib, json, os, re, stat, sys, tempfile
 from pathlib import Path

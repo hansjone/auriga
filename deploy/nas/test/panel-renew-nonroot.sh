@@ -24,6 +24,7 @@ EOF
 printf '{}\n' >"$temp/access.json"
 for leaf in platform edge agent; do printf 'FIXTURE_KEY=value\n' >"$temp/export/$leaf.env"; done
 printf '0\n' >"$temp/export/collab.enabled"
+printf '0\n' >"$temp/export/collab.v2"
 printf '0\n' >"$temp/export/bifrost.enabled"
 printf '0\n' >"$temp/export/managed.identity.enabled"
 : >"$temp/export/collab.rotation.path"
@@ -34,7 +35,7 @@ printf '%s\n' "$temp/operator/auriga-data/config/materials" >"$temp/export/runti
 NAS_ROOT="$temp/package" AURIGA_DATA_ROOT="$temp/operator/auriga-data" \
   sh -c '. "$NAS_ROOT/scripts/lib.sh"; shared_export_decision "$1"' sh "$temp/export"
 [ ! -s "$temp/export/shared.path" ] && [ "$(cat "$temp/export/shared.ready")" = 1 ]
-tar -C "$temp/export" -cf "$temp/export.tar" platform.env edge.env agent.env collab.enabled managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready
+tar -C "$temp/export" -cf "$temp/export.tar" platform.env edge.env agent.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready
 for script in preflight network-preflight render; do printf '#!/bin/sh\nexit 0\n' >"$temp/package/scripts/$script.sh"; done
 cat >"$temp/package/scripts/installer.sh" <<'EOF'
 #!/bin/sh

@@ -223,18 +223,23 @@ PKCS#8；三个 active 用途为 `business_delivery`、`protocol_response`、`ma
 然后执行 `start.sh`。已有 NAS：备份原安装根、数据库、审批材料及 uid/gid/mode，换入
 本次精确提交构建并核 SHA 的公开 NAS 包与镜像，保持原 access 和 runtime 输入。
 
-**msgnet v2 首配**（`installation.json` finalize 闭包）：先由 IAM
+**msgnet v2 首配**（`installation.json` finalize 闭包，同时支持 `AURIGA_INSTALL_MODE=host` 与 `container`）：先由 IAM
 `POST /api/iam/v1/admin/network/realm` 取得权威 tenant/realm，离线 prepare/sign/finalize 后：
 
 ```sh
 export AURIGA_DATA_ROOT=/srv/container/auriga-test
 sh deploy-nas/scripts/verify-msgnet-installation.sh /secure/msgnet-finalized
 sh deploy-nas/scripts/stage-msgnet-installation.sh /secure/msgnet-finalized
-sh deploy-nas/scripts/start.sh
+# 配置 root-public.der 与 projector 密钥后正式激活（停机前先验签，支持 host / container）
+export AURIGA_MSGNET_ROOT_PUBLIC_FILE=/secure/msgnet-keys/root-public.der
+export AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY=/secure/msgnet-keys/projector-identity.der
+export AURIGA_MSGNET_PROJECTOR_SEALING_KEY=/secure/msgnet-keys/projector-sealing.der
+sh deploy-nas/scripts/activate-collab-v2.sh
+sh deploy-nas/scripts/start-collab-network.sh
 sh deploy-nas/scripts/status.sh
 ```
 
-正式 `auriga install`/`deploy` 在站点配置 `materialsDir` 指向该 finalize 目录时会自动校验材料闭包并暂存。启用前由运行链路校验签名。
+正式 `auriga install`/`deploy` 在站点配置 `materialsDir`、`rootPublicFile`、`projectorIdentityKeyFile`、`projectorSealingKeyFile` 时会自动校验材料闭包、暂存并完成 v2 激活。
 勿把 v2 目录交给 `activate-collab.sh`，也勿重命名叶子或重置原根。
 
 **legacy `input.json` 激活**（仅旧材料）：

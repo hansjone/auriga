@@ -51,7 +51,7 @@ case "$1 ${2:-}" in
         . "$NAS_ROOT/scripts/lib.sh"
         shared_export_decision "$AURIGA_DATA_ROOT"
         tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env agent.env audit-db.env bifrost-audit.env \
-          -C "$AURIGA_DATA_ROOT" runtime.path bifrost.enabled collab.enabled managed.identity.enabled \
+          -C "$AURIGA_DATA_ROOT" runtime.path bifrost.enabled collab.enabled collab.v2 managed.identity.enabled \
           collab.rotation.path collab.rotation.available shared.path shared.ready ;;
       *' runtime-path '*|*' runtime-stage '*|*' runtime-commit '*)
         for operation; do :; done
@@ -98,7 +98,7 @@ chmod 0755 "$temp/bin/docker"
 export PATH="$temp/bin:$PATH"
 unset NAS_INSTALLER_ACTIVE AURIGA_NAS_BOOTSTRAP_BINARY
 export AURIGA_RESOURCE_DOWNGRADE_KID=inherited-fixture-kid
-for leaf in bifrost.enabled collab.enabled managed.identity.enabled; do
+for leaf in bifrost.enabled collab.enabled collab.v2 managed.identity.enabled; do
   printf '0\n' >"$AURIGA_DATA_ROOT/$leaf"
 done
 : >"$AURIGA_DATA_ROOT/collab.rotation.path"

@@ -33,8 +33,16 @@ func nasCollabV2Command(args []string) error {
 	check := f.Bool("check", false, "verify existing v2 activation without writing")
 	stopped := f.Bool("stopped-confirmed", false, "operator stopped platform, edge, network and collab")
 	verifyInput := f.Bool("verify-input", false, "validate v2 materials against sealed base without stopping services or writing")
+	stageOnly := f.Bool("stage", false, "stage finalized v2 installation into config/message-network/installation")
+	configDir := f.String("config", "", "NAS config directory (for -stage)")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
+	}
+	if *stageOnly {
+		if f.NArg() != 0 || *installation == "" || *configDir == "" || *base != "" || *out != "" || *rootPublic != "" || *identityKey != "" || *sealingKey != "" || *check || *stopped || *verifyInput || os.Geteuid() != 0 {
+			return fmt.Errorf("collab-v2 -stage requires root, installation and config")
+		}
+		return stageCollabV2Installation(*installation, *configDir)
 	}
 	if *verifyInput {
 		if f.NArg() != 0 || *base == "" || *installation == "" || *rootPublic == "" || *identityKey == "" || *sealingKey == "" || *out != "" || *check || *stopped || os.Geteuid() != 0 {

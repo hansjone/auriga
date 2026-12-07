@@ -3,15 +3,17 @@
 set -eu
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
 case "${1:-}" in
-  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|runtime-path|runtime-attach|runtime-stage|runtime-commit|runtime-rollback|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
+  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|runtime-path|runtime-attach|runtime-stage|runtime-commit|runtime-rollback|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
   shared-source-check|shared-stage|shared-set-model|shared-set-profile|shared-set-adapter|shared-commit|shared-project|shared-check|shared-path|shared-status|shared-replay-stage|shared-replay-prepare-path|shared-replay-final-path|shared-replay-provision|shared-replay-verify-final|shared-replay-close|shared-replay-check|shared-replay-rebind) operation=$1 ;;
-  *) die 'Usage: sh installer.sh init|render|check|prepare-socket|export-env|activate-collab' ;;
+  *) die 'Usage: sh installer.sh init|render|check|prepare-socket|export-env|activate-collab|activate-collab-v2|stage-msgnet' ;;
 esac
 upgrade_bundle=
 upgrade_root=
 upgrade_image=
 materials_expected=
 rotation_input=
+stage_msgnet_input=
+msgnet_inst=; msgnet_root_pub=; msgnet_id_key=; msgnet_seal_key=
 shared_base=; shared_profile=; shared_profile_sha=; shared_model=
 shared_adapter=; shared_adapter_sha=; shared_previous_adapter_sha=; shared_team=false
 shared_dedicated=; shared_dedicated_sha=
@@ -49,6 +51,9 @@ case "$operation" in
   runtime-stage|runtime-commit|runtime-rollback)
     [ "$#" = 3 ] || die 'runtime operation requires bundle and exact image'
     upgrade_bundle=$2; upgrade_image=$3 ;;
+  stage-msgnet)
+    [ "$#" = 2 ] || die 'stage-msgnet requires a finalized installation directory'
+    stage_msgnet_input=$2 ;;
   materials-stage|materials-commit|materials-rollback)
     [ "$#" = 2 ] || die 'materials operation requires original receipt SHA256'
     materials_expected=$2 ;;
@@ -129,6 +134,27 @@ if [ "$operation" = shared-set-adapter ]; then
   validate_input_path "$shared_adapter"
   set -- "$@" --mount "type=bind,src=$shared_adapter,dst=$shared_adapter,readonly"
 fi
+if [ -n "$stage_msgnet_input" ]; then
+  validate_input_path "$stage_msgnet_input"
+  set -- "$@" --mount "type=bind,src=$stage_msgnet_input,dst=$stage_msgnet_input,readonly"
+fi
+if [ "$operation" = activate-collab-v2-verify ] || [ "$operation" = activate-collab-v2 ]; then
+  msgnet_inst=${AURIGA_MSGNET_INSTALLATION_DIR:-$AURIGA_DATA_ROOT/config/message-network/installation}
+  msgnet_root_pub=${AURIGA_MSGNET_ROOT_PUBLIC_FILE:-}
+  msgnet_id_key=${AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY:-}
+  msgnet_seal_key=${AURIGA_MSGNET_PROJECTOR_SEALING_KEY:-}
+  [ -n "$msgnet_root_pub" ] || die 'AURIGA_MSGNET_ROOT_PUBLIC_FILE required for msgnet v2 activation'
+  [ -n "$msgnet_id_key" ] || die 'AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY required for msgnet v2 activation'
+  [ -n "$msgnet_seal_key" ] || die 'AURIGA_MSGNET_PROJECTOR_SEALING_KEY required for msgnet v2 activation'
+  if [ "$msgnet_inst" != "$AURIGA_DATA_ROOT/config/message-network/installation" ]; then
+    validate_input_path "$msgnet_inst"
+    set -- "$@" --mount "type=bind,src=$msgnet_inst,dst=$msgnet_inst,readonly"
+  fi
+  for _msgnet_file in "$msgnet_root_pub" "$msgnet_id_key" "$msgnet_seal_key"; do
+    validate_input_path "$_msgnet_file"
+    set -- "$@" --mount "type=bind,src=$_msgnet_file,dst=$_msgnet_file,readonly"
+  done
+fi
 if [ -n "$rotation_input" ]; then
   case "$rotation_input" in
     "$AURIGA_DATA_ROOT/config/collab-operations/requests/"*)
@@ -178,6 +204,11 @@ esac
     --env "NAS_RUNTIME_UPGRADE_BUNDLE=$upgrade_bundle" --env "NAS_RUNTIME_UPGRADE_ROOT=$upgrade_root" --env "NAS_RUNTIME_UPGRADE_IMAGE=$upgrade_image" \
     --env "NAS_MATERIALS_EXPECTED_BASE=$materials_expected" \
     --env "NAS_COLLAB_ROTATION_INPUT=$rotation_input" \
+    --env "NAS_MSGNET_STAGE_DIR=$stage_msgnet_input" \
+    --env "NAS_MSGNET_INSTALLATION_DIR=$msgnet_inst" \
+    --env "NAS_MSGNET_ROOT_PUBLIC_FILE=$msgnet_root_pub" \
+    --env "NAS_MSGNET_PROJECTOR_IDENTITY_KEY=$msgnet_id_key" \
+    --env "NAS_MSGNET_PROJECTOR_SEALING_KEY=$msgnet_seal_key" \
     --env "NAS_SHARED_EXPECTED_BASE=$shared_base" --env "NAS_SHARED_PROFILE=$shared_profile" \
     --env "NAS_SHARED_PROFILE_SHA=$shared_profile_sha" --env "NAS_SHARED_MODEL=$shared_model" \
     --env "NAS_SHARED_DEDICATED_PROFILE=$shared_dedicated" --env "NAS_SHARED_DEDICATED_PROFILE_SHA=$shared_dedicated_sha" \

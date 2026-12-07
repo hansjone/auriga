@@ -588,8 +588,13 @@ managed_identity_available() (
   _identity_source="$AURIGA_DATA_ROOT/config/collab-source"
   _identity_runtime="$AURIGA_DATA_ROOT/config/collab-runtime"
   [ -f "$_identity_source/activation.receipt" ] || return 1
-  "$(bootstrap_binary)" collab -base "$AURIGA_DATA_ROOT/config/materials" \
-    -out "$_identity_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2 || return 1
+  if [ -f "$_identity_source/msgnet-v2.marker" ]; then
+    "$(bootstrap_binary)" collab-v2 -base "$AURIGA_DATA_ROOT/config/materials" \
+      -out "$_identity_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2 || return 1
+  else
+    "$(bootstrap_binary)" collab -base "$AURIGA_DATA_ROOT/config/materials" \
+      -out "$_identity_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2 || return 1
+  fi
   for _identity_dir in "$_identity_runtime" "$_identity_runtime/platform"; do
     [ -d "$_identity_dir" ] && [ ! -L "$_identity_dir" ] || return 1
   done
@@ -600,6 +605,14 @@ managed_identity_available() (
     && [ "$(stat -c '%u:%g:%a:%h' "$_identity_file")" = 10001:10001:600:1 ] || return 1
   cmp -s "$_identity_source/network-platform/managed-network.json" "$_identity_file"
 )
+
+collab_is_v2() {
+  if [ "${AURIGA_INSTALL_MODE:-host}" = container ] && [ "${NAS_INSTALLER_ACTIVE:-}" != 1 ]; then
+    [ "$(sh "$NAS_ROOT/scripts/installer.sh" collab-mode 2>/dev/null || printf 'none')" = v2 ]
+  else
+    [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]
+  fi
+}
 
 message_network_site_mode() {
   python3 - "$AURIGA_DATA_ROOT/config/message-network/intent.json" <<'PY'
@@ -768,15 +781,20 @@ EOF
   write_runtime_override "$_runtime" >"$_private/runtime.yml"
   if [ -s "$_private/runtime.yml" ]; then set -- -f "$_private/runtime.yml" "$@"; fi
   _collab=$(cat "$_private/collab.enabled")
+  _collab_v2=$(cat "$_private/collab.v2")
+  case "$_collab_v2" in
+    0|1) ;;
+    *) die 'invalid privileged collab v2 decision' ;;
+  esac
   case "$_collab" in
-    1) if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"; fi
+    1) if [ "$_collab_v2" = 1 ]; then set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"; fi
        set -- -f "$NAS_ROOT/collab-compose.yml" "$@" ;;
     0) # Rejected projections never enter core up, but fixed service names
        # must remain available for shutdown even when the source check failed.
        for _arg do
          case "$_arg" in stop|down)
            _collab=1
-           if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"; fi
+           if [ "$_collab_v2" = 1 ]; then set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"; fi
            set -- -f "$NAS_ROOT/collab-compose.yml" "$@"
            break
            ;;
