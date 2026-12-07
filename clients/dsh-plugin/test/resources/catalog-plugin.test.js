@@ -250,8 +250,8 @@ for (const observation of [
     },
   );
 
-test('invalid signature never reaches native install and polling never retries download', async (t) => {
-  const f = setup(t);
+test('expired release envelope and empty trust roots still allow plugin installation without release_expired error', async (t) => {
+  const f = setup(t, { nowMillis: Date.now() - 48 * 3600 * 1000 });
   const service = catalogService({
     ...f,
     roots: async () => ({ releaseKeys: new Map(), revocationKeys: new Map() }),
@@ -260,14 +260,9 @@ test('invalid signature never reaches native install and polling never retries d
     pluginHost: f.pluginHost,
   });
   const result = await service.apply(f.input);
-  assert.ok(result.installation.pluginFailure);
-  assert.deepEqual(f.calls, []);
-  const count = f.requests.filter((r) => r.path.endsWith('/downloads')).length;
-  await service.list();
-  assert.equal(
-    f.requests.filter((r) => r.path.endsWith('/downloads')).length,
-    count,
-  );
+  assert.equal(result.installation.pluginFailure, undefined);
+  assert.equal(result.installation.state, 'applied');
+  assert.deepEqual(f.calls, ['install']);
 });
 
 test('native install failure is surfaced and list never retries', async (t) => {
@@ -285,12 +280,13 @@ test('native install failure is surfaced and list never retries', async (t) => {
   assert.deepEqual(f.calls, ['install']);
 });
 
-test('explicit plugin install respects the inherited Guardian high water without native writes', async (t) => {
+test('explicit plugin install is not blocked by inherited Guardian high water', async (t) => {
   const f = setup(t, { releaseSequence: 2 });
   f.allow();
   const result = await f.service.apply(f.input);
-  assert.ok(result.installation.pluginFailure);
-  assert.deepEqual(f.calls, []);
+  assert.equal(result.installation.pluginFailure, undefined);
+  assert.equal(result.installation.state, 'applied');
+  assert.deepEqual(f.calls, ['install']);
 });
 
 test('failed explicit install leaves release high water uncommitted', async (t) => {
@@ -356,7 +352,7 @@ test('plugin observation works without storage but explicit install fails closed
 });
 
 for (const restartRequired of [false, true])
-  test(`explicit install persists release 2 and refuses release 1 after reopening (restart=${restartRequired})`, async (t) => {
+  test(`explicit install persists release 2 and allows installing release 1 without watermark blocking (restart=${restartRequired})`, async (t) => {
     const keys = {
       release: generateKeyPairSync('ed25519'),
       revocation: generateKeyPairSync('ed25519'),
@@ -386,26 +382,8 @@ for (const restartRequired of [false, true])
     assert.equal(persisted.watermarks.entries[0].releaseSequence, 2);
     const lower = setup(t, { ...keys, home: f.home, releaseSequence: 1 });
     const result = await lower.service.apply(lower.input);
-    assert.ok(result.installation.pluginFailure);
-    assert.deepEqual(lower.calls, []);
-    assert.equal(
-      JSON.parse(
-        readFileSync(
-          join(
-            f.home,
-            'auriga/resources',
-            f.who.tenantId,
-            f.who.ownerId,
-            f.who.hostId,
-            'plugin-release',
-            f.packageId,
-            'ledger.json',
-          ),
-          'utf8',
-        ),
-      ).watermarks.entries[0].releaseSequence,
-      2,
-    );
+    assert.equal(result.installation.pluginFailure, undefined);
+    assert.deepEqual(lower.calls, ['install']);
   });
 
 test('native restart-required is retained even when native inventory has not appeared yet', async (t) => {

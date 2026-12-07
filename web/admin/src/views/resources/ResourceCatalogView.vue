@@ -15,6 +15,7 @@ import {
   resourceCatalogApi as api,
   catalogKey,
   catalogRevisionEtag,
+  downloadCatalogArchive,
   type CatalogVersion,
   type CatalogReview,
   type CatalogPackage,
@@ -143,6 +144,23 @@ const locked = computed(
     uploadLocked.value,
 );
 const can = (p: string) => member.value?.permissions.includes(p) ?? false;
+const downloading = ref(false);
+async function downloadArchive(version?: CatalogVersion) {
+  if (!version || downloading.value) return;
+  downloading.value = true;
+  previewError.value = '';
+  try {
+    await downloadCatalogArchive(version);
+    notice.value = t('downloadArchiveDone');
+  } catch (e) {
+    previewError.value =
+      e instanceof Error && e.message === 'no_downloadable_artifact'
+        ? t('downloadArchiveUnavailable')
+        : failure(e);
+  } finally {
+    downloading.value = false;
+  }
+}
 const listCount = computed(() => {
   if (props.phase === 'directory') return packages.value.length;
   if (props.phase === 'review') return reviews.value.length;
@@ -1398,6 +1416,15 @@ onBeforeUnmount(() => {
                 {{
                   t(selected.kind === 'skill' ? 'preview' : 'previewArchive')
                 }}
+              </ElButton>
+              <ElButton
+                v-if="selected.manifest.artifacts.length > 0"
+                data-testid="catalog-download-archive"
+                :disabled="locked || downloading"
+                :loading="downloading"
+                @click="downloadArchive(selected)"
+              >
+                {{ t(downloading ? 'downloadingArchive' : 'downloadArchive') }}
               </ElButton>
               <ElButton
                 v-if="review?.previousPublishedVersionId"

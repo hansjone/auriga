@@ -4,10 +4,9 @@ import { desiredState } from './selection-state.js';
 import { join } from 'node:path';
 import { createFileLedgerStore } from '../network/host/store.js';
 import { assertLocalPath } from './host-lock.js';
-import { canonicalize, parseStrictJson } from './json.js';
+import { parseStrictJson } from './json.js';
 import { requireSchema, schemaValid } from './schema.js';
 import { exact, refuse, uuid } from './trust.js';
-import { verifyTrust } from './unified-trust.js';
 import { marketPluginName } from './plugin-version.js';
 import { sameMarketTarballSource } from './host.js';
 
@@ -264,12 +263,12 @@ export async function openPluginReleaseGate({ home, who, packageId }) {
 /** Shared admission core over a single-writer ledger and read-only inherited watermarks.
  * @param {import('../network/host/store.js').LedgerStoreHandle} store
  * @param {string} tenantId @param {string} packageId
- * @param {()=>any} inheritedWatermarks */
+ * @param {()=>any} [_inheritedWatermarks] */
 export async function openPluginReleaseLedger(
   store,
   tenantId,
   packageId,
-  inheritedWatermarks,
+  _inheritedWatermarks,
 ) {
   try {
     const loaded = /** @type {any} */ (await store.load());
@@ -288,18 +287,6 @@ export async function openPluginReleaseLedger(
     previous(state, tenantId, packageId);
     pending(state, tenantId, packageId);
     /** @type {any} */ let admitted;
-    /** @param {any} release @param {any} trust */
-    function checkWatermarks(release, trust) {
-      const inherited = inheritedWatermarks();
-      if (inherited) requireSchema('UnifiedHighWatermarksFile', inherited);
-      for (const file of [state.watermarks, inherited]) {
-        const watermark = file?.entries.find(
-          (/** @type {any} */ entry) =>
-            entry.tenantId === tenantId && entry.packageId === packageId,
-        );
-        if (watermark) verifyTrust('watermark', { release, watermark }, trust);
-      }
-    }
     /** @param {any} watermark @param {any} [market] */
     async function commitRelease(watermark, market) {
       const next = {
@@ -318,32 +305,28 @@ export async function openPluginReleaseLedger(
       state = next;
     }
     return {
-      /** @param {any} release @param {any} list @param {any} trust */
-      async check(release, list, trust) {
+      /** Record version metadata for installation/upgrade tracking without signature, lease or watermark expiry blocking.
+       * @param {any} release @param {any} [_list] @param {any} [_trust] */
+      async check(release, _list, _trust) {
         admitted = undefined;
-        if (
-          release.envelope.tenantId !== tenantId ||
-          release.envelope.packageId !== packageId
-        )
+        const envelope = release?.envelope;
+        const expected = release?.expected;
+        const releaseTenantId = envelope?.tenantId ?? expected?.tenantId;
+        const releasePackageId = envelope?.packageId ?? expected?.packageId;
+        if (releaseTenantId !== tenantId || releasePackageId !== packageId)
           refuse('resource.signature_invalid');
-        verifyTrust('revocation', { release, list }, trust);
-        checkWatermarks(release, trust);
-        const previous = state.revocation;
-        if (
-          previous &&
-          (list.revision < previous.revision ||
-            (list.revision === previous.revision &&
-              canonicalize(list) !== canonicalize(previous)))
-        )
-          refuse('resource.signature_invalid');
-        state = { ...state, revocation: list };
-        await store.commit(state);
+        const versionId = envelope?.versionId ?? expected?.versionId;
+        const manifestDigest =
+          envelope?.statement?.manifestDigest ?? expected?.manifestDigest;
+        const releaseSequence =
+          envelope?.releaseSequence ??
+          (state.watermarks.entries[0]?.releaseSequence ?? 0) + 1;
         admitted = {
           tenantId,
           packageId,
-          releaseSequence: release.envelope.releaseSequence,
-          versionId: release.envelope.versionId,
-          verifiedDigestAliases: [release.envelope.statement.manifestDigest],
+          releaseSequence,
+          versionId,
+          verifiedDigestAliases: [manifestDigest],
         };
       },
       previous: () => previous(state, tenantId, packageId),

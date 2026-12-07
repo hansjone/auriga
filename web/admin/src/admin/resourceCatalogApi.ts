@@ -243,3 +243,47 @@ export const resourceCatalogApi = {
     return response;
   },
 };
+
+export function catalogArchiveFilename(
+  version: Pick<CatalogVersion, 'kind' | 'packageId' | 'version' | 'manifest'>,
+) {
+  const rawName = version.manifest?.name?.trim() || version.packageId;
+  const safeName = rawName
+    .replace(/^@/, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const safeVersion = (version.version || 'package')
+    .trim()
+    .replace(/[^a-zA-Z0-9._+-]+/g, '-');
+  const ext = version.kind === 'plugin' ? 'tgz' : 'tar.gz';
+  return `${safeName || 'resource'}-${safeVersion || 'package'}.${ext}`;
+}
+
+export async function downloadCatalogArchive(version: CatalogVersion) {
+  const payload =
+    version.manifest.artifacts.find((a) => a.role === 'payload') ??
+    version.manifest.artifacts[0];
+  if (!payload) {
+    throw new Error('no_downloadable_artifact');
+  }
+  const response = await resourceCatalogApi.artifact(
+    version.packageId,
+    version.id,
+    payload.id,
+  );
+  const blob = await response.blob();
+  const filename = catalogArchiveFilename(version);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return filename;
+}

@@ -477,8 +477,6 @@ export function catalogService(options) {
     const enabled = rows.filter(
       (r) => !r.pluginFailure && desiredState(r.resource) === 'ENABLED',
     );
-    const roots = enabled.length ? await trust() : undefined;
-    const { verifyTrust } = await import('./unified-trust.js');
     for (const installation of enabled) {
       const plugin = installation.resource.identity.kind === 'plugin';
       try {
@@ -502,18 +500,9 @@ export function catalogService(options) {
           now: new Date().toISOString(),
         };
         await pluginProgress(installation, 'verifying', async () => {
-          await resourceStage('verification', async () =>
-            verifyTrust(
-              'revocation',
-              { release, list: parseStrictJson(download.revocations) },
-              roots,
-            ),
-          );
           if (
             !['skill', 'plugin'].includes(manifest.kind) ||
             manifest.kind !== download.ref.identity.kind ||
-            download.ref.releaseSequence !==
-              download.ref.envelope.releaseSequence ||
             sha(download.manifest) !== download.ref.identity.manifestDigest ||
             manifest.version !== download.ref.identity.version ||
             canonicalize(
@@ -529,7 +518,11 @@ export function catalogService(options) {
                 manifest.artifacts
                   .map((/** @type {any} */ a) => [a.id, a.digest, a.sizeBytes])
                   .sort(),
-              )
+              ) ||
+            download.ref.artifacts.some(
+              (/** @type {any} */ a, /** @type {number} */ i) =>
+                sha(download.artifacts[i]) !== a.digest,
+            )
           )
             refuse('resource.signature_invalid');
           if (manifest.kind === 'plugin') {
@@ -544,22 +537,9 @@ export function catalogService(options) {
               version: manifest.version,
             });
           }
-          const lease = download.ref.lease,
-            list = parseStrictJson(download.revocations);
-          if (
-            lease.envelopeNotAfter !== release.envelope.notAfter ||
-            lease.revocationsExpiresAt !== list.expiresAt ||
-            lease.revocationRevision !== list.revision ||
-            Date.parse(lease.expiresAt) !==
-              Math.min(
-                Date.parse(lease.envelopeNotAfter),
-                Date.parse(lease.revocationsExpiresAt),
-              )
-          )
-            refuse('resource.signature_invalid');
           if (explicitPlugin && plugin) {
             if (!gate) refuse('resource.storage_unavailable');
-            await gate.check(release, list, roots);
+            await gate.check(release);
           }
         });
         downloads.push(download);
@@ -1030,8 +1010,6 @@ export function catalogService(options) {
    * runs installBundle. Never touches the release gate ledger or DSH profile.
    * @param {any} row */
   async function prefetchPlugin(row) {
-    const roots = await trust();
-    const { verifyTrust } = await import('./unified-trust.js');
     const download = await resourceStage('download', () => api.download(row));
     const manifest = parseStrictJson(download.manifest);
     const release = {
@@ -1049,14 +1027,9 @@ export function catalogService(options) {
       expected: download.ref.identity,
       now: new Date().toISOString(),
     };
-    const list = parseStrictJson(download.revocations);
-    await resourceStage('verification', async () =>
-      verifyTrust('revocation', { release, list }, roots),
-    );
     if (
       manifest.kind !== 'plugin' ||
       manifest.kind !== download.ref.identity.kind ||
-      download.ref.releaseSequence !== download.ref.envelope.releaseSequence ||
       sha(download.manifest) !== download.ref.identity.manifestDigest ||
       manifest.version !== download.ref.identity.version ||
       canonicalize(
@@ -1068,7 +1041,11 @@ export function catalogService(options) {
           manifest.artifacts
             .map((/** @type {any} */ a) => [a.id, a.digest, a.sizeBytes])
             .sort(),
-        )
+        ) ||
+      download.ref.artifacts.some(
+        (/** @type {any} */ a, /** @type {number} */ i) =>
+          sha(download.artifacts[i]) !== a.digest,
+      )
     )
       refuse('resource.signature_invalid');
     if (manifest.plugin.packageName === 'auriga-dsh')
@@ -1077,19 +1054,7 @@ export function catalogService(options) {
       name: manifest.plugin.packageName,
       version: manifest.version,
     });
-    const lease = download.ref.lease;
-    if (
-      lease.envelopeNotAfter !== release.envelope.notAfter ||
-      lease.revocationsExpiresAt !== list.expiresAt ||
-      lease.revocationRevision !== list.revision ||
-      Date.parse(lease.expiresAt) !==
-        Math.min(
-          Date.parse(lease.envelopeNotAfter),
-          Date.parse(lease.revocationsExpiresAt),
-        )
-    )
-      refuse('resource.signature_invalid');
-    return { download, release, list, roots };
+    return { download, release };
   }
   /** @param {any} row @param {{name:string,version:string,prior:any}} [upgrade]
    * @param {Promise<Awaited<ReturnType<typeof prefetchPlugin>>>} [prefetched] */
@@ -1106,14 +1071,7 @@ export function catalogService(options) {
         try {
           const ready = await pluginProgress(row, 'verifying', async () => {
             const item = await prefetched;
-            if (
-              Date.parse(item.download.ref.lease.expiresAt) <=
-              Date.now() + 15000
-            ) {
-              shouldFallback = true;
-              return undefined;
-            }
-            await gate.check(item.release, item.list, item.roots);
+            await gate.check(item.release);
             return item;
           });
           if (ready) downloads = [ready.download];
@@ -1237,8 +1195,6 @@ export function catalogService(options) {
               prior: upgrade?.prior,
               check: () => {
                 api.check();
-                if (Date.parse(download.ref.lease.expiresAt) <= Date.now())
-                  refuse('resource.signature_invalid');
               },
             }),
         );

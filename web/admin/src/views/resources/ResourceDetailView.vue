@@ -23,6 +23,7 @@ import { adminApi } from '../../admin/api';
 import {
   catalogKey,
   catalogRevisionEtag,
+  downloadCatalogArchive,
   resourceCatalogApi as api,
   type CatalogLifecycleImpact,
   type CatalogPackage,
@@ -272,6 +273,25 @@ function failure(e: unknown) {
 
 function can(permission: string) {
   return !!member.value?.permissions.includes(permission);
+}
+
+const downloadingVersionId = ref('');
+
+async function downloadArchive(version?: CatalogVersion) {
+  if (!version || downloadingVersionId.value) return;
+  downloadingVersionId.value = version.id;
+  error.value = '';
+  try {
+    await downloadCatalogArchive(version);
+    notice.value = t('downloadArchiveDone');
+  } catch (e) {
+    error.value =
+      e instanceof Error && e.message === 'no_downloadable_artifact'
+        ? t('downloadArchiveUnavailable')
+        : failure(e);
+  } finally {
+    downloadingVersionId.value = '';
+  }
 }
 
 function scrollMainTop() {
@@ -1013,6 +1033,21 @@ onBeforeUnmount(() => {
               </ElSelect>
             </div>
             <ElButton
+              v-if="selected.manifest.artifacts.length > 0"
+              data-testid="detail-download-archive"
+              :disabled="!!downloadingVersionId"
+              :loading="downloadingVersionId === selected.id"
+              @click="downloadArchive(selected)"
+            >
+              {{
+                t(
+                  downloadingVersionId === selected.id
+                    ? 'downloadingArchive'
+                    : 'downloadArchive',
+                )
+              }}
+            </ElButton>
+            <ElButton
               v-if="canSubmitSelected"
               type="primary"
               data-testid="detail-submit"
@@ -1265,7 +1300,7 @@ onBeforeUnmount(() => {
                 formatTime(row.createdAt)
               }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('actionsCol')" width="320" align="right">
+            <ElTableColumn :label="t('actionsCol')" width="380" align="right">
               <template #default="{ row }">
                 <ElButton
                   size="small"
@@ -1274,6 +1309,23 @@ onBeforeUnmount(() => {
                   @click="selectVersion(row as CatalogVersion)"
                 >
                   {{ t('select') }}
+                </ElButton>
+                <ElButton
+                  v-if="(row as CatalogVersion).manifest.artifacts.length > 0"
+                  size="small"
+                  text
+                  data-testid="detail-version-download-archive"
+                  :disabled="!!downloadingVersionId"
+                  :loading="downloadingVersionId === row.id"
+                  @click="downloadArchive(row as CatalogVersion)"
+                >
+                  {{
+                    t(
+                      downloadingVersionId === row.id
+                        ? 'downloadingArchive'
+                        : 'downloadArchive',
+                    )
+                  }}
                 </ElButton>
                 <ElButton
                   v-if="
