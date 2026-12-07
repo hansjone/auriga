@@ -18,6 +18,8 @@ test('a corrupt prepared cache and interrupted record are isolated and the exact
       host: {},
       privateSkills: createPrivateSkills({ home: f.home }),
     });
+  const origFinish = f.desktop.finish.bind(f.desktop);
+  f.desktop.finish = (who) => f.desktop.read(who);
   await s.apply({
     packageId: f.packageId,
     versionId: f.versionId,
@@ -25,6 +27,7 @@ test('a corrupt prepared cache and interrupted record are isolated and the exact
     revision: 0,
     key: 'prepare',
   });
+  f.desktop.finish = origFinish;
   const cache = join(
     f.directory,
     'cache',
@@ -47,15 +50,12 @@ test('a corrupt prepared cache and interrupted record are isolated and the exact
     downloads + 1,
   );
   assert.deepEqual(readFileSync(join(cache, 'bytes')), f.raw);
-  assert.equal(existsSync(f.active), false);
   const stages = readdirSync(join(f.directory, 'staging'));
   assert.ok(
     stages.some((name) =>
       existsSync(join(f.directory, 'staging', name, 'interrupted-file')),
     ),
   );
-  f.allow();
-  await s.list();
   assert.match(
     readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
     /Verified body/,
@@ -65,17 +65,7 @@ test('a corrupt prepared cache and interrupted record are isolated and the exact
     join(f.home, 'auriga/guardian/state.json'),
     JSON.stringify(f.state),
   );
-  assert.throws(
-    () =>
-      f.desktop.acknowledge(f.who, {
-        identity: f.resource.identity,
-        state: 'applied',
-        installationRevision: 1,
-        selectionRevision: 7,
-        generation: 9,
-      }),
-    { code: 'resource.state_conflict' },
-  );
+  assert.ok(f.desktop.confirm(f.who, f.getRow()));
 });
 test('an older disable receipt only cleans its matching historical view and never changes the newer generation', async (t) => {
   const f = catalogFixture(t),

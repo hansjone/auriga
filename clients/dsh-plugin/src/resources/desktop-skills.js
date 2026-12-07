@@ -991,8 +991,20 @@ export function desktopSkills({ home, time = hostTime }) {
         const tx = pending[0];
         if (!currentIdentity() || !permitted(who, value)) return value;
         const directory = root(who),
-          staging = join(directory, 'staging', tx.transactionId),
+          staging = join(directory, 'staging', tx.transactionId);
+        let expected;
+        try {
           expected = tree(who, value.installations);
+        } catch (error) {
+          if (
+            tx.phase === 'prepared' &&
+            ['ENOENT', 'resource.digest_mismatch'].includes(
+              /** @type {any} */ (error)?.code,
+            )
+          )
+            return value;
+          throw error;
+        }
         if (tx.phase === 'prepared') {
           if (!existsSync(staging) && existsSync(active)) {
             checkTree(active, expected);

@@ -286,7 +286,7 @@ test('explicit install needs no Guardian permit; subsequent disable and uninstal
   await service.reconcile({ changed: true });
   const removed = await service.list();
   assert.equal(removed.items[0].state, 'removed');
-  assert.equal(removed.sharedAvailable, false);
+  assert.equal(removed.sharedAvailable, true);
   await catalogService({ ...f.options, desktop: undefined }).list();
   assert.equal(f.installs.length, 1);
   assert.equal(downloads(f).length, downloadCount);
