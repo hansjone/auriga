@@ -4,13 +4,15 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  rmdirSync,
   writeFileSync,
   renameSync,
   unlinkSync,
   chmodSync,
 } from 'node:fs';
-import { dirname, resolve, parse, join } from 'node:path';
+import { basename, dirname, resolve, parse, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export function safePath(path) {
@@ -37,44 +39,100 @@ function secureHelperCode(error) {
 
 export function privateDirectory(path, helper) {
   safePath(path);
+  const existed = existsSync(path);
   mkdirSync(path, { recursive: true, mode: 0o700 });
   safePath(path);
-  if (process.platform === 'win32') {
-    if (!helper || !existsSync(helper))
-      throw new Error('Windows shell helper required');
-    try {
-      execFileSync(helper, ['secure', path], {
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-    } catch (error) {
-      const code = secureHelperCode(error);
-      if (code === 'secure:reparse') throw new Error('reparse path rejected');
-      if (code) throw new Error(`secure failed (${code})`);
-      throw error;
+  try {
+    if (process.platform === 'win32') {
+      if (!helper || !existsSync(helper))
+        throw new Error('Windows shell helper required');
+      try {
+        execFileSync(helper, ['secure', path], {
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+      } catch (error) {
+        const code = secureHelperCode(error);
+        if (code === 'secure:reparse') throw new Error('reparse path rejected');
+        if (code) throw new Error(`secure failed (${code})`);
+        throw error;
+      }
+    } else if (process.platform === 'linux') {
+      chmodSync(path, 0o700);
+      if (lstatSync(path).uid !== process.getuid())
+        throw new Error('wrong directory owner');
+    } else {
+      chmodSync(path, 0o700);
+      if (lstatSync(path).uid !== process.getuid())
+        throw new Error('wrong directory owner');
     }
-  } else if (process.platform === 'linux') {
-    chmodSync(path, 0o700);
-    if (lstatSync(path).uid !== process.getuid())
-      throw new Error('wrong directory owner');
-  } else {
-    chmodSync(path, 0o700);
-    if (lstatSync(path).uid !== process.getuid())
-      throw new Error('wrong directory owner');
+  } catch (error) {
+    // Never leave a freshly created half-hardened directory behind to poison later launches.
+    if (!existed && !/reparse path rejected/.test(String(error?.message ?? ''))) {
+      try {
+        if (existsSync(path) && readdirSync(path).length === 0) rmdirSync(path);
+      } catch {
+        /* Keep the original hardening error. */
+      }
+    }
+    throw error;
   }
   return path;
+}
+
+function quarantineBrokenDirectory(target) {
+  safePath(target);
+  if (!existsSync(target)) return true;
+  if (!lstatSync(target).isDirectory()) return false;
+  try {
+    if (readdirSync(target).length === 0) {
+      rmdirSync(target);
+      return !existsSync(target);
+    }
+  } catch {
+    /* Fall through to rename quarantine when unreadable or non-empty. */
+  }
+  const broken = join(
+    dirname(target),
+    `.broken-${basename(target)}-${randomUUID().slice(0, 8)}`,
+  );
+  renameSync(target, broken);
+  return !existsSync(target);
+}
+
+const RECOVERABLE_ACL_ERROR_RE =
+  /\bsecure:(?:owner_mismatch|acl_unprotected|acl_inherited|acl_deny|acl_extra_sid|acl_missing_user|access_denied|privilege_denied)\b|wrong directory owner/;
+
+function ensurePrivateWithRecovery(target, helper) {
+  try {
+    return privateDirectory(target, helper);
+  } catch (error) {
+    const message = String(error?.message ?? '');
+    // Only quarantine and recreate when the failure explicitly points to
+    // directory ACL/ownership corruption — never discard a healthy vault on
+    // transient helper crashes, timeouts, or AV blocks.
+    if (!RECOVERABLE_ACL_ERROR_RE.test(message) || !existsSync(target))
+      throw error;
+    try {
+      if (quarantineBrokenDirectory(target))
+        return privateDirectory(target, helper);
+    } catch {
+      /* Preserve the initial hardening failure below. */
+    }
+    throw error;
+  }
 }
 
 /**
  * Harden the primary private directory; if that location cannot be protected
  * (for example, non-NTFS volume, OneDrive reparse point, or admin-owned folder
- * on a custom drive), fall back to a per-user local NTFS directory that still
- * passes the exact same fail-closed ACL hardening.
+ * on a custom drive), quarantine any broken local directory and fall back to a
+ * per-user local NTFS directory that still passes the exact same fail-closed ACL hardening.
  */
 export function resolvePrivateDirectory(primaryPath, helper, fallbackPaths) {
   const primary = resolve(primaryPath);
   try {
-    return privateDirectory(primary, helper);
+    return ensurePrivateWithRecovery(primary, helper);
   } catch (error) {
     if (/Windows shell helper required/.test(String(error?.message ?? '')))
       throw error;
@@ -84,12 +142,24 @@ export function resolvePrivateDirectory(primaryPath, helper, fallbackPaths) {
       .filter(Boolean)
       .map((candidate) => resolve(candidate))
       .filter((candidate) => candidate !== primary);
+    let lastFallbackError = null;
     for (const candidate of candidates) {
       try {
-        return privateDirectory(candidate, helper);
-      } catch {
-        /* try next fallback */
+        return ensurePrivateWithRecovery(candidate, helper);
+      } catch (candidateError) {
+        lastFallbackError = candidateError;
       }
+    }
+    if (lastFallbackError) {
+      const primaryMessage = String(error?.message ?? '');
+      const fallbackMessage = String(lastFallbackError?.message ?? '');
+      if (
+        !/\bsecure:[a-z_]+\b/.test(primaryMessage) &&
+        /\bsecure:[a-z_]+\b/.test(fallbackMessage)
+      )
+        throw lastFallbackError;
+      if (error && typeof error === 'object')
+        error.fallbackError = lastFallbackError;
     }
     throw error;
   }
@@ -127,8 +197,11 @@ export function linuxUnseal(key, sealed) {
 }
 
 export class Vault {
-  constructor(directory, helper) {
-    this.directory = privateDirectory(resolve(directory), helper);
+  constructor(directory, helper, { alreadySecured = false } = {}) {
+    const resolved = resolve(directory);
+    this.directory = alreadySecured
+      ? safePath(resolved)
+      : privateDirectory(resolved, helper);
     this.helper = helper;
     this.file =
       process.platform === 'win32'

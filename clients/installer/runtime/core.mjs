@@ -88,8 +88,8 @@ import {
 import { spawnSync, spawn } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
 import { performance } from 'node:perf_hooks';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { homedir, tmpdir } from 'node:os';
 import {
   PRODUCT,
   computeId,
@@ -201,6 +201,50 @@ export function rmWithRetry(
         throw error;
       Atomics.wait(sleepBuffer, 0, 0, retryDelay);
     }
+  }
+}
+
+function clearReadOnlyTree(target) {
+  let info;
+  try {
+    info = lstatSync(target);
+  } catch {
+    return;
+  }
+  if (info.isSymbolicLink()) return;
+  if (info.isDirectory()) {
+    try {
+      chmodSync(target, 0o777);
+    } catch {
+      /* Best-effort before removing children. */
+    }
+    let children;
+    try {
+      children = readdirSync(target);
+    } catch {
+      return;
+    }
+    for (const name of children) clearReadOnlyTree(join(target, name));
+    return;
+  }
+  try {
+    chmodSync(target, 0o666);
+  } catch {
+    /* Best-effort before retry. */
+  }
+}
+
+function rmTreeForce(target) {
+  try {
+    rmWithRetry(target, { recursive: true, force: true });
+  } catch (error) {
+    if (
+      process.platform !== 'win32' ||
+      !['EPERM', 'EACCES'].includes(error?.code)
+    )
+      throw error;
+    clearReadOnlyTree(target);
+    rmWithRetry(target, { recursive: true, force: true });
   }
 }
 
@@ -1177,6 +1221,24 @@ function claimDataHome(root, dataHome, existing, created) {
   }
   if (ownsDataHome(root, dataHome, existing?.dataOwner))
     return existing.dataOwner;
+  // Reinstalling into the exact same root after a keep-data uninstall keeps
+  // ownership when no other installation ever claimed or revoked the directory.
+  if (!existing) {
+    const previous = readDataOwner(dataHome);
+    if (
+      previous &&
+      previous.root === norm(root) &&
+      previous.identity === dataIdentity(dataHome)
+    ) {
+      const owner = {
+        root: norm(root),
+        token: randomUUID(),
+        identity: previous.identity,
+      };
+      writeAtomic(marker, JSON.stringify(owner));
+      return owner.token;
+    }
+  }
   // Reuse by another installation revokes the original installation's claim.
   revokeForeignDataClaim(root, dataHome, existing?.dataOwner);
   return null;
@@ -1749,6 +1811,10 @@ export function uninstall({ root, purgeData = false }) {
   } finally {
     session.close();
   }
+  if (purgeData) {
+    cleanupOperationLocks(root, result.dataKept ? null : result.dataHome);
+    if (!result.dataKept) removeEmptyParent(result.dataHome);
+  }
   if (!result.pending.length) {
     try {
       rmdirSync(root);
@@ -1797,15 +1863,128 @@ function uninstallStopped(root, purgeData) {
     );
   }
 
+  if (purgeData) removeShellAuthFallbacks(root);
   const dataKept = !purgeData || !removeDedicatedData(root, state);
   const result = { dataKept, dataHome: state.dataHome, pending: [] };
   try {
-    rmWithRetry(trash, { recursive: true, force: true });
+    rmTreeForce(trash);
     return result;
   } catch {
     // Only the unique program quarantine is eligible for delayed cleanup.
     writeFileSync(join(root, UNINSTALL_MARKER), cleanupId, { flag: 'wx' });
     return { ...result, pending: [trash], cleanupId };
+  }
+}
+
+function removeEmptyDirSafe(dir) {
+  try {
+    if (existsSync(dir)) rmdirSync(dir);
+  } catch {
+    /* Keep non-empty or busy parent directories. */
+  }
+}
+
+function removeEmptyParent(dataHome) {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return;
+  const localRoot = join(resolve(process.env.LOCALAPPDATA), 'AurigaDesktop');
+  if (norm(dirname(resolve(dataHome))) === norm(localRoot))
+    removeEmptyDirSafe(localRoot);
+}
+
+function cleanupOperationLocks(root, dataHome) {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return;
+  const locksDir = join(process.env.LOCALAPPDATA, 'AurigaDesktop', 'locks');
+  if (!existsSync(locksDir)) return;
+  const scopes = ['version', 'transfer', 'update', 'update-state', 'data'];
+  for (const targetPath of [root, dataHome].filter(Boolean)) {
+    const key = resolve(targetPath).toLowerCase();
+    const hash = createHash('sha256').update(key).digest('hex').slice(0, 24);
+    for (const scope of scopes) {
+      for (const prefix of ['auriga-desktop-', '.auriga-desktop-']) {
+        const lockPath = join(locksDir, `${prefix}${scope}-${hash}.lock`);
+        try {
+          if (!existsSync(lockPath)) continue;
+          assertLocalPath(lockPath);
+          const info = lstatSync(lockPath);
+          if (info.isDirectory()) {
+            // pathOperationLock uses lock directories; only remove empty ones
+            // so an active lock holder is never disturbed.
+            rmdirSync(lockPath);
+          } else if (info.isFile()) {
+            rmWithRetry(lockPath, { force: true, retries: 2, retryDelay: 50 });
+          }
+        } catch {
+          /* Best-effort cleanup of released per-install lock entries. */
+        }
+      }
+    }
+  }
+  removeEmptyDirSafe(locksDir);
+}
+
+function canonicalLinuxBase(dir) {
+  if (process.platform !== 'linux') return dir;
+  try {
+    return existsSync(dir) ? realpathSync(dir) : dir;
+  } catch {
+    return dir;
+  }
+}
+
+function removeShellAuthFallbacks(root) {
+  const effectiveRoot = canonicalLinuxBase(root);
+  const resolvedRoot = resolve(effectiveRoot);
+  const rootVariants = new Set([resolvedRoot]);
+  if (process.platform === 'win32' && /^[A-Za-z]:\\/.test(resolvedRoot)) {
+    rootVariants.add(resolvedRoot[0].toUpperCase() + resolvedRoot.slice(1));
+    rootVariants.add(resolvedRoot[0].toLowerCase() + resolvedRoot.slice(1));
+  }
+  const hashes = [...rootVariants].map((variant) =>
+    createHash('sha256').update(variant).digest('hex').slice(0, 16),
+  );
+  const targets = [];
+  const winBrandDir =
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? join(process.env.LOCALAPPDATA, 'Auriga DSH')
+      : null;
+  const winFallbackRoot = winBrandDir
+    ? join(winBrandDir, 'shell-auth-local')
+    : null;
+  if (winFallbackRoot) {
+    for (const installHash of new Set(hashes))
+      targets.push(join(winFallbackRoot, installHash));
+  } else if (process.platform === 'linux') {
+    const stateHome = canonicalLinuxBase(
+      process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
+    );
+    const runtimeDir = process.env.XDG_RUNTIME_DIR
+      ? canonicalLinuxBase(process.env.XDG_RUNTIME_DIR)
+      : null;
+    for (const installHash of new Set(hashes)) {
+      targets.push(join(stateHome, 'auriga-shell-auth', installHash));
+      if (runtimeDir && typeof process.getuid === 'function') {
+        targets.push(
+          join(
+            runtimeDir,
+            `auriga-shell-auth-${process.getuid()}`,
+            installHash,
+          ),
+        );
+      }
+    }
+  }
+  for (const target of targets) {
+    try {
+      if (!existsSync(target)) continue;
+      assertLocalPath(target);
+      rmTreeForce(target);
+    } catch {
+      /* Best-effort cleanup of per-install shell-auth fallback directories. */
+    }
+  }
+  if (winFallbackRoot) {
+    removeEmptyDirSafe(winFallbackRoot);
+    removeEmptyDirSafe(winBrandDir);
   }
 }
 
@@ -1822,7 +2001,7 @@ function removeDedicatedData(root, { dataHome, dataOwner }) {
       !ownsDataHome(root, dataHome, dataOwner)
     )
       return false;
-    const known = [
+    const known = new Set([
       DATA_OWNER,
       'auriga',
       'profiles',
@@ -1830,9 +2009,20 @@ function removeDedicatedData(root, { dataHome, dataOwner }) {
       'sessions',
       'pnpm-store',
       'python-user',
-    ];
-    if (readdirSync(dataHome).some((name) => !known.includes(name)))
-      return false;
+      'skills',
+      'storages',
+      '.anonymous-user-id',
+      '.credentials.yaml',
+      'cordis.patch.yml',
+      'auriga-appearance.json',
+      'dream-skin.json',
+      'memwiki',
+      'logs',
+      'cache',
+    ]);
+    const isKnownEntry = (name) =>
+      known.has(name) || /^auriga-write-probe-[0-9a-f-]{36}$/.test(name);
+    if (readdirSync(dataHome).some((name) => !isKnownEntry(name))) return false;
     for (const dir of ['profiles', 'profile-backups']) {
       const path = join(dataHome, dir);
       assertLocalPath(path);
@@ -1862,7 +2052,7 @@ function removeDedicatedData(root, { dataHome, dataOwner }) {
     detached = quarantine;
     if (!ownsDataHome(root, detached, dataOwner))
       throw new Error('data ownership changed during removal');
-    rmWithRetry(detached, { recursive: true, force: true });
+    rmTreeForce(detached);
     return true;
   } catch {
     // Never give the remaining data path to a deferred cleanup job.
@@ -2291,6 +2481,9 @@ async function launchLocked({
         spawn(
           nodeBin(dir),
           [
+            ...(process.allowedNodeEnvironmentFlags?.has('--use-system-ca')
+              ? ['--use-system-ca']
+              : []),
             ...(control
               ? [
                   '--import',

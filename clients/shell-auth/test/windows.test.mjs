@@ -199,6 +199,11 @@ test(
     assert.equal(aces.length, 1);
     assert.match(aces[0], /:\(OI\)\(CI\)\(F\)/);
     assert.doesNotMatch(aces[0], /\(I\)/);
+    // Repeated secure calls on an already-hardened directory stay idempotent.
+    const second = JSON.parse(
+      execFileSync(helper, ['secure', data], { encoding: 'utf8' }),
+    );
+    assert.equal(second.protectedAcl, true);
   },
 );
 test(

@@ -147,8 +147,16 @@ export async function startShellAuth({
       );
     }
     const detail = shellAuthDetailReason(error);
+    const fallbackDetail = error?.fallbackError
+      ? shellAuthDetailReason(error.fallbackError)
+      : undefined;
+    const detailSuffix =
+      detail && fallbackDetail && fallbackDetail !== detail
+        ? `${detail}|fallback:${fallbackDetail}`
+        : (detail ??
+          (fallbackDetail ? `fallback:${fallbackDetail}` : undefined));
     console.error(
-      `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}${detail ? '/' + detail : ''}]`,
+      `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}${detailSuffix ? '/' + detailSuffix : ''}]`,
     );
     return undefined;
   }

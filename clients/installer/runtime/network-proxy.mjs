@@ -618,6 +618,37 @@ export function parseWindowsProxyServer(raw) {
   return result;
 }
 
+function windowsOverrideToPattern(raw) {
+  let item = raw.trim();
+  if (!item) return null;
+  // Strip trailing :port on single host / IPv4 entries (never touch IPv6).
+  const portMatch = /^([^:[\]]+):(\d{1,5})$/.exec(item);
+  if (portMatch) {
+    const port = Number(portMatch[2]);
+    if (port >= 1 && port <= 65535) item = portMatch[1];
+  }
+  // Translate Windows IPv4 wildcard prefixes (e.g. 198.51.*, 203.0.113.*, 192.*.*.*)
+  // into standard IPv4 CIDRs so intranet hosts honor OS ProxyOverride bypass lists.
+  if (item.includes('*')) {
+    const parts = item.split('.');
+    if (parts.length >= 2 && parts.length <= 4) {
+      const firstStar = parts.indexOf('*');
+      if (
+        firstStar >= 1 &&
+        parts.slice(firstStar).every((seg) => seg === '*') &&
+        parts
+          .slice(0, firstStar)
+          .every((seg) => /^\d{1,3}$/.test(seg) && Number(seg) <= 255)
+      ) {
+        const octets = parts.slice(0, firstStar).map((seg) => Number(seg));
+        const padded = [...octets, ...Array(4 - octets.length).fill(0)];
+        return `${padded.join('.')}/${octets.length * 8}`;
+      }
+    }
+  }
+  return item;
+}
+
 export function parseWindowsProxyOverride(raw) {
   const noProxy = [];
   let bypassLocal = false;
@@ -632,8 +663,10 @@ export function parseWindowsProxyOverride(raw) {
       bypassLocal = true;
       continue;
     }
+    const candidate = windowsOverrideToPattern(item);
+    if (!candidate) continue;
     try {
-      const normalized = normalizeMatchPattern(item);
+      const normalized = normalizeMatchPattern(candidate);
       if (!seen.has(normalized)) {
         seen.add(normalized);
         noProxy.push(normalized);
@@ -649,7 +682,7 @@ function queryWindowsInternetSettings() {
   const res = spawnSync(
     systemTool('reg'),
     ['query', WINDOWS_INTERNET_SETTINGS_KEY],
-    { encoding: 'utf8', windowsHide: true, timeout: 2000 },
+    { encoding: 'utf8', windowsHide: true, timeout: 5000 },
   );
   if (res.error || res.status !== 0 || !res.stdout) return null;
   let proxyEnable = false;
@@ -1999,6 +2032,18 @@ export async function testProxyTarget(
       reason = 'proxy_unreachable';
     } else if (code === 'proxy_loop') {
       reason = 'proxy_loop';
+    } else if (
+      [
+        'ECONNRESET',
+        'ECONNREFUSED',
+        'ENOTFOUND',
+        'EAI_AGAIN',
+        'EHOSTUNREACH',
+        'ENETUNREACH',
+        'EPIPE',
+      ].includes(code)
+    ) {
+      reason = 'network';
     } else if (
       /tls|cert|ssl/i.test(String(code) + ' ' + String(err?.message ?? ''))
     ) {

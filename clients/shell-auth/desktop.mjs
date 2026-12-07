@@ -6,12 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Broker } from './broker.mjs';
 import { createPlatform, trustedConfig } from './platform.mjs';
-import {
-  Vault,
-  safePath,
-  privateDirectory,
-  resolvePrivateDirectory,
-} from './vault.mjs';
+import { Vault, safePath, resolvePrivateDirectory } from './vault.mjs';
 import { valid } from './schema.mjs';
 import { createLoopback } from './loopback.mjs';
 import { startIpc } from './ipc.mjs';
@@ -122,19 +117,24 @@ export async function startDesktopAuth({
       helper,
       fallbackBases.map((base) => join(base, 'vault')),
     );
-    const vault = new Vault(vaultDir, helper);
+    const vault = new Vault(vaultDir, helper, { alreadySecured: true });
     stage = 'diagnostics';
     const logsDir = resolvePrivateDirectory(
       join(effectiveDataHome, 'auriga', 'logs'),
       helper,
       fallbackBases.map((base) => join(base, 'logs')),
     );
-    const log = createLog(logsDir, helper, () => {
-      const identity = broker?.projection?.identity;
-      return identity
-        ? { tenantId: identity.tenantId, providerId: identity.providerId }
-        : {};
-    });
+    const log = createLog(
+      logsDir,
+      helper,
+      () => {
+        const identity = broker?.projection?.identity;
+        return identity
+          ? { tenantId: identity.tenantId, providerId: identity.providerId }
+          : {};
+      },
+      { alreadySecured: true },
+    );
     stage = 'broker';
     broker = new Broker({
       platform: createPlatform(
@@ -161,9 +161,13 @@ export async function startDesktopAuth({
     business = new BusinessProxy(
       broker,
       fetcher,
-      privateDirectory(join(vaultDir, 'uploads'), helper),
+      resolvePrivateDirectory(join(vaultDir, 'uploads'), helper, []),
       {
-        networkDirectory: privateDirectory(join(vaultDir, 'network'), helper),
+        networkDirectory: resolvePrivateDirectory(
+          join(vaultDir, 'network'),
+          helper,
+          [],
+        ),
         readConfig: () =>
           JSON.parse(readFileSync(safePath(originFile), 'utf8')),
         ...(resolveWsAgent ? { resolveWsAgent } : {}),
