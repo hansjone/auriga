@@ -92,6 +92,39 @@ case "${1:-}" in
       chmod 0755 "$AURIGA_DATA_ROOT"
     fi
     exec sh "$NAS_ROOT/scripts/init.sh" ;;
+  stage-msgnet)
+    "$(bootstrap_binary)" collab-v2 -stage \
+      -installation "${NAS_MSGNET_STAGE_DIR:?}" \
+      -config "$AURIGA_DATA_ROOT/config"
+    printf 'msgnet_installation=staged\n' ;;
+  activate-collab-v2-verify)
+    exec "$(bootstrap_binary)" collab-v2 \
+      -base "$AURIGA_DATA_ROOT/config/materials" \
+      -installation "${NAS_MSGNET_INSTALLATION_DIR:?}" \
+      -root-public "${NAS_MSGNET_ROOT_PUBLIC_FILE:?}" \
+      -projector-identity-key "${NAS_MSGNET_PROJECTOR_IDENTITY_KEY:?}" \
+      -projector-sealing-key "${NAS_MSGNET_PROJECTOR_SEALING_KEY:?}" \
+      -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" \
+      -verify-input ;;
+  activate-collab-v2)
+    "$(bootstrap_binary)" collab-v2 \
+      -base "$AURIGA_DATA_ROOT/config/materials" \
+      -out "$AURIGA_DATA_ROOT/config/collab-source" \
+      -installation "${NAS_MSGNET_INSTALLATION_DIR:?}" \
+      -root-public "${NAS_MSGNET_ROOT_PUBLIC_FILE:?}" \
+      -projector-identity-key "${NAS_MSGNET_PROJECTOR_IDENTITY_KEY:?}" \
+      -projector-sealing-key "${NAS_MSGNET_PROJECTOR_SEALING_KEY:?}" \
+      -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" \
+      -stopped-confirmed
+    exec sh "$NAS_ROOT/scripts/render-collab.sh" --stopped ;;
+  collab-mode)
+    if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+      printf 'v2\n'
+    elif [ -e "$AURIGA_DATA_ROOT/config/collab-source" ] || [ -L "$AURIGA_DATA_ROOT/config/collab-source" ]; then
+      printf 'v1\n'
+    else
+      printf 'none\n'
+    fi ;;
   activate-collab)
     bootstrap_nas_materials
     exec sh "$NAS_ROOT/scripts/render-collab.sh" --stopped ;;
@@ -108,17 +141,27 @@ case "${1:-}" in
     # The host operator cannot traverse root's private collab source. Export a
     # checked decision alongside the already protected env stream, never keys.
     _collab=0
+    _collab_v2=0
     _managed_identity=0
     _rotation=
     _rotation_available=1
     _source="$AURIGA_DATA_ROOT/config/collab-source"
+    if [ -f "$_source/msgnet-v2.marker" ]; then _collab_v2=1; fi
     # Core Compose export must survive any message material/check failure.
     # Consumers still require available=1; failed material never enables an overlay.
     if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" = 1 ]; then
       _rotation_available=0
       if managed_identity_available; then _managed_identity=1; fi
     elif [ -e "$_source" ] || [ -L "$_source" ] || [ -e "$_source.pending" ]; then
-      if "$(bootstrap_binary)" collab -base "$AURIGA_DATA_ROOT/config/materials" \
+      if [ "$_collab_v2" = 1 ]; then
+        if "$(bootstrap_binary)" collab-v2 -base "$AURIGA_DATA_ROOT/config/materials" \
+          -out "$_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2; then
+          _collab=1
+        else
+          _rotation_available=0
+          printf '%s\n' 'message_network=degraded source_check_failed; core configuration remains available' >&2
+        fi
+      elif "$(bootstrap_binary)" collab -base "$AURIGA_DATA_ROOT/config/materials" \
         -out "$_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2; then
         _collab=1
         if ! _rotation=$("$(bootstrap_binary)" collab-rotation path -data "$AURIGA_DATA_ROOT" -recipe "$NAS_ROOT"); then
@@ -134,6 +177,7 @@ case "${1:-}" in
     trap 'rm -rf -- "$_export"' EXIT
     shared_export_decision "$_export"
     printf '%s\n' "$_collab" >"$_export/collab.enabled"
+    printf '%s\n' "$_collab_v2" >"$_export/collab.v2"
     printf '%s\n' "$_managed_identity" >"$_export/managed.identity.enabled"
     runtime_directory >"$_export/runtime.path"
     _bifrost=0
@@ -142,12 +186,12 @@ case "${1:-}" in
       _bifrost=1
     fi
     printf '%s\n' "$_bifrost" >"$_export/bifrost.enabled"
-    chmod 0600 "$_export/collab.enabled"
+    chmod 0600 "$_export/collab.enabled" "$_export/collab.v2"
     chmod 0600 "$_export/managed.identity.enabled"
     printf '%s' "$_rotation" >"$_export/collab.rotation.path"
     printf '%s' "$_rotation_available" >"$_export/collab.rotation.available"
     chmod 0600 "$_export/collab.rotation.path" "$_export/collab.rotation.available"
     tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env agent.env audit-db.env bifrost-audit.env \
-      -C "$_export" collab.enabled managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env ;;
+      -C "$_export" collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env ;;
   *) die 'unsupported installer operation' ;;
 esac

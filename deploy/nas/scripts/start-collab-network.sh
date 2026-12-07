@@ -16,12 +16,16 @@ if [ ! -e "$AURIGA_DATA_ROOT/config/collab-source" ] && [ ! -L "$AURIGA_DATA_ROO
   record_status 0
   exit 0
 fi
+_is_v2=0
+if collab_is_v2; then
+  _is_v2=1
+fi
 degraded() {
   printf '%s\n' "message_network=degraded $1; core services remain available" >&2
   _recovery_data=$(printf '%s' "$AURIGA_DATA_ROOT" | sed "s/'/'\"'\"'/g")
   _recovery_script=$(printf '%s' "$NAS_ROOT/scripts/start-collab-network.sh" | sed "s/'/'\"'\"'/g")
   printf "message_network_recovery: AURIGA_DATA_ROOT='%s' sh '%s'\n" "$_recovery_data" "$_recovery_script" >&2
-  if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+  if [ "$_is_v2" = 1 ]; then
     run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker || :
   else
     run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker || :
@@ -39,7 +43,7 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
     sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || _stop_error=1
   fi
-  if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+  if [ "$_is_v2" = 1 ]; then
     run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network-projector network network-broker collab-renew || _stop_error=1
   else
     run_compose --profile collab-renew --env-file "$AURIGA_DATA_ROOT/stack.env" stop collab network network-broker collab-renew || _stop_error=1
@@ -53,10 +57,6 @@ if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled 
   printf '%s\n' 'message_network=maintenance_offline'
   record_status 1
   exit 0
-fi
-_is_v2=0
-if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
-  _is_v2=1
 fi
 # One lock budget (30s), then only an already running PG may be awaited (120s).
 if [ "$_is_v2" = 0 ]; then
