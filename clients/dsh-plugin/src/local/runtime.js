@@ -544,6 +544,7 @@ export async function createConnectRuntime({
   }
   async function beginTeam() {
     if (
+      config.legacyTeam !== true ||
       !contexts ||
       closed ||
       !identity() ||

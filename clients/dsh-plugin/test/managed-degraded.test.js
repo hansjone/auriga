@@ -27,7 +27,6 @@ for (const credential of [
   'bad-binding',
   'closing-snapshot',
   'closing-profile',
-  'closing-team',
 ])
   test(`message outage preserves native model admission only with ${credential} managed shell identity`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'auriga-degraded-'));
@@ -211,8 +210,7 @@ for (const credential of [
     const deadline = Date.now() + 3000;
     do {
       health = await request('/_auriga/health', false);
-      if (credential !== 'valid' || (health.body.ready && messageCalls > 0))
-        break;
+      if (credential !== 'valid' || health.body.ready) break;
       await delay(5);
     } while (Date.now() < deadline);
     assert.equal(health.status, 200);
@@ -246,7 +244,11 @@ for (const credential of [
       assert.equal((await request('/api/session/prompt')).status, 200);
     }
     if (credential === 'valid') {
-      assert.ok(messageCalls > 0, 'the actual Team initializer failed first');
+      assert.equal(
+        messageCalls,
+        0,
+        'legacy Team initializer is skipped by default',
+      );
       assert.equal(prompt.body.choices[0].message.content, 'model-ok');
       assert.equal((await request('/api/session/prompt', false)).status, 401);
       assert.equal(modelCalls, 1, 'signed browser admission remains mandatory');

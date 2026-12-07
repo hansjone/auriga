@@ -32,6 +32,7 @@ async function waitFor(predicate) {
 }
 test('runtime supplies native credentials independently of Team, with zero adapter registration', async (t) => {
   const f = await models(t, {
+    config: { legacyTeam: true },
     ctx: {
       tools: {
         register() {

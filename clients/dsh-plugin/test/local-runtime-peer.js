@@ -105,7 +105,7 @@ export async function runtimePeer(t, options = {}) {
   });
   const runtime = await createConnectRuntime({
     directory,
-    config,
+    config: { legacyTeam: true, ...config },
     ctx: {
       webServer: { protocol: 'http:' },
       tools: {

@@ -144,7 +144,7 @@ export async function shellNetworkPeer(t, options = {}) {
   };
   const runtime = await createConnectRuntime({
     directory,
-    config,
+    config: { legacyTeam: true, ...config },
     ctx,
     expectedIdentity: options.expectedIdentity,
     connection: {

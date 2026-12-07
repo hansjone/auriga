@@ -209,7 +209,10 @@ test('Team initialization backs off to 300 seconds and resets on reconnect or ne
     throw new Error('Team unavailable');
   };
   const runtime = await createConnectRuntime({
-    config: { platformOrigin: 'https://platform.example.com' },
+    config: {
+      platformOrigin: 'https://platform.example.com',
+      legacyTeam: true,
+    },
     directory,
     ctx: { tools: { register: () => () => {} } },
     connection,
@@ -256,6 +259,30 @@ test('Team initialization backs off to 300 seconds and resets on reconnect or ne
   t.mock.timers.tick(300000);
   await nextTurn();
   assert.equal(attempts, 14);
+});
+test('legacy Team initialization is skipped by default when legacyTeam is not enabled', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'auriga-team-default-off-'));
+  const connection = brokerFixture();
+  const call = connection.ipc.call;
+  let attempts = 0;
+  connection.ipc.call = async (request) => {
+    if (request.call?.operation === 'team_initialize') attempts++;
+    return call(request);
+  };
+  const runtime = await createConnectRuntime({
+    config: { platformOrigin: 'https://platform.example.com' },
+    directory,
+    ctx: { tools: { register: () => () => {} } },
+    connection,
+  });
+  t.after(async () => {
+    await runtime.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await nextTurn();
+  const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
+  assert.equal(attempts, 0);
+  assert.equal(runtime.status(req).communication, 'idle');
 });
 test('successful Team initialization resets the retry delay for the same authority', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

@@ -20,6 +20,7 @@ export async function teamRuntimePeer(t, options = {}) {
   };
   const f = await shellRuntimePeer(t, {
     ctx,
+    config: { legacyTeam: true, ...options.config },
     async setup(directory, connection) {
       if (!options.saved) {
         await options.setup?.(directory, connection);
