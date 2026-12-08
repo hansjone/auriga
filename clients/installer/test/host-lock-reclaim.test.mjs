@@ -214,7 +214,9 @@ test('truncated or invalid gate holders stay occupied on the acquire path', (t) 
   for (const body of [
     '',
     'not-a-uuid\n1\n',
-    '00000000-0000-4000-8000-0000000000aa\n',
+    // Valid UUID + PID digits but missing the required trailing newline.
+    '00000000-0000-4000-8000-0000000000aa\n999999999',
+    '00000000-0000-4000-8000-0000000000aa\n999999999\nextra\n',
   ]) {
     const gate = join(guardian, 'host.lock.gate.d');
     mkdirSync(gate);
