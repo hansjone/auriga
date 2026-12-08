@@ -301,19 +301,15 @@ export function durableRecords(records) {
 
 const hostLockGateWait = new Int32Array(new SharedArrayBuffer(4));
 
-/** True when gate is empty or its holder file is aged and the recorded PID is dead.
+/** True when holder exists, is aged, and the recorded PID is dead.
+ * Empty gates are never abandoned here: mkdir→write holder is in progress.
  * @param {string} gate @param {string} holderFile */
 function isAbandonedHostLockGate(gate, holderFile) {
   try {
     const st = lstatSync(gate);
-    if (
-      !st.isDirectory() ||
-      st.isSymbolicLink() ||
-      Date.now() - st.mtimeMs <= 60000
-    )
-      return false;
+    if (!st.isDirectory() || st.isSymbolicLink()) return false;
     const names = readdirSync(gate);
-    if (names.length === 0) return true;
+    // Empty dirs are concurrent creators, not reclaim targets on the acquire path.
     if (names.length !== 1 || names[0] !== 'holder') return false;
     const holderInfo = lstatSync(holderFile);
     if (
@@ -322,8 +318,8 @@ function isAbandonedHostLockGate(gate, holderFile) {
       Date.now() - holderInfo.mtimeMs <= 60000
     )
       return false;
-    const lines = readFileSync(holderFile, 'utf8').split('\n');
-    const pid = Number(lines[1]);
+    const body = readFileSync(holderFile, 'utf8');
+    const pid = Number(body.split('\n')[1]);
     if (!Number.isInteger(pid) || pid <= 0) return true;
     return !isPidAlive(pid);
   } catch {
@@ -342,6 +338,10 @@ function tryClearAbandonedHostLockGate(parent, gate, holderFile) {
     return false;
   }
   try {
+    if (!isAbandonedHostLockGate(gate, holderFile)) return false;
+    const observed = readFileSync(holderFile, 'utf8');
+    // Refuse to unlink if holder changed under the reclaiming marker.
+    if (readFileSync(holderFile, 'utf8') !== observed) return false;
     if (!isAbandonedHostLockGate(gate, holderFile)) return false;
     try {
       unlinkSync(holderFile);

@@ -171,10 +171,50 @@ export class Supervisor {
           consumedDowngradeAuthorizationIds: [],
         };
   }
+  clearAcquireGateMarkers() {
+    for (const name of ['host.lock.gate.reclaiming', 'host.lock.gate.d']) {
+      const path = join(this.guardian.directory, name);
+      if (!existsSync(path)) continue;
+      assertLocalPath(path);
+      try {
+        const st = lstatSync(path);
+        if (st.isDirectory() && !st.isSymbolicLink()) {
+          const gateRetired = `${path}.${randomUUID()}.retired`;
+          renameSync(path, gateRetired);
+          for (const entry of readdirSync(gateRetired)) {
+            unlinkSync(join(gateRetired, entry));
+          }
+          rmdirSync(gateRetired);
+        } else if (st.isFile() && !st.isSymbolicLink()) {
+          unlinkSync(path);
+        }
+      } catch {
+        /* leave for a later recovery attempt */
+      }
+    }
+  }
+
   async recoverLock() {
     const directory = join(this.guardian.directory, 'host.lock.d');
     assertLocalPath(directory);
-    if (!existsSync(directory)) return;
+    const gateDir = join(this.guardian.directory, 'host.lock.gate.d');
+    const reclaiming = join(
+      this.guardian.directory,
+      'host.lock.gate.reclaiming',
+    );
+    const hasLock = existsSync(directory);
+    const hasGate = existsSync(gateDir) || existsSync(reclaiming);
+    if (!hasLock && !hasGate) return;
+
+    // Gate-only residue (e.g. crash left reclaiming with no host.lock.d): stop writers then clear.
+    if (!hasLock) {
+      await this.tree.stopTree();
+      if (!(await this.tree.isStopped()))
+        throw new Error('writers remain alive');
+      this.clearAcquireGateMarkers();
+      return;
+    }
+
     const ownerFile = join(directory, 'owner.json');
     assertLocalPath(ownerFile);
     const names = readdirSync(directory).sort();
@@ -218,26 +258,7 @@ export class Supervisor {
     )
       throw retryError('lock owner changed');
     // Writers are stopped: clear crash-left acquire gate markers before retiring the lock.
-    for (const name of ['host.lock.gate.reclaiming', 'host.lock.gate.d']) {
-      const path = join(this.guardian.directory, name);
-      if (!existsSync(path)) continue;
-      assertLocalPath(path);
-      try {
-        const st = lstatSync(path);
-        if (st.isDirectory() && !st.isSymbolicLink()) {
-          const gateRetired = `${path}.${randomUUID()}.retired`;
-          renameSync(path, gateRetired);
-          for (const entry of readdirSync(gateRetired)) {
-            unlinkSync(join(gateRetired, entry));
-          }
-          rmdirSync(gateRetired);
-        } else if (st.isFile() && !st.isSymbolicLink()) {
-          unlinkSync(path);
-        }
-      } catch {
-        /* leave for a later recovery attempt */
-      }
-    }
+    this.clearAcquireGateMarkers();
     const retired = `${directory}.${randomUUID()}.retired`;
     renameSync(directory, retired);
     if (canonicalize(readdirSync(retired).sort()) !== canonicalize(names))

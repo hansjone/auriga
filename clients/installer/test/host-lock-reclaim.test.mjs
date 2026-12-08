@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmdirSync,
   rmSync,
   utimesSync,
@@ -198,6 +199,31 @@ test('gate serializes concurrent reclaim/acquire on an aged orphan', async (t) =
   assert.equal(fail.length, 1);
   assert.equal(fail[0].reason?.code, 'EEXIST');
   ok[0].value.release();
+});
+
+test('empty aged gate is left alone so mkdir/write holder cannot be cleared mid-create', (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const gate = join(home, 'auriga', 'guardian', 'host.lock.gate.d');
+  mkdirSync(join(home, 'auriga', 'guardian'), { recursive: true });
+  mkdirSync(gate);
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(gate, aged, aged);
+  // A reclaimable orphan would succeed if the empty gate were wiped.
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(lockDir);
+  utimesSync(lockDir, aged, aged);
+  assert.throws(
+    () =>
+      acquireHostLock(home, 'E', () => ({
+        bootId: bootA,
+        monotonicMillis: 1000,
+      })),
+    { code: 'EEXIST' },
+  );
+  assert.ok(existsSync(gate));
+  assert.equal(readdirSync(gate).length, 0);
+  assert.ok(existsSync(lockDir));
 });
 
 test('child processes: only one acquires after reclaiming aged orphan', async (t) => {
