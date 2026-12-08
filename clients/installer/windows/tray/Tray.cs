@@ -33,6 +33,7 @@ static class Desktop
         "EPIPE", "ETIMEDOUT", "ERR_MODULE_NOT_FOUND", "desktop.pending_incomplete", "desktop.release_invalid",
         "desktop.archive_invalid", "desktop.package_invalid", "desktop.extract_failed", "desktop.release_withdrawn",
         "desktop.release_replaced", "desktop.update_unconfigured", "desktop.smoke_failed",
+        "desktop.https_migration_failed", "desktop.https_identity_mismatch",
         "instance_running", "lock_busy", "permission_denied", "python_runtime_modified", "file_busy", "file_missing",
         "invalid_path", "unsafe_path", "disk_full", "read_only_filesystem", "port_in_use", "address_unavailable",
         "network_unavailable", "connection_refused", "connection_reset", "connection_closed", "timeout",
@@ -42,6 +43,7 @@ static class Desktop
         "dsh_spawn_failed", "volume_check_failed", "release_invalid", "update_failed", "guardian_prepare_failed",
         "broker_start_failed", "vault_acl_failed", "dsh_supervision_failed", "unexpected_failure", "lock_access_denied",
         "dsh_start_timeout", "dsh_stop_timeout", "dsh_nonzero_exit", "dsh_signaled",
+        "https_migration_failed", "https_identity_mismatch",
     };
 
     public static string LaunchFailureCode(string line)
@@ -803,6 +805,14 @@ sealed class TrayApp : ApplicationContext
         if (trimmed.Length > 2000) trimmed = trimmed.Substring(0, 2000);
         Log("[stderr] " + trimmed);
         var code = Desktop.LaunchFailureCode(line);
+        if (line == "[desktop.https_migration_failed]" || line == "[desktop.https_identity_mismatch]")
+        {
+            string hint = code == "desktop.https_identity_mismatch"
+                ? "站点身份与签名授权不符，请联系站点管理员。"
+                : "请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。";
+            icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移待完成，继续使用原平台地址。" + hint, ToolTipIcon.Warning);
+            return;
+        }
         if (code != null) lastError = code;
     }
 
@@ -1070,6 +1080,10 @@ sealed class TrayApp : ApplicationContext
                 MessageBox.Show(Desktop.Brand + " 已在运行（可能是旧版窗口），请先关闭它后再从开始菜单打开。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             else if (lastError == "desktop.python_runtime_modified")
                 icon.ShowBalloonTip(12000, Desktop.Brand, "Python 运行时校验失败。请退出客户端，重新运行同版本安装包修复。详情见日志目录。", ToolTipIcon.Error);
+            else if (lastError == "desktop.https_migration_failed")
+                icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。", ToolTipIcon.Error);
+            else if (lastError == "desktop.https_identity_mismatch")
+                icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。", ToolTipIcon.Error);
             else if (code != 0)
                 icon.ShowBalloonTip(5000, Desktop.Brand, "Auriga 已停止（代码 " + code + "）。点“打开 Auriga”重新启动，详情见日志目录。", ToolTipIcon.Warning);
             lastError = null;

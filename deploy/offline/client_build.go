@@ -66,6 +66,7 @@ type clientOfflineBuildArgs struct {
 	TrustFingerprint  string
 	ReleasePublicKey  string
 	ResourceTrustJSON string
+	HTTPSMigration    string
 	Channel           string
 	ToolsBaseline     string // deps.cache，供构建核对系统工具现场基线
 }
@@ -160,6 +161,9 @@ func (a clientOfflineBuildArgs) argv() []string {
 	if a.Channel != "" && a.Channel != "stable" {
 		args = append(args, "--channel", a.Channel)
 	}
+	if a.HTTPSMigration != "" {
+		args = append(args, "--platform-https-migration", a.HTTPSMigration)
+	}
 	return args
 }
 
@@ -171,6 +175,7 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	channel := f.String("channel", "stable", "")
 	offline := f.Bool("offline", false, "")
 	sequence := f.Int64("sequence", 0, "")
+	httpsMigration := f.String("platform-https-migration", "", "")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -210,6 +215,12 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	mapped, err := mapClientBuildArgs(cfg, *version, *channel, kit, seq)
 	if err != nil {
 		return err
+	}
+	if *httpsMigration != "" {
+		mapped.HTTPSMigration, err = filepath.Abs(*httpsMigration)
+		if err != nil {
+			return err
+		}
 	}
 	if err := selectClientToolsBaseline(&mapped); err != nil {
 		return err

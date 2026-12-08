@@ -4,6 +4,40 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mergeSkillPatch, yamlParser } from '../runtime/skill-config.mjs';
+import { migrateProfilePatch } from '../runtime/platform-https-migration.mjs';
+
+export function checkProductionPlatformMigration(yaml) {
+  const from = 'http://127.0.0.1:3000';
+  const to = 'https://platform.example:8443';
+  for (const flow of [true, false]) {
+    const old = {
+      platformOrigin: from,
+      issuer: from,
+      allowLocalHttp: true,
+      providerId: 'settings-provider',
+    };
+    const patch = flow
+      ? `  config: ${JSON.stringify({ connect: old })}\r\n`
+      : `  config:\r\n    connect:\r\n      platformOrigin: "${from}" # address\r\n      issuer: ${from}\r\n      allowLocalHttp: true\r\n      providerId: settings-provider\r\n`;
+    const unrelated = `- id: unrelated\r\n  config: { url: "${from}" }\r\n`;
+    const source = '- id: auriga-dsh\r\n' + patch + unrelated;
+    const result = migrateProfilePatch(source, from, to, yaml);
+    assert.deepEqual(yaml.parse(result)[0].config.connect, {
+      ...old,
+      platformOrigin: to,
+      issuer: to,
+      allowLocalHttp: false,
+    });
+    assert.ok(result.endsWith(unrelated));
+    if (!flow) assert.ok(result.includes('# address\r\n'));
+    assert.equal(migrateProfilePatch(result, from, to, yaml), result);
+    const custom = source.replace(from, 'https://custom.example');
+    assert.equal(migrateProfilePatch(custom, from, to, yaml), custom);
+    const inserted = '- insert:\r\n' + source.replace(/^(?=.)/gm, '    ');
+    const updated = migrateProfilePatch(inserted, from, to, yaml);
+    assert.equal(yaml.parse(updated)[0].insert[0].config.connect.issuer, to);
+  }
+}
 export function checkProductionCordis(yaml) {
   const base = new URL('../../../contracts/resource/', import.meta.url);
   const fixtures = JSON.parse(
@@ -83,7 +117,10 @@ export async function checkProductionSkillWatcher(
       get: () => undefined,
       logger: { warn: (message) => warnings.push(message) },
     },
-    { signal: new AbortController().signal, invalidate: () => invalidations++ },
+    {
+      signal: new globalThis.AbortController().signal,
+      invalidate: () => invalidations++,
+    },
     { ...config, dshHome: home, customSkillDirs: [root] },
   );
   const writeSkill = async (name) => {

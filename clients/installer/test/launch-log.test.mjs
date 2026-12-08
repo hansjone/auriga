@@ -140,6 +140,46 @@ test('launch JSONL uses fixed fields and rotates into one bounded backup', (t) =
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).exit_code, 0);
 });
 
+test('retains both launch log segments when NTFS identities round to the same number', (t) => {
+  const { log, file } = fixture(t);
+  const finish = log.start('singleton', 'version_lock');
+  const original = readFileSync(file, 'utf8');
+  writeFileSync(
+    file,
+    '\n'.repeat(LAUNCH_LOG_MAX_BYTES - original.length) + original,
+  );
+  finish('ok');
+
+  const firstInode = 1n << 55n;
+  const identities = new Map([
+    [file, firstInode],
+    [file + '.1', firstInode + 1n],
+  ]);
+  const files = new Map();
+  function setIdentity(stat, path) {
+    const inode = identities.get(path);
+    if (inode !== undefined && stat)
+      stat.ino = typeof stat.ino === 'bigint' ? inode : Number(inode);
+    return stat;
+  }
+  replaceFs(t, 'openSync', (open, path, ...args) => {
+    const fd = open(path, ...args);
+    files.set(fd, path);
+    return fd;
+  });
+  replaceFs(t, 'fstatSync', (stat, fd, ...options) =>
+    setIdentity(stat(fd, ...options), files.get(fd)),
+  );
+  replaceFs(t, 'lstatSync', (stat, path, ...options) =>
+    setIdentity(stat(path, ...options), path),
+  );
+
+  assert.deepEqual(
+    readRecentLaunch(file).stages.map(({ phase }) => phase),
+    ['start', 'ok'],
+  );
+});
+
 test('launch sink refuses linked directories, logs and backups without touching targets', (t) => {
   const home = tempBase(t);
   const file = launchLogPath(home);

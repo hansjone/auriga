@@ -25,6 +25,7 @@ import { BRAND_NAME } from './brand.mjs';
 import { classifyLaunchError } from './launch-log.mjs';
 import { formatProfileBackupDiagnostic } from './profile-backup.mjs';
 import { formatErrorChain, supportsSystemCa } from './update.mjs';
+import { enableDesktopSystemCa } from './platform-https-migration.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [command, ...rest] = process.argv.slice(2);
@@ -51,6 +52,7 @@ function options(argv) {
 }
 
 try {
+  enableDesktopSystemCa();
   const { values, positional } = options(rest);
   if (command === 'install') {
     const payload = values.payload ?? join(here, '..', '..');
@@ -225,6 +227,14 @@ try {
         : undefined;
     const { code, reason } = classifyLaunchError(error, stage);
     console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
+    if (error?.code === 'desktop.https_migration_failed')
+      console.error(
+        'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。',
+      );
+    else if (error?.code === 'desktop.https_identity_mismatch')
+      console.error(
+        'HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。',
+      );
   } else if (command === 'python') {
     console.error(`Python 操作失败。[${pythonUserFailureReason(error)}]`);
   } else {

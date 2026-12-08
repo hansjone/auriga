@@ -39,6 +39,7 @@ const KEY_HELP = `
   --release-public-key（别名 --site-release-public-key）：站点桌面发行公钥，将写入安装包；与套件验签公钥分开。
   --trust-fingerprint：从独立可信渠道取得的套件/源码发行公钥 SPKI SHA-256，不能从待验套件自取后当作批准值。
   --uac-config-dir <目录>：可选，包含 adapter.json 与 provider.json；实际写入包内 payload/auriga/uac/。未提供则不含本地 UAC 配置。
+  --platform-https-migration <JSON>：可选，同一站点 HTTP → HTTPS 的签名迁移授权，支持 win-x64 和 linux-x64。
   --default-proxy-file <JSON文件>：可选，现场内置默认网络代理配置；校验后写入包内 payload/auriga/defaults.json。未提供则默认直连且不使用系统代理。`;
 
 export function normalizeBuildAliases(options) {
@@ -205,6 +206,7 @@ export async function main(argv, diagnostics = {}) {
         'resource-trust-json',
         'uac-config-dir',
         'default-proxy-file',
+        'platform-https-migration',
         'version',
         'sequence',
         'minimum-version',

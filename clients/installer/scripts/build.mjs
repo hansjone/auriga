@@ -1,5 +1,9 @@
 import { normalizePlatformBinding } from '../runtime/platform-origin.mjs';
 import {
+  MIGRATION_FILE,
+  verifyMigrationPolicy,
+} from '../runtime/platform-migration-policy.mjs';
+import {
   readBoundedJsonFile,
   validateProxyConfig,
 } from '../runtime/network-proxy.mjs';
@@ -335,6 +339,19 @@ export async function build(args, expectedTools) {
   const uacConfig = args['uac-config-dir']
     ? validateUacConfigDir(args['uac-config-dir'])
     : null;
+  const migrationPolicy = args['platform-https-migration']
+    ? readBoundedJsonFile(resolve(args['platform-https-migration']))
+    : null;
+  if (args['platform-https-migration']) {
+    if (!args['release-public-key'] || !args['desktop-version'])
+      throw new Error(
+        'HTTPS migration requires a release public key and Desktop version',
+      );
+    verifyMigrationPolicy(migrationPolicy, {
+      publicKey: readFileSync(args['release-public-key']),
+      version: args['desktop-version'],
+    });
+  }
   const config = JSON.parse(
     readFileSync(join(installerDir, 'upstream.json'), 'utf8'),
   );
@@ -713,6 +730,11 @@ export async function build(args, expectedTools) {
       key.export({ type: 'spki', format: 'pem' }),
     );
   }
+  if (migrationPolicy)
+    writeFileSync(
+      join(payload, 'auriga', 'runtime', MIGRATION_FILE),
+      JSON.stringify(migrationPolicy) + '\n',
+    );
   if (target.target === 'win-x64') {
     cpSync(
       join(installerDir, 'windows', 'launcher'),

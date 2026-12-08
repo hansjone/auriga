@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import {
   checkProductionCordis,
+  checkProductionPlatformMigration,
   checkProductionSkillWatcher,
 } from './cordis-production.mjs';
 import test from 'node:test';
@@ -158,6 +159,7 @@ test(
     verifyPackage(payload);
     const upstream = createRequire(join(payload, 'upstream/app/package.json'));
     assert.equal(checkProductionCordis(upstream('yaml')), 8);
+    checkProductionPlatformMigration(upstream('yaml'));
     assert.equal(manifest.target, 'win-x64');
     for (const required of [
       'upstream/node/node.exe',
