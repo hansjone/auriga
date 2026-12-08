@@ -251,7 +251,8 @@ test('ProcessTree.reapOrphanDsh terminates only orphan bundled DSH node under th
       parent: 100,
       createdAt: '2026-12-08T00:00:00.000Z',
       executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
-      commandLine: 'node.exe C:\\AurigaApp\\versions\\v2\\auriga\\runtime\\desktop-dsh.mjs --profile auriga',
+      commandLine:
+        'node.exe C:\\AurigaApp\\versions\\v2\\auriga\\runtime\\desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 4001,
@@ -274,7 +275,8 @@ test('ProcessTree.reapOrphanDsh terminates only orphan bundled DSH node under th
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
       executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
-      commandLine: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe some-helper.mjs',
+      commandLine:
+        'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe some-helper.mjs',
     },
   ]);
   const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
@@ -386,9 +388,7 @@ test('ProcessTree.reapOrphanDsh excludes ancestor processes and tracked root pro
     pid: 5001,
     createdAt: '2026-12-08T00:00:00.000Z',
   };
-  tree.record.children = [
-    { pid: 5003, createdAt: '2026-12-08T00:00:00.000Z' },
-  ];
+  tree.record.children = [{ pid: 5003, createdAt: '2026-12-08T00:00:00.000Z' }];
   const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
     platform: 'win32',
     kill: async (proc) => {
@@ -409,14 +409,16 @@ test('ProcessTree.reapOrphanDsh matches Linux bundled node path and cmdline mark
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
       executable: '/opt/auriga/versions/v1/upstream/node/bin/node',
-      commandLine: 'node /opt/auriga/versions/v1/auriga/runtime/desktop-dsh.mjs --profile auriga',
+      commandLine:
+        'node /opt/auriga/versions/v1/auriga/runtime/desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 6001,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
       executable: '/opt/auriga/versions/v1/upstream/node/bin/node',
-      commandLine: 'node /opt/auriga/versions/v1/auriga/runtime/dsh-shutdown.mjs',
+      commandLine:
+        'node /opt/auriga/versions/v1/auriga/runtime/dsh-shutdown.mjs',
     },
     {
       pid: 6002,

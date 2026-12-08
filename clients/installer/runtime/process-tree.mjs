@@ -648,10 +648,13 @@ export class ProcessTree {
       if (!execPath.startsWith(rootPrefix)) return false;
       const rel = execPath.slice(rootPrefix.length);
       const parts = rel.split(isWin ? /\\+/ : /\/+/).filter(Boolean);
-      if (parts[0] !== 'versions' || parts[2] !== 'upstream' || parts[3] !== 'node')
+      if (
+        parts[0] !== 'versions' ||
+        parts[2] !== 'upstream' ||
+        parts[3] !== 'node'
+      )
         return false;
-      if (isWin)
-        return parts.length === 5 && parts[4] === 'node.exe';
+      if (isWin) return parts.length === 5 && parts[4] === 'node.exe';
       return parts.length === 6 && parts[4] === 'bin' && parts[5] === 'node';
     };
     const dshCmdline = (cmdline) =>
