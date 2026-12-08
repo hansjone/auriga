@@ -146,18 +146,57 @@ test('unknown reclaim contents are restored intact and never destroyed', (t) => 
   const bootA = '2026-12-06T00:00:00.0000000Z';
   const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
   mkdirSync(lockDir, { recursive: true });
+  const ownerBody =
+    JSON.stringify({
+      schemaVersion: 1,
+      lockId: '00000000-0000-4000-8000-0000000000e8',
+      role: 'E',
+      pid: 999999,
+      processStartedAt: '2026-12-06T00:00:00.000Z',
+      createdAt: '2026-12-06T00:00:00.000Z',
+      bootId: bootA,
+      monotonicMillis: 1000,
+      leaseDurationMillis: 30000,
+    }) + '\n';
+  const tmpName = 'owner.json.00000000-0000-4000-8000-0000000000aa.tmp';
+  writeFileSync(join(lockDir, 'owner.json'), ownerBody);
+  writeFileSync(join(lockDir, tmpName), '{partial\n');
   writeFileSync(join(lockDir, 'unexpected.bin'), 'x');
+  mkdirSync(join(lockDir, 'nested.dir'));
   const aged = new Date(Date.now() - 61000);
   utimesSync(lockDir, aged, aged);
   assert.throws(
     () =>
       reclaimStaleHostLock(home, () => ({
         bootId: bootA,
-        monotonicMillis: 1000,
+        monotonicMillis: 50000,
       })),
     /unknown host lock reclaim contents/,
   );
+  assert.equal(readFileSync(join(lockDir, 'owner.json'), 'utf8'), ownerBody);
+  assert.equal(readFileSync(join(lockDir, tmpName), 'utf8'), '{partial\n');
   assert.equal(readFileSync(join(lockDir, 'unexpected.bin'), 'utf8'), 'x');
+  assert.ok(existsSync(join(lockDir, 'nested.dir')));
+});
+
+test('gate serializes concurrent reclaim/acquire on an aged orphan', async (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(lockDir, { recursive: true });
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(lockDir, aged, aged);
+  const time = () => ({ bootId: bootA, monotonicMillis: 1000 });
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => acquireHostLock(home, 'E', time)),
+    Promise.resolve().then(() => acquireHostLock(home, 'E', time)),
+  ]);
+  const ok = results.filter((r) => r.status === 'fulfilled');
+  const fail = results.filter((r) => r.status === 'rejected');
+  assert.equal(ok.length, 1);
+  assert.equal(fail.length, 1);
+  assert.equal(fail[0].reason?.code, 'EEXIST');
+  ok[0].value.release();
 });
 
 test('acquireHostLock still refuses live, unexpired, and fresh orphan dirs', (t) => {

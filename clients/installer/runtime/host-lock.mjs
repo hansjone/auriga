@@ -283,18 +283,24 @@ function restoreHostLockDir(reclaimDir, lock) {
   }
 }
 
-/** Validate all entries before unlinking any.
+/** Validate name and file type of every entry before deleting anything.
  * @param {string} reclaimDir */
 function disposeReclaimDir(reclaimDir) {
   const names = readdirSync(reclaimDir);
+  /** @type {string[]} */
+  const files = [];
   for (const name of names) {
     if (
       name !== 'owner.json' &&
       !/^owner\.json\.[0-9a-f-]{36}\.tmp$/i.test(name)
     )
       throw new Error('unknown host lock reclaim contents');
+    const info = lstatSync(join(reclaimDir, name));
+    if (!info.isFile() || info.isSymbolicLink())
+      throw new Error('unknown host lock reclaim contents');
+    files.push(name);
   }
-  for (const name of names) {
+  for (const name of files) {
     try {
       unlinkSync(join(reclaimDir, name));
     } catch (error) {
@@ -302,6 +308,55 @@ function disposeReclaimDir(reclaimDir) {
     }
   }
   rmdirSync(reclaimDir);
+}
+
+const hostLockGateWait = new Int32Array(new SharedArrayBuffer(4));
+
+/** Serialize acquire/reclaim so inspect→rename→restore→mkdir cannot race.
+ * @param {string} parent @param {() => any} fn */
+function withHostLockGate(parent, fn) {
+  const gate = join(parent, 'host.lock.gate.d');
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    try {
+      mkdirSync(gate);
+      break;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      try {
+        const st = lstatSync(gate);
+        if (
+          st.isDirectory() &&
+          !st.isSymbolicLink() &&
+          Date.now() - st.mtimeMs > 60000 &&
+          readdirSync(gate).length === 0
+        ) {
+          try {
+            rmdirSync(gate);
+            continue;
+          } catch {
+            /* retry */
+          }
+        }
+      } catch {
+        /* retry */
+      }
+      if (Date.now() > deadline)
+        throw Object.assign(new Error('host lock gate busy'), {
+          code: 'EEXIST',
+        });
+      Atomics.wait(hostLockGateWait, 0, 0, 25);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      rmdirSync(gate);
+    } catch {
+      /* aged empty gate is reclaimed on the next waiter */
+    }
+  }
 }
 
 /** Read-only inspection of host.lock.d for reclaim decisions.
@@ -343,12 +398,8 @@ export function inspectHostLock(dataHome, time = hostTime) {
         ageMillis: dirAgeMillis,
         stale: dirAgeMillis > 60000,
       };
-    if (
-      code === 'EACCES' ||
-      code === 'EPERM' ||
-      code === 'EIO' ||
-      code === 'EBUSY'
-    )
+    // Any filesystem errno (incl. EMFILE): keep occupied and refuse reclaim.
+    if (typeof code === 'string')
       return {
         occupied: true,
         unreadable: true,
@@ -390,14 +441,11 @@ export function inspectHostLock(dataHome, time = hostTime) {
   };
 }
 
-/** Reclaim host.lock.d only when provably stale. Atomic rename + lockId
- * re-check prevents TOCTOU removal of a newly acquired live lock.
+/** Unlocked reclaim body; callers must hold withHostLockGate.
  * Unlike C, E may reclaim same-boot dead+expired locks of either role.
  * @param {string} dataHome @param {typeof hostTime} [time] */
-export function reclaimStaleHostLock(dataHome, time = hostTime) {
-  assertLocalPath(dataHome);
+function reclaimStaleHostLockUnlocked(dataHome, time = hostTime) {
   const parent = join(dataHome, 'auriga', 'guardian');
-  assertLocalPath(parent);
   const lock = join(parent, 'host.lock.d');
   assertLocalPath(lock);
   const status = inspectHostLock(dataHome, time);
@@ -474,6 +522,20 @@ export function reclaimStaleHostLock(dataHome, time = hostTime) {
   };
 }
 
+/** Reclaim host.lock.d only when provably stale. Atomic rename + lockId
+ * re-check prevents TOCTOU removal of a newly acquired live lock.
+ * Serialized with acquire via host.lock.gate.d.
+ * @param {string} dataHome @param {typeof hostTime} [time] */
+export function reclaimStaleHostLock(dataHome, time = hostTime) {
+  assertLocalPath(dataHome);
+  const parent = join(dataHome, 'auriga', 'guardian');
+  assertLocalPath(parent);
+  mkdirSync(parent, { recursive: true });
+  return withHostLockGate(parent, () =>
+    reclaimStaleHostLockUnlocked(dataHome, time),
+  );
+}
+
 export function acquireHostLock(dataHome, role = 'E', time = hostTime) {
   assertLocalPath(dataHome);
   const parent = join(dataHome, 'auriga', 'guardian');
@@ -481,59 +543,61 @@ export function acquireHostLock(dataHome, role = 'E', time = hostTime) {
   assertLocalPath(parent);
   const lock = join(parent, 'host.lock.d');
   const stamp = time();
-  try {
-    mkdirSync(lock);
-  } catch (error) {
-    if (error?.code !== 'EEXIST') throw error;
-    // Auto-reclaim confirmed zombie locks (incl. crashed E) then retry once.
-    let reclaim;
+  return withHostLockGate(parent, () => {
     try {
-      reclaim = reclaimStaleHostLock(dataHome, time);
-    } catch {
-      throw error;
+      mkdirSync(lock);
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      // Auto-reclaim confirmed zombie locks (incl. crashed E) then retry once.
+      let reclaim;
+      try {
+        reclaim = reclaimStaleHostLockUnlocked(dataHome, time);
+      } catch {
+        throw error;
+      }
+      if (!reclaim.reclaimed) throw error;
+      mkdirSync(lock);
     }
-    if (!reclaim.reclaimed) throw error;
-    mkdirSync(lock);
-  }
-  const owner = {
-    schemaVersion: 1,
-    lockId: randomUUID(),
-    role,
-    pid: process.pid,
-    processStartedAt,
-    createdAt: new Date().toISOString(),
-    ...stamp,
-    leaseDurationMillis: 30000,
-  };
-  try {
-    durableJson(join(lock, 'owner.json'), owner);
-  } catch (error) {
-    throw new Error(
-      'lock owner persistence failed; retained for guardian recovery',
-      { cause: error },
-    );
-  }
-  const check = () => {
-    assertLocalPath(lock);
-    const actual = JSON.parse(readFileSync(join(lock, 'owner.json'), 'utf8'));
-    const now = time();
-    if (
-      actual.lockId !== owner.lockId ||
-      now.bootId !== owner.bootId ||
-      now.monotonicMillis < owner.monotonicMillis ||
-      now.monotonicMillis - owner.monotonicMillis > 30000
-    )
-      throw new Error('host lock ownership lost or expired');
-  };
-  return {
-    owner,
-    check,
-    release() {
-      check();
-      unlinkSync(join(lock, 'owner.json'));
-      rmdirSync(lock);
-    },
-  };
+    const owner = {
+      schemaVersion: 1,
+      lockId: randomUUID(),
+      role,
+      pid: process.pid,
+      processStartedAt,
+      createdAt: new Date().toISOString(),
+      ...stamp,
+      leaseDurationMillis: 30000,
+    };
+    try {
+      durableJson(join(lock, 'owner.json'), owner);
+    } catch (error) {
+      throw new Error(
+        'lock owner persistence failed; retained for guardian recovery',
+        { cause: error },
+      );
+    }
+    const check = () => {
+      assertLocalPath(lock);
+      const actual = JSON.parse(readFileSync(join(lock, 'owner.json'), 'utf8'));
+      const now = time();
+      if (
+        actual.lockId !== owner.lockId ||
+        now.bootId !== owner.bootId ||
+        now.monotonicMillis < owner.monotonicMillis ||
+        now.monotonicMillis - owner.monotonicMillis > 30000
+      )
+        throw new Error('host lock ownership lost or expired');
+    };
+    return {
+      owner,
+      check,
+      release() {
+        check();
+        unlinkSync(join(lock, 'owner.json'));
+        rmdirSync(lock);
+      },
+    };
+  });
 }
 
 // Recovery policy is exposed separately: callers must establish host quiescence before rename.
