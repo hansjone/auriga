@@ -1182,11 +1182,18 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         input: currentLauncher.stderr,
         crlfDelay: Infinity,
       });
+      let migrationFailure;
       errors.on('line', (line) => {
         const safe = stripVTControlCharacters(line).replace(
           /token=\S+/gi,
           'token=[已隐藏]',
         );
+        if (safe.endsWith('[desktop.https_migration_failed]'))
+          migrationFailure =
+            'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。';
+        else if (safe.endsWith('[desktop.https_identity_mismatch]'))
+          migrationFailure =
+            'HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。';
         process.stderr.write(safe + '\n');
       });
 
@@ -1223,7 +1230,7 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         continue;
       }
       if (!stopping) {
-        notify(`Desktop 已退出 (${code ?? 'signal'})`);
+        notify(migrationFailure ?? `Desktop 已退出 (${code ?? 'signal'})`);
         process.exitCode = code ?? 1;
       }
       break;

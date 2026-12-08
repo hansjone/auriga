@@ -7,6 +7,7 @@ import {
   lstatSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { DesktopGuardian } from './guardian.mjs';
@@ -19,6 +20,7 @@ import {
 } from './resource-observer.mjs';
 import { canonicalize, parseStrictJson } from './json.mjs';
 import { requireSchema } from './schema.mjs';
+import { migratePlatformBinding } from './platform-https-migration.mjs';
 
 const sharedSkillEnabled = (i) =>
   i.resource.identity.kind === 'skill' && installationEnabled(i);
@@ -313,6 +315,12 @@ export class Supervisor {
   }
   async prepare() {
     await this.prepareForUpdate();
+    // A launcher applying an update already hands startup to the new
+    // Supervisor here, while it still owns both writer locks.
+    await migratePlatformBinding(
+      fileURLToPath(new URL('../..', import.meta.url)),
+      this.home,
+    );
     this.clearRestartNotice();
     this.clearRejectionNotice();
     await this.reconcile(true);

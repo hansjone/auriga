@@ -55,6 +55,16 @@ permissions:
   contents: read
 
 jobs:
+  linux-https-migration:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+      - run: node --test clients/installer/test/platform-https-migration.test.mjs clients/installer/test/linux-tray.test.mjs
   auth-artifacts:
     uses: ./.github/workflows/auth-release-artifacts.yml
   windows:

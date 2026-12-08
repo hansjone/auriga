@@ -85,6 +85,24 @@ Go→Node 互操作在 deploy/offline/desktop_source_test.go 检查。凭据、�
 
 构建先核全部输入，把 store 复制到新输出目录，以 --offline --frozen-lockfile --ignore-scripts 恢复独立工作区依赖；清空代理，Node 子进程继承拒绝 TCP/TLS/HTTP/fetch/DNS（含 Resolver）/UDP 的 preload。原生子程序为本地csc、tar、esbuild及固定Python（以 `-I -S -B` 运行stdlib wheel解包器和compileall）；生产闭包只复制本地输入，不用npm view/联网解析。成功保留offline-evidence.json和空network-denials.log，出现拒绝请求则失败。它不是恶意源码/原生程序的OS沙箱，严格断网仍建议专用Windows VM；不改系统网络/防火墙、不操作用户桌面、不启动常驻项目服务。
 
+## 已安装桌面端从 HTTP 迁移到 HTTPS
+
+Windows x64 与 Linux x64 使用同一份迁移授权。站点管理员先通过可信运维渠道核对旧 HTTP 地址、新 HTTPS 地址和新站点叶证书的公钥指纹。终端须已通过操作系统或企业受管信任安装所需 CA，系统浏览器也须信任该 CA。启用 HTTPS 后，应从新地址提供常规平台、登录和桌面更新入口，并在旧 HTTP 地址继续发布已签名的迁移版本，供现有客户端取包。
+
+使用离线桌面发行密钥签署迁移授权。JSON 包含以下字段。
+
+- `type` 固定为 `auriga-desktop-http-to-https-v1`。
+- `from` 和 `to` 分别为已确认的私网 HTTP origin 和 canonical HTTPS origin，可以使用不同主机和端口。
+- `tlsSpkiSha256` 为审核通过的 HTTPS 叶证书公钥 SPKI DER 的 SHA-256 小写十六进制。请从已核准的站点证书生成：`openssl x509 -in site-leaf.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256`。
+- `issuerJwkSha256` 为站点 IAM 发布的一个已核准 P-256 签名公钥的 RFC 7638 SHA-256 指纹，使用小写十六进制。对只含 `crv`、`kty`、`x`、`y` 的紧凑 JSON 按该顺序编码，并对 UTF-8 字节计算 SHA-256。证书或 IAM 公钥在试点结束前轮换时，重新签发当前端点的迁移授权。
+- `version` 须与此次打包的桌面版本完全一致，`expiresAt` 使用带时区的有效期截止时间。
+
+在离线签发环境把 `AURIGA_DESKTOP_SIGNING_KEY_FILE` 指向现有桌面发行私钥，运行 `node clients/installer/scripts/sign-platform-migration.mjs unsigned.json signed.json`。构建时新增 `--platform-https-migration signed.json`，随后沿用常规审阅、签名和发布流程。此参数适用于 `./auriga client build`、`auriga-client.cmd build` 和 Node 构建入口。
+
+用户正常更新并从托盘或快捷方式启动。客户端用上一个已安装版本的发行公钥核对授权，验证目标证书链、主机名、证书公钥及平台签名公钥入口后才提交绑定。匹配旧地址的配置和已保存地址会一同迁移，另选的站点地址及聊天、工作区等用户数据保留。原有授权按签发者隔离，如需登录，使用常规桌面登录。网络发现和入网沿用已授权的 HTTPS 流程。
+
+如果迁移因证书信任或地址配置失败，修复相应条件后重新启动。中断的配置变更会在下次启动或版本回滚时恢复。已提交的 HTTPS 绑定在应用版本回滚时继续使用。试点先验普通更新、托盘或快捷方式启动、标准登录和设备 READY，再用两台独立授权的客户端验证双向消息。
+
 ## 现场 deps（`--client`）与文件源 / 系统工具基线
 
 现场由 Go `auriga deps … --client` 调用本目录 `site-deps.mjs`（也可直接用 Node）。可写缓存布局与服务端一致：`inputs/client/<锁摘要>/`（锁摘要即 `inputs.mjs` 的 `lockIdentity().lockSha256`）；系统工具基线写在缓存根 `client-tools-baseline.json`。

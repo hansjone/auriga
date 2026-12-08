@@ -236,7 +236,7 @@ const runtimeHelp = `用法：./auriga runtime attach --bundle <目录> --root <
             仅接受与 active.json 生效镜像一致且通过 runtime-release verify 的输入，完成后请同步更新 site.json。
 `
 
-const clientHelp = `用法：./auriga client build --version <SemVer> [--channel stable|beta] [--offline] [--sequence <整数>] [--source <源码根>]
+const clientHelp = `用法：./auriga client build --version <SemVer> [--channel stable|beta] [--offline] [--sequence <整数>] [--source <源码根>] [--platform-https-migration <签名JSON>]
 Linux x64 和 Windows x64 桌面客户端构建。读 site.json 的 client 段与 deps.cache/kits，解析现场套件后调用同一套 auriga-client 离线构建。
   --version 必填；sequence 取 client.platformOrigin 公开 /api/resource/v1/desktop/latest（两个平台的 stable、beta）可见最大序号 +1，
   完全断网时用 --offline --sequence <已预留序号>。各渠道 404 时从 1 起，其他错误直接失败；已撤回的发行不可见，必要时用 --sequence 指定更大的值。
@@ -490,7 +490,7 @@ func init() {
 		docs: map[string]string{"config": depsConfig, "source": depsSource, "json": "只输出机器可读 JSON", "client": "必填：客户端系统工具基线"},
 	}
 	helpSpecs["client build"] = helpSpec{
-		usage:   "./auriga client build --version <SemVer> [--channel stable|beta] [--offline] [--sequence <整数>] [--source <源码根>]",
+		usage:   "./auriga client build --version <SemVer> [--channel stable|beta] [--offline] [--sequence <整数>] [--source <源码根>] [--platform-https-migration <签名JSON>]",
 		summary: "Linux x64 和 Windows x64 客户端构建：读 site.json，把 client 段与 deps.cache/kits 映射为 auriga-client build --offline，sequence 从平台公开桌面账本自动取。",
 		notes: []string{
 			"--version 必填。基础输入来自现场缓存（deps fetch/import --client），以写入缓存时记录的清单摘要（site-dependencies.json）走 --site-kit --devkit-sha256；deps.kits 套件先按其 trustFingerprint 验签。",

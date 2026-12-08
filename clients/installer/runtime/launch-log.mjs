@@ -87,6 +87,8 @@ const codeReasons = new Map([
   ['desktop.release_replaced', 'update_replaced'],
   ['desktop.update_unconfigured', 'update_not_configured'],
   ['desktop.smoke_failed', 'update_smoke_failed'],
+  ['desktop.https_migration_failed', 'https_migration_failed'],
+  ['desktop.https_identity_mismatch', 'https_identity_mismatch'],
 ]);
 // Exact literals from the runtime and older installed Supervisors. The input
 // text selects a constant; none of the text itself goes to the sink.

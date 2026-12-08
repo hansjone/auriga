@@ -1712,6 +1712,7 @@ export function createProxyTunnelAgent(
           const tlsSocket = tls.connect({
             ...tlsOptions,
             socket,
+            host: targetHost,
             ...(servername ? { servername } : {}),
             ...(options.ca !== undefined ? { ca: options.ca } : {}),
             ...(options.rejectUnauthorized !== undefined
@@ -1845,11 +1846,16 @@ function normalizeHeaders(headersInit) {
  * and NEVER uses OS/environment proxy settings.
  *
  * @param {() => ReturnType<typeof validateProxyConfig>} getConfig
+ * @param {tls.ConnectionOptions} [tlsOptions]
  * @returns {typeof globalThis.fetch}
  */
-export function createControlledFetch(getConfig) {
+export function createControlledFetch(getConfig, tlsOptions = {}) {
   const directHttpAgent = createDirectHttpAgent({ keepAlive: true });
-  const directHttpsAgent = createDirectHttpsAgent({ keepAlive: true });
+  const strictTls = { ...tlsOptions, rejectUnauthorized: true };
+  const directHttpsAgent = createDirectHttpsAgent({
+    keepAlive: true,
+    ...strictTls,
+  });
 
   return async function controlledFetch(input, init = {}) {
     const urlStr =
@@ -1910,7 +1916,10 @@ export function createControlledFetch(getConfig) {
             agent: isHttps ? directHttpsAgent : directHttpAgent,
           });
         } else if (isHttps) {
-          const agent = createProxyTunnelAgent(decision.proxy, { isTls: true });
+          const agent = createProxyTunnelAgent(decision.proxy, {
+            isTls: true,
+            tlsOptions: strictTls,
+          });
           req = https.request({
             hostname: targetHost,
             port,
