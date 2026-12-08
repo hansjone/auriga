@@ -247,11 +247,19 @@ test('child processes: only one acquires after reclaiming aged orphan', async (t
       child.on('close', (code) => resolve({ code, out }));
     });
   const [a, b] = await Promise.all([run(), run()]);
-  const oks = [a, b].filter((r) => r.out.startsWith('OK:'));
-  const errs = [a, b].filter((r) => r.out.startsWith('ERR:'));
+  const oks = [a, b].filter((r) => r.out.startsWith('OK:') && r.code === 0);
+  const errs = [a, b].filter((r) => r.out.startsWith('ERR:') && r.code === 1);
   assert.equal(oks.length, 1, JSON.stringify([a, b]));
   assert.equal(errs.length, 1, JSON.stringify([a, b]));
   assert.match(errs[0].out, /^ERR:EEXIST/);
+  assert.equal(
+    existsSync(join(home, 'auriga', 'guardian', 'host.lock.d')),
+    false,
+  );
+  assert.equal(
+    existsSync(join(home, 'auriga', 'guardian', 'host.lock.gate.d')),
+    false,
+  );
 });
 
 test('acquireHostLock still refuses live, unexpired, and fresh orphan dirs', (t) => {

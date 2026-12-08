@@ -355,31 +355,62 @@ function withHostLockGate(parent, fn) {
         ) {
           const names = readdirSync(gate);
           let abandoned = names.length === 0;
-          if (
-            !abandoned &&
-            names.length === 1 &&
-            names[0] === 'holder'
-          ) {
+          /** @type {string|null} */
+          let observedHolder = null;
+          if (!abandoned && names.length === 1 && names[0] === 'holder') {
             try {
               const holderInfo = lstatSync(holderFile);
+              observedHolder = readFileSync(holderFile, 'utf8');
               abandoned =
                 holderInfo.isFile() &&
                 !holderInfo.isSymbolicLink() &&
-                Date.now() - holderInfo.mtimeMs > 60000;
+                Date.now() - holderInfo.mtimeMs > 60000 &&
+                typeof observedHolder === 'string';
             } catch {
               abandoned = false;
             }
           }
           if (abandoned) {
+            const observedMtime = st.mtimeMs;
+            const observedIno = st.ino;
             const reclaimDir = join(
               parent,
               'host.lock.gate.reclaim.' + randomUUID(),
             );
             try {
               renameSync(gate, reclaimDir);
+            } catch {
+              continue;
+            }
+            try {
+              const moved = lstatSync(reclaimDir);
+              let movedHolder = null;
+              try {
+                movedHolder = readFileSync(join(reclaimDir, 'holder'), 'utf8');
+              } catch {
+                movedHolder = null;
+              }
+              const sameGate =
+                moved.mtimeMs === observedMtime &&
+                movedHolder === observedHolder &&
+                (observedIno === 0n ||
+                  observedIno === 0 ||
+                  moved.ino === observedIno);
+              if (!sameGate) {
+                try {
+                  if (!existsSync(gate)) renameSync(reclaimDir, gate);
+                } catch {
+                  /* leave reclaim; contender may already hold gate */
+                }
+                continue;
+              }
               disposeGateReclaimDir(reclaimDir);
             } catch {
-              /* lost reclaim race */
+              try {
+                if (!existsSync(gate)) renameSync(reclaimDir, gate);
+              } catch {
+                /* leave reclaim */
+              }
             }
             continue;
           }
