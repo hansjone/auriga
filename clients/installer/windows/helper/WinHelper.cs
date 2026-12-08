@@ -516,16 +516,26 @@ static class WinHelper
         return normalized;
     }
 
-    static bool IsExcludedZipEntry(string normalizedName, List<string> excludePrefixes)
+    // Relative path under dest after Path.GetFullPath (collapses ./ and //).
+    static string RelativeZipTargetPath(string target, string destRoot)
+    {
+        if (string.IsNullOrEmpty(target)) return "";
+        if (!target.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase))
+            return target.Replace('\\', '/').Trim('/');
+        return target.Substring(destRoot.Length).Replace('\\', '/').Trim('/');
+    }
+
+    static bool IsExcludedZipEntry(string relativePath, List<string> excludePrefixes)
     {
         if (excludePrefixes == null || excludePrefixes.Count == 0) return false;
+        if (string.IsNullOrEmpty(relativePath)) return false;
         for (int i = 0; i < excludePrefixes.Count; i++)
         {
             string prefix = excludePrefixes[i];
             if (prefix.Length == 0) continue;
-            if (string.Equals(normalizedName, prefix, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(relativePath, prefix, StringComparison.OrdinalIgnoreCase))
                 return true;
-            if (normalizedName.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+            if (relativePath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
                 return true;
         }
         return false;
@@ -588,7 +598,9 @@ static class WinHelper
         string destRoot = destFull.TrimEnd('\\', '/') + "\\";
         Directory.CreateDirectory(LongPath(destFull));
 
-        var files = new List<ExtractFileItem>();
+        // Keyed by Windows target path so archive-order last entry wins before any write,
+        // including the parallel branch (avoids concurrent overwrite of the same file).
+        var filesByTarget = new Dictionary<string, ExtractFileItem>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using (var archive = OpenZipRead(zipPath))
@@ -607,8 +619,9 @@ static class WinHelper
                     string fullName = (string)fullNameProp.GetValue(entry, null) ?? "";
                     bool isDir;
                     string target = ValidateZipEntryPath(fullName, destFull, destRoot, out isDir);
-                    string normalizedName = NormalizeZipEntryName(fullName);
-                    if (IsExcludedZipEntry(normalizedName, excludePrefixes))
+                    // Match excludes against GetFullPath-normalized relative targets so
+                    // payload/runtime/./python and payload//runtime/python collapse correctly.
+                    if (IsExcludedZipEntry(RelativeZipTargetPath(target, destRoot), excludePrefixes))
                         continue;
                     if (isDir)
                     {
@@ -619,15 +632,17 @@ static class WinHelper
                     string parent = Path.GetDirectoryName(target);
                     if (!string.IsNullOrEmpty(parent) && createdDirs.Add(parent))
                         RetryTransientIo(() => Directory.CreateDirectory(LongPath(parent)));
-                    files.Add(new ExtractFileItem
+                    string fsTarget = LongPath(target);
+                    filesByTarget[fsTarget] = new ExtractFileItem
                     {
                         EntryIndex = i,
                         FullName = fullName,
-                        FsTarget = LongPath(target),
-                    });
+                        FsTarget = fsTarget,
+                    };
                 }
             }
 
+            var files = new List<ExtractFileItem>(filesByTarget.Values);
             if (files.Count == 0) return 0;
 
             if (files.Count <= 16)

@@ -171,12 +171,26 @@ test(
         name: 'payload/runtime/python/bin/python.exe',
         content: 'should-skip-python',
       },
+      // Equivalent paths that must still match exclude after GetFullPath collapse
+      {
+        name: 'payload/runtime/./python/lib/sitecustomize.py',
+        content: 'should-skip-dot-segment',
+      },
+      {
+        name: 'payload//runtime/python/lib/extra.py',
+        content: 'should-skip-double-slash',
+      },
       { name: 'payload/upstream/node/', content: null },
       {
         name: 'payload/upstream/node/node.exe',
         content: 'should-skip-node',
       },
       { name: 'payload/keep/data.txt', content: 'keep-me' },
+      // Adjacent prefix must NOT be excluded
+      {
+        name: 'payload/runtime/pythonX/keep.txt',
+        content: 'adjacent-keep',
+      },
       { name: longRel, content: 'long-path-exclude-ok' },
     ];
     for (let i = 0; i < 55; i++) {
@@ -185,6 +199,11 @@ test(
         content: `bulk-${i}`,
       });
     }
+    // Duplicate target via ./ — last archive entry must win under parallel extract
+    excludeEntries.push(
+      { name: 'payload/dup/target.txt', content: 'first-dup' },
+      { name: 'payload/dup/./target.txt', content: 'last-dup-wins' },
+    );
     createZipViaDotNet(excludeZip, excludeEntries);
     const excludeDest = join(base, 'exclude-dest');
     extractZipViaHelper(excludeZip, excludeDest, {
@@ -221,6 +240,17 @@ test(
       'long-path-exclude-ok',
     );
     assert.equal(
+      readFileSync(
+        join(excludeDest, 'payload', 'runtime', 'pythonX', 'keep.txt'),
+        'utf8',
+      ),
+      'adjacent-keep',
+    );
+    assert.equal(
+      readFileSync(join(excludeDest, 'payload', 'dup', 'target.txt'), 'utf8'),
+      'last-dup-wins',
+    );
+    assert.equal(
       existsSync(join(excludeDest, 'payload', 'runtime', 'python')),
       false,
     );
@@ -239,6 +269,34 @@ test(
       (err) => err.code === 1 && /ZipSlip|unsafe/i.test(err.stderr),
     );
     assert.equal(existsSync(escapedPath), false);
+
+    // ZipSlip under an excluded prefix must still be rejected before any write
+    const slipUnderExcludeZip = join(base, 'slip-under-exclude.zip');
+    const slipUnderEscaped = join(base, 'escaped-under-exclude.txt');
+    createZipViaDotNet(slipUnderExcludeZip, [
+      { name: 'payload/app/ok.txt', content: 'ok' },
+      {
+        name: 'payload/runtime/python/../../../../escaped-under-exclude.txt',
+        content: 'pwned',
+      },
+    ]);
+    assert.throws(
+      () =>
+        extractZipViaHelper(
+          slipUnderExcludeZip,
+          join(base, 'slip-under-dest'),
+          {
+            helper,
+            exclude: ['payload/runtime/python'],
+          },
+        ),
+      (err) => err.code === 1 && /ZipSlip|unsafe/i.test(err.stderr),
+    );
+    assert.equal(existsSync(slipUnderEscaped), false);
+    assert.equal(
+      existsSync(join(base, 'slip-under-dest', 'payload', 'app', 'ok.txt')),
+      false,
+    );
 
     // 4. ntfs-check: rejects UNC, allows local fixed ancestor junction, flags leaf junction
     const uncRes = spawnSync(
