@@ -341,6 +341,77 @@ test('UAC proof failure changes resume logging and repeated renewal failures are
   stop();
 });
 
+test('UAC proof_deliver warnings drop to 5 minutes after four identical failures and reset after success', async () => {
+  let time = 0,
+    fail = true,
+    tick;
+  const diagnostics = createConnectionDiagnostics({ monotonic: () => time });
+  const credential = {
+    generation: randomUUID(),
+    empNo: '000002',
+    token: 'hidden-proof-value',
+  };
+  const stop = bindLocalUacProof({
+    diagnostics,
+    monotonic: () => time,
+    identity: { proofCredentials: () => credential, subscribe: () => () => {} },
+    broker: {
+      async localUac(value) {
+        if (value && fail)
+          throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' });
+      },
+    },
+    setTimer(fn) {
+      tick = fn;
+      return { unref() {} };
+    },
+    clearTimer() {},
+  });
+  const proofWarns = () =>
+    diagnostics
+      .snapshot()
+      .recentEvents.filter(
+        (event) =>
+          event.stage === 'proof_deliver' || event.stage === 'proof_renew',
+      );
+  await nextTurn(); // initial publish fails at t=0 → proof_deliver
+  assert.equal(proofWarns().length, 1);
+  assert.equal(proofWarns()[0].stage, 'proof_deliver');
+  // Identical failures at +60s and +120s still emit (60s window; streak 2..3).
+  for (const at of [60_000, 120_000]) {
+    time = at;
+    tick();
+    await nextTurn();
+  }
+  assert.equal(proofWarns().length, 3);
+  // Fourth identical failure raises streak>3 so the window becomes 300s.
+  time = 180_000;
+  tick();
+  await nextTurn();
+  assert.equal(proofWarns().length, 3);
+  time = 120_000 + 300_000;
+  tick();
+  await nextTurn();
+  assert.equal(proofWarns().length, 4);
+  // Successful delivery resets the streak back to the 60s window.
+  fail = false;
+  time = 420_001;
+  tick();
+  await nextTurn();
+  fail = true;
+  const afterReset = proofWarns().length;
+  time = 480_001;
+  tick();
+  await nextTurn();
+  assert.equal(proofWarns().length, afterReset + 1);
+  // Still inside the post-reset 60s window → no additional warn.
+  time = 480_001 + 59_999;
+  tick();
+  await nextTurn();
+  assert.equal(proofWarns().length, afterReset + 1);
+  stop();
+});
+
 test('connection snapshots retain twenty independent records and the last failure', () => {
   const diagnostics = createConnectionDiagnostics();
   diagnostics.record('WARN', 'broker', 'attach_ipc', {

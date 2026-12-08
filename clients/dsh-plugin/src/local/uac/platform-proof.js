@@ -32,13 +32,20 @@ export function bindLocalUacProof({
   /** @type {{credential:{generation:string,empNo:string,token:string}|null,sentAt:number}|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
   let lastFailure = '',
-    lastWarningAt = -Infinity;
+    lastWarningAt = -Infinity,
+    failureStreak = 0;
   /** @param {string} stage @param {unknown} error */
   function warn(stage, error) {
     const { category, code, status } = localFailureDiagnostic(error);
     const signature = JSON.stringify([stage, category, code, status]);
     const time = monotonic();
-    if (signature === lastFailure && time - lastWarningAt < 60000) return;
+    if (signature === lastFailure) {
+      failureStreak++;
+      const windowMs = failureStreak > 3 ? 300000 : 60000;
+      if (time - lastWarningAt < windowMs) return;
+    } else {
+      failureStreak = 1;
+    }
     lastFailure = signature;
     lastWarningAt = time;
     diagnostics.record('WARN', 'uac', stage, {
@@ -91,6 +98,8 @@ export function bindLocalUacProof({
           sentAt,
         };
         lastFailure = '';
+        failureStreak = 0;
+        lastWarningAt = -Infinity;
       } catch (error) {
         check(); // Don't leak transport or validation error details.
         warn(stage, error);
@@ -108,6 +117,8 @@ export function bindLocalUacProof({
   // A new peer has no lease, even if its shell epoch did not change.
   const offReady = broker.state?.subscribeReady?.(() => {
     delivered = undefined;
+    failureStreak = 0;
+    lastWarningAt = -Infinity;
     if (!closed) void deliver(true).catch(() => {});
   });
   const offTransition = broker.state?.subscribeTransition?.(

@@ -1126,7 +1126,15 @@ update_collab_tls_stack_env() (
     _tls_host_port="$_tls_ip:$_tls_port"
     _tls_origin="https://$_tls_host_port"
   fi
-  _new_allowed=$(append_csv_unique "${AURIGA_LINKS_ALLOWED_ORIGINS:-}" "$_tls_origin")
+  # Prefer an existing non-empty bind IP (stack.env or operator override) so NAT/EIP
+  # hosts can keep 0.0.0.0 / private NIC addresses across setup-collab-tls reruns.
+  _bind_ip=${AURIGA_COLLAB_TLS_BIND_IP:-$_tls_ip}
+  _allowed_base=${AURIGA_LINKS_ALLOWED_ORIGINS:-}
+  _old_origin=${AURIGA_COLLAB_PUBLIC_ORIGIN:-}
+  if [ -n "$_old_origin" ] && [ "$_old_origin" != "$_tls_origin" ]; then
+    _allowed_base=$(remove_csv_entry "$_allowed_base" "$_old_origin")
+  fi
+  _new_allowed=$(append_csv_unique "$_allowed_base" "$_tls_origin")
   _trimmed_trusted=$(remove_csv_entry "${AURIGA_LINKS_TRUSTED_PROXIES:-}" "${AURIGA_INTERNAL_SUBNET:-}")
   _new_trusted=$(append_csv_unique "$_trimmed_trusted" "$_tls_internal_ip/32")
   _stack_env="$AURIGA_DATA_ROOT/stack.env"
@@ -1136,7 +1144,7 @@ update_collab_tls_stack_env() (
   _tmp_env=$(umask 077; mktemp "$_stack_env.XXXXXX")
   trap 'rm -f -- "$_tmp_env"' EXIT
   awk -v enabled="true" \
-      -v bind_ip="$_tls_ip" \
+      -v bind_ip="$_bind_ip" \
       -v port="$_tls_port" \
       -v host="$_tls_host_port" \
       -v internal_ip="$_tls_internal_ip" \

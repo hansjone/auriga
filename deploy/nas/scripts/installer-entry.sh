@@ -132,6 +132,10 @@ case "${1:-}" in
     chmod 0600 "$_tls_dir/server.key"
     chmod 0644 "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt" "$_tls_dir/internal-ip.txt"
     _tls_internal_ip=$(tr -d '\r\n' <"$_tls_dir/internal-ip.txt")
+    if [ -n "${NAS_COLLAB_TLS_BIND_IP:-}" ]; then
+      AURIGA_COLLAB_TLS_BIND_IP=$NAS_COLLAB_TLS_BIND_IP
+      export AURIGA_COLLAB_TLS_BIND_IP
+    fi
     update_collab_tls_stack_env "$NAS_COLLAB_TLS_IP" "$NAS_COLLAB_TLS_PORT" "$_tls_internal_ip" ;;
   collab-mode)
     if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
