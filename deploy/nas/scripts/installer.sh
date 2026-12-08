@@ -14,7 +14,7 @@ materials_expected=
 rotation_input=
 stage_msgnet_input=
 msgnet_inst=; msgnet_root_pub=; msgnet_id_key=; msgnet_seal_key=
-collab_tls_ip=; collab_tls_port=
+collab_tls_ip=; collab_tls_port=; collab_tls_bind_ip=
 shared_base=; shared_profile=; shared_profile_sha=; shared_model=
 shared_adapter=; shared_adapter_sha=; shared_previous_adapter_sha=; shared_team=false
 shared_dedicated=; shared_dedicated_sha=
@@ -57,7 +57,8 @@ case "$operation" in
     stage_msgnet_input=$2 ;;
   collab-tls-init)
     [ "$#" = 3 ] || die 'collab-tls-init requires IP and port'
-    collab_tls_ip=$2; collab_tls_port=$3 ;;
+    # Capture before load_stack_env so NAT overrides survive stack.env reload.
+    collab_tls_ip=$2; collab_tls_port=$3; collab_tls_bind_ip=${AURIGA_COLLAB_TLS_BIND_IP-} ;;
   materials-stage|materials-commit|materials-rollback)
     [ "$#" = 2 ] || die 'materials operation requires original receipt SHA256'
     materials_expected=$2 ;;
@@ -215,6 +216,7 @@ esac
     --env "NAS_MSGNET_PROJECTOR_SEALING_KEY=$msgnet_seal_key" \
     --env "NAS_COLLAB_TLS_IP=$collab_tls_ip" \
     --env "NAS_COLLAB_TLS_PORT=$collab_tls_port" \
+    --env "NAS_COLLAB_TLS_BIND_IP=$collab_tls_bind_ip" \
     --env "NAS_SHARED_EXPECTED_BASE=$shared_base" --env "NAS_SHARED_PROFILE=$shared_profile" \
     --env "NAS_SHARED_PROFILE_SHA=$shared_profile_sha" --env "NAS_SHARED_MODEL=$shared_model" \
     --env "NAS_SHARED_DEDICATED_PROFILE=$shared_dedicated" --env "NAS_SHARED_DEDICATED_PROFILE_SHA=$shared_dedicated_sha" \

@@ -241,7 +241,7 @@ test('startShellAuth retries transient EBUSY and logs detailed failure fields to
   assert.equal(failRecord.detail, 'secure:acl_busy');
 });
 
-test('ProcessTree.reapOrphanDsh terminates only orphan DSH executables under the same root', async (t) => {
+test('ProcessTree.reapOrphanDsh terminates only orphan bundled DSH node under the same root', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'auriga-reap-orphan-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const killed = [];
@@ -250,25 +250,31 @@ test('ProcessTree.reapOrphanDsh terminates only orphan DSH executables under the
       pid: process.pid,
       parent: 100,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v2\\node.exe',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine: 'node.exe C:\\AurigaApp\\versions\\v2\\auriga\\runtime\\desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 4001,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
+      executable: 'C:\\AurigaApp\\versions\\v1\\upstream\\node\\node.exe',
+      commandLine:
+        'C:\\AurigaApp\\versions\\v1\\upstream\\node\\node.exe C:\\AurigaApp\\versions\\v1\\auriga\\runtime\\desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 4002,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\OtherInstall\\versions\\v1\\dsh\\dsh.exe',
+      executable: 'C:\\OtherInstall\\versions\\v1\\upstream\\node\\node.exe',
+      commandLine:
+        'C:\\OtherInstall\\versions\\v1\\upstream\\node\\node.exe desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 4003,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v2\\node.exe',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe some-helper.mjs',
     },
   ]);
   const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
@@ -344,31 +350,45 @@ test('ProcessTree.reapOrphanDsh excludes ancestor processes and tracked root pro
       pid: 100,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
+      executable: 'C:\\AurigaApp\\versions\\v1\\upstream\\node\\node.exe',
+      commandLine: 'node.exe desktop-dsh.mjs --profile auriga',
     },
     {
       pid: process.pid,
       parent: 100,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v2\\dsh\\dsh.exe',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine: 'node.exe desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 5001,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v2\\dsh\\dsh.exe',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine: 'node.exe desktop-dsh.mjs --profile auriga',
     },
     {
       pid: 5002,
       parent: 1,
       createdAt: '2026-12-08T00:00:00.000Z',
-      executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
+      executable: 'C:\\AurigaApp\\versions\\v1\\upstream\\node\\node.exe',
+      commandLine: 'node.exe desktop-dsh.mjs --profile auriga',
+    },
+    {
+      pid: 5003,
+      parent: process.pid,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine: 'node.exe helper-not-dsh.mjs',
     },
   ]);
   tree.record.root = {
     pid: 5001,
     createdAt: '2026-12-08T00:00:00.000Z',
   };
+  tree.record.children = [
+    { pid: 5003, createdAt: '2026-12-08T00:00:00.000Z' },
+  ];
   const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
     platform: 'win32',
     kill: async (proc) => {
@@ -377,4 +397,41 @@ test('ProcessTree.reapOrphanDsh excludes ancestor processes and tracked root pro
   });
   assert.equal(count, 1);
   assert.deepEqual(killed, [5002]);
+});
+
+test('ProcessTree.reapOrphanDsh matches Linux bundled node path and cmdline markers', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'auriga-reap-linux-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const killed = [];
+  const tree = new ProcessTree(home, () => [
+    {
+      pid: process.pid,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: '/opt/auriga/versions/v1/upstream/node/bin/node',
+      commandLine: 'node /opt/auriga/versions/v1/auriga/runtime/desktop-dsh.mjs --profile auriga',
+    },
+    {
+      pid: 6001,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: '/opt/auriga/versions/v1/upstream/node/bin/node',
+      commandLine: 'node /opt/auriga/versions/v1/auriga/runtime/dsh-shutdown.mjs',
+    },
+    {
+      pid: 6002,
+      parent: process.pid,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: '/opt/auriga/versions/v1/upstream/node/bin/node',
+      // No cmdline and parent is launcher → must not kill.
+    },
+  ]);
+  const count = await tree.reapOrphanDsh('/opt/auriga', {
+    platform: 'linux',
+    kill: async (proc) => {
+      killed.push(proc.pid);
+    },
+  });
+  assert.equal(count, 1);
+  assert.deepEqual(killed, [6001]);
 });

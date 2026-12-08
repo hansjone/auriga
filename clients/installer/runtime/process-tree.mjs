@@ -638,21 +638,67 @@ export class ProcessTree {
       ancestors.add(cursor.parent);
       cursor = byPid.get(cursor.parent);
     }
-    const trackedPid = this.record.root?.pid;
+    const tracked = new Set();
+    if (Number.isSafeInteger(this.record.root?.pid))
+      tracked.add(this.record.root.pid);
+    for (const child of this.record.children || []) {
+      if (Number.isSafeInteger(child?.pid)) tracked.add(child.pid);
+    }
+    const isBundledNode = (execPath) => {
+      if (!execPath.startsWith(rootPrefix)) return false;
+      const rel = execPath.slice(rootPrefix.length);
+      const parts = rel.split(isWin ? /\\+/ : /\/+/).filter(Boolean);
+      if (parts[0] !== 'versions' || parts[2] !== 'upstream' || parts[3] !== 'node')
+        return false;
+      if (isWin)
+        return parts.length === 5 && parts[4] === 'node.exe';
+      return parts.length === 6 && parts[4] === 'bin' && parts[5] === 'node';
+    };
+    const dshCmdline = (cmdline) =>
+      typeof cmdline === 'string' &&
+      (cmdline.includes('desktop-dsh.mjs') ||
+        cmdline.includes('dsh-shutdown.mjs') ||
+        cmdline.includes('--profile'));
+    const readCmdline = (pid) => {
+      try {
+        if (platform === 'linux') {
+          return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(
+            /\0/g,
+            ' ',
+          );
+        }
+        if (platform === 'win32') {
+          const output = ps(
+            `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CommandLine }`,
+          ).trim();
+          return output || null;
+        }
+      } catch {
+        /* best-effort */
+      }
+      return null;
+    };
     const orphans = processes.filter((p) => {
       if (
         !Number.isSafeInteger(p?.pid) ||
         p.pid < 1 ||
         ancestors.has(p.pid) ||
-        p.pid === trackedPid ||
+        tracked.has(p.pid) ||
         typeof p.executable !== 'string' ||
         !p.executable
       )
         return false;
       const execPath = norm(p.executable);
-      if (!execPath.startsWith(rootPrefix)) return false;
-      const name = pathApi.basename(execPath).toLowerCase();
-      return name === 'dsh.exe' || name === 'dsh';
+      if (!isBundledNode(execPath)) return false;
+      const cmdline =
+        typeof p.commandLine === 'string'
+          ? p.commandLine
+          : typeof p.cmdline === 'string'
+            ? p.cmdline
+            : readCmdline(p.pid);
+      if (cmdline != null && cmdline !== '') return dshCmdline(cmdline);
+      // No cmdline: only reap true orphans or nodes outside this launcher tree.
+      return !byPid.has(p.parent) || !ancestors.has(p.parent);
     });
     let reaped = 0;
     for (const orphan of orphans) {

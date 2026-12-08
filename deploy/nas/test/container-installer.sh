@@ -273,6 +273,41 @@ if [ "$(stat -c '%a' "$AURIGA_DATA_ROOT/stack.env")" = 640 ] &&
 else
   printf 'FAIL update_collab_tls_stack_env_preserves_mode\n'; fail=1
 fi
+# Custom bind IP (NAT/EIP) must survive a rerun that would otherwise rewrite the public cert IP.
+check update_collab_tls_stack_env_preserves_custom_bind_ip 0 sh -c '
+  . "$NAS_ROOT/scripts/lib.sh"
+  load_stack_env
+  AURIGA_COLLAB_TLS_BIND_IP=0.0.0.0
+  export AURIGA_COLLAB_TLS_BIND_IP
+  AURIGA_LINKS_TRUSTED_PROXIES="$AURIGA_INTERNAL_SUBNET"
+  chown_required() { :; }
+  update_collab_tls_stack_env 192.0.2.40 8443 192.0.2.139
+'
+if grep -q '^AURIGA_COLLAB_TLS_BIND_IP=0.0.0.0$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_TLS_PUBLIC_HOST=192.0.2.40:8443$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_PUBLIC_ORIGIN=https://192.0.2.40:8443$' "$AURIGA_DATA_ROOT/stack.env"; then
+  printf 'PASS update_collab_tls_stack_env_preserves_custom_bind_ip\n'
+else
+  printf 'FAIL update_collab_tls_stack_env_preserves_custom_bind_ip\n'; fail=1
+fi
+# Changing port/IP must drop the previous public origin from AURIGA_LINKS_ALLOWED_ORIGINS.
+check update_collab_tls_stack_env_replaces_old_allowed_origin 0 sh -c '
+  . "$NAS_ROOT/scripts/lib.sh"
+  load_stack_env
+  AURIGA_COLLAB_TLS_BIND_IP=0.0.0.0
+  export AURIGA_COLLAB_TLS_BIND_IP
+  AURIGA_LINKS_TRUSTED_PROXIES=192.0.2.139/32
+  chown_required() { :; }
+  update_collab_tls_stack_env 192.0.2.40 9443 192.0.2.139
+'
+if grep -q '^AURIGA_COLLAB_PUBLIC_ORIGIN=https://192.0.2.40:9443$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_LINKS_ALLOWED_ORIGINS=.*https://192.0.2.40:9443' "$AURIGA_DATA_ROOT/stack.env" &&
+   ! grep -E '^AURIGA_LINKS_ALLOWED_ORIGINS=.*:8443' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_TLS_BIND_IP=0.0.0.0$' "$AURIGA_DATA_ROOT/stack.env"; then
+  printf 'PASS update_collab_tls_stack_env_replaces_old_allowed_origin\n'
+else
+  printf 'FAIL update_collab_tls_stack_env_replaces_old_allowed_origin\n'; fail=1
+fi
 chmod 0600 "$AURIGA_DATA_ROOT/stack.env"
 printf '0\n' >"$TMP/export/collab.v2"
 tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env

@@ -17,7 +17,13 @@ case "$_tls_ip" in
   ''|*[!0-9.]*|*..*|.*|*.) die "invalid canonical IPv4 address for collab TLS: $_tls_ip" ;;
 esac
 
+# Optional NAT/EIP override: keep caller-provided bind IP across load_stack_env.
+_bind_override=${AURIGA_COLLAB_TLS_BIND_IP-}
 load_stack_env
+if [ -n "$_bind_override" ]; then
+  AURIGA_COLLAB_TLS_BIND_IP=$_bind_override
+  export AURIGA_COLLAB_TLS_BIND_IP
+fi
 [ -f "$(marker_path)" ] || die 'initialize NAS first'
 if [ -n "${AURIGA_NAS_PORTAL_PORT:-}" ] && [ "$_tls_port" = "$AURIGA_NAS_PORTAL_PORT" ]; then
   die "collab TLS port $_tls_port conflicts with portal port"
@@ -58,7 +64,7 @@ else
   _tls_origin="https://$_tls_ip:$_tls_port"
 fi
 
-info "collab_tls_bind=$_tls_ip:$_tls_port"
+info "collab_tls_bind=${AURIGA_COLLAB_TLS_BIND_IP:-$_tls_ip}:$_tls_port"
 info "collab_tls_origin=$_tls_origin"
 info "collab_tls_ca_cert=$AURIGA_DATA_ROOT/config/collab-tls/ca.crt"
 info "client_trust_windows: certutil -addstore Root ca.crt"
