@@ -42,7 +42,12 @@ sealed class Slice : Stream
         long left = length - position;
         if (left <= 0) return 0;
         if (count > left) count = (int)left;
-        inner.Seek(start + position, SeekOrigin.Begin);
+        // Each worker owns its FileStream+Slice; skip Seek when the cursor is
+        // already at the next byte so DeflateStream small reads keep the OS
+        // read-ahead buffer warm.
+        long absolute = start + position;
+        if (inner.Position != absolute)
+            inner.Seek(absolute, SeekOrigin.Begin);
         int read = inner.Read(buffer, offset, count);
         position += read;
         return read;
@@ -423,7 +428,9 @@ static class Setup
             items.Add(new ExtractItem { Index = i, Name = name, TargetFsPath = FileSystemPath(target), Length = entry.Length });
         }
 
-        int workerCount = Math.Min(Math.Max(1, Environment.ProcessorCount), 6);
+        // Cap at 3 workers: keeps some parallel unpack throughput while limiting
+        // Defender/EDR CloseHandle scans and mechanical-disk random seeks.
+        int workerCount = Math.Min(Math.Max(1, Environment.ProcessorCount), 3);
         if (items.Count <= 64 || workerCount <= 1 || string.IsNullOrEmpty(exePath))
         {
             long seqDone = 0;
@@ -449,7 +456,7 @@ static class Setup
             {
                 try
                 {
-                    using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.RandomAccess))
                     using (var slice = new Slice(fs, zipStart, zipLength))
                     using (var localZip = new ZipArchive(slice, ZipArchiveMode.Read))
                     {
@@ -520,6 +527,8 @@ static class Setup
         }
     }
 
+    [ThreadStatic] static byte[] extractCopyBuffer;
+
     static void ExtractEntry(ZipArchiveEntry entry, string target, Func<bool> cancelled)
     {
         // Filter drivers can briefly hold just-created files. Retry only a
@@ -529,7 +538,11 @@ static class Setup
         for (int attempt = 0; ; attempt++)
         {
             if (cancelled()) throw new OperationCanceledException();
-            try { output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None); break; }
+            try
+            {
+                output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536);
+                break;
+            }
             catch (IOException error)
             {
                 int code = error.HResult & 0xffff;
@@ -540,7 +553,14 @@ static class Setup
         // Installation integrity binds bytes, not archive timestamps. Do not
         // reopen the path for a timestamp update immediately after writing.
         using (output)
-        using (var source = entry.Open()) source.CopyTo(output);
+        using (var source = entry.Open())
+        {
+            byte[] buffer = extractCopyBuffer;
+            if (buffer == null) extractCopyBuffer = buffer = new byte[131072];
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                output.Write(buffer, 0, read);
+        }
     }
 
     /// Quotes one command-line argument using the Windows (CommandLineToArgv) rules.
