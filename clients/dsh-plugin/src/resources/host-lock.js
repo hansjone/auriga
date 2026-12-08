@@ -318,9 +318,17 @@ function isAbandonedHostLockGate(gate, holderFile) {
       Date.now() - holderInfo.mtimeMs <= 60000
     )
       return false;
-    const body = readFileSync(holderFile, 'utf8');
-    const pid = Number(body.split('\n')[1]);
-    if (!Number.isInteger(pid) || pid <= 0) return true;
+    const lines = readFileSync(holderFile, 'utf8').split('\n');
+    const id = lines[0];
+    const pid = Number(lines[1]);
+    // Incomplete/truncated holders keep the gate occupied; only E recoverLock clears them.
+    if (
+      !id ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ||
+      !Number.isInteger(pid) ||
+      pid <= 0
+    )
+      return false;
     return !isPidAlive(pid);
   } catch {
     return false;

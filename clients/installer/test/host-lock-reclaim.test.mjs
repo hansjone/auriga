@@ -201,6 +201,39 @@ test('gate serializes concurrent reclaim/acquire on an aged orphan', async (t) =
   ok[0].value.release();
 });
 
+test('truncated or invalid gate holders stay occupied on the acquire path', (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const guardian = join(home, 'auriga', 'guardian');
+  mkdirSync(guardian, { recursive: true });
+  const aged = new Date(Date.now() - 61000);
+  const lockDir = join(guardian, 'host.lock.d');
+  mkdirSync(lockDir);
+  utimesSync(lockDir, aged, aged);
+
+  for (const body of [
+    '',
+    'not-a-uuid\n1\n',
+    '00000000-0000-4000-8000-0000000000aa\n',
+  ]) {
+    const gate = join(guardian, 'host.lock.gate.d');
+    mkdirSync(gate);
+    writeFileSync(join(gate, 'holder'), body);
+    utimesSync(gate, aged, aged);
+    utimesSync(join(gate, 'holder'), aged, aged);
+    assert.throws(
+      () =>
+        acquireHostLock(home, 'E', () => ({
+          bootId: bootA,
+          monotonicMillis: 1000,
+        })),
+      { code: 'EEXIST' },
+    );
+    assert.equal(readFileSync(join(gate, 'holder'), 'utf8'), body);
+    rmSync(gate, { recursive: true, force: true });
+  }
+});
+
 test('empty aged gate is left alone so mkdir/write holder cannot be cleared mid-create', (t) => {
   const home = tempBase(t);
   const bootA = '2026-12-06T00:00:00.0000000Z';
@@ -238,7 +271,7 @@ test('child processes: only one acquires after reclaiming aged orphan', async (t
   mkdirSync(gate, { recursive: true });
   writeFileSync(
     join(gate, 'holder'),
-    '00000000-0000-4000-8000-0000000000dead\n999999999\n',
+    '00000000-0000-4000-8000-00000000dead\n999999999\n',
   );
   utimesSync(gate, aged, aged);
   utimesSync(join(gate, 'holder'), aged, aged);
