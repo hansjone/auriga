@@ -117,6 +117,15 @@ case "${1:-}" in
       -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" \
       -stopped-confirmed
     exec sh "$NAS_ROOT/scripts/render-collab.sh" --stopped ;;
+  collab-tls-init)
+    _tls_dir="$AURIGA_DATA_ROOT/config/collab-tls"
+    "$(bootstrap_binary)" collab-tls-init -out "$_tls_dir" -ip "${NAS_COLLAB_TLS_IP:?}" -port "${NAS_COLLAB_TLS_PORT:?}"
+    chown 0:0 "$_tls_dir" "$_tls_dir/ca.key" "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt"
+    chmod 0755 "$_tls_dir"
+    chmod 0600 "$_tls_dir/ca.key"
+    chown 65532:65532 "$_tls_dir/server.key"
+    chmod 0600 "$_tls_dir/server.key"
+    chmod 0644 "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt" ;;
   collab-mode)
     if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
       printf 'v2\n'
