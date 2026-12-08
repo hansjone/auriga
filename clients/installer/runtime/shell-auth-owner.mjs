@@ -89,13 +89,7 @@ export function createShellAuthOwner({
     return work;
   }
   function requestRetry() {
-    if (
-      stopped() ||
-      auth ||
-      !canManualRetry() ||
-      work ||
-      now() < nextManual
-    )
+    if (stopped() || auth || !canManualRetry() || work || now() < nextManual)
       return work;
     nextManual = now() + 5000;
     return attempt(true);

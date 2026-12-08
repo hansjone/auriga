@@ -24,8 +24,7 @@ test('assertNTFS retries transient helper failures and succeeds on 3rd attempt',
       calls++;
       if (calls === 1)
         throw Object.assign(new Error('busy'), { code: 'EBUSY' });
-      if (calls === 2)
-        throw Object.assign(new Error('exit 1'), { status: 1 });
+      if (calls === 2) throw Object.assign(new Error('exit 1'), { status: 1 });
       return JSON.stringify({ type: 3, fs: 'NTFS', reparse: false });
     },
     runPs: () => {
@@ -247,31 +246,31 @@ test('ProcessTree.reapOrphanDsh terminates only orphan DSH executables under the
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const killed = [];
   const tree = new ProcessTree(home, () => [
-      {
-        pid: process.pid,
-        parent: 100,
-        createdAt: '2026-12-08T00:00:00.000Z',
-        executable: 'C:\\AurigaApp\\versions\\v2\\node.exe',
-      },
-      {
-        pid: 4001,
-        parent: 1,
-        createdAt: '2026-12-08T00:00:00.000Z',
-        executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
-      },
-      {
-        pid: 4002,
-        parent: 1,
-        createdAt: '2026-12-08T00:00:00.000Z',
-        executable: 'C:\\OtherInstall\\versions\\v1\\dsh\\dsh.exe',
-      },
-      {
-        pid: 4003,
-        parent: 1,
-        createdAt: '2026-12-08T00:00:00.000Z',
-        executable: 'C:\\AurigaApp\\versions\\v2\\node.exe',
-      },
-    ]);
+    {
+      pid: process.pid,
+      parent: 100,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\node.exe',
+    },
+    {
+      pid: 4001,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
+    },
+    {
+      pid: 4002,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\OtherInstall\\versions\\v1\\dsh\\dsh.exe',
+    },
+    {
+      pid: 4003,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\node.exe',
+    },
+  ]);
   const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
     platform: 'win32',
     kill: async (proc) => {

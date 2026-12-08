@@ -724,7 +724,9 @@ export function createShellState(options) {
             ttl_ms: err?.ttl_ms,
             event_type: err?.event_type,
           },
-          connectWarnThrottleMs(`${category}|${code ?? ''}|${err?.detail ?? ''}`),
+          connectWarnThrottleMs(
+            `${category}|${code ?? ''}|${err?.detail ?? ''}`,
+          ),
         );
         if (connected) options.onConnection?.('disconnected');
         connected = false;

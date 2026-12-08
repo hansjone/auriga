@@ -72,11 +72,17 @@ const syncSleep = (ms) => {
 
 function summarizeHelperFailure(error) {
   const parts = [];
-  if (typeof error?.code === 'string' && /^[A-Z0-9_.-]{1,32}$/i.test(error.code))
+  if (
+    typeof error?.code === 'string' &&
+    /^[A-Z0-9_.-]{1,32}$/i.test(error.code)
+  )
     parts.push(`code:${error.code}`);
   if (Number.isInteger(error?.status) && error.status !== 0)
     parts.push(`exit:${error.status}`);
-  if (typeof error?.signal === 'string' && /^[A-Z0-9_]{1,16}$/i.test(error.signal))
+  if (
+    typeof error?.signal === 'string' &&
+    /^[A-Z0-9_]{1,16}$/i.test(error.signal)
+  )
     parts.push(`sig:${error.signal}`);
   return parts.length > 0 ? parts.join('|') : 'helper_failed';
 }

@@ -9,7 +9,9 @@ function isTransientShellAuthError(error) {
   if (/reparse path rejected|secure:reparse/.test(message)) return false;
   const code = String(error?.code ?? error?.cause?.code ?? '');
   if (['EBUSY', 'EACCES', 'EPERM', 'ETIMEDOUT'].includes(code)) return true;
-  return /\bsecure\b/.test(message) || Boolean(error?.cmd?.includes?.(' secure '));
+  return (
+    /\bsecure\b/.test(message) || Boolean(error?.cmd?.includes?.(' secure '))
+  );
 }
 
 /**
