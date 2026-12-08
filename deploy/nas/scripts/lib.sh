@@ -61,7 +61,7 @@ shared_export_decision() (
   _shared_ready=1
   if shared_present; then
     _shared_ready=2
-    if _shared_path=$(shared_action project "$2"); then
+    if _shared_path=$(shared_action project "${2:-0}"); then
       _shared_ready=0
       if shared_replay_action check >&2; then _shared_ready=1; fi
     fi
