@@ -117,6 +117,14 @@ write_shared_override() {
   _shared_prepare=${2:-}
   _shared_ai_env=${3:-$_shared_path/gateway/ai-relay.env}
   [ -n "$_shared_path" ] || return 0
+  # This override follows Collab's Compose file, so preserve its delegate only
+  # when the same checked decision selects the Collab overlay.
+  _shared_delegates=svc:edge,svc:ai-gateway,svc:agent
+  case "${4:-0}" in
+    0) ;;
+    1) _shared_delegates="$_shared_delegates,svc:collab" ;;
+    *) die 'invalid privileged collab Compose decision' ;;
+  esac
   _shared_generation=${_shared_path##*/}
   case "$_shared_generation" in g-*) ;; *) die 'invalid privileged shared projection' ;; esac
   _shared_digest=${_shared_generation#g-}
@@ -140,7 +148,7 @@ write_shared_override() {
 services:
   platform:
     environment:
-      AURIGA_GRPC_SERVER_TENANT_DELEGATES: svc:edge,svc:ai-gateway,svc:agent
+      AURIGA_GRPC_SERVER_TENANT_DELEGATES: $_shared_delegates
       SPRING_CONFIG_IMPORT: file:/run/auriga-installation/internal.properties,file:/etc/auriga/network/platform.properties,optional:file:/etc/auriga/uac/uac.properties,file:/etc/auriga/shared/platform.properties
     ports:
       - '127.0.0.1:19091:9091'
@@ -672,7 +680,7 @@ run_compose() (
       '') if shared_compose_needs_ready "$@"; then shared_replay_action check; fi ;;
       *) die 'invalid shared Compose phase' ;;
     esac
-    write_shared_override "$_shared_path" "$_shared_prepare" >"$_runtime_private/shared.yml"
+    write_shared_override "$_shared_path" "$_shared_prepare" '' "$_collab" >"$_runtime_private/shared.yml"
     set -- -f "$NAS_ROOT/shared-runtime-compose.yml" -f "$_runtime_private/shared.yml" "$@"
   elif [ -n "$_shared_phase" ]; then die 'shared installation absent'; fi
   if [ -e "$AURIGA_DATA_ROOT/config/materials-upgrades" ] || [ -L "$AURIGA_DATA_ROOT/config/materials-upgrades" ]; then
@@ -759,6 +767,11 @@ EOF
   _cc=$(compose_cmd)
   _shared_path=$(cat "$_private/shared.path")
   _shared_ready=$(cat "$_private/shared.ready")
+  _collab=$(cat "$_private/collab.enabled")
+  case "$_collab" in
+    0|1) ;;
+    *) die 'invalid privileged collab Compose decision' ;;
+  esac
   case "$_shared_ready" in
     0|1) ;;
     2) shared_compose_stopping "$@" || die 'shared installation rejected; refusing a personal-pool fallback' ;;
@@ -773,7 +786,7 @@ EOF
       *) die 'invalid shared Compose phase' ;;
     esac
     [ -s "$_private/shared-ai-relay.env" ] || die 'shared ai-relay DSN env absent; re-run render.sh'
-    write_shared_override "$_shared_path" "$_shared_prepare" "$_private/shared-ai-relay.env" >"$_private/shared.yml"
+    write_shared_override "$_shared_path" "$_shared_prepare" "$_private/shared-ai-relay.env" "$_collab" >"$_private/shared.yml"
     set -- -f "$NAS_ROOT/shared-runtime-compose.yml" -f "$_private/shared.yml" "$@"
   elif [ -n "${NAS_SHARED_COMPOSE_PHASE:-}" ]; then die 'shared installation absent'; fi
   write_bifrost_override "$(cat "$_private/bifrost.enabled")" >"$_private/bifrost.yml"
@@ -792,7 +805,6 @@ EOF
   if [ -s "$_private/rotation.yml" ]; then set -- -f "$_private/rotation.yml" "$@"; fi
   write_runtime_override "$_runtime" >"$_private/runtime.yml"
   if [ -s "$_private/runtime.yml" ]; then set -- -f "$_private/runtime.yml" "$@"; fi
-  _collab=$(cat "$_private/collab.enabled")
   _collab_v2=$(cat "$_private/collab.v2")
   case "$_collab_v2" in
     0|1) ;;

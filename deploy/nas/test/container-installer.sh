@@ -176,6 +176,14 @@ if grep -qx '      AURIGA_GRPC_SERVER_TENANT_DELEGATES: svc:edge,svc:ai-gateway,
 else printf 'FAIL shared_authentication_or_mount_boundary\n'; fail=1; fi
 if grep -Eq 'bifrost.yml -f [^ ]*shared-runtime-compose.yml -f [^ ]*/shared.yml up' "$INSTALL_LOG"; then printf 'PASS shared_projection_overrides_original_edge_paths\n'
 else printf 'FAIL shared_overlay_order\n'; fail=1; fi
+printf '1\n' >"$TMP/export/collab.enabled"
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+check shared_and_collab_ready_up 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
+if grep -Eq 'collab-compose.yml .*shared-runtime-compose.yml -f [^ ]*/shared.yml up' "$INSTALL_LOG" \
+  && grep -qx '      AURIGA_GRPC_SERVER_TENANT_DELEGATES: svc:edge,svc:ai-gateway,svc:agent,svc:collab' "$INSTALL_SHARED_SNAPSHOT"; then
+  printf 'PASS shared_override_preserves_collab_delegate\n'
+else printf 'FAIL shared_override_loses_collab_delegate\n'; fail=1; fi
+printf '0\n' >"$TMP/export/collab.enabled"
 printf '2\n' >"$TMP/export/shared.ready"
 : >"$TMP/export/shared.path"
 tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
