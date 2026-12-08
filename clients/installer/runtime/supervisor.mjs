@@ -217,6 +217,27 @@ export class Supervisor {
           canonicalize(readdirSync(directory).sort()) !== canonicalize(names)
     )
       throw retryError('lock owner changed');
+    // Writers are stopped: clear crash-left acquire gate markers before retiring the lock.
+    for (const name of ['host.lock.gate.reclaiming', 'host.lock.gate.d']) {
+      const path = join(this.guardian.directory, name);
+      if (!existsSync(path)) continue;
+      assertLocalPath(path);
+      try {
+        const st = lstatSync(path);
+        if (st.isDirectory() && !st.isSymbolicLink()) {
+          const gateRetired = `${path}.${randomUUID()}.retired`;
+          renameSync(path, gateRetired);
+          for (const entry of readdirSync(gateRetired)) {
+            unlinkSync(join(gateRetired, entry));
+          }
+          rmdirSync(gateRetired);
+        } else if (st.isFile() && !st.isSymbolicLink()) {
+          unlinkSync(path);
+        }
+      } catch {
+        /* leave for a later recovery attempt */
+      }
+    }
     const retired = `${directory}.${randomUUID()}.retired`;
     renameSync(directory, retired);
     if (canonicalize(readdirSync(retired).sort()) !== canonicalize(names))

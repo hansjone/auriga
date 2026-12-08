@@ -207,10 +207,13 @@ test('child processes: only one acquires after reclaiming aged orphan', async (t
   mkdirSync(lockDir, { recursive: true });
   const aged = new Date(Date.now() - 61000);
   utimesSync(lockDir, aged, aged);
-  // Abandoned gate leftover must be rename-reclaimed, not stolen via rmdir.
+  // Abandoned gate leftover (dead pid) cleared in place under reclaiming marker.
   const gate = join(home, 'auriga', 'guardian', 'host.lock.gate.d');
   mkdirSync(gate, { recursive: true });
-  writeFileSync(join(gate, 'holder'), '00000000-0000-4000-8000-0000000000dead');
+  writeFileSync(
+    join(gate, 'holder'),
+    '00000000-0000-4000-8000-0000000000dead\n999999999\n',
+  );
   utimesSync(gate, aged, aged);
   utimesSync(join(gate, 'holder'), aged, aged);
 
