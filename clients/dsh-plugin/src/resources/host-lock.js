@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
+  existsSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -441,11 +442,31 @@ export function inspectHostLock(dataHome, time = hostTime) {
       parseStrictJson(readFileSync(ownerFile), true),
     );
   } catch (error) {
-    const missing = /** @type {any} */ (error)?.code === 'ENOENT';
+    const code = /** @type {any} */ (error)?.code;
+    if (code === 'ENOENT')
+      return {
+        occupied: true,
+        missingOwner: true,
+        ageMillis: dirAgeMillis,
+        stale: dirAgeMillis > 60000,
+      };
+    // Permission / I/O faults: keep occupied and refuse reclaim.
+    if (
+      code === 'EACCES' ||
+      code === 'EPERM' ||
+      code === 'EIO' ||
+      code === 'EBUSY'
+    )
+      return {
+        occupied: true,
+        unreadable: true,
+        ageMillis: dirAgeMillis,
+        stale: false,
+      };
+    // Parse/schema invalid → corrupt; aged dirs may reclaim, fresh must wait.
     return {
       occupied: true,
-      corrupt: !missing,
-      missingOwner: missing,
+      corrupt: true,
       ageMillis: dirAgeMillis,
       stale: dirAgeMillis > 60000,
     };
@@ -476,49 +497,31 @@ export function inspectHostLock(dataHome, time = hostTime) {
   };
 }
 
-/** Restore a moved lock directory; if a contender already mkdir'd an empty
- * host.lock.d into the freed path, remove only that empty/tmp placeholder first.
+/** Restore only when the official lock path is absent. Never mutate a concurrent
+ * writer's directory (including empty mkdir or owner tmp) — leave quarantine.
  * @param {string} reclaimDir @param {string} lock */
 function restoreHostLockDir(reclaimDir, lock) {
   try {
+    if (existsSync(lock)) return false;
     renameSync(reclaimDir, lock);
     return true;
-  } catch (error) {
-    if (/** @type {any} */ (error)?.code !== 'EEXIST') return false;
-    try {
-      const names = readdirSync(lock);
-      if (names.includes('owner.json')) return false;
-      for (const name of names) {
-        if (
-          name !== 'owner.json' &&
-          !/^owner\.json\.[0-9a-f-]{36}\.tmp$/i.test(name)
-        )
-          return false;
-        try {
-          unlinkSync(join(lock, name));
-        } catch (unlinkError) {
-          if (/** @type {any} */ (unlinkError)?.code !== 'ENOENT') return false;
-        }
-      }
-      rmdirSync(lock);
-      renameSync(reclaimDir, lock);
-      return true;
-    } catch {
-      return false;
-    }
+  } catch {
+    return false;
   }
 }
 
-/** Drop owner.json and known durable tmp siblings, then remove the reclaim dir.
- * Unknown entries abort reclaim so we restore instead of deleting live data.
+/** Validate the whole reclaim dir before deleting anything.
  * @param {string} reclaimDir */
 function disposeReclaimDir(reclaimDir) {
-  for (const name of readdirSync(reclaimDir)) {
+  const names = readdirSync(reclaimDir);
+  for (const name of names) {
     if (
       name !== 'owner.json' &&
       !/^owner\.json\.[0-9a-f-]{36}\.tmp$/i.test(name)
     )
       throw new Error('unknown host lock reclaim contents');
+  }
+  for (const name of names) {
     try {
       unlinkSync(join(reclaimDir, name));
     } catch (error) {
@@ -585,7 +588,12 @@ export function reclaimStaleHostLock(dataHome, time = hostTime) {
             return { reclaimed: false, reason: 'owner_changed', status };
           }
         }
-      } catch {
+      } catch (probeError) {
+        const code = /** @type {any} */ (probeError)?.code;
+        if (code && code !== 'ENOENT') {
+          restoreHostLockDir(reclaimDir, lock);
+          return { reclaimed: false, reason: 'owner_unreadable', status };
+        }
         /* still missing/corrupt as expected */
       }
       const movedDir = lstatSync(reclaimDir);

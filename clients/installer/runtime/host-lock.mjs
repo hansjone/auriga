@@ -3,6 +3,7 @@ import { uptime } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
+  existsSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -270,45 +271,30 @@ function isPidAlive(pid) {
   }
 }
 
-/** @param {string} reclaimDir @param {string} lock */
+/** Restore only when the official path is absent; never touch a contender.
+ * @param {string} reclaimDir @param {string} lock */
 function restoreHostLockDir(reclaimDir, lock) {
   try {
+    if (existsSync(lock)) return false;
     renameSync(reclaimDir, lock);
     return true;
-  } catch (error) {
-    if (error?.code !== 'EEXIST') return false;
-    try {
-      const names = readdirSync(lock);
-      if (names.includes('owner.json')) return false;
-      for (const name of names) {
-        if (
-          name !== 'owner.json' &&
-          !/^owner\.json\.[0-9a-f-]{36}\.tmp$/i.test(name)
-        )
-          return false;
-        try {
-          unlinkSync(join(lock, name));
-        } catch (unlinkError) {
-          if (unlinkError?.code !== 'ENOENT') return false;
-        }
-      }
-      rmdirSync(lock);
-      renameSync(reclaimDir, lock);
-      return true;
-    } catch {
-      return false;
-    }
+  } catch {
+    return false;
   }
 }
 
-/** @param {string} reclaimDir */
+/** Validate all entries before unlinking any.
+ * @param {string} reclaimDir */
 function disposeReclaimDir(reclaimDir) {
-  for (const name of readdirSync(reclaimDir)) {
+  const names = readdirSync(reclaimDir);
+  for (const name of names) {
     if (
       name !== 'owner.json' &&
       !/^owner\.json\.[0-9a-f-]{36}\.tmp$/i.test(name)
     )
       throw new Error('unknown host lock reclaim contents');
+  }
+  for (const name of names) {
     try {
       unlinkSync(join(reclaimDir, name));
     } catch (error) {
@@ -349,11 +335,29 @@ export function inspectHostLock(dataHome, time = hostTime) {
       parseStrictJson(readFileSync(ownerFile), true),
     );
   } catch (error) {
-    const missing = error?.code === 'ENOENT';
+    const code = error?.code;
+    if (code === 'ENOENT')
+      return {
+        occupied: true,
+        missingOwner: true,
+        ageMillis: dirAgeMillis,
+        stale: dirAgeMillis > 60000,
+      };
+    if (
+      code === 'EACCES' ||
+      code === 'EPERM' ||
+      code === 'EIO' ||
+      code === 'EBUSY'
+    )
+      return {
+        occupied: true,
+        unreadable: true,
+        ageMillis: dirAgeMillis,
+        stale: false,
+      };
     return {
       occupied: true,
-      corrupt: !missing,
-      missingOwner: missing,
+      corrupt: true,
       ageMillis: dirAgeMillis,
       stale: dirAgeMillis > 60000,
     };
@@ -434,7 +438,11 @@ export function reclaimStaleHostLock(dataHome, time = hostTime) {
             return { reclaimed: false, reason: 'owner_changed', status };
           }
         }
-      } catch {
+      } catch (probeError) {
+        if (probeError?.code && probeError.code !== 'ENOENT') {
+          restoreHostLockDir(reclaimDir, lock);
+          return { reclaimed: false, reason: 'owner_unreadable', status };
+        }
         /* still missing/corrupt as expected */
       }
       const movedDir = lstatSync(reclaimDir);

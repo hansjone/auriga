@@ -10,7 +10,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { acquireHostLock } from '../runtime/host-lock.mjs';
+import {
+  acquireHostLock,
+  inspectHostLock,
+  reclaimStaleHostLock,
+} from '../runtime/host-lock.mjs';
 import { tempBase } from './helpers.mjs';
 
 /** @param {string} home @param {object} owner */
@@ -115,8 +119,7 @@ test('reclaim clears durable owner tmp leftovers and refuses fresh mtime orphans
   );
 });
 
-test('corrupt owner with illegal lease is treated as corrupt, not early-expired', async (t) => {
-  const { inspectHostLock } = await import('../runtime/host-lock.mjs');
+test('corrupt owner with illegal lease is treated as corrupt, not early-expired', (t) => {
   const home = tempBase(t);
   const bootA = '2026-12-06T00:00:00.0000000Z';
   plantOwner(home, {
@@ -136,6 +139,25 @@ test('corrupt owner with illegal lease is treated as corrupt, not early-expired'
   }));
   assert.equal(status.corrupt, true);
   assert.equal(status.stale, false);
+});
+
+test('unknown reclaim contents are restored intact and never destroyed', (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(lockDir, { recursive: true });
+  writeFileSync(join(lockDir, 'unexpected.bin'), 'x');
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(lockDir, aged, aged);
+  assert.throws(
+    () =>
+      reclaimStaleHostLock(home, () => ({
+        bootId: bootA,
+        monotonicMillis: 1000,
+      })),
+    /unknown host lock reclaim contents/,
+  );
+  assert.equal(readFileSync(join(lockDir, 'unexpected.bin'), 'utf8'), 'x');
 });
 
 test('acquireHostLock still refuses live, unexpired, and fresh orphan dirs', (t) => {
