@@ -90,6 +90,85 @@ function proxyError(code, message) {
   return Object.assign(new Error(message ?? code), { code });
 }
 
+/** Certificate verification failures → reason `tls_error`. */
+const TLS_CERT_ERROR_CODES = new Set([
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_REVOKED',
+  'CERT_UNTRUSTED',
+  'CERT_SIGNATURE_FAILURE',
+]);
+
+/** Connect/handshake resets and protocol mismatches → reason `network`. */
+const NETWORK_PROBE_ERROR_CODES = new Set([
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+]);
+
+const TLS_HANDSHAKE_DISCONNECT_RE =
+  /Client network socket disconnected before secure TLS connection was established|socket hang up/i;
+
+/** @param {unknown} code */
+export function safeProxyProbeErrorCode(code) {
+  if (typeof code !== 'string') return undefined;
+  return /^[A-Z0-9_]{1,64}$/i.test(code) ? code : undefined;
+}
+
+/**
+ * Classify a probe failure without leaking raw exception text.
+ * Proxy-phase codes (`proxy_*`) stay as proxy reasons; cert codes are
+ * `tls_error`; handshake resets / protocol mismatches are `network`.
+ * @param {any} err
+ * @returns {{ reason: string, errorCode?: string }}
+ */
+export function classifyProxyProbeError(err) {
+  const code = String(err?.code ?? err?.cause?.code ?? '');
+  const message = String(err?.message ?? '');
+  const safeCode = safeProxyProbeErrorCode(code);
+  let reason = 'network';
+  /** @type {string|undefined} */
+  let errorCode = safeCode;
+
+  if (
+    code === 'timeout' ||
+    err?.name === 'TimeoutError' ||
+    err?.name === 'AbortError'
+  ) {
+    reason = 'timeout';
+  } else if (code === 'proxy_auth_required') {
+    reason = 'proxy_auth_required';
+  } else if (code === 'proxy_unreachable' || code === 'proxy_error') {
+    reason = 'proxy_unreachable';
+  } else if (code === 'proxy_loop') {
+    reason = 'proxy_loop';
+  } else if (TLS_CERT_ERROR_CODES.has(code)) {
+    reason = 'tls_error';
+  } else if (
+    NETWORK_PROBE_ERROR_CODES.has(code) ||
+    TLS_HANDSHAKE_DISCONNECT_RE.test(message)
+  ) {
+    reason = 'network';
+    if (!errorCode && TLS_HANDSHAKE_DISCONNECT_RE.test(message)) {
+      errorCode = 'TLS_HANDSHAKE_DISCONNECTED';
+    }
+  }
+
+  return errorCode ? { reason, errorCode } : { reason };
+}
+
 function bareHost(hostname) {
   return String(hostname ?? '')
     .trim()
@@ -1946,7 +2025,7 @@ export function createControlledFetch(getConfig) {
 export async function testProxyTarget(
   targetInput,
   getConfig,
-  { timeoutMs = 8_000 } = {},
+  { timeoutMs = 8_000, fetchImpl } = {},
 ) {
   if (
     typeof targetInput !== 'string' ||
@@ -1989,7 +2068,10 @@ export async function testProxyTarget(
   timer.unref?.();
 
   try {
-    const fetcher = createControlledFetch(() => config);
+    const fetcher =
+      typeof fetchImpl === 'function'
+        ? fetchImpl
+        : createControlledFetch(() => config);
     const response = await fetcher(url.href, {
       method: 'HEAD',
       redirect: 'manual',
@@ -2018,37 +2100,7 @@ export async function testProxyTarget(
       latencyMs: Date.now() - startedAt,
     };
   } catch (err) {
-    const code = err?.code ?? '';
-    let reason = 'network';
-    if (
-      code === 'timeout' ||
-      err?.name === 'TimeoutError' ||
-      err?.name === 'AbortError'
-    ) {
-      reason = 'timeout';
-    } else if (code === 'proxy_auth_required') {
-      reason = 'proxy_auth_required';
-    } else if (code === 'proxy_unreachable' || code === 'proxy_error') {
-      reason = 'proxy_unreachable';
-    } else if (code === 'proxy_loop') {
-      reason = 'proxy_loop';
-    } else if (
-      [
-        'ECONNRESET',
-        'ECONNREFUSED',
-        'ENOTFOUND',
-        'EAI_AGAIN',
-        'EHOSTUNREACH',
-        'ENETUNREACH',
-        'EPIPE',
-      ].includes(code)
-    ) {
-      reason = 'network';
-    } else if (
-      /tls|cert|ssl/i.test(String(code) + ' ' + String(err?.message ?? ''))
-    ) {
-      reason = 'tls_error';
-    }
+    const { reason, errorCode } = classifyProxyProbeError(err);
     return {
       url: url.href,
       action: decision.action,
@@ -2056,6 +2108,7 @@ export async function testProxyTarget(
       matchedBy: decision.matchedBy,
       reachable: false,
       reason,
+      ...(errorCode ? { errorCode } : {}),
       latencyMs: Date.now() - startedAt,
     };
   } finally {

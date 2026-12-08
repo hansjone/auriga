@@ -32,6 +32,31 @@ function trustedOrigin(value) {
   return url.origin;
 }
 
+/** Whitelist proxy probe results; never forward raw exception text.
+ * @param {any} result */
+function sanitizeProxyTestResult(result) {
+  if (!result || typeof result !== 'object') return { reachable: false };
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  if (typeof result.url === 'string') out.url = result.url;
+  if (result.action === 'proxy' || result.action === 'direct')
+    out.action = result.action;
+  if (typeof result.proxy === 'string') out.proxy = result.proxy;
+  if (typeof result.matchedBy === 'string') out.matchedBy = result.matchedBy;
+  if (typeof result.reachable === 'boolean') out.reachable = result.reachable;
+  if (typeof result.status === 'number') out.status = result.status;
+  if (typeof result.reason === 'string' && /^[a-z_]{1,64}$/.test(result.reason))
+    out.reason = result.reason;
+  if (
+    typeof result.errorCode === 'string' &&
+    /^[A-Z0-9_]{1,64}$/i.test(result.errorCode)
+  )
+    out.errorCode = result.errorCode;
+  if (typeof result.latencyMs === 'number' && Number.isFinite(result.latencyMs))
+    out.latencyMs = result.latencyMs;
+  return out;
+}
+
 /** Public host service adapter. Business preferences do not modify loader config
  * or reuse credentials when an origin changes.
  * @param {any} ctx @param {any} config
@@ -555,7 +580,10 @@ export function createSettingsHandler({
             typeof input.url !== 'string'
           )
             return json(400, { reason: 'invalidTarget' });
-          return json(200, await controller.test(input.url));
+          return json(
+            200,
+            sanitizeProxyTestResult(await controller.test(input.url)),
+          );
         }
         controller.save(input);
         return json(200, snapshot());

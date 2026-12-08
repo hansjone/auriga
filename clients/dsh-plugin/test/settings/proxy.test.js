@@ -147,6 +147,50 @@ test('settings proxy endpoints save, redact, reset, and reject invalid inputs', 
   }
 });
 
+test('proxy test endpoint forwards sanitized errorCode tokens only', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'auriga-proxy-test-code-'));
+  const proxyCtrl = {
+    snapshot: () => ({ source: 'builtin' }),
+    save: () => {},
+    reset: () => {},
+    test: async () => ({
+      url: 'https://example.test/',
+      action: 'direct',
+      proxy: '',
+      matchedBy: 'mode:direct',
+      reachable: false,
+      reason: 'tls_error',
+      errorCode: 'SELF_SIGNED_CERT_IN_CHAIN',
+      latencyMs: 12,
+      secretLeak: 'http://user:pass@10.0.0.1/',
+    }),
+  };
+  const srv = await withSettingsServer({ proxy: proxyCtrl });
+  try {
+    const res = await globalThis.fetch(
+      `${srv.baseUrl}/auriga/settings/proxy/test`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-auriga-settings': '1',
+          origin: srv.baseUrl,
+        },
+        body: JSON.stringify({ url: 'https://example.test' }),
+      },
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.reachable, false);
+    assert.equal(body.reason, 'tls_error');
+    assert.equal(body.errorCode, 'SELF_SIGNED_CERT_IN_CHAIN');
+    assert.equal(body.secretLeak, undefined);
+  } finally {
+    await srv.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('managed mode hides proxy state and blocks proxy mutations', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'auriga-proxy-managed-'));
   const proxyCtrl = createProxyRuntime({ dataHome: dataDir });
