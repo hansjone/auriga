@@ -437,3 +437,31 @@ test('accepts small clock-skew ttl up to 32s while rejecting larger future ttl',
   f.event({ expiresAt: new Date(Date.now() + 35000).toISOString() });
   assert.equal(f.shell.current(), undefined);
 });
+
+test('throttles repeated identical ipc_connect warnings to 5 minutes after 3 failures and resets on reason change', async (t) => {
+  const recorded = [];
+  const diagnostics = {
+    record(level, component, stage, fields, throttleMs) {
+      recorded.push({ level, component, stage, fields, throttleMs });
+    },
+  };
+  let errCode = 'ENOENT';
+  const f = await fixture(t, { diagnostics });
+  f.override(async () => {
+    throw Object.assign(new Error('pipe missing'), { code: errCode });
+  });
+  for (let i = 0; i < 4; i++) {
+    await f.shell.connect();
+  }
+  const warns = recorded.filter((r) => r.stage === 'ipc_connect');
+  assert.equal(warns.length, 4);
+  assert.deepEqual(
+    warns.map((w) => w.throttleMs),
+    [30000, 30000, 30000, 300000],
+  );
+  // Reason/code change resets the throttle window back to 30s.
+  errCode = 'ECONNREFUSED';
+  await f.shell.connect();
+  const afterChange = recorded.filter((r) => r.stage === 'ipc_connect');
+  assert.equal(afterChange.at(-1).throttleMs, 30000);
+});

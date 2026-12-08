@@ -219,7 +219,11 @@ try {
   }
 } catch (error) {
   if (command === 'launch') {
-    const { code, reason } = classifyLaunchError(error);
+    const stage =
+      typeof error?.aurigaLaunchStage === 'string'
+        ? error.aurigaLaunchStage
+        : undefined;
+    const { code, reason } = classifyLaunchError(error, stage);
     console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
   } else if (command === 'python') {
     console.error(`Python 操作失败。[${pythonUserFailureReason(error)}]`);

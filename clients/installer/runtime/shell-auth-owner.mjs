@@ -4,6 +4,17 @@ import {
 } from './shell-auth.mjs';
 import { performance } from 'node:perf_hooks';
 
+const ACL_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
+const NON_RETRYABLE_MANUAL_FAILURES = new Set([
+  'not_configured',
+  'origin_rejected',
+  'component_missing',
+  'helper_missing',
+  'reparse_rejected',
+  'vault_invalid',
+  'shutdown_failed',
+]);
+
 // One writer for this launcher's vault. Never look up a child by PID: requests
 // and replies travel on the private IPC channel of the actual spawned process.
 export function createShellAuthOwner({
@@ -17,24 +28,33 @@ export function createShellAuthOwner({
   let auth, failure, work, timer, unbind, closing;
   let closed = false,
     failures = 0,
+    aclRetries = 0,
     nextManual = -Infinity;
   const stopped = () => closed || signal?.aborted || stopping();
+  const canAutoRetry = () =>
+    failure === 'unavailable' ||
+    (failure === 'acl_failed' && aclRetries < ACL_RETRY_DELAYS_MS.length);
+  const canManualRetry = () =>
+    !!failure && !NON_RETRYABLE_MANUAL_FAILURES.has(failure);
   function unschedule() {
     if (timer !== undefined) cancel(timer);
     timer = undefined;
   }
   function retry() {
-    if (stopped() || timer !== undefined || failure !== 'unavailable') return;
-    const ms = Math.min(60000, 1000 * 2 ** Math.min(failures++, 6));
+    if (stopped() || timer !== undefined || !canAutoRetry()) return;
+    const ms =
+      failure === 'acl_failed'
+        ? ACL_RETRY_DELAYS_MS[aclRetries++]
+        : Math.min(60000, 1000 * 2 ** Math.min(failures++, 6));
     timer = schedule(() => {
       timer = undefined;
-      void attempt();
+      void attempt(true);
     }, ms);
     timer?.unref?.();
   }
-  function attempt() {
-    if (work || auth || stopped() || (failure && failure !== 'unavailable'))
-      return work;
+  function attempt(fromRetry = false) {
+    if (work || auth || stopped()) return work;
+    if (failure && !fromRetry && !canAutoRetry()) return work;
     unschedule();
     work = Promise.resolve()
       .then(async () => {
@@ -54,7 +74,10 @@ export function createShellAuthOwner({
         }
         auth = next;
         failure = next ? undefined : reason;
-        if (next) failures = 0;
+        if (next) {
+          failures = 0;
+          aclRetries = 0;
+        }
       })
       .catch(() => {
         failure = 'shutdown_failed';
@@ -66,16 +89,10 @@ export function createShellAuthOwner({
     return work;
   }
   function requestRetry() {
-    if (
-      stopped() ||
-      auth ||
-      failure !== 'unavailable' ||
-      work ||
-      now() < nextManual
-    )
+    if (stopped() || auth || !canManualRetry() || work || now() < nextManual)
       return work;
     nextManual = now() + 5000;
-    return attempt();
+    return attempt(true);
   }
   function retire(broken) {
     if (stopped() || auth !== broken || work) return;
@@ -93,7 +110,8 @@ export function createShellAuthOwner({
       });
   }
   return {
-    start: attempt,
+    start: () => attempt(false),
+    requestRetry,
     get auth() {
       return auth;
     },

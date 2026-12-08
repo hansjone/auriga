@@ -2156,6 +2156,16 @@ export async function launch(options) {
       else finish(exit ? 'exit' : 'ok', exit?.(result));
       return result;
     } catch (error) {
+      if (error && typeof error === 'object' && !error.aurigaLaunchStage) {
+        try {
+          Object.defineProperty(error, 'aurigaLaunchStage', {
+            value: stage,
+            configurable: true,
+          });
+        } catch {
+          // Non-extensible error object.
+        }
+      }
       failure = { error, details: classifyLaunchError(error, stage) };
       finish('fail', failure.details);
       throw error;
@@ -2531,6 +2541,7 @@ async function launchLocked({
           },
         ),
     };
+    await tree.reapOrphanDsh?.(root);
     const status = await track(
       'dsh_supervise',
       () => superviseDsh(supervision),

@@ -191,18 +191,25 @@ const isMonotonicNs = (value) =>
 const isVersion = (value) =>
   typeof value === 'string' && value.length <= 64 && versionPattern.test(value);
 
+const isDetailToken = (value) =>
+  typeof value === 'string' && /^[a-z0-9_:|.-]{1,120}$/i.test(value);
+
 export function classifyLaunchError(error, stage) {
   const fallback = stageFailures.get(stage) ?? 'unexpected_failure';
   try {
     const ownValue = (key) =>
       Object.getOwnPropertyDescriptor(error, key)?.value;
+    const helperDetail = ownValue('helperDetail');
+    const detailField = isDetailToken(helperDetail)
+      ? { detail: helperDetail }
+      : {};
     const code = ownValue('code');
     if (codeReasons.has(code)) {
       const reason =
         code === 'ETIMEDOUT' && stage === 'dsh_spawn'
           ? 'dsh_start_timeout'
           : codeReasons.get(code);
-      return { reason, code };
+      return { reason, code, ...detailField };
     }
     const message = ownValue('message');
     if (
@@ -211,11 +218,11 @@ export function classifyLaunchError(error, stage) {
       (/secure failed \(secure:[a-z_]+\)|\bsecure:[a-z_]+\b/.test(message) ||
         /wrong directory owner|vault key permissions/.test(message))
     )
-      return { reason: 'vault_acl_failed' };
+      return { reason: 'vault_acl_failed', ...detailField };
     const reason = knownMessages.get(message) ?? fallback;
     return reason === 'instance_running'
-      ? { reason, code: 'desktop.in_use' }
-      : { reason };
+      ? { reason, code: 'desktop.in_use', ...detailField }
+      : { reason, ...detailField };
   } catch {
     return { reason: fallback };
   }
@@ -235,6 +242,9 @@ function safeRecord(value) {
     duration_ms,
     reason,
     code,
+    startup_stage,
+    auth_failure,
+    detail,
     exit_code,
     signal,
     version,
@@ -265,6 +275,9 @@ function safeRecord(value) {
     duration_ms,
     ...(reasons.has(reason) && { reason }),
     ...(codeReasons.has(code) && { code }),
+    ...(isDetailToken(startup_stage) && { startup_stage }),
+    ...(isDetailToken(auth_failure) && { auth_failure }),
+    ...(isDetailToken(detail) && { detail }),
     ...(Number.isSafeInteger(exit_code) && { exit_code }),
     ...(signals.has(signal) && { signal }),
     ...(isVersion(version) && { version }),
@@ -648,7 +661,15 @@ export function createLaunchLogger(
         try {
           if (!order || file !== initialFile) return;
           launchId ??= randomUUID();
-          const { reason, code, exit_code, signal } = details ?? {};
+          const {
+            reason,
+            code,
+            startup_stage,
+            auth_failure,
+            detail,
+            exit_code,
+            signal,
+          } = details ?? {};
           const record = safeRecord({
             ts: new Date().toISOString(),
             started_at: startedAt,
@@ -661,6 +682,9 @@ export function createLaunchLogger(
             duration_ms: phase === 'start' ? 0 : Math.floor(end - start),
             reason,
             code,
+            startup_stage,
+            auth_failure,
+            detail,
             exit_code,
             signal,
             version,
