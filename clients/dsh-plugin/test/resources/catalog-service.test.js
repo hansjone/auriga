@@ -135,7 +135,9 @@ test('availability probe rechecks authority after waiting and never retries afte
 });
 test('transient real host lock contention waits before selecting exactly once', async (t) => {
   const f = catalogFixture(t);
-  const lock = acquireHostLock(f.home);
+  // Contending lock must share the fixture clock; a real hostTime stamp looks
+  // boot-changed to desktopSkills and would be auto-reclaimed as a zombie.
+  const lock = acquireHostLock(f.home, 'C', f.time);
   let released = false,
     probes = 0,
     release;
@@ -218,7 +220,7 @@ test('catalog lists resources during host lock contention and reconciles shortly
   const f = catalogFixture(t);
   let now = 0;
   const s = service(f, { now: () => now });
-  const lock = acquireHostLock(f.home);
+  const lock = acquireHostLock(f.home, 'C', f.time);
   try {
     const result = await s.list();
     assert.equal(result.hostBusy, true);
