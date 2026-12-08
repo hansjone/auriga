@@ -3,9 +3,9 @@
 set -eu
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
 case "${1:-}" in
-  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|runtime-path|runtime-attach|runtime-stage|runtime-commit|runtime-rollback|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
+  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|collab-tls-init|runtime-path|runtime-attach|runtime-stage|runtime-commit|runtime-rollback|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
   shared-source-check|shared-stage|shared-set-model|shared-set-profile|shared-set-adapter|shared-commit|shared-project|shared-check|shared-path|shared-status|shared-replay-stage|shared-replay-prepare-path|shared-replay-final-path|shared-replay-provision|shared-replay-verify-final|shared-replay-close|shared-replay-check|shared-replay-rebind) operation=$1 ;;
-  *) die 'Usage: sh installer.sh init|render|check|prepare-socket|export-env|activate-collab|activate-collab-v2|stage-msgnet' ;;
+  *) die 'Usage: sh installer.sh init|render|check|prepare-socket|export-env|activate-collab|activate-collab-v2|stage-msgnet|collab-tls-init' ;;
 esac
 upgrade_bundle=
 upgrade_root=
@@ -14,6 +14,7 @@ materials_expected=
 rotation_input=
 stage_msgnet_input=
 msgnet_inst=; msgnet_root_pub=; msgnet_id_key=; msgnet_seal_key=
+collab_tls_ip=; collab_tls_port=
 shared_base=; shared_profile=; shared_profile_sha=; shared_model=
 shared_adapter=; shared_adapter_sha=; shared_previous_adapter_sha=; shared_team=false
 shared_dedicated=; shared_dedicated_sha=
@@ -54,6 +55,9 @@ case "$operation" in
   stage-msgnet)
     [ "$#" = 2 ] || die 'stage-msgnet requires a finalized installation directory'
     stage_msgnet_input=$2 ;;
+  collab-tls-init)
+    [ "$#" = 3 ] || die 'collab-tls-init requires IP and port'
+    collab_tls_ip=$2; collab_tls_port=$3 ;;
   materials-stage|materials-commit|materials-rollback)
     [ "$#" = 2 ] || die 'materials operation requires original receipt SHA256'
     materials_expected=$2 ;;
@@ -209,6 +213,8 @@ esac
     --env "NAS_MSGNET_ROOT_PUBLIC_FILE=$msgnet_root_pub" \
     --env "NAS_MSGNET_PROJECTOR_IDENTITY_KEY=$msgnet_id_key" \
     --env "NAS_MSGNET_PROJECTOR_SEALING_KEY=$msgnet_seal_key" \
+    --env "NAS_COLLAB_TLS_IP=$collab_tls_ip" \
+    --env "NAS_COLLAB_TLS_PORT=$collab_tls_port" \
     --env "NAS_SHARED_EXPECTED_BASE=$shared_base" --env "NAS_SHARED_PROFILE=$shared_profile" \
     --env "NAS_SHARED_PROFILE_SHA=$shared_profile_sha" --env "NAS_SHARED_MODEL=$shared_model" \
     --env "NAS_SHARED_DEDICATED_PROFILE=$shared_dedicated" --env "NAS_SHARED_DEDICATED_PROFILE_SHA=$shared_dedicated_sha" \

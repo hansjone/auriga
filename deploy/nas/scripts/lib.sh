@@ -636,11 +636,16 @@ run_compose() (
       _shared_phase=$1
       set -- --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 120 nats ;;
   esac
-	case "${AURIGA_ONECLICK_PUBLISH:-false}" in
-	  true) set -- -f "$NAS_ROOT/oneclick-compose.yml" "$@" ;;
-	  false) ;;
-	  *) die 'AURIGA_ONECLICK_PUBLISH must be true or false' ;;
-	esac
+  case "${AURIGA_ONECLICK_PUBLISH:-false}" in
+    true) set -- -f "$NAS_ROOT/oneclick-compose.yml" "$@" ;;
+    false) ;;
+    *) die 'AURIGA_ONECLICK_PUBLISH must be true or false' ;;
+  esac
+  case "${AURIGA_COLLAB_TLS_ENABLED:-false}" in
+    true) set -- -f "$NAS_ROOT/collab-tls-compose.yml" "$@" ;;
+    false) ;;
+    *) die 'AURIGA_COLLAB_TLS_ENABLED must be true or false' ;;
+  esac
   if [ -n "${AURIGA_RESOURCE_DOWNGRADE_KID:-}" ]; then
     set -- -f "$NAS_ROOT/resource-downgrade-compose.yml" "$@"
   fi

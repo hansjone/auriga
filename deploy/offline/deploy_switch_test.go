@@ -23,7 +23,7 @@ func composePaths(names ...string) []string {
 func TestComposeImageEnvCrossCheck(t *testing.T) {
 	var noCollab []string
 	for _, n := range composeCrossCheckFiles {
-		if n != "collab-compose.yml" && n != "collab-v2-compose.yml" {
+		if n != "collab-compose.yml" && n != "collab-v2-compose.yml" && n != "collab-tls-compose.yml" {
 			noCollab = append(noCollab, n)
 		}
 	}

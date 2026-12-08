@@ -73,6 +73,18 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "collab-tls-init" {
+		if err := nasCollabTLSInitCommand(os.Args[2:]); err != nil {
+			fatalf("%v", err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "tls-proxy" {
+		if err := nasTLSProxyCommand(os.Args[2:]); err != nil {
+			fatalf("%v", err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "collab-v2" {
 		if err := nasCollabV2Command(os.Args[1:]); err != nil {
 			fatalf("%v", err)

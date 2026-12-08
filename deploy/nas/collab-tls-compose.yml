@@ -1,0 +1,50 @@
+# Built-in IP HTTPS/WSS reverse proxy for HTTP/IP sites without DNS or domain.
+# Terminates TLS using the site's internal CA + IP SAN certificate and forwards
+# HTTP and WebSocket traffic to edge without changing existing HTTP portal/admin ports.
+services:
+  collab-tls-proxy:
+    image: ${AURIGA_IMAGE_EDGE}
+    user: '65532:65532'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    restart: unless-stopped
+    entrypoint: ['${AURIGA_NAS_BOOTSTRAP_BINARY:-${NAS_ROOT}/bin/auriga-nas-bootstrap}']
+    command:
+      - tls-proxy
+      - -listen
+      - '0.0.0.0:${AURIGA_COLLAB_TLS_PORT:?AURIGA_COLLAB_TLS_PORT required}'
+      - -upstream
+      - 'http://edge:${AURIGA_NAS_PORTAL_TARGET_PORT:?}'
+      - -upstream-host
+      - '${AURIGA_NAS_PORTAL_HOST:?}:${AURIGA_NAS_PORTAL_TARGET_PORT:?}'
+      - -cert
+      - /etc/auriga/collab-tls/server.crt
+      - -key
+      - /etc/auriga/collab-tls/server.key
+      - -public-host
+      - '${AURIGA_COLLAB_TLS_PUBLIC_HOST:?AURIGA_COLLAB_TLS_PUBLIC_HOST required}'
+    volumes:
+      - type: bind
+        source: ${AURIGA_NAS_BOOTSTRAP_BINARY:-${NAS_ROOT}/bin/auriga-nas-bootstrap}
+        target: ${AURIGA_NAS_BOOTSTRAP_BINARY:-${NAS_ROOT}/bin/auriga-nas-bootstrap}
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${AURIGA_DATA_ROOT}/config/collab-tls/server.crt
+        target: /etc/auriga/collab-tls/server.crt
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${AURIGA_DATA_ROOT}/config/collab-tls/server.key
+        target: /etc/auriga/collab-tls/server.key
+        read_only: true
+        bind: { create_host_path: false }
+    ports:
+      - '${AURIGA_COLLAB_TLS_PORT}:${AURIGA_COLLAB_TLS_PORT}'
+    networks: [internal, publish]
+    depends_on:
+      edge: { condition: service_started }
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64

@@ -219,6 +219,16 @@ PKCS#8；三个 active 用途为 `business_delivery`、`protocol_response`、`ma
 新变量只选择已批准的 HTTPS/WSS 呈现来源，不修改 access 基线、CORS 或客户端校验。
 只有 HTTP、没有可验证 WSS 入口时不能启用本网络；普通 HTTP/IP 部署其它功能保持可用。
 
+**无域名 / 无 DNS 内网 HTTP/IP 站点的内置 IP HTTPS/WSS 入口**（同时支持 `host` 与 `container`，仅接受规范 IPv4，请传入 **NAS 宿主机可达 IPv4**，勿传入标准 macvlan 独立 `AURIGA_EDGE_LAN_IP`）：
+
+```sh
+export AURIGA_DATA_ROOT=/srv/container/auriga-test
+sh deploy-nas/scripts/setup-collab-tls.sh <宿主机可达IPv4> 8443
+sh deploy-nas/scripts/start.sh
+```
+
+脚本会用内置 Go 工具签发站点内部 CA 与带 `IP:<宿主机可达IPv4>` SAN 的 TLS 证书，自动在 `stack.env` 中启用 `AURIGA_COLLAB_TLS_ENABLED=true`、配置 `AURIGA_COLLAB_PUBLIC_ORIGIN=https://<宿主机可达IPv4>:8443`、追加 `AURIGA_LINKS_ALLOWED_ORIGINS` 与 `AURIGA_LINKS_TRUSTED_PROXIES`，并启动 `collab-tls-proxy`（不改动现有 HTTP 门户与管理台端口）。随后将 `$AURIGA_DATA_ROOT/config/collab-tls/ca.crt` 导入桌面端受信任根证书即可。
+
 全新数据根：按原流程执行 `init.sh`，它会封存原安装材料后生成独立 collab 激活材料；
 然后执行 `start.sh`。已有 NAS：备份原安装根、数据库、审批材料及 uid/gid/mode，换入
 本次精确提交构建并核 SHA 的公开 NAS 包与镜像，保持原 access 和 runtime 输入。
