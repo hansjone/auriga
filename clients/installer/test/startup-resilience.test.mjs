@@ -281,3 +281,101 @@ test('ProcessTree.reapOrphanDsh terminates only orphan DSH executables under the
   assert.equal(count, 1);
   assert.deepEqual(killed, [4001]);
 });
+
+test('assertNTFS rejects definitive reparse point immediately without retry or PowerShell fallback', () => {
+  let helperCalls = 0;
+  assert.throws(
+    () =>
+      assertNTFS('C:\\AurigaData', {
+        platform: 'win32',
+        realPath: (p) => p,
+        retryDelays: [10, 20],
+        sleep: () => {
+          throw new Error('must not sleep on definitive reparse rejection');
+        },
+        execHelper: () => {
+          helperCalls++;
+          return JSON.stringify({
+            type: 3,
+            fs: 'NTFS',
+            reparse: true,
+            reparsePath: 'C:\\AurigaData',
+          });
+        },
+        runPs: () => {
+          throw new Error('must not fall back to PowerShell');
+        },
+      }),
+    /reparse point rejected/,
+  );
+  assert.equal(helperCalls, 1);
+});
+
+test('startShellAuth does not retry permanent reparse errors even when paired with EPERM', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'auriga-shell-auth-reparse-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  let calls = 0;
+  let failure;
+  const result = await startShellAuth({
+    root: home,
+    dataHome: home,
+    dir: home,
+    retryDelays: [0, 0],
+    onFailure: (f) => {
+      failure = f;
+    },
+    startDesktopAuthImpl: async () => {
+      calls++;
+      throw Object.assign(new Error('secure:reparse path rejected'), {
+        code: 'EPERM',
+      });
+    },
+  });
+  assert.equal(result, undefined);
+  assert.equal(failure, 'reparse_rejected');
+  assert.equal(calls, 1);
+});
+
+test('ProcessTree.reapOrphanDsh excludes ancestor processes and tracked root process', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'auriga-reap-exclude-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const killed = [];
+  const tree = new ProcessTree(home, () => [
+    {
+      pid: 100,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
+    },
+    {
+      pid: process.pid,
+      parent: 100,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\dsh\\dsh.exe',
+    },
+    {
+      pid: 5001,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\dsh\\dsh.exe',
+    },
+    {
+      pid: 5002,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v1\\dsh\\dsh.exe',
+    },
+  ]);
+  tree.record.root = {
+    pid: 5001,
+    createdAt: '2026-12-08T00:00:00.000Z',
+  };
+  const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
+    platform: 'win32',
+    kill: async (proc) => {
+      killed.push(proc.pid);
+    },
+  });
+  assert.equal(count, 1);
+  assert.deepEqual(killed, [5002]);
+});

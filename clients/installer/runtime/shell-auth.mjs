@@ -5,10 +5,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { classifyLaunchError } from './launch-log.mjs';
 
 function isTransientShellAuthError(error) {
-  const code = String(error?.code ?? error?.cause?.code ?? '');
-  if (['EBUSY', 'EACCES', 'EPERM', 'ETIMEDOUT'].includes(code)) return true;
   const message = String(error?.message ?? '');
   if (/reparse path rejected|secure:reparse/.test(message)) return false;
+  const code = String(error?.code ?? error?.cause?.code ?? '');
+  if (['EBUSY', 'EACCES', 'EPERM', 'ETIMEDOUT'].includes(code)) return true;
   return /\bsecure\b/.test(message) || Boolean(error?.cmd?.includes?.(' secure '));
 }
 

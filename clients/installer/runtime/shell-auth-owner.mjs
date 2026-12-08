@@ -116,7 +116,7 @@ export function createShellAuthOwner({
       });
   }
   return {
-    start: attempt,
+    start: () => attempt(false),
     requestRetry,
     get auth() {
       return auth;

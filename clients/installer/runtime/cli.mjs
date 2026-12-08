@@ -224,11 +224,7 @@ try {
         ? error.aurigaLaunchStage
         : undefined;
     const { code, reason } = classifyLaunchError(error, stage);
-    const tag =
-      code && reason && !code.startsWith('desktop.') && code !== reason
-        ? `${reason}: ${code}`
-        : (code ?? reason);
-    console.error(`${BRAND_NAME} 启动失败。[${tag}]`);
+    console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
   } else if (command === 'python') {
     console.error(`Python 操作失败。[${pythonUserFailureReason(error)}]`);
   } else {

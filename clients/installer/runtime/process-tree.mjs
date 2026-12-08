@@ -11,7 +11,15 @@ import {
   realpathSync,
   unlinkSync,
 } from 'node:fs';
-import { basename, dirname, join, parse, resolve } from 'node:path';
+import {
+  basename,
+  dirname,
+  join,
+  parse,
+  posix as posixPath,
+  resolve,
+  win32 as win32Path,
+} from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -73,7 +81,12 @@ function summarizeHelperFailure(error) {
   return parts.length > 0 ? parts.join('|') : 'helper_failed';
 }
 
-function validateNtfsInfo(info, targetPath, driveRoot = '') {
+function validateNtfsInfo(
+  info,
+  targetPath,
+  driveRoot = '',
+  pathApi = win32Path,
+) {
   if (info.type !== 3 || info.fs !== 'NTFS') {
     const err = new Error(
       `only local fixed NTFS volumes are supported (drive=${driveRoot || 'unknown'}, type=${info.type}, fs=${info.fs || 'unknown'})`,
@@ -84,8 +97,8 @@ function validateNtfsInfo(info, targetPath, driveRoot = '') {
   if (info.reparse) {
     if (
       !info.reparsePath ||
-      resolve(info.reparsePath).toLowerCase() ===
-        resolve(targetPath).toLowerCase()
+      pathApi.resolve(info.reparsePath).toLowerCase() ===
+        pathApi.resolve(targetPath).toLowerCase()
     ) {
       const err = new Error(
         `reparse point rejected: ${info.reparsePath || targetPath}`,
@@ -213,7 +226,7 @@ export function assertNTFS(home, options = {}) {
     performance.now() - cachedNtfs.at < 5000
   )
     return;
-  const root = parse(realHome).root;
+  const root = win32Path.parse(realHome).root;
   if (!/^[A-Za-z]:\\$/.test(root))
     throw new Error(`invalid local drive: ${realHome}`);
   const execHelper = options.execHelper ?? execWinHelper;
@@ -230,7 +243,7 @@ export function assertNTFS(home, options = {}) {
         helperError = undefined;
         break;
       }
-      validateNtfsInfo(JSON.parse(helperOut), realHome, root);
+      validateNtfsInfo(JSON.parse(helperOut), realHome, root, win32Path);
       if (useCache)
         cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
       return;
@@ -596,11 +609,11 @@ export class ProcessTree {
       return 0;
     }
     if (!Array.isArray(processes) || processes.length === 0) return 0;
+    const isWin = platform === 'win32';
+    const pathApi = isWin ? win32Path : posixPath;
     const norm = (p) =>
-      platform === 'win32'
-        ? resolve(p).replace(/\//g, '\\').toLowerCase()
-        : resolve(p);
-    const sep = platform === 'win32' ? '\\' : '/';
+      isWin ? pathApi.resolve(p).toLowerCase() : pathApi.resolve(p);
+    const sep = isWin ? '\\' : '/';
     const rootPrefix = norm(rootDir).replace(/[\\/]+$/, '') + sep;
     const byPid = new Map(processes.map((p) => [p.pid, p]));
     const ancestors = new Set([process.pid]);
@@ -623,7 +636,7 @@ export class ProcessTree {
         return false;
       const execPath = norm(p.executable);
       if (!execPath.startsWith(rootPrefix)) return false;
-      const name = basename(execPath).toLowerCase();
+      const name = pathApi.basename(execPath).toLowerCase();
       return name === 'dsh.exe' || name === 'dsh';
     });
     let reaped = 0;
@@ -631,15 +644,15 @@ export class ProcessTree {
       try {
         if (kill) {
           await kill(orphan);
-        } else if (platform === 'linux') {
-          process.kill(orphan.pid, 'SIGTERM');
-        } else {
+        } else if (isWin) {
           spawnSync('taskkill.exe', ['/PID', String(orphan.pid), '/T', '/F'], {
             encoding: 'utf8',
             windowsHide: true,
             timeout: 15000,
             stdio: ['ignore', 'pipe', 'pipe'],
           });
+        } else {
+          process.kill(orphan.pid, 'SIGTERM');
         }
         reaped++;
       } catch {
