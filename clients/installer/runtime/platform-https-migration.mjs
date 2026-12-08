@@ -27,10 +27,11 @@ import {
   verifyMigrationPolicy,
 } from './platform-migration-policy.mjs';
 
-const journalName = 'desktop-origin-migration.json';
+export const MIGRATION_JOURNAL = 'desktop-origin-migration.json';
 const profileFiles = {
   patch: 'cordis.patch.yml',
   settings: 'auriga-settings/settings.json',
+  homePatch: 'cordis.patch.yml',
 };
 const validId = /^(?!\.{1,2}$)[A-Za-z0-9.+-]{1,200}$/;
 const profileLimit = 1024 * 1024;
@@ -91,7 +92,9 @@ const optionalJson = (file, limit = profileLimit) => {
 };
 
 function profileFile(dataHome, name) {
-  return join(dataHome, 'profiles', 'auriga', profileFiles[name]);
+  return name === 'homePatch'
+    ? join(dataHome, profileFiles[name])
+    : join(dataHome, 'profiles', 'auriga', profileFiles[name]);
 }
 
 // Edit only the literal scalars on the Auriga row, preserving user YAML, comments,
@@ -101,18 +104,26 @@ export function migrateProfilePatch(source, from, to, yaml) {
     uniqueKeys: true,
     customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value) => value }],
   });
-  if (doc.errors.length || !yaml.isSeq(doc.contents))
+  if (doc.errors.length) throw new Error('invalid Desktop Cordis patch');
+  if (doc.contents === null) return source;
+  if (!yaml.isSeq(doc.contents))
     throw new Error('invalid Desktop Cordis patch');
-  const rows = doc.contents.items.filter(
-    (row) => yaml.isMap(row) && row.get('id') === 'auriga-dsh',
-  );
+  const rows = doc.contents.items
+    .flatMap((row) => {
+      const inserted = yaml.isMap(row) ? row.get('insert', true) : undefined;
+      return yaml.isSeq(inserted) ? [row, ...inserted.items] : [row];
+    })
+    .filter((row) => yaml.isMap(row) && row.get('id') === 'auriga-dsh');
   const changes = [];
   for (const row of rows) {
     const config = row.getIn(['config', 'connect'], true);
+    if (!yaml.isMap(config)) continue;
+    const origins = ['platformOrigin', 'issuer']
+      .filter((key) => config.has(key))
+      .map((key) => config.get(key));
     if (
-      !yaml.isMap(config) ||
-      ![from, from + '/'].includes(config.get('platformOrigin')) ||
-      ![from, from + '/'].includes(config.get('issuer'))
+      !origins.length ||
+      origins.some((origin) => ![from, from + '/'].includes(origin))
     )
       continue;
     for (const [key, value] of [
@@ -121,7 +132,7 @@ export function migrateProfilePatch(source, from, to, yaml) {
       ['allowLocalHttp', false],
     ]) {
       const item = config.get(key, true);
-      if (!item && key === 'allowLocalHttp') continue;
+      if (!config.has(key)) continue;
       if (!yaml.isScalar(item) || !item.range)
         throw new Error('invalid Desktop platform configuration scalar');
       changes.push([item.range[0], item.range[1], JSON.stringify(value)]);
@@ -135,10 +146,11 @@ export function migrateProfilePatch(source, from, to, yaml) {
 /** Recover with the binding as the durable commit marker. The caller owns the
  * installation and data writer locks. Only restore files this migration wrote. */
 export function recoverPlatformMigration(root, dataHome) {
-  const journal = join(root, journalName);
-  const saved = optionalJson(journal, 8 * profileLimit);
-  if (!saved) return false;
+  const journal = join(root, MIGRATION_JOURNAL);
+  const saved = optionalJson(journal, 32 * profileLimit);
+  if (saved === undefined) return false;
   if (
+    !saved ||
     !dataHome ||
     !saved.from?.startsWith('http://') ||
     !saved.to?.startsWith('https://') ||
@@ -156,16 +168,51 @@ export function recoverPlatformMigration(root, dataHome) {
   const binding = optionalJson(join(root, 'desktop-origin.json'));
   if (!binding || ![saved.from, saved.to].includes(binding.origin))
     throw new Error('Desktop binding changed during HTTPS migration');
-  if (binding.origin === saved.from) {
-    for (const { name, before, after } of saved.files) {
-      const file = profileFile(dataHome, name);
-      const current = optionalText(file, 2 * profileLimit);
-      if (current === after) durableWrite(file, before);
-      // Preserve a user edit made after an interrupted migration.
-    }
-  }
+  const profiles = saved.files.map(({ name, before, after }) => {
+    const file = profileFile(dataHome, name);
+    const current = optionalText(file, 2 * profileLimit);
+    if (current !== before && current !== after)
+      throw new Error(
+        'Desktop profile changed during HTTPS migration recovery',
+      );
+    return {
+      file,
+      current,
+      desired: binding.origin === saved.from ? before : after,
+    };
+  });
+  for (const { file, current, desired } of profiles)
+    if (current !== desired) durableWrite(file, desired);
   unlinkSync(journal);
   return true;
+}
+
+async function preflightJson(request, url, signal) {
+  const response = await request(url, { redirect: 'manual', signal });
+  if (
+    response.status !== 200 ||
+    !/^application\/(?:jwk-set\+)?json\b/i.test(
+      response.headers.get('content-type') ?? '',
+    )
+  ) {
+    await response.body?.cancel();
+    throw new Error('HTTPS platform metadata endpoint did not return JSON');
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('HTTPS platform returned empty metadata');
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > 32768) {
+      await reader.cancel();
+      throw new Error('HTTPS platform metadata response exceeds its limit');
+    }
+    chunks.push(value);
+  }
+  return parseStrictJson(Buffer.concat(chunks));
 }
 
 async function preflight(policy, dir, dataHome) {
@@ -191,34 +238,34 @@ async function preflight(policy, dir, dataHome) {
         );
     },
   });
-  const response = await request(policy.to + '/oauth2/jwks', {
-    redirect: 'manual',
-    signal: globalThis.AbortSignal.timeout(10_000),
-  });
+  const signal = globalThis.AbortSignal.timeout(10_000);
+  const issuer = await preflightJson(
+    request,
+    policy.to + '/.well-known/openid-configuration',
+    signal,
+  );
+  const routes = {
+    issuer: '',
+    jwks_uri: '/oauth2/jwks',
+    authorization_endpoint: '/oauth2/authorize',
+    token_endpoint: '/oauth2/token',
+    revocation_endpoint: '/oauth2/revoke',
+    device_authorization_endpoint: '/oauth2/device_authorization',
+  };
   if (
-    response.status !== 200 ||
-    !/^application\/(?:jwk-set\+)?json\b/i.test(
-      response.headers.get('content-type') ?? '',
+    Object.entries(routes).some(
+      ([key, path]) => issuer?.[key] !== policy.to + path,
     )
-  ) {
-    await response.body?.cancel();
-    throw new Error('HTTPS endpoint did not return the platform signing keys');
-  }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('HTTPS platform returned an empty key set');
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > 32768) {
-      await reader.cancel();
-      throw new Error('HTTPS platform signing key response exceeds its limit');
-    }
-    chunks.push(value);
-  }
-  const jwks = parseStrictJson(Buffer.concat(chunks));
+  )
+    throw migrationError(
+      'desktop.https_identity_mismatch',
+      'HTTPS platform issuer or authentication endpoints differ from the signed origin',
+    );
+  const jwks = await preflightJson(
+    request,
+    policy.to + routes.jwks_uri,
+    signal,
+  );
   if (
     !Array.isArray(jwks?.keys) ||
     !jwks.keys.some((key) => issuerJwkSha256(key) === policy.issuerJwkSha256)
@@ -234,16 +281,22 @@ async function preflight(policy, dir, dataHome) {
 export async function migratePlatformBinding(dir, dataHome) {
   if (basename(dirname(dir)) !== 'versions') return false;
   const root = dirname(dirname(dir));
+  // A malformed or unrecoverable journal must stop startup. Only errors from
+  // a clean or successfully recovered attempt are safe for the old binding.
+  recoverPlatformMigration(root, dataHome);
   let journalStarted = false;
   try {
-    recoverPlatformMigration(root, dataHome);
     enableDesktopSystemCa();
     const policyFile = join(dir, 'auriga', 'runtime', MIGRATION_FILE);
     const envelope = optionalJson(policyFile, 8192);
     if (!envelope) return false;
     const bindingFile = join(root, 'desktop-origin.json');
     const binding = optionalJson(bindingFile);
-    if (!binding?.origin?.startsWith('http://')) return false;
+    if (
+      !binding?.origin?.startsWith('http://') ||
+      envelope.from !== binding.origin
+    )
+      return false;
     const state = optionalJson(join(root, 'install.json'));
     if (
       state?.current !== basename(dir) ||
@@ -271,7 +324,6 @@ export async function migratePlatformBinding(dir, dataHome) {
       4 * profileLimit,
     );
     const policy = verifyMigrationPolicy(envelope, { publicKey, version });
-    if (policy.from !== binding.origin) return false;
     if (updateOrigin(binding.origin, binding) !== binding.confirmedOrigin)
       throw new Error('existing HTTP platform binding is not confirmed');
     const next = { ...binding, origin: policy.to };
@@ -293,13 +345,14 @@ export async function migratePlatformBinding(dir, dataHome) {
       );
 
     const files = [];
-    const patch = optionalText(profileFile(dataHome, 'patch'), profileLimit);
-    if (patch !== undefined) {
+    for (const name of ['patch', 'homePatch']) {
+      const patch = optionalText(profileFile(dataHome, name), profileLimit);
+      if (patch === undefined || patch.trim() === '') continue;
       const yaml = createRequire(join(dir, 'upstream', 'app', 'package.json'))(
         'yaml',
       );
       const after = migrateProfilePatch(patch, policy.from, policy.to, yaml);
-      if (after !== patch) files.push({ name: 'patch', before: patch, after });
+      if (after !== patch) files.push({ name, before: patch, after });
     }
     const settings = optionalText(
       profileFile(dataHome, 'settings'),
@@ -325,7 +378,7 @@ export async function migratePlatformBinding(dir, dataHome) {
       optionalJson(bindingFile).origin !== policy.from
     )
       throw new Error('Desktop binding changed during HTTPS preflight');
-    const journal = join(root, journalName);
+    const journal = join(root, MIGRATION_JOURNAL);
     journalStarted = true;
     durableJson(journal, { from: policy.from, to: policy.to, files });
     for (const { name, after } of files)

@@ -1194,6 +1194,11 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         else if (safe.endsWith('[desktop.https_identity_mismatch]'))
           migrationFailure =
             'HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。';
+        if (
+          safe === '[desktop.https_migration_failed]' ||
+          safe === '[desktop.https_identity_mismatch]'
+        )
+          notify(migrationFailure + '继续使用原平台地址。');
         process.stderr.write(safe + '\n');
       });
 

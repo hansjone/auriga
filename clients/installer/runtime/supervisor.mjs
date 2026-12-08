@@ -317,10 +317,28 @@ export class Supervisor {
     await this.prepareForUpdate();
     // A launcher applying an update already hands startup to the new
     // Supervisor here, while it still owns both writer locks.
-    await migratePlatformBinding(
-      fileURLToPath(new URL('../..', import.meta.url)),
-      this.home,
-    );
+    try {
+      await migratePlatformBinding(
+        fileURLToPath(new URL('../..', import.meta.url)),
+        this.home,
+      );
+    } catch (error) {
+      if (
+        ![
+          'desktop.https_migration_failed',
+          'desktop.https_identity_mismatch',
+        ].includes(error?.code)
+      )
+        throw error;
+      // The old binding is still usable. Report the deferred migration through
+      // stderr, including when the previous release owns the launcher process.
+      console.error(`[${error.code}]`);
+      console.error(
+        error.code === 'desktop.https_identity_mismatch'
+          ? 'HTTPS 迁移待完成。站点身份与签名授权不符，请联系站点管理员。'
+          : 'HTTPS 迁移待完成。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。',
+      );
+    }
     this.clearRestartNotice();
     this.clearRejectionNotice();
     await this.reconcile(true);

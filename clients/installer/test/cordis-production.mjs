@@ -33,6 +33,9 @@ export function checkProductionPlatformMigration(yaml) {
     assert.equal(migrateProfilePatch(result, from, to, yaml), result);
     const custom = source.replace(from, 'https://custom.example');
     assert.equal(migrateProfilePatch(custom, from, to, yaml), custom);
+    const inserted = '- insert:\r\n' + source.replace(/^(?=.)/gm, '    ');
+    const updated = migrateProfilePatch(inserted, from, to, yaml);
+    assert.equal(yaml.parse(updated)[0].insert[0].config.connect.issuer, to);
   }
 }
 export function checkProductionCordis(yaml) {

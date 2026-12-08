@@ -805,6 +805,14 @@ sealed class TrayApp : ApplicationContext
         if (trimmed.Length > 2000) trimmed = trimmed.Substring(0, 2000);
         Log("[stderr] " + trimmed);
         var code = Desktop.LaunchFailureCode(line);
+        if (line == "[desktop.https_migration_failed]" || line == "[desktop.https_identity_mismatch]")
+        {
+            string hint = code == "desktop.https_identity_mismatch"
+                ? "站点身份与签名授权不符，请联系站点管理员。"
+                : "请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。";
+            icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移待完成，继续使用原平台地址。" + hint, ToolTipIcon.Warning);
+            return;
+        }
         if (code != null) lastError = code;
     }
 

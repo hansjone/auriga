@@ -7,6 +7,7 @@ import {
   X509Certificate,
 } from 'node:crypto';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import * as tls from 'node:tls';
 import { canonical } from '../runtime/release.mjs';
 import {
@@ -117,6 +119,14 @@ function fixture(t, savedOrigin = from) {
   };
 }
 
+const discoveryPath = '/.well-known/openid-configuration';
+const jwksPath = '/oauth2/jwks';
+const anonymousCall = (url) => ({
+  url,
+  authorization: undefined,
+  cookie: undefined,
+});
+
 async function endpoint(t, root) {
   const key = join(root, 'key.pem');
   const cert = join(root, 'cert.pem');
@@ -152,6 +162,7 @@ async function endpoint(t, root) {
   );
   const certificate = readFileSync(cert);
   const calls = [];
+  let discoveryOrigin;
   const server = createServer(
     { key: readFileSync(key), cert: certificate },
     (req, res) => {
@@ -162,11 +173,19 @@ async function endpoint(t, root) {
       });
       res.setHeader('Connection', 'close');
       res.setHeader('Content-Type', 'application/json');
-      res.end(
-        JSON.stringify({
-          keys: [jwk],
-        }),
-      );
+      if (req.url === discoveryPath)
+        res.end(
+          JSON.stringify({
+            issuer: discoveryOrigin,
+            jwks_uri: discoveryOrigin + jwksPath,
+            authorization_endpoint: discoveryOrigin + '/oauth2/authorize',
+            token_endpoint: discoveryOrigin + '/oauth2/token',
+            revocation_endpoint: discoveryOrigin + '/oauth2/revoke',
+            device_authorization_endpoint:
+              discoveryOrigin + '/oauth2/device_authorization',
+          }),
+        );
+      else res.end(JSON.stringify({ keys: [jwk] }));
     },
   );
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -176,10 +195,15 @@ async function endpoint(t, root) {
       server.close((error) => (error ? reject(error) : resolve())),
     );
   });
+  const to = 'https://127.0.0.1:' + server.address().port;
+  discoveryOrigin = to;
   return {
     certificate,
-    to: 'https://127.0.0.1:' + server.address().port,
+    to,
     calls,
+    setDiscoveryOrigin(origin) {
+      discoveryOrigin = origin;
+    },
   };
 }
 
@@ -187,16 +211,39 @@ test('private CA is required, then signed migration switches the binding and sav
   const f = fixture(t);
   const { to, certificate, calls } = await endpoint(t, f.root);
   f.policy(to, certificate);
+  const runtime = join(f.dir, 'auriga', 'runtime');
+  cpSync(new URL('../runtime/', import.meta.url), runtime, { recursive: true });
+  mkdirSync(join(runtime, 'schemas'), { recursive: true });
+  cpSync(
+    new URL(
+      '../../../contracts/resource/guardian-transitions.json',
+      import.meta.url,
+    ),
+    join(runtime, 'schemas', 'guardian-transitions.json'),
+  );
+  const { Supervisor } = await import(
+    pathToFileURL(join(runtime, 'supervisor.mjs')).href
+  );
+  const owner = new Supervisor(f.dataHome, { record: {} }, null);
+  const reconciled = [];
+  const log = [];
+  t.mock.method(owner, 'prepareForUpdate', async () => {});
+  t.mock.method(owner, 'reconcile', async () =>
+    reconciled.push(f.get(f.bindingFile).origin),
+  );
+  t.mock.method(console, 'error', (line) => log.push(line));
   const original = tls.getCACertificates('default');
   t.after(() => tls.setDefaultCACertificates(original));
-  await assert.rejects(migratePlatformBinding(f.dir, f.dataHome), {
-    code: 'desktop.https_migration_failed',
-  });
+  await owner.prepare();
+  assert.deepEqual(reconciled, [from]);
+  assert.equal(log[0], '[desktop.https_migration_failed]');
+  assert.match(log[1], /系统证书信任/);
   assert.deepEqual(f.get(f.bindingFile), f.binding);
   assert.deepEqual(f.get(f.settings), f.preferences);
   assert.deepEqual(calls, []);
   tls.setDefaultCACertificates([...original, certificate.toString()]);
-  assert.equal(await migratePlatformBinding(f.dir, f.dataHome), true);
+  await owner.prepare();
+  assert.deepEqual(reconciled, [from, to]);
   assert.deepEqual(f.get(f.bindingFile), {
     origin: to,
     issuer: to,
@@ -208,14 +255,18 @@ test('private CA is required, then signed migration switches the binding and sav
   });
   assert.equal(await migratePlatformBinding(f.dir, f.dataHome), false);
   assert.deepEqual(calls, [
-    { url: '/oauth2/jwks', authorization: undefined, cookie: undefined },
+    anonymousCall(discoveryPath),
+    anonymousCall(jwksPath),
   ]);
   assert.equal(existsSync(f.journal), false);
 });
 
 test('trusted HTTPS still requires the deployment key and previous Desktop signature; preserves a custom profile', async (t) => {
   const f = fixture(t, 'https://custom.example');
-  const { to, certificate, calls } = await endpoint(t, f.root);
+  const { to, certificate, calls, setDiscoveryOrigin } = await endpoint(
+    t,
+    f.root,
+  );
   const original = tls.getCACertificates('default');
   t.after(() => tls.setDefaultCACertificates(original));
   tls.setDefaultCACertificates([...original, certificate.toString()]);
@@ -230,6 +281,12 @@ test('trusted HTTPS still requires the deployment key and previous Desktop signa
   await assert.rejects(migratePlatformBinding(f.dir, f.dataHome), {
     code: 'desktop.https_identity_mismatch',
   });
+  setDiscoveryOrigin(from);
+  f.policy(to, certificate);
+  await assert.rejects(migratePlatformBinding(f.dir, f.dataHome), {
+    code: 'desktop.https_identity_mismatch',
+  });
+  setDiscoveryOrigin(to);
   f.policy(to, certificate, { issuerJwkSha256: '0'.repeat(64) });
   await assert.rejects(migratePlatformBinding(f.dir, f.dataHome), {
     code: 'desktop.https_identity_mismatch',
@@ -240,7 +297,9 @@ test('trusted HTTPS still requires the deployment key and previous Desktop signa
   });
   assert.deepEqual(f.get(f.bindingFile), f.binding);
   assert.deepEqual(calls, [
-    { url: '/oauth2/jwks', authorization: undefined, cookie: undefined },
+    anonymousCall(discoveryPath),
+    anonymousCall(discoveryPath),
+    anonymousCall(jwksPath),
   ]);
   f.policy(to, certificate);
   assert.equal(await migratePlatformBinding(f.dir, f.dataHome), true);
@@ -258,7 +317,8 @@ test('interrupted migration recovers before commit and keeps the profile after c
   assert.equal(recoverPlatformMigration(f.root, f.dataHome), true);
   assert.equal(readFileSync(f.settings, 'utf8'), before);
   f.json(f.journal, journal);
-  writeFileSync(f.settings, after);
+  // The binding can survive a power loss while the profile rename does not.
+  writeFileSync(f.settings, before);
   f.json(f.bindingFile, { origin: to });
   assert.equal(recoverPlatformMigration(f.root, f.dataHome), true);
   assert.equal(readFileSync(f.settings, 'utf8'), after);

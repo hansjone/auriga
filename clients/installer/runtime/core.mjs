@@ -1,7 +1,10 @@
 import { BRAND_NAME } from './brand.mjs';
 import { GIT_RUNTIME_DIR, gitRuntimeEntry } from './git-runtime.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
-import { recoverPlatformMigration } from './platform-https-migration.mjs';
+import {
+  MIGRATION_JOURNAL,
+  recoverPlatformMigration,
+} from './platform-https-migration.mjs';
 import {
   cleanupDownloads,
   clearSupersededUpdateFailure,
@@ -153,7 +156,7 @@ const OWNED_ENTRIES = [
   '.desktop-resume',
   '.desktop-update-lock',
   'desktop-origin.json',
-  'desktop-origin-migration.json',
+  MIGRATION_JOURNAL,
   'desktop-tray.json',
   'desktop-tray.json.tmp',
   'shell.json.tmp',
@@ -937,7 +940,10 @@ function finish(root) {
 export function recover(root) {
   root = resolve(root);
   if (!existsSync(txnFile(root)))
-    return recoverPlatformMigration(root, readState(root)?.dataHome);
+    return (
+      existsSync(join(root, MIGRATION_JOURNAL)) &&
+      recoverPlatformMigration(root, readState(root)?.dataHome)
+    );
   const txn = readJson(txnFile(root));
   const state = readState(root);
   const currentTxt = existsSync(join(root, 'current.txt'))
