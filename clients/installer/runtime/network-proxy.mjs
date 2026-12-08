@@ -90,19 +90,46 @@ function proxyError(code, message) {
   return Object.assign(new Error(message ?? code), { code });
 }
 
-/** Certificate verification failures → reason `tls_error`. */
+/**
+ * Certificate verification failures → reason `tls_error`.
+ * Source: Node.js OpenSSL Error Codes (time/trust/extension/name/usage/format).
+ * Keep handshake resets / protocol mismatches in NETWORK_PROBE_ERROR_CODES.
+ */
 const TLS_CERT_ERROR_CODES = new Set([
-  'CERT_HAS_EXPIRED',
+  // Time validity
   'CERT_NOT_YET_VALID',
-  'DEPTH_ZERO_SELF_SIGNED_CERT',
-  'SELF_SIGNED_CERT_IN_CHAIN',
-  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'CERT_HAS_EXPIRED',
+  'CRL_NOT_YET_VALID',
+  'CRL_HAS_EXPIRED',
+  'CERT_REVOKED',
+  // Trust / chain
   'UNABLE_TO_GET_ISSUER_CERT',
   'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
-  'ERR_TLS_CERT_ALTNAME_INVALID',
-  'CERT_REVOKED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'CERT_CHAIN_TOO_LONG',
+  'UNABLE_TO_GET_CRL',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
   'CERT_UNTRUSTED',
+  // Basic extension
+  'INVALID_CA',
+  'PATH_LENGTH_EXCEEDED',
+  // Name
+  'HOSTNAME_MISMATCH',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  // Usage / policy
+  'INVALID_PURPOSE',
+  'CERT_REJECTED',
+  // Formatting / signature decode
   'CERT_SIGNATURE_FAILURE',
+  'CRL_SIGNATURE_FAILURE',
+  'ERROR_IN_CERT_NOT_BEFORE_FIELD',
+  'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CRL_LAST_UPDATE_FIELD',
+  'ERROR_IN_CRL_NEXT_UPDATE_FIELD',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_DECRYPT_CRL_SIGNATURE',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
 ]);
 
 /** Connect/handshake resets and protocol mismatches → reason `network`. */

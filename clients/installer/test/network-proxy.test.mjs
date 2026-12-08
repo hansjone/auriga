@@ -742,6 +742,22 @@ test('classifyProxyProbeError / testProxyTarget distinguish cert failures from T
     ),
     { reason: 'network', errorCode: 'ERR_SSL_WRONG_VERSION_NUMBER' },
   );
+  // OpenSSL cert verification codes that must stay tls_error (not network)
+  for (const [code, message] of [
+    ['INVALID_PURPOSE', 'unsuitable certificate purpose'],
+    ['CERT_REJECTED', 'certificate rejected'],
+    ['INVALID_CA', 'invalid CA certificate'],
+    ['CERT_CHAIN_TOO_LONG', 'certificate chain too long'],
+    ['PATH_LENGTH_EXCEEDED', 'path length constraint exceeded'],
+    ['ERROR_IN_CERT_NOT_AFTER_FIELD', 'invalid notAfter field'],
+    ['HOSTNAME_MISMATCH', 'Hostname/IP does not match certificate'],
+  ]) {
+    assert.deepEqual(
+      classifyProxyProbeError(Object.assign(new Error(message), { code })),
+      { reason: 'tls_error', errorCode: code },
+      code,
+    );
+  }
   // Must not classify generic TLS-handshake wording as tls_error
   assert.equal(
     classifyProxyProbeError(
