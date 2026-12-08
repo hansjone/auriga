@@ -230,6 +230,8 @@ const messages = {
     proxyTestUnreachable: '不可达',
     proxyTestMatched: '命中',
     proxyTestVia: '访问方式',
+    proxyTestNetworkFailure: '网络连接失败',
+    proxyTestTimeout: '连接超时',
     invalidProxyUrl: '代理地址无效（仅支持 http:// 或 https://）',
     invalidPattern: '域名或 CIDR 规则格式无效',
     invalidTarget: '请输入有效的测试域名或 URL',
@@ -471,6 +473,8 @@ const messages = {
     proxyTestUnreachable: 'Unreachable',
     proxyTestMatched: 'Matched',
     proxyTestVia: 'Via',
+    proxyTestNetworkFailure: 'Network connection failed',
+    proxyTestTimeout: 'Connection timed out',
     invalidProxyUrl: 'Invalid proxy URL (http:// or https:// only)',
     invalidPattern: 'Invalid domain or CIDR pattern',
     invalidTarget: 'Enter a valid target URL or hostname',
@@ -863,14 +867,24 @@ export function createSettingsView(
             }
           : {
               tone: 'error',
-              label: `${t.proxyTestUnreachable}${
-                testResult.reason
-                  ? `: ${
-                      t[/** @type {keyof typeof t} */ (testResult.reason)] ??
-                      testResult.reason
-                    }`
-                  : ''
-              }`,
+              label: (() => {
+                const reasonLabel =
+                  testResult.reason === 'network'
+                    ? t.proxyTestNetworkFailure
+                    : testResult.reason === 'timeout'
+                      ? t.proxyTestTimeout
+                      : testResult.reason
+                        ? (t[
+                            /** @type {keyof typeof t} */ (testResult.reason)
+                          ] ?? testResult.reason)
+                        : '';
+                const base = reasonLabel
+                  ? `${t.proxyTestUnreachable}: ${reasonLabel}`
+                  : t.proxyTestUnreachable;
+                return testResult.errorCode
+                  ? `${base} (${testResult.errorCode})`
+                  : base;
+              })(),
             }
         : null;
 

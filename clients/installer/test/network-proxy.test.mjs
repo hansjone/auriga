@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BUILTIN_LOOPBACK_NO_PROXY,
+  classifyProxyProbeError,
   createControlledFetch,
   createProxyConfigStore,
   isLoopbackHost,
@@ -700,4 +701,128 @@ test('parseWindowsProxyOverride translates Windows IPv4 wildcards so intranet ad
       matchedBy: 'systemProxy',
     },
   );
+});
+
+test('classifyProxyProbeError / testProxyTarget distinguish cert failures from TLS handshake disconnects', async () => {
+  assert.deepEqual(
+    classifyProxyProbeError(
+      Object.assign(new Error('self signed certificate in certificate chain'), {
+        code: 'SELF_SIGNED_CERT_IN_CHAIN',
+      }),
+    ),
+    { reason: 'tls_error', errorCode: 'SELF_SIGNED_CERT_IN_CHAIN' },
+  );
+  assert.deepEqual(
+    classifyProxyProbeError(
+      Object.assign(new Error('Hostname/IP does not match certificate'), {
+        code: 'ERR_TLS_CERT_ALTNAME_INVALID',
+      }),
+    ),
+    { reason: 'tls_error', errorCode: 'ERR_TLS_CERT_ALTNAME_INVALID' },
+  );
+  assert.deepEqual(
+    classifyProxyProbeError(
+      new Error(
+        'Client network socket disconnected before secure TLS connection was established',
+      ),
+    ),
+    { reason: 'network', errorCode: 'TLS_HANDSHAKE_DISCONNECTED' },
+  );
+  assert.deepEqual(
+    classifyProxyProbeError(
+      Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+    ),
+    { reason: 'network', errorCode: 'ECONNRESET' },
+  );
+  assert.deepEqual(
+    classifyProxyProbeError(
+      Object.assign(new Error('wrong version number'), {
+        code: 'ERR_SSL_WRONG_VERSION_NUMBER',
+      }),
+    ),
+    { reason: 'network', errorCode: 'ERR_SSL_WRONG_VERSION_NUMBER' },
+  );
+  // OpenSSL cert verification codes that must stay tls_error (not network)
+  for (const [code, message] of [
+    ['INVALID_PURPOSE', 'unsuitable certificate purpose'],
+    ['CERT_REJECTED', 'certificate rejected'],
+    ['INVALID_CA', 'invalid CA certificate'],
+    ['CERT_CHAIN_TOO_LONG', 'certificate chain too long'],
+    ['PATH_LENGTH_EXCEEDED', 'path length constraint exceeded'],
+    ['ERROR_IN_CERT_NOT_AFTER_FIELD', 'invalid notAfter field'],
+    ['HOSTNAME_MISMATCH', 'Hostname/IP does not match certificate'],
+  ]) {
+    assert.deepEqual(
+      classifyProxyProbeError(Object.assign(new Error(message), { code })),
+      { reason: 'tls_error', errorCode: code },
+      code,
+    );
+  }
+  // Must not classify generic TLS-handshake wording as tls_error
+  assert.equal(
+    classifyProxyProbeError(
+      new Error(
+        'Client network socket disconnected before secure TLS connection was established',
+      ),
+    ).reason,
+    'network',
+  );
+
+  const directCfg = validateProxyConfig({
+    mode: 'direct',
+    globalProxy: '',
+    noProxy: [],
+    rules: [],
+  });
+
+  const selfSigned = await testProxyTarget(
+    'https://cert.example.test/probe',
+    () => directCfg,
+    {
+      fetchImpl: async () => {
+        throw Object.assign(
+          new Error('self signed certificate in certificate chain'),
+          {
+            code: 'SELF_SIGNED_CERT_IN_CHAIN',
+          },
+        );
+      },
+    },
+  );
+  assert.equal(selfSigned.reachable, false);
+  assert.equal(selfSigned.reason, 'tls_error');
+  assert.equal(selfSigned.errorCode, 'SELF_SIGNED_CERT_IN_CHAIN');
+
+  const altName = await testProxyTarget(
+    'https://altname.example.test/probe',
+    () => directCfg,
+    {
+      fetchImpl: async () => {
+        throw Object.assign(
+          new Error('Hostname/IP does not match certificate'),
+          {
+            code: 'ERR_TLS_CERT_ALTNAME_INVALID',
+          },
+        );
+      },
+    },
+  );
+  assert.equal(altName.reachable, false);
+  assert.equal(altName.reason, 'tls_error');
+  assert.equal(altName.errorCode, 'ERR_TLS_CERT_ALTNAME_INVALID');
+
+  const handshake = await testProxyTarget(
+    'https://hangup.example.test/probe',
+    () => directCfg,
+    {
+      fetchImpl: async () => {
+        throw new Error(
+          'Client network socket disconnected before secure TLS connection was established',
+        );
+      },
+    },
+  );
+  assert.equal(handshake.reachable, false);
+  assert.equal(handshake.reason, 'network');
+  assert.equal(handshake.errorCode, 'TLS_HANDSHAKE_DISCONNECTED');
 });
