@@ -1919,9 +1919,15 @@ export class DesktopCatalog {
     });
   }
 
-  private async readVersions(pack: SkillPackage, signal: AbortSignal) {
+  private async readVersions(
+    pack: SkillPackage,
+    signal: AbortSignal,
+    cursor?: string,
+  ) {
+    const path =
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
     const page = await this.get(
-      'packages/' + pack.id + '/versions?limit=200',
+      cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
       signal,
     );
     if (
@@ -1935,7 +1941,7 @@ export class DesktopCatalog {
     return page as VersionPage;
   }
 
-  async versionsFor(pack: SkillPackage, signal: AbortSignal) {
+  async versionsFor(pack: SkillPackage, signal: AbortSignal, cursor?: string) {
     if (this.lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
@@ -1943,7 +1949,11 @@ export class DesktopCatalog {
     const fresh =
       cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
     const failed = this.versionFailure?.packageId === pack.id;
-    if (existing && ((fresh && !failed) || this.stale || this.suspended))
+    if (
+      !cursor &&
+      existing &&
+      ((fresh && !failed) || this.stale || this.suspended)
+    )
       return existing;
     if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
@@ -1952,10 +1962,16 @@ export class DesktopCatalog {
       this.lifetime.signal,
       this.session.signal,
     ]);
-    const result = await this.readVersions(pack, active).finally(() => {
+    const result = await this.readVersions(pack, active, cursor).finally(() => {
       active.throwIfAborted();
     });
-    if (current === this.snapshot?.market) {
+    if (cursor) {
+      if (current !== this.snapshot?.market)
+        throw new DOMException(
+          'Catalog changed during pagination',
+          'AbortError',
+        );
+    } else if (current === this.snapshot?.market) {
       this.rememberVersion(pack.id, result);
       if (this.versionFailure?.packageId === pack.id)
         this.versionFailure = undefined;

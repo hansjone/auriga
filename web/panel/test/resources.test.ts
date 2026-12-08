@@ -1801,6 +1801,47 @@ it('opens a package with an inline version error and retries without touching th
   expect(w.find('.resource-version-row').exists()).toBe(true);
 });
 
+it('does not redraw the market after leaving during diagnostics', async () => {
+  const f = desktopFixture();
+  let status = 200;
+  let holdInventory = false;
+  let releaseDoctor!: () => void;
+  let releaseInventory!: () => void;
+  const doctor = new Promise<void>((resolve) => {
+    releaseDoctor = resolve;
+  });
+  const inventory = new Promise<void>((resolve) => {
+    releaseInventory = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path === 'catalog/doctor') {
+        await doctor;
+        return json({});
+      }
+      if (path === 'catalog/installations') {
+        if (holdInventory) await inventory;
+        if (status !== 200) return json({}, status);
+      }
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  status = 503;
+  await click(w, 'Refresh');
+  await click(w, 'Diagnostics');
+  expect(w.find('.resource-doctor-panel').exists()).toBe(true);
+  status = 200;
+  holdInventory = true;
+  await click(w, 'My resources');
+  releaseDoctor();
+  await flushPromises();
+  expect(w.find('.market-chrome, .resource-doctor-panel').exists()).toBe(false);
+  releaseInventory();
+  await flushPromises();
+});
+
 it('keeps the managed detail open when refreshing its versions fails', async () => {
   const f = fixture('plugin');
   const pack = {
@@ -1862,6 +1903,33 @@ it('preserves visible versions when loading the next page fails and retries that
   await flushPromises();
   expect(w.find('.resource-version-read-error').exists()).toBe(false);
   expect(w.findAll('.resource-version-row')).toHaveLength(2);
+});
+
+it('ignores a late version page after the desktop session is suspended', async () => {
+  const f = desktopFixture();
+  const scope = { ownerId: desktopOwner.ownerId };
+  let reply!: (response: Response) => void;
+  const latePage = new Promise<Response>((resolve) => {
+    reply = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.includes('&cursor=next')) return latePage;
+      if (path.includes('/versions?'))
+        return json({ items: [f.version], nextCursor: 'next' });
+      return f.fetch(path, init);
+    },
+    { catalogSession: scope },
+  );
+  await click(w, 'Details');
+  await click(w, 'Versions');
+  await click(w, 'More versions');
+  AurigaTeamPanel.suspendCatalog(scope);
+  reply(json({ items: [{ ...f.version, id: id(98), version: '0.9.0' }] }));
+  await flushPromises();
+  expect(w.findAll('.resource-version-row')).toHaveLength(1);
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
 });
 
 it.each(['open', 'retry'])(

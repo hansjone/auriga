@@ -243,6 +243,7 @@ export class SkillPanel {
     if (!this.paused) return;
     this.paused = false;
     if (this.desktop) this.syncDesktop();
+    if (this.doctorOpen) this.render();
     const scroll = this.root.querySelector('.cards, .resource-detail');
     if (scroll && this.scrollPosition?.key === this.scrollKey)
       scroll.scrollTop = this.scrollPosition.top;
@@ -695,27 +696,29 @@ export class SkillPanel {
 
   private async loadDoctor() {
     if (!this.desktop || this.doctorLoading) return;
+    const signal = this.controller?.signal;
     this.doctorLoading = true;
     this.doctorError = '';
     this.render();
     try {
       this.doctorData = (await this.desktop.fetchDoctor(
-        this.controller?.signal,
+        signal,
       )) as typeof this.doctorData;
     } catch (error) {
       this.doctorError = resourceErrorMessage(error, !this.zh);
     } finally {
       this.doctorLoading = false;
-      this.render();
+      if (!signal?.aborted && !this.paused) this.render();
     }
   }
 
   private async triggerRepair(action: ResourceRepairAction) {
     if (!this.desktop) return;
+    const signal = this.controller?.signal;
     this.repairNotice = this.text('正在执行修复…', 'Running repair…');
     this.render();
     try {
-      const res = await this.desktop.runRepair(action, this.controller?.signal);
+      const res = await this.desktop.runRepair(action, signal);
       this.repairNotice = res?.changed
         ? this.text(
             '修复完成，正在刷新状态。',
@@ -725,11 +728,12 @@ export class SkillPanel {
             '检查完成，无需清理或当前锁仍活跃。',
             'Check complete; nothing stale to clean.',
           );
-      if (this.doctorOpen) void this.loadDoctor();
+      if (this.doctorOpen && !signal?.aborted && !this.paused)
+        void this.loadDoctor();
     } catch (error) {
       this.repairNotice = resourceErrorMessage(error, !this.zh);
     } finally {
-      this.render();
+      if (!signal?.aborted && !this.paused) this.render();
     }
   }
 
@@ -1364,12 +1368,11 @@ export class SkillPanel {
   ): Promise<{ items: Version[]; nextCursor?: string }> {
     const path =
       'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
-    const value =
-      this.desktop && !cursor
-        ? await this.desktop.versionsFor(pack, this.controller!.signal)
-        : await this.request(
-            cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
-          );
+    const value = this.desktop
+      ? await this.desktop.versionsFor(pack, this.controller!.signal, cursor)
+      : await this.request(
+          cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
+        );
     if (
       !Array.isArray(value.items) ||
       value.items.some(
@@ -1399,6 +1402,7 @@ export class SkillPanel {
     const current = () =>
       request === this.detailRequest &&
       !this.controller?.signal.aborted &&
+      !this.desktop?.stale &&
       this.selected?.id === pack.id;
     button.disabled = true;
     try {
