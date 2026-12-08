@@ -95,7 +95,7 @@ func healthyContainersWithPolicy(raw []byte, messageOffline bool) error {
 		seen[c.Service] = true
 		if messageOffline {
 			switch c.Service {
-			case "collab", "network", "network-broker", "collab-db":
+			case "collab", "network", "network-broker", "network-projector", "collab-db":
 				// collab-db is the message profile's one-shot initializer.
 				continue
 			}

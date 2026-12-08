@@ -439,10 +439,14 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 		return err
 	}
 	defer clear(gateway)
-	collabSecret, err := secret()
-	if err != nil {
+	// ServiceTokenFilePublisher requires an unpadded base64url encoding of
+	// 32 bytes. Database passwords above have a separate format.
+	collabSecretRaw := make([]byte, 32)
+	if _, err := rand.Read(collabSecretRaw); err != nil {
 		return err
 	}
+	defer clear(collabSecretRaw)
+	collabSecret := base64.RawURLEncoding.EncodeToString(collabSecretRaw)
 	writeFile(filepath.Join(out, "network-platform", "gateway.secret"), gateway, 0600)
 	writeFile(filepath.Join(out, "network-platform", "collab.secret"), []byte(collabSecret), 0600)
 	platform, err := os.ReadFile(filepath.Join(base, "network-platform", "platform.properties"))

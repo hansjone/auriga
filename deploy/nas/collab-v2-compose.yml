@@ -27,7 +27,24 @@ services:
       collab: { condition: service_healthy }
       network-projector: { condition: service_started }
     volumes: !override
-      - ${AURIGA_DATA_ROOT}/config/materials/network:/etc/auriga/network:ro
+      # Use sibling mounts, not child mountpoints inside a sealed read-only bind.
+      # Deliberately do not mount the legacy protocol.key in the v2 gateway.
+      - ${AURIGA_DATA_ROOT}/config/materials/network/auth.password:/etc/auriga/network/auth.password:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/broker-client.key:/etc/auriga/network/broker-client.key:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/broker-client.pem:/etc/auriga/network/broker-client.pem:ro
+      # StartRuntime parses the shared broker config, including its TLS keypairs.
+      - ${AURIGA_DATA_ROOT}/config/materials/network/broker.pem:/etc/auriga/network/broker.pem:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/broker.key:/etc/auriga/network/broker.key:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/client-ca.pem:/etc/auriga/network/client-ca.pem:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/data.password:/etc/auriga/network/data.password:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/edge.pem:/etc/auriga/network/edge.pem:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/edge.key:/etc/auriga/network/edge.key:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/issuer.seed:/etc/auriga/network/issuer.seed:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/ops.password:/etc/auriga/network/ops.password:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/server-ca.pem:/etc/auriga/network/server-ca.pem:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/submit.key:/etc/auriga/network/submit.key:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/submit.pem:/etc/auriga/network/submit.pem:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/network/xkey.seed:/etc/auriga/network/xkey.seed:ro
       - ${AURIGA_DATA_ROOT}/config/network-policy/broker.conf:/etc/auriga/network/broker.conf:ro
       - ${AURIGA_DATA_ROOT}/config/network-policy/runtime.json:/etc/auriga/network/runtime.json:ro
       - ${AURIGA_DATA_ROOT}/config/collab-runtime/network/root-public.der:/etc/auriga/network/root-public.der:ro

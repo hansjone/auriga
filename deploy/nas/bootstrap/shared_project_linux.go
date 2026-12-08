@@ -17,6 +17,30 @@ type sharedProjectionReceipt struct {
 	Files   string `json:"files"`
 }
 
+// Select only a checked Collab input; a missing or rejected seal keeps the core Edge.
+func sharedVerifiedEdgeSource(base, config, baseHash string) (string, error) {
+	core := filepath.Join(base, "edge.config.json")
+	source := filepath.Join(config, "collab-source")
+	if info, err := os.Lstat(source); err != nil {
+		if os.IsNotExist(err) {
+			return core, nil
+		}
+		return "", err
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return core, nil
+	}
+	if _, err := os.Lstat(filepath.Join(source, "msgnet-v2.marker")); err == nil {
+		if _, err := checkNASCollabV2Source(source, baseHash); err == nil {
+			return filepath.Join(source, "edge.config.json"), nil
+		}
+	} else if os.IsNotExist(err) {
+		if _, err := checkNASCollabSource(source, baseHash); err == nil {
+			return filepath.Join(source, "edge.config.json"), nil
+		}
+	}
+	return core, nil
+}
+
 func sharedRoleDigest(files map[string]sharedProjectedFile) string {
 	var names []string
 	for name := range files {
@@ -78,12 +102,8 @@ func projectSharedInstallation(base string, receipt *sharedInstallationReceipt, 
 	if err != nil {
 		return "", err
 	}
-	edgeSource := filepath.Join(base, "edge.config.json")
-	if _, err := os.Lstat(filepath.Join(config, "collab-source")); err == nil {
-		if _, err := checkNASCollabSource(filepath.Join(config, "collab-source"), receipt.Base); err == nil {
-			edgeSource = filepath.Join(config, "collab-source/edge.config.json")
-		}
-	} else if !os.IsNotExist(err) {
+	edgeSource, err := sharedVerifiedEdgeSource(base, config, receipt.Base)
+	if err != nil {
 		return "", err
 	}
 	// Reuse the existing verified Edge/Bifrost adapter rather than replacing its
