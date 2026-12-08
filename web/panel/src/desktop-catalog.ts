@@ -457,6 +457,7 @@ type RefreshOptions = {
 export class DesktopCatalog {
   readonly listeners = new Set<() => void>();
   readonly versions = new Map<string, VersionPage>();
+  versionFailure?: { packageId: string; error: unknown };
   private versionCachedAt = new Map<string, number>();
   private rememberVersion(id: string, page: VersionPage) {
     this.versions.delete(id);
@@ -474,6 +475,7 @@ export class DesktopCatalog {
   private clearVersions() {
     this.versions.clear();
     this.versionCachedAt.clear();
+    this.versionFailure = undefined;
   }
   snapshot?: Snapshot;
   private busyNative = false;
@@ -1743,7 +1745,11 @@ export class DesktopCatalog {
         }
         this.readPluginSelection(installations);
         if (this.waitingForPlugin) this.observePlugin();
-        if (versionError !== undefined) this.recordFailure(versionError);
+        if (current)
+          this.versionFailure =
+            versionError === undefined
+              ? undefined
+              : { packageId: current.id, error: versionError };
         return;
       }
       if (options.installationsOnly) {
@@ -1936,7 +1942,9 @@ export class DesktopCatalog {
     const cachedAt = this.versionCachedAt.get(pack.id);
     const fresh =
       cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
-    if (existing && (fresh || this.stale || this.suspended)) return existing;
+    const failed = this.versionFailure?.packageId === pack.id;
+    if (existing && ((fresh && !failed) || this.stale || this.suspended))
+      return existing;
     if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
     const active = AbortSignal.any([
@@ -1945,8 +1953,12 @@ export class DesktopCatalog {
       this.session.signal,
     ]);
     const result = await this.readVersions(pack, active);
-    if (!active.aborted && current === this.snapshot?.market)
+    active.throwIfAborted();
+    if (current === this.snapshot?.market) {
       this.rememberVersion(pack.id, result);
+      if (this.versionFailure?.packageId === pack.id)
+        this.versionFailure = undefined;
+    }
     return result;
   }
 
@@ -2101,7 +2113,6 @@ export class DesktopCatalog {
       if (!signal.aborted) {
         if (isCatalogAccessError(error)) this.rejectAccess(error);
         else if (isHostBusy(error)) this.busy();
-        else this.error = error;
       }
       throw error;
     } finally {

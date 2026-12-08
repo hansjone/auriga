@@ -45,6 +45,7 @@
   flex: none;
 }
 .resources > section {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -292,8 +293,7 @@ nav {
   font-size: 13px;
 }
 .market-summary {
-  flex-wrap: wrap;
-  min-height: 24px;
+  min-height: 28px;
 }
 .market-count,
 .market-status button {
@@ -301,6 +301,11 @@ nav {
 }
 .market-status {
   margin-inline-start: auto;
+  min-height: 26px;
+  padding-inline: 8px;
+  border: 1px solid var(--resource-line, currentColor);
+  border-radius: 999px;
+  color: var(--dsw-alias-label-secondary, inherit);
 }
 .market-status > span {
   overflow: hidden;
@@ -493,6 +498,53 @@ dt {
 }
 .notice p:last-child {
   margin-bottom: 0;
+}
+.notice.resource-read-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.notice.resource-read-notice p {
+  min-width: 0;
+  margin: 0;
+}
+.notice.resource-operation-notice {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 8px;
+  inset-block-end: 8px;
+  max-width: min(32rem, calc(100% - 16px));
+  max-height: 50%;
+  overflow: auto;
+  margin: 0;
+  background: var(--dsw-alias-bg-layer-2, Canvas);
+}
+button.resource-notice-close {
+  flex: none;
+  min-height: 24px;
+  width: 24px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+}
+.resource-version-read-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.resource-version-read-error p {
+  margin: 0;
+}
+.resource-version-read-error button {
+  padding: 2px 8px;
+  font-size: 13px;
 }
 .error {
   border-inline-start: 3px solid
