@@ -41,8 +41,11 @@ services:
         read_only: true
         bind: { create_host_path: false }
     ports:
-      - '${AURIGA_COLLAB_TLS_PORT}:8443'
-    networks: [internal, publish]
+      - '${AURIGA_COLLAB_TLS_BIND_IP:?AURIGA_COLLAB_TLS_BIND_IP required}:${AURIGA_COLLAB_TLS_PORT:?AURIGA_COLLAB_TLS_PORT required}:8443'
+    networks:
+      internal:
+        ipv4_address: ${AURIGA_INTERNAL_COLLAB_TLS_IP:?AURIGA_INTERNAL_COLLAB_TLS_IP required}
+      publish: {}
     depends_on:
       edge: { condition: service_started }
     mem_limit: 64m

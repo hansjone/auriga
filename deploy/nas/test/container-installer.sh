@@ -260,12 +260,15 @@ else
 fi
 check setup_collab_tls_rejects_external_portal_port_conflict 1 sh -c 'AURIGA_NAS_PORTAL_PORT=80 AURIGA_NAS_PORTAL_TARGET_PORT=8080 sh "$NAS_ROOT/scripts/setup-collab-tls.sh" 192.0.2.40 80'
 chmod 0640 "$AURIGA_DATA_ROOT/stack.env"
-check update_collab_tls_stack_env_preserves_mode 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; chown_required() { :; }; update_collab_tls_stack_env 192.0.2.40 443'
+check update_collab_tls_stack_env_preserves_mode 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; AURIGA_LINKS_TRUSTED_PROXIES="$AURIGA_INTERNAL_SUBNET"; chown_required() { :; }; update_collab_tls_stack_env 192.0.2.40 443 192.0.2.139'
 if [ "$(stat -c '%a' "$AURIGA_DATA_ROOT/stack.env")" = 640 ] &&
    grep -q '^AURIGA_COLLAB_TLS_ENABLED=true$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_TLS_BIND_IP=192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env" &&
    grep -q '^AURIGA_COLLAB_TLS_PORT=443$' "$AURIGA_DATA_ROOT/stack.env" &&
    grep -q '^AURIGA_COLLAB_TLS_PUBLIC_HOST=192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env" &&
-   grep -q '^AURIGA_COLLAB_PUBLIC_ORIGIN=https://192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env"; then
+   grep -q '^AURIGA_INTERNAL_COLLAB_TLS_IP=192.0.2.139$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_PUBLIC_ORIGIN=https://192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_LINKS_TRUSTED_PROXIES=192.0.2.139/32$' "$AURIGA_DATA_ROOT/stack.env"; then
   printf 'PASS update_collab_tls_stack_env_preserves_mode\n'
 else
   printf 'FAIL update_collab_tls_stack_env_preserves_mode\n'; fail=1

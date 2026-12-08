@@ -119,14 +119,20 @@ case "${1:-}" in
     exec sh "$NAS_ROOT/scripts/render-collab.sh" --stopped ;;
   collab-tls-init)
     _tls_dir="$AURIGA_DATA_ROOT/config/collab-tls"
-    "$(bootstrap_binary)" collab-tls-init -out "$_tls_dir" -ip "${NAS_COLLAB_TLS_IP:?}" -port "${NAS_COLLAB_TLS_PORT:?}"
-    chown 0:0 "$_tls_dir" "$_tls_dir/ca.key" "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt"
+    "$(bootstrap_binary)" collab-tls-init -out "$_tls_dir" \
+      -ip "${NAS_COLLAB_TLS_IP:?}" -port "${NAS_COLLAB_TLS_PORT:?}" \
+      -internal-subnet "${AURIGA_INTERNAL_SUBNET:?}" \
+      -internal-dynamic-range "${AURIGA_INTERNAL_DYNAMIC_RANGE:?}" \
+      -edge-ip "${AURIGA_INTERNAL_EDGE_IP:?}" \
+      -internal-ip "${AURIGA_INTERNAL_COLLAB_TLS_IP:-}"
+    chown 0:0 "$_tls_dir" "$_tls_dir/ca.key" "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt" "$_tls_dir/internal-ip.txt"
     chmod 0755 "$_tls_dir"
     chmod 0600 "$_tls_dir/ca.key"
     chown 65532:65532 "$_tls_dir/server.key"
     chmod 0600 "$_tls_dir/server.key"
-    chmod 0644 "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt"
-    update_collab_tls_stack_env "$NAS_COLLAB_TLS_IP" "$NAS_COLLAB_TLS_PORT" ;;
+    chmod 0644 "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt" "$_tls_dir/internal-ip.txt"
+    _tls_internal_ip=$(tr -d '\r\n' <"$_tls_dir/internal-ip.txt")
+    update_collab_tls_stack_env "$NAS_COLLAB_TLS_IP" "$NAS_COLLAB_TLS_PORT" "$_tls_internal_ip" ;;
   collab-mode)
     if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
       printf 'v2\n'

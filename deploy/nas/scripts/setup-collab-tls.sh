@@ -37,14 +37,19 @@ if [ "${AURIGA_INSTALL_MODE:-host}" = container ]; then
 else
   require_root_or_capable_chown
   _tls_dir="$AURIGA_DATA_ROOT/config/collab-tls"
-  "$(bootstrap_binary)" collab-tls-init -out "$_tls_dir" -ip "$_tls_ip" -port "$_tls_port"
-  chown_required 0:0 "$_tls_dir" "$_tls_dir/ca.key" "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt"
+  "$(bootstrap_binary)" collab-tls-init -out "$_tls_dir" -ip "$_tls_ip" -port "$_tls_port" \
+    -internal-subnet "${AURIGA_INTERNAL_SUBNET:?}" \
+    -internal-dynamic-range "${AURIGA_INTERNAL_DYNAMIC_RANGE:?}" \
+    -edge-ip "${AURIGA_INTERNAL_EDGE_IP:?}" \
+    -internal-ip "${AURIGA_INTERNAL_COLLAB_TLS_IP:-}"
+  chown_required 0:0 "$_tls_dir" "$_tls_dir/ca.key" "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt" "$_tls_dir/internal-ip.txt"
   chmod 0755 "$_tls_dir"
   chmod 0600 "$_tls_dir/ca.key"
   chown_required 65532:65532 "$_tls_dir/server.key"
   chmod 0600 "$_tls_dir/server.key"
-  chmod 0644 "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt"
-  update_collab_tls_stack_env "$_tls_ip" "$_tls_port"
+  chmod 0644 "$_tls_dir/ca.crt" "$_tls_dir/server.crt" "$_tls_dir/origin.txt" "$_tls_dir/ca-sha256.txt" "$_tls_dir/internal-ip.txt"
+  _tls_internal_ip=$(tr -d '\r\n' <"$_tls_dir/internal-ip.txt")
+  update_collab_tls_stack_env "$_tls_ip" "$_tls_port" "$_tls_internal_ip"
 fi
 
 if [ "$_tls_port" = 443 ]; then
@@ -53,6 +58,7 @@ else
   _tls_origin="https://$_tls_ip:$_tls_port"
 fi
 
+info "collab_tls_bind=$_tls_ip:$_tls_port"
 info "collab_tls_origin=$_tls_origin"
 info "collab_tls_ca_cert=$AURIGA_DATA_ROOT/config/collab-tls/ca.crt"
 info "client_trust_windows: certutil -addstore Root ca.crt"

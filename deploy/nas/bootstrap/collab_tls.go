@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -33,6 +34,10 @@ func nasCollabTLSInitCommand(args []string) error {
 	ipStr := f.String("ip", "", "canonical IPv4 address for the HTTPS/WSS endpoint")
 	port := f.Int("port", 8443, "TCP port for the HTTPS/WSS endpoint (1-65535)")
 	days := f.Int("days", 825, "leaf certificate validity in days (1-3650)")
+	internalSubnet := f.String("internal-subnet", "", "optional internal Docker bridge IPv4 CIDR for static proxy IP selection")
+	internalDynamic := f.String("internal-dynamic-range", "", "optional dynamic IPv4 CIDR excluded from static proxy IP selection")
+	edgeIP := f.String("edge-ip", "", "optional fixed edge internal IPv4 excluded from static proxy IP selection")
+	existingInternalIP := f.String("internal-ip", "", "optional explicit fixed internal IPv4 for collab-tls-proxy")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -51,7 +56,76 @@ func nasCollabTLSInitCommand(args []string) error {
 	if ip == nil || ip4 == nil || ip4.String() != trimmedIP || ip4.IsUnspecified() || ip4.IsMulticast() {
 		return fmt.Errorf("invalid canonical IPv4 address for collab TLS: %q", *ipStr)
 	}
-	return initCollabTLSMaterials(*outDir, ip4, *port, time.Duration(*days)*24*time.Hour)
+	var chosenInternalIP string
+	if *internalSubnet != "" || *internalDynamic != "" || *edgeIP != "" || *existingInternalIP != "" {
+		addr, err := pickCollabTLSInternalIP(*internalSubnet, *internalDynamic, *edgeIP, *existingInternalIP)
+		if err != nil {
+			return err
+		}
+		chosenInternalIP = addr.String()
+	}
+	if err := initCollabTLSMaterials(*outDir, ip4, *port, time.Duration(*days)*24*time.Hour); err != nil {
+		return err
+	}
+	if chosenInternalIP != "" {
+		internalIPPath := filepath.Join(*outDir, "internal-ip.txt")
+		if err := rejectSymlinkIfPresent(internalIPPath); err != nil {
+			return err
+		}
+		writeFile(internalIPPath, []byte(chosenInternalIP+"\n"), 0o644)
+	}
+	return nil
+}
+
+func pickCollabTLSInternalIP(subnetStr, dynamicRangeStr, edgeIPStr, existingStr string) (netip.Addr, error) {
+	subnet, err := netip.ParsePrefix(strings.TrimSpace(subnetStr))
+	if err != nil || !subnet.Addr().Is4() || subnet.Masked() != subnet || subnet.Bits() < 8 || subnet.Bits() > 30 {
+		return netip.Addr{}, fmt.Errorf("invalid internal subnet for collab TLS proxy: %q", subnetStr)
+	}
+	dynamic, err := netip.ParsePrefix(strings.TrimSpace(dynamicRangeStr))
+	if err != nil || !dynamic.Addr().Is4() || dynamic.Masked() != dynamic || !subnet.Contains(dynamic.Addr()) || dynamic.Bits() < subnet.Bits() {
+		return netip.Addr{}, fmt.Errorf("invalid internal dynamic range for collab TLS proxy: %q", dynamicRangeStr)
+	}
+	edge, err := netip.ParseAddr(strings.TrimSpace(edgeIPStr))
+	if err != nil || !edge.Is4() || !subnet.Contains(edge) {
+		return netip.Addr{}, fmt.Errorf("invalid internal edge IP for collab TLS proxy: %q", edgeIPStr)
+	}
+	first := subnet.Addr().As4()
+	base := uint32(first[0])<<24 | uint32(first[1])<<16 | uint32(first[2])<<8 | uint32(first[3])
+	size := uint32(1) << (32 - subnet.Bits())
+	broadcast := base + size - 1
+	gateway := base + 1
+	toAddr := func(v uint32) netip.Addr {
+		return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+	}
+	valid := func(a netip.Addr) bool {
+		if !a.Is4() || !subnet.Contains(a) || dynamic.Contains(a) || a == edge {
+			return false
+		}
+		b := a.As4()
+		v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+		return v != base && v != gateway && v != broadcast
+	}
+	if trimmed := strings.TrimSpace(existingStr); trimmed != "" {
+		addr, err := netip.ParseAddr(trimmed)
+		if err != nil || !addr.Is4() || addr.String() != trimmed || !valid(addr) {
+			return netip.Addr{}, fmt.Errorf("invalid explicit AURIGA_INTERNAL_COLLAB_TLS_IP: %q", existingStr)
+		}
+		return addr, nil
+	}
+	eb := edge.As4()
+	edgeVal := uint32(eb[0])<<24 | uint32(eb[1])<<16 | uint32(eb[2])<<8 | uint32(eb[3])
+	for v := edgeVal + 1; v < broadcast; v++ {
+		if cand := toAddr(v); valid(cand) {
+			return cand, nil
+		}
+	}
+	for v := gateway + 1; v < edgeVal; v++ {
+		if cand := toAddr(v); valid(cand) {
+			return cand, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("no free static IPv4 available in internal subnet %s outside dynamic range %s", subnet, dynamic)
 }
 
 // formatCollabTLSOrigin returns the canonical HTTPS authority (omitting :443)

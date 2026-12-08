@@ -1094,9 +1094,31 @@ append_csv_unique() {
   esac
 }
 
+remove_csv_entry() {
+  _csv_cur=$1
+  _csv_rm=$2
+  [ -n "$_csv_cur" ] || return 0
+  [ -n "$_csv_rm" ] || { printf '%s' "$_csv_cur"; return; }
+  awk -v rm="$_csv_rm" '
+    BEGIN { FS = ","; OFS = "," }
+    {
+      out = ""
+      for (i = 1; i <= NF; i++) {
+        if ($i == "" || $i == rm) continue
+        out = (out == "" ? $i : out "," $i)
+      }
+      printf "%s", out
+    }
+  ' <<EOF
+$_csv_cur
+EOF
+}
+
 update_collab_tls_stack_env() (
   _tls_ip=$1
   _tls_port=$2
+  _tls_internal_ip=$3
+  [ -n "$_tls_internal_ip" ] || die 'collab TLS fixed internal IP required'
   if [ "$_tls_port" = 443 ]; then
     _tls_host_port="$_tls_ip"
     _tls_origin="https://$_tls_ip"
@@ -1105,7 +1127,8 @@ update_collab_tls_stack_env() (
     _tls_origin="https://$_tls_host_port"
   fi
   _new_allowed=$(append_csv_unique "${AURIGA_LINKS_ALLOWED_ORIGINS:-}" "$_tls_origin")
-  _new_trusted=$(append_csv_unique "${AURIGA_LINKS_TRUSTED_PROXIES:-}" "${AURIGA_INTERNAL_SUBNET:-}")
+  _trimmed_trusted=$(remove_csv_entry "${AURIGA_LINKS_TRUSTED_PROXIES:-}" "${AURIGA_INTERNAL_SUBNET:-}")
+  _new_trusted=$(append_csv_unique "$_trimmed_trusted" "$_tls_internal_ip/32")
   _stack_env="$AURIGA_DATA_ROOT/stack.env"
   [ -f "$_stack_env" ] && [ ! -L "$_stack_env" ] && [ "$(stat -c '%h' "$_stack_env")" = 1 ] || die "stack.env missing or invalid: $_stack_env"
   _orig_owner=$(stat -c '%u:%g' "$_stack_env")
@@ -1113,24 +1136,30 @@ update_collab_tls_stack_env() (
   _tmp_env=$(umask 077; mktemp "$_stack_env.XXXXXX")
   trap 'rm -f -- "$_tmp_env"' EXIT
   awk -v enabled="true" \
+      -v bind_ip="$_tls_ip" \
       -v port="$_tls_port" \
       -v host="$_tls_host_port" \
+      -v internal_ip="$_tls_internal_ip" \
       -v origin="$_tls_origin" \
       -v allowed="$_new_allowed" \
       -v trusted="$_new_trusted" '
     BEGIN {
       vals["AURIGA_COLLAB_TLS_ENABLED"] = enabled
+      vals["AURIGA_COLLAB_TLS_BIND_IP"] = bind_ip
       vals["AURIGA_COLLAB_TLS_PORT"] = port
       vals["AURIGA_COLLAB_TLS_PUBLIC_HOST"] = host
+      vals["AURIGA_INTERNAL_COLLAB_TLS_IP"] = internal_ip
       vals["AURIGA_COLLAB_PUBLIC_ORIGIN"] = origin
       vals["AURIGA_LINKS_ALLOWED_ORIGINS"] = allowed
       vals["AURIGA_LINKS_TRUSTED_PROXIES"] = trusted
       order[1] = "AURIGA_COLLAB_TLS_ENABLED"
-      order[2] = "AURIGA_COLLAB_TLS_PORT"
-      order[3] = "AURIGA_COLLAB_TLS_PUBLIC_HOST"
-      order[4] = "AURIGA_COLLAB_PUBLIC_ORIGIN"
-      order[5] = "AURIGA_LINKS_ALLOWED_ORIGINS"
-      order[6] = "AURIGA_LINKS_TRUSTED_PROXIES"
+      order[2] = "AURIGA_COLLAB_TLS_BIND_IP"
+      order[3] = "AURIGA_COLLAB_TLS_PORT"
+      order[4] = "AURIGA_COLLAB_TLS_PUBLIC_HOST"
+      order[5] = "AURIGA_INTERNAL_COLLAB_TLS_IP"
+      order[6] = "AURIGA_COLLAB_PUBLIC_ORIGIN"
+      order[7] = "AURIGA_LINKS_ALLOWED_ORIGINS"
+      order[8] = "AURIGA_LINKS_TRUSTED_PROXIES"
     }
     {
       eq = index($0, "=")
@@ -1147,7 +1176,7 @@ update_collab_tls_stack_env() (
       print $0
     }
     END {
-      for (i = 1; i <= 6; i++) {
+      for (i = 1; i <= 8; i++) {
         k = order[i]
         if (!seen[k]) {
           print k "=" vals[k]
