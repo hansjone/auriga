@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -197,6 +198,60 @@ test('gate serializes concurrent reclaim/acquire on an aged orphan', async (t) =
   assert.equal(fail.length, 1);
   assert.equal(fail[0].reason?.code, 'EEXIST');
   ok[0].value.release();
+});
+
+test('child processes: only one acquires after reclaiming aged orphan', async (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(lockDir, { recursive: true });
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(lockDir, aged, aged);
+  // Abandoned gate leftover must be rename-reclaimed, not stolen via rmdir.
+  const gate = join(home, 'auriga', 'guardian', 'host.lock.gate.d');
+  mkdirSync(gate, { recursive: true });
+  writeFileSync(join(gate, 'holder'), '00000000-0000-4000-8000-0000000000dead');
+  utimesSync(gate, aged, aged);
+  utimesSync(join(gate, 'holder'), aged, aged);
+
+  const lockModule = new URL('../runtime/host-lock.mjs', import.meta.url).href;
+  const run = () =>
+    new Promise((resolve) => {
+      const child = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+          import { acquireHostLock } from ${JSON.stringify(lockModule)};
+          const time = () => ({ bootId: ${JSON.stringify(bootA)}, monotonicMillis: 1000 });
+          try {
+            const lock = acquireHostLock(${JSON.stringify(home)}, 'E', time);
+            process.stdout.write('OK:' + lock.owner.lockId);
+            await new Promise((r) => setTimeout(r, 1500));
+            lock.release();
+            process.exit(0);
+          } catch (e) {
+            process.stdout.write('ERR:' + (e && e.code));
+            process.exit(1);
+          }
+          `,
+        ],
+        { windowsHide: true },
+      );
+      let out = '';
+      child.stdout.on('data', (chunk) => {
+        out += String(chunk);
+      });
+      child.stderr.on('data', () => {});
+      child.on('close', (code) => resolve({ code, out }));
+    });
+  const [a, b] = await Promise.all([run(), run()]);
+  const oks = [a, b].filter((r) => r.out.startsWith('OK:'));
+  const errs = [a, b].filter((r) => r.out.startsWith('ERR:'));
+  assert.equal(oks.length, 1, JSON.stringify([a, b]));
+  assert.equal(errs.length, 1, JSON.stringify([a, b]));
+  assert.match(errs[0].out, /^ERR:EEXIST/);
 });
 
 test('acquireHostLock still refuses live, unexpired, and fresh orphan dirs', (t) => {

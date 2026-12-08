@@ -301,14 +301,48 @@ export function durableRecords(records) {
 
 const hostLockGateWait = new Int32Array(new SharedArrayBuffer(4));
 
+/** Dispose a renamed gate reclaim dir (holder file + empty dir).
+ * @param {string} reclaimDir */
+function disposeGateReclaimDir(reclaimDir) {
+  try {
+    for (const name of readdirSync(reclaimDir)) {
+      try {
+        unlinkSync(join(reclaimDir, name));
+      } catch (error) {
+        if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
+      }
+    }
+    rmdirSync(reclaimDir);
+  } catch {
+    /* leave reclaim for next waiter */
+  }
+}
+
 /** Serialize acquire/reclaim so inspect→rename→restore→mkdir cannot race.
+ * Gate ownership is a UUID in host.lock.gate.d/holder; exit only removes our holder.
+ * Aged abandoned gates are moved aside by rename, never deleted by path after a stale check.
  * @param {string} parent @param {() => any} fn */
 function withHostLockGate(parent, fn) {
   const gate = join(parent, 'host.lock.gate.d');
+  const holderId = randomUUID();
+  const holderFile = join(gate, 'holder');
   const deadline = Date.now() + 8000;
   for (;;) {
     try {
       mkdirSync(gate);
+      try {
+        writeFileSync(holderFile, holderId, { flag: 'wx' });
+      } catch {
+        try {
+          rmdirSync(gate);
+        } catch {
+          /* contender already claimed */
+        }
+        throw Object.assign(new Error('host lock gate busy'), {
+          code: 'EEXIST',
+          hostLockOccupied: true,
+        });
+      }
       break;
     } catch (error) {
       if (/** @type {any} */ (error)?.code !== 'EEXIST') throw error;
@@ -317,14 +351,37 @@ function withHostLockGate(parent, fn) {
         if (
           st.isDirectory() &&
           !st.isSymbolicLink() &&
-          Date.now() - st.mtimeMs > 60000 &&
-          readdirSync(gate).length === 0
+          Date.now() - st.mtimeMs > 60000
         ) {
-          try {
-            rmdirSync(gate);
+          const names = readdirSync(gate);
+          let abandoned = names.length === 0;
+          if (
+            !abandoned &&
+            names.length === 1 &&
+            names[0] === 'holder'
+          ) {
+            try {
+              const holderInfo = lstatSync(holderFile);
+              abandoned =
+                holderInfo.isFile() &&
+                !holderInfo.isSymbolicLink() &&
+                Date.now() - holderInfo.mtimeMs > 60000;
+            } catch {
+              abandoned = false;
+            }
+          }
+          if (abandoned) {
+            const reclaimDir = join(
+              parent,
+              'host.lock.gate.reclaim.' + randomUUID(),
+            );
+            try {
+              renameSync(gate, reclaimDir);
+              disposeGateReclaimDir(reclaimDir);
+            } catch {
+              /* lost reclaim race */
+            }
             continue;
-          } catch {
-            /* retry */
           }
         }
       } catch {
@@ -342,9 +399,12 @@ function withHostLockGate(parent, fn) {
     return fn();
   } finally {
     try {
-      rmdirSync(gate);
+      if (readFileSync(holderFile, 'utf8') === holderId) {
+        unlinkSync(holderFile);
+        rmdirSync(gate);
+      }
     } catch {
-      /* aged empty gate is reclaimed on the next waiter */
+      /* renamed away or already released */
     }
   }
 }

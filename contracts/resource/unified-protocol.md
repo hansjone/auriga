@@ -68,7 +68,7 @@ resource 的自动签发配置为 `auriga.resource.downgrade-kid` 与 `auriga.re
 1. 宿主 bootId 已变（跨重启）；
 2. 同 boot 下持锁 PID 已死且单调租约严格超过 `leaseDurationMillis=30000`（含崩溃残留的 `role:E`，但 **C 不得**回收同 boot 下仍属 E 角色的锁，保留 `foreign_role_active_boot`）；
 3. `owner.json` 缺失/损坏且锁目录 mtime 距今 **>60000ms**（刚创建的无 owner 目录仍视为并发写入中，禁止回收）。
-获取与回收必须先争用同目录下的 `host.lock.gate.d`（不带 recursive 的 `mkdir`）串行化：持门闩期间完成 inspect→rename→二次核对→恢复或清理→重试 `mkdir host.lock.d`→写入 `owner.json`；门闩释放后其他竞争者才可进入。门闩超时按竞争失败处理；空且年迈（>60000ms）的门闩可被下一等待者 `rmdir` 后重试。回收须：原子 `rename` 到同目录独占回收路径 → 二次核对 `lockId`（或确认仍无 owner 且目录仍年迈）→ 先完整校验目录条目的**名称与普通文件类型**再清理 `owner.json` 与已知 `owner.json.<uuid>.tmp` → `rmdir`。核对失败时仅在正式路径**完全不存在**时恢复；若并发者已 `mkdir`/写入，保留隔离目录、不得改动正式路径。除 `ENOENT` 外的文件系统错误码（含 `EMFILE` 等）视为仍占用、禁止回收；仅解析/schema 无效才按 corrupt 并用目录年迈判据。不得继承旧 lockId。持锁进程仍存活、租约未过期、或无法证明陈旧时，仍按竞争失败处理（C 保留 `hostLockOccupied`）。
+获取与回收必须先争用同目录下的 `host.lock.gate.d`（不带 recursive 的 `mkdir`，并独占写入 `holder` UUID）串行化：持门闩期间完成 inspect→rename→二次核对→恢复或清理→重试 `mkdir host.lock.d`→写入 `owner.json`；退出时仅当 `holder` 仍是本进程 UUID 才删除门闩。门闩超时按竞争失败处理；空或 `holder` 年迈（>60000ms）的遗弃门闩由等待者原子 `rename` 移到 `host.lock.gate.reclaim.<uuid>` 后再清理，禁止按过期观察结果直接 `rmdir` 当前路径。回收须：原子 `rename` 到同目录独占回收路径 → 二次核对 `lockId`（或确认仍无 owner 且目录仍年迈）→ 先完整校验目录条目的**名称与普通文件类型**再清理 `owner.json` 与已知 `owner.json.<uuid>.tmp` → `rmdir`。核对失败时仅在正式路径**完全不存在**时恢复；若并发者已 `mkdir`/写入，保留隔离目录、不得改动正式路径。除 `ENOENT` 外的文件系统错误码（含 `EMFILE` 等）视为仍占用、禁止回收；仅解析/schema 无效才按 corrupt 并用目录年迈判据。不得继承旧 lockId。持锁进程仍存活、租约未过期、或无法证明陈旧时，仍按竞争失败处理（C 保留 `hostLockOccupied`）。
 
 受管停写后的完整 E 恢复（阻止新启动、确认写者退出、串行清理）仍由 E/`supervisor` 负责；上述获取期自愈不取代该流程，也不允许仅凭墙钟、PID 重用或未知身份回收。超租约但写者仍运行时，E 必须先阻止新激活并确认退出才可清理；无法安全停写就 blocked。C/E 每次提交前重新核对自己的 lockId 和租约。策略与并发争锁预期见 host-lock-fixtures.json。
 
