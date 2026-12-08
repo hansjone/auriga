@@ -657,11 +657,11 @@ export class ProcessTree {
       if (isWin) return parts.length === 5 && parts[4] === 'node.exe';
       return parts.length === 6 && parts[4] === 'bin' && parts[5] === 'node';
     };
+    // Require an explicit DSH entry script; bare --profile is too common on helpers.
     const dshCmdline = (cmdline) =>
       typeof cmdline === 'string' &&
       (cmdline.includes('desktop-dsh.mjs') ||
-        cmdline.includes('dsh-shutdown.mjs') ||
-        cmdline.includes('--profile'));
+        cmdline.includes('dsh-shutdown.mjs'));
     const readCmdline = (pid) => {
       try {
         if (platform === 'linux') {
@@ -681,6 +681,18 @@ export class ProcessTree {
       }
       return null;
     };
+    // Protect the current launcher's descendants only (not pid 1 / system reapers
+    // that appear in the upward ancestor walk after a crashed previous parent).
+    const underLauncher = (proc) => {
+      let cur = proc;
+      for (let i = 0; i < 32 && cur; i++) {
+        if (cur.parent === process.pid) return true;
+        if (!Number.isSafeInteger(cur.parent) || cur.parent <= 1) return false;
+        cur = byPid.get(cur.parent);
+        if (!cur) return false;
+      }
+      return false;
+    };
     const orphans = processes.filter((p) => {
       if (
         !Number.isSafeInteger(p?.pid) ||
@@ -691,6 +703,7 @@ export class ProcessTree {
         !p.executable
       )
         return false;
+      if (underLauncher(p)) return false;
       const execPath = norm(p.executable);
       if (!isBundledNode(execPath)) return false;
       const cmdline =
@@ -700,8 +713,8 @@ export class ProcessTree {
             ? p.cmdline
             : readCmdline(p.pid);
       if (cmdline != null && cmdline !== '') return dshCmdline(cmdline);
-      // No cmdline: only reap true orphans or nodes outside this launcher tree.
-      return !byPid.has(p.parent) || !ancestors.has(p.parent);
+      // No cmdline: only reap true orphans (parent gone from the process list).
+      return !byPid.has(p.parent);
     });
     let reaped = 0;
     for (const orphan of orphans) {

@@ -278,6 +278,43 @@ test('ProcessTree.reapOrphanDsh terminates only orphan bundled DSH node under th
       commandLine:
         'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe some-helper.mjs',
     },
+    {
+      pid: 4004,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      // Bare --profile must not be treated as DSH identity.
+      commandLine:
+        'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe helper.mjs --profile cpu',
+    },
+    {
+      pid: 4005,
+      parent: 7777, // live parent outside launcher tree
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine: '', // unavailable cmdline + live parent → leave alone
+    },
+    {
+      pid: 7777,
+      parent: 1,
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\Windows\\System32\\svchost.exe',
+    },
+    {
+      pid: 4006,
+      parent: 9999, // parent missing from list → true orphan
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v1\\upstream\\node\\node.exe',
+      commandLine: '',
+    },
+    {
+      pid: 4007,
+      parent: process.pid, // launcher child / grandchild path
+      createdAt: '2026-12-08T00:00:00.000Z',
+      executable: 'C:\\AurigaApp\\versions\\v2\\upstream\\node\\node.exe',
+      commandLine:
+        'node.exe C:\\AurigaApp\\versions\\v2\\auriga\\runtime\\desktop-dsh.mjs --profile auriga',
+    },
   ]);
   const count = await tree.reapOrphanDsh('C:\\AurigaApp', {
     platform: 'win32',
@@ -285,8 +322,11 @@ test('ProcessTree.reapOrphanDsh terminates only orphan bundled DSH node under th
       killed.push(proc.pid);
     },
   });
-  assert.equal(count, 1);
-  assert.deepEqual(killed, [4001]);
+  assert.equal(count, 2);
+  assert.deepEqual(
+    killed.sort((a, b) => a - b),
+    [4001, 4006],
+  );
 });
 
 test('assertNTFS rejects definitive reparse point immediately without retry or PowerShell fallback', () => {
@@ -425,7 +465,7 @@ test('ProcessTree.reapOrphanDsh matches Linux bundled node path and cmdline mark
       parent: process.pid,
       createdAt: '2026-12-08T00:00:00.000Z',
       executable: '/opt/auriga/versions/v1/upstream/node/bin/node',
-      // No cmdline and parent is launcher → must not kill.
+      commandLine: '', // unavailable cmdline + launcher parent → must not kill
     },
   ]);
   const count = await tree.reapOrphanDsh('/opt/auriga', {
