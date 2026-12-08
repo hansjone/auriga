@@ -294,12 +294,15 @@ export function launchLogPath(dataHome) {
 }
 
 function logStat(file, expected) {
-  const info = checkedLocalStat(file, expected);
+  // On Windows both the active file and the rotated file can have distinct
+  // 64-bit NTFS identities that round to the same JavaScript number.
+  const info = checkedLocalStat(file, expected, { bigint: true });
   if (
     info &&
     (!info.isFile() ||
-      info.nlink !== 1 ||
-      (POSIX && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0)))
+      info.nlink !== 1n ||
+      (POSIX &&
+        (info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n) !== 0n)))
   )
     throw new Error('unsafe launch log');
   return info;
@@ -308,11 +311,11 @@ function logStat(file, expected) {
 function checkedHandle(file, flags, action, expected) {
   const fd = openSync(file, flags | NO_FOLLOW, 0o600);
   try {
-    const info = fstatSync(fd);
+    const info = fstatSync(fd, { bigint: true });
     const current = logStat(file, expected);
-    if (!sameFileIdentity(info, current) || info.nlink !== 1)
+    if (!sameFileIdentity(info, current) || info.nlink !== 1n)
       throw new Error('launch log changed');
-    if (POSIX && flags & constants.O_EXCL && (info.mode & 0o777) !== 0o600)
+    if (POSIX && flags & constants.O_EXCL && (info.mode & 0o777n) !== 0o600n)
       fchmodSync(fd, 0o600);
     return action(fd, info);
   } finally {
@@ -440,7 +443,7 @@ function readLaunchCounter(file, expected) {
     constants.O_RDONLY,
     (fd, { size }) => {
       if (!size || size > MAX_COUNTER_BYTES) return undefined;
-      const text = readBytes(fd, size, 0).toString('utf8');
+      const text = readBytes(fd, Number(size), 0).toString('utf8');
       let value;
       try {
         value = JSON.parse(text);
@@ -521,19 +524,20 @@ function appendRecord(file, record) {
       unlinkSync(backup);
       previous = undefined;
     }
-    if (current && current.size + bytes.length <= LAUNCH_LOG_MAX_BYTES) {
+    if (
+      current &&
+      Number(current.size) + bytes.length <= LAUNCH_LOG_MAX_BYTES
+    ) {
       const appended = checkedHandle(
         file,
         constants.O_RDWR | constants.O_APPEND,
         (fd, info) => {
+          const size = Number(info.size);
           const lastByte = Buffer.alloc(1, 10);
-          if (info.size && readSync(fd, lastByte, 0, 1, info.size - 1) !== 1)
+          if (size && readSync(fd, lastByte, 0, 1, size - 1) !== 1)
             throw new Error('launch log tail changed');
           const separator = lastByte[0] !== 10;
-          if (
-            info.size + bytes.length + Number(separator) >
-            LAUNCH_LOG_MAX_BYTES
-          )
+          if (size + bytes.length + Number(separator) > LAUNCH_LOG_MAX_BYTES)
             return false;
           guard();
           logStat(file, info);
@@ -728,8 +732,9 @@ function readLog(file, expected, limit, includeUnterminated = false) {
     file,
     constants.O_RDONLY,
     (fd, info) => {
-      const length = Math.min(info.size, limit);
-      const offset = info.size - length;
+      const size = Number(info.size);
+      const length = Math.min(size, limit);
+      const offset = size - length;
       const lines = readBytes(fd, length, offset).toString('utf8').split('\n');
       // The writer also reserves sequences from complete JSON at EOF: a
       // subsequent append may repair its missing final newline.

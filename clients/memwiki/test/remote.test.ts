@@ -53,13 +53,13 @@ async function fixture(t: TestContext, git = false) {
 test('identity verifies Ed25519 and enforces all signed fields and clock limits', async t => {
   const p = identity()
   assert.deepEqual(verifyIdentity(token(p), keys.publicKey), p)
-  const now = Math.floor(Date.now() / 1000)
+  const now = p.iat
   for (const [name, patch] of Object.entries({
     expired: { iat: now - 40, exp: now - 6 }, future: { iat: now + 6, exp: now + 36 },
     duration: { exp: now + 61 }, backwards: { exp: now }, instance: { inst: 'alice' },
     version: { v: 2 }, kind: { kind: 'unknown' }, src: { src: 'forged' }, roles: { roles: 'admin' },
     subject: { sub: '' }, name: { name: 1 }, newline: { name: 'Alice\nadmin' }, jti: { jti: '' }, integer: { iat: now + 0.5 },
-  })) await t.test(name, () => assert.throws(() => verifyIdentity(token({ ...p, ...patch } as TeamIdentity), keys.publicKey), /unauthorized/))
+  })) await t.test(name, () => assert.throws(() => verifyIdentity(token({ ...p, ...patch } as TeamIdentity), keys.publicKey, now), /unauthorized/))
   assert.throws(() => verifyIdentity(token(p, generateKeyPairSync('ed25519').privateKey), keys.publicKey), /unauthorized/)
   assert.throws(() => verifyIdentity(token(p).replace('v1.', 'v2.'), keys.publicKey), /unauthorized/)
   const parts = token(p).split('.')

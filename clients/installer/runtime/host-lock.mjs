@@ -193,9 +193,9 @@ export function assertLocalPath(path) {
 export const sameFileIdentity = (a, b) =>
   Boolean(a && b && a.dev === b.dev && a.ino === b.ino);
 
-export function checkedLocalStat(path, expected) {
+export function checkedLocalStat(path, expected, { bigint = false } = {}) {
   assertLocalPath(path);
-  const current = lstatSync(path, { throwIfNoEntry: false });
+  const current = lstatSync(path, { throwIfNoEntry: false, bigint });
   if (
     current?.isSymbolicLink() ||
     (expected && !sameFileIdentity(current, expected))
