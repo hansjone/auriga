@@ -577,12 +577,16 @@ describe('desktop bounded synchronization', () => {
         expect(catalog.snapshot?.installations.localResources).toEqual([
           native,
         ]);
-        expect(catalog.error).toBeTruthy();
-        expect(
-          catalog.stale || catalog.snapshot?.installations.cloudUnavailable,
-        ).toBeTruthy();
         if (mode === 'page') {
           expect(catalog.snapshot?.marketPage?.packages).toEqual([pack]);
+          expect(catalog.versionFailure).toMatchObject({ packageId: pack.id });
+          expect(catalog.error).toBeUndefined();
+          expect(catalog.stale).toBe(false);
+        } else {
+          expect(catalog.error).toBeTruthy();
+          expect(
+            catalog.stale || catalog.snapshot?.installations.cloudUnavailable,
+          ).toBeTruthy();
         }
         await expect(catalog.act(action, 'plugin')).resolves.toEqual({
           awaitingResult: true,

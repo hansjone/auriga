@@ -1055,6 +1055,10 @@ it.each(['skill', 'plugin'] as const)(
       { catalogSession: { ownerId: desktopOwner.ownerId } },
     );
     const action = w.get('.resource-card-action');
+    expect(w.get('.market-summary .resource-read-notice > span').text()).toBe(
+      'Local inventory available',
+    );
+    expect(w.find('.notice.resource-read-notice').exists()).toBe(false);
     expect(action.text()).toBe(
       kind === 'skill'
         ? 'Install · Same-name skill on this device'
@@ -1642,7 +1646,7 @@ it('keeps one inline market status during transport and cloud session failures',
     expect(w.get('.market-summary .market-status > span').text()).toBe(
       failure === 401
         ? 'Cloud session unavailable · Read-only'
-        : 'Platform unavailable · Read-only',
+        : 'Read-only cache',
     );
     expect(w.find('section > .notice').exists()).toBe(false);
     expect(w.element.shadowRoot?.activeElement).toBe(
@@ -1737,6 +1741,8 @@ it('keeps authenticated local resources when paginated selected version list ret
     { catalogSession },
   );
   expect(w.text()).toContain(f.pack.name);
+  await click(w, 'Details');
+  await click(w, 'Versions');
   failVersionList = true;
   const live = (
     AurigaTeamPanel as unknown as {
@@ -1757,12 +1763,290 @@ it('keeps authenticated local resources when paginated selected version list ret
     f.pack.id,
   ]);
   expect(w.text()).toContain(f.pack.name);
-  expect(
-    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
-  ).toBe(true);
+  expect(live!.stale).toBe(false);
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  expect(w.get('.resource-version-list [role="alert"]').text()).toBe(
+    'Could not load versions.',
+  );
+  failVersionList = false;
+  await w.get('.resource-version-read-error button').trigger('click');
+  await flushPromises();
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+  expect(w.find('.resource-version-row').exists()).toBe(true);
   await click(w, 'My resources');
   expect(w.text()).toContain(native.name);
   expect(w.text()).toContain('Installed · Disabled');
+});
+
+it('opens a package with an inline version error and retries without touching the market', async () => {
+  const f = desktopFixture();
+  let fail = true;
+  const w = await render(
+    'plugin',
+    async (path, init) =>
+      fail && path.includes('/versions?') ? json({}, 503) : f.fetch(path, init),
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'Details');
+  expect(
+    w.get('.resource-detail [role="tab"][aria-selected="true"]').text(),
+  ).toBe('Versions');
+  expect(w.get('.resource-version-read-error [role="alert"]').text()).toBe(
+    'Could not load versions.',
+  );
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  fail = false;
+  await click(w, 'Retry');
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+  expect(w.find('.resource-version-row').exists()).toBe(true);
+});
+
+it('does not redraw the market after leaving during diagnostics', async () => {
+  const f = desktopFixture();
+  let status = 200;
+  let holdInventory = false;
+  let releaseDoctor!: () => void;
+  let releaseInventory!: () => void;
+  const doctor = new Promise<void>((resolve) => {
+    releaseDoctor = resolve;
+  });
+  const inventory = new Promise<void>((resolve) => {
+    releaseInventory = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path === 'catalog/doctor') {
+        await doctor;
+        return json({});
+      }
+      if (path === 'catalog/installations') {
+        if (holdInventory) await inventory;
+        if (status !== 200) return json({}, status);
+      }
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  status = 503;
+  await click(w, 'Refresh');
+  await click(w, 'Diagnostics');
+  expect(w.find('.resource-doctor-panel').exists()).toBe(true);
+  status = 200;
+  holdInventory = true;
+  await click(w, 'My resources');
+  releaseDoctor();
+  await flushPromises();
+  expect(w.find('.market-chrome, .resource-doctor-panel').exists()).toBe(false);
+  releaseInventory();
+  await flushPromises();
+});
+
+it('keeps the managed detail open when refreshing its versions fails', async () => {
+  const f = fixture('plugin');
+  const pack = {
+    ...f.pack,
+    market: { version: '1.0.0', starred: false, starCount: 0, tags: [] },
+  };
+  let fail = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (fail && path.includes('/versions?')) return json({}, 503);
+      if (path.endsWith('/star')) return json({ starred: true, starCount: 1 });
+      if (path.startsWith('catalog/packages?') && !path.includes('kind=skill'))
+        return json({ items: [pack], total: 1 });
+      return f.fetch(path, init);
+    },
+    { mode: 'managed' },
+  );
+  await click(w, 'Details');
+  await click(w, 'Versions');
+  fail = true;
+  await click(w, 'Like');
+  expect(w.find('.resource-detail').exists()).toBe(true);
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  expect(w.get('.resource-version-read-error [role="alert"]').text()).toBe(
+    'Could not load versions.',
+  );
+  expect(w.find('.resource-version-row').exists()).toBe(true);
+  fail = false;
+  await w.get('.resource-version-read-error button').trigger('click');
+  await flushPromises();
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+});
+
+it('preserves visible versions when loading the next page fails and retries that page', async () => {
+  const f = desktopFixture();
+  let fail = true;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.includes('&cursor=next'))
+        return fail
+          ? json({}, 503)
+          : json({ items: [{ ...f.version, id: id(98), version: '0.9.0' }] });
+      if (path.includes('/versions?'))
+        return json({ items: [f.version], nextCursor: 'next' });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'Details');
+  await click(w, 'Versions');
+  await click(w, 'More versions');
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  expect(w.find('.resource-version-read-error').exists()).toBe(true);
+  expect(w.findAll('.resource-version-row')).toHaveLength(1);
+  fail = false;
+  await w.get('.resource-version-read-error button').trigger('click');
+  await flushPromises();
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+  expect(w.findAll('.resource-version-row')).toHaveLength(2);
+});
+
+it('ignores a late version page after the desktop session is suspended', async () => {
+  const f = desktopFixture();
+  const scope = { ownerId: desktopOwner.ownerId };
+  let reply!: (response: Response) => void;
+  const latePage = new Promise<Response>((resolve) => {
+    reply = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.includes('&cursor=next')) return latePage;
+      if (path.includes('/versions?'))
+        return json({ items: [f.version], nextCursor: 'next' });
+      return f.fetch(path, init);
+    },
+    { catalogSession: scope },
+  );
+  await click(w, 'Details');
+  await click(w, 'Versions');
+  await click(w, 'More versions');
+  AurigaTeamPanel.suspendCatalog(scope);
+  reply(json({ items: [{ ...f.version, id: id(98), version: '0.9.0' }] }));
+  await flushPromises();
+  expect(w.findAll('.resource-version-row')).toHaveLength(1);
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+});
+
+it.each(['open', 'retry'])(
+  'clears managed results on version access denial during %s',
+  async (stage) => {
+    const f = fixture('plugin');
+    let response = stage === 'open' ? 403 : 503;
+    const w = await render(
+      'plugin',
+      async (path, init) =>
+        path.includes('/versions?') ? json({}, response) : f.fetch(path, init),
+      { mode: 'managed' },
+    );
+    await click(w, 'Details');
+    if (stage === 'retry') {
+      expect(w.find('.resource-version-read-error').exists()).toBe(true);
+      response = 403;
+      await w.get('.resource-version-read-error button').trigger('click');
+      await flushPromises();
+    }
+    expect(w.find('.resource-detail, .resource-card').exists()).toBe(false);
+    expect(w.find('.resource-operation-notice [role="alert"]').exists()).toBe(
+      true,
+    );
+  },
+);
+
+it('keeps filters enabled during the desktop read after a successful like', async () => {
+  const f = desktopFixture();
+  const pack = {
+    ...f.pack,
+    market: { version: '1.0.0', starred: false, starCount: 0, tags: [] },
+  };
+  let starred = false;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.endsWith('/star')) {
+        starred = true;
+        return json({ starred: true, starCount: 1 });
+      }
+      if (
+        path.startsWith('catalog/packages?') &&
+        !path.includes('kind=skill')
+      ) {
+        if (starred) await waiting;
+        return json({ items: [pack], total: 1 });
+      }
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  try {
+    await click(w, 'Like');
+    expect(w.find('.resource-refresh.is-loading').exists()).toBe(true);
+    expect(w.get('.resource-star').element.disabled).toBe(false);
+    expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(false);
+    expect(w.get('.market-kind-filter').element.disabled).toBe(false);
+  } finally {
+    release();
+    await flushPromises();
+  }
+});
+
+it('dismisses operation errors on close, timeout, navigation and refresh', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const f = desktopFixture();
+    const pack = {
+      ...f.pack,
+      market: { version: '1.0.0', starred: false, starCount: 0, tags: [] },
+    };
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (path.endsWith('/star')) return json({}, 503);
+        if (
+          path.startsWith('catalog/packages?') &&
+          !path.includes('kind=skill')
+        )
+          return json({ items: [pack], total: 1 });
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    const notice = '.resource-operation-notice';
+    const show = async () => {
+      await w.get('.resource-star').trigger('click');
+      await flushPromises();
+      expect(w.find(`${notice} [role="alert"]`).exists()).toBe(true);
+    };
+    await show();
+    await click(w, 'Dismiss notice');
+    expect(w.find(notice).exists()).toBe(false);
+    await show();
+    await vi.advanceTimersByTimeAsync(4499);
+    expect(w.find(notice).exists()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(w.find(notice).exists()).toBe(false);
+    await show();
+    await click(w, 'Details');
+    expect(w.find(notice).exists()).toBe(false);
+    await w.get('.resource-detail-back').trigger('click');
+    await show();
+    await click(w, 'My resources');
+    await click(w, 'Resource market');
+    expect(w.find(notice).exists()).toBe(false);
+    await show();
+    await click(w, 'Refresh');
+    expect(w.find(notice).exists()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps the old desktop snapshot until a manual refresh completes and retains it on temporary failure', async () => {
@@ -1815,18 +2099,29 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
     expect(w.get('[role="alert"]').text()).toContain(
       'last successfully loaded results',
     );
+    expect(w.get('.market-summary .resource-read-notice > span').text()).toBe(
+      'Read-only cache',
+    );
+    expect(w.find('.notice.resource-read-notice').exists()).toBe(false);
     expect(
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(true);
     const status = '[data-menu="status"] > button';
     expect(w.get(status).element.disabled).toBe(false);
-    expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(true);
+    expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(false);
     await w.get(status).trigger('click');
     expect(
       w.get('[role="option"][aria-selected="true"]').element.disabled,
     ).toBe(false);
     await w.get('[role="option"][aria-selected="true"]').trigger('click');
   }
+  await click(w, 'Diagnostics');
+  expect(w.get('.resource-doctor-panel [data-catalog-read-error]').text()).toBe(
+    w
+      .get('.market-summary .resource-read-notice')
+      .element.getAttribute('title'),
+  );
+  await w.get('.resource-sync-diagnostics').trigger('click');
   failingPath = '';
   transportLost = true;
   await click(w, 'Retry refresh');
@@ -1919,7 +2214,10 @@ it('preserves card nodes and focus through an unchanged background refresh', asy
   pause = true;
   await click(w, 'Refresh');
   expect(w.get('.cards').element).toBe(cards);
-  expect(action.disabled).toBe(true);
+  expect(action.disabled).toBe(false);
+  expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(false);
+  expect(w.get('.resource-card-detail-btn').element.disabled).toBe(false);
+  expect(w.find('.resource-refresh.is-loading').exists()).toBe(true);
   release!();
   await flushPromises();
   expect(w.get('.cards').element).toBe(cards);
@@ -1948,8 +2246,10 @@ it('retains the complete market read-only when background reconciliation is busy
   await click(w, 'Refresh');
   expect(w.get('.cards').element).toBe(cards);
   expect(w.text()).toContain(f.pack.name);
-  expect(w.find('.resource-read-notice').exists()).toBe(false);
-  expect(w.text()).not.toContain('Wait a moment');
+  expect(w.get('.market-summary .resource-read-notice > span').text()).toBe(
+    'Host busy',
+  );
+  expect(w.find('.notice.resource-read-notice').exists()).toBe(false);
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
@@ -1977,8 +2277,7 @@ it('offers a working retry after background busy recovery is exhausted', async (
     await vi.advanceTimersByTimeAsync(301000);
     await flushPromises();
     expect(w.get('.cards').element).toBe(cards);
-    expect(w.find('.resource-read-notice').exists()).toBe(false);
-    const retry = w.get('button.resource-refresh');
+    const retry = w.get('.market-summary .resource-read-notice button');
     expect((retry.element as HTMLButtonElement).disabled).toBe(false);
     busy = false;
     await retry.trigger('click');

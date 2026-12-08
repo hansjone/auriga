@@ -114,7 +114,22 @@ export class SkillPanel {
     kind: 'plugin' | 'skill';
   };
   private skillInstallRequest?: string;
-  private notice = '';
+  private noticeText = '';
+  private noticeTimer?: ReturnType<typeof setTimeout>;
+  private get notice() {
+    return this.noticeText;
+  }
+  private set notice(message: string) {
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = undefined;
+    this.noticeText = this.paused && !this.confirmation ? '' : message;
+    if (this.noticeText && !this.confirmation)
+      this.noticeTimer = setTimeout(() => this.dismissNotice(), 4500);
+  }
+  private dismissNotice() {
+    this.notice = '';
+    this.root.querySelector('.resource-operation-notice')?.remove();
+  }
   private failed = false;
   private doctorOpen = false;
   private doctorLoading = false;
@@ -220,12 +235,15 @@ export class SkillPanel {
   }
   pause() {
     this.paused = true;
+    if (!this.confirmation) this.dismissNotice();
+    this.detailRequest++;
     this.closeMarketMenu();
   }
   resume() {
     if (!this.paused) return;
     this.paused = false;
     if (this.desktop) this.syncDesktop();
+    if (this.doctorOpen) this.render();
     const scroll = this.root.querySelector('.cards, .resource-detail');
     if (scroll && this.scrollPosition?.key === this.scrollKey)
       scroll.scrollTop = this.scrollPosition.top;
@@ -241,6 +259,8 @@ export class SkillPanel {
     document.removeEventListener('visibilitychange', this.checkNativeChanges);
     document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
     this.desktop?.listeners.delete(this.syncDesktop);
+    this.dismissNotice();
+    this.detailRequest++;
     this.closeMarketMenu(false);
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.keyHandler) {
@@ -286,12 +306,10 @@ export class SkillPanel {
   }
 
   private desktopView?: readonly unknown[];
-  private renderedWithReadFence = false;
   private listReading = false;
   private get kindNavigationBlocked() {
     return (this.busy && !this.listReading) || this.desktop?.mutating === true;
   }
-  private refreshDisabled = new Map<HTMLButtonElement, boolean>();
 
   private syncDesktop = () => {
     if (this.paused) return;
@@ -304,37 +322,19 @@ export class SkillPanel {
       desktop.nativeInventory,
       !this.mine && !snapshot && desktop.pageFor(this.marketQuery()),
       this.selected && desktop.versions.get(this.selected.id),
+      this.selected && desktop.versionFailure,
       desktop.pendingPluginResult,
       desktop.mutating,
+      desktop.stale,
       marketQueryKey(this.marketQuery()),
     ];
     if (
       this.desktopView &&
       view.every((value, i) => value === this.desktopView![i])
     ) {
-      // Loading alone must not remount cards/details or lose focus/scroll.
-      // Still fence writes while a fresh authorization snapshot is being read.
+      // A read with a usable snapshot only updates the refresh indicator.
       const previousError = this.desktopError;
       this.desktopError = desktop.error;
-      if (desktop.stale) this.confirmation = undefined;
-      if (desktop.loading || desktop.stale) {
-        for (const button of this.root.querySelectorAll<HTMLButtonElement>(
-          'button:not(.market-kind-filter, [data-menu="status"] button)',
-        )) {
-          if (!this.refreshDisabled.has(button))
-            this.refreshDisabled.set(button, button.disabled);
-          button.disabled = true;
-        }
-      } else if (this.renderedWithReadFence) {
-        // Controls created while loading have no pre-refresh disabled state.
-        // Recompute permissions rather than restoring their temporary fence.
-        this.refreshDisabled.clear();
-        this.render();
-      } else {
-        for (const [button, disabled] of this.refreshDisabled)
-          button.disabled = disabled;
-        this.refreshDisabled.clear();
-      }
       this.syncReadNotice();
       this.syncPluginProgress();
       if (
@@ -350,7 +350,7 @@ export class SkillPanel {
         'button.resource-refresh',
       );
       if (headerRefresh) this.syncRefreshButton(headerRefresh);
-      this.root.setAttribute('aria-busy', String(this.pending));
+      this.syncBusyState();
       if (
         !this.mine &&
         snapshot?.marketPage &&
@@ -363,7 +363,6 @@ export class SkillPanel {
       return;
     }
     this.desktopView = view;
-    this.refreshDisabled.clear();
     const page = this.mine ? undefined : desktop.pageFor(this.marketQuery());
     if (this.mine) {
       const listing = snapshot?.market[this.kind];
@@ -401,7 +400,10 @@ export class SkillPanel {
       this.versions = details?.items ?? [];
       this.versionCursor = details?.nextCursor;
     }
-    if (desktop.stale || !snapshot) this.confirmation = undefined;
+    if ((desktop.stale || !snapshot) && this.confirmation) {
+      this.confirmation = undefined;
+      this.dismissNotice();
+    }
     const needsAuth =
       desktop.error !== this.desktopError &&
       catalogStatus(desktop.error) === 401;
@@ -423,8 +425,14 @@ export class SkillPanel {
   private get pending() {
     return (
       this.busy ||
-      this.desktop?.loading === true ||
+      (this.desktop?.loading === true && !this.desktop.snapshot) ||
       this.desktop?.mutating === true
+    );
+  }
+  private syncBusyState() {
+    this.root.setAttribute(
+      'aria-busy',
+      String(this.pending || this.desktop?.loading === true),
     );
   }
   present(context: PanelContext, render = true) {
@@ -688,27 +696,29 @@ export class SkillPanel {
 
   private async loadDoctor() {
     if (!this.desktop || this.doctorLoading) return;
+    const signal = this.controller?.signal;
     this.doctorLoading = true;
     this.doctorError = '';
     this.render();
     try {
       this.doctorData = (await this.desktop.fetchDoctor(
-        this.controller?.signal,
+        signal,
       )) as typeof this.doctorData;
     } catch (error) {
       this.doctorError = resourceErrorMessage(error, !this.zh);
     } finally {
       this.doctorLoading = false;
-      this.render();
+      if (!signal?.aborted && !this.paused) this.render();
     }
   }
 
   private async triggerRepair(action: ResourceRepairAction) {
     if (!this.desktop) return;
+    const signal = this.controller?.signal;
     this.repairNotice = this.text('正在执行修复…', 'Running repair…');
     this.render();
     try {
-      const res = await this.desktop.runRepair(action, this.controller?.signal);
+      const res = await this.desktop.runRepair(action, signal);
       this.repairNotice = res?.changed
         ? this.text(
             '修复完成，正在刷新状态。',
@@ -718,11 +728,12 @@ export class SkillPanel {
             '检查完成，无需清理或当前锁仍活跃。',
             'Check complete; nothing stale to clean.',
           );
-      if (this.doctorOpen) void this.loadDoctor();
+      if (this.doctorOpen && !signal?.aborted && !this.paused)
+        void this.loadDoctor();
     } catch (error) {
       this.repairNotice = resourceErrorMessage(error, !this.zh);
     } finally {
-      this.render();
+      if (!signal?.aborted && !this.paused) this.render();
     }
   }
 
@@ -769,6 +780,9 @@ export class SkillPanel {
     headActions.append(reload, exportBtn, closeBtn);
     head.append(headActions);
     panel.append(head);
+    const readError = element('p', undefined, 'muted');
+    readError.dataset.catalogReadError = '';
+    panel.append(readError);
     if (this.repairNotice)
       panel.append(element('p', this.repairNotice, 'notice'));
     if (this.doctorLoading) {
@@ -1107,23 +1121,7 @@ export class SkillPanel {
     try {
       await work();
     } catch (error) {
-      if (this.epoch === epoch) {
-        if (
-          this.desktop &&
-          this.desktop.error !== error &&
-          isCatalogAccessError(error)
-        )
-          this.desktop.rejectAccess(error);
-        this.failed = true;
-        if (!this.desktop) {
-          this.packages = [];
-          this.versions = [];
-          this.selected = undefined;
-          this.replaceRows([]);
-          this.summaries.clear();
-        }
-        this.notice = this.errorMessage(error);
-      }
+      if (this.epoch === epoch) this.reportRunFailure(error);
     } finally {
       if (this.epoch === epoch) {
         this.busy = false;
@@ -1131,11 +1129,34 @@ export class SkillPanel {
       }
     }
   }
+  private reportRunFailure(error: unknown) {
+    if (
+      this.desktop &&
+      this.desktop.error !== error &&
+      isCatalogAccessError(error)
+    )
+      this.desktop.rejectAccess(error);
+    this.failed = true;
+    if (!this.desktop) {
+      this.packages = [];
+      this.versions = [];
+      this.selected = undefined;
+      this.replaceRows([]);
+      this.summaries.clear();
+    }
+    this.notice = this.errorMessage(error);
+  }
   private async load(options?: { force?: boolean }) {
+    this.dismissNotice();
+    this.detailRequest++;
+    this.detailVersionError = undefined;
+    this.failedVersionCursor = undefined;
     if (this.desktop) {
-      this.notice = '';
+      if (this.confirmation) {
+        this.confirmation = undefined;
+        this.render();
+      }
       this.failed = false;
-      this.confirmation = undefined;
       if (this.mine) await this.desktop.refreshMine(this.selected);
       else {
         await this.desktop.refresh(
@@ -1229,20 +1250,21 @@ export class SkillPanel {
             }),
           );
         }
-        if (this.selected) {
-          const detail = await this.request(
-            'packages/' + this.selected.id + '/versions?limit=200',
-          );
-          if (
-            !Array.isArray(detail.items) ||
-            detail.items.some(
-              (v: Version) =>
-                v.kind !== this.selected!.kind ||
-                v.packageId !== this.selected!.id,
-            )
-          )
-            throw new Error('invalid');
-          if (epoch === this.epoch) this.versions = detail.items;
+        const selected = this.selected;
+        if (selected) {
+          const current = () =>
+            epoch === this.epoch && this.selected?.id === selected.id;
+          try {
+            const detail = await this.readDetailVersions(selected);
+            if (current()) {
+              this.versions = detail.items;
+              this.versionCursor = detail.nextCursor;
+            }
+          } catch (error) {
+            if (!current()) return;
+            if (isCatalogAccessError(error)) throw error;
+            this.detailVersionError = this.errorMessage(error);
+          }
         }
       }
     }, true);
@@ -1268,6 +1290,7 @@ export class SkillPanel {
     return (
       (!!this.desktop && !this.desktop.snapshot) ||
       this.desktop?.stale === true ||
+      this.desktop?.mutating === true ||
       this.hostBusy ||
       this.desktop?.snapshot?.installations.cloudUnavailable === true
     );
@@ -1275,88 +1298,151 @@ export class SkillPanel {
   private get detailBlocked() {
     return !!this.desktop && !this.desktop.snapshot;
   }
+  private detailRequest = 0;
+  private detailVersionError?: string;
+  private failedVersionCursor?: string;
   private async open(pack: Package) {
     if (this.detailBlocked) return;
+    this.dismissNotice();
+    const request = ++this.detailRequest;
     const marketKey = marketQueryKey(this.marketQuery());
     const cached = this.desktop?.versions.get(pack.id);
-    if (cached || this.actionsBlocked) {
-      // Cached or offline detail opens immediately so users can inspect overview
-      // and local native plugin status even while cloud actions are blocked.
+    const current = () =>
+      request === this.detailRequest &&
+      !this.controller?.signal.aborted &&
+      !this.detailBlocked &&
+      this.packages.some((item) => item.id === pack.id) &&
+      marketKey === marketQueryKey(this.marketQuery());
+    const show = (page?: { items: Version[]; nextCursor?: string }) => {
       this.pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
       this.expandedVersionIds = new Set();
-      this.versions = cached?.items ?? [];
-      this.versionCursor = cached?.nextCursor;
-      const openInstalled = this.installation(pack.id);
+      this.versions = page?.items ?? [];
+      this.versionCursor = page?.nextCursor;
+      const installed = this.installation(pack.id);
       this.resetNativeBundleState();
-      this.detailTab = this.hasNativeStatusTab(pack, openInstalled)
-        ? 'status'
-        : 'overview';
+      this.detailTab = this.detailVersionError
+        ? 'versions'
+        : this.hasNativeStatusTab(pack, installed)
+          ? 'status'
+          : 'overview';
       if (this.detailTab === 'status') {
-        const pkgName = this.pluginPackageName(pack, openInstalled);
+        const pkgName = this.pluginPackageName(pack, installed);
         if (pkgName) void this.loadNativeBundle(pkgName);
       }
+    };
+    this.detailVersionError = undefined;
+    this.failedVersionCursor = undefined;
+    const opened = !!cached || this.actionsBlocked;
+    if (opened) {
+      show(cached);
       this.render();
-      if (this.actionsBlocked || !this.desktop) return;
-      try {
-        const value = await this.desktop.versionsFor(
-          pack,
-          this.controller!.signal,
-        );
-        if (
-          !Array.isArray(value.items) ||
-          value.items.some(
-            (v: Version) => v.kind !== pack.kind || v.packageId !== pack.id,
-          )
-        )
-          return;
-        if (
-          this.selected?.id !== pack.id ||
-          marketKey !== marketQueryKey(this.marketQuery())
-        )
-          return;
-        this.versions = value.items;
-        this.versionCursor = value.nextCursor;
-        this.render();
-      } catch {
-        /* Keep cached versions visible on transient errors. */
-      }
-      return;
+      if (this.actionsBlocked) return;
     }
-    await this.run(async () => {
-      const value = this.desktop
-        ? await this.desktop.versionsFor(pack, this.controller!.signal)
-        : await this.request(
-            'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200',
-          );
+    try {
+      const page = await this.readDetailVersions(pack);
+      if (!current()) return;
+      if (opened) {
+        this.versions = page.items;
+        this.versionCursor = page.nextCursor;
+      } else show(page);
+    } catch (error) {
       if (
-        !Array.isArray(value.items) ||
-        value.items.some(
-          (v: Version) => v.kind !== pack.kind || v.packageId !== pack.id,
-        )
+        !current() ||
+        (error instanceof DOMException && error.name === 'AbortError')
       )
-        throw new Error('invalid');
-      if (marketKey !== marketQueryKey(this.marketQuery())) return;
-      this.pendingListScroll =
-        this.root.querySelector('.cards')?.scrollTop ?? 0;
-      this.selected = pack;
-      this.expandedVersionIds = new Set();
-      this.versions = value.items;
-      this.versionCursor = value.nextCursor;
-      const uncachedInstalled = this.installation(pack.id);
-      this.resetNativeBundleState();
-      this.detailTab = this.hasNativeStatusTab(pack, uncachedInstalled)
-        ? 'status'
-        : 'overview';
-      if (this.detailTab === 'status') {
-        const pkgName = this.pluginPackageName(pack, uncachedInstalled);
-        if (pkgName) void this.loadNativeBundle(pkgName);
+        return;
+      if (this.rejectDetailAccess(error)) {
+        return;
       }
-    });
+      this.detailVersionError = this.errorMessage(error);
+      if (!opened) show();
+    }
+    this.render();
+  }
+
+  private async readDetailVersions(
+    pack: Package,
+    cursor?: string,
+  ): Promise<{ items: Version[]; nextCursor?: string }> {
+    const path =
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
+    const value = this.desktop
+      ? await this.desktop.versionsFor(pack, this.controller!.signal, cursor)
+      : await this.request(
+          cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
+        );
+    if (
+      !Array.isArray(value.items) ||
+      value.items.some(
+        (v: Version) => v.kind !== pack.kind || v.packageId !== pack.id,
+      )
+    )
+      throw new Error('invalid');
+    return value;
+  }
+
+  private rejectDetailAccess(error: unknown) {
+    if (!isCatalogAccessError(error)) return false;
+    if (this.desktop) this.desktop.rejectAccess(error);
+    else {
+      this.reportRunFailure(error);
+      this.render();
+    }
+    return true;
+  }
+
+  private async loadDetailVersions(
+    pack: Package,
+    button: HTMLButtonElement,
+    cursor?: string,
+  ) {
+    const request = ++this.detailRequest;
+    const current = () =>
+      request === this.detailRequest &&
+      !this.controller?.signal.aborted &&
+      !this.desktop?.stale &&
+      this.selected?.id === pack.id;
+    button.disabled = true;
+    try {
+      const page = await this.readDetailVersions(pack, cursor);
+      if (!current()) return;
+      if (cursor) {
+        const merged = [...this.versions, ...page.items];
+        if (
+          page.items.length > 200 ||
+          (pack.kind === 'skill' && page.nextCursor === cursor) ||
+          new Set(merged.map((version) => version.id)).size !== merged.length
+        )
+          throw new Error('invalid');
+        this.versions = merged;
+        this.desktop?.versions.set(pack.id, {
+          items: merged,
+          nextCursor: page.nextCursor || undefined,
+        });
+      } else this.versions = page.items;
+      this.versionCursor = page.nextCursor || undefined;
+      this.detailVersionError = undefined;
+      this.failedVersionCursor = undefined;
+    } catch (error) {
+      if (
+        !current() ||
+        (error instanceof DOMException && error.name === 'AbortError')
+      )
+        return;
+      if (this.rejectDetailAccess(error)) return;
+      this.detailVersionError = this.errorMessage(error);
+      this.failedVersionCursor = cursor;
+    }
+    this.render();
   }
 
   private backToMarket() {
+    this.dismissNotice();
+    this.detailRequest++;
+    this.detailVersionError = undefined;
+    this.failedVersionCursor = undefined;
     const packageId = this.selected?.id;
     this.selected = undefined;
     this.versions = [];
@@ -1489,39 +1575,6 @@ export class SkillPanel {
         this.skillInstallRequest = undefined;
         if (!this.controller?.signal.aborted) this.render();
       }
-    });
-  }
-  private moreVersions() {
-    if (this.actionsBlocked || !this.selected || !this.versionCursor) return;
-    const pack = this.selected,
-      cursor = this.versionCursor;
-    void this.run(async () => {
-      const value = await this.request(
-        'packages/' +
-          pack.id +
-          '/versions?limit=200&cursor=' +
-          encodeURIComponent(cursor),
-      );
-      if (
-        !Array.isArray(value.items) ||
-        value.items.length > 200 ||
-        value.items.some(
-          (v: Version) => v.kind !== pack.kind || v.packageId !== pack.id,
-        ) ||
-        (pack.kind === 'skill' &&
-          value.nextCursor &&
-          value.nextCursor === cursor)
-      )
-        throw new Error('invalid');
-      const merged = [...this.versions, ...value.items];
-      if (new Set(merged.map((v) => v.id)).size !== merged.length)
-        throw new Error('invalid');
-      this.versions = merged;
-      this.versionCursor = value.nextCursor || undefined;
-      this.desktop?.versions.set(pack.id, {
-        items: merged,
-        nextCursor: this.versionCursor,
-      });
     });
   }
   private observe(row: Installation) {
@@ -1885,7 +1938,7 @@ export class SkillPanel {
           this.page = 1;
           void this.load();
         },
-        this.pending || this.desktop?.stale === true,
+        this.kindNavigationBlocked,
       ),
     ];
   }
@@ -1923,7 +1976,7 @@ export class SkillPanel {
   }
 
   private syncRefreshButton(button: HTMLButtonElement) {
-    button.disabled = this.pending;
+    button.disabled = this.pending || this.desktop?.loading === true;
     button.classList.toggle('is-loading', this.desktop?.loading ?? this.busy);
   }
 
@@ -2134,8 +2187,25 @@ export class SkillPanel {
       document.createTextNode(String(market.starCount)),
     );
     button.onclick = () => {
-      if (this.desktop) {
-        void this.desktop.star(pack, this.selected).catch(() => undefined);
+      const desktop = this.desktop;
+      if (desktop) {
+        if (this.pending || this.actionsBlocked) return;
+        this.dismissNotice();
+        const request = this.detailRequest;
+        const detailTab = this.detailTab;
+        void desktop.star(pack, this.selected).catch((error: unknown) => {
+          if (
+            this.paused ||
+            this.controller?.signal.aborted ||
+            request !== this.detailRequest ||
+            detailTab !== this.detailTab ||
+            isCatalogAccessError(error)
+          )
+            return;
+          this.failed = true;
+          this.notice = this.errorMessage(error);
+          this.renderOperationNotice();
+        });
         return;
       }
       void this.run(async () => {
@@ -2656,14 +2726,14 @@ export class SkillPanel {
 
   private syncReadNotice() {
     const busyError =
-      this.desktopError instanceof ResourceDiagnosticError &&
-      this.desktopError.reason === 'host_busy';
+      this.desktop?.syncReason === 'host_busy' ||
+      (this.desktopError instanceof ResourceDiagnosticError &&
+        this.desktopError.reason === 'host_busy');
     const nativeWhileBusy =
       this.desktop?.syncReason === 'host_busy' &&
       !!this.desktop.nativeInventory?.localInventory;
     const showingStale =
-      !nativeWhileBusy &&
-      this.actionsBlocked &&
+      this.desktop?.stale === true &&
       (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
     const cloudOffline =
       this.desktop?.snapshot?.installations.cloudUnavailable ||
@@ -2672,24 +2742,56 @@ export class SkillPanel {
       this.desktopError instanceof ResourceDiagnosticError
         ? this.desktopError.reason
         : undefined;
-    // Background reconciliation is silent. The ordinary refresh control stays
-    // available after retries are exhausted; unrelated errors remain visible.
-    const quietBusy = busyError && this.desktop?.stale === true;
     const cloudSessionUnavailable = this.cloudSessionUnavailable(
       this.desktopError,
     );
+    const compact = this.compactMarketStatus;
+    // Outside the market, native inventory already explains a busy host.
+    const quietBusy = !compact && busyError && this.desktop?.stale === true;
+    const message = nativeWhileBusy
+      ? this.text(
+          '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
+          'Local inventory is visible. Resource changes are unavailable until shared resource synchronization completes.',
+        )
+      : this.desktopError && !quietBusy
+        ? this.errorMessage(this.desktopError)
+        : compact && cloudOffline
+          ? this.text(
+              '平台暂不可用，联网后请刷新。',
+              'Platform unavailable. Refresh when the connection returns.',
+            )
+          : compact && (busyError || this.hostBusy)
+            ? this.errorMessage(new ResourceDiagnosticError('host_busy'))
+            : undefined;
+    const details =
+      message && showingStale && !nativeWhileBusy
+        ? this.text(
+            '正在显示上次成功加载的结果，当前仅可查看。',
+            'Showing the last successfully loaded results in read-only mode.',
+          ) +
+          ' ' +
+          message
+        : message;
+    const diagnostics = this.root.querySelector<HTMLElement>(
+      '[data-catalog-read-error]',
+    );
+    if (diagnostics) {
+      diagnostics.textContent = details ?? '';
+      diagnostics.hidden = !details;
+    }
     let compactLabel: string | undefined;
-    if (
-      this.compactMarketStatus &&
-      (!this.notice ||
-        (cloudSessionUnavailable &&
-          this.notice === this.errorMessage(this.desktopError)))
-    ) {
+    if (compact && message) {
       if (cloudSessionUnavailable)
         compactLabel = this.text(
           '云端暂不可用 · 只读',
           'Cloud session unavailable · Read-only',
         );
+      else if (nativeWhileBusy || busyError || this.hostBusy)
+        compactLabel = nativeWhileBusy
+          ? this.text('可查看本机清单', 'Local inventory available')
+          : this.text('主机忙', 'Host busy');
+      else if (showingStale)
+        compactLabel = this.text('只读缓存', 'Read-only cache');
       else if (
         reason === 'platform_unreachable' ||
         (!this.desktopError && cloudOffline)
@@ -2697,94 +2799,96 @@ export class SkillPanel {
         compactLabel = this.actionsBlocked
           ? this.text('平台暂不可用 · 只读', 'Platform unavailable · Read-only')
           : this.text('共享状态待确认', 'Shared status unavailable');
+      else compactLabel = this.text('同步失败', 'Sync failed');
     }
-    // Include query + stale-presentation: the same transport error may switch
-    // between "no cached page for this query" and "showing last good page".
+    const retryable =
+      !cloudSessionUnavailable &&
+      (this.desktopError !== undefined ||
+        !!(compactLabel && (cloudOffline || busyError || this.hostBusy)));
+    const retryDisabled = this.pending || this.desktop?.loading === true;
+    const alert = !quietBusy && (this.desktopError !== undefined || busyError);
     const key = JSON.stringify([
-      busyError
-        ? 'host_busy'
-        : this.desktopError && this.errorMessage(this.desktopError),
-      this.notice,
+      details,
       compactLabel,
-      this.failed,
-      this.desktop?.stale,
-      showingStale,
-      nativeWhileBusy,
-      this.mine ? 'mine' : marketQueryKey(this.marketQuery()),
+      retryable,
+      alert,
       this.zh,
     ]);
-    const existing = this.root.querySelector('.resource-read-notice');
+    const existing = this.root.querySelector('.resource-sync-notice');
     if (key === this.readNoticeKey && existing) {
-      const retry = existing.querySelector('button');
-      if (retry) retry.disabled = this.pending;
+      const retry = existing.querySelector<HTMLButtonElement>(
+        '.resource-sync-retry',
+      );
+      if (retry) retry.disabled = retryDisabled;
+      existing
+        .querySelector('.resource-sync-diagnostics')
+        ?.setAttribute('aria-expanded', String(this.doctorOpen));
       return;
     }
     this.readNoticeKey = key;
     existing?.remove();
-    const failed = this.failed || this.desktopError !== undefined;
-    const message =
-      this.desktopError && !quietBusy
-        ? this.errorMessage(this.desktopError)
-        : compactLabel && cloudOffline
-          ? this.text(
-              '平台暂不可用，联网后请刷新。',
-              'Platform unavailable. Refresh when the connection returns.',
-            )
-          : this.notice ||
-            (nativeWhileBusy
-              ? this.text(
-                  '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
-                  'Local inventory is visible. Resource changes are unavailable until shared resource synchronization completes.',
-                )
-              : undefined);
-    if (message) {
-      const notice = element(
-        'div',
-        undefined,
-        compactLabel
-          ? 'market-status resource-read-notice'
-          : 'notice resource-read-notice',
-      );
-      const status = element(
-        'p',
-        showingStale
-          ? this.text(
-              '正在显示上次成功加载的结果，当前仅可查看。',
-              'Showing the last successfully loaded results in read-only mode.',
-            ) +
-              ' ' +
-              message
-          : message,
-      );
-      status.setAttribute(
-        'role',
-        this.failed || (failed && !quietBusy) ? 'alert' : 'status',
-      );
-      if (compactLabel) {
-        notice.title = status.textContent ?? '';
-        const label = element('span', compactLabel);
-        label.setAttribute('aria-hidden', 'true');
-        status.className = 'sr-only';
-        notice.append(label);
-      }
-      notice.append(status);
-      if (
-        !cloudSessionUnavailable &&
-        (this.desktopError !== undefined || (compactLabel && cloudOffline))
-      )
-        notice.append(
-          this.button(
-            this.text('重试刷新', 'Retry refresh'),
-            () => void this.load({ force: true }),
-          ),
-        );
-      if (compactLabel) this.marketCountEl?.parentElement?.append(notice);
-      else
-        this.root.insertBefore(
-          notice,
-          this.chromeEl?.nextSibling ?? this.root.firstChild,
-        );
+    if (!details) return;
+    const notice = element(
+      'div',
+      undefined,
+      (compactLabel ? 'market-status' : 'notice') +
+        ' resource-read-notice resource-sync-notice',
+    );
+    const status = element('p', details);
+    status.setAttribute('role', alert ? 'alert' : 'status');
+    if (compactLabel) {
+      notice.title = details;
+      const label = element('span', compactLabel);
+      label.setAttribute('aria-hidden', 'true');
+      status.className = 'sr-only';
+      notice.append(label);
     }
+    notice.append(status);
+    if (retryable) {
+      const retryLabel = this.text('重试刷新', 'Retry refresh');
+      const retry = this.button(
+        compactLabel ? this.text('重试', 'Retry') : retryLabel,
+        () => void this.load({ force: true }),
+        retryDisabled,
+      );
+      retry.setAttribute('aria-label', retryLabel);
+      retry.classList.add('resource-sync-retry');
+      notice.append(retry);
+    }
+    if (compactLabel && showingStale && !cloudSessionUnavailable) {
+      const diagnostics = this.button(this.text('诊断', 'Diagnostics'), () => {
+        this.doctorOpen = !this.doctorOpen;
+        if (this.doctorOpen) void this.loadDoctor();
+        else this.render();
+      });
+      diagnostics.classList.add('resource-sync-diagnostics');
+      diagnostics.setAttribute('aria-expanded', String(this.doctorOpen));
+      notice.append(diagnostics);
+    }
+    if (compactLabel) this.marketCountEl?.parentElement?.append(notice);
+    else
+      this.root.insertBefore(
+        notice,
+        this.chromeEl?.nextSibling ?? this.root.firstChild,
+      );
+  }
+
+  private renderOperationNotice() {
+    if (!this.notice || this.confirmation) return;
+    this.root.querySelector('.resource-operation-notice')?.remove();
+    const notice = element(
+      'div',
+      undefined,
+      'notice resource-read-notice resource-operation-notice',
+    );
+    const status = element('p', this.notice);
+    status.setAttribute('role', this.failed ? 'alert' : 'status');
+    const close = element('button', '×', 'resource-notice-close');
+    close.type = 'button';
+    close.setAttribute('aria-label', this.text('关闭提示', 'Dismiss notice'));
+    close.onclick = () => this.dismissNotice();
+    notice.append(status, close);
+    this.root.append(notice);
   }
 
   private defaultDetailVersion(pack: Package) {
@@ -3399,6 +3503,7 @@ export class SkillPanel {
       tab.textContent = this.text(zh, en);
       tab.onclick = () => {
         if (this.detailTab === id) return;
+        this.dismissNotice();
         this.detailTab = id;
         if (id === 'status' && pack) {
           const pkgName = this.pluginPackageName(pack, installed);
@@ -3601,6 +3706,30 @@ export class SkillPanel {
     const kind = this.resourceKind(pack);
     const list = element('div', undefined, 'resource-version-list');
     list.setAttribute('aria-label', this.text('版本记录', 'Version history'));
+    const refreshFailure = this.desktop?.versionFailure;
+    const versionError =
+      this.detailVersionError ??
+      (refreshFailure?.packageId === pack.id
+        ? this.errorMessage(refreshFailure.error)
+        : undefined);
+    if (versionError) {
+      const row = element('div', undefined, 'resource-version-read-error');
+      const message = element(
+        'p',
+        this.text('版本读取失败。', 'Could not load versions.'),
+        'muted',
+      );
+      message.title = versionError;
+      message.setAttribute('role', 'alert');
+      const retry = this.button(
+        this.text('重试', 'Retry'),
+        () =>
+          void this.loadDetailVersions(pack, retry, this.failedVersionCursor),
+        this.actionsBlocked,
+      );
+      row.append(message, retry);
+      list.append(row);
+    }
     const latest = pack.market?.version;
     for (const version of this.versions) {
       const expanded = this.expandedVersionIds.has(version.id);
@@ -3702,7 +3831,7 @@ export class SkillPanel {
       if (expanded) row.append(this.versionExpanded(pack, version));
       list.append(row);
     }
-    if (!this.versions.length && !this.pending)
+    if (!this.versions.length && !this.pending && !versionError)
       list.append(
         element(
           'p',
@@ -3713,14 +3842,15 @@ export class SkillPanel {
           'notice',
         ),
       );
-    if (this.versionCursor)
-      list.append(
-        this.button(
-          this.text('更多版本', 'More versions'),
-          () => this.moreVersions(),
-          this.actionsBlocked,
-        ),
+    const cursor = this.versionCursor;
+    if (cursor && !this.failedVersionCursor) {
+      const more = this.button(
+        this.text('更多版本', 'More versions'),
+        () => void this.loadDetailVersions(pack, more, cursor),
+        this.actionsBlocked,
       );
+      list.append(more);
+    }
     return list;
   }
 
@@ -4510,10 +4640,10 @@ export class SkillPanel {
   }
 
   render(focusPackageId?: string) {
-    this.renderedWithReadFence = !!(
-      this.desktop?.loading || this.desktop?.stale
-    );
     const marketList = !this.mine && !this.selected;
+    const listPending =
+      this.pending ||
+      (marketList && !this.packages.length && this.desktop?.loading === true);
     const detailScroll =
       this.root.querySelector('.resource-detail')?.scrollTop ?? 0;
     const rootNode = this.root.getRootNode();
@@ -4545,11 +4675,12 @@ export class SkillPanel {
       !!this.chromeEl &&
       this.chromeEl.parentElement === this.root;
     let preservedCards: Map<string, HTMLElement> | undefined;
+    let marketCards: HTMLElement | null = null;
     if (keepChrome) {
-      const existingCards = this.root.querySelector<HTMLElement>('.cards');
-      if (existingCards) {
+      marketCards = this.root.querySelector<HTMLElement>('.cards');
+      if (marketCards) {
         preservedCards = new Map();
-        for (const child of Array.from(existingCards.children)) {
+        for (const child of Array.from(marketCards.children)) {
           if (child instanceof HTMLElement && child.dataset.packageId)
             preservedCards.set(child.dataset.packageId, child);
         }
@@ -4575,10 +4706,10 @@ export class SkillPanel {
           this.searchInput.setSelectionRange(start, end);
       }
     }
-    this.root.setAttribute('aria-busy', String(this.pending));
+    this.syncBusyState();
     this.headerActions();
     const displayed = marketList ? this.displayedMarketPackages() : [];
-    this.syncReadNotice();
+    this.renderOperationNotice();
     if (
       this.desktop?.snapshot?.installations.cloudUnavailable &&
       !this.compactMarketStatus
@@ -4620,7 +4751,7 @@ export class SkillPanel {
           'notice',
         ),
       );
-    if (this.hostBusy)
+    if (this.hostBusy && !this.compactMarketStatus)
       this.root.append(
         element(
           'p',
@@ -4631,7 +4762,7 @@ export class SkillPanel {
           'notice',
         ),
       );
-    else if (this.pendingRestart)
+    else if (!this.hostBusy && this.pendingRestart)
       this.root.append(
         element(
           'p',
@@ -4654,16 +4785,18 @@ export class SkillPanel {
     if (this.doctorOpen && this.desktop) {
       this.root.append(this.renderDoctorPanel());
     }
+    this.syncReadNotice();
     if (this.confirmation) {
       const pending = this.confirmation;
       const confirmBar = element('div', undefined, 'card resource-confirm-bar');
       confirmBar.append(
         element(
           'p',
-          this.text(
-            '检测到同名或冲突版本，确认要继续安装此精确版本吗？',
-            'A conflicting name or version was detected. Install this exact version anyway?',
-          ),
+          this.notice ||
+            this.text(
+              '检测到同名或冲突版本，确认要继续安装此精确版本吗？',
+              'A conflicting name or version was detected. Install this exact version anyway?',
+            ),
           'notice',
         ),
       );
@@ -4699,7 +4832,8 @@ export class SkillPanel {
       if (detail) detail.scrollTop = detailScroll;
       this.syncPluginProgress();
     } else {
-      const cards = element('div', undefined, 'cards');
+      const cards = marketCards ?? element('div', undefined, 'cards');
+      cards.replaceChildren();
       const queryLower = this.search.trim().toLowerCase();
       const rawMyResources = this.mine ? this.myResources() : [];
       const sourceFilteredMine =
@@ -4971,7 +5105,7 @@ export class SkillPanel {
         for (const entry of myResources)
           cards.append(this.myResourceCard(entry));
       } else {
-        if (this.pending && !displayed.length && !message) {
+        if (listPending && !displayed.length && !message) {
           const status = element(
             'span',
             this.text('正在读取资源…', 'Loading resources…'),
@@ -4990,11 +5124,7 @@ export class SkillPanel {
             cards.append(tile);
           }
         }
-        if (
-          this.packages.length &&
-          !filteredDisplayed.length &&
-          !this.pending
-        ) {
+        if (this.packages.length && !filteredDisplayed.length && !listPending) {
           const notice = element(
             'p',
             this.text(
@@ -5025,9 +5155,9 @@ export class SkillPanel {
           const version = this.summaries.get(pack.id),
             row = this.installation(pack.id);
           const card = element('article', undefined, 'card resource-card');
-          card.tabIndex = this.actionsBlocked ? -1 : 0;
+          card.tabIndex = this.detailBlocked ? -1 : 0;
           card.dataset.packageId = pack.id;
-          if (this.actionsBlocked) card.setAttribute('aria-disabled', 'true');
+          if (this.detailBlocked) card.setAttribute('aria-disabled', 'true');
           const locale = this.zh ? 'zh-CN' : 'en';
           const title = marketTitle(pack, locale);
           card.setAttribute(
@@ -5175,7 +5305,7 @@ export class SkillPanel {
       if (
         !(this.mine ? myResources : this.packages).length &&
         !localUnknown &&
-        !this.pending &&
+        !listPending &&
         !message &&
         !(this.mine && this.desktop?.snapshot?.installations.cloudUnavailable)
       ) {

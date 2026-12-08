@@ -457,6 +457,7 @@ type RefreshOptions = {
 export class DesktopCatalog {
   readonly listeners = new Set<() => void>();
   readonly versions = new Map<string, VersionPage>();
+  versionFailure?: { packageId: string; error: unknown };
   private versionCachedAt = new Map<string, number>();
   private rememberVersion(id: string, page: VersionPage) {
     this.versions.delete(id);
@@ -474,6 +475,7 @@ export class DesktopCatalog {
   private clearVersions() {
     this.versions.clear();
     this.versionCachedAt.clear();
+    this.versionFailure = undefined;
   }
   snapshot?: Snapshot;
   private busyNative = false;
@@ -1743,7 +1745,11 @@ export class DesktopCatalog {
         }
         this.readPluginSelection(installations);
         if (this.waitingForPlugin) this.observePlugin();
-        if (versionError !== undefined) this.recordFailure(versionError);
+        if (current)
+          this.versionFailure =
+            versionError === undefined
+              ? undefined
+              : { packageId: current.id, error: versionError };
         return;
       }
       if (options.installationsOnly) {
@@ -1913,9 +1919,15 @@ export class DesktopCatalog {
     });
   }
 
-  private async readVersions(pack: SkillPackage, signal: AbortSignal) {
+  private async readVersions(
+    pack: SkillPackage,
+    signal: AbortSignal,
+    cursor?: string,
+  ) {
+    const path =
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
     const page = await this.get(
-      'packages/' + pack.id + '/versions?limit=200',
+      cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
       signal,
     );
     if (
@@ -1929,14 +1941,20 @@ export class DesktopCatalog {
     return page as VersionPage;
   }
 
-  async versionsFor(pack: SkillPackage, signal: AbortSignal) {
+  async versionsFor(pack: SkillPackage, signal: AbortSignal, cursor?: string) {
     if (this.lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
     const cachedAt = this.versionCachedAt.get(pack.id);
     const fresh =
       cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
-    if (existing && (fresh || this.stale || this.suspended)) return existing;
+    const failed = this.versionFailure?.packageId === pack.id;
+    if (
+      !cursor &&
+      existing &&
+      ((fresh && !failed) || this.stale || this.suspended)
+    )
+      return existing;
     if (this.stale || this.suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
     const active = AbortSignal.any([
@@ -1944,9 +1962,20 @@ export class DesktopCatalog {
       this.lifetime.signal,
       this.session.signal,
     ]);
-    const result = await this.readVersions(pack, active);
-    if (!active.aborted && current === this.snapshot?.market)
+    const result = await this.readVersions(pack, active, cursor).finally(() => {
+      active.throwIfAborted();
+    });
+    if (cursor) {
+      if (current !== this.snapshot?.market)
+        throw new DOMException(
+          'Catalog changed during pagination',
+          'AbortError',
+        );
+    } else if (current === this.snapshot?.market) {
       this.rememberVersion(pack.id, result);
+      if (this.versionFailure?.packageId === pack.id)
+        this.versionFailure = undefined;
+    }
     return result;
   }
 
@@ -2101,7 +2130,6 @@ export class DesktopCatalog {
       if (!signal.aborted) {
         if (isCatalogAccessError(error)) this.rejectAccess(error);
         else if (isHostBusy(error)) this.busy();
-        else this.error = error;
       }
       throw error;
     } finally {
