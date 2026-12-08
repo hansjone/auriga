@@ -1952,8 +1952,9 @@ export class DesktopCatalog {
       this.lifetime.signal,
       this.session.signal,
     ]);
-    const result = await this.readVersions(pack, active);
-    active.throwIfAborted();
+    const result = await this.readVersions(pack, active).finally(() => {
+      active.throwIfAborted();
+    });
     if (current === this.snapshot?.market) {
       this.rememberVersion(pack.id, result);
       if (this.versionFailure?.packageId === pack.id)

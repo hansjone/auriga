@@ -1801,6 +1801,135 @@ it('opens a package with an inline version error and retries without touching th
   expect(w.find('.resource-version-row').exists()).toBe(true);
 });
 
+it('keeps the managed detail open when refreshing its versions fails', async () => {
+  const f = fixture('plugin');
+  const pack = {
+    ...f.pack,
+    market: { version: '1.0.0', starred: false, starCount: 0, tags: [] },
+  };
+  let fail = false;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (fail && path.includes('/versions?')) return json({}, 503);
+      if (path.endsWith('/star')) return json({ starred: true, starCount: 1 });
+      if (path.startsWith('catalog/packages?') && !path.includes('kind=skill'))
+        return json({ items: [pack], total: 1 });
+      return f.fetch(path, init);
+    },
+    { mode: 'managed' },
+  );
+  await click(w, 'Details');
+  await click(w, 'Versions');
+  fail = true;
+  await click(w, 'Like');
+  expect(w.find('.resource-detail').exists()).toBe(true);
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  expect(w.get('.resource-version-read-error [role="alert"]').text()).toBe(
+    'Could not load versions.',
+  );
+  expect(w.find('.resource-version-row').exists()).toBe(true);
+  fail = false;
+  await w.get('.resource-version-read-error button').trigger('click');
+  await flushPromises();
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+});
+
+it('preserves visible versions when loading the next page fails and retries that page', async () => {
+  const f = desktopFixture();
+  let fail = true;
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.includes('&cursor=next'))
+        return fail
+          ? json({}, 503)
+          : json({ items: [{ ...f.version, id: id(98), version: '0.9.0' }] });
+      if (path.includes('/versions?'))
+        return json({ items: [f.version], nextCursor: 'next' });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  await click(w, 'Details');
+  await click(w, 'Versions');
+  await click(w, 'More versions');
+  expect(w.find('.resource-read-notice').exists()).toBe(false);
+  expect(w.find('.resource-version-read-error').exists()).toBe(true);
+  expect(w.findAll('.resource-version-row')).toHaveLength(1);
+  fail = false;
+  await w.get('.resource-version-read-error button').trigger('click');
+  await flushPromises();
+  expect(w.find('.resource-version-read-error').exists()).toBe(false);
+  expect(w.findAll('.resource-version-row')).toHaveLength(2);
+});
+
+it.each(['open', 'retry'])(
+  'clears managed results on version access denial during %s',
+  async (stage) => {
+    const f = fixture('plugin');
+    let response = stage === 'open' ? 403 : 503;
+    const w = await render(
+      'plugin',
+      async (path, init) =>
+        path.includes('/versions?') ? json({}, response) : f.fetch(path, init),
+      { mode: 'managed' },
+    );
+    await click(w, 'Details');
+    if (stage === 'retry') {
+      expect(w.find('.resource-version-read-error').exists()).toBe(true);
+      response = 403;
+      await w.get('.resource-version-read-error button').trigger('click');
+      await flushPromises();
+    }
+    expect(w.find('.resource-detail, .resource-card').exists()).toBe(false);
+    expect(w.find('.resource-operation-notice [role="alert"]').exists()).toBe(
+      true,
+    );
+  },
+);
+
+it('keeps filters enabled during the desktop read after a successful like', async () => {
+  const f = desktopFixture();
+  const pack = {
+    ...f.pack,
+    market: { version: '1.0.0', starred: false, starCount: 0, tags: [] },
+  };
+  let starred = false;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.endsWith('/star')) {
+        starred = true;
+        return json({ starred: true, starCount: 1 });
+      }
+      if (
+        path.startsWith('catalog/packages?') &&
+        !path.includes('kind=skill')
+      ) {
+        if (starred) await waiting;
+        return json({ items: [pack], total: 1 });
+      }
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  try {
+    await click(w, 'Like');
+    expect(w.find('.resource-refresh.is-loading').exists()).toBe(true);
+    expect(w.get('.resource-star').element.disabled).toBe(false);
+    expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(false);
+    expect(w.get('.market-kind-filter').element.disabled).toBe(false);
+  } finally {
+    release();
+    await flushPromises();
+  }
+});
+
 it('dismisses operation errors on close, timeout, navigation and refresh', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
@@ -1918,6 +2047,13 @@ it('keeps the old desktop snapshot until a manual refresh completes and retains 
     ).toBe(false);
     await w.get('[role="option"][aria-selected="true"]').trigger('click');
   }
+  await click(w, 'Diagnostics');
+  expect(w.get('.resource-doctor-panel [data-catalog-read-error]').text()).toBe(
+    w
+      .get('.market-summary .resource-read-notice')
+      .element.getAttribute('title'),
+  );
+  await w.get('.resource-sync-diagnostics').trigger('click');
   failingPath = '';
   transportLost = true;
   await click(w, 'Retry refresh');

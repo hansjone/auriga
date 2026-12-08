@@ -259,6 +259,7 @@ export class SkillPanel {
     document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
     this.desktop?.listeners.delete(this.syncDesktop);
     this.dismissNotice();
+    this.detailRequest++;
     this.closeMarketMenu(false);
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.keyHandler) {
@@ -1116,23 +1117,7 @@ export class SkillPanel {
     try {
       await work();
     } catch (error) {
-      if (this.epoch === epoch) {
-        if (
-          this.desktop &&
-          this.desktop.error !== error &&
-          isCatalogAccessError(error)
-        )
-          this.desktop.rejectAccess(error);
-        this.failed = true;
-        if (!this.desktop) {
-          this.packages = [];
-          this.versions = [];
-          this.selected = undefined;
-          this.replaceRows([]);
-          this.summaries.clear();
-        }
-        this.notice = this.errorMessage(error);
-      }
+      if (this.epoch === epoch) this.reportRunFailure(error);
     } finally {
       if (this.epoch === epoch) {
         this.busy = false;
@@ -1140,10 +1125,28 @@ export class SkillPanel {
       }
     }
   }
+  private reportRunFailure(error: unknown) {
+    if (
+      this.desktop &&
+      this.desktop.error !== error &&
+      isCatalogAccessError(error)
+    )
+      this.desktop.rejectAccess(error);
+    this.failed = true;
+    if (!this.desktop) {
+      this.packages = [];
+      this.versions = [];
+      this.selected = undefined;
+      this.replaceRows([]);
+      this.summaries.clear();
+    }
+    this.notice = this.errorMessage(error);
+  }
   private async load(options?: { force?: boolean }) {
     this.dismissNotice();
     this.detailRequest++;
     this.detailVersionError = undefined;
+    this.failedVersionCursor = undefined;
     if (this.desktop) {
       if (this.confirmation) {
         this.confirmation = undefined;
@@ -1243,20 +1246,21 @@ export class SkillPanel {
             }),
           );
         }
-        if (this.selected) {
-          const detail = await this.request(
-            'packages/' + this.selected.id + '/versions?limit=200',
-          );
-          if (
-            !Array.isArray(detail.items) ||
-            detail.items.some(
-              (v: Version) =>
-                v.kind !== this.selected!.kind ||
-                v.packageId !== this.selected!.id,
-            )
-          )
-            throw new Error('invalid');
-          if (epoch === this.epoch) this.versions = detail.items;
+        const selected = this.selected;
+        if (selected) {
+          const current = () =>
+            epoch === this.epoch && this.selected?.id === selected.id;
+          try {
+            const detail = await this.readDetailVersions(selected);
+            if (current()) {
+              this.versions = detail.items;
+              this.versionCursor = detail.nextCursor;
+            }
+          } catch (error) {
+            if (!current()) return;
+            if (isCatalogAccessError(error)) throw error;
+            this.detailVersionError = this.errorMessage(error);
+          }
         }
       }
     }, true);
@@ -1292,6 +1296,7 @@ export class SkillPanel {
   }
   private detailRequest = 0;
   private detailVersionError?: string;
+  private failedVersionCursor?: string;
   private async open(pack: Package) {
     if (this.detailBlocked) return;
     this.dismissNotice();
@@ -1324,6 +1329,7 @@ export class SkillPanel {
       }
     };
     this.detailVersionError = undefined;
+    this.failedVersionCursor = undefined;
     const opened = !!cached || this.actionsBlocked;
     if (opened) {
       show(cached);
@@ -1343,8 +1349,7 @@ export class SkillPanel {
         (error instanceof DOMException && error.name === 'AbortError')
       )
         return;
-      if (this.desktop && isCatalogAccessError(error)) {
-        this.desktop.rejectAccess(error);
+      if (this.rejectDetailAccess(error)) {
         return;
       }
       this.detailVersionError = this.errorMessage(error);
@@ -1355,12 +1360,16 @@ export class SkillPanel {
 
   private async readDetailVersions(
     pack: Package,
+    cursor?: string,
   ): Promise<{ items: Version[]; nextCursor?: string }> {
-    const value = this.desktop
-      ? await this.desktop.versionsFor(pack, this.controller!.signal)
-      : await this.request(
-          'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200',
-        );
+    const path =
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
+    const value =
+      this.desktop && !cursor
+        ? await this.desktop.versionsFor(pack, this.controller!.signal)
+        : await this.request(
+            cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
+          );
     if (
       !Array.isArray(value.items) ||
       value.items.some(
@@ -1371,26 +1380,56 @@ export class SkillPanel {
     return value;
   }
 
-  private async retryDetailVersions(pack: Package, button: HTMLButtonElement) {
+  private rejectDetailAccess(error: unknown) {
+    if (!isCatalogAccessError(error)) return false;
+    if (this.desktop) this.desktop.rejectAccess(error);
+    else {
+      this.reportRunFailure(error);
+      this.render();
+    }
+    return true;
+  }
+
+  private async loadDetailVersions(
+    pack: Package,
+    button: HTMLButtonElement,
+    cursor?: string,
+  ) {
     const request = ++this.detailRequest;
+    const current = () =>
+      request === this.detailRequest &&
+      !this.controller?.signal.aborted &&
+      this.selected?.id === pack.id;
     button.disabled = true;
     try {
-      const page = await this.readDetailVersions(pack);
-      if (request !== this.detailRequest) return;
-      this.versions = page.items;
-      this.versionCursor = page.nextCursor;
+      const page = await this.readDetailVersions(pack, cursor);
+      if (!current()) return;
+      if (cursor) {
+        const merged = [...this.versions, ...page.items];
+        if (
+          page.items.length > 200 ||
+          (pack.kind === 'skill' && page.nextCursor === cursor) ||
+          new Set(merged.map((version) => version.id)).size !== merged.length
+        )
+          throw new Error('invalid');
+        this.versions = merged;
+        this.desktop?.versions.set(pack.id, {
+          items: merged,
+          nextCursor: page.nextCursor || undefined,
+        });
+      } else this.versions = page.items;
+      this.versionCursor = page.nextCursor || undefined;
       this.detailVersionError = undefined;
+      this.failedVersionCursor = undefined;
     } catch (error) {
       if (
-        request !== this.detailRequest ||
+        !current() ||
         (error instanceof DOMException && error.name === 'AbortError')
       )
         return;
-      if (this.desktop && isCatalogAccessError(error)) {
-        this.desktop.rejectAccess(error);
-        return;
-      }
+      if (this.rejectDetailAccess(error)) return;
       this.detailVersionError = this.errorMessage(error);
+      this.failedVersionCursor = cursor;
     }
     this.render();
   }
@@ -1399,6 +1438,7 @@ export class SkillPanel {
     this.dismissNotice();
     this.detailRequest++;
     this.detailVersionError = undefined;
+    this.failedVersionCursor = undefined;
     const packageId = this.selected?.id;
     this.selected = undefined;
     this.versions = [];
@@ -1531,39 +1571,6 @@ export class SkillPanel {
         this.skillInstallRequest = undefined;
         if (!this.controller?.signal.aborted) this.render();
       }
-    });
-  }
-  private moreVersions() {
-    if (this.actionsBlocked || !this.selected || !this.versionCursor) return;
-    const pack = this.selected,
-      cursor = this.versionCursor;
-    void this.run(async () => {
-      const value = await this.request(
-        'packages/' +
-          pack.id +
-          '/versions?limit=200&cursor=' +
-          encodeURIComponent(cursor),
-      );
-      if (
-        !Array.isArray(value.items) ||
-        value.items.length > 200 ||
-        value.items.some(
-          (v: Version) => v.kind !== pack.kind || v.packageId !== pack.id,
-        ) ||
-        (pack.kind === 'skill' &&
-          value.nextCursor &&
-          value.nextCursor === cursor)
-      )
-        throw new Error('invalid');
-      const merged = [...this.versions, ...value.items];
-      if (new Set(merged.map((v) => v.id)).size !== merged.length)
-        throw new Error('invalid');
-      this.versions = merged;
-      this.versionCursor = value.nextCursor || undefined;
-      this.desktop?.versions.set(pack.id, {
-        items: merged,
-        nextCursor: this.versionCursor,
-      });
     });
   }
   private observe(row: Installation) {
@@ -2176,9 +2183,24 @@ export class SkillPanel {
       document.createTextNode(String(market.starCount)),
     );
     button.onclick = () => {
-      if (this.desktop) {
-        void this.run(async () => {
-          await this.desktop!.star(pack, this.selected);
+      const desktop = this.desktop;
+      if (desktop) {
+        if (this.pending || this.actionsBlocked) return;
+        this.dismissNotice();
+        const request = this.detailRequest;
+        const detailTab = this.detailTab;
+        void desktop.star(pack, this.selected).catch((error: unknown) => {
+          if (
+            this.paused ||
+            this.controller?.signal.aborted ||
+            request !== this.detailRequest ||
+            detailTab !== this.detailTab ||
+            isCatalogAccessError(error)
+          )
+            return;
+          this.failed = true;
+          this.notice = this.errorMessage(error);
+          this.renderOperationNotice();
         });
         return;
       }
@@ -2790,8 +2812,13 @@ export class SkillPanel {
     ]);
     const existing = this.root.querySelector('.resource-sync-notice');
     if (key === this.readNoticeKey && existing) {
-      const retry = existing.querySelector('button');
+      const retry = existing.querySelector<HTMLButtonElement>(
+        '.resource-sync-retry',
+      );
       if (retry) retry.disabled = retryDisabled;
+      existing
+        .querySelector('.resource-sync-diagnostics')
+        ?.setAttribute('aria-expanded', String(this.doctorOpen));
       return;
     }
     this.readNoticeKey = key;
@@ -2821,7 +2848,18 @@ export class SkillPanel {
         retryDisabled,
       );
       retry.setAttribute('aria-label', retryLabel);
+      retry.classList.add('resource-sync-retry');
       notice.append(retry);
+    }
+    if (compactLabel && showingStale && !cloudSessionUnavailable) {
+      const diagnostics = this.button(this.text('诊断', 'Diagnostics'), () => {
+        this.doctorOpen = !this.doctorOpen;
+        if (this.doctorOpen) void this.loadDoctor();
+        else this.render();
+      });
+      diagnostics.classList.add('resource-sync-diagnostics');
+      diagnostics.setAttribute('aria-expanded', String(this.doctorOpen));
+      notice.append(diagnostics);
     }
     if (compactLabel) this.marketCountEl?.parentElement?.append(notice);
     else
@@ -2833,6 +2871,7 @@ export class SkillPanel {
 
   private renderOperationNotice() {
     if (!this.notice || this.confirmation) return;
+    this.root.querySelector('.resource-operation-notice')?.remove();
     const notice = element(
       'div',
       undefined,
@@ -3680,7 +3719,8 @@ export class SkillPanel {
       message.setAttribute('role', 'alert');
       const retry = this.button(
         this.text('重试', 'Retry'),
-        () => void this.retryDetailVersions(pack, retry),
+        () =>
+          void this.loadDetailVersions(pack, retry, this.failedVersionCursor),
         this.actionsBlocked,
       );
       row.append(message, retry);
@@ -3798,14 +3838,15 @@ export class SkillPanel {
           'notice',
         ),
       );
-    if (this.versionCursor)
-      list.append(
-        this.button(
-          this.text('更多版本', 'More versions'),
-          () => this.moreVersions(),
-          this.actionsBlocked,
-        ),
+    const cursor = this.versionCursor;
+    if (cursor && !this.failedVersionCursor) {
+      const more = this.button(
+        this.text('更多版本', 'More versions'),
+        () => void this.loadDetailVersions(pack, more, cursor),
+        this.actionsBlocked,
       );
+      list.append(more);
+    }
     return list;
   }
 
