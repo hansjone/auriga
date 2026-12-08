@@ -119,7 +119,7 @@ jobs:
           sudo install -d -m 0700 -o root -g root "$root_fixture/home" "$root_fixture/tmp"
           sudo env -i PATH=/usr/bin:/bin HOME="$root_fixture/home" TMPDIR="$root_fixture/tmp" \
             GOMAXPROCS=2 GOMEMLIMIT=512MiB "$RUNNER_TEMP/auriga-nas-shared.test" \
-            '-test.run=^(TestSharedInstallationLinuxMetadataRejectsLinksOwnersModesAndUnknownLeaves|TestSharedInstallationEnrolledNodeBindingSurvivesRenewalAndRejectsWrongAuthority)$' \
+            '-test.run=^(TestSharedInstallationLinuxMetadataRejectsLinksOwnersModesAndUnknownLeaves|TestSharedInstallationEnrolledNodeBindingSurvivesRenewalAndRejectsWrongAuthority|TestNASV2RecoverUnusedSeed)$' \
             -test.v -test.parallel=1 -test.timeout=2m
       - name: Upload NAS installation failure logs
         if: failure()

@@ -114,7 +114,7 @@ services:
     networks: [internal]
     restart: unless-stopped
     healthcheck:
-      # Platform ships OpenSSL (used by collab-entrypoint), not curl.
+      # Use the OpenSSL client with the same trust material as Collab.
       test:
         - CMD-SHELL
         - >-

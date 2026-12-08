@@ -53,10 +53,10 @@ func TestNASV2RecoverUnusedSeed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "activation.receipt"), receipt, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if selected, err := sharedVerifiedEdgeSource(filepath.Join(parent, "base"), parent, base); err != nil || selected != filepath.Join(source, "edge.config.json") {
+	if selected, err := sharedVerifiedEdgeSource(filepath.Join(parent, "base"), parent, base, true); err != nil || selected != filepath.Join(source, "edge.config.json") {
 		t.Fatalf("verified v2 Edge projection not selected: %v", err)
 	}
-	if selected, err := sharedVerifiedEdgeSource(filepath.Join(parent, "base"), parent, strings.Repeat("d", 64)); err != nil || selected != filepath.Join(parent, "base", "edge.config.json") {
+	if selected, err := sharedVerifiedEdgeSource(filepath.Join(parent, "base"), parent, strings.Repeat("d", 64), true); err != nil || selected != filepath.Join(parent, "base", "edge.config.json") {
 		t.Fatalf("unverified v2 Edge did not fall back to core: %v", err)
 	}
 	if err := writeNASCollabV2RecoveredSeed(candidate, source, base, input, "https://changed.example", false); err == nil {

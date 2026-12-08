@@ -195,7 +195,7 @@ case "${1:-}" in
     fi
     _export=$(mktemp -d)
     trap 'rm -rf -- "$_export"' EXIT
-    shared_export_decision "$_export"
+    shared_export_decision "$_export" "$_collab"
     printf '%s\n' "$_collab" >"$_export/collab.enabled"
     printf '%s\n' "$_collab_v2" >"$_export/collab.v2"
     printf '%s\n' "$_managed_identity" >"$_export/managed.identity.enabled"

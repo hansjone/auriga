@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net/url"
 	"os"
@@ -68,7 +70,7 @@ func testNASSharedSourceVariant(t *testing.T, parent, binary, input string, team
 	r, _ := runtimeTestFixture(t, parent) // original production signer and real verification inputs
 	name := "shared-data-company"
 	if teamOnly {
-		name = "shared-data-team"
+		name = "auriga-shared-data-team"
 	}
 	if dedicated {
 		name += "-dedicated"
@@ -351,6 +353,136 @@ func testNASSharedSourceVariant(t *testing.T, parent, binary, input string, team
 	}
 	t.Log("actual sealed bootstrap + signed runtime + enrolled public Node + umask077 stage/resume/commit/check completed without services")
 	testNASSharedRoleAndReplayPreparation(t, data, base, binary, teamOnly, run, runtimeAction)
+	if teamOnly && !dedicated {
+		t.Run("collab-edge-degradation", func(t *testing.T) {
+			testNASSharedCollabEdgeSelection(t, data, base, binary, run)
+		})
+	}
+}
+
+func testNASSharedCollabEdgeSelection(t *testing.T, data, base, binary string, run func(string, bool, ...string) string) {
+	t.Helper()
+	const origin = "https://messages.example.com"
+	const otherOrigin = "https://other-messages.example.com"
+	const collabHop = `{"certFile":"/etc/auriga/collab-edge/edge-collab.crt"}`
+	config := filepath.Join(data, "config")
+	source := filepath.Join(config, "collab-source")
+	var edge map[string]json.RawMessage
+	fixture := func(path string, body []byte, owner int) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(path, owner, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encode := func(value any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if err := json.Unmarshal(mustRead(t, filepath.Join(base, "edge.config.json")), &edge); err != nil {
+		t.Fatal(err)
+	}
+	edge["collabHop"] = json.RawMessage(collabHop)
+	for _, leaf := range nasCollabV2Files(false) {
+		if leaf == "edge.config.json" {
+			fixture(filepath.Join(source, leaf), encode(edge), 0)
+		} else {
+			fixture(filepath.Join(source, leaf), []byte("fixture\n"), 0)
+		}
+	}
+	digest, err := nasCollabV2SourceDigest(source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseHash := sharedSHA(mustRead(t, filepath.Join(base, "iam-installation/bootstrap.receipt")))
+	fixture(filepath.Join(source, "activation.receipt"), encode(nasCollabReceipt{
+		Version: 2, Base: baseHash, Input: strings.Repeat("a", 64), Materials: digest, Origin: origin,
+	}), 0)
+	core := run("project", true)
+	collab := run("project", true, "-collab-edge")
+	if core == collab || bytes.Contains(mustRead(t, filepath.Join(core, "edge/edge.config.json")), []byte("/etc/auriga/collab-edge/")) ||
+		!bytes.Contains(mustRead(t, filepath.Join(collab, "edge/edge.config.json")), []byte("/etc/auriga/collab-edge/")) {
+		t.Fatal("core and Collab Edge generations must have distinct certificate dependencies")
+	}
+	for name, owner := range map[string]int{"platform.env": 10001, "edge.env": 65532, "agent.env": 0, "audit-db.env": 0, "bifrost-audit.env": 0} {
+		fixture(filepath.Join(config, name), nil, owner)
+	}
+	fixture(filepath.Join(data, "stack.env"), []byte("AURIGA_ACCESS_FILE="+filepath.Join(base, "access.json")+"\n"), 0)
+	recipe, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := filepath.Join(t.TempDir(), "capture-compose")
+	fixture(capture, []byte(`#!/bin/sh
+for file do
+  printf '%s\n' "$file"
+  case "$file" in */shared.yml) grep '/edge/edge.config.json:' "$file";; esac
+done
+`), 0)
+	if err := os.Chmod(capture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		name, presentation, degraded, generation, enabled string
+	}{
+		{"healthy", origin, "0", collab, "1"},
+		{"render-failed", origin, "1", core, "0"},
+		{"origin-changed", otherOrigin, "0", core, "0"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			env := append(os.Environ(), "NAS_ROOT="+recipe, "AURIGA_DATA_ROOT="+data, "AURIGA_NAS_BOOTSTRAP_BINARY="+binary,
+				"NAS_COLLAB_CONFIG_DEGRADED="+scenario.degraded, "AURIGA_COLLAB_PUBLIC_ORIGIN="+scenario.presentation,
+				"AURIGA_LINKS_ALLOWED_ORIGINS="+origin+","+otherOrigin)
+			if scenario.name != "origin-changed" {
+				// The capture replaces only the Docker Compose invocation.
+				host := exec.Command("sh", "-c", `. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; compose_cmd() { printf '%s\n' "$AURIGA_TEST_COMPOSE_CAPTURE"; }; run_compose config`, "sh")
+				host.Env = append(env, "AURIGA_INSTALL_MODE=host", "NAS_INSTALLER_ACTIVE=0", "AURIGA_TEST_COMPOSE_CAPTURE="+capture)
+				output, err := host.CombinedOutput()
+				if err != nil || !bytes.Contains(output, []byte(scenario.generation+"/edge/edge.config.json:")) ||
+					bytes.Contains(output, []byte("/collab-v2-compose.yml")) != (scenario.enabled == "1") {
+					t.Fatalf("host Compose selected inconsistent Edge/Collab overlays: %v\n%s", err, output)
+				}
+			}
+			privileged := exec.Command("sh", filepath.Join(recipe, "scripts/installer-entry.sh"), "export-env")
+			privileged.Env = append(env, "AURIGA_INSTALL_MODE=container", "NAS_INSTALLER_ACTIVE=1")
+			var stderr bytes.Buffer
+			privileged.Stderr = &stderr
+			output, err := privileged.Output()
+			if err != nil {
+				t.Fatalf("privileged Compose export: %v\n%s", err, &stderr)
+			}
+			archive := tar.NewReader(bytes.NewReader(output))
+			decisions := map[string]string{}
+			for {
+				entry, err := archive.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if entry.Name == "shared.path" || entry.Name == "collab.enabled" {
+					value, err := io.ReadAll(archive)
+					if err != nil {
+						t.Fatal(err)
+					}
+					decisions[entry.Name] = strings.TrimSpace(string(value))
+				}
+			}
+			if decisions["shared.path"] != scenario.generation || decisions["collab.enabled"] != scenario.enabled {
+				t.Fatalf("privileged Compose selected inconsistent Edge/Collab overlays: %v", decisions)
+			}
+		})
+	}
 }
 
 func testNASSharedExplicitRotations(t *testing.T, parent, base, out, generation, baseBefore, committedSnapshot string, stageArgs []string, profilePath string, profileRaw []byte, run func(string, bool, ...string) string) {

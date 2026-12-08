@@ -18,8 +18,11 @@ type sharedProjectionReceipt struct {
 }
 
 // Select only a checked Collab input; a missing or rejected seal keeps the core Edge.
-func sharedVerifiedEdgeSource(base, config, baseHash string) (string, error) {
+func sharedVerifiedEdgeSource(base, config, baseHash string, collabEdge bool) (string, error) {
 	core := filepath.Join(base, "edge.config.json")
+	if !collabEdge {
+		return core, nil
+	}
 	source := filepath.Join(config, "collab-source")
 	if info, err := os.Lstat(source); err != nil {
 		if os.IsNotExist(err) {
@@ -55,7 +58,7 @@ func sharedRoleDigest(files map[string]sharedProjectedFile) string {
 	return sharedSHA([]byte(body.String()))
 }
 
-func projectSharedInstallation(base string, receipt *sharedInstallationReceipt, source map[string][]byte) (string, error) {
+func projectSharedInstallation(base string, receipt *sharedInstallationReceipt, source map[string][]byte, collabEdge bool) (string, error) {
 	node, ca, err := sharedNodeIdentity(base)
 	if err != nil {
 		return "", err
@@ -102,7 +105,7 @@ func projectSharedInstallation(base string, receipt *sharedInstallationReceipt, 
 	if err != nil {
 		return "", err
 	}
-	edgeSource, err := sharedVerifiedEdgeSource(base, config, receipt.Base)
+	edgeSource, err := sharedVerifiedEdgeSource(base, config, receipt.Base, collabEdge)
 	if err != nil {
 		return "", err
 	}
