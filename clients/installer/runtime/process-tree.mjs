@@ -211,7 +211,16 @@ function assertLocalLinuxVolume(home) {
 
 export function assertNTFS(home, options = {}) {
   const platform = options.platform ?? process.platform;
-  assertLocalPath(home);
+  if (platform === 'win32' && process.platform !== 'win32') {
+    if (
+      typeof home !== 'string' ||
+      !win32Path.isAbsolute(home) ||
+      home.startsWith('\\\\')
+    )
+      throw new Error(`local absolute path required: ${home}`);
+  } else {
+    assertLocalPath(home);
+  }
   if (platform === 'linux') {
     assertLocalLinuxVolume(home);
     return;
