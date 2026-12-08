@@ -89,7 +89,7 @@ func TestDeployHealthMessageServiceScope(t *testing.T) {
 	for _, name := range []string{"postgres", "nats", "registry", "platform", "edge", "agent", "bifrost", "egress"} {
 		core = append(core, map[string]string{"Service": name, "State": "running"})
 	}
-	for _, name := range []string{"collab", "network", "network-broker", "collab-db", "collab-renew", "network-other", "edge"} {
+	for _, name := range []string{"collab", "network", "network-broker", "collab-db", "network-projector", "collab-renew", "network-other", "edge"} {
 		t.Run(name, func(t *testing.T) {
 			records := append(append([]map[string]string(nil), core...), map[string]string{"Service": name, "State": "exited"})
 			raw, err := json.Marshal(records)
@@ -99,7 +99,7 @@ func TestDeployHealthMessageServiceScope(t *testing.T) {
 			if err := healthyContainers(raw); err == nil {
 				t.Fatal("strict health accepted stopped service")
 			}
-			wantOK := name == "collab" || name == "network" || name == "network-broker" || name == "collab-db"
+			wantOK := name == "collab" || name == "network" || name == "network-broker" || name == "collab-db" || name == "network-projector"
 			if err := healthyContainersWithPolicy(raw, true); (err == nil) != wantOK {
 				t.Fatalf("maintenance scope changed: %v", err)
 			}

@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -35,8 +37,12 @@ func nasCollabV2Command(args []string) error {
 	verifyInput := f.Bool("verify-input", false, "validate v2 materials against sealed base without stopping services or writing")
 	stageOnly := f.Bool("stage", false, "stage finalized v2 installation into config/message-network/installation")
 	configDir := f.String("config", "", "NAS config directory (for -stage)")
+	recoverSeedFrom := f.String("recover-unused-seed-from", "", "verified failed first-install source; write an independent recovered seal to -out")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
+	}
+	if *recoverSeedFrom != "" && (*stageOnly || *verifyInput || *check || *configDir != "" || !*stopped || *installation == "") {
+		return fmt.Errorf("unused seed recovery requires a stopped installation, verified inputs, and an independent output")
 	}
 	if *stageOnly {
 		if f.NArg() != 0 || *installation == "" || *configDir == "" || *base != "" || *out != "" || *rootPublic != "" || *identityKey != "" || *sealingKey != "" || *check || *stopped || *verifyInput || os.Geteuid() != 0 {
@@ -95,6 +101,9 @@ func nasCollabV2Command(args []string) error {
 		return err
 	}
 	if _, err := os.Lstat(*out); err == nil {
+		if *recoverSeedFrom != "" {
+			return fmt.Errorf("unused seed recovery requires a new output directory")
+		}
 		receipt, err := checkNASCollabV2Source(*out, baseHash)
 		if err != nil {
 			return err
@@ -136,7 +145,11 @@ func nasCollabV2Command(args []string) error {
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return fmt.Errorf("NAS collab-v2 activation lock refused")
 	}
-	if err := writeCollabV2From(stage, *base, v, access, presentation); err != nil {
+	if *recoverSeedFrom != "" {
+		if err := writeNASCollabV2RecoveredSeed(stage, *recoverSeedFrom, baseHash, inputHash, presentation, v.HasNodePins); err != nil {
+			return err
+		}
+	} else if err := writeCollabV2From(stage, *base, v, access, presentation); err != nil {
 		return err
 	}
 	digest, err := nasCollabV2SourceDigest(stage, v.HasNodePins)
@@ -211,6 +224,78 @@ func nasCollabV2Files(hasNodePins bool) []string {
 	}
 	sort.Strings(files)
 	return files
+}
+
+// Create a separate candidate from the failed first seal without changing DB or trust bytes.
+// The site runbook must independently establish zero message tables and stop the consumers
+// before it can promote this candidate. This routine never promotes it or changes the old seal.
+func writeNASCollabV2RecoveredSeed(dst, src, baseHash, inputHash, origin string, hasNodePins bool) error {
+	if !filepath.IsAbs(src) || filepath.Clean(src) != src || src == dst {
+		return fmt.Errorf("invalid prior v2 seal path")
+	}
+	if err := checkNASCollabParent(filepath.Dir(src)); err != nil {
+		return err
+	}
+	receipt, err := checkNASCollabV2Source(src, baseHash)
+	if err != nil || receipt.Origin != origin || receipt.Input != inputHash {
+		return fmt.Errorf("prior v2 seal does not match current approved inputs")
+	}
+	const leaf = "network-platform/collab.secret"
+	const props = "network-platform/platform.properties"
+	old, err := collab.ReadFile(filepath.Join(src, leaf), 128, true)
+	if err != nil {
+		return err
+	}
+	defer clear(old)
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(string(old))
+	defer clear(decoded)
+	if err != nil || len(decoded) != 24 || len(old) != 32 {
+		return fmt.Errorf("prior v2 seal does not have the known 24-byte seed defect")
+	}
+	seed := make([]byte, 32)
+	defer clear(seed)
+	if _, err := rand.Read(seed); err != nil {
+		return err
+	}
+	replacement := make([]byte, base64.RawURLEncoding.EncodedLen(len(seed)))
+	defer clear(replacement)
+	base64.RawURLEncoding.Encode(replacement, seed)
+	binding := []byte(fmt.Sprintf("auriga.iam.internal-secret-hashes.collab=%x\n", sha256.Sum256(old)))
+	updated := []byte(fmt.Sprintf("auriga.iam.internal-secret-hashes.collab=%x\n", sha256.Sum256(replacement)))
+	original := sha256.New()
+	for _, name := range nasCollabV2Files(hasNodePins) {
+		data, err := collab.ReadFile(filepath.Join(src, filepath.FromSlash(name)), 1<<20, true)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(original, "%s:%x\n", name, sha256.Sum256(data))
+		if name == leaf {
+			clear(data)
+			data = bytes.Clone(replacement)
+		}
+		if name == props {
+			if bytes.Count(data, []byte("auriga.iam.internal-secret-hashes.collab=")) != 1 || bytes.Count(data, binding) != 1 {
+				clear(data)
+				return fmt.Errorf("prior v2 seal has inconsistent Collab seed binding")
+			}
+			fixed := bytes.Replace(data, binding, updated, 1)
+			clear(data)
+			data = fixed
+		}
+		target := filepath.Join(dst, filepath.FromSlash(name))
+		err = os.MkdirAll(filepath.Dir(target), 0700)
+		if err == nil {
+			err = os.WriteFile(target, data, 0600)
+		}
+		clear(data)
+		if err != nil {
+			return err
+		}
+	}
+	if hex.EncodeToString(original.Sum(nil)) != receipt.Materials {
+		return fmt.Errorf("prior v2 seal changed while preparing recovery")
+	}
+	return nil
 }
 
 func nasCollabV2SourceDigest(dir string, hasNodePins bool) (string, error) {

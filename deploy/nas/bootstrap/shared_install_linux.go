@@ -32,6 +32,7 @@ func runSharedRuntime(args []string, stdout io.Writer, replayAction string) erro
 	base := f.String("base", "", "original sealed NAS materials")
 	out := f.String("out", "", "fixed config/shared-source sibling")
 	action := f.String("action", "status", "stage, set-model, set-profile, set-adapter, commit, rollback, check, path, project or status")
+	collabEdge := f.Bool("collab-edge", false, "project the sealed Collab Edge configuration when the Collab overlay is enabled")
 	expected := f.String("expected-base-sha256", "", "independently approved original receipt SHA256")
 	adapter := f.String("adapter-file", "", "approved private UAC adapter containing sharedOutbound")
 	adapterSHA := f.String("adapter-sha256", "", "independently approved private adapter SHA256")
@@ -52,6 +53,9 @@ func runSharedRuntime(args []string, stdout io.Writer, replayAction string) erro
 	}
 	if f.NArg() != 0 || os.Geteuid() != 0 || !sharedCanonicalPath(*base) || *out != filepath.Join(filepath.Dir(*base), "shared-source") {
 		return fmt.Errorf("shared installation requires root and canonical fixed sibling paths")
+	}
+	if *collabEdge && *action != "project" {
+		return fmt.Errorf("collab-edge is only accepted by project")
 	}
 	mutating := *action == "stage" || *action == "set-model" || *action == "set-profile" || *action == "set-adapter" || *action == "commit" || *action == "rollback"
 	if !mutating && *action != "status" && *action != "check" && *action != "path" && *action != "project" {
@@ -255,7 +259,7 @@ func runSharedRuntime(args []string, stdout io.Writer, replayAction string) erro
 			return fmt.Errorf("shared installation is not committed; ingress remains disabled")
 		}
 		if *action == "project" {
-			projected, err := projectSharedInstallation(*base, receipt, files)
+			projected, err := projectSharedInstallation(*base, receipt, files, *collabEdge)
 			if err != nil {
 				return err
 			}

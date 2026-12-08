@@ -167,6 +167,15 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		t.Fatalf("writeCollabV2From failed: %v", err)
 	}
 
+	collabTokenSeed, err := os.ReadFile(filepath.Join(out, "network-platform", "collab.secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := base64.RawURLEncoding.Strict().DecodeString(string(collabTokenSeed))
+	if err != nil || len(seed) != 32 || len(collabTokenSeed) != 43 {
+		t.Fatal("collab token publisher requires a base64url-encoded 32-byte seed")
+	}
+
 	props, err := os.ReadFile(filepath.Join(out, "collab-installation", "collab.properties"))
 	if err != nil {
 		t.Fatal(err)

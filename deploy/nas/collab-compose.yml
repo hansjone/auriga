@@ -114,23 +114,16 @@ services:
     networks: [internal]
     restart: unless-stopped
     healthcheck:
+      # Use the OpenSSL client with the same trust material as Collab.
       test:
-        [
-          'CMD',
-          'curl',
-          '--fail',
-          '--silent',
-          '--show-error',
-          '--noproxy',
-          '*',
-          '--cacert',
-          '/etc/auriga/collab/ca.crt',
-          '--cert',
-          '/etc/auriga/collab/client.crt',
-          '--key',
-          '/etc/auriga/collab/client.key',
-          'https://127.0.0.1:8085/actuator/health',
-        ]
+        - CMD-SHELL
+        - >-
+          response=$$(printf 'GET /actuator/health HTTP/1.0\r\nHost: collab\r\nConnection: close\r\n\r\n'
+          | openssl s_client -quiet -ignore_unexpected_eof -verify_return_error -verify_hostname collab -servername collab
+          -connect 127.0.0.1:8085 -CAfile /etc/auriga/collab/ca.crt
+          -cert /etc/auriga/collab/client.crt -key /etc/auriga/collab/client.key 2>/dev/null) &&
+          printf '%s\n' "$$response" | grep -Eq '^HTTP/1\.[01] 200([[:space:]]|$$)' &&
+          printf '%s\n' "$$response" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"'
       interval: 5s
       timeout: 5s
       retries: 30

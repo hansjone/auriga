@@ -37,7 +37,10 @@ shared_action() (
   if [ "${AURIGA_INSTALL_MODE:-host}" = container ] && [ "${NAS_INSTALLER_ACTIVE:-}" != 1 ]; then
     sh "$NAS_ROOT/scripts/installer.sh" "shared-$_shared_action"
   else
-    "$(bootstrap_binary)" shared-runtime -base "$AURIGA_DATA_ROOT/config/materials" -out "$AURIGA_DATA_ROOT/config/shared-source" -action "$_shared_action"
+    _shared_collab=${2:-0}
+    set -- -base "$AURIGA_DATA_ROOT/config/materials" -out "$AURIGA_DATA_ROOT/config/shared-source" -action "$_shared_action"
+    if [ "$_shared_collab" = 1 ]; then set -- "$@" -collab-edge; fi
+    "$(bootstrap_binary)" shared-runtime "$@"
   fi
 )
 
@@ -58,7 +61,7 @@ shared_export_decision() (
   _shared_ready=1
   if shared_present; then
     _shared_ready=2
-    if _shared_path=$(shared_action project); then
+    if _shared_path=$(shared_action project "${2:-0}"); then
       _shared_ready=0
       if shared_replay_action check >&2; then _shared_ready=1; fi
     fi
@@ -656,8 +659,12 @@ run_compose() (
   _cc=$(compose_cmd)
   _runtime_private=$(installer_private_dir runtime-compose)
   trap 'rm -rf -- "$_runtime_private"' EXIT
+  _collab=0
+  if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ] && [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then
+    _collab=1
+  fi
   if shared_present && ! shared_compose_stopping "$@"; then
-    _shared_path=$(shared_action project)
+    _shared_path=$(shared_action project "$_collab")
     _shared_prepare=
     case "$_shared_phase" in
       __shared_replay_nats_prepare) _shared_prepare=$(shared_replay_action prepare-path) ;;
@@ -693,7 +700,7 @@ run_compose() (
   if [ -s "$_runtime_private/rotation.yml" ]; then set -- -f "$_runtime_private/rotation.yml" "$@"; fi
   if [ -s "$_runtime_private/runtime.yml" ]; then set -- -f "$_runtime_private/runtime.yml" "$@"; fi
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ]; then
-    if [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then
+    if [ "$_collab" = 1 ]; then
       if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
         set -- -f "$NAS_ROOT/collab-v2-compose.yml" "$@"
       fi
