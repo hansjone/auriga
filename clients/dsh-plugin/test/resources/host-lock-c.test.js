@@ -129,6 +129,27 @@ test('acquireHostLock auto-reclaims boot-changed, dead+expired C, and aged orpha
   afterOrphan.release();
 });
 
+test('reclaim clears durable owner tmp leftovers on aged orphan dirs', (t) => {
+  const home = realpathSync.native(
+    mkdtempSync(join(tmpdir(), 'auriga-clock-c-tmp-')),
+  );
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const orphan = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(orphan, { recursive: true });
+  writeFileSync(
+    join(orphan, 'owner.json.00000000-0000-4000-8000-0000000000fe.tmp'),
+    '{partial\n',
+  );
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(orphan, aged, aged);
+  const lock = acquireHostLock(home, 'C', () => ({
+    bootId: '2026-12-06T00:00:00.0000000Z',
+    monotonicMillis: 1000,
+  }));
+  assert.ok(existsSync(join(orphan, 'owner.json')));
+  lock.release();
+});
+
 test('acquireHostLock still refuses live, unexpired, fresh-orphan, and same-boot E locks', (t) => {
   const home = realpathSync.native(
     mkdtempSync(join(tmpdir(), 'auriga-clock-c-refuse-')),

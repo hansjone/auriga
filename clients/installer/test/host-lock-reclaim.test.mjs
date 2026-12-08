@@ -86,6 +86,58 @@ test('acquireHostLock auto-reclaims boot-changed, dead+expired E/C, and aged orp
   afterOrphan.release();
 });
 
+test('reclaim clears durable owner tmp leftovers and refuses fresh mtime orphans', (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(lockDir, { recursive: true });
+  writeFileSync(
+    join(lockDir, 'owner.json.00000000-0000-4000-8000-0000000000ff.tmp'),
+    '{partial\n',
+  );
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(lockDir, aged, aged);
+  const afterTmp = acquireHostLock(home, 'E', () => ({
+    bootId: bootA,
+    monotonicMillis: 1000,
+  }));
+  assert.ok(existsSync(join(lockDir, 'owner.json')));
+  afterTmp.release();
+
+  mkdirSync(lockDir, { recursive: true });
+  assert.throws(
+    () =>
+      acquireHostLock(home, 'E', () => ({
+        bootId: bootA,
+        monotonicMillis: 1000,
+      })),
+    { code: 'EEXIST' },
+  );
+});
+
+test('corrupt owner with illegal lease is treated as corrupt, not early-expired', async (t) => {
+  const { inspectHostLock } = await import('../runtime/host-lock.mjs');
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  plantOwner(home, {
+    schemaVersion: 1,
+    lockId: '00000000-0000-4000-8000-0000000000e9',
+    role: 'E',
+    pid: 999999,
+    processStartedAt: '2026-12-06T00:00:00.000Z',
+    createdAt: '2026-12-06T00:00:00.000Z',
+    bootId: bootA,
+    monotonicMillis: 1000,
+    leaseDurationMillis: 1,
+  });
+  const status = inspectHostLock(home, () => ({
+    bootId: bootA,
+    monotonicMillis: 1005,
+  }));
+  assert.equal(status.corrupt, true);
+  assert.equal(status.stale, false);
+});
+
 test('acquireHostLock still refuses live, unexpired, and fresh orphan dirs', (t) => {
   const home = tempBase(t);
   const bootA = '2026-12-06T00:00:00.0000000Z';

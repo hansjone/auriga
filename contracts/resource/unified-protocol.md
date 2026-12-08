@@ -62,9 +62,15 @@ resource 的自动签发配置为 `auriga.resource.downgrade-kid` 与 `auriga.re
 
 获锁后写入 owner.json，格式为 UnifiedHostLockOwner：schemaVersion=1、随机 lockId、role=C/E、pid、processStartedAt、createdAt、bootId、monotonicMillis、leaseDurationMillis=30000。启动时间由当前进程记录，E 用自己可信的子进程启动记录核对，PID 存在并不能证明是原进程。owner.json 使用同目录临时文件原子替换；记录尚未完成、格式错误或进程身份无法确认时其他竞争者等待或放弃，不能进入临界区。租约从获锁时的单调计数开始，固定上限30秒，不续租；耗时下载、验签、停进程均在锁外，锁内只做最终复核及短持久化事务。
 
-正常释放者在锁内核对 lockId 与自身记录后移除 owner.json 并 rmdir 锁目录；任何一步失败都保留失败状态并拒绝假称已释放。C 遇到任何陈旧锁只能等待或放弃，不能删除、改名或覆盖他人的锁。只有 E 能回收：核实原持有进程已不存在，或同一 boot 的单调持锁时间严格超过30秒上限。仅凭墙钟、文件 mtime、PID 重用或未知身份不得回收。超租约但写者仍运行时，E 必须先阻止新激活，停止其受管写者并确认退出，才可清理锁；不能一边允许旧写者继续写一边重建锁。无法安全停写就 blocked。跨 boot 的计数不可比较，必须核实旧进程已退出。
+正常释放者在锁内核对 lockId 与自身记录后移除 owner.json 并 rmdir 锁目录；任何一步失败都保留失败状态并拒绝假称已释放。
 
-E 回收前通过可信宿主管理器阻止该宿主的新 C 启动，并确认所有受管 C 写者均已退出，消除检查与改名间出现新持有者的竞争。随后再次核对观察到的 lockId，变化则拒绝；先将陈旧锁原子改名为同目录独占的回收路径，再移除其中记录和目录，并重新通过 mkdir 竞争新锁，不继承旧锁所有权。C/E 每次提交前重新核对自己的 lockId 和租约，失去所有权后不得写入或释放他人的锁。E 对陈旧锁的处理串行，避免多个清理者竞争；缺失 owner 的崩溃目录须由 E 在确认所有受管写者均停机后恢复，不能由普通 C 猜测删除。策略与并发争锁预期见 host-lock-fixtures.json。
+**主动获取时的僵尸锁回收（市场 `host_busy` 自愈）**：C 与 E 在 `mkdir` 撞 `EEXIST` 时可调用同一套原子回收原语，仅在下列已证明陈旧条件下改名移出后重试一次获锁：
+1. 宿主 bootId 已变（跨重启）；
+2. 同 boot 下持锁 PID 已死且单调租约严格超过 `leaseDurationMillis=30000`（含崩溃残留的 `role:E`，但 **C 不得**回收同 boot 下仍属 E 角色的锁，保留 `foreign_role_active_boot`）；
+3. `owner.json` 缺失/损坏且锁目录 mtime 距今 **>60000ms**（刚创建的无 owner 目录仍视为并发写入中，禁止回收）。
+回收须：原子 `rename` 到同目录独占回收路径 → 二次核对 `lockId`（或确认仍无 owner 且目录仍年迈）→ 仅清理 `owner.json` 与已知 `owner.json.<uuid>.tmp` → `rmdir`；任一核对失败须尽量恢复原路径（若空路径已被并发 `mkdir` 占住且尚无 owner，可先移走该空占位再恢复）。不得继承旧 lockId。持锁进程仍存活、租约未过期、或无法证明陈旧时，仍按竞争失败处理（C 保留 `hostLockOccupied`）。
+
+受管停写后的完整 E 恢复（阻止新启动、确认写者退出、串行清理）仍由 E/`supervisor` 负责；上述获取期自愈不取代该流程，也不允许仅凭墙钟、PID 重用或未知身份回收。超租约但写者仍运行时，E 必须先阻止新激活并确认退出才可清理；无法安全停写就 blocked。C/E 每次提交前重新核对自己的 lockId 和租约。策略与并发争锁预期见 host-lock-fixtures.json。
 
 首次激活时，C 先持锁将精确 ResourceRef 写入 ledger 的 applying 安装项，并持久化 prepared 事务及 staging 字节，然后释放锁。E 从这些文件独立验证完整待激活集合，持久化高水位后将 guardian 写为对应 selectionRevision/generation 的 active，表示该集合已获可信激活许可。C 再持锁复核许可、ledger 修订、完整资源集合和 staging 字节，才切换 current 并写 applied 回执；许可本身不能当作安装成功。E 不等待 C 的 applied 回执才授权，避免双方互等。失败或修订变化均重新验证，不能沿用旧许可。
 
