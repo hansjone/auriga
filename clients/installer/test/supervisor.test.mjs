@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+} from 'node:fs';
 import { resourceFixture, id } from './resource-fixture.mjs';
 import { tempBase } from './helpers.mjs';
 import { Supervisor } from '../runtime/supervisor.mjs';
@@ -180,6 +186,25 @@ test('unknown stale lock retained, known quiesced writer lock reclaimed', async 
   await supervisor.recoverLock();
   assert.equal(existsSync(lockDir), false);
   assert.ok(lock);
+});
+
+test('recoverLock clears gate markers even without host.lock.d', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const guardian = join(f.home, 'auriga/guardian');
+  mkdirSync(guardian, { recursive: true });
+  const gate = join(guardian, 'host.lock.gate.d');
+  mkdirSync(gate);
+  writeFileSync(join(gate, 'holder'), 'dead-gate\n1\n');
+  writeFileSync(join(guardian, 'host.lock.gate.reclaiming'), '1\n');
+  const tree = {
+    record: { launcher: null, root: null, children: [] },
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const supervisor = new Supervisor(f.home, tree, f.trust);
+  await supervisor.recoverLock();
+  assert.equal(existsSync(gate), false);
+  assert.equal(existsSync(join(guardian, 'host.lock.gate.reclaiming')), false);
 });
 
 test('reconcile defers cleanly while C holds host lock', async (t) => {

@@ -382,6 +382,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     allow,
     requests,
     fetchImpl,
+    time,
     current: () => current,
     setCurrent: (r) => {
       current = r;
