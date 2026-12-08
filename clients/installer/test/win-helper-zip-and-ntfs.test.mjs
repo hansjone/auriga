@@ -81,6 +81,36 @@ test('listZipEntriesViaHelper and extractZipViaHelper throw structured errors wh
   );
 });
 
+test('extractZipViaHelper forwards --exclude prefixes to the helper argv', () => {
+  let captured;
+  extractZipViaHelper('pkg.zip', 'out-dir', {
+    helper: 'fake-helper.exe',
+    exclude: [
+      'payload/runtime/python',
+      'payload\\upstream\\node',
+      '  ./payload/runtime/python/  ',
+      '',
+      '   ',
+    ],
+    run: (helper, args) => {
+      captured = { helper, args };
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(captured.helper, 'fake-helper.exe');
+  assert.deepEqual(captured.args, [
+    'extract-zip',
+    'pkg.zip',
+    'out-dir',
+    '--exclude',
+    'payload/runtime/python',
+    '--exclude',
+    'payload/upstream/node',
+    '--exclude',
+    'payload/runtime/python',
+  ]);
+});
+
 test(
   'WinHelper list-zip, extract-zip (long paths + ZipSlip), protect-python long path, and ntfs-check',
   { skip: !windows, timeout: 90000 },
@@ -132,7 +162,85 @@ test(
     assert.equal(existsSync(escapedPath), false);
     assert.equal(existsSync(join(slipDest, 'ok.txt')), false);
 
-    // 3. ntfs-check: rejects UNC, allows local fixed ancestor junction, flags leaf junction
+    // 3. --exclude skips reused trees; parallel path (>50 files) + long path still work
+    const excludeZip = join(base, 'exclude-parallel.zip');
+    const excludeEntries = [
+      { name: 'payload/app/main.js', content: 'app-main' },
+      { name: 'payload/runtime/python/', content: null },
+      {
+        name: 'payload/runtime/python/bin/python.exe',
+        content: 'should-skip-python',
+      },
+      { name: 'payload/upstream/node/', content: null },
+      {
+        name: 'payload/upstream/node/node.exe',
+        content: 'should-skip-node',
+      },
+      { name: 'payload/keep/data.txt', content: 'keep-me' },
+      { name: longRel, content: 'long-path-exclude-ok' },
+    ];
+    for (let i = 0; i < 55; i++) {
+      excludeEntries.push({
+        name: `payload/bulk/file-${String(i).padStart(3, '0')}.txt`,
+        content: `bulk-${i}`,
+      });
+    }
+    createZipViaDotNet(excludeZip, excludeEntries);
+    const excludeDest = join(base, 'exclude-dest');
+    extractZipViaHelper(excludeZip, excludeDest, {
+      helper,
+      exclude: ['payload/runtime/python', 'payload/upstream/node'],
+    });
+    assert.equal(
+      readFileSync(join(excludeDest, 'payload', 'app', 'main.js'), 'utf8'),
+      'app-main',
+    );
+    assert.equal(
+      readFileSync(join(excludeDest, 'payload', 'keep', 'data.txt'), 'utf8'),
+      'keep-me',
+    );
+    assert.equal(
+      readFileSync(
+        join(excludeDest, 'payload', 'bulk', 'file-000.txt'),
+        'utf8',
+      ),
+      'bulk-0',
+    );
+    assert.equal(
+      readFileSync(
+        join(excludeDest, 'payload', 'bulk', 'file-054.txt'),
+        'utf8',
+      ),
+      'bulk-54',
+    );
+    assert.equal(
+      readFileSync(
+        `\\\\?\\${join(excludeDest, ...longRel.split('/'))}`,
+        'utf8',
+      ),
+      'long-path-exclude-ok',
+    );
+    assert.equal(
+      existsSync(join(excludeDest, 'payload', 'runtime', 'python')),
+      false,
+    );
+    assert.equal(
+      existsSync(join(excludeDest, 'payload', 'upstream', 'node')),
+      false,
+    );
+
+    // ZipSlip still rejected when --exclude is also supplied
+    assert.throws(
+      () =>
+        extractZipViaHelper(slipZip, join(base, 'slip-exclude-dest'), {
+          helper,
+          exclude: ['ok.txt'],
+        }),
+      (err) => err.code === 1 && /ZipSlip|unsafe/i.test(err.stderr),
+    );
+    assert.equal(existsSync(escapedPath), false);
+
+    // 4. ntfs-check: rejects UNC, allows local fixed ancestor junction, flags leaf junction
     const uncRes = spawnSync(
       helper,
       ['ntfs-check', '\\\\server\\share\\folder'],
@@ -170,7 +278,7 @@ test(
       assert.equal(leafCheck.reparse, true);
     }
 
-    // 4. protect-python with long path (>260 chars)
+    // 5. protect-python with long path (>260 chars)
     const deepPyParent = join(
       base,
       ...Array(7).fill('python-long-path-container-dir'),

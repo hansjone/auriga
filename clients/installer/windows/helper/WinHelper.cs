@@ -153,7 +153,19 @@ static class WinHelper
                     return ListZip(args[1]);
                 case "extract-zip":
                     if (args.Length < 3) return 2;
-                    return ExtractZip(args[1], args[2]);
+                    {
+                        var excludePrefixes = new List<string>();
+                        for (int i = 3; i < args.Length; i++)
+                        {
+                            if (!string.Equals(args[i], "--exclude", StringComparison.Ordinal))
+                                return 2;
+                            if (i + 1 >= args.Length) return 2;
+                            string prefix = NormalizeExcludePrefix(args[++i]);
+                            if (prefix.Length == 0) return 2;
+                            excludePrefixes.Add(prefix);
+                        }
+                        return ExtractZip(args[1], args[2], excludePrefixes);
+                    }
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -487,11 +499,41 @@ static class WinHelper
         return 0;
     }
 
-    static string ValidateZipEntryPath(string fullName, string destFull, string destRoot, out bool isDirectory)
+    static string NormalizeExcludePrefix(string value)
+    {
+        string prefix = (value ?? "").Trim().Replace('\\', '/');
+        while (prefix.StartsWith("./", StringComparison.Ordinal))
+            prefix = prefix.Substring(2);
+        prefix = prefix.Trim('/');
+        return prefix;
+    }
+
+    static string NormalizeZipEntryName(string fullName)
     {
         string normalized = (fullName ?? "").Replace('\\', '/');
         while (normalized.StartsWith("./", StringComparison.Ordinal))
             normalized = normalized.Substring(2);
+        return normalized;
+    }
+
+    static bool IsExcludedZipEntry(string normalizedName, List<string> excludePrefixes)
+    {
+        if (excludePrefixes == null || excludePrefixes.Count == 0) return false;
+        for (int i = 0; i < excludePrefixes.Count; i++)
+        {
+            string prefix = excludePrefixes[i];
+            if (prefix.Length == 0) continue;
+            if (string.Equals(normalizedName, prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (normalizedName.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    static string ValidateZipEntryPath(string fullName, string destFull, string destRoot, out bool isDirectory)
+    {
+        string normalized = NormalizeZipEntryName(fullName);
         if (normalized.StartsWith("/", StringComparison.Ordinal)
             || normalized.IndexOf(':') >= 0
             || Array.IndexOf(normalized.Split('/'), "..") >= 0)
@@ -517,45 +559,58 @@ static class WinHelper
         return target;
     }
 
-    static int ExtractZip(string zipPath, string destDir)
+    struct ExtractFileItem
+    {
+        public int EntryIndex;
+        public string FullName;
+        public string FsTarget;
+    }
+
+    static void WriteZipEntryToFile(object entry, MethodInfo openMethod, string fsTarget)
+    {
+        RetryTransientIo(() =>
+        {
+            using (var output = new FileStream(fsTarget, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var source = (Stream)openMethod.Invoke(entry, null))
+            {
+                // Explicit 128 KiB buffer: Framework 4 csc may lack CopyTo(Stream, int).
+                byte[] buffer = new byte[131072];
+                int read;
+                while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+                    output.Write(buffer, 0, read);
+            }
+        });
+    }
+
+    static int ExtractZip(string zipPath, string destDir, List<string> excludePrefixes)
     {
         string destFull = Path.GetFullPath(destDir);
         string destRoot = destFull.TrimEnd('\\', '/') + "\\";
         Directory.CreateDirectory(LongPath(destFull));
-        using (var archive = OpenZipRead(zipPath))
-        {
-            var entries = (IEnumerable)archive.GetType().GetProperty("Entries").GetValue(archive, null);
-            PropertyInfo fullNameProp = null;
-            MethodInfo openMethod = null;
-            var entryList = new List<object>();
-            var targets = new List<string>();
-            var dirs = new List<bool>();
-            var names = new List<string>();
-            // Pre-validate every entry for ZipSlip before writing any file.
-            foreach (object entry in entries)
-            {
-                if (fullNameProp == null)
-                {
-                    fullNameProp = entry.GetType().GetProperty("FullName");
-                    openMethod = entry.GetType().GetMethod("Open", Type.EmptyTypes);
-                }
-                string fullName = (string)fullNameProp.GetValue(entry, null) ?? "";
-                bool isDir;
-                string target = ValidateZipEntryPath(fullName, destFull, destRoot, out isDir);
-                entryList.Add(entry);
-                targets.Add(target);
-                dirs.Add(isDir);
-                names.Add(fullName);
-            }
 
-            var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < entryList.Count; i++)
+        var files = new List<ExtractFileItem>();
+        try
+        {
+            using (var archive = OpenZipRead(zipPath))
             {
-                string fullName = names[i];
-                string target = targets[i];
-                try
+                var entries = (IList)archive.GetType().GetProperty("Entries").GetValue(archive, null);
+                PropertyInfo fullNameProp = null;
+                var createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                // Pre-validate every entry for ZipSlip before writing any file.
+                // Create all target directories on the main thread, then collect file writes.
+                for (int i = 0; i < entries.Count; i++)
                 {
-                    if (dirs[i])
+                    object entry = entries[i];
+                    if (fullNameProp == null)
+                        fullNameProp = entry.GetType().GetProperty("FullName");
+                    string fullName = (string)fullNameProp.GetValue(entry, null) ?? "";
+                    bool isDir;
+                    string target = ValidateZipEntryPath(fullName, destFull, destRoot, out isDir);
+                    string normalizedName = NormalizeZipEntryName(fullName);
+                    if (IsExcludedZipEntry(normalizedName, excludePrefixes))
+                        continue;
+                    if (isDir)
                     {
                         if (createdDirs.Add(target))
                             RetryTransientIo(() => Directory.CreateDirectory(LongPath(target)));
@@ -564,29 +619,123 @@ static class WinHelper
                     string parent = Path.GetDirectoryName(target);
                     if (!string.IsNullOrEmpty(parent) && createdDirs.Add(parent))
                         RetryTransientIo(() => Directory.CreateDirectory(LongPath(parent)));
-                    string fsTarget = LongPath(target);
-                    object currentEntry = entryList[i];
-                    RetryTransientIo(() =>
+                    files.Add(new ExtractFileItem
                     {
-                        using (var output = new FileStream(fsTarget, FileMode.Create, FileAccess.Write, FileShare.None))
-                        using (var source = (Stream)openMethod.Invoke(currentEntry, null))
-                        {
-                            source.CopyTo(output);
-                        }
+                        EntryIndex = i,
+                        FullName = fullName,
+                        FsTarget = LongPath(target),
                     });
                 }
-                catch (TargetInvocationException tex)
-                {
-                    Exception inner = tex.InnerException ?? tex;
-                    Console.Error.WriteLine("extract-zip failed at entry \"" + fullName + "\": " + inner.GetType().Name + ": " + inner.Message);
-                    return 1;
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine("extract-zip failed at entry \"" + fullName + "\": " + ex.GetType().Name + ": " + ex.Message);
-                    return 1;
-                }
             }
+
+            if (files.Count == 0) return 0;
+
+            if (files.Count <= 16)
+            {
+                using (var archive = OpenZipRead(zipPath))
+                {
+                    var entries = (IList)archive.GetType().GetProperty("Entries").GetValue(archive, null);
+                    MethodInfo openMethod = null;
+                    for (int i = 0; i < files.Count; i++)
+                    {
+                        ExtractFileItem item = files[i];
+                        object entry = entries[item.EntryIndex];
+                        if (openMethod == null)
+                            openMethod = entry.GetType().GetMethod("Open", Type.EmptyTypes);
+                        try
+                        {
+                            WriteZipEntryToFile(entry, openMethod, item.FsTarget);
+                        }
+                        catch (TargetInvocationException tex)
+                        {
+                            Exception inner = tex.InnerException ?? tex;
+                            Console.Error.WriteLine("extract-zip failed at entry \"" + item.FullName + "\": " + inner.GetType().Name + ": " + inner.Message);
+                            return 1;
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine("extract-zip failed at entry \"" + item.FullName + "\": " + ex.GetType().Name + ": " + ex.Message);
+                            return 1;
+                        }
+                    }
+                }
+                return 0;
+            }
+
+            int workerCount = Math.Min(Math.Max(2, Environment.ProcessorCount), 8);
+            workerCount = Math.Min(workerCount, files.Count);
+            int cursor = -1;
+            Exception firstError = null;
+            string firstErrorEntry = null;
+            int failed = 0;
+            var threads = new Thread[workerCount];
+            for (int w = 0; w < workerCount; w++)
+            {
+                threads[w] = new Thread(() =>
+                {
+                    try
+                    {
+                        using (var archive = OpenZipRead(zipPath))
+                        {
+                            var entries = (IList)archive.GetType().GetProperty("Entries").GetValue(archive, null);
+                            MethodInfo openMethod = null;
+                            for (;;)
+                            {
+                                if (Volatile.Read(ref failed) != 0) return;
+                                int next = Interlocked.Increment(ref cursor);
+                                if (next >= files.Count) return;
+                                ExtractFileItem item = files[next];
+                                object entry = entries[item.EntryIndex];
+                                if (openMethod == null)
+                                    openMethod = entry.GetType().GetMethod("Open", Type.EmptyTypes);
+                                try
+                                {
+                                    WriteZipEntryToFile(entry, openMethod, item.FsTarget);
+                                }
+                                catch (Exception ex)
+                                {
+                                    Exception report = ex;
+                                    TargetInvocationException tex = ex as TargetInvocationException;
+                                    if (tex != null && tex.InnerException != null)
+                                        report = tex.InnerException;
+                                    if (Interlocked.CompareExchange(ref firstError, report, null) == null)
+                                        firstErrorEntry = item.FullName;
+                                    Volatile.Write(ref failed, 1);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Exception report = ex;
+                        TargetInvocationException tex = ex as TargetInvocationException;
+                        if (tex != null && tex.InnerException != null)
+                            report = tex.InnerException;
+                        Interlocked.CompareExchange(ref firstError, report, null);
+                        Volatile.Write(ref failed, 1);
+                    }
+                }) { IsBackground = true };
+                threads[w].Start();
+            }
+            foreach (var t in threads) t.Join();
+            if (firstError != null)
+            {
+                string name = firstErrorEntry ?? "?";
+                Console.Error.WriteLine("extract-zip failed at entry \"" + name + "\": " + firstError.GetType().Name + ": " + firstError.Message);
+                return 1;
+            }
+        }
+        catch (TargetInvocationException tex)
+        {
+            Exception inner = tex.InnerException ?? tex;
+            Console.Error.WriteLine("extract-zip failed at entry \"?\": " + inner.GetType().Name + ": " + inner.Message);
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("extract-zip failed at entry \"?\": " + ex.GetType().Name + ": " + ex.Message);
+            return 1;
         }
         return 0;
     }

@@ -130,6 +130,22 @@ export function listZipEntriesViaHelper(zipPath, options = {}) {
   return parsed;
 }
 
+function normalizeExcludePrefix(value) {
+  let prefix = String(value ?? '')
+    .trim()
+    .replace(/\\/g, '/');
+  while (prefix.startsWith('./')) prefix = prefix.slice(2);
+  prefix = prefix.replace(/^\/+|\/+$/g, '');
+  return prefix;
+}
+
 export function extractZipViaHelper(zipPath, destDir, options = {}) {
-  runZipHelper('extract-zip', [zipPath, destDir], options);
+  const excludeArgs = [];
+  const rawExclude = Array.isArray(options.exclude) ? options.exclude : [];
+  for (const item of rawExclude) {
+    const prefix = normalizeExcludePrefix(item);
+    if (!prefix) continue;
+    excludeArgs.push('--exclude', prefix);
+  }
+  runZipHelper('extract-zip', [zipPath, destDir, ...excludeArgs], options);
 }
