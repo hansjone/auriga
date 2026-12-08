@@ -247,15 +247,35 @@ printf 'invalid\n' >"$TMP/export/collab.v2"
 tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
 check reject_invalid_collab_v2_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 # Built-in IP HTTPS/WSS proxy container boundary checks.
-check collab_tls_init_container_boundary 0 sh "$NAS_ROOT/scripts/installer.sh" collab-tls-init 192.0.2.40 8443
+: >"$AURIGA_DATA_ROOT/.auriga-initialized"
+check setup_collab_tls_container_delegates_all_writes 0 sh "$NAS_ROOT/scripts/setup-collab-tls.sh" 192.0.2.40 443
 if grep -q -- '--network none --user 0:0 --cap-drop ALL' "$INSTALL_LOG" &&
    grep -q -- 'NAS_COLLAB_TLS_IP=192.0.2.40' "$INSTALL_LOG" &&
-   grep -q -- 'NAS_COLLAB_TLS_PORT=8443' "$INSTALL_LOG" &&
-   ! grep -q docker.sock "$INSTALL_LOG"; then printf 'PASS collab_tls_init_container_isolation\n'
-else printf 'FAIL collab_tls_init_container_isolation\n'; fail=1; fi
+   grep -q -- 'NAS_COLLAB_TLS_PORT=443' "$INSTALL_LOG" &&
+   ! grep -q docker.sock "$INSTALL_LOG" &&
+   ! grep -q '^AURIGA_COLLAB_TLS_ENABLED=true$' "$AURIGA_DATA_ROOT/stack.env"; then
+  printf 'PASS setup_collab_tls_container_delegates_all_writes\n'
+else
+  printf 'FAIL setup_collab_tls_container_delegates_all_writes\n'; fail=1
+fi
+check setup_collab_tls_rejects_external_portal_port_conflict 1 sh -c 'AURIGA_NAS_PORTAL_PORT=80 AURIGA_NAS_PORTAL_TARGET_PORT=8080 sh "$NAS_ROOT/scripts/setup-collab-tls.sh" 192.0.2.40 80'
+chmod 0640 "$AURIGA_DATA_ROOT/stack.env"
+check update_collab_tls_stack_env_preserves_mode 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; AURIGA_LINKS_TRUSTED_PROXIES="$AURIGA_INTERNAL_SUBNET"; chown_required() { :; }; update_collab_tls_stack_env 192.0.2.40 443 192.0.2.139'
+if [ "$(stat -c '%a' "$AURIGA_DATA_ROOT/stack.env")" = 640 ] &&
+   grep -q '^AURIGA_COLLAB_TLS_ENABLED=true$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_TLS_BIND_IP=192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_TLS_PORT=443$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_TLS_PUBLIC_HOST=192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_INTERNAL_COLLAB_TLS_IP=192.0.2.139$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_COLLAB_PUBLIC_ORIGIN=https://192.0.2.40$' "$AURIGA_DATA_ROOT/stack.env" &&
+   grep -q '^AURIGA_LINKS_TRUSTED_PROXIES=192.0.2.139/32$' "$AURIGA_DATA_ROOT/stack.env"; then
+  printf 'PASS update_collab_tls_stack_env_preserves_mode\n'
+else
+  printf 'FAIL update_collab_tls_stack_env_preserves_mode\n'; fail=1
+fi
+chmod 0600 "$AURIGA_DATA_ROOT/stack.env"
 printf '0\n' >"$TMP/export/collab.v2"
 tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-printf 'AURIGA_COLLAB_TLS_ENABLED=true\nAURIGA_COLLAB_TLS_PORT=8443\nAURIGA_COLLAB_TLS_PUBLIC_HOST=192.0.2.40:8443\n' >>"$AURIGA_DATA_ROOT/stack.env"
 check compose_collab_tls_overlay_selected 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-tls-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_collab_tls_overlay_selected\n'
 else printf 'FAIL compose_collab_tls_overlay_selected\n'; fail=1; fi

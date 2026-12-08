@@ -261,3 +261,30 @@ func TestCollabTLSProxy_ForwardsHeadersAndOriginBoundaries(t *testing.T) {
 		t.Fatalf("expected tunneled echo:ping, got %q err=%v", reply, err)
 	}
 }
+
+func TestPickCollabTLSInternalIP(t *testing.T) {
+	addr, err := pickCollabTLSInternalIP("192.0.2.128/26", "192.0.2.160/27", "192.0.2.138", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr.String() != "192.0.2.139" {
+		t.Fatalf("expected 192.0.2.139, got %s", addr)
+	}
+	// Explicit valid static IP is preserved.
+	addr, err = pickCollabTLSInternalIP("192.0.2.128/26", "192.0.2.160/27", "192.0.2.138", "192.0.2.140")
+	if err != nil || addr.String() != "192.0.2.140" {
+		t.Fatalf("expected explicit 192.0.2.140, got %s err=%v", addr, err)
+	}
+	// Explicit IP inside dynamic range or colliding with edge IP is rejected.
+	if _, err := pickCollabTLSInternalIP("192.0.2.128/26", "192.0.2.160/27", "192.0.2.138", "192.0.2.165"); err == nil {
+		t.Fatal("expected rejection for IP inside dynamic range")
+	}
+	if _, err := pickCollabTLSInternalIP("192.0.2.128/26", "192.0.2.160/27", "192.0.2.138", "192.0.2.138"); err == nil {
+		t.Fatal("expected rejection for edge IP collision")
+	}
+	// Wraps around below edgeIP when edgeIP is the last address before dynamic range.
+	addr, err = pickCollabTLSInternalIP("192.0.2.128/26", "192.0.2.160/27", "192.0.2.159", "")
+	if err != nil || addr.String() != "192.0.2.130" {
+		t.Fatalf("expected wrap-around 192.0.2.130, got %s err=%v", addr, err)
+	}
+}

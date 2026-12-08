@@ -331,6 +331,8 @@ type switchPlan struct {
 	OperatorOnly         bool
 	// HasCollab：数据目录有 config/collab-source（与 start.sh 调 start-collab-network.sh 的条件相同）。
 	HasCollab bool
+	// HasCollabTLS：stack.env 启用了内建 IP HTTPS/WSS 代理（AURIGA_COLLAB_TLS_ENABLED=true）。
+	HasCollabTLS bool
 	// BrokerSeq/BrokerImage：切换完成后 network-broker 实际运行的 edge 镜像及其序号。
 	BrokerSeq   int
 	BrokerImage string
@@ -342,6 +344,34 @@ type switchPlan struct {
 func collabSourcePresent(data string) bool {
 	_, err := os.Lstat(filepath.Join(data, "config", "collab-source"))
 	return err == nil
+}
+
+func collabTLSEnabled(data string) bool {
+	raw, err := os.ReadFile(filepath.Join(data, "stack.env"))
+	if err != nil {
+		return false
+	}
+	enabled := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
+		if key != "AURIGA_COLLAB_TLS_ENABLED" {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		enabled = val == "true"
+	}
+	return enabled
 }
 
 // recordBroker 返回记录 r 为当前时 network-broker 运行的镜像与序号（旧记录无字段时视为与 edge 相同）。
@@ -364,7 +394,7 @@ func planSwitch(prev, rec *deployRecord, data, access string) (switchPlan, error
 }
 
 func planSwitchWith(prev, rec *deployRecord, orch, data string) switchPlan {
-	p := switchPlan{HasCollab: collabSourcePresent(data), Orchestration: orch}
+	p := switchPlan{HasCollab: collabSourcePresent(data), HasCollabTLS: collabTLSEnabled(data), Orchestration: orch}
 	prevOrch := ""
 	if prev != nil {
 		prevOrch = prev.Orchestration
@@ -435,6 +465,9 @@ func planSwitchWith(prev, rec *deployRecord, orch, data string) switchPlan {
 					continue
 				}
 				p.Recreate = append(p.Recreate, svc)
+			}
+			if p.HasCollabTLS {
+				p.Recreate = append(p.Recreate, "collab-tls-proxy")
 			}
 		}
 	case len(changed) == 0:
@@ -607,7 +640,7 @@ func recreateContainers(ops siteOps, s state, plan switchPlan, timeout time.Dura
 // current 没有编排摘要（旧记录）按编排变化处理。
 func planRollbackSwitch(current, target *deployRecord, data, access string) (switchPlan, error) {
 	if current == nil || target == nil {
-		p := switchPlan{Mode: switchModeFull, Reason: "回滚：缺少当前或目标记录", HasCollab: collabSourcePresent(data), OrchestrationChanged: true}
+		p := switchPlan{Mode: switchModeFull, Reason: "回滚：缺少当前或目标记录", HasCollab: collabSourcePresent(data), HasCollabTLS: collabTLSEnabled(data), OrchestrationChanged: true}
 		if target != nil {
 			p.setBroker(nil, target)
 		}

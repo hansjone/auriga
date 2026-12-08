@@ -206,6 +206,42 @@ func TestPlanSwitchEdgeContainersMixedBroker(t *testing.T) {
 	}
 }
 
+func TestPlanSwitchEdgeContainersWithCollabTLS(t *testing.T) {
+	s, prev, _, _ := switchFixture(t)
+	stackEnv := filepath.Join(s.Data, "stack.env")
+	raw, err := os.ReadFile(stackEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, stackEnv, string(raw)+"AURIGA_COLLAB_TLS_ENABLED=true\n", 0600)
+	// prev.Orchestration 需与更新后的 stack.env 对齐，以触发只换容器路径。
+	prev.Orchestration, err = orchestrationDigest(filepath.Join(prev.Release, "deploy-nas"), s.Data, s.Access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := containerRecords(t, s, prev, "EDGE")
+	plan, err := planSwitch(prev, &rec, s.Data, s.Access)
+	if err != nil || plan.Mode != switchModeContainers || !plan.HasCollabTLS {
+		t.Fatalf("启用 collab-tls 时应只换容器并标记 HasCollabTLS：%+v %v", plan, err)
+	}
+	if strings.Join(plan.Recreate, ",") != "edge,ai-relay,egress,panel-renew,network,collab-tls-proxy" {
+		t.Fatalf("启用 collab-tls 时 edge 重建集合应包含 collab-tls-proxy：%v", plan.Recreate)
+	}
+
+	putFile(t, stackEnv, string(raw)+"AURIGA_COLLAB_TLS_ENABLED=false\n", 0600)
+	prev.Orchestration, err = orchestrationDigest(filepath.Join(prev.Release, "deploy-nas"), s.Data, s.Access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planOff, err := planSwitch(prev, &rec, s.Data, s.Access)
+	if err != nil || planOff.Mode != switchModeContainers || planOff.HasCollabTLS {
+		t.Fatalf("关闭 collab-tls 时 HasCollabTLS 应为 false：%+v %v", planOff, err)
+	}
+	if strings.Join(planOff.Recreate, ",") != "edge,ai-relay,egress,panel-renew,network" {
+		t.Fatalf("关闭 collab-tls 时不应包含 collab-tls-proxy：%v", planOff.Recreate)
+	}
+}
+
 // 混合版本跨多次部署：broker 一直不重建时收据始终写最初的序号；完整启动后清除。
 func TestPlanSwitchMixedBrokerSeqAcrossDeploys(t *testing.T) {
 	s, prev, _, _ := switchFixture(t)
