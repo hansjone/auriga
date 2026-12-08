@@ -112,6 +112,17 @@ export function createShellState(options) {
   let failures = 0,
     started = false,
     stopped = false;
+  let lastConnectWarnKey = '',
+    connectWarnStreak = 0;
+  function connectWarnThrottleMs(key) {
+    if (key === lastConnectWarnKey) {
+      connectWarnStreak++;
+    } else {
+      lastConnectWarnKey = key;
+      connectWarnStreak = 1;
+    }
+    return connectWarnStreak > 3 ? 300000 : 30000;
+  }
   function recover() {
     if (closed || stopped || !started || recoveryTimer) return;
     recoveryTimer = setTimeout(
@@ -119,7 +130,7 @@ export function createShellState(options) {
         recoveryTimer = undefined;
         void connect();
       },
-      Math.min(10000, 250 * 2 ** Math.min(failures++, 6)),
+      Math.min(60000, 250 * 2 ** Math.min(failures++, 8)),
     );
     recoveryTimer.unref?.();
   }
@@ -171,7 +182,7 @@ export function createShellState(options) {
         'broker',
         'ipc_connect',
         { state: 'unavailable', reason: 'ipc_disconnected' },
-        30000,
+        connectWarnThrottleMs('ipc_disconnected||'),
       );
     connected = false;
     connection++;
@@ -687,6 +698,8 @@ export function createShellState(options) {
       );
       await receive(subscribe);
       failures = 0;
+      lastConnectWarnKey = '';
+      connectWarnStreak = 0;
       if (!closed && c === connection && current()) {
         readyConnection = c;
         if (!connected)
@@ -711,7 +724,7 @@ export function createShellState(options) {
             ttl_ms: err?.ttl_ms,
             event_type: err?.event_type,
           },
-          30000,
+          connectWarnThrottleMs(`${category}|${code ?? ''}|${err?.detail ?? ''}`),
         );
         if (connected) options.onConnection?.('disconnected');
         connected = false;

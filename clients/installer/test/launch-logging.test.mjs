@@ -477,7 +477,7 @@ test('launch CLI keeps lock access diagnostics and probe stderr off the terminal
     assert.equal(failedProbe.status, 1, failedProbe.error?.message);
     assert.equal(
       failedProbe.stderr.trim(),
-      `${BRAND_NAME} 启动失败。[unexpected_failure]`,
+      `${BRAND_NAME} 启动失败。[volume_check_failed]`,
     );
   }
 });

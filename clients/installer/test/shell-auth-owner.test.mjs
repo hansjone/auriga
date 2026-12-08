@@ -126,7 +126,6 @@ test('known permanent failures remain local-only even on explicit requests', asy
     'origin_rejected',
     'helper_missing',
     'not_configured',
-    'acl_failed',
     'vault_invalid',
     'component_missing',
     'reparse_rejected',

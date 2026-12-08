@@ -57,20 +57,42 @@ function resolveRealWindowsPath(target) {
   return missing.length ? join(realBase, ...missing) : realBase;
 }
 
+const ntfsRetryWaitBuffer = new Int32Array(new SharedArrayBuffer(4));
+const syncSleep = (ms) => {
+  if (ms > 0) Atomics.wait(ntfsRetryWaitBuffer, 0, 0, ms);
+};
+
+function summarizeHelperFailure(error) {
+  const parts = [];
+  if (typeof error?.code === 'string' && /^[A-Z0-9_.-]{1,32}$/i.test(error.code))
+    parts.push(`code:${error.code}`);
+  if (Number.isInteger(error?.status) && error.status !== 0)
+    parts.push(`exit:${error.status}`);
+  if (typeof error?.signal === 'string' && /^[A-Z0-9_]{1,16}$/i.test(error.signal))
+    parts.push(`sig:${error.signal}`);
+  return parts.length > 0 ? parts.join('|') : 'helper_failed';
+}
+
 function validateNtfsInfo(info, targetPath, driveRoot = '') {
-  if (info.type !== 3 || info.fs !== 'NTFS')
-    throw new Error(
+  if (info.type !== 3 || info.fs !== 'NTFS') {
+    const err = new Error(
       `only local fixed NTFS volumes are supported (drive=${driveRoot || 'unknown'}, type=${info.type}, fs=${info.fs || 'unknown'})`,
     );
+    err.ntfsValidationFailure = true;
+    throw err;
+  }
   if (info.reparse) {
     if (
       !info.reparsePath ||
       resolve(info.reparsePath).toLowerCase() ===
         resolve(targetPath).toLowerCase()
-    )
-      throw new Error(
+    ) {
+      const err = new Error(
         `reparse point rejected: ${info.reparsePath || targetPath}`,
       );
+      err.ntfsValidationFailure = true;
+      throw err;
+    }
   }
 }
 
@@ -83,9 +105,20 @@ export function primeStartupProbe(home) {
   if (process.platform !== 'win32') return false;
   assertLocalPath(home);
   const realHome = resolveRealWindowsPath(home);
-  const raw = execWinHelper(['startup-probe', realHome], { timeout: 15000 });
+  let raw;
+  try {
+    raw = execWinHelper(['startup-probe', realHome], { timeout: 15000 });
+  } catch (error) {
+    if (error?.ntfsValidationFailure) throw error;
+    return false;
+  }
   if (raw === null) return false;
-  const data = JSON.parse(raw);
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return false;
+  }
   if (data.ntfs) {
     validateNtfsInfo(data.ntfs, realHome, parse(realHome).root);
     cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
@@ -157,18 +190,24 @@ function assertLocalLinuxVolume(home) {
     throw new Error('only local fixed volumes are supported');
 }
 
-export function assertNTFS(home) {
+export function assertNTFS(home, options = {}) {
+  const platform = options.platform ?? process.platform;
   assertLocalPath(home);
-  if (process.platform === 'linux') {
+  if (platform === 'linux') {
     assertLocalLinuxVolume(home);
     return;
   }
-  if (process.platform !== 'win32')
+  if (platform !== 'win32')
     throw new Error(
       'Desktop guardian requires local Windows NTFS or Linux volume',
     );
-  const realHome = resolveRealWindowsPath(home);
+  const realHome = options.realPath
+    ? options.realPath(home)
+    : resolveRealWindowsPath(home);
+  const useCache =
+    !options.execHelper && !options.runPs && options.platform === undefined;
   if (
+    useCache &&
     cachedNtfs &&
     cachedNtfs.home === realHome.toLowerCase() &&
     performance.now() - cachedNtfs.at < 5000
@@ -177,34 +216,64 @@ export function assertNTFS(home) {
   const root = parse(realHome).root;
   if (!/^[A-Za-z]:\\$/.test(root))
     throw new Error(`invalid local drive: ${realHome}`);
-  const helperOut = execWinHelper(['ntfs-check', realHome], { timeout: 15000 });
-  if (helperOut !== null) {
-    validateNtfsInfo(JSON.parse(helperOut), realHome, root);
-    cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
-    return;
+  const execHelper = options.execHelper ?? execWinHelper;
+  const runPs = options.runPs ?? ps;
+  const sleep = options.sleep ?? syncSleep;
+  const retryDelays = options.retryDelays ?? [500, 1500];
+  let helperError;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    try {
+      const helperOut = execHelper(['ntfs-check', realHome], {
+        timeout: 15000,
+      });
+      if (helperOut === null) {
+        helperError = undefined;
+        break;
+      }
+      validateNtfsInfo(JSON.parse(helperOut), realHome, root);
+      if (useCache)
+        cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
+      return;
+    } catch (error) {
+      if (error?.ntfsValidationFailure) throw error;
+      helperError = error;
+      if (attempt < retryDelays.length) sleep(retryDelays[attempt]);
+    }
   }
   const drive = root[0];
-  const info = JSON.parse(
-    ps(
-      `$d=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${drive}:'"; @{type=[int]$d.DriveType; fs=$d.FileSystem}|ConvertTo-Json -Compress`,
-    ),
-  );
+  let info;
+  try {
+    info = JSON.parse(
+      runPs(
+        `$d=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${drive}:'"; @{type=[int]$d.DriveType; fs=$d.FileSystem}|ConvertTo-Json -Compress`,
+      ),
+    );
+  } catch (psError) {
+    if (helperError && psError && typeof psError === 'object') {
+      if (!psError.code && typeof helperError.code === 'string')
+        psError.code = helperError.code;
+      psError.helperDetail = summarizeHelperFailure(helperError);
+    }
+    throw psError;
+  }
   if (info.type !== 3 || info.fs !== 'NTFS')
     throw new Error(
       `only local fixed NTFS volumes are supported (drive=${root}, type=${info.type}, fs=${info.fs || 'unknown'})`,
     );
   // Allow legitimate local ancestor redirections (e.g. C:\Users -> D:\Users);
   // only reject when the target directory itself is a reparse point.
-  if (existsSync(realHome)) {
+  const targetExists = options.targetExists ?? existsSync;
+  if (targetExists(realHome)) {
     const literal = "'" + realHome.replaceAll("'", "''") + "'";
     if (
-      ps(
+      runPs(
         `if ((Get-Item -LiteralPath ${literal} -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { 'reparse' }`,
       ).trim()
     )
       throw new Error(`reparse point rejected: ${realHome}`);
   }
-  cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
+  if (useCache)
+    cachedNtfs = { home: realHome.toLowerCase(), at: performance.now() };
 }
 
 function parseLinuxStat(pid) {
@@ -517,6 +586,67 @@ export class ProcessTree {
     this.record.root = null;
     this.record.children = [];
     this.save();
+  }
+  async reapOrphanDsh(rootDir, { kill, platform = process.platform } = {}) {
+    if (!rootDir || typeof rootDir !== 'string') return 0;
+    let processes;
+    try {
+      processes = this.list();
+    } catch {
+      return 0;
+    }
+    if (!Array.isArray(processes) || processes.length === 0) return 0;
+    const norm = (p) =>
+      platform === 'win32'
+        ? resolve(p).replace(/\//g, '\\').toLowerCase()
+        : resolve(p);
+    const sep = platform === 'win32' ? '\\' : '/';
+    const rootPrefix = norm(rootDir).replace(/[\\/]+$/, '') + sep;
+    const byPid = new Map(processes.map((p) => [p.pid, p]));
+    const ancestors = new Set([process.pid]);
+    let cursor = byPid.get(process.pid);
+    for (let i = 0; i < 32 && cursor && cursor.parent > 0; i++) {
+      if (ancestors.has(cursor.parent)) break;
+      ancestors.add(cursor.parent);
+      cursor = byPid.get(cursor.parent);
+    }
+    const trackedPid = this.record.root?.pid;
+    const orphans = processes.filter((p) => {
+      if (
+        !Number.isSafeInteger(p?.pid) ||
+        p.pid < 1 ||
+        ancestors.has(p.pid) ||
+        p.pid === trackedPid ||
+        typeof p.executable !== 'string' ||
+        !p.executable
+      )
+        return false;
+      const execPath = norm(p.executable);
+      if (!execPath.startsWith(rootPrefix)) return false;
+      const name = basename(execPath).toLowerCase();
+      return name === 'dsh.exe' || name === 'dsh';
+    });
+    let reaped = 0;
+    for (const orphan of orphans) {
+      try {
+        if (kill) {
+          await kill(orphan);
+        } else if (platform === 'linux') {
+          process.kill(orphan.pid, 'SIGTERM');
+        } else {
+          spawnSync('taskkill.exe', ['/PID', String(orphan.pid), '/T', '/F'], {
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 15000,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        }
+        reaped++;
+      } catch {
+        // Best-effort cleanup of lingering orphan DSH; never block fresh startup.
+      }
+    }
+    return reaped;
   }
   async isStopped() {
     const known = [this.record.root, ...this.record.children].filter(Boolean);

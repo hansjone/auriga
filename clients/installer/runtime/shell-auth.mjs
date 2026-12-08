@@ -1,7 +1,16 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { classifyLaunchError } from './launch-log.mjs';
+
+function isTransientShellAuthError(error) {
+  const code = String(error?.code ?? error?.cause?.code ?? '');
+  if (['EBUSY', 'EACCES', 'EPERM', 'ETIMEDOUT'].includes(code)) return true;
+  const message = String(error?.message ?? '');
+  if (/reparse path rejected|secure:reparse/.test(message)) return false;
+  return /\bsecure\b/.test(message) || Boolean(error?.cmd?.includes?.(' secure '));
+}
 
 /**
  * Fixed, secret-free reason codes for the tray status. Raw exception text can
@@ -83,24 +92,36 @@ export async function startShellAuth({
   resolveWsAgent,
   log,
   onFailure = () => {},
+  retryDelays = [400, 1200],
+  startDesktopAuthImpl,
 }) {
   const directory = join(dir, 'auriga', 'shell-auth');
   const finish = log?.start('shell_auth_start');
   try {
-    const { startDesktopAuth } = await import(
-      pathToFileURL(join(directory, 'desktop.mjs')).href
-    );
-    const auth = await startDesktopAuth({
-      root,
-      dataHome,
-      ...(fetcher ? { fetcher } : {}),
-      ...(resolveWsAgent ? { resolveWsAgent } : {}),
-    });
+    const startDesktopAuth =
+      startDesktopAuthImpl ??
+      (await import(pathToFileURL(join(directory, 'desktop.mjs')).href))
+        .startDesktopAuth;
+    let auth;
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        auth = await startDesktopAuth({
+          root,
+          dataHome,
+          ...(fetcher ? { fetcher } : {}),
+          ...(resolveWsAgent ? { resolveWsAgent } : {}),
+        });
+        break;
+      } catch (error) {
+        if (attempt >= retryDelays.length || !isTransientShellAuthError(error))
+          throw error;
+        if (retryDelays[attempt] > 0) await delay(retryDelays[attempt]);
+      }
+    }
     if (!auth) onFailure('not_configured');
     finish?.('ok', auth ? undefined : { reason: 'broker_not_configured' });
     return auth;
   } catch (error) {
-    finish?.('fail', classifyLaunchError(error, 'shell_auth_start'));
     const failure = shellAuthFailureReason(error);
     const startupStage = [
       'binding',
@@ -114,6 +135,21 @@ export async function startShellAuth({
     ].includes(error?.aurigaStartupStage)
       ? error.aurigaStartupStage
       : undefined;
+    const detail = shellAuthDetailReason(error);
+    const fallbackDetail = error?.fallbackError
+      ? shellAuthDetailReason(error.fallbackError)
+      : undefined;
+    const detailSuffix =
+      detail && fallbackDetail && fallbackDetail !== detail
+        ? `${detail}|fallback:${fallbackDetail}`
+        : (detail ??
+          (fallbackDetail ? `fallback:${fallbackDetail}` : undefined));
+    finish?.('fail', {
+      ...classifyLaunchError(error, 'shell_auth_start'),
+      ...(startupStage && { startup_stage: startupStage }),
+      ...(failure && { auth_failure: failure }),
+      ...(detailSuffix && { detail: detailSuffix }),
+    });
     onFailure(failure);
     const event = {
       ...(startupStage && { startupStage }),
@@ -146,15 +182,6 @@ export async function startShellAuth({
         }),
       );
     }
-    const detail = shellAuthDetailReason(error);
-    const fallbackDetail = error?.fallbackError
-      ? shellAuthDetailReason(error.fallbackError)
-      : undefined;
-    const detailSuffix =
-      detail && fallbackDetail && fallbackDetail !== detail
-        ? `${detail}|fallback:${fallbackDetail}`
-        : (detail ??
-          (fallbackDetail ? `fallback:${fallbackDetail}` : undefined));
     console.error(
       `Auriga 平台认证暂不可用，继续使用本地 DSH。[${startupStage ?? 'unknown'}/${failure}${detailSuffix ? '/' + detailSuffix : ''}]`,
     );
