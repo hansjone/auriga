@@ -1079,3 +1079,84 @@ install_network_presence_materials() (
   install_edge_material "$_presence_source/edge-presence.key" "$AURIGA_DATA_ROOT/config/pki-edge/network-presence.key" 600
   install_edge_material "$_presence_source/edge-presence.password" "$AURIGA_DATA_ROOT/config/pki-edge/network-presence.password" 600
 )
+
+append_csv_unique() {
+  _csv_cur=$1
+  _csv_add=$2
+  [ -n "$_csv_add" ] || { printf '%s' "$_csv_cur"; return; }
+  if [ -z "$_csv_cur" ]; then
+    printf '%s' "$_csv_add"
+    return
+  fi
+  case ",$_csv_cur," in
+    *",$_csv_add,"*) printf '%s' "$_csv_cur" ;;
+    *) printf '%s,%s' "$_csv_cur" "$_csv_add" ;;
+  esac
+}
+
+update_collab_tls_stack_env() (
+  _tls_ip=$1
+  _tls_port=$2
+  if [ "$_tls_port" = 443 ]; then
+    _tls_host_port="$_tls_ip"
+    _tls_origin="https://$_tls_ip"
+  else
+    _tls_host_port="$_tls_ip:$_tls_port"
+    _tls_origin="https://$_tls_host_port"
+  fi
+  _new_allowed=$(append_csv_unique "${AURIGA_LINKS_ALLOWED_ORIGINS:-}" "$_tls_origin")
+  _new_trusted=$(append_csv_unique "${AURIGA_LINKS_TRUSTED_PROXIES:-}" "${AURIGA_INTERNAL_SUBNET:-}")
+  _stack_env="$AURIGA_DATA_ROOT/stack.env"
+  [ -f "$_stack_env" ] && [ ! -L "$_stack_env" ] && [ "$(stat -c '%h' "$_stack_env")" = 1 ] || die "stack.env missing or invalid: $_stack_env"
+  _orig_owner=$(stat -c '%u:%g' "$_stack_env")
+  _orig_mode=$(stat -c '%a' "$_stack_env")
+  _tmp_env=$(umask 077; mktemp "$_stack_env.XXXXXX")
+  trap 'rm -f -- "$_tmp_env"' EXIT
+  awk -v enabled="true" \
+      -v port="$_tls_port" \
+      -v host="$_tls_host_port" \
+      -v origin="$_tls_origin" \
+      -v allowed="$_new_allowed" \
+      -v trusted="$_new_trusted" '
+    BEGIN {
+      vals["AURIGA_COLLAB_TLS_ENABLED"] = enabled
+      vals["AURIGA_COLLAB_TLS_PORT"] = port
+      vals["AURIGA_COLLAB_TLS_PUBLIC_HOST"] = host
+      vals["AURIGA_COLLAB_PUBLIC_ORIGIN"] = origin
+      vals["AURIGA_LINKS_ALLOWED_ORIGINS"] = allowed
+      vals["AURIGA_LINKS_TRUSTED_PROXIES"] = trusted
+      order[1] = "AURIGA_COLLAB_TLS_ENABLED"
+      order[2] = "AURIGA_COLLAB_TLS_PORT"
+      order[3] = "AURIGA_COLLAB_TLS_PUBLIC_HOST"
+      order[4] = "AURIGA_COLLAB_PUBLIC_ORIGIN"
+      order[5] = "AURIGA_LINKS_ALLOWED_ORIGINS"
+      order[6] = "AURIGA_LINKS_TRUSTED_PROXIES"
+    }
+    {
+      eq = index($0, "=")
+      if (eq > 1) {
+        k = substr($0, 1, eq - 1)
+        if (k in vals) {
+          if (!seen[k]) {
+            print k "=" vals[k]
+            seen[k] = 1
+          }
+          next
+        }
+      }
+      print $0
+    }
+    END {
+      for (i = 1; i <= 6; i++) {
+        k = order[i]
+        if (!seen[k]) {
+          print k "=" vals[k]
+        }
+      }
+    }
+  ' "$_stack_env" >"$_tmp_env"
+  chown_required "$_orig_owner" "$_tmp_env"
+  chmod "$_orig_mode" "$_tmp_env"
+  mv -f "$_tmp_env" "$_stack_env"
+  trap - EXIT
+)

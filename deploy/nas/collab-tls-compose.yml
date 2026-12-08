@@ -13,11 +13,11 @@ services:
     command:
       - tls-proxy
       - -listen
-      - '0.0.0.0:${AURIGA_COLLAB_TLS_PORT:?AURIGA_COLLAB_TLS_PORT required}'
+      - '0.0.0.0:8443'
       - -upstream
       - 'http://edge:${AURIGA_NAS_PORTAL_TARGET_PORT:?}'
       - -upstream-host
-      - '${AURIGA_NAS_PORTAL_HOST:?}:${AURIGA_NAS_PORTAL_TARGET_PORT:?}'
+      - '${AURIGA_NAS_PORTAL_HOST:?}:${AURIGA_NAS_PORTAL_PORT:?}'
       - -cert
       - /etc/auriga/collab-tls/server.crt
       - -key
@@ -41,7 +41,7 @@ services:
         read_only: true
         bind: { create_host_path: false }
     ports:
-      - '${AURIGA_COLLAB_TLS_PORT}:${AURIGA_COLLAB_TLS_PORT}'
+      - '${AURIGA_COLLAB_TLS_PORT}:8443'
     networks: [internal, publish]
     depends_on:
       edge: { condition: service_started }
