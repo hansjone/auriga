@@ -310,11 +310,27 @@ export function acquireHostLock(dataHome, role = 'C', time = hostTime) {
   } catch (error) {
     // Only a collision on this lock directory indicates another writer.
     if (
-      error instanceof Error &&
-      /** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST'
+      !(error instanceof Error) ||
+      /** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST'
     )
+      throw error;
+    // Reclaim confirmed-stale zombie locks (boot change / dead+expired C /
+    // orphan dir >60s) then retry once; otherwise keep host_busy semantics.
+    const reclaim = reclaimStaleHostLock(dataHome, time);
+    if (reclaim.reclaimed) {
+      try {
+        mkdirSync(lock);
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          /** @type {NodeJS.ErrnoException} */ (retryError).code === 'EEXIST'
+        )
+          throw Object.assign(retryError, { hostLockOccupied: true });
+        throw retryError;
+      }
+    } else {
       throw Object.assign(error, { hostLockOccupied: true });
-    throw error;
+    }
   }
   const owner = {
     schemaVersion: 1,

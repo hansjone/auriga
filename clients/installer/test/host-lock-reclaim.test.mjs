@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { acquireHostLock } from '../runtime/host-lock.mjs';
+import { tempBase } from './helpers.mjs';
+
+/** @param {string} home @param {object} owner */
+function plantOwner(home, owner) {
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(lockDir, { recursive: true });
+  writeFileSync(join(lockDir, 'owner.json'), JSON.stringify(owner) + '\n');
+  return lockDir;
+}
+
+test('acquireHostLock auto-reclaims boot-changed, dead+expired E/C, and aged orphan dirs', (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  const bootB = '2026-12-06T01:00:00.0000000Z';
+  const base = {
+    schemaVersion: 1,
+    lockId: '00000000-0000-4000-8000-0000000000e1',
+    role: 'E',
+    pid: 999999,
+    processStartedAt: '2026-12-06T00:00:00.000Z',
+    createdAt: '2026-12-06T00:00:00.000Z',
+    bootId: bootA,
+    monotonicMillis: 1000,
+    leaseDurationMillis: 30000,
+  };
+
+  plantOwner(home, base);
+  const afterBoot = acquireHostLock(home, 'E', () => ({
+    bootId: bootB,
+    monotonicMillis: 5000,
+  }));
+  assert.equal(afterBoot.owner.role, 'E');
+  assert.equal(afterBoot.owner.bootId, bootB);
+  afterBoot.release();
+
+  plantOwner(home, {
+    ...base,
+    lockId: '00000000-0000-4000-8000-0000000000e2',
+    role: 'E',
+  });
+  const afterDeadE = acquireHostLock(home, 'E', () => ({
+    bootId: bootA,
+    monotonicMillis: 50000,
+  }));
+  assert.notEqual(afterDeadE.owner.lockId, base.lockId);
+  afterDeadE.release();
+
+  plantOwner(home, {
+    ...base,
+    lockId: '00000000-0000-4000-8000-0000000000c1',
+    role: 'C',
+  });
+  const afterDeadC = acquireHostLock(home, 'E', () => ({
+    bootId: bootA,
+    monotonicMillis: 50000,
+  }));
+  assert.equal(afterDeadC.owner.role, 'E');
+  afterDeadC.release();
+
+  const orphan = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(orphan, { recursive: true });
+  const aged = new Date(Date.now() - 61000);
+  utimesSync(orphan, aged, aged);
+  const afterOrphan = acquireHostLock(home, 'E', () => ({
+    bootId: bootA,
+    monotonicMillis: 1000,
+  }));
+  assert.ok(existsSync(join(orphan, 'owner.json')));
+  assert.equal(
+    JSON.parse(readFileSync(join(orphan, 'owner.json'), 'utf8')).role,
+    'E',
+  );
+  afterOrphan.release();
+});
+
+test('acquireHostLock still refuses live, unexpired, and fresh orphan dirs', (t) => {
+  const home = tempBase(t);
+  const bootA = '2026-12-06T00:00:00.0000000Z';
+  let mono = 1000;
+  const time = () => ({ bootId: bootA, monotonicMillis: mono });
+
+  const live = acquireHostLock(home, 'E', time);
+  assert.throws(() => acquireHostLock(home, 'E', time), { code: 'EEXIST' });
+  live.release();
+
+  plantOwner(home, {
+    schemaVersion: 1,
+    lockId: '00000000-0000-4000-8000-0000000000e3',
+    role: 'E',
+    pid: 999999,
+    processStartedAt: '2026-12-06T00:00:00.000Z',
+    createdAt: '2026-12-06T00:00:00.000Z',
+    bootId: bootA,
+    monotonicMillis: mono,
+    leaseDurationMillis: 30000,
+  });
+  mono = 5000; // dead pid but lease still valid
+  assert.throws(() => acquireHostLock(home, 'E', time), { code: 'EEXIST' });
+  rmSync(join(home, 'auriga', 'guardian', 'host.lock.d'), {
+    recursive: true,
+    force: true,
+  });
+
+  const fresh = join(home, 'auriga', 'guardian', 'host.lock.d');
+  mkdirSync(fresh, { recursive: true });
+  assert.throws(() => acquireHostLock(home, 'E', time), { code: 'EEXIST' });
+  assert.ok(existsSync(fresh));
+  rmdirSync(fresh);
+});

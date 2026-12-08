@@ -256,6 +256,179 @@ export function durableWrite(file, content) {
 export const durableJson = (file, value) =>
   durableWrite(file, JSON.stringify(value) + '\n');
 
+/** @param {number} pid */
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+/** Lightweight owner parse for inspect/reclaim (no schema module on E). */
+function parseHostLockOwner(raw) {
+  const data = JSON.parse(raw);
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    data.schemaVersion !== 1 ||
+    typeof data.lockId !== 'string' ||
+    (data.role !== 'C' && data.role !== 'E') ||
+    !Number.isInteger(data.pid) ||
+    data.pid <= 0 ||
+    typeof data.bootId !== 'string' ||
+    data.bootId.length < 1 ||
+    !Number.isInteger(data.monotonicMillis) ||
+    data.monotonicMillis < 0
+  )
+    throw new Error('invalid host lock owner');
+  return data;
+}
+
+/** Read-only inspection of host.lock.d for reclaim decisions.
+ * @param {string} dataHome @param {typeof hostTime} [time] */
+export function inspectHostLock(dataHome, time = hostTime) {
+  const lock = join(dataHome, 'auriga', 'guardian', 'host.lock.d');
+  let dirInfo;
+  try {
+    dirInfo = lstatSync(lock);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { occupied: false, stale: false };
+    throw error;
+  }
+  if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) {
+    return { occupied: true, corrupt: true, stale: false };
+  }
+  const dirAgeMillis = Math.max(0, Date.now() - dirInfo.mtimeMs);
+  const ownerFile = join(lock, 'owner.json');
+  let rawOwner;
+  try {
+    const fileInfo = lstatSync(ownerFile);
+    if (fileInfo.isSymbolicLink() || fileInfo.size > 65536)
+      return {
+        occupied: true,
+        corrupt: true,
+        stale: dirAgeMillis > 60000,
+        ageMillis: dirAgeMillis,
+      };
+    rawOwner = parseHostLockOwner(readFileSync(ownerFile, 'utf8'));
+  } catch (error) {
+    const missing = error?.code === 'ENOENT';
+    return {
+      occupied: true,
+      corrupt: !missing,
+      missingOwner: missing,
+      ageMillis: dirAgeMillis,
+      stale: dirAgeMillis > 60000,
+    };
+  }
+  const now = time();
+  const bootMatch = now.bootId === rawOwner.bootId;
+  const leaseDurationMillis = rawOwner.leaseDurationMillis || 30000;
+  const ageMillis = bootMatch
+    ? Math.max(0, now.monotonicMillis - rawOwner.monotonicMillis)
+    : dirAgeMillis;
+  const expired = !bootMatch || ageMillis > leaseDurationMillis;
+  const pidAlive = bootMatch && isPidAlive(rawOwner.pid);
+  // Stale when: reboot, or dead owner with expired lease (incl. crashed E),
+  // or missing/corrupt owner already marked stale above via dir age.
+  const stale = !bootMatch || (!pidAlive && expired);
+  return {
+    occupied: true,
+    stale,
+    expired,
+    pidAlive,
+    bootMatch,
+    ageMillis,
+    owner: {
+      role: rawOwner.role,
+      pid: rawOwner.pid,
+      lockId: rawOwner.lockId,
+      createdAt: rawOwner.createdAt,
+      leaseDurationMillis,
+    },
+  };
+}
+
+/** Reclaim host.lock.d only when provably stale. Atomic rename + lockId
+ * re-check prevents TOCTOU removal of a newly acquired live lock.
+ * Unlike C, E may reclaim same-boot dead+expired locks of either role.
+ * @param {string} dataHome @param {typeof hostTime} [time] */
+export function reclaimStaleHostLock(dataHome, time = hostTime) {
+  assertLocalPath(dataHome);
+  const parent = join(dataHome, 'auriga', 'guardian');
+  assertLocalPath(parent);
+  const lock = join(parent, 'host.lock.d');
+  assertLocalPath(lock);
+  const status = inspectHostLock(dataHome, time);
+  if (!status.occupied)
+    return { reclaimed: false, reason: 'not_occupied', status };
+  if (!status.stale) return { reclaimed: false, reason: 'lock_active', status };
+  const reclaimDir = join(parent, 'host.lock.d.reclaim.' + randomUUID());
+  try {
+    renameSync(lock, reclaimDir);
+  } catch (error) {
+    if (error?.code === 'ENOENT')
+      return { reclaimed: false, reason: 'not_occupied', status };
+    throw error;
+  }
+  const movedOwnerFile = join(reclaimDir, 'owner.json');
+  let verified = false;
+  try {
+    if (status.owner?.lockId) {
+      const actual = parseHostLockOwner(readFileSync(movedOwnerFile, 'utf8'));
+      if (actual.lockId !== status.owner.lockId) {
+        renameSync(reclaimDir, lock);
+        return { reclaimed: false, reason: 'owner_changed', status };
+      }
+      verified = true;
+    } else {
+      try {
+        const info = lstatSync(movedOwnerFile);
+        if (!info.isSymbolicLink() && info.size <= 65536) {
+          const actual = parseHostLockOwner(
+            readFileSync(movedOwnerFile, 'utf8'),
+          );
+          if (actual.lockId) {
+            renameSync(reclaimDir, lock);
+            return { reclaimed: false, reason: 'owner_changed', status };
+          }
+        }
+      } catch {
+        /* still missing/corrupt as expected */
+      }
+      verified = true;
+    }
+  } catch (error) {
+    if (!verified) {
+      try {
+        renameSync(reclaimDir, lock);
+      } catch {
+        /* best effort restore */
+      }
+    }
+    throw error;
+  }
+  try {
+    unlinkSync(movedOwnerFile);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  rmdirSync(reclaimDir);
+  return {
+    reclaimed: true,
+    reason:
+      status.bootMatch === false
+        ? 'boot_changed'
+        : status.missingOwner
+          ? 'orphan_dir'
+          : 'dead_expired_owner',
+    status,
+  };
+}
+
 export function acquireHostLock(dataHome, role = 'E', time = hostTime) {
   assertLocalPath(dataHome);
   const parent = join(dataHome, 'auriga', 'guardian');
@@ -263,7 +436,15 @@ export function acquireHostLock(dataHome, role = 'E', time = hostTime) {
   assertLocalPath(parent);
   const lock = join(parent, 'host.lock.d');
   const stamp = time();
-  mkdirSync(lock); // EEXIST is always a losing contender, including incomplete owner records.
+  try {
+    mkdirSync(lock);
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    // Auto-reclaim confirmed zombie locks (incl. crashed E) then retry once.
+    const reclaim = reclaimStaleHostLock(dataHome, time);
+    if (!reclaim.reclaimed) throw error;
+    mkdirSync(lock);
+  }
   const owner = {
     schemaVersion: 1,
     lockId: randomUUID(),
