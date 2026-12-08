@@ -114,7 +114,7 @@ export function createShellState(options) {
     stopped = false;
   let lastConnectWarnKey = '',
     connectWarnStreak = 0;
-  function connectWarnThrottleMs(key) {
+  function connectWarnThrottleMs(/** @type {string} */ key) {
     if (key === lastConnectWarnKey) {
       connectWarnStreak++;
     } else {
