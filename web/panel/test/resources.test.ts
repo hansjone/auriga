@@ -2973,8 +2973,12 @@ it('shows indeterminate accessible progress within an applying plugin card', asy
   });
   const slot = w.get('.resource-card .resource-install-progress');
   expect(slot.text()).toContain('Confirming installation result');
-  expect(slot.element.querySelector('.resource-install-progress-track')).toBeTruthy();
-  expect(slot.element.querySelector('.resource-install-progress-bar')).toBeTruthy();
+  expect(
+    slot.element.querySelector('.resource-install-progress-track'),
+  ).toBeTruthy();
+  expect(
+    slot.element.querySelector('.resource-install-progress-bar'),
+  ).toBeTruthy();
   expect(slot.element.getAttribute('aria-live')).toBe('polite');
   expect(slot.text()).not.toContain('Refresh');
   const progressSlots = w.findAll('.resource-install-progress');
