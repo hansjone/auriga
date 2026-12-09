@@ -1878,22 +1878,27 @@ export function createSettingsView(
     };
     const logout = () =>
       run(async () => {
-        const tasks = [];
-        if (localSignedIn)
-          tasks.push(call('auriga/uac/logout', {}, { csrf: localUac.csrf }));
-        if (loggedIn) {
-          const release = beginShellSignOut?.();
-          tasks.push(
-            call(
-              'auriga/shell/command',
-              { action: 'logout' },
-              { csrf: account.csrf },
-            ).finally(release),
-          );
-        }
-        const results = await Promise.allSettled(tasks);
+        const release = loggedIn ? beginShellSignOut?.() : undefined;
+        const [local] = await Promise.allSettled(
+          localSignedIn
+            ? [call('auriga/uac/logout', {}, { csrf: localUac.csrf })]
+            : [],
+        );
+        const [cloud] = await Promise.allSettled(
+          loggedIn
+            ? [
+                call(
+                  'auriga/shell/command',
+                  { action: 'logout' },
+                  { csrf: account.csrf },
+                ).finally(release),
+              ]
+            : [],
+        );
         reload();
-        const failed = results.find((result) => result.status === 'rejected');
+        const failed = [local, cloud].find(
+          (result) => result?.status === 'rejected',
+        );
         if (failed?.status === 'rejected') throw failed.reason;
       });
     const localRetrying =

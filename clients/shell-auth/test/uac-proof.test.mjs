@@ -494,21 +494,53 @@ test('lost single-use exchange response persists a recovery gate across broker r
   await next.close();
 });
 
-test('explicit logout and remote revocation cannot silently recreate a device', async () => {
-  for (const revoke of [false, true]) {
+test('current local login automatically reconnects after logout, including an older vault', async () => {
+  for (const legacy of [false, true]) {
     const f = setup();
     await f.publish();
     await f.broker.check();
-    if (revoke) {
-      f.platform.profile = async () => {
-        throw Object.assign(new Error('revoked'), {
-          status: 401,
-          code: 'iam.invalid_token',
-        });
-      };
-      await f.broker.check();
-      assert.equal(f.broker.snapshot().state, 'revoked');
-    } else await f.broker.logout();
+    await f.publish(null);
+    await f.broker.logout();
+    await f.broker.close();
+    if (legacy) {
+      const record = await f.vault.load();
+      delete record.allowAutomaticProof;
+      await f.vault.save(record);
+    }
+    const { Broker } = await import('../broker.mjs');
+    const restarted = await new Broker({
+      platform: f.platform,
+      vault: f.vault,
+      openBrowser: async () => {},
+    }).initialize();
+    try {
+      await restarted.check();
+      assert.equal(restarted.snapshot().state, 'signed_out');
+      assert.equal(f.exchanges(), 1);
+      // A locally verified restore or SSO session uses the same proof path.
+      await restarted.localUac(f.credential, OWNER);
+      await restarted.check();
+      assert.equal(restarted.snapshot().state, 'authenticated');
+      assert.equal(f.exchanges(), 2);
+    } finally {
+      await restarted.close();
+    }
+  }
+});
+
+test('remote revocation cannot silently recreate a device', async () => {
+  const f = setup();
+  try {
+    await f.publish();
+    await f.broker.check();
+    f.platform.profile = async () => {
+      throw Object.assign(new Error('revoked'), {
+        status: 401,
+        code: 'iam.invalid_token',
+      });
+    };
+    await f.broker.check();
+    assert.equal(f.broker.snapshot().state, 'revoked');
     for (let i = 0; i < 4; i++) {
       await f.publish({ ...f.credential, generation: randomUUID() });
       await f.broker.check();
@@ -516,6 +548,7 @@ test('explicit logout and remote revocation cannot silently recreate a device', 
     assert.equal(f.exchanges(), 1);
     assert.equal(f.broker.record.manualLoginRequired, true);
     assert.equal(f.broker.record.tokens, undefined);
+  } finally {
     await f.broker.close();
   }
 });

@@ -14030,7 +14030,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             const status = result.error?.code === 'common.conflict' ? 409 : 503;
             return Response.json({ reason: result.error?.code }, { status });
           }
-          if ((options?.method ?? 'GET') !== 'GET') return fetch(input, options);
+          if ((options?.method ?? 'GET') !== 'GET')
+            return fetch(input, options);
           const shell = url === localURL('auriga/shell/status').href;
           if (!shell && url !== localURL('auriga/settings/state').href)
             return fetch(input, options);
@@ -19325,23 +19326,23 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (busy) return;
             setBusy(true);
             setOpen(false);
-            const tasks = [];
-            if (uacSignedIn && uac?.csrf)
-              tasks.push(
-                postLocal('auriga/uac/logout', uac.csrf, {}).catch(() => {}),
-              );
-            if (platformSignedIn && shell?.csrf)
-              tasks.push(
-                postLocal('auriga/shell/command', shell.csrf, {
-                  action: 'logout',
-                }).catch(() => {}),
-              );
-            Promise.all(tasks).finally(() => {
-              if (disposed) return;
-              setBusy(false);
-              reloadUac();
-              reloadShell();
-            });
+            const local =
+              uacSignedIn && uac?.csrf
+                ? postLocal('auriga/uac/logout', uac.csrf, {}).catch(() => {})
+                : Promise.resolve();
+            local
+              .then(() => {
+                if (platformSignedIn && shell?.csrf)
+                  return postLocal('auriga/shell/command', shell.csrf, {
+                    action: 'logout',
+                  }).catch(() => {});
+              })
+              .finally(() => {
+                if (disposed) return;
+                setBusy(false);
+                reloadUac();
+                reloadShell();
+              });
           };
           const signedOut =
             !signedIn &&

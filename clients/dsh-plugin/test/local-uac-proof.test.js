@@ -103,6 +103,7 @@ async function disconnectedFixture(acknowledge = () => {}) {
     allowSubscription = signal();
   let discoveries = 0,
     ready = false,
+    dropConnection,
     listener,
     timer,
     pushSnapshot,
@@ -136,12 +137,22 @@ async function disconnectedFixture(acknowledge = () => {}) {
             snapshot: snapshot(),
           };
         }
+        if (command.action === 'logout') {
+          state = 'signed_out';
+          revision++;
+          return {
+            requestId: command.requestId,
+            type: 'snapshot',
+            snapshot: snapshot(),
+          };
+        }
         assert.equal(command.path, '/host/local-uac');
         calls.push(command.body);
         await acknowledge(command.body.credential);
         return { body: { requestId: command.requestId, shellEpoch: epoch } };
       },
       async subscribe(command, next) {
+        dropConnection = () => next(undefined);
         subscribed.resolve();
         await allowSubscription.promise;
         pushSnapshot = () =>
@@ -179,6 +190,7 @@ async function disconnectedFixture(acknowledge = () => {}) {
     subscribed,
     allowSubscription,
     discoveries: () => discoveries,
+    dropConnection: () => dropConnection(),
     tick: () => timer(),
     transition(next) {
       state = next;
@@ -383,6 +395,28 @@ test('queued dispatch fenced on logout; explicit disconnect never becomes manual
   f.set(proof());
   await assert.rejects(f.stop.flush(), { code: 'common.unavailable' });
   assert.equal(f.discoveries(), discoveries);
+});
+
+test('an active local proof resumes discovery after cloud logout and lost IPC', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  const credential = proof();
+  f.set(credential);
+  await f.stop.flush();
+  f.set(null);
+  await f.broker.state.command('logout');
+  f.dropConnection();
+  const discoveries = f.discoveries();
+  await f.broker.state.recoverConnection();
+  assert.equal(f.discoveries(), discoveries);
+  f.set(credential);
+  await f.stop.flush();
+  assert.equal(f.broker.state.ipcReady(), true);
+  assert.equal(f.discoveries(), discoveries + 1);
+  assert.deepEqual(f.calls.at(-1).credential, credential);
 });
 
 test('logout withdraws without waiting for old acknowledgment; late success cannot satisfy retry', async (t) => {
