@@ -112,7 +112,7 @@ export function createShellState(options) {
   let failures = 0,
     started = false,
     stopped = false;
-  /** @type {number|undefined} */ let logoutAt;
+  /** @type {number|undefined} */ let logoutQrLoginSequence;
   let logoutInFlight = false;
   let lastConnectWarnKey = '',
     connectWarnStreak = 0;
@@ -742,7 +742,7 @@ export function createShellState(options) {
   function connect(manualRetry = false) {
     if (closed) return Promise.resolve();
     stopped = false;
-    logoutAt = undefined;
+    logoutQrLoginSequence = undefined;
     if (connecting) return connecting;
     clearTimeout(recoveryTimer);
     recoveryTimer = undefined;
@@ -776,14 +776,16 @@ export function createShellState(options) {
     connect,
     // A completed local QR login can resume discovery after logout. Ordinary
     // activity and proof renewal cannot resume a stopped connection.
-    recoverConnection(/** @type {number|undefined} */ qrLoginAt = undefined) {
+    recoverConnection(
+      /** @type {number|undefined} */ qrLoginSequence = undefined,
+    ) {
       if (
         closed ||
         (stopped &&
           (logoutInFlight ||
-            logoutAt === undefined ||
-            qrLoginAt === undefined ||
-            qrLoginAt <= logoutAt))
+            logoutQrLoginSequence === undefined ||
+            qrLoginSequence === undefined ||
+            qrLoginSequence <= logoutQrLoginSequence))
       )
         return Promise.resolve();
       return connect();
@@ -791,6 +793,7 @@ export function createShellState(options) {
     async command(
       /** @type {string} */ action,
       /** @type {any} */ input = undefined,
+      /** @type {number|undefined} */ localQrLoginSequence = undefined,
     ) {
       if (
         ![
@@ -804,7 +807,7 @@ export function createShellState(options) {
         ].includes(action)
       )
         throw fail('common.validation_failed');
-      if (action === 'logout') logoutAt = now();
+      if (action === 'logout') logoutQrLoginSequence = localQrLoginSequence;
       if (action === 'logout' && !current()) {
         authorizationKey = null;
         stopped = true;
@@ -815,14 +818,20 @@ export function createShellState(options) {
         invalidate();
         throw fail('common.unavailable');
       }
-      const command = { ...envelope(action), ...(input ? { input } : {}) };
+      const command = {
+        ...envelope(action),
+        ...(input ? { input } : {}),
+        ...(action === 'logout' && localQrLoginSequence !== undefined
+          ? { localQrLoginSequence }
+          : {}),
+      };
       if (
         ['open_login', 'inline_login', 'retry_local_uac', 'reconnect'].includes(
           action,
         )
       ) {
         stopped = false;
-        logoutAt = undefined;
+        logoutQrLoginSequence = undefined;
       }
       if (action === 'logout') {
         stopped = true;
@@ -882,7 +891,7 @@ export function createShellState(options) {
       connected = false;
       wakeAt = undefined;
       stopped = true;
-      logoutAt = undefined;
+      logoutQrLoginSequence = undefined;
       clearTimeout(recoveryTimer);
       connection++;
       unsubscribe?.();

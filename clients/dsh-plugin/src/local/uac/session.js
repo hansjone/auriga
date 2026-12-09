@@ -58,8 +58,9 @@ export function createLocalUacIdentity(options) {
   /** @type {string} */ let identityDomain;
   /** @type {{empNo:string,identityDomain:string|null}|null} */ let owner =
     null;
-  /** @type {{generation:string,empNo:string,token:string,clientIP:string,department?:string,displayName?:string,avatarUrl?:string,authMethod?:'sso'|'qr',loginAt?:number,verifiedAt:number,attempt:number,nextRevalidateAt:number}|null} */
+  /** @type {{generation:string,empNo:string,token:string,clientIP:string,department?:string,displayName?:string,avatarUrl?:string,authMethod?:'sso'|'qr',loginAt:number,qrLoginSequence?:number,verifiedAt:number,attempt:number,nextRevalidateAt:number}|null} */
   let session = null;
+  let qrLoginSequence = 0;
   /** @type {Set<()=>void>} */ const identityListeners = new Set();
   function notifyIdentity() {
     for (const listener of identityListeners) {
@@ -111,11 +112,11 @@ export function createLocalUacIdentity(options) {
   }
 
   /** @param {{empNo:string,identityDomain:string}} binding */
-  async function persistOwner(binding) {
+  async function persistOwner(binding, sequence = qrLoginSequence) {
     if (!key) throw new Error('local UAC storage unavailable');
     const value = sealSecret(
       key,
-      JSON.stringify({ version: 2, owner: binding }),
+      JSON.stringify({ version: 2, owner: binding, qrLoginSequence: sequence }),
     );
     await (options.writeOwner ?? atomicWriteJson)(path, value);
   }
@@ -139,8 +140,9 @@ export function createLocalUacIdentity(options) {
             ...(value.department ? { department: value.department } : {}),
             ...(value.displayName ? { displayName: value.displayName } : {}),
             ...(value.avatarUrl ? { avatarUrl: value.avatarUrl } : {}),
-            authMethod: value.authMethod,
+            authMethod: value.authMethod ?? 'qr',
             loginAt: value.loginAt,
+            qrLoginSequence: value.qrLoginSequence,
           }),
         );
         await atomicWriteJson(sessionPath, sealed);
@@ -258,15 +260,15 @@ export function createLocalUacIdentity(options) {
         ...(department ? { department } : {}),
         ...(displayName ? { displayName } : {}),
         ...(avatarUrl ? { avatarUrl } : {}),
-        authMethod: ['sso', 'qr'].includes(saved.authMethod)
-          ? saved.authMethod
-          : undefined,
-        // Restoring a session must never supply a new QR login time.
-        loginAt:
-          Number.isSafeInteger(saved.loginAt) &&
-          saved.loginAt > 0 &&
-          saved.loginAt <= 8640000000000000
-            ? saved.loginAt
+        authMethod: saved.authMethod === 'sso' ? 'sso' : 'qr',
+        loginAt: typeof saved.loginAt === 'number' ? saved.loginAt : at,
+        // A restored proof keeps its original place in the local login order.
+        qrLoginSequence:
+          saved.authMethod === 'qr' &&
+          Number.isSafeInteger(saved.qrLoginSequence) &&
+          saved.qrLoginSequence > 0 &&
+          saved.qrLoginSequence <= qrLoginSequence
+            ? saved.qrLoginSequence
             : undefined,
         verifiedAt: at,
         attempt: 0,
@@ -331,6 +333,14 @@ export function createLocalUacIdentity(options) {
       if (raw !== undefined) {
         const value = JSON.parse(openSecret(key, JSON.parse(raw)) ?? 'null');
         owner = readOwner(value);
+        if (value?.qrLoginSequence !== undefined) {
+          if (
+            !Number.isSafeInteger(value.qrLoginSequence) ||
+            value.qrLoginSequence < 0
+          )
+            throw new Error('invalid UAC login sequence');
+          qrLoginSequence = value.qrLoginSequence;
+        }
       }
       if (owner && owner.identityDomain !== identityDomain) {
         await clearPersistedSession();
@@ -652,9 +662,7 @@ export function createLocalUacIdentity(options) {
               : {}),
             ...(session.avatarUrl ? { avatarUrl: session.avatarUrl } : {}),
             ...(session.authMethod ? { authMethod: session.authMethod } : {}),
-            loginAt: new Date(
-              session.loginAt ?? session.verifiedAt,
-            ).toISOString(),
+            loginAt: new Date(session.loginAt).toISOString(),
             verifiedAt: new Date(session.verifiedAt).toISOString(),
             revalidation: (session.attempt ?? 0) > 0 ? 'retrying' : 'ok',
           }
@@ -799,14 +807,20 @@ export function createLocalUacIdentity(options) {
       if (owner && fold(owner.empNo) !== fold(verified.empNo))
         return settle(current, 'rejected', 'owner_mismatch');
       const at = now();
-      if (!owner) {
-        const binding = { empNo: verified.empNo, identityDomain };
-        try {
-          await persistOwner(binding);
-        } catch {
-          return settle(current, 'failed', 'storage_unavailable');
-        }
+      const binding = { empNo: owner?.empNo ?? verified.empNo, identityDomain };
+      let sequence;
+      try {
+        const next = qrLoginSequence + 1;
+        if (!Number.isSafeInteger(next))
+          throw new Error('UAC login sequence exhausted');
+        // Commit the order before another process can observe the new proof.
+        await persistOwner(binding, next);
         owner = binding;
+        sequence = qrLoginSequence = next;
+      } catch {
+        if (!owner) return settle(current, 'failed', 'storage_unavailable');
+        // A write failure on an existing profile still permits the verified
+        // local login. Its proof cannot supersede a recorded cloud logout.
       }
       if (closed) return;
       session = {
@@ -827,6 +841,7 @@ export function createLocalUacIdentity(options) {
           : {}),
         authMethod: 'qr',
         loginAt: at,
+        qrLoginSequence: sequence,
         verifiedAt: at,
         attempt: 0,
         nextRevalidateAt: at + config.revalidation.intervalSeconds * 1000,
@@ -913,14 +928,16 @@ export function createLocalUacIdentity(options) {
     ready,
     status,
     credentials,
+    qrLoginSequence: () =>
+      availability === 'ready' ? qrLoginSequence : undefined,
     proofCredentials() {
       if (closed || !session) return null;
       return {
         generation: session.generation,
         empNo: session.empNo,
         token: session.token,
-        ...(session.authMethod === 'qr' && session.loginAt !== undefined
-          ? { qrLoginAt: session.loginAt }
+        ...(session.qrLoginSequence !== undefined
+          ? { qrLoginSequence: session.qrLoginSequence }
           : {}),
       };
     },

@@ -117,6 +117,7 @@ async function disconnectedFixture(acknowledge = () => {}) {
     providerId: randomUUID(),
   };
   const calls = [];
+  const logoutSequences = [];
   const snapshot = () => ({
     protocolVersion: 1,
     shellEpoch: epoch,
@@ -138,6 +139,7 @@ async function disconnectedFixture(acknowledge = () => {}) {
           };
         }
         if (command.action === 'logout') {
+          logoutSequences.push(command.localQrLoginSequence);
           state = 'signed_out';
           revision++;
           return {
@@ -186,6 +188,7 @@ async function disconnectedFixture(acknowledge = () => {}) {
   return {
     broker,
     calls,
+    logoutSequences,
     stop,
     subscribed,
     allowSubscription,
@@ -392,7 +395,7 @@ test('queued dispatch fenced on logout; explicit disconnect never becomes manual
   assert.ok(f.calls.every((x) => x.credential === null));
   f.broker.state.disconnect();
   const discoveries = f.discoveries();
-  f.set({ ...proof(), qrLoginAt: Date.now() + 1000 });
+  f.set({ ...proof(), qrLoginSequence: 2 });
   await assert.rejects(f.stop.flush(), { code: 'common.unavailable' });
   assert.equal(f.discoveries(), discoveries);
 });
@@ -403,17 +406,18 @@ test('fresh QR proof after cloud logout restores a lost IPC peer', async (t) => 
   f.allowSubscription.resolve();
   await f.broker.state.connect();
   f.transition('authenticated');
-  const old = { ...proof(), qrLoginAt: Date.now() - 1000 };
+  const old = { ...proof(), qrLoginSequence: 1 };
   f.set(old);
   await f.stop.flush();
   f.set(null);
-  await f.broker.state.command('logout');
+  await f.broker.state.command('logout', undefined, old.qrLoginSequence);
+  assert.deepEqual(f.logoutSequences, [1]);
   f.dropConnection();
   const discoveries = f.discoveries();
   f.set({ ...old, generation: randomUUID() });
   await assert.rejects(f.stop.flush(), { code: 'common.unavailable' });
   assert.equal(f.discoveries(), discoveries);
-  const fresh = { ...proof(), qrLoginAt: Date.now() + 1000 };
+  const fresh = { ...proof(), qrLoginSequence: 2 };
   f.set(fresh);
   await f.stop.flush();
   assert.equal(f.broker.state.ipcReady(), true);

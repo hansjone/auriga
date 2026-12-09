@@ -564,7 +564,9 @@ export class Broker extends EventEmitter {
         throw conflict();
       if (this.attempt && this.attempt.owner !== owner) throw conflict();
       this.cancel();
-    } else if (command.action === 'logout') await this.logout();
+    } else if (command.action === 'logout') {
+      await this.logout({ localQrLoginSequence: command.localQrLoginSequence });
+    }
     return {
       protocolVersion: 1,
       requestId: command.requestId,
@@ -630,8 +632,11 @@ export class Broker extends EventEmitter {
     if (this.closed) throw unavailable();
     if (credential) requireValid('ShellAuthLocalUacCredential', credential);
     if (this.localSource && this.localSource.owner !== owner) throw conflict();
-    if (credential?.qrLoginAt <= this.now())
-      this.lastLocalQrLoginAt = credential.qrLoginAt;
+    if (credential?.qrLoginSequence !== undefined)
+      this.lastLocalQrLoginSequence = Math.max(
+        credential.qrLoginSequence,
+        this.lastLocalQrLoginSequence ?? 0,
+      );
     const previous = this.localSource;
     const changed =
       !credential ||
@@ -677,31 +682,45 @@ export class Broker extends EventEmitter {
     return source && source.owner === owner && source.until > this.mono();
   }
   localLoginAfterLogout(credential) {
-    const { userLogoutAt } = this.record;
+    return credential.qrLoginSequence > this.record.logoutQrLoginSequence;
+  }
+  automaticProofBlocked(credential) {
+    const {
+      manualLoginRequired,
+      logoutQrLoginSequence,
+      rejectedProofGeneration,
+      rejectedProofQrLoginSequence,
+    } = this.record;
+    if (!manualLoginRequired) return false;
+    if (
+      logoutQrLoginSequence !== undefined &&
+      !this.localLoginAfterLogout(credential)
+    )
+      return true;
+    if (!rejectedProofGeneration) return logoutQrLoginSequence === undefined;
+    // Restore keeps the QR login sequence even when the process generation changes.
     return (
-      Number.isSafeInteger(userLogoutAt) &&
-      credential.qrLoginAt > userLogoutAt &&
-      credential.qrLoginAt <= this.now()
+      rejectedProofGeneration === credential.generation ||
+      credential.qrLoginSequence <= rejectedProofQrLoginSequence
     );
+  }
+  clearProofLoginGates() {
+    delete this.record.rejectedProofGeneration;
+    delete this.record.rejectedProofQrLoginSequence;
+    delete this.record.logoutQrLoginSequence;
   }
   requireManualLogin() {
     this.record.manualLoginRequired = true;
-    delete this.record.rejectedProofGeneration;
-    delete this.record.userLogoutAt;
+    this.clearProofLoginGates();
   }
   async checkProof(explicit = false) {
     const source = this.localSource;
     if (!source || !this.liveLocalSource(source.owner)) return;
     let attempt = this.attempt;
     if (!attempt) {
-      const blockedGeneration = this.record.rejectedProofGeneration;
       if (
         this.record.tokens ||
-        (!explicit &&
-          this.record.manualLoginRequired &&
-          !this.localLoginAfterLogout(source.credential) &&
-          (!blockedGeneration ||
-            blockedGeneration === source.credential.generation))
+        (!explicit && this.automaticProofBlocked(source.credential))
       )
         return;
       attempt = {
@@ -783,8 +802,7 @@ export class Broker extends EventEmitter {
       this.record.tokens = tokens;
       this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
-      delete this.record.rejectedProofGeneration;
-      delete this.record.userLogoutAt;
+      this.clearProofLoginGates();
       if (attempt.proof) this.record.proofEmployee = attempt.proof.empNo;
       else delete this.record.proofEmployee;
       await this.save();
@@ -854,10 +872,18 @@ export class Broker extends EventEmitter {
           this.record.manualLoginRequired &&
           !this.record.rejectedProofGeneration &&
           !this.localLoginAfterLogout(attempt.proof);
-        if (!hardGate) {
-          this.requireManualLogin();
-          if (beforeExchange && retryableProofErrors.has(error.code))
+        if (beforeExchange && retryableProofErrors.has(error.code)) {
+          if (!hardGate) {
+            this.record.manualLoginRequired = true;
             this.record.rejectedProofGeneration = attempt.proof.generation;
+            if (attempt.proof.qrLoginSequence !== undefined)
+              this.record.rejectedProofQrLoginSequence = Math.max(
+                attempt.proof.qrLoginSequence,
+                this.record.rejectedProofQrLoginSequence ?? 0,
+              );
+          }
+        } else {
+          this.requireManualLogin();
         }
         await this.save();
       }
@@ -1162,8 +1188,7 @@ export class Broker extends EventEmitter {
       this.record.tokens = tokens;
       this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
-      delete this.record.rejectedProofGeneration;
-      delete this.record.userLogoutAt;
+      this.clearProofLoginGates();
       await this.save();
       if (!this.current(attempt)) {
         await this.queueRevoke(tokens);
@@ -1761,7 +1786,7 @@ export class Broker extends EventEmitter {
     await this.refreshTokens(forceRefresh);
     await this.drainRevocations();
   }
-  async logout({ userInitiated = true } = {}) {
+  async logout({ userInitiated = true, localQrLoginSequence } = {}) {
     const tokens = this.record.tokens,
       identity = this.projection?.identity;
     this.advanceGeneration();
@@ -1773,11 +1798,13 @@ export class Broker extends EventEmitter {
     this.requireManualLogin();
     // The local proof may already have been withdrawn. Keep a cutoff that
     // survives that race, IPC reconnects and restoration of the UAC session.
-    if (userInitiated)
-      this.record.userLogoutAt = Math.max(
-        this.now(),
-        this.lastLocalQrLoginAt ?? 0,
+    if (userInitiated) {
+      const sequence = Math.max(
+        localQrLoginSequence ?? -1,
+        this.lastLocalQrLoginSequence ?? -1,
       );
+      if (sequence >= 0) this.record.logoutQrLoginSequence = sequence;
+    }
     this.loginError = undefined;
     this.transition('signed_out', 'user_logout'); // local stop before network
     await this.save();

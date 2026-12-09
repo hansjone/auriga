@@ -494,18 +494,28 @@ test('lost single-use exchange response persists a recovery gate across broker r
   await next.close();
 });
 
-test('only a scan completed after logout can silently create another device across restarts', async () => {
+test('only a scan completed after logout can silently create another device across restarts and wall-clock rollback', async () => {
   const f = setup();
   let wallTime = f.broker.now();
   const now = () => wallTime;
   f.broker.now = now;
-  const old = { ...f.credential, qrLoginAt: now() - 1000 };
+  const old = { ...f.credential, qrLoginSequence: 1 };
   await f.publish(old);
   await f.broker.check();
   assert.equal(f.exchanges(), 1);
   // The settings page can finish withdrawing local proof before cloud logout.
   await f.publish(null);
-  await f.broker.logout();
+  await f.broker.command(
+    {
+      protocolVersion: 1,
+      requestId: randomUUID(),
+      shellEpoch: f.broker.epoch,
+      expectedRevision: f.broker.revision,
+      action: 'logout',
+      localQrLoginSequence: 2,
+    },
+    OWNER,
+  );
   await f.broker.close();
   const { Broker } = await import('../broker.mjs');
   const next = await new Broker({
@@ -518,7 +528,7 @@ test('only a scan completed after logout can silently create another device acro
     for (const proof of [
       { ...old, token: 'renewed-token' },
       { ...old, generation: randomUUID(), token: 'restored-token' },
-      { ...old, generation: randomUUID(), qrLoginAt: now() },
+      { ...old, generation: randomUUID(), qrLoginSequence: 2 },
       { ...f.credential, generation: randomUUID(), token: 'startup-sso-token' },
     ]) {
       await next.localUac(proof, OWNER);
@@ -526,9 +536,9 @@ test('only a scan completed after logout can silently create another device acro
     }
     assert.equal(f.exchanges(), 1);
     assert.equal(next.snapshot().state, 'signed_out');
-    wallTime += 1000;
+    wallTime -= 60000;
     await next.localUac(
-      { ...old, generation: randomUUID(), qrLoginAt: now() },
+      { ...old, generation: randomUUID(), qrLoginSequence: 3 },
       OWNER,
     );
     await next.check();
@@ -539,13 +549,13 @@ test('only a scan completed after logout can silently create another device acro
   }
 });
 
-test('a denied scan after logout cannot retry automatically with the same generation', async () => {
+test('a denied scan keeps the logout cutoff and stays blocked after session restore', async () => {
   const f = setup();
-  let wallTime = f.broker.now();
-  f.broker.now = () => wallTime;
+  let restarted;
   try {
-    await f.broker.logout();
-    const scan = { ...f.credential, qrLoginAt: ++wallTime };
+    const old = { ...f.credential, qrLoginSequence: 1 };
+    await f.broker.logout({ localQrLoginSequence: old.qrLoginSequence });
+    const scan = { ...old, generation: randomUUID(), qrLoginSequence: 2 };
     f.fail(
       Object.assign(new Error('proof denied'), {
         status: 401,
@@ -561,8 +571,31 @@ test('a denied scan after logout cannot retry automatically with the same genera
     await f.broker.check();
     assert.equal(f.requests.length, 1);
     assert.equal(f.exchanges(), 0);
+    await f.broker.close();
+    const { Broker } = await import('../broker.mjs');
+    restarted = await new Broker({
+      platform: f.platform,
+      vault: f.vault,
+      openBrowser: async () => {},
+    }).initialize();
+    for (const saved of [old, scan]) {
+      await restarted.localUac(
+        { ...saved, generation: randomUUID(), token: 'restored-token' },
+        OWNER,
+      );
+      await restarted.check();
+      assert.equal(f.requests.length, 1);
+    }
+    await restarted.localUac(
+      { ...scan, generation: randomUUID(), qrLoginSequence: 3 },
+      OWNER,
+    );
+    await restarted.check();
+    assert.equal(restarted.snapshot().state, 'authenticated');
+    assert.equal(f.exchanges(), 1);
   } finally {
     await f.broker.close();
+    await restarted?.close();
   }
 });
 
@@ -585,7 +618,7 @@ test('explicit logout and remote revocation cannot silently recreate a device fr
       await f.publish({
         ...f.credential,
         generation: randomUUID(),
-        ...(revoke ? { qrLoginAt: f.broker.now() } : {}),
+        ...(revoke ? { qrLoginSequence: i + 1 } : {}),
       });
       await f.broker.check();
     }

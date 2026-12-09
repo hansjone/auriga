@@ -288,10 +288,26 @@
         },
         "input": {
           "$ref": "#/$defs/ShellAuthInlineInput"
+        },
+        "localQrLoginSequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Latest durable local QR login sequence observed by the authenticated plugin at logout, or zero before any sequenced login."
         }
       },
       "additionalProperties": false,
       "allOf": [
+        {
+          "if": {
+            "required": ["localQrLoginSequence"]
+          },
+          "then": {
+            "properties": {
+              "action": { "const": "logout" }
+            }
+          }
+        },
         {
           "if": {
             "properties": {
@@ -614,11 +630,11 @@
           "type": "string",
           "format": "uuid"
         },
-        "qrLoginAt": {
+        "qrLoginSequence": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 8640000000000000,
-          "description": "Unix time in milliseconds of a completed local QR login. Restoring the session keeps this time, and automatic browser SSO omits it."
+          "maximum": 9007199254740991,
+          "description": "Durable sequence of a completed local QR login. A restored session keeps its original sequence, and automatic browser SSO omits it."
         },
         "empNo": {
           "type": "string",

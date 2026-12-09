@@ -248,15 +248,20 @@ test('local UAC: waiting → scanned → success, verify by client, correlation 
   assert.ok(text.includes(tokenHash('scan-token')));
   for (const entry of env.logs.filter((l) => l.stage === 'scan'))
     assert.equal(entry.parentCorrelationId, challenge.correlationId);
-  // Only the employee binding is persisted, and it is encrypted.
+  // The encrypted owner record carries the binding and QR order, no token.
   const raw = await readFile(join(env.directory, 'uac-local.json'), 'utf8');
   assert.ok(!raw.includes('renewed-token') && !raw.includes('A1001'));
   const key = await loadOrCreateSecretKey(env.directory, {
     hasEncryptedData: true,
   });
   const durable = JSON.parse(openSecret(key, JSON.parse(raw)));
-  assert.deepEqual(Object.keys(durable), ['version', 'owner']);
+  assert.deepEqual(Object.keys(durable), [
+    'version',
+    'owner',
+    'qrLoginSequence',
+  ]);
   assert.equal(durable.version, 2);
+  assert.equal(durable.qrLoginSequence, 1);
   assert.equal(durable.owner.empNo, 'A1001');
   assert.match(durable.owner.identityDomain, /^[0-9a-f]{64}$/);
 });
@@ -556,10 +561,7 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   // A restart retains the owner and restores the encrypted session after live verification.
   await loginFlow(env);
   const beforeRestart = env.identity.proofCredentials();
-  assert.equal(
-    beforeRestart.qrLoginAt,
-    Date.parse(env.identity.status().loginAt),
-  );
+  assert.equal(beforeRestart.qrLoginSequence, proof.qrLoginSequence + 1);
   await env.identity.close();
   const restarted = env.make();
   await restarted.ready;
@@ -567,8 +569,8 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   assert.equal(restarted.status().ownerBound, true);
   assert.equal(restarted.credentials()?.empNo, 'A1001');
   assert.equal(
-    restarted.proofCredentials()?.qrLoginAt,
-    beforeRestart.qrLoginAt,
+    restarted.proofCredentials()?.qrLoginSequence,
+    beforeRestart.qrLoginSequence,
   );
   // Explicit logout clears the persisted session so the next restart stays signed out.
   await restarted.logout();
@@ -577,9 +579,14 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   await afterLogout.ready;
   assert.equal(afterLogout.status().state, 'signed_out');
   assert.equal(afterLogout.status().ownerBound, true);
+  assert.equal(afterLogout.qrLoginSequence(), beforeRestart.qrLoginSequence);
   assert.deepEqual(
     (await loginFlow({ ...env, identity: afterLogout })).states,
     ['waiting', 'scanned', 'authenticated'],
+  );
+  assert.equal(
+    afterLogout.proofCredentials().qrLoginSequence,
+    beforeRestart.qrLoginSequence + 1,
   );
   await afterLogout.close();
 });

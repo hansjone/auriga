@@ -1114,8 +1114,16 @@ export async function createConnectRuntime({
         if (identity()) void beginTeam();
       } else {
         // Explicit logout must drop resident UI before the remote round-trip.
-        if (action === 'logout') clearResidentAuth({ keepPresentation: false });
-        await broker.state.command(action, input);
+        if (action === 'logout') {
+          clearResidentAuth({ keepPresentation: false });
+          await broker.state.command(
+            action,
+            input,
+            localUac?.qrLoginSequence?.(),
+          );
+        } else {
+          await broker.state.command(action, input);
+        }
       }
       return this.status(req);
     },

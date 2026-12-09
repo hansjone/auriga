@@ -404,7 +404,7 @@ test('local UAC silent SSO projects employee profile and injects DSH_AURIGA_ID/T
     assert.equal(st.displayName, 'Alice Example');
     assert.equal(st.avatarUrl, 'https://profile.example.com/alice.png');
     assert.equal(st.authMethod, 'sso');
-    assert.equal(identity.proofCredentials().qrLoginAt, undefined);
+    assert.equal(identity.proofCredentials().qrLoginSequence, undefined);
     assert.equal(st.token, undefined);
     assert.equal(JSON.stringify(st).includes('sso-cookie-token'), false);
 

@@ -8,7 +8,7 @@ const same = (/** @type {any} */ a, /** @type {any} */ b) =>
   a?.generation === b?.generation &&
   a?.empNo === b?.empNo &&
   a?.token === b?.token &&
-  a?.qrLoginAt === b?.qrLoginAt;
+  a?.qrLoginSequence === b?.qrLoginSequence;
 
 /** Relay only from the local backend to its OS-authenticated shell peer.
  * Credentials stay in memory and never pass through page status/commands.
@@ -30,7 +30,7 @@ export function bindLocalUacProof({
   let closed = false;
   const proofTick = 10_000;
   const renewAfter = 15_000;
-  /** @type {{credential:{generation:string,empNo:string,token:string,qrLoginAt?:number}|null,sentAt:number}|undefined} */ let delivered;
+  /** @type {{credential:{generation:string,empNo:string,token:string,qrLoginSequence?:number}|null,sentAt:number}|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
   let lastFailure = '',
     lastWarningAt = -Infinity,
@@ -83,7 +83,7 @@ export function bindLocalUacProof({
       try {
         if (credential && broker.state && !broker.state.ipcReady()) {
           // Discover the shell peer without issuing any platform login command.
-          await broker.state.recoverConnection(credential.qrLoginAt);
+          await broker.state.recoverConnection(credential.qrLoginSequence);
           check();
           if (!broker.state.ipcReady()) throw fault('common.unavailable');
         }
