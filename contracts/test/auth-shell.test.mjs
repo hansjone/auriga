@@ -1027,7 +1027,7 @@ test('upload uses bounded base64 chunks and validated references instead of bina
     mediaType: 'application/octet-stream',
   };
   assert.equal(open(input), true);
-  assert.equal(open({ ...input, sizeBytes: 67108865 }), false);
+  assert.equal(open({ ...input, sizeBytes: 536870913 }), false);
   assert.equal(open({ ...input, sha256: 'invalid' }), false);
   const command = validate(
     'plugin/shell-business.schema.json',
