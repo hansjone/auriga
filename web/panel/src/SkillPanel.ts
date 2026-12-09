@@ -5336,6 +5336,8 @@ export class SkillPanel {
             row?.skillFailure?.reason ?? null,
             row?.pluginObservation?.state ?? null,
             row?.pluginObservation?.version ?? null,
+            row?.activationRestart ?? null,
+            row?.activationRestartRequestId ?? null,
             // Tracking flips Install→Installing; phase/attempt stay out so
             // syncPluginProgress can update the bar in place without remount.
             this.desktop?.isTrackingPlugin(pack.id) ?? false,

@@ -874,6 +874,7 @@ export class DesktopCatalog {
   isTrackingPlugin(packageId: string) {
     return (
       this.pendingPlugins.has(packageId) ||
+      this.pluginOperation?.packageId === packageId ||
       this.pluginOperation?.queued?.includes(packageId) === true
     );
   }

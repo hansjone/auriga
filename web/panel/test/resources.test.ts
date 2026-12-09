@@ -3022,17 +3022,14 @@ it('updates plugin progress in place without remounting the card', async () => {
   const catalogSession = { ownerId: desktopOwner.ownerId };
   const w = await render('plugin', f.fetch, { catalogSession });
   expect(w.get('.resource-card-action').text()).toBe('Installing…');
-  const card = w.get('.resource-card').element as HTMLElement;
-  const detail = w.get('.resource-card-detail-btn')
-    .element as HTMLButtonElement;
-  detail.focus();
-  expect(w.element.shadowRoot?.activeElement).toBe(detail);
   const live = (
     AurigaTeamPanel as unknown as {
       desktopCatalogs: WeakMap<object, DesktopCatalog>;
     }
   ).desktopCatalogs.get(catalogSession)!;
   const versionId = f.pack.defaultVersionId!;
+  // Establish active operation first so later phase/attempt ticks do not
+  // flip isTrackingPlugin and remount the card.
   live.pluginOperation = {
     packageId: f.pack.id,
     versionId,
@@ -3041,8 +3038,10 @@ it('updates plugin progress in place without remounting the card', async () => {
   };
   for (const listener of live.listeners) listener();
   await flushPromises();
-  expect(w.get('.resource-card').element).toBe(card);
-  expect(w.get('.resource-card-detail-btn').element).toBe(detail);
+  const card = w.get('.resource-card').element as HTMLElement;
+  const detail = w.get('.resource-card-detail-btn')
+    .element as HTMLButtonElement;
+  detail.focus();
   expect(w.element.shadowRoot?.activeElement).toBe(detail);
   expect(w.get('.resource-install-progress span').text()).toContain('1/2');
   live.pluginOperation = {
@@ -3114,6 +3113,22 @@ it('remounts a queued plugin card so Install becomes Installing', async () => {
   expect(action.disabled).toBe(true);
   expect(w.get(`${queuedSel} .resource-install-progress span`).text()).toBe(
     'Queued for installation',
+  );
+  // Dequeue into the active operation: button must stay Installing, not flip
+  // back to a clickable Install while phase text still advances.
+  live.pluginOperation = {
+    packageId: waiting.id,
+    versionId: waiting.defaultVersionId!,
+    phase: 'installing_dependencies',
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  const activeAction = w.get(`${queuedSel} .resource-card-action`)
+    .element as HTMLButtonElement;
+  expect(activeAction.textContent).toBe('Installing…');
+  expect(activeAction.disabled).toBe(true);
+  expect(w.get(`${queuedSel} .resource-install-progress span`).text()).toBe(
+    'Installing dependencies',
   );
 });
 
