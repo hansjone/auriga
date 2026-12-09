@@ -1197,7 +1197,8 @@ export function catalogService(options) {
               fresh.version !== upgrade.prior.version ||
               fresh.enabled !== upgrade.prior.enabled ||
               Boolean(fresh.overwrite) !== Boolean(upgrade.prior.overwrite) ||
-              (!upgrade.prior.overwrite && fresh.source !== upgrade.prior.source)
+              (!upgrade.prior.overwrite &&
+                fresh.source !== upgrade.prior.source)
             )
               refuse('resource.state_conflict');
           }
