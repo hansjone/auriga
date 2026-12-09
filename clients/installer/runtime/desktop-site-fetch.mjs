@@ -1,4 +1,4 @@
-import { resolveProxy } from './network-proxy.mjs';
+import { buildProxyAuthHeader, resolveProxy } from './network-proxy.mjs';
 import { siteCaFor } from './platform-site-trust.mjs';
 
 /** Preserve the native SDK's Fetch streams, timeouts and request semantics.
@@ -23,11 +23,16 @@ export function createDesktopSiteFetch({ trust, getProxyConfig, undici }) {
     let dispatcher = direct;
     if (decision.action === 'proxy') {
       if (proxied?.uri !== decision.proxy) {
+        const proxy = new URL(decision.proxy);
+        const token = buildProxyAuthHeader(proxy);
+        proxy.username = '';
+        proxy.password = '';
         if (proxied) void proxied.agent.close().catch(() => {});
         proxied = {
           uri: decision.proxy,
           agent: new undici.ProxyAgent({
-            uri: decision.proxy,
+            uri: proxy.href,
+            ...(token ? { token } : {}),
             requestTls: tls,
           }),
         };

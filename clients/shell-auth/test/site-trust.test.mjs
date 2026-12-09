@@ -10,6 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:https';
+import { createServer as createHttpServer } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -98,13 +100,13 @@ function certificates(dir, name, san) {
   };
 }
 
-async function listen(t, server) {
+async function listen(t, server, protocol = 'https:') {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   t.after(() => {
     server.closeAllConnections();
     return new Promise((done) => server.close(done));
   });
-  return 'https://127.0.0.1:' + server.address().port;
+  return protocol + '//127.0.0.1:' + server.address().port;
 }
 
 test(
@@ -247,6 +249,7 @@ test(
           expiresAt,
         });
       } else if (req.url === '/ai/v1/chat/completions') {
+        assert.equal(req.headers['proxy-authorization'], undefined);
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         res.write('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n');
         res.end('data: [DONE]\n\n');
@@ -410,6 +413,51 @@ test(
     await assert.rejects(createControlledFetch(noProxy, {}, overlap)(origin), {
       code: 'ERR_TLS_CERT_ALTNAME_INVALID',
     });
+    const proxy = createHttpServer();
+    const proxySockets = new Set();
+    t.after(() => {
+      for (const socket of proxySockets) socket.destroy();
+    });
+    const proxyAddress = await listen(t, proxy, 'http:');
+    const proxyUrl = new URL(proxyAddress);
+    proxyUrl.username = 'fixture-user';
+    const target = new URL(origin);
+    target.hostname = 'example.invalid';
+    const basic = 'Basic ' + Buffer.from('fixture-user:').toString('base64');
+    proxy.on('connect', (req, socket, head) => {
+      if (
+        req.url !== target.host ||
+        req.headers['proxy-authorization'] !== basic
+      ) {
+        socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+        return;
+      }
+      proxySockets.add(socket);
+      const upstream = connect(server.address().port, '127.0.0.1', () => {
+        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (head.length) upstream.write(head);
+        socket.pipe(upstream).pipe(socket);
+      });
+      upstream.on('error', () => socket.destroy());
+      socket.on('close', () => {
+        proxySockets.delete(socket);
+        upstream.destroy();
+      });
+    });
+    const proxiedFetch = createDesktopSiteFetch({
+      trust: { origin: target.origin, ca: overlap.ca },
+      getProxyConfig: () => ({
+        ...BUILTIN_DEFAULT_PROXY_CONFIG,
+        mode: 'proxy',
+        globalProxy: proxyUrl.href,
+      }),
+      undici,
+    });
+    const proxied = await proxiedFetch(
+      new URL('/ai/v1/chat/completions', target),
+    );
+    assert.equal(proxied.status, 200);
+    assert.match(await proxied.text(), /data: \[DONE\]/);
     const tampered = JSON.parse(readFileSync(siteFile, 'utf8'));
     tampered.origin = other;
     writeFileSync(siteFile, JSON.stringify(tampered));

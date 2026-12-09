@@ -1162,7 +1162,7 @@ export function createProxyConfigStore({
 
 // ------------------------------------------------------------ upstream tunnel
 
-function buildProxyAuthHeader(proxyUrl) {
+export function buildProxyAuthHeader(proxyUrl) {
   if (!proxyUrl.username && !proxyUrl.password) return undefined;
   let user = '';
   let pass = '';
