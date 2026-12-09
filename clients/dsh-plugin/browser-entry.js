@@ -18488,10 +18488,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           });
         }
         const appearanceKey = 'auriga.theme.enabled';
-        const themeState = { enabled: true, busy: false, failed: false };
+        const themeState = { enabled: false, busy: false, failed: false };
         try {
           themeState.enabled =
-            window.localStorage.getItem(appearanceKey) !== 'false';
+            window.localStorage.getItem(appearanceKey) === 'true';
         } catch {
           /* This window can still change its theme without local storage. */
         }

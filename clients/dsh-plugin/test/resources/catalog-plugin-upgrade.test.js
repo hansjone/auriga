@@ -175,20 +175,35 @@ function setup(t, opts = {}) {
   };
 }
 
-for (const opts of [
-  { liveVersion: '1.3.0' },
-  { unproven: true },
-  { corruptCache: true },
-  { inventory: { source: 'registry:unrelated' } },
+test('same-version native install stays visible without update eligibility', async (t) => {
+  const f = setup(t, { liveVersion: '1.3.0' });
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.localObservation.installed, true);
+  assert.equal(f.pack.localObservation.version, '1.3.0');
+  assert.equal(f.pack.packageName, f.manifest.plugin.packageName);
+  assert.equal(f.pack.upgradeAvailable, undefined);
+  assert.equal(f.pack.upgradeOverwriteConfirm, undefined);
+  assert.equal(f.calls.length, 0);
+});
+
+for (const [label, opts] of [
+  ['no receipt', { unproven: true }],
+  ['corrupt legacy manifest', { corruptCache: true }],
+  ['manual source', { inventory: { source: '@example/catalog-plugin@1.2.0' } }],
+  ['registry source', { inventory: { source: 'registry:unrelated' } }],
 ])
-  test(`native installation stays visible without update eligibility ${JSON.stringify(opts)}`, async (t) => {
+  test(`owned older install without market provenance offers overwrite upgrade (${label})`, async (t) => {
     const f = setup(t, opts);
     await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
     assert.equal(f.pack.localObservation.installed, true);
-    assert.equal(f.pack.localObservation.version, opts.liveVersion ?? '1.2.0');
-    assert.equal(f.pack.packageName, f.manifest.plugin.packageName);
-    assert.equal(f.pack.upgradeAvailable, undefined);
-    assert.equal(f.calls.length, 0);
+    assert.equal(f.pack.localObservation.version, '1.2.0');
+    assert.equal(f.pack.upgradeAvailable, true);
+    assert.equal(f.pack.upgradeFromVersion, '1.2.0');
+    assert.equal(f.pack.upgradeOverwriteConfirm, true);
+    const result = await f.service.apply(f.input);
+    assert.equal(result.accepted, true);
+    assert.equal(result.installation.pluginObservation.version, '1.3.0');
+    assert.equal(f.calls.length, 1);
   });
 
 for (const enabled of [true, false])
@@ -247,11 +262,7 @@ test('async native restart-required is retained on installations refresh', async
 });
 
 for (const [label, opts] of [
-  ['no receipt', { unproven: true }],
-  ['wrong receipt scope', { receipt: { ownerId: newId } }],
-  ['corrupt legacy manifest', { corruptCache: true }],
   ['different npm name', { packageName: '@other/catalog-plugin' }],
-  ['manual source', { inventory: { source: '@example/catalog-plugin@1.2.0' } }],
   ['official source', { inventory: { official: true } }],
   ['non-profile source', { inventory: { availability: 'installation' } }],
   [
@@ -278,6 +289,17 @@ for (const [label, opts] of [
     );
     assert.deepEqual(f.calls, []);
   });
+
+test('wrong receipt scope still allows owned overwrite upgrade', async (t) => {
+  const f = setup(t, { receipt: { ownerId: newId } });
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeAvailable, true);
+  assert.equal(f.pack.upgradeOverwriteConfirm, true);
+  const result = await f.service.apply(f.input);
+  assert.equal(result.accepted, true);
+  assert.equal(result.installation.pluginObservation.version, '1.3.0');
+  assert.equal(f.calls.length, 1);
+});
 
 test('ordinary install never replaces an eligible live plugin', async (t) => {
   const f = setup(t);

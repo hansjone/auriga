@@ -231,7 +231,11 @@ it('removes the extra native skill card and stale market observation immediately
         if (header) forcedInventory.push(header);
         return json(native);
       }
-      const installation = { ...f.row, state: removed ? 'removed' : 'applied' };
+      const installation = {
+        ...f.row,
+        state: removed ? 'removed' : 'applied',
+        nativeResourceId: local.id,
+      };
       if (path === 'catalog/installations')
         return json({
           identity: desktopOwner,
@@ -251,11 +255,11 @@ it('removes the extra native skill card and stale market observation immediately
     { catalogSession: { ownerId: desktopOwner.ownerId } },
   );
   await click(w, 'My resources');
-  expect(w.text()).toContain('Local resource');
+  expect(w.findAll('.cards .resource-card')).toHaveLength(1);
   forcedInventory.length = 0;
   await click(w, 'Remove');
   expect(forcedInventory).toEqual(['1']);
-  expect(w.text()).not.toContain('Local resource');
+  expect(w.findAll('.cards .resource-card')).toHaveLength(0);
   await click(w, 'Resource market');
   expect(w.get('.resource-card-action').text()).toBe('Install');
   expect(w.get('.resource-card-action').element.disabled).toBe(false);
@@ -956,21 +960,26 @@ it('renders both sources in one My resources list and keeps same-name records an
     expect(card.className).toBe('card resource-card');
     expect(card.matches('[role="listitem"]')).toBe(true);
     expect(
-      card.querySelector('.resource-card-top .resource-version-label')
+      card.querySelector('.resource-card-top .resource-version-corner')
         ?.textContent,
     ).toBe('1.0.0');
   }
   const [, localCard, platformCard] = cards;
-  expect(localCard.textContent).toContain('Local resource');
-  expect(localCard.textContent).toContain('Installed · Disabled');
+  expect(localCard.textContent).toContain('Disabled');
+  expect(localCard.textContent).not.toContain('Local resource');
   expect(localCard.textContent).toContain(local.description);
-  expect(localCard.textContent).toContain(local.provider);
-  expect(localCard.querySelector('button')).toBeNull();
-  expect(platformCard.textContent).toContain('Platform-managed resource');
-  const actions = Array.from(platformCard.querySelectorAll('button'));
+  expect(localCard.textContent).not.toContain('Source:');
+  expect(localCard.textContent).not.toContain(local.provider);
+  expect(localCard.querySelector('.resource-card-footer')).toBeNull();
+  expect(platformCard.textContent).toContain('applying');
+  expect(platformCard.textContent).not.toContain('Platform-managed resource');
+  const actions = Array.from(
+    platformCard.querySelectorAll('.resource-card-actions button'),
+  );
   expect(
     actions.map((button) => [button.textContent, button.disabled]),
   ).toEqual([
+    ['Details', false],
     ['Enable', false],
     ['Disable', true],
     ['Remove', true],
@@ -1002,12 +1011,22 @@ it('retains platform-managed skills read-only when the catalog goes offline', as
   await click(w, 'Refresh');
   expect(w.text()).toContain('platform records are last known results');
   expect(w.text()).toContain('Local inventory is unavailable');
-  expect(w.text()).not.toContain('No local or platform-managed');
+  expect(w.text()).not.toContain('No installed');
   const card = w.get('.cards .resource-card').element;
-  expect(card.textContent).toContain('Platform-managed resource');
-  const actions = Array.from(card.querySelectorAll('button'));
-  expect(actions).toHaveLength(3);
-  for (const action of actions) {
+  expect(card.textContent).toContain('applying');
+  expect(card.textContent).not.toContain('Platform-managed resource');
+  const actions = Array.from(
+    card.querySelectorAll('.resource-card-actions button'),
+  );
+  expect(actions.map((button) => button.textContent)).toEqual([
+    'Details',
+    'Enable',
+    'Disable',
+    'Remove',
+  ]);
+  for (const action of actions.filter((button) =>
+    ['Enable', 'Disable', 'Remove'].includes(button.textContent ?? ''),
+  )) {
     expect(action.disabled).toBe(true);
     action.click();
   }
@@ -1774,7 +1793,7 @@ it('keeps authenticated local resources when paginated selected version list ret
   expect(w.find('.resource-version-row').exists()).toBe(true);
   await click(w, 'My resources');
   expect(w.text()).toContain(native.name);
-  expect(w.text()).toContain('Installed · Disabled');
+  expect(w.text()).toContain('Disabled');
 });
 
 it('opens a package with an inline version error and retries without touching the market', async () => {
@@ -2616,6 +2635,85 @@ it.each(['list', 'detail', 'history'] as const)(
   },
 );
 
+it('offers overwrite update with confirm for unproven owned local plugins', async () => {
+  const { pack, version, row } = pluginUpgradeFixture();
+  Object.assign(pack, { upgradeOverwriteConfirm: true as const });
+  Object.assign(version, { upgradeOverwriteConfirm: true as const });
+  let installation = row;
+  const select = vi.fn(async () =>
+    json(
+      {
+        accepted: true,
+        installation: {
+          ...installation,
+          state: 'applied',
+          pluginObservation: {
+            ...installation.pluginObservation,
+            version: version.version,
+          },
+        },
+      },
+      202,
+    ),
+  );
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const fetch = async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/installations')
+      return json({ identity: desktopOwner, items: [installation] });
+    if (path === 'catalog/actions')
+      return select(JSON.parse(init!.body as string));
+    if (path.includes('/versions?')) return json({ items: [version] });
+    if (path.endsWith('/versions/' + version.id)) return json(version);
+    const items = path.includes('kind=skill') ? [] : [pack];
+    return json({ items, total: items.length });
+  };
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(w.find('.resource-update-help').exists()).toBe(false);
+  const button = w.get('.resource-card-action');
+  expect(button.text()).toBe('Overwrite update');
+  expect(button.element.title).toBe('1.0.0 → 2.0.0');
+  await button.trigger('click');
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(select).toHaveBeenCalledExactlyOnceWith({
+    packageId: pack.id,
+    versionId: version.id,
+    action: 'install',
+    upgrade: true,
+    revision: row.installationRevision,
+    key: expect.any(String),
+  });
+  confirm.mockRestore();
+});
+
+it('cancels overwrite update when the user declines confirm', async () => {
+  const { pack, version, row } = pluginUpgradeFixture();
+  Object.assign(pack, { upgradeOverwriteConfirm: true as const });
+  Object.assign(version, { upgradeOverwriteConfirm: true as const });
+  const select = vi.fn();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const fetch = async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/installations')
+      return json({ identity: desktopOwner, items: [row] });
+    if (path === 'catalog/actions') {
+      select(JSON.parse(init!.body as string));
+      return json({}, 500);
+    }
+    if (path.includes('/versions?')) return json({ items: [version] });
+    if (path.endsWith('/versions/' + version.id)) return json(version);
+    const items = path.includes('kind=skill') ? [] : [pack];
+    return json({ items, total: items.length });
+  };
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  await w.get('.resource-card-action').trigger('click');
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(select).not.toHaveBeenCalled();
+  confirm.mockRestore();
+});
+
 it.each([
   'missing provenance',
   'missing availability',
@@ -3392,9 +3490,13 @@ it.each([
       (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
     ).toBe(label !== 'Install');
     await click(w, 'My resources');
-    expect(w.get('.resource-version-label').text()).toBe(
-      observation?.version ?? '—',
-    );
+    if (state === 'removed') {
+      expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+    } else {
+      expect(w.get('.resource-version-corner').text()).toBe(
+        observation?.version ?? '—',
+      );
+    }
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
   },
 );

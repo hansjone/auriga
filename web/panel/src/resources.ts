@@ -27,6 +27,8 @@ export interface LocalResource {
 interface PluginUpgradeOffer {
   upgradeAvailable?: true;
   upgradeFromVersion?: string;
+  /** Owned local install without verified market receipt/source; UI confirms overwrite. */
+  upgradeOverwriteConfirm?: true;
 }
 
 export type SkillPackage = components['schemas']['UnifiedPackage'] &
