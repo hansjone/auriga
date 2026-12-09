@@ -3,6 +3,7 @@ import { resourceBroker } from './broker-fixture.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   existsSync,
   readFileSync,
   writeFileSync,
@@ -10,6 +11,7 @@ import {
   renameSync,
   readdirSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { catalogService } from './broker-fixture.js';
@@ -622,6 +624,7 @@ test('empty account selections preserve native installations and a new account c
   await original.apply(action(first));
   const file = join(first.active, 'example/SKILL.md');
   writeFileSync(file, 'preserve the installed file including local edits');
+  chmodSync(file, 0o444);
   const initialLedger = json(join(first.directory, 'ledger.json'));
 
   const next = catalogFixture(t, undefined, {
@@ -669,6 +672,8 @@ test('empty account selections preserve native installations and a new account c
     readFileSync(file, 'utf8'),
     'preserve the installed file including local edits',
   );
+
+  assert.equal(statSync(file).mode & 0o222, 0);
 
   const replaced = join(first.active, 'another-skill/SKILL.md');
   writeFileSync(replaced, 'retain this edit after removal');
@@ -754,6 +759,59 @@ test('a second account can update a legacy package and a stale removal retains t
     readFileSync(join(next.active, 'example/references/new.md'), 'utf8'),
     'added in version two',
   );
+});
+
+test('alternating accounts reclaim superseded verified copies of the same package', (t) => {
+  const first = catalogFixture(t);
+  const otherOwner = '019a0000-0000-7000-8000-000000000099';
+  let otherDirectory;
+  for (let i = 0; i < 5; i++) {
+    const fixture = catalogFixture(t, undefined, {
+      home: first.home,
+      ownerId: i % 2 ? otherOwner : first.who.ownerId,
+      versionId: '019a0000-0000-7000-8000-00000000009' + i,
+      version: i + 1 + '.0.0',
+      files: { 'references/release.md': 'release ' + i },
+    });
+    const revision = i + 1;
+    const row = {
+      ...fixture.getRow(),
+      resource: { ...fixture.resource, installationRevision: revision },
+      installationRevision: revision,
+      selectionRevision: revision,
+      generation: revision,
+    };
+    fixture.desktop.prepare(
+      fixture.who,
+      [row],
+      [
+        {
+          manifest: fixture.raw,
+          artifacts: [fixture.archive],
+          revocations: Buffer.from(JSON.stringify(fixture.revoked)),
+        },
+      ],
+    );
+    assert.equal(
+      fixture.desktop.finish(fixture.who, () => true).installations[0].state,
+      'applied',
+    );
+    if (i % 2) otherDirectory = fixture.directory;
+  }
+  assert.equal(
+    readFileSync(join(first.active, 'example/references/release.md'), 'utf8'),
+    'release 4',
+  );
+  for (const directory of [first.directory, otherDirectory]) {
+    const staging = join(directory, 'staging');
+    assert.equal(readdirSync(staging).length, 1);
+    assert.equal(
+      readdirSync(staging).some((name) =>
+        existsSync(join(staging, name, 'conflict-view')),
+      ),
+      false,
+    );
+  }
 });
 
 test('an explicit E revocation receipt is retained and cleaned exactly once', async (t) => {

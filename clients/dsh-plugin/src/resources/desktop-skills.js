@@ -6,6 +6,7 @@ import {
 import { commitMoves } from './file-commit.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -345,7 +346,8 @@ export function desktopSkills({ home, time = hostTime }) {
     row.resource.identity.versionId +
     '/' +
     row.resource.identity.manifestDigest;
-  /** @param {string} view */
+  /** @typedef {{release:string,ownerId:string,hostId:string}} InstalledSkill */
+  /** @param {string} view @returns {Map<string,InstalledSkill>} */
   function ownership(view) {
     const file = join(view, ownershipFile);
     assertLocalPath(file);
@@ -356,13 +358,17 @@ export function desktopSkills({ home, time = hostTime }) {
     const entries = parseStrictJson(readFileSync(file), true);
     if (!entries || typeof entries !== 'object' || Array.isArray(entries))
       refuse('resource.storage_unavailable');
-    for (const [name, key] of Object.entries(entries)) {
-      const parts = typeof key === 'string' ? key.split('/') : [];
+    for (const [name, value] of Object.entries(entries)) {
+      const item = /** @type {InstalledSkill | undefined} */ (value);
+      const parts =
+        typeof item?.release === 'string' ? item.release.split('/') : [];
       if (
         !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
         parts.length !== 4 ||
         !parts.slice(0, 3).every(uuid) ||
-        !/^sha256:[a-f0-9]{64}$/.test(parts[3])
+        !/^sha256:[a-f0-9]{64}$/.test(parts[3]) ||
+        !uuid(item?.ownerId) ||
+        !uuid(item?.hostId)
       )
         refuse('resource.storage_unavailable');
     }
@@ -481,7 +487,7 @@ export function desktopSkills({ home, time = hostTime }) {
     for (const row of ordered) {
       const name = skillName(row);
       const release = releaseKey(row);
-      const owner = owners.get(name);
+      const owner = owners.get(name)?.release;
       const installed = join(active, name);
       const enabling = activeSkill(row);
       const matches = enabling
@@ -495,7 +501,8 @@ export function desktopSkills({ home, time = hostTime }) {
         }
       }
       changes.add(name);
-      if (enabling) owners.set(name, release);
+      if (enabling)
+        owners.set(name, { release, ownerId: who.ownerId, hostId: who.hostId });
       else owners.delete(name);
     }
     mkdirSync(merged);
@@ -514,11 +521,12 @@ export function desktopSkills({ home, time = hostTime }) {
         if (!stat.isFile()) refuse('resource.storage_unavailable');
         copyFileSync(source, destination);
       }
-      const fd = openSync(
-        destination,
-        process.platform === 'win32' ? 'r+' : 'r',
-      );
+      const windows = process.platform === 'win32';
+      const readOnly = windows && stat.isFile() && !(stat.mode & 0o200);
+      if (readOnly) chmodSync(destination, stat.mode | 0o200);
+      const fd = openSync(destination, windows ? 'r+' : 'r');
       try {
+        if (readOnly) chmodSync(destination, stat.mode);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -540,7 +548,7 @@ export function desktopSkills({ home, time = hostTime }) {
       const name = skillName(row);
       const installed = join(active, name);
       const files = activeSkill(row) ? skillFiles(expected, name) : new Map();
-      const owner = owners.get(name);
+      const owner = owners.get(name)?.release;
       if (files.size) {
         if (owner && owner !== releaseKey(row))
           refuse('resource.state_conflict');
@@ -775,6 +783,27 @@ export function desktopSkills({ home, time = hostTime }) {
       unchangedEntry(join(before, name), join(after, name), renew),
     );
   }
+  /** @param {string} name @param {InstalledSkill} installed */
+  function archivedSkillFiles(name, installed) {
+    const [tenantId, , , manifestDigest] = installed.release.split('/');
+    const source = {
+      tenantId,
+      ownerId: installed.ownerId,
+      hostId: installed.hostId,
+    };
+    const manifest = parseStrictJson(cached(source, manifestDigest));
+    if (
+      manifest.kind !== 'skill' ||
+      manifest.name !== name ||
+      manifest.artifacts?.length !== 1
+    )
+      refuse('resource.state_conflict');
+    return new Map(
+      Object.entries(
+        unpackSkill(cached(source, manifest.artifacts[0].digest), manifest),
+      ),
+    );
+  }
   /** Remove proven duplicate entries from older backups and retain unique edits.
    * @param {any} who @param {string} keep @param {ReturnType<typeof acquireHostLock>} lock */
   function collectViews(who, keep, lock) {
@@ -795,6 +824,7 @@ export function desktopSkills({ home, time = hostTime }) {
       const backup = join(dir, 'staging', previousId(tx.transactionId));
       assertLocalPath(backup);
       if (!existsSync(backup)) continue;
+      const owners = ownership(backup);
       const prior = priorLedger(who, tx.expectedLedgerRevision - 1);
       /** @type {Map<string,Buffer>} */ let expected = new Map();
       try {
@@ -809,7 +839,10 @@ export function desktopSkills({ home, time = hostTime }) {
         try {
           duplicate = unchangedEntry(path, join(active, entry), renew);
           if (!duplicate) {
-            const files = skillFiles(expected, entry);
+            const installed = owners.get(entry);
+            const files = installed
+              ? archivedSkillFiles(entry, installed)
+              : skillFiles(expected, entry);
             if (files.size) {
               checkTree(path, files);
               duplicate = true;
