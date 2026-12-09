@@ -408,6 +408,69 @@ test('settings can sign out the local identity without a platform connection', a
   assert.equal(posts[0].init.headers['x-auriga-csrf'], 'local-csrf');
 });
 
+test('settings waits for the local logout before signing out of the platform', async (t) => {
+  let finishLocal;
+  const localLogout = new Promise((resolve) => {
+    finishLocal = resolve;
+  });
+  const posts = [];
+  const f = harness(async (url, init) => {
+    if (init.method === 'POST') {
+      posts.push(url);
+      if (url.endsWith('/auriga/uac/logout')) await localLogout;
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/auriga/uac/status'))
+      return Response.json({
+        available: true,
+        state: 'authenticated',
+        empNo: 'A1001',
+        csrf: 'local-csrf',
+      });
+    if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  const logout = button(f.render(), '退出登录').props.onClick();
+  try {
+    await setImmediate();
+    assert.equal(posts.length, 1);
+    assert.ok(posts[0].endsWith('/auriga/uac/logout'));
+  } finally {
+    finishLocal();
+    await logout;
+  }
+  assert.equal(posts.length, 2);
+  assert.ok(posts[1].endsWith('/auriga/shell/command'));
+});
+
+test('settings keeps the platform session when local logout fails', async (t) => {
+  const posts = [];
+  const f = harness(async (url, init) => {
+    if (init.method === 'POST') {
+      posts.push(url);
+      return new Response('{}', { status: 403 });
+    }
+    if (url.endsWith('/auriga/uac/status'))
+      return Response.json({
+        available: true,
+        state: 'authenticated',
+        empNo: 'A1001',
+        csrf: 'local-csrf',
+      });
+    if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  await button(f.render(), '退出登录').props.onClick();
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].endsWith('/auriga/uac/logout'));
+});
+
 test('settings local login uses the shared action despite an unavailable platform', async (t) => {
   let opened = 0;
   const f = harness(

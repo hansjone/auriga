@@ -1878,23 +1878,20 @@ export function createSettingsView(
     };
     const logout = () =>
       run(async () => {
-        const tasks = [];
-        if (localSignedIn)
-          tasks.push(call('auriga/uac/logout', {}, { csrf: localUac.csrf }));
-        if (loggedIn) {
-          const release = beginShellSignOut?.();
-          tasks.push(
-            call(
+        const release = loggedIn ? beginShellSignOut?.() : undefined;
+        try {
+          if (localSignedIn)
+            await call('auriga/uac/logout', {}, { csrf: localUac.csrf });
+          if (loggedIn)
+            await call(
               'auriga/shell/command',
               { action: 'logout' },
               { csrf: account.csrf },
-            ).finally(release),
-          );
+            );
+        } finally {
+          release?.();
+          reload();
         }
-        const results = await Promise.allSettled(tasks);
-        reload();
-        const failed = results.find((result) => result.status === 'rejected');
-        if (failed?.status === 'rejected') throw failed.reason;
       });
     const localRetrying =
       localSignedIn &&

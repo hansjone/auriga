@@ -1160,6 +1160,7 @@ test('desktop updates stay in the sidebar as availability, byte progress, restar
 
 test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar, name, empNo and sign-in/out actions', async () => {
   const requests = [];
+  let rejectLocalLogout = true;
   let uacState = {
     available: true,
     state: 'authenticated',
@@ -1167,7 +1168,7 @@ test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar
     department: '部门测试名',
     platformLink: 'matched',
     platformBinding: 'c'.repeat(64),
-    csrf: 'uac-csrf',
+    csrf: undefined,
   };
   let shellState = {
     configured: true,
@@ -1181,6 +1182,8 @@ test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar
     const href = String(url);
     if (init.method === 'POST')
       requests.push({ url: href, body: JSON.parse(init.body) });
+    if (rejectLocalLogout && href.includes('/auriga/uac/logout'))
+      return { ok: false, status: 403 };
     if (href.includes('/auriga/uac/status'))
       return { ok: true, json: async () => uacState };
     if (href.includes('/auriga/shell/status'))
@@ -1213,12 +1216,24 @@ test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar
     assert.equal(settingsOpened, 1);
     items[1].props.onClick();
     await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(requests.some((r) => r.url.includes('/auriga/uac/logout')));
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].url.includes('/auriga/uac/logout'));
+    rejectLocalLogout = false;
+    uacState = { ...uacState, csrf: 'uac-csrf' };
+    const afterFailure = await f.renderLauncher({ wide: true });
+    all(afterFailure)
+      .find((n) => n.type === 'button')
+      .props.onClick();
+    const retryMenu = await f.renderLauncher({ wide: true });
+    all(retryMenu)
+      .filter((n) => n.props?.role === 'menuitem')[1]
+      .props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests.length, 3);
+    assert.ok(requests[1].url.includes('/auriga/uac/logout'));
     assert.ok(
-      requests.some(
-        (r) =>
-          r.url.includes('/auriga/shell/command') && r.body.action === 'logout',
-      ),
+      requests[2].url.includes('/auriga/shell/command') &&
+        requests[2].body.action === 'logout',
     );
   } finally {
     f.close();

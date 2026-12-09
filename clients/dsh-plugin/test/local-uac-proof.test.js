@@ -97,19 +97,24 @@ function signal() {
 }
 
 // Real broker, subscription handshake and guarded IPC dispatch; no QR/UI timers.
-async function disconnectedFixture(acknowledge = () => {}) {
+async function disconnectedFixture(
+  acknowledge = () => {},
+  acknowledgeLogout = () => {},
+) {
   const epoch = randomUUID(),
     subscribed = signal(),
     allowSubscription = signal();
   let discoveries = 0,
     ready = false,
+    failLogout = false,
+    dropConnection,
     listener,
     timer,
     pushSnapshot,
     state = 'signed_out',
     revision = 0,
     credential = null;
-  const identity = {
+  let identity = {
     tenantId: randomUUID(),
     memberId: randomUUID(),
     deviceId: randomUUID(),
@@ -136,12 +141,28 @@ async function disconnectedFixture(acknowledge = () => {}) {
             snapshot: snapshot(),
           };
         }
+        if (command.action === 'logout') {
+          if (failLogout) {
+            failLogout = false;
+            dropConnection();
+            throw new Error('logout was not delivered');
+          }
+          await acknowledgeLogout();
+          state = 'signed_out';
+          revision++;
+          return {
+            requestId: command.requestId,
+            type: 'snapshot',
+            snapshot: snapshot(),
+          };
+        }
         assert.equal(command.path, '/host/local-uac');
         calls.push(command.body);
         await acknowledge(command.body.credential);
         return { body: { requestId: command.requestId, shellEpoch: epoch } };
       },
       async subscribe(command, next) {
+        dropConnection = () => next(undefined);
         subscribed.resolve();
         await allowSubscription.promise;
         pushSnapshot = () =>
@@ -179,6 +200,18 @@ async function disconnectedFixture(acknowledge = () => {}) {
     subscribed,
     allowSubscription,
     discoveries: () => discoveries,
+    dropConnection: () => dropConnection(),
+    failLogout() {
+      failLogout = true;
+    },
+    switchMember() {
+      identity = { ...identity, memberId: randomUUID() };
+      revision++;
+    },
+    refreshProfile() {
+      identity = { ...identity, displayName: 'Updated profile' };
+      revision++;
+    },
     tick: () => timer(),
     transition(next) {
       state = next;
@@ -383,6 +416,120 @@ test('queued dispatch fenced on logout; explicit disconnect never becomes manual
   f.set(proof());
   await assert.rejects(f.stop.flush(), { code: 'common.unavailable' });
   assert.equal(f.discoveries(), discoveries);
+});
+
+test('an active local proof resumes discovery after cloud logout and lost IPC', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  const credential = proof();
+  f.set(credential);
+  await f.stop.flush();
+  f.set(null);
+  await f.broker.state.command('logout');
+  f.dropConnection();
+  const discoveries = f.discoveries();
+  await f.broker.state.recoverConnection();
+  assert.equal(f.discoveries(), discoveries);
+  f.set(credential);
+  await f.stop.flush();
+  assert.equal(f.broker.state.ipcReady(), true);
+  assert.equal(f.discoveries(), discoveries + 1);
+  assert.deepEqual(f.calls.at(-1).credential, credential);
+});
+
+test('an active local proof can recover when the logout command never reached the peer', async (t) => {
+  const replay = signal();
+  const confirm = signal();
+  const f = await disconnectedFixture(undefined, () => {
+    replay.resolve();
+    return confirm.promise;
+  });
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  f.failLogout();
+  await assert.rejects(
+    f.broker.state.command('logout'),
+    /logout was not delivered/,
+  );
+  const discoveries = f.discoveries();
+  await f.broker.state.recoverConnection();
+  assert.equal(f.discoveries(), discoveries);
+  f.refreshProfile();
+  await f.broker.state.connect(true);
+  assert.equal(f.discoveries(), discoveries + 1);
+  assert.equal(f.broker.state.current(), undefined);
+  assert.equal(f.broker.state.authorization(), null);
+  const credential = proof();
+  const priorProofs = f.calls.length;
+  f.set(credential);
+  const flush = f.stop.flush();
+  try {
+    await replay.promise;
+    assert.equal(f.broker.state.current(), undefined);
+    assert.equal(f.broker.state.authorization(), null);
+    assert.throws(() => f.broker.state.fence(), {
+      code: 'common.unauthenticated',
+    });
+    assert.equal(f.calls.length, priorProofs);
+  } finally {
+    confirm.resolve();
+    await flush;
+  }
+  assert.equal(f.broker.state.ipcReady(), true);
+  assert.equal(f.broker.state.current().state, 'signed_out');
+  assert.equal(f.discoveries(), discoveries + 2);
+  assert.deepEqual(f.calls.at(-1).credential, credential);
+});
+
+test('a subscription update cannot reinstate authorization during cloud logout', async (t) => {
+  const started = signal();
+  const confirm = signal();
+  const f = await disconnectedFixture(undefined, () => {
+    started.resolve();
+    return confirm.promise;
+  });
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  const logout = f.broker.state.command('logout');
+  try {
+    await started.promise;
+    f.transition('authenticated');
+    assert.equal(f.broker.state.current(), undefined);
+    assert.equal(f.broker.state.authorization(), null);
+  } finally {
+    confirm.resolve();
+    await logout;
+  }
+  assert.equal(f.broker.state.current().state, 'signed_out');
+});
+
+test('a lost logout does not discard a different platform identity on recovery', async (t) => {
+  let replayed = false;
+  const f = await disconnectedFixture(undefined, () => {
+    replayed = true;
+  });
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  f.failLogout();
+  await assert.rejects(
+    f.broker.state.command('logout'),
+    /logout was not delivered/,
+  );
+  f.switchMember();
+  f.set(proof());
+  await assert.rejects(f.stop.flush(), { code: 'common.unavailable' });
+  assert.equal(replayed, false);
+  assert.equal(f.broker.state.current(), undefined);
+  assert.equal(f.broker.state.authorization(), null);
 });
 
 test('logout withdraws without waiting for old acknowledgment; late success cannot satisfy retry', async (t) => {
