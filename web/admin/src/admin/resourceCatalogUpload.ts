@@ -72,7 +72,7 @@ export async function prepareUpload(
     artifact.os !== 'any' ||
     artifact.arch !== 'any' ||
     !payload.size ||
-    payload.size > (kind === 'plugin' ? 64 : 5) * 1024 * 1024 ||
+    payload.size > (kind === 'plugin' ? 512 : 5) * 1024 * 1024 ||
     artifact.sizeBytes !== payload.size ||
     (kind === 'plugin' && !payload.name.toLowerCase().endsWith('.tgz')) ||
     artifact.digest !== 'sha256:' + (await sha256(payload))
