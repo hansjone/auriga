@@ -795,7 +795,11 @@ export function createShellState(options) {
     if (closed) return Promise.resolve();
     // An explicit reconnect can supersede an offline logout that was never
     // dispatched. A command that may have reached the peer must be resolved.
-    if (manualRetry && pendingLogout?.dispatched === false && !resumePendingLogout)
+    if (
+      manualRetry &&
+      pendingLogout?.dispatched === false &&
+      !resumePendingLogout
+    )
       pendingLogout = undefined;
     stopped = false;
     stoppedForLogout = false;
