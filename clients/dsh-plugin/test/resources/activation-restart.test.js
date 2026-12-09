@@ -29,7 +29,7 @@ test('skill apply activates directly without waiting for guardian approval or ac
   assert.equal(existsSync(join(f.active, 'example/SKILL.md')), true);
   const list = await service.list();
   assert.equal(list.items[0].activationRestart, undefined);
-  assert.equal(list.items[0].state, 'pending_restart');
+  assert.equal(list.items[0].state, 'applied');
 });
 
 test('the desktop restart route binds the authenticated owner and waits for launcher acceptance', async (t) => {

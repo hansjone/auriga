@@ -917,7 +917,7 @@ export class DesktopCatalog {
     return this.snapshot?.installations.items.some(
       (row) =>
         row.resource.identity.kind === 'skill' &&
-        row.state === 'applying' &&
+        ['applying', 'pending_restart'].includes(row.state) &&
         !row.activationRestart,
     );
   }
@@ -945,7 +945,16 @@ export class DesktopCatalog {
       async () => {
         if (Date.now() >= this.skillPollUntil) {
           this.stopSkillPoll();
-          if (!this.error && !this.syncReason) {
+          if (
+            !this.error &&
+            !this.syncReason &&
+            this.snapshot?.installations.items.some(
+              (row) =>
+                row.resource.identity.kind === 'skill' &&
+                row.state === 'applying' &&
+                !row.activationRestart,
+            )
+          ) {
             this.error = new ResourceDiagnosticError('local_apply_timeout');
             this.emit();
           }
@@ -2071,8 +2080,9 @@ export class DesktopCatalog {
             if (kind === 'skill') void this.readNativeInventory(true);
             if (
               kind === 'skill' &&
-              ['install', 'enable'].includes(body.action ?? '') &&
-              result.installation.state === 'applying' &&
+              (result.installation.state === 'pending_restart' ||
+                (result.installation.state === 'applying' &&
+                  ['install', 'enable'].includes(body.action ?? ''))) &&
               !result.installation.activationRestart
             )
               this.startSkillPoll();

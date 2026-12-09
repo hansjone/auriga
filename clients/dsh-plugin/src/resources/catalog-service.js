@@ -229,16 +229,18 @@ export function catalogService(options) {
       desktop.finish(who, currentIdentity);
     }
   }
-  /** Reconcile E's terminal receipts and successful content removals without claiming a server acknowledgement.
-   * @param {any[]} items */
-  async function syncReports(items) {
+  /** Reconcile desktop receipts; read-only listings can project a committed skill install.
+   * @param {any[]} items @param {boolean} [reconcile] */
+  async function syncReports(items, reconcile = true) {
     let reportPending = false;
     if (!cloud) {
       const local = items.some((row) => row.resource.identity.kind !== 'plugin')
-        ? desktop?.read(who)
+        ? reconcile
+          ? desktop?.read(who)
+          : desktop?.readSnapshot?.(who)
         : undefined;
       for (const row of items) {
-        if (row.resource.identity.kind !== 'plugin')
+        if (reconcile && row.resource.identity.kind !== 'plugin')
           delete row.nativeResourceId;
         if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
           continue;
@@ -251,12 +253,10 @@ export function catalogService(options) {
             canonicalize(i.resource.identity) ===
               canonicalize(row.resource.identity),
         );
-        if (recorded && ['applied', 'disabled'].includes(recorded.state))
-          row.nativeResourceId =
-            'skill:' + recorded.resource.envelope.statement.name;
         if (
           !recorded ||
           ![
+            'applied',
             'expired',
             'revoked',
             'disabled',
@@ -267,6 +267,20 @@ export function catalogService(options) {
           ].includes(recorded.state)
         )
           continue;
+        if (recorded.state === 'applied') {
+          if (!['applying', 'pending_restart', 'applied'].includes(row.state))
+            continue;
+          row.nativeResourceId =
+            'skill:' + recorded.resource.envelope.statement.name;
+          if (!reconcile) {
+            reportPending ||= row.state !== 'applied';
+            row.state = 'applied';
+            continue;
+          }
+        } else if (!reconcile) continue;
+        if (recorded.state === 'disabled')
+          row.nativeResourceId =
+            'skill:' + recorded.resource.envelope.statement.name;
         if (
           recorded.state === 'pending_restart' &&
           !['applying', 'pending_restart'].includes(row.state)
@@ -1728,25 +1742,23 @@ export function catalogService(options) {
             }
           }
           personal = await enforcePersonalPolicy();
-          if (!waiting && performReconcile)
-            synchronized = await syncReports(items);
-          if (!waiting && !pendingRestart)
-            localApplying = !!(
-              performReconcile
-                ? desktop?.read(who)
-                : (desktop?.readSnapshot?.(who) ?? desktop?.read(who))
-            )?.installations.some(
-              (/** @type {any} */ r) =>
-                desiredState(r.resource) === 'ENABLED' &&
-                r.state === 'applying' &&
-                (r.resource.identity.kind !== 'plugin' ||
-                  !items.some(
-                    (item) =>
-                      item.resource.identity.packageId ===
-                        r.resource.identity.packageId &&
-                      item.state !== 'applying',
-                  )),
-            );
+          if (!waiting)
+            synchronized = await syncReports(items, performReconcile);
+          if (performReconcile && !waiting && !pendingRestart)
+            localApplying = !!desktop
+              ?.read(who)
+              ?.installations.some(
+                (/** @type {any} */ r) =>
+                  desiredState(r.resource) === 'ENABLED' &&
+                  r.state === 'applying' &&
+                  (r.resource.identity.kind !== 'plugin' ||
+                    !items.some(
+                      (item) =>
+                        item.resource.identity.packageId ===
+                          r.resource.identity.packageId &&
+                        item.state !== 'applying',
+                    )),
+              );
         } catch (error) {
           if (/** @type {any} */ (error).hostLockOccupied !== true) throw error;
           hostBusy = true;
@@ -1797,19 +1809,20 @@ export function catalogService(options) {
           ...synchronized,
           items: attachSkillFailures(synchronized.items),
         };
-        // User-controlled waiting can last hours; explicit reads still refresh immediately.
-        fastFollow = hostBusy || waiting === true || localApplying;
-        // A contended writer is not progress: avoid hammering the guardian and
-        // platform every second indefinitely. Explicit reads remain available.
-        busyRefreshes = hostBusy ? busyRefreshes + 1 : 0;
-        const refreshDelay = hostBusy
-          ? Math.min(30000, 1000 * 2 ** Math.min(busyRefreshes - 1, 5))
-          : fastFollow
-            ? 1000
-            : 60000;
-        nextRefresh = now() + refreshDelay;
-        failures = 0;
-        retryAfter = 0;
+        // UI polls must not postpone the worker that switches files and retries reports.
+        if (performReconcile) {
+          fastFollow = hostBusy || waiting === true || localApplying;
+          // Back off contention without delaying explicit reads.
+          busyRefreshes = hostBusy ? busyRefreshes + 1 : 0;
+          const refreshDelay = hostBusy
+            ? Math.min(30000, 1000 * 2 ** Math.min(busyRefreshes - 1, 5))
+            : fastFollow
+              ? 1000
+              : 60000;
+          nextRefresh = now() + refreshDelay;
+          failures = 0;
+          retryAfter = 0;
+        }
         return {
           identity: who,
           cloud,

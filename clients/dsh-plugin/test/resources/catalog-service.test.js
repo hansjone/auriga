@@ -238,17 +238,19 @@ test('catalog lists resources during host lock contention and reconciles shortly
   assert.ok(f.requests.length > count);
   assert.equal((await s.list()).hostBusy, false);
 });
-test('Desktop switches prepared skill files directly and only reports applied after actual source and bytes match', async (t) => {
+test('Desktop reports a verified skill as applied after switching files without host observation', async (t) => {
   const f = catalogFixture(t),
-    s = service(f);
-  const accepted = await s.apply(action(f));
-  assert.equal(accepted.accepted, true);
-  assert.equal(accepted.installation.reportSource, 'member');
-  assert.equal(existsSync(join(f.home, 'auriga/guardian/host.lock.d')), false);
+    s = service(f, { host: {} });
   const protectedFile = join(f.home, 'auriga/guardian/high-watermarks.json');
   const before = existsSync(protectedFile)
     ? readFileSync(protectedFile, 'utf8')
     : null;
+  const accepted = await s.apply(action(f));
+  assert.equal(accepted.accepted, true);
+  assert.equal(accepted.installation.reportSource, 'member');
+  assert.equal(accepted.installation.state, 'applied');
+  assert.equal(accepted.reportPending, false);
+  assert.equal(existsSync(join(f.home, 'auriga/guardian/host.lock.d')), false);
   await s.list();
   assert.match(
     readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
@@ -260,16 +262,9 @@ test('Desktop switches prepared skill files directly and only reports applied af
   );
   assert.equal(receipt.recordType, 'installation');
   assert.equal(receipt.selectionRevision, 7);
-  assert.equal(f.getRow().state, 'pending_restart');
-  assert.equal(
-    f.requests.some(
-      (r) =>
-        r.path.endsWith('installation-reports') &&
-        JSON.parse(r.options.body).state === 'applied',
-    ),
-    false,
-  );
-  assert.equal((await s.observe(f.packageId, 'standard')).state, 'applied');
+  assert.equal(f.getRow().state, 'applied');
+  assert.equal(f.getRow().report.state, 'applied');
+  assert.equal(f.getRow().report.observedGeneration, f.getRow().generation);
   assert.equal(
     existsSync(protectedFile) ? readFileSync(protectedFile, 'utf8') : null,
     before,
@@ -286,7 +281,43 @@ test('Desktop switches prepared skill files directly and only reports applied af
     'applied',
   );
 });
-test('private/project override and stale body at the expected shared path never become applied', async (t) => {
+test('a failed applied report keeps the local skill installed in action and lock-free list responses', async (t) => {
+  const f = catalogFixture(t);
+  let reportAvailable = false;
+  let reportAttempts = 0;
+  let now = 0;
+  const s = service(f, {
+    host: {},
+    now: () => now,
+    fetchImpl: async (url, options) => {
+      if (url.pathname.endsWith('/installation-reports')) {
+        reportAttempts++;
+        if (!reportAvailable) throw new Error('temporary network error');
+      }
+      return f.fetchImpl(url, options);
+    },
+  });
+  const accepted = await s.apply(action(f));
+  assert.equal(accepted.installation.state, 'applied');
+  assert.equal(accepted.reportPending, true);
+  assert.equal(f.getRow().state, 'applying');
+
+  const firstAttempts = reportAttempts;
+  assert.ok(firstAttempts > 0);
+  now = 500;
+  const listing = await s.list({ reconcile: false });
+  assert.equal(listing.reportPending, true);
+  assert.equal(listing.items[0].state, 'applied');
+  assert.equal(reportAttempts, firstAttempts);
+
+  reportAvailable = true;
+  now = 1000;
+  await s.reconcile();
+  assert.equal(f.getRow().state, 'applied');
+  assert.equal((await s.list({ reconcile: false })).reportPending, false);
+  assert.ok(reportAttempts > firstAttempts);
+});
+test('explicit source diagnostics still identify a private override and a stale body', async (t) => {
   const f = catalogFixture(t);
   let observed = {
     state: 'observed',
@@ -299,6 +330,10 @@ test('private/project override and stale body at the expected shared path never 
   f.allow();
   await s.list();
   assert.equal((await s.observe(f.packageId, 'standard')).state, 'overridden');
+  assert.equal(
+    (await s.list({ reconcile: false })).items[0].state,
+    'overridden',
+  );
   observed = {
     state: 'observed',
     path: join(f.active, 'example/SKILL.md'),
@@ -464,11 +499,12 @@ test('recovers a crash after current rename and before the switched transaction 
   );
 });
 test(
-  'Windows directory occupation retains old bytes and pending_restart, then explicit refresh completes removal',
+  'Windows directory occupation retains old bytes and pending_restart, then background refresh completes removal',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const f = catalogFixture(t),
-      s = service(f);
+      s = service(f, { now: () => now });
+    let now = 0;
     await s.apply(action(f));
     f.allow();
     await s.list();
@@ -500,9 +536,19 @@ test(
         readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
         /Verified body/,
       );
+      now = 500;
+      assert.equal(
+        (await s.list({ reconcile: false })).items[0].state,
+        'pending_restart',
+      );
       child.stdin.end('\n');
       await exited;
-      assert.equal((await s.list()).items[0].state, 'disabled');
+      now = 1000;
+      await s.reconcile();
+      assert.equal(
+        (await s.list({ reconcile: false })).items[0].state,
+        'disabled',
+      );
       assert.deepEqual(readdirSync(f.active), []);
     } finally {
       lines.close();
@@ -621,5 +667,5 @@ test('expired skill release envelope (>24h old) installs and activates without r
     readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
     /Verified body/,
   );
-  assert.equal((await s.observe(f.packageId, 'standard')).state, 'applied');
+  assert.equal(accepted.installation.state, 'applied');
 });

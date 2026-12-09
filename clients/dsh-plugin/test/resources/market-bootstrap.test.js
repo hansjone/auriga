@@ -43,7 +43,7 @@ test('first signed skill installation activates directly even before guardian st
     /Verified body/,
   );
   await service.list();
-  assert.equal(f.getRow().state, 'pending_restart');
+  assert.equal(f.getRow().state, 'applied');
 });
 
 test('packaged launcher trust format loads auriga-dev-b1-release without an unconfigured environment override', async (t) => {
