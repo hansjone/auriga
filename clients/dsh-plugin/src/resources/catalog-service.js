@@ -960,7 +960,7 @@ export function catalogService(options) {
         marketTarballSource(market.source) === source &&
         market.version === actual.version
       )
-        return { ...base, source };
+        return { ...base, source, overwrite: false };
       if (
         !market &&
         legacy &&
@@ -968,7 +968,7 @@ export function catalogService(options) {
         legacy.version === actual.version &&
         source
       )
-        return { ...base, source };
+        return { ...base, source, overwrite: false };
       if (!market && !legacy && readHistoricalManifest && source && watermark) {
         // Older native installs already left a committed admitted release and a
         // distinctive file dependency. Resolve its immutable catalog identity;
@@ -986,7 +986,7 @@ export function catalogService(options) {
               historical.version === actual.version &&
               historical.plugin?.packageName === name
             )
-              return { ...base, source };
+              return { ...base, source, overwrite: false };
           }
         } catch {
           /* Incomplete historical proof is not eligibility; overwrite below. */
