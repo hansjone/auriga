@@ -713,9 +713,10 @@ test('empty account selections preserve native installations and a new account c
   );
 });
 
-test('a second account can update a legacy installation of the same package', async (t) => {
+test('a second account can update a legacy package and a stale removal retains the newer version', async (t) => {
   const first = catalogFixture(t);
-  await service(first).apply(action(first));
+  const original = service(first);
+  await original.apply(action(first));
   rmSync(join(first.active, '.auriga-installations.json'));
   const next = catalogFixture(t, undefined, {
     home: first.home,
@@ -728,6 +729,27 @@ test('a second account can update a legacy installation of the same package', as
     (await service(next).apply(action(next))).installation.state,
     'applied',
   );
+  assert.equal(
+    readFileSync(join(next.active, 'example/references/new.md'), 'utf8'),
+    'added in version two',
+  );
+
+  const priorRelease = first.getRow();
+  first.setRow({
+    ...priorRelease,
+    selectionRevision: priorRelease.selectionRevision + 1,
+    generation: priorRelease.generation + 1,
+    installationRevision: priorRelease.installationRevision + 1,
+    state: 'applying',
+    resource: {
+      ...priorRelease.resource,
+      enabled: false,
+      desiredState: 'REMOVED',
+      installationRevision: priorRelease.installationRevision + 1,
+    },
+  });
+  await original.list();
+  assert.equal(first.getRow().state, 'removed');
   assert.equal(
     readFileSync(join(next.active, 'example/references/new.md'), 'utf8'),
     'added in version two',

@@ -338,6 +338,13 @@ export function desktopSkills({ home, time = hostTime }) {
   /** @param {any} row */
   const packageKey = (row) =>
     row.resource.identity.tenantId + '/' + row.resource.identity.packageId;
+  /** @param {any} row */
+  const releaseKey = (row) =>
+    packageKey(row) +
+    '/' +
+    row.resource.identity.versionId +
+    '/' +
+    row.resource.identity.manifestDigest;
   /** @param {string} view */
   function ownership(view) {
     const file = join(view, ownershipFile);
@@ -349,14 +356,16 @@ export function desktopSkills({ home, time = hostTime }) {
     const entries = parseStrictJson(readFileSync(file), true);
     if (!entries || typeof entries !== 'object' || Array.isArray(entries))
       refuse('resource.storage_unavailable');
-    for (const [name, key] of Object.entries(entries))
+    for (const [name, key] of Object.entries(entries)) {
+      const parts = typeof key === 'string' ? key.split('/') : [];
       if (
         !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
-        typeof key !== 'string' ||
-        key.split('/').length !== 2 ||
-        !key.split('/').every(uuid)
+        parts.length !== 4 ||
+        !parts.slice(0, 3).every(uuid) ||
+        !/^sha256:[a-f0-9]{64}$/.test(parts[3])
       )
         refuse('resource.storage_unavailable');
+    }
     return new Map(Object.entries(entries));
   }
   /** @param {Map<string,Buffer>} files @param {string} name */
@@ -401,15 +410,16 @@ export function desktopSkills({ home, time = hostTime }) {
   /** @param {any} who @param {any} target @param {string} installed
    * @param {any} prior @param {ReturnType<typeof acquireHostLock>} lock */
   function verifyLegacySkill(who, target, installed, prior, lock) {
-    const name = skillName(target),
-      key = packageKey(target);
+    const name = skillName(target);
+    const identityKey = activeSkill(target) ? packageKey : releaseKey;
+    const key = identityKey(target);
     /** @param {any} source @param {any} value */
     function matches(source, value) {
       const row = value?.installations.find(
         (/** @type {any} */ item) =>
           activeSkill(item) &&
           skillName(item) === name &&
-          packageKey(item) === key,
+          identityKey(item) === key,
       );
       if (!row) return false;
       try {
@@ -470,11 +480,14 @@ export function desktopSkills({ home, time = hostTime }) {
     );
     for (const row of ordered) {
       const name = skillName(row);
-      const key = packageKey(row);
+      const release = releaseKey(row);
       const owner = owners.get(name);
       const installed = join(active, name);
       const enabling = activeSkill(row);
-      if (!changes.has(name) && existsSync(installed) && owner !== key) {
+      const matches = enabling
+        ? owner?.startsWith(packageKey(row) + '/')
+        : owner === release;
+      if (!changes.has(name) && existsSync(installed) && !matches) {
         if (!owner) prior ??= priorLedger(who, tx.expectedLedgerRevision - 1);
         if (owner || !verifyLegacySkill(who, row, installed, prior, lock)) {
           if (enabling) refuse('resource.state_conflict');
@@ -482,7 +495,7 @@ export function desktopSkills({ home, time = hostTime }) {
         }
       }
       changes.add(name);
-      if (enabling) owners.set(name, key);
+      if (enabling) owners.set(name, release);
       else owners.delete(name);
     }
     mkdirSync(merged);
@@ -529,10 +542,10 @@ export function desktopSkills({ home, time = hostTime }) {
       const files = activeSkill(row) ? skillFiles(expected, name) : new Map();
       const owner = owners.get(name);
       if (files.size) {
-        if (owner && owner !== packageKey(row))
+        if (owner && owner !== releaseKey(row))
           refuse('resource.state_conflict');
         checkTree(installed, files);
-      } else if (owner === packageKey(row) && existsSync(installed))
+      } else if (owner === releaseKey(row) && existsSync(installed))
         refuse('resource.state_conflict');
     }
   }
@@ -742,7 +755,7 @@ export function desktopSkills({ home, time = hostTime }) {
       durableJson(file, { ...tx, phase: 'rolled_back' });
     }
   }
-  /** @param {string} before @param {string} after @param {()=>void} renew */
+  /** @param {string} before @param {string} after @param {()=>void} renew @returns {boolean} */
   function unchangedEntry(before, after, renew) {
     assertLocalPath(before);
     assertLocalPath(after);
