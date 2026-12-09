@@ -446,6 +446,31 @@ test('settings waits for the local logout before signing out of the platform', a
   assert.ok(posts[1].endsWith('/auriga/shell/command'));
 });
 
+test('settings keeps the platform session when local logout fails', async (t) => {
+  const posts = [];
+  const f = harness(async (url, init) => {
+    if (init.method === 'POST') {
+      posts.push(url);
+      return new Response('{}', { status: 403 });
+    }
+    if (url.endsWith('/auriga/uac/status'))
+      return Response.json({
+        available: true,
+        state: 'authenticated',
+        empNo: 'A1001',
+        csrf: 'local-csrf',
+      });
+    if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  await button(f.render(), '退出登录').props.onClick();
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].endsWith('/auriga/uac/logout'));
+});
+
 test('settings local login uses the shared action despite an unavailable platform', async (t) => {
   let opened = 0;
   const f = harness(

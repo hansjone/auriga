@@ -541,6 +541,17 @@ test('remote revocation cannot silently recreate a device', async () => {
     };
     await f.broker.check();
     assert.equal(f.broker.snapshot().state, 'revoked');
+    // A UI with an older signed-in snapshot can still send logout.
+    await f.broker.command(
+      {
+        protocolVersion: 1,
+        requestId: randomUUID(),
+        shellEpoch: f.broker.epoch,
+        expectedRevision: f.broker.revision,
+        action: 'logout',
+      },
+      OWNER,
+    );
     for (let i = 0; i < 4; i++) {
       await f.publish({ ...f.credential, generation: randomUUID() });
       await f.broker.check();

@@ -776,10 +776,13 @@ export function createShellState(options) {
     connect,
     // Only a current local UAC proof can resume discovery after logout.
     recoverConnection(forLocalUac = false) {
-      return closed ||
-        (stopped && !(forLocalUac && stoppedForLogout && !logoutInFlight))
-        ? Promise.resolve()
-        : connect();
+      const resumeAfterLogout =
+        forLocalUac && stoppedForLogout && !logoutInFlight;
+      if (closed || (stopped && !resumeAfterLogout)) return Promise.resolve();
+      // If the logout command got lost before reaching the peer, its revision
+      // may never advance. Keep the last observed revision as the lower bound.
+      if (resumeAfterLogout) floor = lastRevision;
+      return connect();
     },
     async command(
       /** @type {string} */ action,

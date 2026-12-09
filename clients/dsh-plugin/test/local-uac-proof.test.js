@@ -103,6 +103,7 @@ async function disconnectedFixture(acknowledge = () => {}) {
     allowSubscription = signal();
   let discoveries = 0,
     ready = false,
+    failLogout = false,
     dropConnection,
     listener,
     timer,
@@ -138,6 +139,10 @@ async function disconnectedFixture(acknowledge = () => {}) {
           };
         }
         if (command.action === 'logout') {
+          if (failLogout) {
+            dropConnection();
+            throw new Error('logout was not delivered');
+          }
           state = 'signed_out';
           revision++;
           return {
@@ -191,6 +196,9 @@ async function disconnectedFixture(acknowledge = () => {}) {
     allowSubscription,
     discoveries: () => discoveries,
     dropConnection: () => dropConnection(),
+    failLogout() {
+      failLogout = true;
+    },
     tick: () => timer(),
     transition(next) {
       state = next;
@@ -412,6 +420,28 @@ test('an active local proof resumes discovery after cloud logout and lost IPC', 
   const discoveries = f.discoveries();
   await f.broker.state.recoverConnection();
   assert.equal(f.discoveries(), discoveries);
+  f.set(credential);
+  await f.stop.flush();
+  assert.equal(f.broker.state.ipcReady(), true);
+  assert.equal(f.discoveries(), discoveries + 1);
+  assert.deepEqual(f.calls.at(-1).credential, credential);
+});
+
+test('an active local proof can recover when the logout command never reached the peer', async (t) => {
+  const f = await disconnectedFixture();
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  f.failLogout();
+  await assert.rejects(
+    f.broker.state.command('logout'),
+    /logout was not delivered/,
+  );
+  const discoveries = f.discoveries();
+  await f.broker.state.recoverConnection();
+  assert.equal(f.discoveries(), discoveries);
+  const credential = proof();
   f.set(credential);
   await f.stop.flush();
   assert.equal(f.broker.state.ipcReady(), true);

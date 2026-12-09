@@ -263,8 +263,8 @@ export class Broker extends EventEmitter {
       !this.record.proofEmployee &&
       !this.record.rejectedProofGeneration
     ) {
-      // Older versions left an unscoped manual gate after ordinary logout.
-      // The proof still has to pass a new platform verification.
+      // Older vaults cannot distinguish a logout from an ended web session
+      // here. Allow a fresh UAC proof through full platform verification.
       this.record.allowAutomaticProof = true;
       await this.save();
     }
@@ -1768,6 +1768,10 @@ export class Broker extends EventEmitter {
   async logout({ allowAutomaticProof = true } = {}) {
     const tokens = this.record.tokens,
       identity = this.projection?.identity;
+    const preserveProofGate =
+      !tokens &&
+      this.record.manualLoginRequired &&
+      !this.record.allowAutomaticProof;
     this.advanceGeneration();
     this.attempt?.controller.abort();
     if (this.attempt?.inline) this.track(this.attempt.inline.cancel());
@@ -1775,8 +1779,10 @@ export class Broker extends EventEmitter {
     delete this.record.tokens;
     delete this.record.proofEmployee;
     this.record.manualLoginRequired = true;
-    this.record.allowAutomaticProof = allowAutomaticProof;
-    delete this.record.rejectedProofGeneration;
+    if (!allowAutomaticProof || !preserveProofGate) {
+      this.record.allowAutomaticProof = allowAutomaticProof;
+      delete this.record.rejectedProofGeneration;
+    }
     this.loginError = undefined;
     this.transition('signed_out', 'user_logout'); // local stop before network
     await this.save();
