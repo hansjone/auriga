@@ -6863,8 +6863,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         const BrandName = () =>
           h('span', { className: 'auriga-brand-name' }, BRAND_NAME);
         effect(() => {
-          const title = document.head.querySelector('title');
-          if (!title) return;
+          const title = document.head.querySelector?.('title');
+          if (!title || typeof window.MutationObserver !== 'function') return;
           const stockBrand = /(^| — )(?:DeepSeek Harness|DSH Local Build|DSH)$/;
           const icon = document.createElement('link');
           icon.rel = 'icon';
