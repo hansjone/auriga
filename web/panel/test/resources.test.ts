@@ -2502,7 +2502,11 @@ it('shows an installed restart-required result without offering another install'
   expect(slot.text()).toContain('restart DSH');
   expect(slot.text()).toContain('reloading the plugin is not sufficient');
   expect(
-    (slot.element.querySelector('progress') as HTMLProgressElement).hidden,
+    (
+      slot.element.querySelector(
+        '.resource-install-progress-track',
+      ) as HTMLElement
+    ).hidden,
   ).toBe(true);
 });
 
@@ -2969,9 +2973,8 @@ it('shows indeterminate accessible progress within an applying plugin card', asy
   });
   const slot = w.get('.resource-card .resource-install-progress');
   expect(slot.text()).toContain('Confirming installation result');
-  expect(slot.element.querySelector('progress')?.hasAttribute('value')).toBe(
-    false,
-  );
+  expect(slot.element.querySelector('.resource-install-progress-track')).toBeTruthy();
+  expect(slot.element.querySelector('.resource-install-progress-bar')).toBeTruthy();
   expect(slot.element.getAttribute('aria-live')).toBe('polite');
   expect(slot.text()).not.toContain('Refresh');
   const progressSlots = w.findAll('.resource-install-progress');
@@ -2990,6 +2993,24 @@ it('does not label an uncompleted plugin installation as an update', async () =>
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
+});
+
+it('hides idle plugin progress on Mine for already-installed cards', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  Object.assign(f.row, {
+    pluginObservation: { state: 'installed', installed: true, enabled: true },
+  });
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  w.element.showTab('mine');
+  await flushPromises();
+  const slots = w.findAll('.resource-card .resource-install-progress');
+  expect(slots.length).toBeGreaterThan(0);
+  expect(slots.every((slot) => (slot.element as HTMLElement).hidden)).toBe(
+    true,
+  );
 });
 
 it.each([
@@ -3870,7 +3891,10 @@ it('shows plugin install progress bar when applying even if pluginObservation is
   const slot = w.get('.resource-card .resource-install-progress')
     .element as HTMLElement;
   expect(slot.hidden).toBe(false);
-  expect(slot.querySelector('progress')?.hidden).toBe(false);
+  expect(
+    (slot.querySelector('.resource-install-progress-track') as HTMLElement)
+      .hidden,
+  ).toBe(false);
 });
 
 it('keeps already-installed plugin fenced when native localInventory is unknown (no dead Install click)', async () => {

@@ -878,6 +878,19 @@ export class DesktopCatalog {
     );
   }
 
+  /** Fingerprint for SkillPanel view sync so card buttons remount on phase changes. */
+  get pluginProgressKey() {
+    const op = this.pluginOperation;
+    const pending = [...this.pendingPlugins.keys()].sort().join(',');
+    return [
+      pending,
+      op?.packageId ?? '',
+      op?.phase ?? '',
+      (op?.queued ?? []).join(','),
+      op?.attempt ? `${op.attempt.index}/${op.attempt.total}` : '',
+    ].join('|');
+  }
+
   get pendingPluginResult() {
     return this.pendingPlugin;
   }

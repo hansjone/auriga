@@ -321,6 +321,7 @@ export class SkillPanel {
       this.selected && desktop.versions.get(this.selected.id),
       this.selected && desktop.versionFailure,
       desktop.pendingPluginResult,
+      desktop.pluginProgressKey,
       desktop.mutating,
       desktop.stale,
       marketQueryKey(this.marketQuery()),
@@ -940,7 +941,10 @@ export class SkillPanel {
           ? ` · ${this.text('安装源', 'Registry')} ${attempt.index}/${attempt.total}`
           : '');
       const isPendingRestart = row?.state === 'pending_restart';
-      slot.querySelector('progress')!.hidden = isPendingRestart;
+      const track = slot.querySelector<HTMLElement>(
+        '.resource-install-progress-track, progress',
+      );
+      if (track) track.hidden = isPendingRestart;
       const label = slot.querySelector('span')!;
       if (label.textContent !== text) label.textContent = text;
       // Plugin pending_restart needs a full DSH relaunch; the desktop updater
@@ -1049,12 +1053,14 @@ export class SkillPanel {
     if (packageId) slot.dataset.packageId = packageId;
     slot.setAttribute('role', 'status');
     slot.setAttribute('aria-live', 'polite');
-    const bar = document.createElement('progress');
-    bar.setAttribute(
-      'aria-label',
-      this.text('安装进行中', 'Installation in progress'),
-    );
-    slot.append(bar, element('span'));
+    // Mounted on every plugin card for in-place updates; stay hidden until
+    // syncPluginProgress finds an active install/queue/restart for this id.
+    slot.hidden = true;
+    // Div track: Chromium/Electron often does not animate <progress> backgrounds.
+    const track = element('div', undefined, 'resource-install-progress-track');
+    track.setAttribute('aria-hidden', 'true');
+    track.append(element('div', undefined, 'resource-install-progress-bar'));
+    slot.append(track, element('span'));
     return slot;
   }
 
@@ -5308,6 +5314,11 @@ export class SkillPanel {
             row?.skillFailure?.reason ?? null,
             row?.pluginObservation?.state ?? null,
             row?.pluginObservation?.version ?? null,
+            this.desktop?.isTrackingPlugin(pack.id) ?? false,
+            this.desktop?.pluginOperation?.packageId === pack.id
+              ? (this.desktop.pluginOperation.phase ?? null)
+              : null,
+            this.desktop?.pluginOperation?.queued?.includes(pack.id) ?? false,
           ]);
           const prevCard = preservedCards?.get(pack.id);
           const mounted =
@@ -5352,8 +5363,10 @@ export class SkillPanel {
           ),
         );
       }
+      // Mine cards also mount plugin progress slots; sync must run there too or
+      // idle installed cards keep a visible indeterminate bar forever.
+      if (marketList || this.mine) this.syncPluginProgress();
       if (marketList) {
-        this.syncPluginProgress();
         this.marketPager();
         cards.scrollTop = scrollTop;
       }

@@ -1221,12 +1221,42 @@ button.resource-version-toggle:hover {
 }
 @keyframes auriga-progress-indeterminate {
   0% {
-    background-position: -67% 0;
+    transform: translateX(-120%);
   }
   100% {
-    background-position: 167% 0;
+    transform: translateX(320%);
   }
 }
+.resource-install-progress-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(
+    --resource-line,
+    color-mix(in srgb, currentColor 18%, transparent)
+  );
+}
+.resource-install-progress-track[hidden] {
+  display: none;
+}
+.resource-install-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--dsw-alias-state-business-primary, currentColor);
+  animation: auriga-progress-indeterminate 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .resource-install-progress-bar {
+    animation: none;
+    left: 30%;
+    width: 40%;
+  }
+}
+/* Legacy <progress> slots (skills / older markup) keep a static fallback. */
 .resource-install-progress progress {
   appearance: none;
   -webkit-appearance: none;
@@ -1255,33 +1285,6 @@ button.resource-version-toggle:hover {
 .resource-install-progress progress::-moz-progress-bar {
   background: var(--dsw-alias-state-business-primary, currentColor);
   border-radius: 999px;
-}
-.resource-install-progress progress:indeterminate {
-  background-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--dsw-alias-state-business-primary, currentColor) 20%,
-    var(--dsw-alias-state-business-primary, currentColor) 80%,
-    transparent 100%
-  );
-  background-repeat: no-repeat;
-  background-size: 40% 100%;
-  animation: auriga-progress-indeterminate 1.4s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .resource-install-progress progress:indeterminate {
-    animation: none;
-    background-position: 50% 0;
-  }
-}
-.resource-install-progress progress:indeterminate::-webkit-progress-bar {
-  background: transparent;
-}
-.resource-install-progress progress:indeterminate::-webkit-progress-value {
-  background: transparent;
-}
-.resource-install-progress progress:indeterminate::-moz-progress-bar {
-  background: transparent;
 }
 .resource-card > p.muted {
   display: -webkit-box;
