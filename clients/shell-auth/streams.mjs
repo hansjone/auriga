@@ -288,10 +288,11 @@ export class Streams {
   }
   openUpload(input, context, owner) {
     if (!this.directory) throw fault('common.unavailable');
+    // Catalog uploads keep manifest + archive refs concurrently; match Edge catalog framing budget.
     if (
       [...this.uploads.values()].reduce((total, u) => total + u.sizeBytes, 0) +
         input.sizeBytes >
-      536870912
+      536870912 + 262144
     )
       throw fault('common.rate_limited');
     const stream = this.create(context, owner, () => {}, true),

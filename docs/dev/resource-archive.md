@@ -47,4 +47,4 @@ NFC键重复、同路径文件/目录重复、文件作为祖先或以文件覆�
 .\mvnw.cmd -B -q -pl services/resource/impl spotless:check
 ```
 
-测试有真实ObjectStore暂存/复读/调用方提交、实际512 MiB压缩边界、512 MiB展开边界、4096条目、ratio100等号、CRC/可选头CRC/尾随/截断、库自动处理前的扩展拒绝、路径规范化与各目标OS别名、真实流的故障注入及关闭检查。Linux在已有JDK镜像内对候选源码重新编译，非root、只读根、无网络/端口、独立tmpfs运行；数量、具名平台skip、首失及最终证据以工位报告为准。
+测试有真实ObjectStore暂存/复读/调用方提交、实际压缩边界（完整 gzip 用 64 MiB 探针 + RawInput 覆盖 ObjectStore.MAX_BYTES）、512 MiB展开边界、4096条目、ratio100等号、CRC/可选头CRC/尾随/截断、库自动处理前的扩展拒绝、路径规范化与各目标OS别名、真实流的故障注入及关闭检查。Linux在已有JDK镜像内对候选源码重新编译，非root、只读根、无网络/端口、独立tmpfs运行；数量、具名平台skip、首失及最终证据以工位报告为准。

@@ -270,7 +270,7 @@ func (m *PoolMaterializer) Verify(ctx context.Context, pool string, views []*nod
 			}
 			maximum := int64(5 * 1024 * 1024)
 			if dedicated && id.Kind == "plugin" {
-				maximum = 64 * 1024 * 1024
+				maximum = 512 * 1024 * 1024
 			}
 			payload, online, e := m.cachedArtifact(ctx, root, artifact.DownloadPath, artifact.Digest, "payload.tgz", maximum)
 			if e != nil {

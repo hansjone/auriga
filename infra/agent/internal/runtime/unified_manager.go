@@ -737,7 +737,7 @@ func (m *UnifiedManager) Prepare(ctx context.Context, spec *nodev1.InstanceSpec)
 			artifact := ref.GetArtifacts()[0]
 			maximum := int64(5 * 1024 * 1024)
 			if id.GetKind() == "plugin" {
-				maximum = 64 * 1024 * 1024
+				maximum = 512 * 1024 * 1024
 			}
 			payload, artifactTime, err := m.download(ctx, artifact.GetDownloadPath(), maximum)
 			if err != nil {
