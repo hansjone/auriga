@@ -288,6 +288,8 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     httpsMigration: {
       signature: envelope.signature,
       completedAt: binding.httpsMigration.completedAt,
+      packageId: 'candidate',
+      previousPackageId: 'previous',
     },
   });
   assert.deepEqual(committed(), { from, to });
@@ -305,6 +307,16 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     Date.parse(envelope.expiresAt),
   );
   assert.deepEqual(committed(), { from, to });
+  const stateFile = join(f.root, 'install.json');
+  const state = f.get(stateFile);
+  const nextDir = join(f.root, 'versions', 'later');
+  mkdirSync(nextDir);
+  f.json(stateFile, { ...state, current: 'later', previous: state.current });
+  assert.deepEqual(
+    completedPlatformMigration(f.root, nextDir, f.dataHome, binding),
+    { from, to },
+  );
+  f.json(stateFile, state);
   clock.mock.restore();
   f.json(f.bindingFile, {
     ...binding,
