@@ -4,7 +4,6 @@ import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import {
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -12,12 +11,12 @@ import {
 import { createServer } from 'node:https';
 import { createServer as createHttpServer } from 'node:http';
 import { connect } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL, URLSearchParams } from 'node:url';
 import { desktopUpdater } from '../../installer/runtime/desktop-control.mjs';
+import { tempBase } from '../../installer/test/helpers.mjs';
 import { createDesktopSiteFetch } from '../../installer/runtime/desktop-site-fetch.mjs';
 import {
   BUILTIN_DEFAULT_PROXY_CONFIG,
@@ -113,15 +112,7 @@ test(
   'installed broker logs in over scoped private TLS and keeps the platform URL out of the system browser',
   { timeout: 45_000 },
   async (t) => {
-    const base = mkdtempSync(join(tmpdir(), 'auriga-site-trust-'));
-    t.after(() =>
-      rmSync(base, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 100,
-      }),
-    );
+    const base = tempBase(t);
     const root = join(base, 'install');
     const dir = join(root, 'versions', 'candidate');
     const dataHome = join(base, 'data');
