@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
   id: 'auriga-dsh/client',
   factory(require) {
     const NAV_NAME = 'Auriga';
+    const BRAND_NAME = 'Auriga DSH';
     const React = require('react');
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives');
     const { IconUsersOutlineRegular, IconUsersOutlineMedium } = primitives;
@@ -6812,52 +6813,108 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         );
         // Public sidebar brand slots (single, root scope). A dynamically
         // registered occupant shadows the shipped brand; disposal restores it.
+        const brandShapes = [
+          ['rect', { width: 64, height: 64, rx: 16, fill: '#10283b' }],
+          [
+            'path',
+            {
+              d: 'M32 12 51.97 26.51 44.34 49.99H19.66L12.03 26.51Z',
+              stroke: '#8fb9d6',
+              strokeWidth: 3,
+              strokeLinejoin: 'round',
+            },
+          ],
+          [
+            'path',
+            {
+              d: 'M23.5 44 32 23l8.5 21M26.5 37h11',
+              stroke: '#e8f0f7',
+              strokeWidth: 3,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+            },
+          ],
+          ...[
+            [32, 12],
+            [51.97, 26.51],
+            [44.34, 49.99],
+            [19.66, 49.99],
+            [12.03, 26.51],
+          ].map(([cx, cy]) => ['circle', { cx, cy, r: 3, fill: '#8fb9d6' }]),
+        ];
+        const brandViewBox = '0 0 64 64';
         const BrandMark = ({ size = 24, className } = {}) =>
           h(
             'svg',
             {
               width: size,
               height: size,
-              viewBox: '0 0 64 64',
+              viewBox: brandViewBox,
               fill: 'none',
               'aria-hidden': true,
               className: ['auriga-brand-mark', className]
                 .filter(Boolean)
                 .join(' '),
             },
-            h('rect', { width: 64, height: 64, rx: 16, fill: '#10283b' }),
-            // Regular pentagon centred on (32,33), circumradius 21.
-            h('path', {
-              d: 'M32 12 51.97 26.51 44.34 49.99H19.66L12.03 26.51Z',
-              stroke: '#8fb9d6',
-              strokeWidth: 3,
-              strokeLinejoin: 'round',
-            }),
-            h('path', {
-              d: 'M23.5 44 32 23l8.5 21M26.5 37h11',
-              stroke: '#e8f0f7',
-              strokeWidth: 3,
-              strokeLinecap: 'round',
-              strokeLinejoin: 'round',
-            }),
-            ...[
-              [32, 12],
-              [51.97, 26.51],
-              [44.34, 49.99],
-              [19.66, 49.99],
-              [12.03, 26.51],
-            ].map(([cx, cy]) =>
-              h('circle', {
-                key: `${cx},${cy}`,
-                cx,
-                cy,
-                r: 3,
-                fill: '#8fb9d6',
-              }),
+            ...brandShapes.map(([tag, props], key) =>
+              h(tag, { ...props, key }),
             ),
           );
         const BrandName = () =>
-          h('span', { className: 'auriga-brand-name' }, 'Auriga DSH');
+          h('span', { className: 'auriga-brand-name' }, BRAND_NAME);
+        effect(() => {
+          const title = document.head.querySelector?.('title');
+          if (!title || typeof window.MutationObserver !== 'function') return;
+          const stockBrand = /(^| — )(?:DeepSeek Harness|DSH Local Build|DSH)$/;
+          const icon = document.createElement('link');
+          icon.rel = 'icon';
+          icon.type = 'image/svg+xml';
+          icon.setAttribute('sizes', 'any');
+          const namespace = 'http://www.w3.org/2000/svg';
+          const svg = document.createElementNS(namespace, 'svg');
+          svg.setAttribute('xmlns', namespace);
+          svg.setAttribute('viewBox', brandViewBox);
+          svg.setAttribute('fill', 'none');
+          for (const [tag, props] of brandShapes) {
+            const shape = document.createElementNS(namespace, tag);
+            for (const [name, value] of Object.entries(props)) {
+              const attribute = name.replace(
+                /[A-Z]/g,
+                (letter) => '-' + letter.toLowerCase(),
+              );
+              shape.setAttribute(attribute, value);
+            }
+            svg.append(shape);
+          }
+          icon.href = 'data:image/svg+xml,' + encodeURIComponent(svg.outerHTML);
+          let originalTitle;
+          let brandedTitle;
+          const update = () => {
+            const current = document.title;
+            if (!stockBrand.test(current)) {
+              if (current !== brandedTitle) icon.remove();
+              return;
+            }
+            originalTitle = current;
+            brandedTitle = current.replace(stockBrand, '$1' + BRAND_NAME);
+            document.title = brandedTitle;
+            if (!icon.isConnected) document.head.append(icon);
+          };
+          // The host keeps ownership of the selected session's title.
+          const observer = new window.MutationObserver(update);
+          observer.observe(title, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+          });
+          update();
+          return () => {
+            observer.disconnect();
+            icon.remove();
+            if (originalTitle !== undefined && document.title === brandedTitle)
+              document.title = originalTitle;
+          };
+        }, 'auriga-shell: browser tab brand');
         effect(
           () =>
             ctx.slots.inject('sidebar.brand.mark', () =>

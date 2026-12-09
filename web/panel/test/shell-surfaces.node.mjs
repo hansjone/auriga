@@ -258,6 +258,46 @@ test('plugin loading and panel mounting preserve the native host title', async (
   }
 });
 
+test('the browser tab uses the Auriga name and icon while following the active session', async () => {
+  const host = surfaceHost(async () => response(), {
+    title: 'DeepSeek Harness',
+  });
+  const { document } = host;
+  const icon = () => document.head.querySelector('link[rel="icon"]');
+  try {
+    assert.equal(document.title, 'Auriga DSH');
+    const favicon = icon();
+    assert.equal(favicon?.type, 'image/svg+xml');
+    const svg = decodeURIComponent(favicon.href.split(',')[1]);
+    assert.match(svg, /viewBox="0 0 64 64"/);
+    assert.match(svg, /M23\.5 44 32 23l8\.5 21M26\.5 37h11/);
+
+    document.title = 'Resource market review — DeepSeek Harness';
+    await flush();
+    assert.equal(document.title, 'Resource market review — Auriga DSH');
+    assert.equal(icon(), favicon);
+
+    document.title = 'Portal verification';
+    await flush();
+    assert.equal(document.title, 'Portal verification');
+    assert.equal(icon(), null);
+
+    document.title = 'DSH Local Build';
+    await flush();
+    assert.equal(document.title, 'Auriga DSH');
+    host.dispose();
+    assert.equal(document.title, 'DSH Local Build');
+    assert.equal(icon(), null);
+
+    document.title = 'Next session — DeepSeek Harness';
+    await flush();
+    assert.equal(document.title, 'Next session — DeepSeek Harness');
+  } finally {
+    host.dispose();
+    host.close();
+  }
+});
+
 test('sidebar label uses the native SlotLabel getter contract across host locale changes', () => {
   const host = surfaceHost(async () => response());
   try {
