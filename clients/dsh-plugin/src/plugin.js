@@ -360,16 +360,35 @@ export async function apply(ctx, config) {
         profileCtx.inject(
           ['tools', 'sessions', 'sessionController'],
           async (connectCtx) => {
-            const store = await loading;
-            if (!store || profileOwner !== owner) return;
             let owned, networkProvider, modelProvider;
             let detachNetwork, detachModels;
             let disposed = false;
+            let unsubscribe, retryTimer, attemptedOrigin;
+            let retryDelay = 1000;
             let configuring = Promise.resolve();
+            const active = () => !disposed && profileOwner === owner;
+            const cancelRetry = () => {
+              clearTimeout(retryTimer);
+              retryTimer = undefined;
+            };
+            connectCtx.effect(
+              () => () => {
+                disposed = true;
+                cancelRetry();
+                unsubscribe?.();
+                if (binding === owned) binding = undefined;
+                if (owned) resources.detach(owned.runtime);
+                return owned?.runtime.close();
+              },
+              'auriga-dsh: injected local runtime',
+            );
+            const store = await loading;
+            if (!store || !active()) return;
             const invalidate = async (origin) => {
-              if (owned?.runtime.config.platformOrigin === origin) return;
+              if (!active() || owned?.runtime.config.platformOrigin === origin)
+                return;
               const previous = owned;
-              binding = undefined;
+              if (binding === previous) binding = undefined;
               owned = undefined;
               detachNetwork = undefined;
               detachModels = undefined;
@@ -382,75 +401,117 @@ export async function apply(ctx, config) {
               }
             };
             const configure = (origin) => {
+              cancelRetry();
               const operation = configuring.then(async () => {
-                if (disposed || profileOwner !== owner) return;
-                if (owned?.runtime.config.platformOrigin === origin) return;
-                await invalidate(origin);
-                if (!origin || disposed) {
-                  await resources.attach(undefined);
-                  uac._syncStandaloneEnv?.(false);
+                if (!active() || origin !== store.snapshot().platformOrigin)
                   return;
+                if (owned?.runtime.config.platformOrigin === origin) return;
+                if (attemptedOrigin !== origin) {
+                  attemptedOrigin = origin;
+                  retryDelay = 1000;
                 }
-                uac._syncStandaloneEnv?.(true);
-                const effective = await savedPlatformConfig(
-                  config?.connect,
-                  origin,
-                  { saved: store.hasSavedSettings },
-                );
-                if (disposed) return;
-                const runtime = await createConnectRuntime({
-                  config: effective,
-                  directory: join(profile.dir, 'auriga-connect'),
-                  ctx: connectCtx,
-                  localUac: uac,
-                  proxyController,
-                });
+                let stage = 'invalidate_runtime';
+                let runtime;
                 try {
-                  await resources.beforeIdentity(runtime);
-                  if (disposed || profileOwner !== owner) {
-                    await runtime.close();
+                  await invalidate(origin);
+                  if (!active()) return;
+                  stage = 'standalone_resources';
+                  if (!origin) {
+                    uac._syncStandaloneEnv?.(false);
+                    await resources.attach(undefined);
+                    retryDelay = 1000;
                     return;
                   }
+                  stage = 'read_platform_config';
+                  uac._syncStandaloneEnv?.(true);
+                  const effective = await savedPlatformConfig(
+                    config?.connect,
+                    origin,
+                    { saved: store.hasSavedSettings },
+                  );
+                  if (!active()) return;
+                  stage = 'create_runtime';
+                  runtime = await createConnectRuntime({
+                    config: effective,
+                    directory: join(profile.dir, 'auriga-connect'),
+                    ctx: connectCtx,
+                    localUac: uac,
+                    proxyController,
+                  });
+                  if (!active()) return;
+                  stage = 'before_identity';
+                  await resources.beforeIdentity(runtime);
+                  if (!active()) return;
+                  stage = 'attach_network';
                   if (networkProvider)
                     detachNetwork = runtime.attachNetwork(networkProvider);
+                  stage = 'attach_models';
                   if (modelProvider)
                     detachModels = await runtime.attachModels(modelProvider);
-                  if (disposed || profileOwner !== owner) {
-                    await runtime.close();
-                    return;
-                  }
+                  if (!active()) return;
+                  stage = 'publish_routes';
                   owned = {
                     ctx: connectCtx,
                     runtime,
                     handler: createConnectRoutes({ runtime, admission }),
                   };
                   binding = owned;
-                  await resources.attach(runtime).catch(() => {});
+                  retryDelay = 1000;
+                  await resources.attach(runtime).catch((error) => {
+                    logEvent(
+                      'WARN',
+                      'Local member resource attachment failed',
+                      {
+                        stage: 'attach_resources',
+                      },
+                      error,
+                    );
+                  });
                 } catch (error) {
-                  await runtime.close();
+                  const delay = active() ? retryDelay : undefined;
+                  logEvent(
+                    'ERROR',
+                    'Local platform runtime configuration failed',
+                    {
+                      stage,
+                      retry_delay_ms: delay,
+                    },
+                    error,
+                  );
+                  if (delay !== undefined) {
+                    retryDelay = Math.min(delay * 2, 30000);
+                    const timer = setTimeout(() => {
+                      // A saved origin change must settle before retrying the old one.
+                      void store
+                        .whenIdle()
+                        .then(() => {
+                          if (retryTimer === timer && active())
+                            return configure(store.snapshot().platformOrigin);
+                        })
+                        .catch(() => {});
+                    }, delay);
+                    retryTimer = timer;
+                    timer.unref();
+                  }
                   throw error;
+                } finally {
+                  if (runtime && owned?.runtime !== runtime) {
+                    detachNetwork = undefined;
+                    detachModels = undefined;
+                    resources.detach(runtime);
+                    await runtime.close();
+                  }
                 }
               });
-              configuring = operation.catch(async () => {
-                await resources.attach(undefined).catch(() => {});
-              });
+              configuring = operation.catch(() => {});
               return operation;
             };
-            const unsubscribe = store.subscribe(
+            unsubscribe = store.subscribe(
               (next) => configure(next.platformOrigin),
               async (next) => {
                 await configuring;
                 await invalidate(next.platformOrigin);
               },
-            );
-            connectCtx.effect(
-              () => () => {
-                disposed = true;
-                unsubscribe();
-                if (binding === owned) binding = undefined;
-                return owned?.runtime.close();
-              },
-              'auriga-dsh: injected local runtime',
             );
             connectCtx.inject(['aurigaNetwork'], (networkCtx) => {
               networkProvider = networkCtx.aurigaNetwork;
