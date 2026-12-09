@@ -54,6 +54,8 @@ async function installation(t, preferences) {
           'connection/request',
           'plugin-manager/changed',
           'auriga/private-skills/changed',
+          'tools/execute',
+          'tools/result',
         ].includes(name),
         name,
       );
@@ -70,10 +72,24 @@ async function installation(t, preferences) {
     inject(keys, callback) {
       if (keys.includes('llm') || keys.includes('aurigaNetwork')) return;
       const row = { keys, callback, started: false, disposed: false };
+      const childEffects = [];
+      if (keys.join(',') === 'shellEnv,webServer' && ctx.shellEnv) {
+        row.started = true;
+        callback({
+          ...ctx,
+          effect(fn) {
+            childEffects.push(fn());
+          },
+          on(name, listener) {
+            childEffects.push(ctx.on(name, listener));
+          },
+        });
+      }
       injections.push(row);
       return {
         dispose: () => {
           row.disposed = true;
+          for (const dispose of childEffects.reverse()) dispose?.();
         },
       };
     },
@@ -462,16 +478,37 @@ test('a failed resource identity fence keeps owner admission and the platform st
   await mkdir(resource.active, { recursive: true });
   const conflict = join(resource.active, 'unowned.txt');
   await writeFile(conflict, 'preserve me');
+  const uacOwners = new Set();
+  const uacRegistrations = [];
   Object.assign(host.ctx, {
     profileContext: { dir: host.dir },
     tools: { register: () => () => {} },
     sessions: { get() {}, flush() {} },
     sessionController: { create() {}, prompt() {} },
+    shellEnv: {
+      register(contributor) {
+        assert.ok(contributor.variables.DSH_AURIGA_TOKEN);
+        assert.equal(
+          uacOwners.size,
+          0,
+          'only one contributor can own the UAC keys',
+        );
+        uacRegistrations.push(contributor.name);
+        uacOwners.add(contributor.name);
+        return () => uacOwners.delete(contributor.name);
+      },
+    },
   });
   assert.deepEqual(await host.runReady(), []);
   await host.standalone();
   assert.equal((await host.call('/auriga/shell/status')).status, 503);
   assert.equal(host.executionBindings(), 0);
+  assert.deepEqual(uacRegistrations, [
+    'auriga-local-uac',
+    'auriga-enterprise',
+    'auriga-local-uac',
+  ]);
+  assert.deepEqual([...uacOwners], ['auriga-local-uac']);
   assert.equal(
     (await host.call('/auriga/shell/status', undefined, '')).status,
     401,
@@ -489,6 +526,7 @@ test('a failed resource identity fence keeps owner admission and the platform st
   );
   assert.equal(status.body.loggedIn, false);
   assert.equal(host.executionBindings(), 1);
+  assert.deepEqual([...uacOwners], ['auriga-enterprise']);
   assert.equal(
     (await host.call('/auriga/settings/state')).body.activeOrigin,
     origin,

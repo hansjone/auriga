@@ -55,7 +55,7 @@ const refuse = (code = 'common.unavailable') => {
  * The encrypted legacy vault is used only for local state; old platform material
  * cannot be replayed. No import operation exists, so migration safely requires
  * a fresh shell login and removes only old authentication fields.
- * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,proxyController?:any}} options */
+ * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,takeLocalUacEnvironment?:()=>()=>void,proxyController?:any}} options */
 export async function createConnectRuntime({
   config,
   directory,
@@ -66,6 +66,7 @@ export async function createConnectRuntime({
   signal,
   authorizeLocal,
   localUac,
+  takeLocalUacEnvironment,
   proxyController,
 }) {
   config = Object.freeze({
@@ -726,8 +727,23 @@ export async function createConnectRuntime({
           }
         },
       });
+      const restoreLocalEnv = takeLocalUacEnvironment?.();
+      let unregister;
+      try {
+        unregister = child.shellEnv.register(toolEnvironment.contributor);
+      } catch (error) {
+        restoreLocalEnv?.();
+        throw error;
+      }
       environment = toolEnvironment;
-      child.shellEnv.register(toolEnvironment.contributor);
+      child.effect(
+        () => () => {
+          toolEnvironment.dispose();
+          unregister?.();
+          restoreLocalEnv?.();
+        },
+        'auriga: enterprise task lifetime',
+      );
       child.on(
         'tools/execute',
         (/** @type {any} */ exec, /** @type {()=>any} */ next) =>
@@ -737,10 +753,6 @@ export async function createConnectRuntime({
         'tools/result',
         (/** @type {any} */ exec, /** @type {any} */ result) =>
           toolEnvironment.finish(exec, result, child.jobs),
-      );
-      child.effect(
-        () => () => toolEnvironment.dispose(),
-        'auriga: enterprise task lifetime',
       );
     },
   );

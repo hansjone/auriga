@@ -269,9 +269,20 @@ export async function apply(ctx, config) {
           },
           'auriga-dsh: local UAC lifetime',
         );
-        let detachStandaloneUacEnv;
+        let refreshLocalEnv, runtimeEnvOwner;
+        const takeLocalUacEnvironment = () => {
+          const claim = {};
+          runtimeEnvOwner = claim;
+          refreshLocalEnv?.();
+          return () => {
+            if (runtimeEnvOwner !== claim) return;
+            runtimeEnvOwner = undefined;
+            refreshLocalEnv?.();
+          };
+        };
         profileCtx.inject(['shellEnv'], (envCtx) => {
           if (typeof envCtx.shellEnv?.register !== 'function') return;
+          let detachStandaloneUacEnv;
           const contributor = {
             name: 'auriga-local-uac',
             variables: {
@@ -283,9 +294,9 @@ export async function apply(ctx, config) {
               },
             },
             resolve(execution) {
-              if (execution?.signal?.aborted || binding)
+              if (execution?.signal?.aborted || profileOwner !== owner)
                 return { DSH_AURIGA_ID: '', DSH_AURIGA_TOKEN: '' };
-              const cred = localUac?.credentials?.();
+              const cred = uac.credentials();
               if (
                 cred &&
                 typeof cred.empNo === 'string' &&
@@ -303,23 +314,24 @@ export async function apply(ctx, config) {
               return { DSH_AURIGA_ID: '', DSH_AURIGA_TOKEN: '' };
             },
           };
-          const registerStandalone = () => {
-            if (detachStandaloneUacEnv || binding) return;
-            detachStandaloneUacEnv = envCtx.shellEnv.register(contributor);
-          };
           const unregisterStandalone = () => {
             detachStandaloneUacEnv?.();
             detachStandaloneUacEnv = undefined;
           };
-          if (!configured) registerStandalone();
+          const refresh = () => {
+            if (runtimeEnvOwner) unregisterStandalone();
+            else if (!detachStandaloneUacEnv && profileOwner === owner)
+              detachStandaloneUacEnv = envCtx.shellEnv.register(contributor);
+          };
+          refreshLocalEnv = refresh;
+          refresh();
           envCtx.effect(
-            () => () => unregisterStandalone(),
+            () => () => {
+              if (refreshLocalEnv === refresh) refreshLocalEnv = undefined;
+              unregisterStandalone();
+            },
             'auriga-dsh: standalone local UAC env',
           );
-          uac._syncStandaloneEnv = (hasPlatform) => {
-            if (hasPlatform) unregisterStandalone();
-            else registerStandalone();
-          };
         });
         const resources = createMemberRoutes({
           directory: profile.dir,
@@ -417,13 +429,11 @@ export async function apply(ctx, config) {
                   if (!active()) return;
                   stage = 'standalone_resources';
                   if (!origin) {
-                    uac._syncStandaloneEnv?.(false);
                     await resources.attach(undefined);
                     retryDelay = 1000;
                     return;
                   }
                   stage = 'read_platform_config';
-                  uac._syncStandaloneEnv?.(true);
                   const effective = await savedPlatformConfig(
                     config?.connect,
                     origin,
@@ -436,6 +446,7 @@ export async function apply(ctx, config) {
                     directory: join(profile.dir, 'auriga-connect'),
                     ctx: connectCtx,
                     localUac: uac,
+                    takeLocalUacEnvironment,
                     proxyController,
                   });
                   if (!active()) return;
