@@ -12,9 +12,11 @@ import {
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL, URLSearchParams } from 'node:url';
 import { desktopUpdater } from '../../installer/runtime/desktop-control.mjs';
+import { createDesktopSiteFetch } from '../../installer/runtime/desktop-site-fetch.mjs';
 import {
   BUILTIN_DEFAULT_PROXY_CONFIG,
   createControlledFetch,
@@ -244,6 +246,15 @@ test(
           authorizationMode: 'native_tx',
           expiresAt,
         });
+      } else if (req.url === '/ai/v1/chat/completions') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n');
+        res.end('data: [DONE]\n\n');
+      } else if (req.url === '/redirect') {
+        res.writeHead(302, {
+          Location: new URL('/ai/v1/chat/completions', origin).href,
+        });
+        res.end();
       } else {
         res.writeHead(404).end();
       }
@@ -329,6 +340,9 @@ test(
       assert.equal(opened[0].hostname, '127.0.0.1');
       assert.equal(opened[0].protocol, 'http:');
       assert.equal(opened[0].searchParams.get('login'), 'desktop');
+      const page = await globalThis.fetch(opened[0]);
+      assert.equal(page.status, 200);
+      assert.match(await page.text(), /<script src="\/page\.js"><\/script>/);
       await run('inline_login');
       assert.equal(
         desktop.broker.snapshot(OWNER).inlineLogin.step.formId,
@@ -367,6 +381,24 @@ test(
     await assert.rejects(scoped(other), {
       code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
     });
+    const undici = createRequire(
+      new URL('../../dsh-plugin/package.json', import.meta.url),
+    )('undici');
+    const nativeFetch = createDesktopSiteFetch({
+      trust: overlap,
+      getProxyConfig: noProxy,
+      undici,
+    });
+    const response = await nativeFetch(
+      new globalThis.Request(origin + '/ai/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ stream: true }),
+      }),
+    );
+    assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+    assert.match(await response.text(), /data: \[DONE\]/);
+    await assert.rejects(nativeFetch(other));
+    await assert.rejects(nativeFetch(origin + '/redirect'));
     server.setSecureContext(certificatesB);
     await assert.rejects(createControlledFetch(noProxy, {}, initial)(origin), {
       code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',

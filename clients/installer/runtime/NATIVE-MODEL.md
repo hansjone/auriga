@@ -25,8 +25,10 @@ personal-provider edits. Removing Auriga is temporary: next Desktop startup
 restores the product route. Missing APIs or failed writes produce only a fixed,
 non-secret diagnostic; startup remains available, and usable model credentials
 stay unpublished until the route matches; existing saved credentials remain unchanged. No recurring settings
-listener or custom transport is installed. This migration intentionally persists
-the default through DSH, not through direct profile-file manipulation.
+listener is installed. This migration intentionally persists the default through
+DSH, not through direct profile-file manipulation. A release carrying site trust
+supplies an HTTPS dispatcher for the exact bound origin before loading DSH.
+The native SDK continues to own the request and stream.
 
 The product default selection is a Desktop-injected `agent-default-model`
 patch, applied only when the install has a verified platform binding. It is not

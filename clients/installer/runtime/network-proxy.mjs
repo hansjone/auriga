@@ -2176,13 +2176,15 @@ export function createProxyRuntime({ dataHome, defaultsFile = null, root }) {
     root && defaultsFile
       ? boundSiteTrust(root, dirname(dirname(defaultsFile)))
       : undefined;
+  const getConfig = () => store.get().config;
+  const createFetch = () => createControlledFetch(getConfig, {}, siteTrust);
   return {
     snapshot: () => store.snapshot(),
     save: (input) => store.save(input),
     reset: () => store.reset(),
-    test: (targetUrl) => testProxyTarget(targetUrl, () => store.get().config),
-    getConfig: () => store.get().config,
-    createFetch: () =>
-      createControlledFetch(() => store.get().config, {}, siteTrust),
+    test: (targetUrl) =>
+      testProxyTarget(targetUrl, getConfig, { fetchImpl: createFetch() }),
+    getConfig,
+    createFetch,
   };
 }
