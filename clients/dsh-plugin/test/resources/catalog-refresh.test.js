@@ -169,7 +169,7 @@ test('persistent host contention backs off instead of polling every second', asy
     },
     fetchImpl: async () => {
       calls++;
-      return Response.json({ items: [] });
+      return Response.json({ items: [{ ...f.getRow(), state: 'applied' }] });
     },
   });
   await service.reconcile();

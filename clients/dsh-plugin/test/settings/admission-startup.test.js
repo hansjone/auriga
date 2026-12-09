@@ -451,7 +451,7 @@ test('R2 plugin profile disposal does not destroy DSH local WebSockets', async (
   await host.closed();
 });
 
-test('a failed resource identity fence keeps owner admission and the platform status route recovers without changing settings', async (t) => {
+test('resource startup failure leaves owner admission and platform status available', async (t) => {
   const resource = catalogFixture(t);
   const logRoot = await mkdtemp(join(tmpdir(), 'auriga-startup-logs-'));
   t.after(() => rm(logRoot, { recursive: true, force: true }));
@@ -474,9 +474,10 @@ test('a failed resource identity fence keeps owner admission and the platform st
     platformOrigin: origin,
     deployment: 'cloud',
   });
-  // An unowned active view must block identity publication while it needs repair.
-  await mkdir(resource.active, { recursive: true });
-  const conflict = join(resource.active, 'unowned.txt');
+  // A bad resource ledger must never block the host's platform routes.
+  const badLedger = join(resource.directory, 'ledger.json');
+  await mkdir(badLedger, { recursive: true });
+  const conflict = join(badLedger, 'preserve.txt');
   await writeFile(conflict, 'preserve me');
   const uacOwners = new Set();
   const uacRegistrations = [];
@@ -501,46 +502,121 @@ test('a failed resource identity fence keeps owner admission and the platform st
   });
   assert.deepEqual(await host.runReady(), []);
   await host.standalone();
-  assert.equal((await host.call('/auriga/shell/status')).status, 503);
-  assert.equal(host.executionBindings(), 0);
-  assert.deepEqual(uacRegistrations, [
-    'auriga-local-uac',
-    'auriga-enterprise',
-    'auriga-local-uac',
-  ]);
-  assert.deepEqual([...uacOwners], ['auriga-local-uac']);
+  const status = await host.call('/auriga/shell/status');
+  assert.equal(status.status, 200);
+  assert.equal(status.body.loggedIn, false);
+  assert.equal(host.executionBindings(), 1);
+  assert.deepEqual(uacRegistrations, ['auriga-local-uac', 'auriga-enterprise']);
+  assert.deepEqual([...uacOwners], ['auriga-enterprise']);
   assert.equal(
     (await host.call('/auriga/shell/status', undefined, '')).status,
     401,
   );
   assert.equal(await readFile(conflict, 'utf8'), 'preserve me');
 
-  await rm(conflict);
-  const status = await t.waitFor(
-    async () => {
-      const result = await host.call('/auriga/shell/status');
-      assert.equal(result.status, 200);
-      return result;
-    },
-    { timeout: 6000 },
-  );
-  assert.equal(status.body.loggedIn, false);
-  assert.equal(host.executionBindings(), 1);
-  assert.deepEqual([...uacOwners], ['auriga-enterprise']);
   assert.equal(
     (await host.call('/auriga/settings/state')).body.activeOrigin,
     origin,
   );
   if (process.platform !== 'darwin') {
-    const events = (await readFile(log, 'utf8'))
-      .trim()
-      .split('\n')
-      .map(JSON.parse);
-    const failure = events.find((event) => event.stage === 'before_identity');
-    assert.equal(failure?.level, 'ERROR');
-    assert.equal(failure?.retry_delay_ms, 1000);
-    assert.match(failure?.exception, /resource\.storage_unavailable/);
+    const failure = await t.waitFor(
+      async () => {
+        const events = (await readFile(log, 'utf8'))
+          .trim()
+          .split('\n')
+          .map(JSON.parse);
+        const event = events.find(
+          (entry) => entry.stage === 'attach_resources',
+        );
+        assert.ok(event);
+        return event;
+      },
+      { timeout: 6000 },
+    );
+    assert.equal(failure.level, 'WARN');
+    assert.match(failure.exception, /resource\.storage_unavailable/);
   }
+});
+
+test('desktop checks and updates work before the runtime is ready and while signed out', async (t) => {
+  const origin = 'https://portal.example.com';
+  const host = await installation(t, {
+    platformOrigin: '',
+    deployment: 'cloud',
+  });
+  const root = join(host.dir, 'desktop');
+  const runtime = join(root, 'versions/v1/auriga/runtime/update.mjs');
+  await mkdir(join(runtime, '..'), { recursive: true });
+  await writeFile(
+    join(root, 'install.json'),
+    JSON.stringify({ current: 'v1' }),
+  );
+  await writeFile(
+    join(root, 'desktop-origin.json'),
+    JSON.stringify({ origin }),
+  );
+  await writeFile(
+    join(root, 'versions/v1/manifest.json'),
+    JSON.stringify({ bundleVersion: '0.2.0' }),
+  );
+  await writeFile(
+    runtime,
+    `
+    export function platformUrl() {}
+    export function createUpdater({ origin }) {
+      const status = () => ({ enabled: true, origin });
+      return { status, start: () => () => {}, check: status, beginUpdate: status };
+    }
+  `,
+  );
+  for (const [key, value] of Object.entries({
+    AURIGA_DESKTOP_ROOT: root,
+    AURIGA_DESKTOP_RUNTIME: runtime,
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  host.ctx.profileContext = { dir: host.dir };
+  assert.deepEqual(await host.runReady(), []);
+  const path = '/auriga/settings/desktop';
+  const ownerPost = (path, body) =>
+    host.call(path, body, 'native=valid', { 'x-auriga-settings': '1' });
+  await t.waitFor(async () => {
+    const result = await host.call(path);
+    assert.equal(result.body.desktop?.origin, origin);
+  });
+  assert.equal(host.executionBindings(), 0);
+  assert.deepEqual((await ownerPost(path, { action: 'check' })).body, {
+    enabled: true,
+    origin,
+  });
+  assert.equal((await ownerPost(path, { action: 'update' })).status, 202);
+
+  // An unrelated platform preference must not bypass the installer's origin binding.
+  await ownerPost('/auriga/settings/save', {
+    platformOrigin: 'https://other.example.com',
+    deployment: 'cloud',
+  });
+  assert.equal((await host.call(path)).body.desktop, null);
+  assert.equal((await host.call('/auriga/shell/status')).status, 503);
+  await ownerPost('/auriga/settings/save', {
+    platformOrigin: origin,
+    deployment: 'cloud',
+  });
+  Object.assign(host.ctx, {
+    tools: { register: () => () => {} },
+    sessions: { get() {}, flush() {} },
+    sessionController: { create() {}, prompt() {} },
+  });
+  assert.deepEqual(await host.runReady(), []);
+  assert.equal((await host.call('/auriga/shell/status')).body.loggedIn, false);
+  await t.waitFor(async () => {
+    assert.equal((await ownerPost(path, { action: 'check' })).status, 200);
+  });
 });
 
 test('clearing the platform during backoff does not restart its old runtime', async (t) => {

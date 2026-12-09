@@ -12,7 +12,7 @@ import { createVault } from '../../src/local/vault.js';
 import { createCatalogIdentityFence } from '../../src/resources/identity-fence.js';
 import { catalogService } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
-test('the verified proposed identity is not published until old shared files, including user edits, have been isolated', async (t) => {
+test('identity recovery preserves installed shared skill bytes across account changes and logout', async (t) => {
   const f = catalogFixture(t),
     service = catalogService({ ...f, privateSkills: {}, host: {} });
   await service.apply({
@@ -48,7 +48,10 @@ test('the verified proposed identity is not published until old shared files, in
       'tenantId',
     ]);
     await fence.setIdentity(next);
-    assert.equal(existsSync(f.active), false);
+    assert.equal(
+      readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
+      'preserve hand edit',
+    );
   });
   const nextOwner = '019a0000-0000-7000-8000-000000000099';
   await vault.update((state) => {
@@ -58,19 +61,12 @@ test('the verified proposed identity is not published until old shared files, in
     };
   });
   assert.equal(vault.snapshot().credential.claims.sub, nextOwner);
-  const staged = join(f.directory, 'staging');
-  assert.ok(
-    readdirSync(staged).some((name) => {
-      try {
-        return (
-          readFileSync(join(staged, name, 'example/SKILL.md'), 'utf8') ===
-          'preserve hand edit'
-        );
-      } catch {
-        return false;
-      }
-    }),
+  await fence.setIdentity(undefined);
+  assert.equal(
+    readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
+    'preserve hand edit',
   );
+  assert.equal(f.desktop.readSnapshot(f.who).installations[0].state, 'applied');
 });
 test('a losing C lock aborts credential publication and preserves durable identity; same-identity refresh is unaffected', async (t) => {
   const f = catalogFixture(t),

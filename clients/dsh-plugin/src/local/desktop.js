@@ -33,6 +33,7 @@ export function desktopStartupFailure(error) {
     configure: reject,
     check: reject,
     update: reject,
+    beginUpdate: reject,
     close() {},
   };
 }
@@ -148,34 +149,35 @@ export async function desktopUpdater({ origin, proxyController }) {
       ? manifest.bundleVersion
       : null;
 
-  if (!origin.startsWith('https:')) {
+  if (origin) {
     try {
-      normalizeOrigin(origin);
+      origin = normalizeOrigin(origin);
     } catch {
       return undefined;
     }
-    try {
-      await readFile(join(root, 'desktop-origin.json'));
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT')
-        throw confirmationError(currentVersion);
-      throw error;
-    }
   }
+  const bindingFile = join(root, 'desktop-origin.json');
+  let bound;
   try {
-    await writeFile(
-      join(root, 'desktop-origin.json'),
-      JSON.stringify({ origin }),
-      { flag: 'wx', mode: 0o600 },
-    );
+    bound = JSON.parse(await readFile(bindingFile, 'utf8'));
   } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST')
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
       throw error;
+    if (!origin) return undefined;
+    if (!origin.startsWith('https:')) throw confirmationError(currentVersion);
+    try {
+      await writeFile(bindingFile, JSON.stringify({ origin }), {
+        flag: 'wx',
+        mode: 0o600,
+      });
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST')
+        throw error;
+    }
+    bound = JSON.parse(await readFile(bindingFile, 'utf8'));
   }
-  const bound = JSON.parse(
-    await readFile(join(root, 'desktop-origin.json'), 'utf8'),
-  );
-  if (bound.origin !== origin) return undefined;
+  origin = normalizeOrigin(origin || bound?.origin);
+  if (bound?.origin !== origin) return undefined;
   if (
     origin.startsWith('http:') &&
     (bound.accessMode !== 'ip' || bound.confirmedOrigin !== origin)

@@ -23,7 +23,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const who = {
     tenantId: '019a0000-0000-7000-8000-000000000001',
-    ownerId: '019a0000-0000-7000-8000-000000000012',
+    ownerId: config.ownerId ?? '019a0000-0000-7000-8000-000000000012',
     hostId: '019a0000-0000-7000-8000-000000000011',
   };
   const packageId = config.packageId ?? '019a0000-0000-7000-8000-000000000002',
@@ -259,7 +259,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     }
     if (path === base + '/member/installations')
       return Response.json({
-        items: [row],
+        items: row ? [row] : [],
         allowPersonalPlugins: config.allowPersonalPlugins,
       });
     if (path === base + '/member/download-tickets')

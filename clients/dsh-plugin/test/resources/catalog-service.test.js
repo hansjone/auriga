@@ -557,7 +557,7 @@ test(
     }
   },
 );
-test('identity switch resumes a prepared removal and preserves its transaction ID', async (t) => {
+test('identity switch rolls back a legacy prepared removal without moving installed skills', async (t) => {
   const f = catalogFixture(t),
     s = service(f);
   await s.apply(action(f));
@@ -589,44 +589,121 @@ test('identity switch resumes a prepared removal and preserves its transaction I
   f.desktop.switchIdentity(next);
   f.desktop.switchIdentity(next);
   assert.deepEqual(readdirSync(directory).sort(), before);
-  assert.deepEqual(json(path), { ...tx, phase: 'committed' });
-  assert.equal(existsSync(f.active), false);
-  assert(
-    existsSync(join(f.directory, 'staging', transactionId, 'example/SKILL.md')),
+  assert.deepEqual(json(path), { ...tx, phase: 'rolled_back' });
+  assert.ok(existsSync(join(f.active, 'example/SKILL.md')));
+  assert.equal(existsSync(join(f.directory, 'staging', transactionId)), false);
+  assert.deepEqual(json(join(f.directory, 'ledger.json')), value);
+});
+
+test('resource startup restores the installed view after an interrupted directory swap', async (t) => {
+  const f = catalogFixture(t);
+  await service(f).apply(action(f));
+  const transactionId = '019a0000-0000-7000-8000-000000000050';
+  const backup = join(
+    f.directory,
+    'staging',
+    '019a0000-0000-7000-8000-000000000051',
   );
+  const journal = join(f.home, 'auriga/guardian/skill-view-swap.json');
+  writeFileSync(journal, JSON.stringify({ ...f.who, transactionId }));
+  renameSync(f.active, backup);
+
+  f.desktop.switchIdentity(undefined);
+  assert.ok(existsSync(join(f.active, 'example/SKILL.md')));
+  assert.equal(f.desktop.readSnapshot(f.who).installations[0].state, 'applied');
+  assert.equal(existsSync(backup), false);
+  assert.equal(existsSync(journal), false);
+});
+
+test('empty account selections preserve native installations and a new account can change its own skills', async (t) => {
+  const first = catalogFixture(t);
+  const original = service(first);
+  await original.apply(action(first));
+  const file = join(first.active, 'example/SKILL.md');
+  writeFileSync(file, 'preserve the installed file including local edits');
+  const initialLedger = json(join(first.directory, 'ledger.json'));
+
+  const next = catalogFixture(t, undefined, {
+    home: first.home,
+    ownerId: '019a0000-0000-7000-8000-000000000099',
+    packageId: '019a0000-0000-7000-8000-000000000019',
+    versionId: '019a0000-0000-7000-8000-000000000020',
+    name: 'another-skill',
+  });
+  next.setRow(null);
+  first.desktop.switchIdentity(undefined);
+  first.desktop.switchIdentity(next.who);
+  const pluginActions = [];
+  const changed = service(next, {
+    pluginHost: {
+      observe: () => pluginActions.push('observe'),
+      disable: () => pluginActions.push('disable'),
+      remove: () => pluginActions.push('remove'),
+    },
+  });
+  assert.deepEqual((await changed.list()).items, []);
+  assert.deepEqual(pluginActions, []);
   assert.equal(
-    json(join(f.directory, 'ledger.json')).revision,
-    value.revision + 1,
+    readFileSync(file, 'utf8'),
+    'preserve the installed file including local edits',
+  );
+  assert.deepEqual(json(join(first.directory, 'ledger.json')), initialLedger);
+
+  // Simulate the server producing its first row when the new account installs.
+  next.setRow({
+    clientId: next.who.hostId,
+    resource: next.resource,
+    installationRevision: 1,
+    selectionRevision: 7,
+    generation: 9,
+    state: 'applying',
+    reportSource: 'member',
+  });
+  assert.equal(
+    (await changed.apply(action(next))).installation.state,
+    'applied',
+  );
+  assert.ok(existsSync(join(first.active, 'another-skill/SKILL.md')));
+  assert.equal(
+    readFileSync(file, 'utf8'),
+    'preserve the installed file including local edits',
+  );
+
+  // An explicit cloud removal changes the named skill only.
+  const row = next.getRow();
+  next.setRow({
+    ...row,
+    state: 'applying',
+    selectionRevision: row.selectionRevision + 1,
+    generation: row.generation + 1,
+    installationRevision: row.installationRevision + 1,
+    resource: {
+      ...row.resource,
+      enabled: false,
+      desiredState: 'REMOVED',
+      installationRevision: row.installationRevision + 1,
+    },
+  });
+  await changed.list();
+  assert.equal(existsSync(join(first.active, 'another-skill')), false);
+  assert.equal(
+    readFileSync(file, 'utf8'),
+    'preserve the installed file including local edits',
   );
 });
 
-test('identity switch clears an owned old view and an E disable receipt is retained and cleaned exactly once', async (t) => {
+test('an explicit E revocation receipt is retained and cleaned exactly once', async (t) => {
   const f = catalogFixture(t),
     s = service(f);
   await s.apply(action(f));
   f.allow();
   await s.list();
-  f.desktop.switchIdentity({
-    ...f.who,
-    ownerId: '019a0000-0000-7000-8000-000000000099',
-  });
-  assert.equal(existsSync(f.active), false);
-  assert.equal(
-    json(join(f.directory, 'ledger.json')).installations[0].state,
-    'disabled',
-  );
-  // Simulate E's stopped-process quarantine and receipt on the independent record branch.
-  const backup = readdirSync(join(f.directory, 'staging')).find((n) =>
-    existsSync(join(f.directory, 'staging', n, 'example')),
-  );
+  // Simulate E's stopped-process quarantine and receipt.
   const transactionId = '019a0000-0000-7000-8000-000000000051',
     receiptId = '019a0000-0000-7000-8000-000000000052',
     q = join(f.home, 'auriga/skills-active/quarantine', transactionId);
   mkdirSync(join(q, '..'), { recursive: true });
-  renameSync(join(f.directory, 'staging', backup), q);
-  const value = json(join(f.directory, 'ledger.json'));
-  value.installations[0].state = 'applied';
-  writeFileSync(join(f.directory, 'ledger.json'), JSON.stringify(value));
+  renameSync(f.active, q);
   const receipts = join(f.home, 'auriga/guardian/disable-receipts');
   mkdirSync(receipts, { recursive: true });
   const receipt = {
@@ -639,7 +716,7 @@ test('identity switch clears an owned old view and an E disable receipt is retai
     selectionRevision: 7,
     generation: 9,
     quarantinePath: 'auriga/skills-active/quarantine/' + transactionId,
-    reason: 'lease_expired',
+    reason: 'revoked',
     processStopped: true,
     viewCleared: true,
     newSessionRequired: true,

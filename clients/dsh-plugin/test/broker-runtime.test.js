@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { setImmediate } from 'node:timers';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createConnectRuntime } from '../src/local/runtime.js';
+import { desktopUpdater } from '../src/local/desktop.js';
 import { resourceRequest } from '../src/resources/broker-transport.js';
 import { createVault } from '../src/local/vault.js';
 import { brokerFixture } from './broker-fixture.js';
@@ -16,7 +17,7 @@ import { teamRuntimePeer } from './team-runtime-peer.js';
 import { openLedger } from '../src/network/host/ledger.js';
 import { createFileLedgerStore } from '../src/network/host/store.js';
 
-async function fixture(t, legacy = false, platformOrigin = '') {
+async function fixture(t, legacy = false, platformOrigin = '', desktop) {
   const directory = await mkdtemp(join(tmpdir(), 'auriga-shell-runtime-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'private-content.txt'), 'private content');
@@ -36,6 +37,7 @@ async function fixture(t, legacy = false, platformOrigin = '') {
     directory,
     ctx,
     connection,
+    desktop,
   });
   t.after(() => runtime.close());
   const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
@@ -121,10 +123,14 @@ test('required Desktop updates block broker business and credentials while shell
   );
   process.env.AURIGA_DESKTOP_ROOT = root;
   process.env.AURIGA_DESKTOP_RUNTIME = modulePath;
+  const origin = 'https://example.com';
+  const updater = await desktopUpdater({ origin });
+  t.after(() => updater.close());
   const { runtime, connection, req } = await fixture(
     t,
     false,
-    'https://example.com',
+    origin,
+    () => updater,
   );
   const context = {
     kind: 'session',
@@ -136,7 +142,7 @@ test('required Desktop updates block broker business and credentials while shell
     limit: 10,
     kind: 'skill',
   });
-  runtime.desktop.configure(true);
+  updater.configure(true);
   const before = connection.calls.length;
   await assert.rejects(
     runtime.broker.call('UnifiedListResourcePackages', {
@@ -180,7 +186,7 @@ test('required Desktop updates block broker business and credentials while shell
   });
   assert.equal(cancelled.length, 1);
   assert.equal(connection.contexts.size, 0);
-  runtime.desktop.configure(false);
+  updater.configure(false);
   await runtime.broker.call('UnifiedListResourcePackages', {
     limit: 10,
     kind: 'skill',

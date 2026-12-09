@@ -13,7 +13,6 @@ import { readFileSync, lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createNetworkPreferences } from '../settings/network-preferences.js';
 import { setImmediate as defer } from 'node:timers';
-import { desktopUpdater, desktopStartupFailure } from './desktop.js';
 import { createVault } from './vault.js';
 import { revokeLegacyCredentials } from './legacy-revocation.js';
 import { createBroker } from './broker.js';
@@ -55,7 +54,7 @@ const refuse = (code = 'common.unavailable') => {
  * The encrypted legacy vault is used only for local state; old platform material
  * cannot be replayed. No import operation exists, so migration safely requires
  * a fresh shell login and removes only old authentication fields.
- * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,takeLocalUacEnvironment?:()=>()=>void,proxyController?:any}} options */
+ * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,takeLocalUacEnvironment?:()=>()=>void,desktop?:()=>any}} options */
 export async function createConnectRuntime({
   config,
   directory,
@@ -67,7 +66,7 @@ export async function createConnectRuntime({
   authorizeLocal,
   localUac,
   takeLocalUacEnvironment,
-  proxyController,
+  desktop,
 }) {
   config = Object.freeze({
     ...config,
@@ -163,12 +162,6 @@ export async function createConnectRuntime({
         return undefined;
       },
     ));
-  const desktop = config.platformOrigin
-    ? await desktopUpdater({
-        origin: config.platformOrigin,
-        proxyController,
-      }).catch(desktopStartupFailure)
-    : undefined;
   /** @type {any} */ let latestShell;
   /** @type {{current:(()=>any)|null}} */ const shellNow = { current: null };
   const broker = await createBroker({
@@ -179,7 +172,8 @@ export async function createConnectRuntime({
     validate: installed?.validate ?? (() => refuse()),
     stateFactory: installed?.stateFactory,
     checkBusinessAccess() {
-      if (desktop?.status().required) return refuse('desktop.update_required');
+      if (desktop?.()?.status().required)
+        return refuse('desktop.update_required');
     },
     onInvalidate(event) {
       if (event?.kind === 'unavailable' && shellNow.current)
@@ -913,7 +907,9 @@ export async function createConnectRuntime({
     },
     config,
     broker,
-    desktop,
+    get desktop() {
+      return desktop?.();
+    },
     probeProvider,
     diagnostics() {
       const s = broker.state.current();
@@ -1159,7 +1155,9 @@ export async function createConnectRuntime({
     },
     isReady() {
       return (
-        !!identity() && communication === 'ready' && !desktop?.status().required
+        !!identity() &&
+        communication === 'ready' &&
+        !desktop?.()?.status().required
       );
     },
     async upload(/** @type {Buffer} */ bytes, /** @type {string} */ mediaType) {
@@ -1339,7 +1337,6 @@ export async function createConnectRuntime({
       const networkClosed = network?.close();
       networkProvider?.close();
       broker.close();
-      desktop?.close();
       closing = Promise.allSettled([
         ...storage,
         networkClosed,
