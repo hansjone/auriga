@@ -81,9 +81,8 @@ export function bindLocalUacProof({
     job.work = (async () => {
       try {
         if (credential && broker.state && !broker.state.ipcReady()) {
-          // Snapshot discovery, never open_login or manual reconnect. An explicit
-          // logout/disconnect suppresses recovery in the shell state machine.
-          await broker.state.recoverConnection();
+          // Discover the shell peer without issuing a platform login command.
+          await broker.state.recoverConnection(true);
           check();
           if (!broker.state.ipcReady()) throw fault('common.unavailable');
         }

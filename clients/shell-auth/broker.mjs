@@ -257,6 +257,19 @@ export class Broker extends EventEmitter {
         this.record.manualLoginRequired = false;
       await this.save();
     }
+    if (
+      this.record.allowAutomaticProof === undefined &&
+      this.record.manualLoginRequired &&
+      this.record.tokensIssuer === this.issuer() &&
+      !this.record.tokens &&
+      !this.record.proofEmployee &&
+      !this.record.rejectedProofGeneration
+    ) {
+      // Older vaults cannot distinguish a logout from an ended web session
+      // here. Allow a fresh UAC proof through full platform verification.
+      this.record.allowAutomaticProof = true;
+      await this.save();
+    }
     for (const token of this.record.revocations)
       this.committedRevocations.add(token);
     if (this.record.tokens && !this.record.manualLoginRequired) {
@@ -672,7 +685,7 @@ export class Broker extends EventEmitter {
       this.record.tokens &&
       employeeKey(this.record.proofEmployee) !== employeeKey(credential.empNo)
     ) {
-      await this.logout();
+      await this.logout({ allowAutomaticProof: false });
       this.transition('reauth_required', 'account_changed');
     }
     if (credential) this.track(this.check());
@@ -694,6 +707,7 @@ export class Broker extends EventEmitter {
         this.record.tokens ||
         (!explicit &&
           this.record.manualLoginRequired &&
+          !this.record.allowAutomaticProof &&
           (!blockedGeneration ||
             blockedGeneration === source.credential.generation))
       )
@@ -750,6 +764,7 @@ export class Broker extends EventEmitter {
         // The code is single-use. Persist the recovery gate BEFORE exchange so a lost
         // response or process crash cannot silently mint a second device on restart.
         this.record.manualLoginRequired = true;
+        this.record.allowAutomaticProof = false;
         delete this.record.rejectedProofGeneration;
         await this.save();
         if (!this.current(attempt)) return;
@@ -778,6 +793,7 @@ export class Broker extends EventEmitter {
       this.record.tokens = tokens;
       this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
+      delete this.record.allowAutomaticProof;
       delete this.record.rejectedProofGeneration;
       if (attempt.proof) this.record.proofEmployee = attempt.proof.empNo;
       else delete this.record.proofEmployee;
@@ -846,8 +862,10 @@ export class Broker extends EventEmitter {
       if (attempt.proof) {
         const hardGate =
           this.record.manualLoginRequired &&
+          !this.record.allowAutomaticProof &&
           !this.record.rejectedProofGeneration;
         this.record.manualLoginRequired = true;
+        this.record.allowAutomaticProof = false;
         if (!hardGate && beforeExchange && retryableProofErrors.has(error.code))
           this.record.rejectedProofGeneration = attempt.proof.generation;
         else delete this.record.rejectedProofGeneration;
@@ -899,6 +917,7 @@ export class Broker extends EventEmitter {
     this.advanceGeneration();
     if (attempt?.proof) {
       this.record.manualLoginRequired = true;
+      this.record.allowAutomaticProof = false;
       delete this.record.rejectedProofGeneration;
       this.track(this.save());
     }
@@ -1155,6 +1174,7 @@ export class Broker extends EventEmitter {
       this.record.tokens = tokens;
       this.record.tokensIssuer = this.issuer();
       this.record.manualLoginRequired = false;
+      delete this.record.allowAutomaticProof;
       delete this.record.rejectedProofGeneration;
       await this.save();
       if (!this.current(attempt)) {
@@ -1700,6 +1720,7 @@ export class Broker extends EventEmitter {
           this.advanceGeneration();
           delete this.record.tokens;
           this.record.manualLoginRequired = true;
+          this.record.allowAutomaticProof = false;
           delete this.record.rejectedProofGeneration;
           this.transition('revoked', reasonFor(error));
           await this.save();
@@ -1754,9 +1775,13 @@ export class Broker extends EventEmitter {
     await this.refreshTokens(forceRefresh);
     await this.drainRevocations();
   }
-  async logout() {
+  async logout({ allowAutomaticProof = true } = {}) {
     const tokens = this.record.tokens,
       identity = this.projection?.identity;
+    const preserveProofGate =
+      !tokens &&
+      this.record.manualLoginRequired &&
+      !this.record.allowAutomaticProof;
     this.advanceGeneration();
     this.attempt?.controller.abort();
     if (this.attempt?.inline) this.track(this.attempt.inline.cancel());
@@ -1764,7 +1789,10 @@ export class Broker extends EventEmitter {
     delete this.record.tokens;
     delete this.record.proofEmployee;
     this.record.manualLoginRequired = true;
-    delete this.record.rejectedProofGeneration;
+    if (!allowAutomaticProof || !preserveProofGate) {
+      this.record.allowAutomaticProof = allowAutomaticProof;
+      delete this.record.rejectedProofGeneration;
+    }
     this.loginError = undefined;
     this.transition('signed_out', 'user_logout'); // local stop before network
     await this.save();

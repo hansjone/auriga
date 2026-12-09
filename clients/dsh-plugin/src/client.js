@@ -218,6 +218,7 @@ window.__ModuleLoader__.load({
       launcherPlatformOffline: '平台未连接',
       loginEntryUnavailable: '登录界面暂未就绪，请在设置中重试。',
       launcherSignOut: '退出登录',
+      launcherSignOutFailed: '退出登录失败，请重试。',
       launcherMore: '更多',
       launcherSignedIn: '已登录',
       launcherMenu: '账号与设置菜单',
@@ -501,6 +502,7 @@ window.__ModuleLoader__.load({
       launcherPlatformOffline: 'Platform disconnected',
       loginEntryUnavailable: 'Sign-in is not ready. Retry from Settings.',
       launcherSignOut: 'Sign out',
+      launcherSignOutFailed: 'Could not sign out. Try again.',
       launcherMore: 'More',
       launcherSignedIn: 'Signed in',
       launcherMenu: 'Account and settings menu',
@@ -6965,27 +6967,30 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ctx.get?.('layout')?.selectPanel?.(PANEL_ID);
             }
           };
-          const signOut = () => {
+          const signOut = async () => {
             if (busy) return;
             setBusy(true);
             setOpen(false);
-            const tasks = [];
-            if (uacSignedIn && uac?.csrf)
-              tasks.push(
-                postLocal('auriga/uac/logout', uac.csrf, {}).catch(() => {}),
-              );
-            if (platformSignedIn && shell?.csrf)
-              tasks.push(
-                postLocal('auriga/shell/command', shell.csrf, {
+            try {
+              if (uacSignedIn)
+                await postLocal('auriga/uac/logout', uac.csrf, {});
+              if (platformSignedIn)
+                await postLocal('auriga/shell/command', shell.csrf, {
                   action: 'logout',
-                }).catch(() => {}),
-              );
-            Promise.all(tasks).finally(() => {
-              if (disposed) return;
-              setBusy(false);
-              reloadUac();
-              reloadShell();
-            });
+                });
+            } catch {
+              if (!disposed)
+                notify({
+                  level: 'warning',
+                  message: t('launcherSignOutFailed'),
+                });
+            } finally {
+              if (!disposed) {
+                setBusy(false);
+                reloadUac();
+                reloadShell();
+              }
+            }
           };
           const signedOut =
             !signedIn &&
