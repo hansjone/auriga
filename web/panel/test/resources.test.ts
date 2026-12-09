@@ -974,7 +974,9 @@ it('renders both sources in one My resources list and keeps same-name records an
   expect(platformCard.textContent).toContain('applying');
   expect(platformCard.textContent).not.toContain('Platform-managed resource');
   const actions = Array.from(
-    platformCard.querySelectorAll('.resource-card-actions button'),
+    platformCard.querySelectorAll(
+      '.resource-card-actions button',
+    ) as NodeListOf<HTMLButtonElement>,
   );
   expect(
     actions.map((button) => [button.textContent, button.disabled]),
@@ -1016,7 +1018,9 @@ it('retains platform-managed skills read-only when the catalog goes offline', as
   expect(card.textContent).toContain('applying');
   expect(card.textContent).not.toContain('Platform-managed resource');
   const actions = Array.from(
-    card.querySelectorAll('.resource-card-actions button'),
+    card.querySelectorAll(
+      '.resource-card-actions button',
+    ) as NodeListOf<HTMLButtonElement>,
   );
   expect(actions.map((button) => button.textContent)).toEqual([
     'Details',
@@ -2640,7 +2644,7 @@ it('offers overwrite update with confirm for unproven owned local plugins', asyn
   Object.assign(pack, { upgradeOverwriteConfirm: true as const });
   Object.assign(version, { upgradeOverwriteConfirm: true as const });
   const installation = row;
-  const select = vi.fn(async () =>
+  const select = vi.fn<(input: unknown) => Promise<Response>>(async () =>
     json(
       {
         accepted: true,
@@ -2763,27 +2767,29 @@ it('excludes overwrite upgrades from Update all', async () => {
   const packs = [verified.pack, verifiedB.pack, overwrite.pack];
   const rows = [verified.row, verifiedB.row, overwrite.row];
   const versions = [verified.version, verifiedB.version, overwrite.version];
-  const select = vi.fn(async (input: { packageId: string }) => {
-    const pack = packs.find((item) => item.id === input.packageId)!;
-    const version = versions.find((item) => item.packageId === pack.id)!;
-    const row = rows.find(
-      (item) => item.resource.identity.packageId === pack.id,
-    )!;
-    return json(
-      {
-        accepted: true,
-        installation: {
-          ...row,
-          state: 'applied',
-          pluginObservation: {
-            ...row.pluginObservation,
-            version: version.version,
+  const select = vi.fn<(input: { packageId: string }) => Promise<Response>>(
+    async (input) => {
+      const pack = packs.find((item) => item.id === input.packageId)!;
+      const version = versions.find((item) => item.packageId === pack.id)!;
+      const row = rows.find(
+        (item) => item.resource.identity.packageId === pack.id,
+      )!;
+      return json(
+        {
+          accepted: true,
+          installation: {
+            ...row,
+            state: 'applied',
+            pluginObservation: {
+              ...row.pluginObservation,
+              version: version.version,
+            },
           },
         },
-      },
-      202,
-    );
-  });
+        202,
+      );
+    },
+  );
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   const fetch = async (path: string, init?: RequestInit) => {
     if (path === 'catalog/installations')
