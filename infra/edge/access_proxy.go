@@ -367,10 +367,10 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 			limit = 4 << 30
 		}
 		if target == g.resourceURL && r.Method == http.MethodPost && resourceUploadPath.MatchString(r.URL.Path) {
-			limit = (64 << 20) + 131072 // Contract archive bytes plus bounded multipart metadata/framing.
+			limit = (512 << 20) + 131072 // Contract archive bytes plus bounded multipart metadata/framing.
 		}
 		if target == g.resourceURL && r.Method == http.MethodPost && catalogUploadPath.MatchString(r.URL.Path) {
-			limit = (64 << 20) + (256 << 10) + 131072 // Catalog includes a separate manifest part.
+			limit = (512 << 20) + (256 << 10) + 131072 // Catalog includes a separate manifest part.
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}

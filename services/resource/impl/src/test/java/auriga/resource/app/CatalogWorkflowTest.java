@@ -1999,9 +1999,11 @@ class CatalogWorkflowTest {
         new Random(17).nextBytes(noise);
         tar.write(noise);
         byte[] zeros = new byte[65536];
-        for (long remaining = entry.getSize() - noise.length;
-            remaining > 0;
-            remaining -= zeros.length) tar.write(zeros);
+        for (long remaining = entry.getSize() - noise.length; remaining > 0; ) {
+          int n = (int) Math.min(remaining, zeros.length);
+          tar.write(zeros, 0, n);
+          remaining -= n;
+        }
         tar.closeArchiveEntry();
       }
     }

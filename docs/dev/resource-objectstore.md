@@ -1,15 +1,15 @@
 # 本地资源对象存储（R1OBJ1）
 
-本组件只存储不可信归档的**原始字节**，供后续版本上传服务调用。没有HTTP入口、Spring装配、数据库迁移或新增依赖；不解压、执行、扫描或判断插件安全性，不作ACL、审核、签名、分发或安装决策。64 MiB是存储字节上限，gzip/条目/展开大小/manifest等正式归档限制须由后续验证器实现，不能以存储成功代替归档验证。
+本组件只存储不可信归档的**原始字节**，供后续版本上传服务调用。没有HTTP入口、Spring装配、数据库迁移或新增依赖；不解压、执行、扫描或判断插件安全性，不作ACL、审核、签名、分发或安装决策。512 MiB是存储字节上限，gzip/条目/展开大小/manifest等正式归档限制须由后续验证器实现，不能以存储成功代替归档验证。
 
 ## 内部端口与生命周期
 
 唯一内部端口为`auriga.resource.objectstore.ObjectStore`，JDK实现为`LocalObjectStore`。所有对象和stage操作都显式传入租户UUID；业务结果只有受控`StageId`和`ObjectInfo(digest,sizeBytes)`，不暴露宿主绝对路径。
 
-- `putStaged(tenant,input,maxBytes)`：从调用起接管并关闭输入流，包括参数、读取、写入和close失败。分块计数并计算SHA-256，不使用`available()`或声明长度推断大小，不整包入内存。maxBytes必须为0–64 MiB，最多多读一个字节判断超限；失败删除自身部分payload并释放lease，不返回句柄。
+- `putStaged(tenant,input,maxBytes)`：从调用起接管并关闭输入流，包括参数、读取、写入和close失败。分块计数并计算SHA-256，不使用`available()`或声明长度推断大小，不整包入内存。maxBytes必须为0–512 MiB，最多多读一个字节判断超限；失败删除自身部分payload并释放lease，不返回句柄。
 - 成功返回`Staged(id,object)`前，payload已经flush、`FileChannel.force(true)`并关闭写流和写通道，输入流也已成功关闭。stage是随机UUIDv4标识，只在创建它的ObjectStore实例中有效；不能跨租户、跨实例或在重启后恢复为可提交句柄。
 - `openStaged(tenant,id)`：完整核验普通文件、大小和摘要后交付已打开的只读流，供未来归档验证器读取。调用方负责关闭，并应在commit/abort前关流。
-- `commitIfAbsent(tenant,id,expected)`：调用方必须提供预期摘要及大小；校验与真实暂存结果完全一致，再重新流式核验磁盘内容。预期摘要必须为`sha256:`加64个小写十六进制字符，大小0–64 MiB。错误大小/摘要、磁盘篡改均不发布对象。有效本地句柄的commit尝试无论成功失败都消耗句柄并清理stage；无权或未知句柄不能消耗别人的stage。
+- `commitIfAbsent(tenant,id,expected)`：调用方必须提供预期摘要及大小；校验与真实暂存结果完全一致，再重新流式核验磁盘内容。预期摘要必须为`sha256:`加64个小写十六进制字符，大小0–512 MiB。错误大小/摘要、磁盘篡改均不发布对象。有效本地句柄的commit尝试无论成功失败都消耗句柄并清理stage；无权或未知句柄不能消耗别人的stage。
 - `abort(tenant,id)`：只处理本实例本租户的活跃stage；对已消费、未知或其他租户句柄是幂等空操作。没有通过旧stage继续写入、删除或覆盖已提交对象的操作。
 - `stat(tenant,digest)`：读取真实普通文件并完整流式核验SHA-256及大小后返回信息，不以目录项存在代替核验。`open(tenant,expected)`同样先核验，随后将**同一个已经打开的通道**归零交付，不重新按路径打开另一个文件。返回流由调用方关闭；后续读/close的JDK IOException由使用方适配为既有存储错误。
 - `close()`：等待当前存储操作退出，释放并清理本实例stage；可重复调用。它不接管已交付的读取流。关闭后调用是内部生命周期错误`IllegalStateException`；调用方不得把原始异常文本当跨进程协议，服务适配器按既有`common.internal`处理此类编程错误。
@@ -63,4 +63,4 @@ Windows先点源既有Auriga环境，再执行：
 .\mvnw.cmd -B -q -pl services/resource/impl spotless:check
 ```
 
-测试使用真实临时文件系统、64 MiB流式边界、实际硬链接/锁、两个独立ObjectStore、独立JVM进程退出、损坏与缺失、跨租户、输入/实际部分输出/close故障注入。串联回归验证“子JVM清理0→本JVM清理0→子JVM再清理仍0→owner完整读回并提交”，同时覆盖本实例、另一实例、同inode别名，以及尚在复制未交付句柄的stage；原进程退出后的过期孤儿清理仍保留。故障注入仅组合真实NIO输出流，不增加生产测试模式。Linux在已有JDK镜像中实际重新编译候选源码并执行，容器无网络、无端口、只读根、非root，仅独立tmpfs可写；精确命令、平台具名跳过及结果见工位报告，无现场部署验证。
+测试使用真实临时文件系统、512 MiB流式边界、实际硬链接/锁、两个独立ObjectStore、独立JVM进程退出、损坏与缺失、跨租户、输入/实际部分输出/close故障注入。串联回归验证“子JVM清理0→本JVM清理0→子JVM再清理仍0→owner完整读回并提交”，同时覆盖本实例、另一实例、同inode别名，以及尚在复制未交付句柄的stage；原进程退出后的过期孤儿清理仍保留。故障注入仅组合真实NIO输出流，不增加生产测试模式。Linux在已有JDK镜像中实际重新编译候选源码并执行，容器无网络、无端口、只读根、非root，仅独立tmpfs可写；精确命令、平台具名跳过及结果见工位报告，无现场部署验证。

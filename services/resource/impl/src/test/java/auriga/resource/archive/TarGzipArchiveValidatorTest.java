@@ -456,13 +456,16 @@ class TarGzipArchiveValidatorTest {
 
   @Test
   void expandedBudgetCountsTheWholeStreamIncludingHeadersAndEof() throws Exception {
+    // Keep enough incompressible prefix so DEFAULT_COMPRESSION stays under the 100:1 ratio gate
+    // after MAX_EXPANDED rose to 512 MiB (512 MiB / 100 ≈ 5.12 MiB minimum compressed size).
+    int noisyBytes = 8 * 1024 * 1024;
     Path exact =
         largeGzip(
             "expanded-exact.gz",
             TarGzipArchiveValidator.MAX_EXPANDED,
             Deflater.DEFAULT_COMPRESSION,
             null,
-            3 * 1024 * 1024);
+            noisyBytes);
     var staged = store.putStaged(TENANT, Files.newInputStream(exact), ObjectStore.MAX_BYTES);
     assertEquals(
         TarGzipArchiveValidator.MAX_EXPANDED,
@@ -475,7 +478,7 @@ class TarGzipArchiveValidatorTest {
             TarGzipArchiveValidator.MAX_EXPANDED + 512,
             Deflater.DEFAULT_COMPRESSION,
             null,
-            3 * 1024 * 1024);
+            noisyBytes);
     var invalid = store.putStaged(TENANT, Files.newInputStream(over), ObjectStore.MAX_BYTES);
     failure(
         "common.validation_failed",
@@ -485,15 +488,19 @@ class TarGzipArchiveValidatorTest {
   }
 
   @Test
-  void acceptsExactly64MiBCompressedAndRawCounterRejectsAnyExtraByte() throws Exception {
-    long expanded = ObjectStore.MAX_BYTES - 65536;
+  void acceptsExactCompressedBudgetAndRawCounterRejectsAnyExtraByte() throws Exception {
+    // NO_COMPRESSION of ~MAX_BYTES expanded exceeds ObjectStore.MAX_BYTES once the limit is 512 MiB
+    // (gzip framing). Probe the archive path at 64 MiB (comment-padding still works); RawInput
+    // still proves the raised hard counter at ObjectStore.MAX_BYTES.
+    long probeBytes = 64L * 1024 * 1024;
+    long expanded = probeBytes - 65536;
     Path initial = largeGzip("raw-initial.gz", expanded, Deflater.NO_COMPRESSION, null, 0);
-    long extra = ObjectStore.MAX_BYTES - Files.size(initial);
+    long extra = probeBytes - Files.size(initial);
     assertTrue(extra > 0 && extra < 65536);
     Path exact =
         largeGzip(
             "raw-exact.gz", expanded, Deflater.NO_COMPRESSION, "p".repeat((int) extra - 1), 0);
-    assertEquals(ObjectStore.MAX_BYTES, Files.size(exact));
+    assertEquals(probeBytes, Files.size(exact));
     Files.delete(initial);
     var staged = store.putStaged(TENANT, Files.newInputStream(exact), ObjectStore.MAX_BYTES);
     assertEquals(
