@@ -4664,13 +4664,19 @@ export class SkillPanel {
     const marketKey = marketList
       ? marketQueryKey(this.marketQuery())
       : undefined;
-    if (
-      marketKey &&
-      marketKey === this.renderedMarketKey &&
-      active instanceof HTMLElement &&
-      active.matches('.resource-card')
-    )
-      focusPackageId ??= active.dataset.packageId;
+    // Prefer restoring the focused control inside a card (detail/action). Card
+    // remounts during install used to drop Tab focus on those buttons.
+    let restoreFocusSelector: string | undefined;
+    if (active instanceof HTMLElement) {
+      const hostCard = active.closest<HTMLElement>('.resource-card');
+      if (hostCard?.dataset.packageId) {
+        focusPackageId ??= hostCard.dataset.packageId;
+        if (active.classList.contains('resource-card-detail-btn'))
+          restoreFocusSelector = '.resource-card-detail-btn';
+        else if (active.classList.contains('resource-card-action'))
+          restoreFocusSelector = '.resource-card-action';
+      }
+    }
     const scrollTop =
       marketKey === this.renderedMarketKey
         ? (this.root.querySelector('.cards')?.scrollTop ?? 0)
@@ -5314,22 +5320,25 @@ export class SkillPanel {
             row?.skillFailure?.reason ?? null,
             row?.pluginObservation?.state ?? null,
             row?.pluginObservation?.version ?? null,
+            // Tracking flips Install→Installing; phase/attempt stay out so
+            // syncPluginProgress can update the bar in place without remount.
             this.desktop?.isTrackingPlugin(pack.id) ?? false,
-            this.desktop?.pluginOperation?.packageId === pack.id
-              ? (this.desktop.pluginOperation.phase ?? null)
-              : null,
             this.desktop?.pluginOperation?.queued?.includes(pack.id) ?? false,
           ]);
           const prevCard = preservedCards?.get(pack.id);
+          // Match cardKey only: progress slot starts hidden and sync mutates it,
+          // so outerHTML equality would remount on every attempt tick and steal focus.
           const mounted =
-            prevCard &&
-            prevCard.dataset.cardKey === card.dataset.cardKey &&
-            prevCard.outerHTML === card.outerHTML
+            prevCard && prevCard.dataset.cardKey === card.dataset.cardKey
               ? prevCard
               : card;
           cards.append(mounted);
-          if (pack.id === focusPackageId)
-            mounted.focus({ preventScroll: true });
+          if (pack.id === focusPackageId) {
+            const control = restoreFocusSelector
+              ? mounted.querySelector<HTMLElement>(restoreFocusSelector)
+              : null;
+            (control ?? mounted).focus({ preventScroll: true });
+          }
         }
       }
       if (

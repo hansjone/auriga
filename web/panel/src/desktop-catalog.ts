@@ -878,7 +878,7 @@ export class DesktopCatalog {
     );
   }
 
-  /** Fingerprint for SkillPanel view sync so card buttons remount on phase changes. */
+  /** Fingerprint for SkillPanel view sync so progress labels refresh in place. */
   get pluginProgressKey() {
     const op = this.pluginOperation;
     const pending = [...this.pendingPlugins.keys()].sort().join(',');

@@ -3017,6 +3017,47 @@ it('hides idle plugin progress on Mine for already-installed cards', async () =>
   );
 });
 
+it('keeps detail button focus when plugin install attempt advances', async () => {
+  const f = desktopFixture();
+  const catalogSession = { ownerId: desktopOwner.ownerId };
+  const w = await render('plugin', f.fetch, { catalogSession });
+  expect(w.get('.resource-card-action').text()).toBe('Installing…');
+  const detail = w.get('.resource-card-detail-btn')
+    .element as HTMLButtonElement;
+  detail.focus();
+  expect(w.element.shadowRoot?.activeElement).toBe(detail);
+  const live = (
+    AurigaTeamPanel as unknown as {
+      desktopCatalogs: WeakMap<object, DesktopCatalog>;
+    }
+  ).desktopCatalogs.get(catalogSession)!;
+  const versionId = f.pack.defaultVersionId!;
+  live.pluginOperation = {
+    packageId: f.pack.id,
+    versionId,
+    phase: 'downloading',
+    attempt: { index: 1, total: 2 },
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  expect(w.element.shadowRoot?.activeElement).toBe(
+    w.get('.resource-card-detail-btn').element,
+  );
+  expect(w.get('.resource-install-progress span').text()).toContain('1/2');
+  live.pluginOperation = {
+    packageId: f.pack.id,
+    versionId,
+    phase: 'downloading',
+    attempt: { index: 2, total: 2 },
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  expect(w.element.shadowRoot?.activeElement).toBe(
+    w.get('.resource-card-detail-btn').element,
+  );
+  expect(w.get('.resource-install-progress span').text()).toContain('2/2');
+});
+
 it.each([
   ['verification', 'signature_invalid', 'Verification failed'],
   ['download', 'platform_unreachable', 'Download failed'],
