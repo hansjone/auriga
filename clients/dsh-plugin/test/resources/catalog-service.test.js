@@ -285,8 +285,10 @@ test('a failed applied report keeps the local skill installed in action and lock
   const f = catalogFixture(t);
   let reportAvailable = false;
   let reportAttempts = 0;
+  let now = 0;
   const s = service(f, {
     host: {},
+    now: () => now,
     fetchImpl: async (url, options) => {
       if (url.pathname.endsWith('/installation-reports')) {
         reportAttempts++;
@@ -302,14 +304,17 @@ test('a failed applied report keeps the local skill installed in action and lock
 
   const firstAttempts = reportAttempts;
   assert.ok(firstAttempts > 0);
+  now = 500;
   const listing = await s.list({ reconcile: false });
   assert.equal(listing.reportPending, true);
   assert.equal(listing.items[0].state, 'applied');
   assert.equal(reportAttempts, firstAttempts);
 
   reportAvailable = true;
-  assert.equal((await s.list()).reportPending, false);
+  now = 1000;
+  await s.reconcile();
   assert.equal(f.getRow().state, 'applied');
+  assert.equal((await s.list({ reconcile: false })).reportPending, false);
   assert.ok(reportAttempts > firstAttempts);
 });
 test('explicit source diagnostics still identify a private override and a stale body', async (t) => {
@@ -494,11 +499,12 @@ test('recovers a crash after current rename and before the switched transaction 
   );
 });
 test(
-  'Windows directory occupation retains old bytes and pending_restart, then explicit refresh completes removal',
+  'Windows directory occupation retains old bytes and pending_restart, then background refresh completes removal',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const f = catalogFixture(t),
-      s = service(f);
+      s = service(f, { now: () => now });
+    let now = 0;
     await s.apply(action(f));
     f.allow();
     await s.list();
@@ -530,9 +536,19 @@ test(
         readFileSync(join(f.active, 'example/SKILL.md'), 'utf8'),
         /Verified body/,
       );
+      now = 500;
+      assert.equal(
+        (await s.list({ reconcile: false })).items[0].state,
+        'pending_restart',
+      );
       child.stdin.end('\n');
       await exited;
-      assert.equal((await s.list()).items[0].state, 'disabled');
+      now = 1000;
+      await s.reconcile();
+      assert.equal(
+        (await s.list({ reconcile: false })).items[0].state,
+        'disabled',
+      );
       assert.deepEqual(readdirSync(f.active), []);
     } finally {
       lines.close();

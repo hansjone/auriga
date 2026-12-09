@@ -1744,23 +1744,21 @@ export function catalogService(options) {
           personal = await enforcePersonalPolicy();
           if (!waiting)
             synchronized = await syncReports(items, performReconcile);
-          if (!waiting && !pendingRestart)
-            localApplying = !!(
-              performReconcile
-                ? desktop?.read(who)
-                : (desktop?.readSnapshot?.(who) ?? desktop?.read(who))
-            )?.installations.some(
-              (/** @type {any} */ r) =>
-                desiredState(r.resource) === 'ENABLED' &&
-                r.state === 'applying' &&
-                (r.resource.identity.kind !== 'plugin' ||
-                  !items.some(
-                    (item) =>
-                      item.resource.identity.packageId ===
-                        r.resource.identity.packageId &&
-                      item.state !== 'applying',
-                  )),
-            );
+          if (performReconcile && !waiting && !pendingRestart)
+            localApplying = !!desktop
+              ?.read(who)
+              ?.installations.some(
+                (/** @type {any} */ r) =>
+                  desiredState(r.resource) === 'ENABLED' &&
+                  r.state === 'applying' &&
+                  (r.resource.identity.kind !== 'plugin' ||
+                    !items.some(
+                      (item) =>
+                        item.resource.identity.packageId ===
+                          r.resource.identity.packageId &&
+                        item.state !== 'applying',
+                    )),
+              );
         } catch (error) {
           if (/** @type {any} */ (error).hostLockOccupied !== true) throw error;
           hostBusy = true;
@@ -1811,19 +1809,20 @@ export function catalogService(options) {
           ...synchronized,
           items: attachSkillFailures(synchronized.items),
         };
-        // User-controlled waiting can last hours; explicit reads still refresh immediately.
-        fastFollow = hostBusy || waiting === true || localApplying;
-        // A contended writer is not progress: avoid hammering the guardian and
-        // platform every second indefinitely. Explicit reads remain available.
-        busyRefreshes = hostBusy ? busyRefreshes + 1 : 0;
-        const refreshDelay = hostBusy
-          ? Math.min(30000, 1000 * 2 ** Math.min(busyRefreshes - 1, 5))
-          : fastFollow
-            ? 1000
-            : 60000;
-        nextRefresh = now() + refreshDelay;
-        failures = 0;
-        retryAfter = 0;
+        // UI polls must not postpone the worker that switches files and retries reports.
+        if (performReconcile) {
+          fastFollow = hostBusy || waiting === true || localApplying;
+          // Back off contention without delaying explicit reads.
+          busyRefreshes = hostBusy ? busyRefreshes + 1 : 0;
+          const refreshDelay = hostBusy
+            ? Math.min(30000, 1000 * 2 ** Math.min(busyRefreshes - 1, 5))
+            : fastFollow
+              ? 1000
+              : 60000;
+          nextRefresh = now() + refreshDelay;
+          failures = 0;
+          retryAfter = 0;
+        }
         return {
           identity: who,
           cloud,

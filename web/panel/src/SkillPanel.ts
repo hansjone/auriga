@@ -463,11 +463,6 @@ export class SkillPanel {
     return this.zh ? zh : en;
   }
   private status(value: string) {
-    if (this.kind === 'skill') {
-      if (value === 'pending_restart')
-        return this.text('等待刷新', 'Awaiting refresh');
-      if (value === 'applied') return this.text('已安装', 'Installed');
-    }
     const zh: Record<string, string> = {
       applying: '正在应用',
       applied: '已生效',
@@ -958,6 +953,11 @@ export class SkillPanel {
   }
 
   private installationStatus(row: Installation) {
+    if (row.resource.identity.kind === 'skill') {
+      if (row.state === 'pending_restart')
+        return this.text('等待刷新', 'Awaiting refresh');
+      if (row.state === 'applied') return this.text('已安装', 'Installed');
+    }
     if (row.activationRestart === 'pending')
       return this.text('等待确认重启', 'Awaiting restart confirmation');
     if (row.activationRestart === 'deferred')

@@ -2385,6 +2385,17 @@ it.each([
   },
 );
 
+it('shows a pending skill as awaiting refresh in All after viewing Plugins', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'pending_restart';
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  await click(w, 'All');
+  expect(w.get('.resource-card-action').text()).toBe('Awaiting refresh');
+  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+});
+
 it.each(['applied', 'pending_restart'])(
   'updates the desktop skill card from the %s install response without observing a session',
   async (state) => {
