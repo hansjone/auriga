@@ -17,7 +17,7 @@
           "type": "integer",
           "format": "int64",
           "minimum": 0,
-          "maximum": 67108864
+          "maximum": 536870912
         },
         "sha256": {
           "type": "string",
@@ -594,7 +594,7 @@
           "type": "integer",
           "format": "int64",
           "minimum": 1,
-          "maximum": 67108864
+          "maximum": 536870912
         },
         "mediaType": {
           "type": "string",
@@ -3481,7 +3481,7 @@
         "sizeBytes": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 67108864
+          "maximum": 536870912
         },
         "mediaType": {
           "type": "string",
@@ -7906,7 +7906,7 @@
           "type": "integer",
           "format": "int64",
           "minimum": 0,
-          "maximum": 67108864
+          "maximum": 536870912
         },
         "sha256": {
           "type": "string",

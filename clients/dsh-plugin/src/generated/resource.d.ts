@@ -96,7 +96,7 @@ export interface paths {
     /** @description 读取可见包版本；不能列出其他作者的私有草稿。 */
     get: operations['listResourceVersions'];
     put?: never;
-    /** @description 限64MiB gzip归档：流式暂存、摘要/归档验证后登记；不执行安装脚本，不代取任意URL。同版本内容不可覆盖。 L4私有分支在对象验证后签名保存，仍标未审核；不得由此进入共享published。 If-Match is mandatory and refers to the package revision. Permissions, ETag, idempotency replay/conflict and version uniqueness are checked before object commit; publication and GC share a digest lock. Upload requires strict SemVer. The archive is at most 64 MiB; edge permits an additional bounded 128 KiB of multipart metadata/framing. */
+    /** @description 限512MiB gzip归档：流式暂存、摘要/归档验证后登记；不执行安装脚本，不代取任意URL。同版本内容不可覆盖。 L4私有分支在对象验证后签名保存，仍标未审核；不得由此进入共享published。 If-Match is mandatory and refers to the package revision. Permissions, ETag, idempotency replay/conflict and version uniqueness are checked before object commit; publication and GC share a digest lock. Upload requires strict SemVer. The archive is at most 512 MiB; edge permits an additional bounded 128 KiB of multipart metadata/framing. */
     post: operations['uploadResourceVersion'];
     delete?: never;
     options?: never;

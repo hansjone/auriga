@@ -190,7 +190,7 @@ func VerifyDedicatedPrepared(root, meta, output string, view *nodev1.SharedDshRe
 	}
 	seen := map[string]bool{}
 	for _, file := range proof.ProfileFiles {
-		if file.Size < 0 || file.Size > 268435456 || !uDigest.MatchString(file.Digest) || seen[file.Path] || strings.ContainsAny(file.Path, "\\\x00") ||
+		if file.Size < 0 || file.Size > 536870912 || !uDigest.MatchString(file.Digest) || seen[file.Path] || strings.ContainsAny(file.Path, "\\\x00") ||
 			(file.Path != "/home/dsh/.host/.dsh/cordis.patch.yml" && !strings.HasPrefix(file.Path, "/home/dsh/.host/.dsh/profiles/auriga-dedicated/")) || strings.Contains(file.Path, "/../") || strings.Contains(file.Path, "/./") {
 			return "", fmt.Errorf("invalid dedicated profile file proof")
 		}

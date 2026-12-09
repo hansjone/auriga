@@ -13,7 +13,7 @@ import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 
 /** Internal single-gzip/POSIX-ustar subset; no extraction, manifest invention or stage mutation. */
 public final class TarGzipArchiveValidator {
-  static final long MAX_EXPANDED = 256L * 1024 * 1024;
+  static final long MAX_EXPANDED = 512L * 1024 * 1024;
   static final int MAX_ENTRIES = 4096;
   static final int MAX_GZIP_HEADER = 65536;
   static final int MAX_PACKAGE_MANIFESTS = 512;

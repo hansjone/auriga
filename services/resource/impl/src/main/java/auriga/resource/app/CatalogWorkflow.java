@@ -844,7 +844,7 @@ public final class CatalogWorkflow {
       // Validators may later restore auto floors; R2/R3 quorum stays for raised levels.
       String floor = "r1";
       for (int i = 0; i < inputs.size(); i++) {
-        var stage = store.putStaged(r.tenant(), inputs.get(i), plugin ? 67108864 : 5242880);
+        var stage = store.putStaged(r.tenant(), inputs.get(i), plugin ? 536870912 : 5242880);
         staged.add(stage);
         var a = m.path("artifacts").get(i);
         if (!stage.object().digest().equals(a.path("digest").asString())

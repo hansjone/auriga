@@ -985,7 +985,7 @@
         "sizeBytes": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 67108864
+          "maximum": 536870912
         },
         "mediaType": {
           "type": "string",

@@ -10,10 +10,10 @@
 
 ## 预算与完整消费
 
-- 原始gzip字节最大67,108,864（64 MiB）。重新计数并计算SHA-256，必须同时匹配已暂存ObjectInfo的digest/size与调用方expectedDigest，不能仅信声明长度。摘要严格为`sha256:`加64个小写hex。
+- 原始gzip字节最大536,870,912（512 MiB）。重新计数并计算SHA-256，必须同时匹配已暂存ObjectInfo的digest/size与调用方expectedDigest，不能仅信声明长度。摘要严格为`sha256:`加64个小写hex。
 - 物理条目最多4096，包含目录；扩展在第一条记录就拒绝，不允许被库透明隐藏后绕过计数。校验结果不返回条目列表，内部路径登记至多4096项。
-- 完整展开流最大268,435,456（256 MiB），包含header、文件数据、条目padding、EOF和后续零padding。read/skip都经过计数；padding检查放在实际读取层，不能假定第三方`skip`一定调用InputStream.skip。
-- 完整展开量U与实际原压缩量C满足`U <= 100*C`，精确等号允许。流式上界同时受256 MiB及暂存size构造的ratio预算限制，返回前再次核原size/digest与实际C，使用long乘法且C已限64 MiB，不溢出。不接受通过追加原始尾随数据放大C。
+- 完整展开流最大536,870,912（512 MiB），包含header、文件数据、条目padding、EOF和后续零padding。read/skip都经过计数；padding检查放在实际读取层，不能假定第三方`skip`一定调用InputStream.skip。
+- 完整展开量U与实际原压缩量C满足`U <= 100*C`，精确等号允许。流式上界同时受512 MiB及暂存size构造的ratio预算限制，返回前再次核原size/digest与实际C，使用long乘法且C已限512 MiB，不溢出。不接受通过追加原始尾随数据放大C。
 - gzip解析完整消费到CRC32/ISIZE及EOF；单member结束后底层不得再有任何字节，包括零或第二个member。截断、错误校验和和尾随材料均拒绝，不能在tar EOF出现时直接当全部校验结束。
 
 gzip头部在两次标准库处理时都限64 KiB，限制可选文件名/注释等metadata的内存。本组件没有公开调小上限的测试开关。Commons Compress 1.28.0跳过可选FHCRC验证，因此先以JDK GZIPInputStream校验同一有界标记头部，再reset并交给Commons Compress做单member解码；不自行解释gzip头或实现CRC。原始计数/摘要位于有界mark/reset缓冲之下，不重复计算重读的头部字节。
@@ -47,4 +47,4 @@ NFC键重复、同路径文件/目录重复、文件作为祖先或以文件覆�
 .\mvnw.cmd -B -q -pl services/resource/impl spotless:check
 ```
 
-测试有真实ObjectStore暂存/复读/调用方提交、实际64 MiB压缩边界、256 MiB展开边界、4096条目、ratio100等号、CRC/可选头CRC/尾随/截断、库自动处理前的扩展拒绝、路径规范化与各目标OS别名、真实流的故障注入及关闭检查。Linux在已有JDK镜像内对候选源码重新编译，非root、只读根、无网络/端口、独立tmpfs运行；数量、具名平台skip、首失及最终证据以工位报告为准。
+测试有真实ObjectStore暂存/复读/调用方提交、实际压缩边界（完整 gzip 用 64 MiB 探针 + RawInput 覆盖 ObjectStore.MAX_BYTES）、512 MiB展开边界、4096条目、ratio100等号、CRC/可选头CRC/尾随/截断、库自动处理前的扩展拒绝、路径规范化与各目标OS别名、真实流的故障注入及关闭检查。Linux在已有JDK镜像内对候选源码重新编译，非root、只读根、无网络/端口、独立tmpfs运行；数量、具名平台skip、首失及最终证据以工位报告为准。

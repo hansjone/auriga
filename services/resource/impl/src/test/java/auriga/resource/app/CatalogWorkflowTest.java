@@ -1951,7 +1951,7 @@ class CatalogWorkflowTest {
                           "\"2\""));
             }
             var m = (ObjectNode) JSON.readTree(u.manifest);
-            ((ObjectNode) m.path("artifacts").get(0)).put("sizeBytes", 67108865);
+            ((ObjectNode) m.path("artifacts").get(0)).put("sizeBytes", 536870913);
             byte[] raw = m.toString().getBytes(StandardCharsets.UTF_8);
             assertError(
                 CommonErrors.VALIDATION_FAILED,
@@ -1993,15 +1993,17 @@ class CatalogWorkflowTest {
         }
       } else {
         var entry = new TarArchiveEntry("package/large.js");
-        entry.setSize(268435456L);
+        entry.setSize(536870913L);
         tar.putArchiveEntry(entry);
         byte[] noise = new byte[4 * 1024 * 1024];
         new Random(17).nextBytes(noise);
         tar.write(noise);
         byte[] zeros = new byte[65536];
-        for (long remaining = entry.getSize() - noise.length;
-            remaining > 0;
-            remaining -= zeros.length) tar.write(zeros);
+        for (long remaining = entry.getSize() - noise.length; remaining > 0; ) {
+          int n = (int) Math.min(remaining, zeros.length);
+          tar.write(zeros, 0, n);
+          remaining -= n;
+        }
         tar.closeArchiveEntry();
       }
     }
@@ -2044,7 +2046,7 @@ class CatalogWorkflowTest {
             }
             var oversized =
                 new InputStream() {
-                  long remaining = 67108865;
+                  long remaining = 536870913;
 
                   public int read() {
                     return remaining-- > 0 ? 0 : -1;

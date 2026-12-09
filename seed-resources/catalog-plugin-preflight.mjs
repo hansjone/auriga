@@ -6,7 +6,7 @@ import { validateArchive } from '../clients/dsh-plugin/src/resources/archive.js'
 import { parseStrictJson } from '../clients/dsh-plugin/src/resources/json.js';
 
 const recordSize = 512;
-const maxExpandedBytes = 256 * 1024 * 1024;
+const maxExpandedBytes = 512 * 1024 * 1024;
 const maxPackageJsonBytes = 1024 * 1024;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const npmName = /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/;

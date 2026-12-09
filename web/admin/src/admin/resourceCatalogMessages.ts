@@ -245,7 +245,7 @@ export const catalogMessages = {
     parse_skillFileInvalid:
       '技能仅允许 SKILL.md、根目录依赖清单（requirements.txt/pyproject.toml/package.json 等）、references/assets 文本文件及 scripts 下的 UTF-8 脚本：{path}',
     parse_sizeLimit:
-      '文件超过上传大小限制：{path}（插件 64 MiB，技能压缩包 5 MiB，正文 256 KiB，附件 2 MiB）。',
+      '文件超过上传大小限制：{path}（插件 512 MiB，技能压缩包 5 MiB，正文 256 KiB，附件 2 MiB）。',
     parse_expandedLimit: '解压内容过大或压缩比超过 100，请缩小内容后重试。',
     parse_entryLimit: '文件数量超限（插件最多 4096 项，技能最多 512 项）。',
     parse_metadataLimit: '插件内 package.json 元数据超限：{path}',
@@ -716,7 +716,7 @@ export const catalogMessages = {
     parse_skillFileInvalid:
       'Only SKILL.md, root dependency manifests (requirements.txt/pyproject.toml/package.json), text files under references/assets, and UTF-8 scripts under scripts/ are allowed: {path}',
     parse_sizeLimit:
-      'Upload size exceeded: {path} (plugin 64 MiB, skill archive 5 MiB, body 256 KiB, attachment 2 MiB).',
+      'Upload size exceeded: {path} (plugin 512 MiB, skill archive 5 MiB, body 256 KiB, attachment 2 MiB).',
     parse_expandedLimit:
       'Expanded content exceeds the size limit or 100:1 compression ratio.',
     parse_entryLimit: 'Too many entries (4096 for plugins; 512 for skills).',

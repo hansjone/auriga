@@ -409,7 +409,9 @@ public class ResourceRuntimeConfiguration {
   @Bean
   jakarta.servlet.MultipartConfigElement resourceMultipart(
       auriga.resource.web.ResourceMultipartDirectory directory) {
-    return new jakarta.servlet.MultipartConfigElement(directory.location(), 67108864, 67633152, 0);
+    // Plugin archives up to 512 MiB; leave 512 KiB for multipart framing/metadata.
+    return new jakarta.servlet.MultipartConfigElement(
+        directory.location(), 536870912, 537395200, 0);
   }
 
   @Bean

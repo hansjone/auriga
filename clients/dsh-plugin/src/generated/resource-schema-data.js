@@ -845,7 +845,7 @@ export default {
           id: { $ref: '#/$defs/Name' },
           role: { type: 'string', const: 'payload' },
           digest: { $ref: './signatures.schema.json#/$defs/Digest' },
-          sizeBytes: { type: 'integer', minimum: 1, maximum: 67108864 },
+          sizeBytes: { type: 'integer', minimum: 1, maximum: 536870912 },
           mediaType: { type: 'string', const: 'application/gzip' },
           os: { type: 'string', const: 'any' },
           arch: { type: 'string', const: 'any' },

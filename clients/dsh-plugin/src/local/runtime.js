@@ -1299,7 +1299,7 @@ export async function createConnectRuntime({
               if (
                 data.toString('base64') !== event.data ||
                 data.length > 65536 ||
-                (bytes += data.length) > 67108864
+                (bytes += data.length) > 536870912
               )
                 throw new Error('common.validation_failed');
               if (!data.length) return;

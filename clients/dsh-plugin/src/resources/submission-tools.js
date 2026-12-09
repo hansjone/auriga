@@ -7,7 +7,9 @@ import { exact, refuse, uuid } from './trust.js';
 import documents from './schema-data.js';
 import { schemaValid } from './schema.js';
 
-const maxArchiveBytes = 64 * 1024 * 1024;
+const maxArchiveBytes = 512 * 1024 * 1024;
+/** Total bytes retained across prepare handles (one near-limit plugin at a time). */
+const maxRetainedBytes = 512 * 1024 * 1024;
 const handleTtl = 15 * 60 * 1000;
 const maxHandles = 8;
 const maxReviewReason = 1024;
@@ -357,7 +359,7 @@ export function installSubmissionTools(
             (bytes, row) => bytes + row.prepared.archive.length,
             archive.length,
           );
-          if (retained > maxArchiveBytes) return refuse('common.rate_limited');
+          if (retained > maxRetainedBytes) return refuse('common.rate_limited');
 
           // Best-effort lookup to detect upgrade mode against an existing owned package.
           /** @type {{packageId:string,latestVersion:string|null,latestState:string|null,publishedVersion:string|null,versionsComplete:boolean}|undefined} */

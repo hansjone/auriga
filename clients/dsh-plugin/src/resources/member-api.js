@@ -151,7 +151,7 @@ export function createMemberApi({
       await response.body?.cancel();
       return refuse('common.validation_failed');
     }
-    const data = await bytes(response, binary ? 67108864 : 2097152);
+    const data = await bytes(response, binary ? 536870912 : 2097152);
     check();
     if (binary) return data;
     const fields = new Map();
@@ -212,7 +212,7 @@ export function createMemberApi({
         !digest(version.digest) ||
         !counter(version.releaseSequence) ||
         !counter(version.sizeBytes) ||
-        version.sizeBytes > 67108864 ||
+        version.sizeBytes > 536870912 ||
         typeof version.version !== 'string'
       )
         return refuse('common.validation_failed');

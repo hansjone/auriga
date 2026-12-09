@@ -767,7 +767,7 @@ export class BusinessProxy {
         const chunk = await reader.read();
         if (chunk.done) break;
         size += chunk.value.length;
-        if (size > 67108864) throw new Error('download limit');
+        if (size > 536870912) throw new Error('download limit');
         for (let offset = 0; offset < chunk.value.length; offset += 65536) {
           this.streams.push(
             stream,
