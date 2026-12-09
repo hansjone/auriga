@@ -17,7 +17,13 @@ import { teamRuntimePeer } from './team-runtime-peer.js';
 import { openLedger } from '../src/network/host/ledger.js';
 import { createFileLedgerStore } from '../src/network/host/store.js';
 
-async function fixture(t, legacy = false, platformOrigin = '', desktop) {
+async function fixture(
+  t,
+  legacy = false,
+  platformOrigin = '',
+  desktop,
+  desktopStarting,
+) {
   const directory = await mkdtemp(join(tmpdir(), 'auriga-shell-runtime-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'private-content.txt'), 'private content');
@@ -38,6 +44,7 @@ async function fixture(t, legacy = false, platformOrigin = '', desktop) {
     ctx,
     connection,
     desktop,
+    desktopStarting,
   });
   t.after(() => runtime.close());
   const req = runtime.nativeRequest({ principal: { kind: 'owner' } });
@@ -126,17 +133,25 @@ test('required Desktop updates block broker business and credentials while shell
   const origin = 'https://example.com';
   const updater = await desktopUpdater({ origin });
   t.after(() => updater.close());
+  let initializing = true;
   const { runtime, connection, req } = await fixture(
     t,
     false,
     origin,
-    () => updater,
+    () => (initializing ? undefined : updater),
+    () => initializing,
   );
   const context = {
     kind: 'session',
     hostSessionId: 'session',
     expiresAt: new Date(Date.now() + 600000).toISOString(),
   };
+  assert.equal(runtime.status(req).loggedIn, true);
+  assert.equal(runtime.isReady(), false);
+  await assert.rejects(runtime.broker.register(context), {
+    code: 'common.unavailable',
+  });
+  initializing = false;
   const registered = await runtime.broker.register(context);
   await runtime.broker.call('UnifiedListResourcePackages', {
     limit: 10,

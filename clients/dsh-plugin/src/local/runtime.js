@@ -54,7 +54,7 @@ const refuse = (code = 'common.unavailable') => {
  * The encrypted legacy vault is used only for local state; old platform material
  * cannot be replayed. No import operation exists, so migration safely requires
  * a fresh shell login and removes only old authentication fields.
- * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,takeLocalUacEnvironment?:()=>()=>void,desktop?:()=>any}} options */
+ * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,takeLocalUacEnvironment?:()=>()=>void,desktop?:()=>any,desktopStarting?:()=>boolean}} options */
 export async function createConnectRuntime({
   config,
   directory,
@@ -67,6 +67,7 @@ export async function createConnectRuntime({
   localUac,
   takeLocalUacEnvironment,
   desktop,
+  desktopStarting,
 }) {
   config = Object.freeze({
     ...config,
@@ -172,6 +173,7 @@ export async function createConnectRuntime({
     validate: installed?.validate ?? (() => refuse()),
     stateFactory: installed?.stateFactory,
     checkBusinessAccess() {
+      if (desktopStarting?.()) return refuse('common.unavailable');
       if (desktop?.()?.status().required)
         return refuse('desktop.update_required');
     },
@@ -1157,6 +1159,7 @@ export async function createConnectRuntime({
       return (
         !!identity() &&
         communication === 'ready' &&
+        !desktopStarting?.() &&
         !desktop?.()?.status().required
       );
     },

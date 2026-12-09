@@ -357,11 +357,13 @@ export async function apply(ctx, config) {
           'auriga-dsh: member resource lifetime',
         );
         let desktopOrigin,
-          desktopGeneration = 0;
+          desktopGeneration = 0,
+          desktopStarting = false;
         const refreshDesktop = async (origin) => {
           if (profileOwner !== owner || origin === desktopOrigin) return;
           desktopOrigin = origin;
           const generation = ++desktopGeneration;
+          desktopStarting = true;
           desktop?.close();
           desktop = undefined;
           const updater = await desktopUpdater({
@@ -371,9 +373,10 @@ export async function apply(ctx, config) {
             logEvent('WARN', 'Desktop updater startup failed', {}, error);
             return desktopStartupFailure(error);
           });
-          if (profileOwner === owner && generation === desktopGeneration)
+          if (profileOwner === owner && generation === desktopGeneration) {
             desktop = updater;
-          else updater?.close();
+            desktopStarting = false;
+          } else updater?.close();
         };
         const attachResources = (runtime) => {
           void resources.attach(runtime).catch((error) => {
@@ -497,6 +500,7 @@ export async function apply(ctx, config) {
                     localUac: uac,
                     takeLocalUacEnvironment,
                     desktop: () => desktop,
+                    desktopStarting: () => desktopStarting,
                   });
                   if (!active()) return;
                   stage = 'attach_network';

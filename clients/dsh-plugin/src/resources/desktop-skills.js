@@ -6,7 +6,7 @@ import {
 import { commitMoves } from './file-commit.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -398,11 +398,60 @@ export function desktopSkills({ home, time = hostTime }) {
     if (!existsSync(active)) commitMoves([[backup, active]]);
     rmSync(swapFile);
   }
+  /** @param {any} who @param {any} target @param {string} installed
+   * @param {any} prior @param {ReturnType<typeof acquireHostLock>} lock */
+  function verifyLegacySkill(who, target, installed, prior, lock) {
+    const name = skillName(target),
+      key = packageKey(target);
+    /** @param {any} source @param {any} value */
+    function matches(source, value) {
+      const row = value?.installations.find(
+        (/** @type {any} */ item) =>
+          activeSkill(item) &&
+          skillName(item) === name &&
+          packageKey(item) === key,
+      );
+      if (!row) return false;
+      try {
+        checkTree(installed, skillFiles(tree(source, [row]), name));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (matches(who, prior)) return true;
+    const tenant = join(home, 'auriga/resources', who.tenantId);
+    assertLocalPath(tenant);
+    let scanned = 0;
+    for (const account of readdirSync(tenant, { withFileTypes: true })) {
+      if (++scanned > 8192) refuse('resource.storage_unavailable');
+      if (!account.isDirectory() || !uuid(account.name)) continue;
+      const accountPath = join(tenant, account.name);
+      assertLocalPath(accountPath);
+      for (const host of readdirSync(accountPath, { withFileTypes: true })) {
+        if (++scanned > 8192) refuse('resource.storage_unavailable');
+        if (scanned % 25 === 0) lock.renew?.();
+        if (!host.isDirectory() || !uuid(host.name)) continue;
+        const source = {
+          tenantId: who.tenantId,
+          ownerId: account.name,
+          hostId: host.name,
+        };
+        if (same(source, who)) continue;
+        try {
+          if (matches(source, ledger(source))) return true;
+        } catch {
+          // One unrelated ledger cannot prevent looking for verified ownership.
+        }
+      }
+    }
+    return false;
+  }
   /** Merge the selected names into a copy of the current view under the host lock.
    * The ownership record travels atomically with the directory it describes.
    * @param {any} who @param {any} value @param {any} tx @param {string} staging
-   * @param {string} merged @param {Map<string,Buffer>} expected @param {any} lock */
-  function mergeView(who, value, tx, staging, merged, expected, lock) {
+   * @param {string} merged @param {ReturnType<typeof acquireHostLock>} lock */
+  function mergeView(who, value, tx, staging, merged, lock) {
     assertLocalPath(active);
     assertLocalPath(merged);
     if (existsSync(merged)) rmSync(merged, { recursive: true });
@@ -426,24 +475,9 @@ export function desktopSkills({ home, time = hostTime }) {
       const installed = join(active, name);
       const enabling = activeSkill(row);
       if (!changes.has(name) && existsSync(installed) && owner !== key) {
-        if (owner) {
+        if (!owner) prior ??= priorLedger(who, tx.expectedLedgerRevision - 1);
+        if (owner || !verifyLegacySkill(who, row, installed, prior, lock)) {
           if (enabling) refuse('resource.state_conflict');
-          continue;
-        }
-        // Legacy views have no ownership record. Verify the existing bytes
-        // against either the same release or this account's previous version.
-        prior ??= priorLedger(who, tx.expectedLedgerRevision - 1);
-        const previous = prior?.installations.find(
-          (/** @type {any} */ old) =>
-            packageKey(old) === key && skillName(old) === name,
-        );
-        const known = previous ? tree(who, [previous]) : expected;
-        const files = skillFiles(known, name);
-        try {
-          if (!files.size) refuse('resource.state_conflict');
-          checkTree(installed, files);
-        } catch (error) {
-          if (enabling) throw error;
           continue;
         }
       }
@@ -455,14 +489,27 @@ export function desktopSkills({ home, time = hostTime }) {
     let copied = 0;
     /** @param {string} source @param {string} destination */
     function copy(source, destination) {
-      cpSync(source, destination, {
-        recursive: true,
-        filter(path) {
-          assertLocalPath(path);
-          if (++copied % 25 === 0) lock.renew?.();
-          return true;
-        },
-      });
+      assertLocalPath(source);
+      if (++copied % 25 === 0) lock.renew?.();
+      const stat = lstatSync(source);
+      if (stat.isDirectory()) {
+        mkdirSync(destination);
+        for (const name of readdirSync(source))
+          copy(join(source, name), join(destination, name));
+        if (process.platform === 'win32') return;
+      } else {
+        if (!stat.isFile()) refuse('resource.storage_unavailable');
+        copyFileSync(source, destination);
+      }
+      const fd = openSync(
+        destination,
+        process.platform === 'win32' ? 'r+' : 'r',
+      );
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
     }
     for (const name of readdirSync(active))
       if (name !== ownershipFile && !changes.has(name))
@@ -695,52 +742,73 @@ export function desktopSkills({ home, time = hostTime }) {
       durableJson(file, { ...tx, phase: 'rolled_back' });
     }
   }
-  /** Collect only proven unmodified owned backups after a committed transaction. Conflicts are retained.
-   * @param {any} who @param {any} keep @param {{check:()=>void}} lock */
-  function collectViews(who, keep, lock) {
+  /** @param {string} before @param {string} after @param {()=>void} renew */
+  function unchangedEntry(before, after, renew) {
+    assertLocalPath(before);
+    assertLocalPath(after);
+    if (!existsSync(after)) return false;
+    renew();
+    const old = lstatSync(before),
+      next = lstatSync(after);
+    if (old.isFile() && next.isFile())
+      return (
+        old.size === next.size &&
+        readFileSync(before).equals(readFileSync(after))
+      );
+    if (!old.isDirectory() || !next.isDirectory()) return false;
+    const names = readdirSync(before);
+    if (names.length !== readdirSync(after).length) return false;
+    return names.every((name) =>
+      unchangedEntry(join(before, name), join(after, name), renew),
+    );
+  }
+  /** Remove proven duplicate entries while retaining unique changes to replaced skills.
+   * @param {any} who @param {ReturnType<typeof acquireHostLock>} lock */
+  function collectViews(who, lock) {
     const dir = root(who),
-      cacheDir = join(dir, 'cache'),
-      history = [];
-    for (const name of readdirSync(cacheDir)) {
-      if (!/^[a-f0-9]{64}$/.test(name)) continue;
-      const entry = inspectCacheJson(name, join(cacheDir, name, 'bytes'), who);
-      if (entry?.kind === 'ledger') history.push(entry.value);
-    }
-    for (const name of readdirSync(join(dir, 'transactions'))) {
-      const tx = record(
-        join(dir, 'transactions', name),
-        'UnifiedTransactionFile',
-      );
-      if (
-        tx.phase !== 'committed' ||
-        !['install', 'remove'].includes(tx.operation) ||
-        tx.transactionId === keep.transactionId
-      )
-        continue;
-      const backup = join(
-        dir,
-        'staging',
-        tx.operation === 'install'
-          ? previousId(tx.transactionId)
-          : tx.transactionId,
-      );
+      transactions = join(dir, 'transactions');
+    let checked = 0;
+    const renew = () => {
+      if (++checked % 25 === 0) lock.renew?.();
+    };
+    for (const name of readdirSync(transactions)) {
+      const tx = record(join(transactions, name), 'UnifiedTransactionFile');
+      if (tx.phase !== 'committed' || tx.operation !== 'install') continue;
+      const backup = join(dir, 'staging', previousId(tx.transactionId));
       assertLocalPath(backup);
       if (!existsSync(backup)) continue;
-      const prior = history.find(
-        (v) =>
-          v.revision ===
-          tx.expectedLedgerRevision - (tx.operation === 'install' ? 1 : 0),
-      );
-      if (!prior) continue;
-      let unchanged = true;
+      const prior = priorLedger(who, tx.expectedLedgerRevision - 1);
+      /** @type {Map<string,Buffer>} */ let expected = new Map();
       try {
-        checkTree(backup, tree(who, prior.installations));
+        if (prior) expected = tree(who, prior.installations);
       } catch {
-        unchanged = false;
+        // An unavailable cache leaves only the copy in the active view as proof.
+      }
+      for (const entry of readdirSync(backup)) {
+        if (entry === ownershipFile) continue;
+        const path = join(backup, entry);
+        let duplicate = false;
+        try {
+          duplicate = unchangedEntry(path, join(active, entry), renew);
+          if (!duplicate) {
+            const files = skillFiles(expected, entry);
+            if (files.size) {
+              checkTree(path, files);
+              duplicate = true;
+            }
+          }
+        } catch {
+          // Leave entries with unverifiable bytes for manual recovery.
+        }
+        if (duplicate) {
+          lock.check();
+          rmSync(path, { recursive: true });
+        }
       }
       lock.check();
-      if (unchanged) rmSync(backup, { recursive: true });
-      else {
+      if (readdirSync(backup).every((entry) => entry === ownershipFile)) {
+        rmSync(backup, { recursive: true });
+      } else {
         const parent = join(dir, 'staging', randomUUID());
         mkdirSync(parent);
         commitMoves([[backup, join(parent, 'conflict-view')]]);
@@ -1177,7 +1245,7 @@ export function desktopSkills({ home, time = hostTime }) {
               commitMoves([[backup, active]]);
             }
             mkdirSync(active, { recursive: true });
-            mergeView(who, value, tx, staging, merged, expected, lock);
+            mergeView(who, value, tx, staging, merged, lock);
             lock.check();
             durableJson(swapFile, {
               ...identity(who),
@@ -1259,7 +1327,7 @@ export function desktopSkills({ home, time = hostTime }) {
           { ...tx, phase: 'committed' },
         );
         if (existsSync(staging)) rmSync(staging, { recursive: true });
-        collectViews(who, tx, lock);
+        collectViews(who, lock);
         return value;
       });
     },

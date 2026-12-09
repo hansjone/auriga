@@ -9,6 +9,7 @@ import {
   mkdirSync,
   renameSync,
   readdirSync,
+  rmSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { catalogService } from './broker-fixture.js';
@@ -669,6 +670,9 @@ test('empty account selections preserve native installations and a new account c
     'preserve the installed file including local edits',
   );
 
+  const replaced = join(first.active, 'another-skill/SKILL.md');
+  writeFileSync(replaced, 'retain this edit after removal');
+
   // An explicit cloud removal changes the named skill only.
   const row = next.getRow();
   next.setRow({
@@ -689,6 +693,38 @@ test('empty account selections preserve native installations and a new account c
   assert.equal(
     readFileSync(file, 'utf8'),
     'preserve the installed file including local edits',
+  );
+  const staging = join(next.directory, 'staging');
+  const conflicts = readdirSync(staging).filter((name) =>
+    existsSync(join(staging, name, 'conflict-view')),
+  );
+  assert.equal(conflicts.length, 1);
+  const preserved = join(staging, conflicts[0], 'conflict-view');
+  assert.equal(existsSync(join(preserved, 'example')), false);
+  assert.equal(
+    readFileSync(join(preserved, 'another-skill/SKILL.md'), 'utf8'),
+    'retain this edit after removal',
+  );
+});
+
+test('a second account can update a legacy installation of the same package', async (t) => {
+  const first = catalogFixture(t);
+  await service(first).apply(action(first));
+  rmSync(join(first.active, '.auriga-installations.json'));
+  const next = catalogFixture(t, undefined, {
+    home: first.home,
+    ownerId: '019a0000-0000-7000-8000-000000000099',
+    versionId: '019a0000-0000-7000-8000-000000000020',
+    version: '2.0.0',
+    files: { 'references/new.md': 'added in version two' },
+  });
+  assert.equal(
+    (await service(next).apply(action(next))).installation.state,
+    'applied',
+  );
+  assert.equal(
+    readFileSync(join(next.active, 'example/references/new.md'), 'utf8'),
+    'added in version two',
   );
 });
 
