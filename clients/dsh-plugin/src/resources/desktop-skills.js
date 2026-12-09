@@ -762,9 +762,9 @@ export function desktopSkills({ home, time = hostTime }) {
       unchangedEntry(join(before, name), join(after, name), renew),
     );
   }
-  /** Remove proven duplicate entries while retaining unique changes to replaced skills.
-   * @param {any} who @param {ReturnType<typeof acquireHostLock>} lock */
-  function collectViews(who, lock) {
+  /** Remove proven duplicate entries from older backups and retain unique edits.
+   * @param {any} who @param {string} keep @param {ReturnType<typeof acquireHostLock>} lock */
+  function collectViews(who, keep, lock) {
     const dir = root(who),
       transactions = join(dir, 'transactions');
     let checked = 0;
@@ -773,7 +773,12 @@ export function desktopSkills({ home, time = hostTime }) {
     };
     for (const name of readdirSync(transactions)) {
       const tx = record(join(transactions, name), 'UnifiedTransactionFile');
-      if (tx.phase !== 'committed' || tx.operation !== 'install') continue;
+      if (
+        tx.phase !== 'committed' ||
+        tx.operation !== 'install' ||
+        tx.transactionId === keep
+      )
+        continue;
       const backup = join(dir, 'staging', previousId(tx.transactionId));
       assertLocalPath(backup);
       if (!existsSync(backup)) continue;
@@ -1327,7 +1332,7 @@ export function desktopSkills({ home, time = hostTime }) {
           { ...tx, phase: 'committed' },
         );
         if (existsSync(staging)) rmSync(staging, { recursive: true });
-        collectViews(who, lock);
+        collectViews(who, tx.transactionId, lock);
         return value;
       });
     },

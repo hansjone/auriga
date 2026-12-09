@@ -694,6 +694,12 @@ test('empty account selections preserve native installations and a new account c
     readFileSync(file, 'utf8'),
     'preserve the installed file including local edits',
   );
+  await changed.apply({
+    ...action(next),
+    action: 'enable',
+    revision: next.getRow().installationRevision,
+    key: 'enable-after-removal',
+  });
   const staging = join(next.directory, 'staging');
   const conflicts = readdirSync(staging).filter((name) =>
     existsSync(join(staging, name, 'conflict-view')),
