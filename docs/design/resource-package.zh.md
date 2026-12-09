@@ -38,7 +38,7 @@ JSON Schema草案在 `contracts/resource/package.schema.json`，根引用Manifes
 
 ### 校验和预算
 
-清单最多256 KiB、32个制品、8条runtime需求、32个工具/域名声明。每制品最多512 MiB，单次上传总量最多1 GiB。通用归档解压最多2 GiB、20000条目、压缩比100、深度16。插件沿用原64 MiB压缩/256 MiB解压/4096条目更小上限，skill沿专项上限。接收与解压流式累计预算。
+清单最多256 KiB、32个制品、8条runtime需求、32个工具/域名声明。每制品最多512 MiB，单次上传总量最多1 GiB。通用归档解压最多2 GiB、20000条目、压缩比100、深度16。插件归档上限为512 MiB压缩/512 MiB解压/4096条目（与单制品上限对齐，便于内嵌本地 ASR 模型等大文件），skill沿专项上限。接收与解压流式累计预算。
 
 归档拒绝绝对路径、点段、链接、设备、重复条目、Windows保留名、尾点空格、大小写和Unicode规范化碰撞。二进制工具只给声明入口执行权限。JSON清单拒绝重复键、无效UTF-8和未知字段。服务端还须校验artifact id唯一、平台目标唯一、入口存在、版本一致、引用角色匹配、runtime范围可解析和实际兼容性。清单的工具/数据/网络声明须经过独立授权才转为可用权限。
 
@@ -139,7 +139,7 @@ workspace 对所有已分配实例对账，包括空资源的新实例。创建�
 
 plugin 段含 packageName（保留 npm 原名，含 `@scope/name`）和 dshVersionRange。目录 name 与 npm 名分离，version 为严格 SemVer。唯一 payload 是 `npm pack`/`pnpm pack` 产出的 .tgz，mediaType=application/gzip、os/arch=any。归档必须包含 `package/package.json`，其 name/version 精确匹配 plugin.packageName/manifest.version；如有 engines.dsh，须与 dshVersionRange 一致。
 
-压缩上限64 MiB、解压256 MiB、4096条目、压缩比100，沿安全路径、规范化碰撞和流式预算规则；拒绝穿越、符号/硬链接、设备和重复条目。不执行 npm 或安装脚本，仅接受 POSIX ustar，不接受 PAX/GNU 扩展头与 sparse 条目，打包方须使用此子集。格式错误返回 common.validation_failed，附 archiveFormat=POSIX ustar 和 unsupportedExtensions=[PAX,GNU,sparse]。服务端与客户端以此节为归档规则说明。任意层级 package.json 不得声明非空 scripts，依赖及 optionalDependencies 必须列入 bundledDependencies/bundleDependencies（或 true）且在同层 node_modules/<dep>/package.json 实际存在。peerDependencies 仅允许 @deepseek-ai/dsh 或 @deepseek-ai/dsh-*。package.json 每份最多1 MiB，所有捕获元数据合计最多16 MiB且最多512份，在分配捕获缓冲前累计检查；此限制避免完整解压预算被元数据常驻内存占满。服务端另拒绝任意层级 binding.gyp（文件名忽略大小写）、gypfile 及 pnpm.onlyBuiltDependencies/allowBuilds/onlyBuiltDependenciesFile/dangerouslyAllowAllBuilds 构建声明。根 dsh.bundle.patch 必须是归档内实际存在的安全相对文件，npm 包名和作用域禁止以 . 或 _ 开头。插件包含可执行代码，最低 R2；R2/R3 至少两名不同非作者且含一名当前仍具安全审核资格者，发布重新核对，作者不得自审自发。
+压缩上限512 MiB、解压512 MiB、4096条目、压缩比100，沿安全路径、规范化碰撞和流式预算规则；拒绝穿越、符号/硬链接、设备和重复条目。不执行 npm 或安装脚本，仅接受 POSIX ustar，不接受 PAX/GNU 扩展头与 sparse 条目，打包方须使用此子集。格式错误返回 common.validation_failed，附 archiveFormat=POSIX ustar 和 unsupportedExtensions=[PAX,GNU,sparse]。服务端与客户端以此节为归档规则说明。任意层级 package.json 不得声明非空 scripts，依赖及 optionalDependencies 必须列入 bundledDependencies/bundleDependencies（或 true）且在同层 node_modules/<dep>/package.json 实际存在。peerDependencies 仅允许 @deepseek-ai/dsh 或 @deepseek-ai/dsh-*。package.json 每份最多1 MiB，所有捕获元数据合计最多16 MiB且最多512份，在分配捕获缓冲前累计检查；此限制避免完整解压预算被元数据常驻内存占满。服务端另拒绝任意层级 binding.gyp（文件名忽略大小写）、gypfile 及 pnpm.onlyBuiltDependencies/allowBuilds/onlyBuiltDependenciesFile/dangerouslyAllowAllBuilds 构建声明。根 dsh.bundle.patch 必须是归档内实际存在的安全相对文件，npm 包名和作用域禁止以 . 或 _ 开头。插件包含可执行代码，最低 R2；R2/R3 至少两名不同非作者且含一名当前仍具安全审核资格者，发布重新核对，作者不得自审自发。
 
 ### v2 签名与成员/云端安装
 

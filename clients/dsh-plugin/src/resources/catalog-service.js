@@ -1288,7 +1288,7 @@ export function catalogService(options) {
       refuse('common.validation_failed');
     const bytes = Buffer.from(JSON.stringify(input.manifest));
     const { kind, name, version, artifacts } = parseStrictJson(bytes, true);
-    if (bytes.length > 262144 || bytes.length + input.archive.length > 67108864)
+    if (bytes.length > 262144 || bytes.length + input.archive.length > 536870912)
       refuse('common.validation_failed');
     const { key, reason, packageId, changeNotes } = input;
     const manifestDigest = sha(bytes);

@@ -71,7 +71,7 @@ export async function openResourceGate(store) {
         !(wire instanceof Uint8Array) ||
         wire.byteLength > 65536 ||
         !(archive instanceof Uint8Array) ||
-        archive.byteLength > 67108864
+        archive.byteLength > 536870912
       )
         return Promise.reject(
           Object.assign(new Error('resource.signature_invalid'), {

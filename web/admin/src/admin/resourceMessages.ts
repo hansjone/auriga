@@ -24,7 +24,7 @@ export const resourceZh = {
   marketContinue: '继续确认原请求',
   marketVerify: '重新验证身份',
   marketUpload: '上传本人插件版本',
-  marketArchive: '完整 gzip 归档（最多 64 MiB）',
+  marketArchive: '完整 gzip 归档（最多 512 MiB）',
   marketUploadInvalid: '请选择归档并填写版本及 SHA-256 摘要。',
   marketRange: 'DSH 版本范围',
   marketSubmit: '送审已上传版本',
@@ -269,7 +269,7 @@ export const resourceEn = {
   marketContinue: 'Continue original request',
   marketVerify: 'Verify identity again',
   marketUpload: 'Upload your plugin version',
-  marketArchive: 'Complete gzip archive (up to 64 MiB)',
+  marketArchive: 'Complete gzip archive (up to 512 MiB)',
   marketUploadInvalid:
     'Choose an archive and enter a version and SHA-256 digest.',
   marketRange: 'DSH version range',

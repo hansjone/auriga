@@ -119,7 +119,7 @@ defs.ShellAuthUploadReference = obj({
     type: 'integer',
     format: 'int64',
     minimum: 0,
-    maximum: 67108864,
+    maximum: 536870912,
   },
   sha256: digest,
 });
@@ -367,7 +367,7 @@ for (const [operation, input, output] of [
         type: 'integer',
         format: 'int64',
         minimum: 0,
-        maximum: 67108864,
+        maximum: 536870912,
       },
       sha256: digest,
       mediaType: {

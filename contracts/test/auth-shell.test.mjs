@@ -1022,7 +1022,7 @@ test('upload uses bounded base64 chunks and validated references instead of bina
     'ShellAuthInput_upload_open',
   );
   const input = {
-    sizeBytes: 67108864,
+    sizeBytes: 536870912,
     sha256: 'a'.repeat(64),
     mediaType: 'application/octet-stream',
   };

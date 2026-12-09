@@ -193,7 +193,7 @@ export function verifyResourceArchive(
     if (
       !(archive instanceof Uint8Array) ||
       !counter(expected.sizeBytes) ||
-      expected.sizeBytes > 67108864 ||
+      expected.sizeBytes > 536870912 ||
       archive.byteLength !== expected.sizeBytes ||
       'sha256:' + createHash('sha256').update(archive).digest('hex') !==
         s.digest

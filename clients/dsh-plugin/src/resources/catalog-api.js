@@ -322,7 +322,7 @@ export function catalogApi({
           },
           etag: '"' + row.installationRevision + '"',
           binary: true,
-          max: row.resource.identity.kind === 'plugin' ? 67108864 : 5242880,
+          max: row.resource.identity.kind === 'plugin' ? 536870912 : 5242880,
         });
         artifacts.push(/** @type {Buffer} */ (value));
       }

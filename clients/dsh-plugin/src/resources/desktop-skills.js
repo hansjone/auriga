@@ -243,7 +243,7 @@ export function desktopSkills({ home, time = hostTime }) {
     const file = join(root(who), 'cache', digest.slice(7), 'bytes');
     assertLocalPath(file);
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 67108864)
+    if (!stat.isFile() || stat.size > 536870912)
       refuse('resource.storage_unavailable');
     const bytes = readFileSync(file);
     if (sha(bytes) !== digest) refuse('resource.digest_mismatch');

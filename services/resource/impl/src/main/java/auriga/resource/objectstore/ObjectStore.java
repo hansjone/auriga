@@ -7,7 +7,8 @@ import java.util.UUID;
  * Internal raw-byte port. Callers must separately authorize and validate archives before commit.
  */
 public interface ObjectStore extends AutoCloseable {
-  long MAX_BYTES = 64L * 1024 * 1024;
+  /** Staged object ceiling; plugin archives may use the full budget (512 MiB). */
+  long MAX_BYTES = 512L * 1024 * 1024;
 
   record StageId(UUID value) {}
 

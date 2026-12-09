@@ -12,9 +12,9 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
  * package.json files are buffered in memory (never full 256MB payloads).
  * @param {Uint8Array} archive @param {{name:string,version:string}} expected */
 export async function validateArchive(archive, expected) {
-  if (!archive.byteLength || archive.byteLength > 67108864)
+  if (!archive.byteLength || archive.byteLength > 536870912)
     fail('archive_invalid_format');
-  const maxBytes = Math.min(268435456, archive.byteLength * 100);
+  const maxBytes = Math.min(536870912, archive.byteLength * 100);
   /** @type {Set<string>} */ const fileNames = new Set();
   /** @type {Map<string,Buffer>} */ const pkgFiles = new Map();
   const paths = new Set();

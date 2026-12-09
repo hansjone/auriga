@@ -50,7 +50,7 @@ async function archiveFiles(bytes) {
     b.subarray(0, b.indexOf(0) < 0 ? b.length : b.indexOf(0)).toString('utf8');
   for await (const chunk of Readable.from([bytes]).pipe(createGunzip())) {
     total += chunk.length;
-    if (total > 268435456 || total > bytes.length * 100) fail();
+    if (total > 536870912 || total > bytes.length * 100) fail();
     pending = Buffer.concat([pending, chunk]);
     while (pending.length) {
       if (ended) {
@@ -332,7 +332,7 @@ export function createDedicatedPreparation({
       const directory = files.realpathSync(p.profile + '/node_modules/' + name);
       if (!inside(files.realpathSync(p.profile + '/node_modules'), directory))
         fail();
-      const archive = read(row.artifactFile, 67108864);
+      const archive = read(row.artifactFile, 536870912);
       if (sha(archive) !== row.artifactDigest) fail();
       const expected = await archiveFiles(archive);
       const actual = new Set();
@@ -353,7 +353,7 @@ export function createDedicatedPreparation({
             if (!info.isFile() || info.isSymbolicLink() || actual.size >= 16384)
               fail();
             const proof = expected.get(key),
-              actualProof = fingerprint(file, 268435456);
+              actualProof = fingerprint(file, 536870912);
             if (
               !proof ||
               proof.size !== actualProof.size ||
@@ -480,7 +480,7 @@ export function createDedicatedPreparation({
       home: p.home,
     });
     for (const file of controls) {
-      const actual = fingerprint(file.path, 268435456);
+      const actual = fingerprint(file.path, 536870912);
       if (actual.size !== file.size || actual.digest !== file.digest) fail();
     }
     if (

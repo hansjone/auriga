@@ -108,7 +108,7 @@ resource 服务需要以下配置。
 - `AURIGA_RESOURCE_DESKTOP_PUBLIC_KEY_FILE=/run/auriga/desktop-public.pem`，与 CI 构建相同的发行公钥，只读挂载。
 - `AURIGA_RESOURCE_DESKTOP_PUBLISHER_TENANT_ID=<发行管理员租户UUID>`，固定公开发行来源。仅该租户内具有发布权限的管理会话可以管理，匿名请求无需选择租户。
 
-卷须支持 OS 文件锁和原子 rename。插件市场对象存储上限为 64 MiB，Desktop 使用独立卷存放大包。发行卷与 resource 数据库须纳入备份。反向代理允许上传实际包大小，产品上限 4 GiB，并设置足够超时。签名清单放在 base64url `X-Desktop-Manifest` 头中，代理和服务端头上限至少 44 KiB。
+卷须支持 OS 文件锁和原子 rename。插件市场对象存储上限为 512 MiB，Desktop 使用独立卷存放大包。发行卷与 resource 数据库须纳入备份。反向代理允许上传实际包大小，产品上限 4 GiB，并设置足够超时。签名清单放在 base64url `X-Desktop-Manifest` 头中，代理和服务端头上限至少 44 KiB。
 
 管理台进入“运维 → 客户端版本” `/ops/desktop`，完成近期身份验证，选择签名清单和 EXE 发布。管理操作要求有效 ADMIN 会话、`resource.versions.publish` 和 step-up。平台验证签名、有效期、SHA、大小、版本和序号后发布。
 

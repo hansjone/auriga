@@ -291,7 +291,7 @@ export class Streams {
     if (
       [...this.uploads.values()].reduce((total, u) => total + u.sizeBytes, 0) +
         input.sizeBytes >
-      67108864
+      536870912
     )
       throw fault('common.rate_limited');
     const stream = this.create(context, owner, () => {}, true),

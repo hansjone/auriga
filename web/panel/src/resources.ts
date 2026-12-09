@@ -183,7 +183,7 @@ export function isVersion(value: unknown): value is ResourceVersion {
     typeof value.digest === 'string' &&
     /^sha256:[0-9a-f]{64}$/.test(value.digest) &&
     revision(value.sizeBytes) &&
-    Number(value.sizeBytes) <= 67108864 &&
+    Number(value.sizeBytes) <= 536870912 &&
     value.mediaType === 'application/gzip' &&
     revision(value.revision) &&
     oneOf(value.state, [

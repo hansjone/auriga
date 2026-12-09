@@ -126,7 +126,7 @@ export function createDedicatedPoolLauncher({
   };
   const fingerprint = (file) => {
     const before = files.lstatSync(file);
-    if (!before.isFile() || before.isSymbolicLink() || before.size > 268435456)
+    if (!before.isFile() || before.isSymbolicLink() || before.size > 536870912)
       fail();
     const fd = files.openSync(
       file,
@@ -146,7 +146,7 @@ export function createDedicatedPoolLauncher({
         n;
       while ((n = files.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
         size += n;
-        if (size > 268435456) fail();
+        if (size > 536870912) fail();
         hash.update(chunk.subarray(0, n));
       }
       return { size, digest: 'sha256:' + hash.digest('hex') };

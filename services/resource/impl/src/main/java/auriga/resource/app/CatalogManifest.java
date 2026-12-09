@@ -52,7 +52,7 @@ public final class CatalogManifest {
           || !a.path("os").asString().equals("any")
           || !a.path("arch").asString().equals("any")
           || !a.path("mediaType").asString().equals("application/gzip")
-          || a.path("sizeBytes").asLong() > (plugin ? 67108864 : 5242880)) throw invalid();
+          || a.path("sizeBytes").asLong() > (plugin ? 536870912 : 5242880)) throw invalid();
     // Validate npm-style bounded comparisons; no unresolved or arbitrary expressions.
     range(text(m.path(plugin ? "plugin" : "skill"), "dshVersionRange", 128));
     return m;

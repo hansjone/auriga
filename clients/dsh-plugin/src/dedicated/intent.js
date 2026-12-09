@@ -172,7 +172,7 @@ export function readIntent(
     seen.add(row.resourceId);
     row.artifactBytes = safeInteger(row.artifactBytes, 1);
     row.installationRevision = safeInteger(row.installationRevision, 1);
-    if (row.artifactBytes > 67108864) fail('common.validation_failed');
+    if (row.artifactBytes > 536870912) fail('common.validation_failed');
     const match = value.view.resources.filter(
       (resource) => resource.resourceId === row.resourceId,
     );
@@ -219,7 +219,7 @@ export async function loadResources(intent, artifactRoot = RESOURCE_ROOT) {
     );
     const bytes = readOwnedFile(
       artifactFile,
-      manifest.kind === 'skill' ? 5242880 : 67108864,
+      manifest.kind === 'skill' ? 5242880 : 536870912,
       artifactRoot,
     );
     if (bytes.length !== row.artifactBytes || sha(bytes) !== row.artifactDigest)

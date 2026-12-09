@@ -7,8 +7,8 @@ import { excluded, invalid, safePath } from './submission-files.js';
 import { encodeUstar } from './ustar.js';
 
 const packageJsonLimit = 1048576;
-const tarLimit = 268435456;
-const compressedLimit = 67108864;
+const tarLimit = 536870912;
+const compressedLimit = 536870912;
 const packageNamePattern =
   /^(?:@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/;
 const nativeBuildFields = [
