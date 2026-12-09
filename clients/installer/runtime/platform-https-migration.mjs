@@ -26,7 +26,7 @@ import {
   MIGRATION_FILE,
   verifyMigrationPolicy,
 } from './platform-migration-policy.mjs';
-import { loadSiteTrust } from './platform-site-trust.mjs';
+import { desktopReleaseKey, loadSiteTrust } from './platform-site-trust.mjs';
 
 export const MIGRATION_JOURNAL = 'desktop-origin-migration.json';
 const profileFiles = {
@@ -108,10 +108,7 @@ function installedRelease(root, dir, dataHome) {
 }
 
 function signedMigration(dir, previous, envelope, now) {
-  const publicKey = optionalText(
-    join(previous, 'auriga', 'runtime', 'release-public-key.txt'),
-    4096,
-  );
+  const publicKey = desktopReleaseKey(previous);
   if (!publicKey)
     throw new Error('previous Desktop release has no signing key');
   const { bundleVersion: version } = optionalJson(
@@ -125,42 +122,48 @@ function signedMigration(dir, previous, envelope, now) {
   };
 }
 
-/** The launcher commits the receipt with the new binding, after HTTPS preflight.
- * Check it against the package that performed the cutover and its predecessor. */
+/** The launcher commits the signed policy with the binding after preflight.
+ * Later releases revalidate it with their installed key after old versions are pruned. */
 export function completedPlatformMigration(root, dir, dataHome, binding) {
   const receipt = binding.httpsMigration;
   if (
-    typeof receipt?.signature !== 'string' ||
+    typeof receipt?.policy?.signature !== 'string' ||
     !Number.isSafeInteger(receipt.completedAt) ||
     receipt.completedAt <= 0 ||
     typeof receipt.packageId !== 'string' ||
-    !validId.test(receipt.packageId) ||
-    typeof receipt.previousPackageId !== 'string' ||
-    !validId.test(receipt.previousPackageId) ||
-    receipt.packageId === receipt.previousPackageId
+    !validId.test(receipt.packageId)
   )
     return undefined;
   if (resolve(dirname(dir)) !== resolve(root, 'versions')) return undefined;
   try {
     const state = installedRelease(root, dir, dataHome);
-    if (
-      !state ||
-      (state.current === receipt.packageId &&
-        state.previous !== receipt.previousPackageId)
-    )
-      return undefined;
-    const migrated = join(root, 'versions', receipt.packageId);
-    const previous = join(root, 'versions', receipt.previousPackageId);
-    const envelope = readMigrationPolicy(migrated);
-    if (!envelope || envelope.signature !== receipt.signature) return undefined;
+    if (!state) return undefined;
     // Expiry fences new cutovers. A committed cutover survives a restart after
     // the authorization window has closed.
-    const { policy } = signedMigration(
-      migrated,
-      previous,
-      envelope,
-      receipt.completedAt,
-    );
+    let policy;
+    if (state.current === receipt.packageId) {
+      const envelope = readMigrationPolicy(dir);
+      if (
+        !validId.test(state.previous ?? '') ||
+        state.previous === state.current ||
+        envelope?.signature !== receipt.policy.signature
+      )
+        return undefined;
+      ({ policy } = signedMigration(
+        dir,
+        join(root, 'versions', state.previous),
+        envelope,
+        receipt.completedAt,
+      ));
+    } else {
+      // The committing launcher checked the exact version. The original signed
+      // policy remains verifiable after a subsequent release prunes that package.
+      policy = verifyMigrationPolicy(receipt.policy, {
+        publicKey: desktopReleaseKey(dir),
+        version: receipt.policy.version,
+        now: receipt.completedAt,
+      });
+    }
     if (binding.origin === policy.to)
       return { from: policy.from, to: policy.to };
   } catch {
@@ -455,10 +458,9 @@ export async function migratePlatformBinding(dir, dataHome) {
         'Desktop HTTPS migration policy expired during preflight',
       );
     next.httpsMigration = {
-      signature: envelope.signature,
+      policy: envelope,
       completedAt,
       packageId: state.current,
-      previousPackageId: state.previous,
     };
     const journal = join(root, MIGRATION_JOURNAL);
     journalStarted = true;

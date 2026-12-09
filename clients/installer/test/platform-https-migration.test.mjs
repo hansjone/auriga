@@ -12,6 +12,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -286,10 +287,9 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     issuer: to,
     clientId: 'custom-client',
     httpsMigration: {
-      signature: envelope.signature,
+      policy: envelope,
       completedAt: binding.httpsMigration.completedAt,
       packageId: 'candidate',
-      previousPackageId: 'previous',
     },
   });
   assert.deepEqual(committed(), { from, to });
@@ -310,12 +310,29 @@ test('signed site trust lets migration succeed without system trust', async (t) 
   const stateFile = join(f.root, 'install.json');
   const state = f.get(stateFile);
   const nextDir = join(f.root, 'versions', 'later');
-  mkdirSync(nextDir);
+  const nextRuntime = join(nextDir, 'auriga', 'runtime');
+  mkdirSync(nextRuntime, { recursive: true });
+  const nextKey = join(nextRuntime, 'release-public-key.txt');
+  writeFileSync(nextKey, encode(signing.publicKey));
+  // The installer keeps only the active and previous releases. This also
+  // covers a later update where the original migration package was pruned.
+  const original = join(f.root, 'versions', state.previous);
+  const savedOriginal = join(f.root, 'saved-original');
+  const savedCandidate = join(f.root, 'saved-candidate');
+  renameSync(original, savedOriginal);
+  renameSync(f.dir, savedCandidate);
   f.json(stateFile, { ...state, current: 'later', previous: state.current });
   assert.deepEqual(
     completedPlatformMigration(f.root, nextDir, f.dataHome, binding),
     { from, to },
   );
+  writeFileSync(nextKey, encode(wrongSigning.publicKey));
+  assert.equal(
+    completedPlatformMigration(f.root, nextDir, f.dataHome, binding),
+    undefined,
+  );
+  renameSync(savedOriginal, original);
+  renameSync(savedCandidate, f.dir);
   f.json(stateFile, state);
   clock.mock.restore();
   f.json(f.bindingFile, {
@@ -331,7 +348,7 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     ...binding,
     httpsMigration: {
       ...binding.httpsMigration,
-      signature: f.get(join(runtime, MIGRATION_FILE)).signature,
+      policy: f.get(join(runtime, MIGRATION_FILE)),
     },
   });
   assert.equal(committed(), undefined);
