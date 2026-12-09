@@ -878,15 +878,25 @@ export class DesktopCatalog {
     );
   }
 
-  /** Fingerprint for SkillPanel view sync so progress labels refresh in place. */
+  /**
+   * Tracking/queue fingerprint for SkillPanel remounts (Install↔Installing).
+   * Phase/attempt stay out so progress text can update in place.
+   */
+  get pluginTrackingKey() {
+    const op = this.pluginOperation;
+    return [
+      [...this.pendingPlugins.keys()].sort().join(','),
+      op?.packageId ?? '',
+      [...(op?.queued ?? [])].sort().join(','),
+    ].join('|');
+  }
+
+  /** Full progress fingerprint including phase/attempt (diagnostics / tests). */
   get pluginProgressKey() {
     const op = this.pluginOperation;
-    const pending = [...this.pendingPlugins.keys()].sort().join(',');
     return [
-      pending,
-      op?.packageId ?? '',
+      this.pluginTrackingKey,
       op?.phase ?? '',
-      (op?.queued ?? []).join(','),
       op?.attempt ? `${op.attempt.index}/${op.attempt.total}` : '',
     ].join('|');
   }

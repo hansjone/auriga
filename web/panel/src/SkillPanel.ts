@@ -314,8 +314,8 @@ export class SkillPanel {
     const snapshot = desktop.snapshot;
     // Snapshots and version pages are replaced, not mutated. A progress tick
     // need not serialize every resource and every previously opened detail.
-    // pluginOperation phase/attempt is intentionally omitted: progress ticks
-    // only need syncPluginProgress (called on both early-return and full render).
+    // Phase/attempt omitted so progress ticks only hit syncPluginProgress.
+    // Tracking/queue still remount cards so Install↔Installing stays accurate.
     const view = [
       snapshot,
       desktop.nativeInventory,
@@ -323,6 +323,7 @@ export class SkillPanel {
       this.selected && desktop.versions.get(this.selected.id),
       this.selected && desktop.versionFailure,
       desktop.pendingPluginResult,
+      desktop.pluginTrackingKey,
       desktop.mutating,
       desktop.stale,
       marketQueryKey(this.marketQuery()),
@@ -1065,10 +1066,15 @@ export class SkillPanel {
     return slot;
   }
 
-  /** Stable card markup for remount checks; progress is synced in place. */
+  /**
+   * Stable card markup for remount checks. Strip plugin progress slots only —
+   * skill restart controls also use `.resource-install-progress` and must remount.
+   */
   private cardMarkupWithoutProgress(card: HTMLElement) {
     const clone = card.cloneNode(true) as HTMLElement;
-    for (const slot of clone.querySelectorAll('.resource-install-progress')) {
+    for (const slot of clone.querySelectorAll(
+      '.resource-install-progress[data-package-id]',
+    )) {
       slot.remove();
     }
     return clone.outerHTML;

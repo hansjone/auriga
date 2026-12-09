@@ -3059,6 +3059,64 @@ it('updates plugin progress in place without remounting the card', async () => {
   expect(w.get('.resource-install-progress span').text()).toContain('2/2');
 });
 
+it('remounts a queued plugin card so Install becomes Installing', async () => {
+  const active = desktopFixture();
+  const waiting = {
+    ...active.pack,
+    id: id(20),
+    name: 'Queued plugin',
+    defaultVersionId: id(21),
+    market: {
+      authorId: id(3),
+      version: '1.0.0',
+      dshVersionRange: '^4.0.0',
+      description: 'Waiting in queue',
+      tags: [],
+      installationCount: 0,
+      starCount: 0,
+      starred: false,
+    },
+  };
+  const catalogSession = { ownerId: desktopOwner.ownerId };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.includes('catalog/packages?')) {
+      if (path.includes('kind=skill')) return json({ items: [], total: 0 });
+      return json({ items: [active.pack, waiting], total: 2 });
+    }
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [{ ...active.row, state: 'applied' }],
+        sharedAvailable: true,
+      });
+    return active.fetch(path, init);
+  });
+  const w = await render('plugin', fetch, { catalogSession });
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  const queuedSel = `.resource-card[data-package-id="${waiting.id}"]`;
+  expect(w.get(`${queuedSel} .resource-card-action`).text()).toBe('Install');
+  const live = (
+    AurigaTeamPanel as unknown as {
+      desktopCatalogs: WeakMap<object, DesktopCatalog>;
+    }
+  ).desktopCatalogs.get(catalogSession)!;
+  live.pluginOperation = {
+    packageId: active.pack.id,
+    versionId: active.pack.defaultVersionId!,
+    phase: 'downloading',
+    queued: [waiting.id],
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  const action = w.get(`${queuedSel} .resource-card-action`)
+    .element as HTMLButtonElement;
+  expect(action.textContent).toBe('Installing…');
+  expect(action.disabled).toBe(true);
+  expect(w.get(`${queuedSel} .resource-install-progress span`).text()).toBe(
+    'Queued for installation',
+  );
+});
+
 it.each([
   ['verification', 'signature_invalid', 'Verification failed'],
   ['download', 'platform_unreachable', 'Download failed'],
