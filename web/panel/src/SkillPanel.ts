@@ -314,6 +314,8 @@ export class SkillPanel {
     const snapshot = desktop.snapshot;
     // Snapshots and version pages are replaced, not mutated. A progress tick
     // need not serialize every resource and every previously opened detail.
+    // pluginOperation phase/attempt is intentionally omitted: progress ticks
+    // only need syncPluginProgress (called on both early-return and full render).
     const view = [
       snapshot,
       desktop.nativeInventory,
@@ -321,7 +323,6 @@ export class SkillPanel {
       this.selected && desktop.versions.get(this.selected.id),
       this.selected && desktop.versionFailure,
       desktop.pendingPluginResult,
-      desktop.pluginProgressKey,
       desktop.mutating,
       desktop.stale,
       marketQueryKey(this.marketQuery()),
@@ -1062,6 +1063,15 @@ export class SkillPanel {
     track.append(element('div', undefined, 'resource-install-progress-bar'));
     slot.append(track, element('span'));
     return slot;
+  }
+
+  /** Stable card markup for remount checks; progress is synced in place. */
+  private cardMarkupWithoutProgress(card: HTMLElement) {
+    const clone = card.cloneNode(true) as HTMLElement;
+    for (const slot of clone.querySelectorAll('.resource-install-progress')) {
+      slot.remove();
+    }
+    return clone.outerHTML;
   }
 
   private pluginInProgress(
@@ -5326,10 +5336,13 @@ export class SkillPanel {
             this.desktop?.pluginOperation?.queued?.includes(pack.id) ?? false,
           ]);
           const prevCard = preservedCards?.get(pack.id);
-          // Match cardKey only: progress slot starts hidden and sync mutates it,
-          // so outerHTML equality would remount on every attempt tick and steal focus.
+          // Progress slots start hidden and sync mutates label/visibility; ignore
+          // that subtree so like counts and disabled actions still remount.
           const mounted =
-            prevCard && prevCard.dataset.cardKey === card.dataset.cardKey
+            prevCard &&
+            prevCard.dataset.cardKey === card.dataset.cardKey &&
+            this.cardMarkupWithoutProgress(prevCard) ===
+              this.cardMarkupWithoutProgress(card)
               ? prevCard
               : card;
           cards.append(mounted);

@@ -3017,11 +3017,12 @@ it('hides idle plugin progress on Mine for already-installed cards', async () =>
   );
 });
 
-it('keeps detail button focus when plugin install attempt advances', async () => {
+it('updates plugin progress in place without remounting the card', async () => {
   const f = desktopFixture();
   const catalogSession = { ownerId: desktopOwner.ownerId };
   const w = await render('plugin', f.fetch, { catalogSession });
   expect(w.get('.resource-card-action').text()).toBe('Installing…');
+  const card = w.get('.resource-card').element as HTMLElement;
   const detail = w.get('.resource-card-detail-btn')
     .element as HTMLButtonElement;
   detail.focus();
@@ -3040,21 +3041,21 @@ it('keeps detail button focus when plugin install attempt advances', async () =>
   };
   for (const listener of live.listeners) listener();
   await flushPromises();
-  expect(w.element.shadowRoot?.activeElement).toBe(
-    w.get('.resource-card-detail-btn').element,
-  );
+  expect(w.get('.resource-card').element).toBe(card);
+  expect(w.get('.resource-card-detail-btn').element).toBe(detail);
+  expect(w.element.shadowRoot?.activeElement).toBe(detail);
   expect(w.get('.resource-install-progress span').text()).toContain('1/2');
   live.pluginOperation = {
     packageId: f.pack.id,
     versionId,
-    phase: 'downloading',
+    phase: 'verifying',
     attempt: { index: 2, total: 2 },
   };
   for (const listener of live.listeners) listener();
   await flushPromises();
-  expect(w.element.shadowRoot?.activeElement).toBe(
-    w.get('.resource-card-detail-btn').element,
-  );
+  expect(w.get('.resource-card').element).toBe(card);
+  expect(w.get('.resource-card-detail-btn').element).toBe(detail);
+  expect(w.element.shadowRoot?.activeElement).toBe(detail);
   expect(w.get('.resource-install-progress span').text()).toContain('2/2');
 });
 
