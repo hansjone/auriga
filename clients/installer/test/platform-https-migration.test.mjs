@@ -28,6 +28,7 @@ import {
   MIGRATION_TYPE,
 } from '../runtime/platform-migration-policy.mjs';
 import {
+  completedPlatformMigration,
   migratePlatformBinding,
   recoverPlatformMigration,
 } from '../runtime/platform-https-migration.mjs';
@@ -270,13 +271,21 @@ test('signed site trust lets migration succeed without system trust', async (t) 
   assert.deepEqual(f.get(f.settings), f.preferences);
   assert.deepEqual(calls, []);
   f.siteTrust(to, certificate);
+  const committed = () =>
+    completedPlatformMigration(f.root, f.dir, f.dataHome, f.get(f.bindingFile));
+  assert.equal(
+    completedPlatformMigration(f.root, f.dir, f.dataHome, { origin: to }),
+    undefined,
+  );
   await owner.prepare();
   assert.deepEqual(reconciled, [from, to]);
   assert.deepEqual(f.get(f.bindingFile), {
     origin: to,
     issuer: to,
     clientId: 'custom-client',
+    httpsMigrationSignature: f.get(join(runtime, MIGRATION_FILE)).signature,
   });
+  assert.deepEqual(committed(), { from, to });
   assert.deepEqual(f.get(f.settings), {
     platformOrigin: to,
     deployment: 'local',
@@ -287,6 +296,13 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     anonymousCall(jwksPath),
   ]);
   assert.equal(existsSync(f.journal), false);
+  const binding = f.get(f.bindingFile);
+  f.policy(to, certificate, {}, wrongSigning);
+  f.json(f.bindingFile, {
+    ...binding,
+    httpsMigrationSignature: f.get(join(runtime, MIGRATION_FILE)).signature,
+  });
+  assert.equal(committed(), undefined);
 });
 
 test('trusted HTTPS still requires the deployment key and previous Desktop signature; preserves a custom profile', async (t) => {

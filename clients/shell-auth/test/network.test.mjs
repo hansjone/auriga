@@ -9,6 +9,7 @@ import {
   generateKeyPairSync,
 } from 'node:crypto';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,6 +18,15 @@ import { BusinessProxy } from '../business.mjs';
 import { NetworkProxy } from '../network.mjs';
 import { trustedConfig } from '../platform.mjs';
 import * as core from '../network-core.mjs';
+import {
+  BUILTIN_DEFAULT_PROXY_CONFIG,
+  createControlledFetch,
+} from '../../installer/runtime/network-proxy.mjs';
+import {
+  SITE_TRUST_TYPE,
+  verifySiteTrust,
+} from '../../installer/runtime/platform-site-trust.mjs';
+import { canonical } from '../../installer/runtime/release.mjs';
 import { createWsSocketFactory } from '../../dsh-plugin/src/network/transport/ws-socket.js';
 import { signingInput } from '../../dsh-plugin/src/network/trust/verifier.js';
 import {
@@ -24,6 +34,7 @@ import {
   skipNoServer,
 } from '../../dsh-plugin/test/network/transport/support/env.js';
 import { startNatsServer } from '../../dsh-plugin/test/network/transport/support/nats-server.js';
+import { createTestPki } from '../../dsh-plugin/test/network/transport/support/pki.js';
 import {
   publicationFixture,
   signedV2Keyset,
@@ -108,7 +119,7 @@ test('a full source revoke fence retires the link so the outbox can retry', asyn
 });
 
 test(
-  'Desktop discovers pins and uses real NATS/WSS, signed frames, current source observations and owner fences',
+  'Desktop uses signed site TLS for network control and reaches READY over real NATS/WSS',
   { skip: skipNoServer, timeout: 30000 },
   async (t) => {
     const server = await startNatsServer({ binary: natsBinary });
@@ -148,10 +159,8 @@ test(
       node: '64',
       systemAddress: 'aur1:2.40.0',
     };
-    f.platform.config = trustedConfig({
-      platformOrigin: 'https://example.com',
-    });
-    const advertised = 'wss://example.com/net/v1/ws';
+    const { keyPem: key, certPem: cert, rootPem } = createTestPki();
+    let origin, advertised, controlFailure;
     const keyWire = JSON.stringify(
         signedV2Keyset(publication.payload, f.claims.tid),
       ),
@@ -160,29 +169,31 @@ test(
       );
     let registered = 0,
       submitted = 0;
-    const controlFetch = async (url, options) => {
-      assert.equal(new URL(url).origin, 'https://example.com');
-      assert.equal(options.redirect, 'error');
-      assert.equal(options.credentials, 'omit');
-      const headers = new Headers(options.headers);
-      if (new URL(url).pathname.endsWith('/bootstrap/controls')) {
-        assert.equal(headers.get('authorization'), null);
+    const controlResponse = (path, headers) => {
+      assert.equal(headers.cookie, undefined);
+      if (
+        !['/api/iam/v1/network/config', '/api/ai/v1/network/submit'].includes(
+          path,
+        )
+      )
+        assert.match(headers.traceparent, /^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+      if (path.endsWith('/bootstrap/controls')) {
+        assert.equal(headers.authorization, undefined);
         return Response.json(
           signedV2Keyset(publication.payload, f.claims.tid).control,
         );
       }
       assert.ok(
         [f.tokens.access_token].some(
-          (value) => headers.get('authorization') === 'Bearer ' + value,
+          (value) => headers.authorization === 'Bearer ' + value,
         ),
       );
-      const path = new URL(url).pathname;
       if (path === '/api/iam/v1/network/config')
         return Response.json({
           schemaVersion: 1,
           tenant: identity.tenant,
           device: identity.device,
-          platformOrigin: 'https://example.com',
+          platformOrigin: origin,
           network: {
             realm: identity.realm,
             wssUrl: advertised,
@@ -235,17 +246,65 @@ test(
       }
       throw new Error('unexpected control route');
     };
-    // Only control HTTP is substituted. WSS TLS and NATS below use real sockets;
-    // the generated CA is passed locally, never installed in the OS trust store.
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = controlFetch;
-    t.after(() => {
-      globalThis.fetch = originalFetch;
+    const controlServer = createServer({ key, cert }, async (req, res) => {
+      try {
+        let size = 0;
+        for await (const chunk of req) size += chunk.length;
+        if (req.method === 'GET') assert.equal(size, 0);
+        const response = controlResponse(req.url, req.headers);
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(Buffer.from(await response.arrayBuffer()));
+      } catch (error) {
+        controlFailure = error;
+        res.writeHead(500).end();
+      }
+    });
+    const listen = async (server) => {
+      await new Promise((done) => server.listen(0, '127.0.0.1', done));
+      t.after(() => {
+        server.closeAllConnections();
+        return new Promise((done) => server.close(done));
+      });
+      return 'https://127.0.0.1:' + server.address().port;
+    };
+    origin = await listen(controlServer);
+    advertised = origin.replace('https:', 'wss:') + '/net/v1/ws';
+    f.platform.config = trustedConfig({ platformOrigin: origin });
+    const release = generateKeyPairSync('ed25519');
+    const policy = {
+      type: SITE_TRUST_TYPE,
+      origin,
+      roots: [rootPem],
+      version: '1.0.0',
+    };
+    const trust = verifySiteTrust(
+      {
+        ...policy,
+        signature: sign(
+          null,
+          Buffer.from(canonical(policy)),
+          release.privateKey,
+        ).toString('base64url'),
+      },
+      { publicKey: release.publicKey, version: policy.version },
+    );
+    const getProxy = () => BUILTIN_DEFAULT_PROXY_CONFIG;
+    const controlFetch = createControlledFetch(getProxy, {}, trust);
+    const publicControl = '/api/collab/v2/network/bootstrap/controls';
+    await assert.rejects(
+      createControlledFetch(getProxy)(origin + publicControl),
+      {
+        code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+      },
+    );
+    const otherOrigin = await listen(createServer({ key, cert }));
+    await assert.rejects(controlFetch(otherOrigin + publicControl), {
+      code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
     });
     const networkCore = {
       ...core,
       createWsSocketFactory(options) {
-        assert.equal(options.origin, 'https://example.com');
+        assert.equal(options.origin, origin);
         return createWsSocketFactory({ ...options, ca: server.rootPem });
       },
       NatsLink: class extends core.NatsLink {
@@ -328,7 +387,10 @@ test(
       call('network_open', {}),
     ]);
     for (const result of opened) {
-      assert.ok(result.output, failure?.stack ?? JSON.stringify(result.error));
+      assert.ok(
+        result.output,
+        controlFailure?.stack ?? failure?.stack ?? JSON.stringify(result.error),
+      );
       assert.deepEqual(
         { ...result.output.body.registration, created: false },
         { ...identity, created: false },

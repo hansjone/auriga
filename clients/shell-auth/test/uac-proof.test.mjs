@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { Broker } from '../broker.mjs';
 import { fixture, command, OWNER, OTHER } from './fixtures.mjs';
 import { redact } from '../diagnostics.mjs';
 
@@ -111,6 +112,104 @@ test('local proof silently establishes one PKCE device and repeated checks reuse
   for (const value of [f.saved, f.logs, f.broker.snapshot(), f.opened])
     assert.ok(!JSON.stringify(value).includes(f.credential.token));
   await f.broker.close();
+});
+
+test('committed HTTPS migration drops old grants and automatically exchanges a local UAC proof', async (t) => {
+  const f = setup();
+  const to = f.broker.issuer();
+  const from = 'http://127.0.0.1:8080';
+  const oldTokens = {
+    access_token: 'old-access',
+    refresh_token: 'old-refresh',
+  };
+  await f.vault.save({
+    tokensIssuer: from,
+    tokens: oldTokens,
+    revocations: ['old-revocation'],
+    manualLoginRequired: false,
+  });
+  f.platform.refresh = async () => assert.fail('old refresh submitted');
+  f.platform.revoke = async () => assert.fail('old revocation submitted');
+  f.platform.profile = async (token) => {
+    assert.equal(token, f.tokens.access_token);
+    return { identity: f.identity };
+  };
+  const start = async () =>
+    new Broker({
+      platform: f.platform,
+      vault: f.vault,
+      platformMigration: { from, to },
+    }).initialize();
+  const first = await start();
+  assert.deepEqual(await f.vault.load(), {
+    tokensIssuer: to,
+    revocations: [],
+    manualLoginRequired: false,
+  });
+  await first.close();
+
+  // A restart before the first local proof preserves the verified transition.
+  const migrated = await start();
+  t.after(() => migrated.close());
+  await migrated.localUac(f.credential, OWNER);
+  await migrated.check();
+  assert.equal(migrated.snapshot().state, 'authenticated');
+  assert.equal(f.exchanges(), 1);
+  const proofs = f.requests.filter((r) => r.path.endsWith('/challenges'));
+  assert.equal(proofs.length, 1);
+  assert.equal(proofs[0].body.uacProof.token, f.credential.token);
+});
+
+test('HTTPS migration preserves preexisting hard gates and cannot reopen an uncertain exchange', async (t) => {
+  const from = 'http://127.0.0.1:8080';
+  for (const caseName of [
+    'unverified address',
+    'old hard gate',
+    'lost exchange',
+  ]) {
+    await t.test(caseName, async (t) => {
+      const f = setup();
+      const to = f.broker.issuer();
+      await f.vault.save({
+        tokensIssuer: from,
+        tokens: { access_token: 'old-access', refresh_token: 'old-refresh' },
+        revocations: ['old-revocation'],
+        manualLoginRequired: caseName === 'old hard gate',
+      });
+      f.platform.refresh = async () => assert.fail('old refresh submitted');
+      f.platform.revoke = async () => assert.fail('old revocation submitted');
+      const start = async () =>
+        new Broker({
+          platform: f.platform,
+          vault: f.vault,
+          platformMigration:
+            caseName === 'unverified address' ? undefined : { from, to },
+        }).initialize();
+      const migrated = await start();
+      t.after(() => migrated.close());
+      let exchanges = 0;
+      f.platform.nativePoll = async () => {
+        exchanges++;
+        throw new Error('exchange response lost');
+      };
+      await migrated.localUac(f.credential, OWNER);
+      await migrated.check();
+      assert.equal(exchanges, caseName === 'lost exchange' ? 1 : 0);
+      assert.equal(migrated.record.manualLoginRequired, true);
+      await migrated.close();
+      const restarted = await start();
+      t.after(() => restarted.close());
+      const requests = f.requests.length;
+      await restarted.localUac(
+        { ...f.credential, generation: randomUUID() },
+        OWNER,
+      );
+      await restarted.check();
+      assert.equal(f.requests.length, requests);
+      assert.equal(restarted.record.tokens, undefined);
+      assert.deepEqual(restarted.record.revocations, []);
+    });
+  }
 });
 
 test('explicit proof retry revalidates a resident session without admitting another device', async (t) => {

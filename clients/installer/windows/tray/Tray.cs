@@ -378,7 +378,7 @@ sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer checkTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer pendingTimer = new System.Windows.Forms.Timer();
     Process launcher;
-    string dshUrl, platformState, platformReason, availableVersion, pendingVersion, notifiedPendingVersion, logFile, updateStageText, updateRestartKey;
+    string dshUrl, platformState, platformReason, availableVersion, pendingVersion, notifiedPendingVersion, logFile, updateStageText, updateRestartKey, displayedOrigin;
     readonly object updateLock = new object();
     readonly object logLock = new object();
     Process updateWorker;
@@ -414,6 +414,7 @@ sealed class TrayApp : ApplicationContext
         originItem = new ToolStripMenuItem("平台地址：未配置", null, delegate { CopyOrigin(); });
         pythonResetItem = new ToolStripMenuItem("重置个人 Python 环境", null, delegate { ResetPython(); });
         var settings = new ToolStripMenuItem("设置");
+        settings.DropDownOpening += delegate { RefreshPlatformOrigin(); };
         settings.DropDownItems.AddRange(new ToolStripItem[] { autostartItem, autoCheckItem, autoDownloadItem, new ToolStripSeparator(), originItem, pythonResetItem });
         logsItem = new ToolStripMenuItem("打开日志目录", null, delegate { OpenLogs(); });
         var startupDiagnosticsItem = new ToolStripMenuItem("诊断客户端启动", null, delegate { DiagnoseStartup(); });
@@ -576,9 +577,6 @@ sealed class TrayApp : ApplicationContext
         {
             restartItem.Text = RestartMenuLabel();
         }
-        string origin = Desktop.Str(info, "platformOrigin");
-        originItem.Text = "平台地址：" + (origin ?? "未配置") + (origin != null ? "（点击复制）" : "");
-        originItem.Enabled = origin != null;
         autostartItem.Checked = Desktop.OwnsStartup(root, Registry.GetValue(RunKey, Desktop.RegistryName(root), null) as string);
         autoCheckItem.Checked = updateEnabled;
         autoDownloadItem.Checked = AutoDownload;
@@ -1679,10 +1677,17 @@ sealed class TrayApp : ApplicationContext
         catch (Exception) { }
     }
 
+    void RefreshPlatformOrigin()
+    {
+        var binding = Desktop.ReadJson(Path.Combine(root, "desktop-origin.json"));
+        displayedOrigin = Desktop.Str(binding, "origin");
+        originItem.Text = "平台地址：" + (displayedOrigin ?? "未配置") + (displayedOrigin != null ? "（点击复制）" : "");
+        originItem.Enabled = displayedOrigin != null;
+    }
+
     void CopyOrigin()
     {
-        string origin = Desktop.Str(info, "platformOrigin");
-        if (origin != null) Clipboard.SetText(origin);
+        if (displayedOrigin != null) Clipboard.SetText(displayedOrigin);
     }
 
     void OpenLogs()

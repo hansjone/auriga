@@ -182,6 +182,7 @@ export class Broker extends EventEmitter {
     platform,
     vault,
     openBrowser,
+    platformMigration,
     siteLoginOnly = false,
     log = (event) => void event,
     now = Date.now,
@@ -193,6 +194,7 @@ export class Broker extends EventEmitter {
     this.platform = platform;
     this.vault = vault;
     this.openBrowser = openBrowser;
+    this.platformMigration = platformMigration;
     this.siteLoginOnly = siteLoginOnly;
     this.log = (event) => {
       try {
@@ -240,12 +242,29 @@ export class Broker extends EventEmitter {
     this.record = (await this.vault.load()) ?? this.record;
     if (!Array.isArray(this.record.revocations))
       throw new Error('invalid vault');
+    const issuer = this.issuer();
+    const savedIssuer = this.record.tokensIssuer;
+    const migrated = this.platformMigration?.to === issuer;
     if (
-      this.record.tokensIssuer &&
-      this.record.tokensIssuer !== this.issuer()
+      (savedIssuer && savedIssuer !== issuer) ||
+      (migrated &&
+        !savedIssuer &&
+        (this.record.tokens || this.record.revocations.length))
     ) {
       // Never submit a different installation's saved grants to this issuer.
-      this.record = { manualLoginRequired: true, revocations: [] };
+      const resumeLocalProof =
+        migrated &&
+        savedIssuer === this.platformMigration.from &&
+        this.record.tokens &&
+        this.record.manualLoginRequired === false;
+      this.record = { manualLoginRequired: !resumeLocalProof, revocations: [] };
+      if (migrated) {
+        // Bind the clean record before proof so a failed exchange or restart
+        // cannot reapply the migration exception.
+        this.record.tokensIssuer = issuer;
+        if (!resumeLocalProof) this.record.allowAutomaticProof = false;
+        await this.save();
+      }
       return this;
     }
     if (typeof this.record.proofFailureGeneration === 'string') {

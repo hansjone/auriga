@@ -96,6 +96,55 @@ export function readMigrationPolicy(dir) {
   return optionalJson(join(dir, 'auriga', 'runtime', MIGRATION_FILE), 8192);
 }
 
+function migrationSource(root, dir, dataHome) {
+  const state = optionalJson(join(root, 'install.json'));
+  if (
+    state?.current !== basename(dir) ||
+    !validId.test(state.previous ?? '') ||
+    !validId.test(state.current) ||
+    state.previous === state.current ||
+    resolve(dataHome) !== resolve(state.dataHome)
+  )
+    return undefined;
+  return join(root, 'versions', state.previous);
+}
+
+function signedMigration(dir, previous, envelope) {
+  const publicKey = optionalText(
+    join(previous, 'auriga', 'runtime', 'release-public-key.txt'),
+    4096,
+  );
+  if (!publicKey)
+    throw new Error('previous Desktop release has no signing key');
+  const { bundleVersion: version } = optionalJson(
+    join(dir, 'manifest.json'),
+    4 * profileLimit,
+  );
+  return {
+    policy: verifyMigrationPolicy(envelope, { publicKey, version }),
+    publicKey,
+    version,
+  };
+}
+
+/** The launcher commits the receipt with the new binding, after HTTPS preflight.
+ * Check it against the active package's policy and the previous release key. */
+export function completedPlatformMigration(root, dir, dataHome, binding) {
+  if (typeof binding.httpsMigrationSignature !== 'string') return undefined;
+  if (resolve(dirname(dir)) !== resolve(root, 'versions')) return undefined;
+  try {
+    const previous = migrationSource(root, dir, dataHome);
+    const envelope = previous && readMigrationPolicy(dir);
+    if (!envelope || envelope.signature !== binding.httpsMigrationSignature)
+      return undefined;
+    const { policy } = signedMigration(dir, previous, envelope);
+    if (binding.origin === policy.to)
+      return { from: policy.from, to: policy.to };
+  } catch {
+    // Keep ordinary sign-in available if the receipt cannot be validated.
+  }
+}
+
 function profileFile(dataHome, name) {
   return name === 'homePatch'
     ? join(dataHome, profileFiles[name])
@@ -307,39 +356,23 @@ export async function migratePlatformBinding(dir, dataHome) {
       envelope.from !== binding.origin
     )
       return false;
-    const state = optionalJson(join(root, 'install.json'));
-    if (
-      state?.current !== basename(dir) ||
-      !validId.test(state.previous ?? '') ||
-      !validId.test(state.current) ||
-      state.previous === state.current ||
-      resolve(dataHome) !== resolve(state.dataHome)
-    )
-      return false;
-    const publicKey = optionalText(
-      join(
-        root,
-        'versions',
-        state.previous,
-        'auriga',
-        'runtime',
-        'release-public-key.txt',
-      ),
-      4096,
+    const previous = migrationSource(root, dir, dataHome);
+    if (!previous) return false;
+    const { policy, publicKey, version } = signedMigration(
+      dir,
+      previous,
+      envelope,
     );
-    if (!publicKey)
-      throw new Error('previous Desktop release has no signing key');
-    const { bundleVersion: version } = optionalJson(
-      join(dir, 'manifest.json'),
-      4 * profileLimit,
-    );
-    const policy = verifyMigrationPolicy(envelope, { publicKey, version });
     const siteTrust = loadSiteTrust(dir, { publicKey, version });
     if (siteTrust && siteTrust.origin !== policy.to)
       throw new Error('Desktop site trust and migration target differ');
     if (updateOrigin(binding.origin, binding) !== binding.confirmedOrigin)
       throw new Error('existing HTTP platform binding is not confirmed');
-    const next = { ...binding, origin: policy.to };
+    const next = {
+      ...binding,
+      origin: policy.to,
+      httpsMigrationSignature: envelope.signature,
+    };
     delete next.accessMode;
     delete next.confirmedOrigin;
     if (next.issuer !== undefined) {

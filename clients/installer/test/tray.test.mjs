@@ -112,6 +112,47 @@ test(
       'dropped',
       'dropped',
     ]);
+
+    const originProbe = spawnSync(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-STA',
+        '-Command',
+        `
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Windows.Forms
+        $type = [Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY_TEST_EXE).GetType('TrayApp')
+        $tray = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($type)
+        $flags = [Reflection.BindingFlags]'Instance, NonPublic'
+        $root = Split-Path $env:AURIGA_TRAY_TEST_EXE
+        $type.GetField('root', $flags).SetValue($tray, $root)
+        $item = New-Object System.Windows.Forms.ToolStripMenuItem
+        $type.GetField('originItem', $flags).SetValue($tray, $item)
+        $binding = Join-Path $root 'desktop-origin.json'
+        foreach ($scheme in @('http', 'https')) {
+          $origin = $scheme + '://127.0.0.1:8443'
+          @{ origin = $origin } | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $binding
+          $type.GetMethod('RefreshPlatformOrigin', $flags).Invoke($tray, @())
+          $type.GetField('displayedOrigin', $flags).GetValue($tray)
+          ($item.Enabled -and $item.Text.Contains($origin)).ToString()
+        }
+        `,
+      ],
+      probeOpts,
+    );
+    assert.equal(
+      originProbe.status,
+      0,
+      originProbe.error?.message ?? originProbe.stderr,
+    );
+    assert.deepEqual(originProbe.stdout.trim().split(/\r?\n/), [
+      'http://127.0.0.1:8443',
+      'True',
+      'https://127.0.0.1:8443',
+      'True',
+    ]);
   },
 );
 
