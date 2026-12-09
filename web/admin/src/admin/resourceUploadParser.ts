@@ -168,10 +168,10 @@ async function archive(file: File, kind: CatalogKind): Promise<Entry[]> {
     (kind === 'plugin' && !/\.tgz$/i.test(file.name))
   )
     fail('archiveFormat');
-  if (!file.size || file.size > (kind === 'plugin' ? 64 : 5) * 1024 * 1024)
+  if (!file.size || file.size > (kind === 'plugin' ? 512 : 5) * 1024 * 1024)
     fail('sizeLimit');
   const limit = Math.min(
-    (kind === 'plugin' ? 256 : 20) * 1024 * 1024,
+    (kind === 'plugin' ? 512 : 20) * 1024 * 1024,
     file.size * 100,
   );
   let raw: Uint8Array;
