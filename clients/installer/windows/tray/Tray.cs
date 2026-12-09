@@ -809,7 +809,7 @@ sealed class TrayApp : ApplicationContext
         {
             string hint = code == "desktop.https_identity_mismatch"
                 ? "站点身份与签名授权不符，请联系站点管理员。"
-                : "请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。";
+                : "请核对签名迁移配置、HTTPS 服务和站点证书链后重启。";
             icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移待完成，继续使用原平台地址。" + hint, ToolTipIcon.Warning);
             return;
         }
@@ -1081,7 +1081,7 @@ sealed class TrayApp : ApplicationContext
             else if (lastError == "desktop.python_runtime_modified")
                 icon.ShowBalloonTip(12000, Desktop.Brand, "Python 运行时校验失败。请退出客户端，重新运行同版本安装包修复。详情见日志目录。", ToolTipIcon.Error);
             else if (lastError == "desktop.https_migration_failed")
-                icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。", ToolTipIcon.Error);
+                icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。", ToolTipIcon.Error);
             else if (lastError == "desktop.https_identity_mismatch")
                 icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。", ToolTipIcon.Error);
             else if (code != 0)

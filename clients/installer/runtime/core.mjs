@@ -2,7 +2,14 @@ import { BRAND_NAME } from './brand.mjs';
 import { GIT_RUNTIME_DIR, gitRuntimeEntry } from './git-runtime.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
 import {
+  boundSiteTrust,
+  desktopReleaseKey,
+  loadSiteTrust,
+} from './platform-site-trust.mjs';
+import { verifyMigrationPolicy } from './platform-migration-policy.mjs';
+import {
   MIGRATION_JOURNAL,
+  readMigrationPolicy,
   recoverPlatformMigration,
 } from './platform-https-migration.mjs';
 import {
@@ -1549,10 +1556,6 @@ function installStopped({
       : null;
   if (previousBinding) {
     updateOrigin(previousBinding.origin, previousBinding);
-    if (selectedBinding && previousBinding.origin !== selectedBinding.origin)
-      throw new Error(
-        'platform binding differs; reinstall with explicit address confirmation',
-      );
   }
   // An existing installation keeps its data directory: moving data is not
   // supported, so a different one is refused before anything changes.
@@ -1597,6 +1600,49 @@ function installStopped({
       throw new Error('manifest id does not match its component digest');
   } else {
     manifest = verifyPackage(payload, { trees: false });
+  }
+  const currentDir = existing && versionDir(root, existing.current);
+  const currentTrust = currentDir && boundSiteTrust(root, currentDir);
+  const siteTrust = loadSiteTrust(payload, { version: manifest.bundleVersion });
+  if (currentTrust) {
+    if (siteTrust?.origin !== currentTrust.origin)
+      throw new Error(
+        'the replacement release must carry signed trust for the bound site',
+      );
+    loadSiteTrust(payload, {
+      publicKey: desktopReleaseKey(currentDir),
+      version: manifest.bundleVersion,
+    });
+  }
+  if (
+    siteTrust &&
+    selectedBinding &&
+    selectedBinding.origin !== siteTrust.origin
+  )
+    throw new Error('installer address differs from the signed site origin');
+  if (
+    previousBinding &&
+    selectedBinding &&
+    previousBinding.origin !== selectedBinding.origin
+  ) {
+    // A site package defaults to HTTPS for fresh installs. A confirmed old
+    // binding must survive a cover install until the new Supervisor can probe it.
+    const envelope = siteTrust && currentDir && readMigrationPolicy(payload);
+    if (
+      !envelope ||
+      envelope.from !== previousBinding.origin ||
+      envelope.to !== siteTrust.origin
+    )
+      throw new Error(
+        'platform binding differs; reinstall with explicit address confirmation',
+      );
+    const publicKey = desktopReleaseKey(currentDir);
+    verifyMigrationPolicy(envelope, {
+      publicKey,
+      version: manifest.bundleVersion,
+    });
+    loadSiteTrust(payload, { publicKey, version: manifest.bundleVersion });
+    platformOrigin = previousBinding.origin;
   }
   if (existsSync(payload)) assertGuardianCompatible(payload, dataHome);
   checkpoint();
@@ -1770,6 +1816,11 @@ function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
   if (!existsSync(dir))
     throw new Error(`previous version missing: ${state.previous}`);
   verifyPackage(dir);
+  const currentTrust = boundSiteTrust(root, versionDir(root, state.current));
+  if (currentTrust && boundSiteTrust(root, dir)?.origin !== currentTrust.origin)
+    throw new Error(
+      'the rollback release lacks signed trust for the bound site',
+    );
   const isolated = scopedCore(dir);
   if (!isolated && scopedCore(versionDir(root, state.current)))
     throw Object.assign(
@@ -2283,12 +2334,15 @@ async function launchLocked({
     const { applyPending } = await import('./update.mjs');
     // Initialize proxy config before applyPending so enterprise proxy settings
     // apply to check-release during restart-time update application.
+    const currentDir = versionDir(root, current.current);
     const preUpdateProxyStore = createProxyConfigStore({
       dataHome: current.dataHome,
-      defaultsFile: bundledDefaultsPath(versionDir(root, current.current)),
+      defaultsFile: bundledDefaultsPath(currentDir),
     });
     const preUpdateFetch = createControlledFetch(
       () => preUpdateProxyStore.get().config,
+      {},
+      boundSiteTrust(root, currentDir),
     );
     const apply = async (verifiedCurrentManifest) => {
       const finish = log.start('pending_update');
@@ -2407,6 +2461,8 @@ async function launchLocked({
     );
     const controlledFetch = createControlledFetch(
       () => proxyStore.get().config,
+      {},
+      boundSiteTrust(root, dir),
     );
     const resolveWsAgent = (url, tlsOpts) =>
       resolveWsProxyAgent(url, () => proxyStore.get().config, tlsOpts);

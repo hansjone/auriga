@@ -19,7 +19,7 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as tls from 'node:tls';
 import { canonical } from '../runtime/release.mjs';
 import {
@@ -31,6 +31,7 @@ import {
   migratePlatformBinding,
   recoverPlatformMigration,
 } from '../runtime/platform-https-migration.mjs';
+import { SITE_TRUST_FILE } from '../runtime/platform-site-trust.mjs';
 
 const from = 'http://127.0.0.1:3000';
 const version = '2.0.0';
@@ -88,6 +89,33 @@ function fixture(t, savedOrigin = from) {
     get,
     json,
     journal,
+    siteTrust(origin, certificate) {
+      const privateKey = join(root, 'release-key.pem');
+      writeFileSync(
+        privateKey,
+        signing.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+        { mode: 0o600 },
+      );
+      const roots = join(root, 'site-root.pem');
+      writeFileSync(roots, certificate);
+      const signed = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL('../scripts/sign-platform-site-trust.mjs', import.meta.url),
+          ),
+          origin,
+          version,
+          join(newRuntime, SITE_TRUST_FILE),
+          roots,
+        ],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, AURIGA_DESKTOP_SIGNING_KEY_FILE: privateKey },
+        },
+      );
+      assert.equal(signed.status, 0, signed.stderr);
+    },
     policy(to, certificate, changes = {}, signer = signing) {
       const tlsSpkiSha256 = createHash('sha256')
         .update(
@@ -142,6 +170,8 @@ async function endpoint(t, root) {
     '/CN=auriga-test',
     '-addext',
     'subjectAltName=IP:127.0.0.1',
+    '-addext',
+    'basicConstraints=critical,CA:TRUE',
     '-keyout',
     key,
     '-out',
@@ -207,7 +237,7 @@ async function endpoint(t, root) {
   };
 }
 
-test('private CA is required, then signed migration switches the binding and saved HTTP address once', async (t) => {
+test('signed site trust lets migration succeed without system trust', async (t) => {
   const f = fixture(t);
   const { to, certificate, calls } = await endpoint(t, f.root);
   f.policy(to, certificate);
@@ -232,16 +262,14 @@ test('private CA is required, then signed migration switches the binding and sav
     reconciled.push(f.get(f.bindingFile).origin),
   );
   t.mock.method(console, 'error', (line) => log.push(line));
-  const original = tls.getCACertificates('default');
-  t.after(() => tls.setDefaultCACertificates(original));
   await owner.prepare();
   assert.deepEqual(reconciled, [from]);
   assert.equal(log[0], '[desktop.https_migration_failed]');
-  assert.match(log[1], /系统证书信任/);
+  assert.match(log[1], /站点证书链/);
   assert.deepEqual(f.get(f.bindingFile), f.binding);
   assert.deepEqual(f.get(f.settings), f.preferences);
   assert.deepEqual(calls, []);
-  tls.setDefaultCACertificates([...original, certificate.toString()]);
+  f.siteTrust(to, certificate);
   await owner.prepare();
   assert.deepEqual(reconciled, [from, to]);
   assert.deepEqual(f.get(f.bindingFile), {

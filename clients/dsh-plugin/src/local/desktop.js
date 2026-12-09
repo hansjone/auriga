@@ -120,6 +120,7 @@ export async function desktopProxyController() {
   if (expectedPath !== resolve(runtimePath)) return undefined;
   const mod = await import(pathToFileURL(expectedPath).href);
   return mod.createProxyRuntime({
+    root,
     dataHome: state.dataHome,
     defaultsFile: join(root, 'versions', state.current, 'auriga/defaults.json'),
   });

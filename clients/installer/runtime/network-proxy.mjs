@@ -37,6 +37,7 @@ import net, { BlockList, isIP } from 'node:net';
 import tls from 'node:tls';
 import { Readable } from 'node:stream';
 import { systemTool } from './system-tools.mjs';
+import { boundSiteTrust, siteCaFor } from './platform-site-trust.mjs';
 
 export const PROXY_SCHEMA_VERSION = 1;
 export const MAX_PROXY_RULES = 200;
@@ -1847,15 +1848,23 @@ function normalizeHeaders(headersInit) {
  *
  * @param {() => ReturnType<typeof validateProxyConfig>} getConfig
  * @param {tls.ConnectionOptions} [tlsOptions]
+ * @param {{origin:string,ca:string[]}} [siteTrust]
  * @returns {typeof globalThis.fetch}
  */
-export function createControlledFetch(getConfig, tlsOptions = {}) {
+export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
   const directHttpAgent = createDirectHttpAgent({ keepAlive: true });
   const strictTls = { ...tlsOptions, rejectUnauthorized: true };
   const directHttpsAgent = createDirectHttpsAgent({
     keepAlive: true,
     ...strictTls,
   });
+  const siteHttpsAgent =
+    siteTrust &&
+    createDirectHttpsAgent({
+      keepAlive: true,
+      ...strictTls,
+      ca: siteTrust.ca,
+    });
 
   return async function controlledFetch(input, init = {}) {
     const urlStr =
@@ -1865,6 +1874,7 @@ export function createControlledFetch(getConfig, tlsOptions = {}) {
           ? input.href
           : input.url;
     const url = new URL(urlStr);
+    const siteCa = siteCaFor(url, siteTrust);
     const targetHost = bareHost(url.hostname);
     const isHttps = url.protocol === 'https:';
     const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
@@ -1913,12 +1923,16 @@ export function createControlledFetch(getConfig, tlsOptions = {}) {
             method,
             path: `${url.pathname}${url.search}`,
             headers,
-            agent: isHttps ? directHttpsAgent : directHttpAgent,
+            agent: isHttps
+              ? siteCa
+                ? siteHttpsAgent
+                : directHttpsAgent
+              : directHttpAgent,
           });
         } else if (isHttps) {
           const agent = createProxyTunnelAgent(decision.proxy, {
             isTls: true,
-            tlsOptions: strictTls,
+            tlsOptions: siteCa ? { ...strictTls, ca: siteCa } : strictTls,
           });
           req = https.request({
             hostname: targetHost,
@@ -2156,14 +2170,19 @@ export async function testProxyTarget(
  * Shell-owned proxy runtime factory loaded by DSH plugin (analogous to update.mjs).
  * @param {{ dataHome: string, defaultsFile?: string | null }} options
  */
-export function createProxyRuntime({ dataHome, defaultsFile = null }) {
+export function createProxyRuntime({ dataHome, defaultsFile = null, root }) {
   const store = createProxyConfigStore({ dataHome, defaultsFile });
+  const siteTrust =
+    root && defaultsFile
+      ? boundSiteTrust(root, dirname(dirname(defaultsFile)))
+      : undefined;
   return {
     snapshot: () => store.snapshot(),
     save: (input) => store.save(input),
     reset: () => store.reset(),
     test: (targetUrl) => testProxyTarget(targetUrl, () => store.get().config),
     getConfig: () => store.get().config,
-    createFetch: () => createControlledFetch(() => store.get().config),
+    createFetch: () =>
+      createControlledFetch(() => store.get().config, {}, siteTrust),
   };
 }

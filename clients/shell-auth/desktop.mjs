@@ -80,6 +80,42 @@ export async function startDesktopAuth({
     if (!existsSync(originFile)) return undefined;
     const installation = JSON.parse(readFileSync(originFile, 'utf8'));
     const origin = installation.origin;
+    // On the first restart after an online update, the launcher can still be
+    // the old release. The newly loaded shell owns its site TLS transport.
+    const siteFile = new URL(
+      '../runtime/platform-site-trust.json',
+      import.meta.url,
+    );
+    let siteTrust;
+    if (existsSync(siteFile)) {
+      const { boundSiteTrust, siteCaFor } = await import(
+        new URL('../runtime/platform-site-trust.mjs', import.meta.url).href
+      );
+      const dir = fileURLToPath(new URL('../..', import.meta.url));
+      siteTrust = boundSiteTrust(effectiveRoot, dir);
+      if (siteTrust) {
+        const {
+          bundledDefaultsPath,
+          createControlledFetch,
+          createProxyConfigStore,
+          resolveWsProxyAgent,
+        } = await import(
+          new URL('../runtime/network-proxy.mjs', import.meta.url).href
+        );
+        const proxy = createProxyConfigStore({
+          dataHome: effectiveDataHome,
+          defaultsFile: bundledDefaultsPath(dir),
+        });
+        const getProxyConfig = () => proxy.get().config;
+        fetcher = createControlledFetch(getProxyConfig, {}, siteTrust);
+        resolveWsAgent = (url, options) =>
+          resolveWsProxyAgent(url, getProxyConfig, {
+            ...options,
+            ca: siteCaFor(new URL(url), siteTrust) ?? options?.ca,
+            rejectUnauthorized: true,
+          });
+      }
+    }
     const helper = shellHelperPath();
     const installHash = createHash('sha256')
       .update(resolve(effectiveRoot))
@@ -151,12 +187,18 @@ export async function startDesktopAuth({
       ),
       vault,
       openBrowser,
+      siteLoginOnly: Boolean(siteTrust),
       log,
     });
     stage = 'initialize';
     await broker.initialize();
     stage = 'loopback';
-    loopback = await createLoopback({ broker, validate: valid, onSkipLogin });
+    loopback = await createLoopback({
+      broker,
+      validate: valid,
+      onSkipLogin,
+      siteLoginOnly: Boolean(siteTrust),
+    });
     stage = 'business';
     business = new BusinessProxy(
       broker,

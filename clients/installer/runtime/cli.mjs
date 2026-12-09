@@ -229,7 +229,7 @@ try {
     console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
     if (error?.code === 'desktop.https_migration_failed')
       console.error(
-        'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。',
+        'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。',
       );
     else if (error?.code === 'desktop.https_identity_mismatch')
       console.error(

@@ -26,6 +26,7 @@ import {
   MIGRATION_FILE,
   verifyMigrationPolicy,
 } from './platform-migration-policy.mjs';
+import { loadSiteTrust } from './platform-site-trust.mjs';
 
 export const MIGRATION_JOURNAL = 'desktop-origin-migration.json';
 const profileFiles = {
@@ -90,6 +91,10 @@ const optionalJson = (file, limit = profileLimit) => {
   const text = optionalText(file, limit);
   return text === undefined ? undefined : parseStrictJson(Buffer.from(text));
 };
+
+export function readMigrationPolicy(dir) {
+  return optionalJson(join(dir, 'auriga', 'runtime', MIGRATION_FILE), 8192);
+}
 
 function profileFile(dataHome, name) {
   return name === 'homePatch'
@@ -215,29 +220,35 @@ async function preflightJson(request, url, signal) {
   return parseStrictJson(Buffer.concat(chunks));
 }
 
-async function preflight(policy, dir, dataHome) {
+async function preflight(policy, dir, dataHome, siteTrust) {
   const store = createProxyConfigStore({
     dataHome,
     defaultsFile: bundledDefaultsPath(dir),
   });
-  const request = createControlledFetch(() => store.get().config, {
-    checkServerIdentity(host, certificate) {
-      const hostnameError = tls.checkServerIdentity(host, certificate);
-      if (hostnameError) return hostnameError;
-      const publicKey = new X509Certificate(certificate.raw).publicKey.export({
-        type: 'spki',
-        format: 'der',
-      });
-      if (
-        createHash('sha256').update(publicKey).digest('hex') !==
-        policy.tlsSpkiSha256
-      )
-        return migrationError(
-          'desktop.https_identity_mismatch',
-          'HTTPS endpoint key differs from the signed migration policy',
+  const request = createControlledFetch(
+    () => store.get().config,
+    {
+      checkServerIdentity(host, certificate) {
+        const hostnameError = tls.checkServerIdentity(host, certificate);
+        if (hostnameError) return hostnameError;
+        const publicKey = new X509Certificate(certificate.raw).publicKey.export(
+          {
+            type: 'spki',
+            format: 'der',
+          },
         );
+        if (
+          createHash('sha256').update(publicKey).digest('hex') !==
+          policy.tlsSpkiSha256
+        )
+          return migrationError(
+            'desktop.https_identity_mismatch',
+            'HTTPS endpoint key differs from the signed migration policy',
+          );
+      },
     },
-  });
+    siteTrust,
+  );
   const signal = globalThis.AbortSignal.timeout(10_000);
   const issuer = await preflightJson(
     request,
@@ -287,8 +298,7 @@ export async function migratePlatformBinding(dir, dataHome) {
   let journalStarted = false;
   try {
     enableDesktopSystemCa();
-    const policyFile = join(dir, 'auriga', 'runtime', MIGRATION_FILE);
-    const envelope = optionalJson(policyFile, 8192);
+    const envelope = readMigrationPolicy(dir);
     if (!envelope) return false;
     const bindingFile = join(root, 'desktop-origin.json');
     const binding = optionalJson(bindingFile);
@@ -324,6 +334,9 @@ export async function migratePlatformBinding(dir, dataHome) {
       4 * profileLimit,
     );
     const policy = verifyMigrationPolicy(envelope, { publicKey, version });
+    const siteTrust = loadSiteTrust(dir, { publicKey, version });
+    if (siteTrust && siteTrust.origin !== policy.to)
+      throw new Error('Desktop site trust and migration target differ');
     if (updateOrigin(binding.origin, binding) !== binding.confirmedOrigin)
       throw new Error('existing HTTP platform binding is not confirmed');
     const next = { ...binding, origin: policy.to };
@@ -368,7 +381,7 @@ export async function migratePlatformBinding(dir, dataHome) {
         });
     }
 
-    await preflight(policy, dir, dataHome);
+    await preflight(policy, dir, dataHome, siteTrust);
     for (const { name, before } of files)
       if (optionalText(profileFile(dataHome, name), profileLimit) !== before)
         throw new Error('Desktop profile changed during HTTPS preflight');
@@ -392,7 +405,7 @@ export async function migratePlatformBinding(dir, dataHome) {
       cause?.code === 'desktop.https_identity_mismatch'
         ? cause.code
         : 'desktop.https_migration_failed',
-      'Desktop HTTPS migration could not complete. Check the signed site policy, endpoint and OS/browser CA trust, then restart Desktop.',
+      'Desktop HTTPS migration could not complete. Check the signed site policy, endpoint and certificate chain, then restart Desktop.',
       cause,
     );
   }

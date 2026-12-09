@@ -14,6 +14,7 @@ export async function createLoopback({
   broker,
   validate,
   onSkipLogin = () => {},
+  siteLoginOnly = false,
   now = () => performance.now(),
 }) {
   if (typeof validate !== 'function')
@@ -179,7 +180,7 @@ export async function createLoopback({
         epoch: broker.epoch,
         purpose: 'control',
       });
-      return `${origin}/#${ticket}`;
+      return `${origin}/${siteLoginOnly ? '?login=desktop' : ''}#${ticket}`;
     },
     async close() {
       tickets.clear();
