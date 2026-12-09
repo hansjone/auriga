@@ -3,9 +3,9 @@ export default {
   signatures: {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'https://auriga.example.com/contracts/resource/signatures.schema.json',
-    title: '资源签名、撤销与显式降�?v1',
+    title: '资源签名、撤销与显式降级 v1',
     description:
-      '规范映射与执行约束见 README.md。签名覆盖去�?signature 的完整对象，�?RFC 8785 JCS �?UTF-8 编码。不得使用默�?protobuf JSON 序列化结果代替规范映射�?,
+      '规范映射与执行约束见 README.md。签名覆盖去除 signature 的完整对象，经 RFC 8785 JCS 后 UTF-8 编码。不得使用默认 protobuf JSON 序列化结果代替规范映射。',
     $defs: {
       Uuid: {
         type: 'string',
@@ -41,7 +41,7 @@ export default {
             type: 'string',
             pattern: '^[A-Za-z0-9_-]{85}[AQgw]$',
             description:
-              '64 字节签名�?base64url 无填充编码；解码后须重编码比较，拒绝非规范尾位�?,
+              '64 字节签名的 base64url 无填充编码；解码后须重编码比较，拒绝非规范尾位。',
           },
         },
         required: ['alg', 'kid', 'value'],
@@ -84,12 +84,12 @@ export default {
           releaseSequence: {
             $ref: '#/$defs/Counter',
             description:
-              '同一租户/包的单调安全序号，不能用 SemVer �?build metadata 替代�?,
+              '同一租户/包的单调安全序号，不能用 SemVer 或 build metadata 替代。',
           },
           notAfter: {
             $ref: '#/$defs/Time',
             description:
-              '必须晚于 statement.issuedAt，最�?24 小时；续签不改变身份/字节/安全序号且必须重新授权审计�?,
+              '必须晚于 statement.issuedAt，最长 24 小时；续签不改变身份/字节/安全序号且必须重新授权审计。',
           },
           statement: { $ref: '#/$defs/Statement' },
           signature: { $ref: '#/$defs/Signature' },
@@ -126,7 +126,7 @@ export default {
           expiresAt: {
             $ref: '#/$defs/Time',
             description:
-              'issuedAt 之后且最�?24 小时；离线最迟于此失效并停用受管资源�?,
+              'issuedAt 之后且最多 24 小时；离线最迟于此失效并停用受管资源。',
           },
           revokedKids: {
             type: 'array',
