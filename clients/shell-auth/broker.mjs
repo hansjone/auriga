@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { requireValid } from './schema.mjs';
 import { InlineLogin } from './inline-login.mjs';
+import { storedDeviceIssuer } from './platform.mjs';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const IPC_HEARTBEAT_MS = 10000;
@@ -243,13 +244,13 @@ export class Broker extends EventEmitter {
     if (!Array.isArray(this.record.revocations))
       throw new Error('invalid vault');
     const issuer = this.issuer();
-    const savedIssuer = this.record.tokensIssuer;
+    const savedIssuer =
+      this.record.tokensIssuer ??
+      storedDeviceIssuer(this.record.tokens?.access_token);
     const migrated = this.platformMigration?.to === issuer;
     if (
       (savedIssuer && savedIssuer !== issuer) ||
-      (migrated &&
-        !savedIssuer &&
-        (this.record.tokens || this.record.revocations.length))
+      (!savedIssuer && (this.record.tokens || this.record.revocations.length))
     ) {
       // Never submit a different installation's saved grants to this issuer.
       const resumeLocalProof =
@@ -949,6 +950,7 @@ export class Broker extends EventEmitter {
   }
   async queueRevoke(tokens, identity) {
     if (!tokens) return;
+    this.record.tokensIssuer ??= this.issuer();
     const correlationId = randomUUID(),
       metadata = {
         correlationId,

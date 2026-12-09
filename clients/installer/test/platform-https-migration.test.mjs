@@ -279,11 +279,16 @@ test('signed site trust lets migration succeed without system trust', async (t) 
   );
   await owner.prepare();
   assert.deepEqual(reconciled, [from, to]);
+  const binding = f.get(f.bindingFile);
+  const envelope = f.get(join(runtime, MIGRATION_FILE));
   assert.deepEqual(f.get(f.bindingFile), {
     origin: to,
     issuer: to,
     clientId: 'custom-client',
-    httpsMigrationSignature: f.get(join(runtime, MIGRATION_FILE)).signature,
+    httpsMigration: {
+      signature: envelope.signature,
+      completedAt: binding.httpsMigration.completedAt,
+    },
   });
   assert.deepEqual(committed(), { from, to });
   assert.deepEqual(f.get(f.settings), {
@@ -296,11 +301,26 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     anonymousCall(jwksPath),
   ]);
   assert.equal(existsSync(f.journal), false);
-  const binding = f.get(f.bindingFile);
+  const clock = t.mock.method(Date, 'now', () =>
+    Date.parse(envelope.expiresAt),
+  );
+  assert.deepEqual(committed(), { from, to });
+  clock.mock.restore();
+  f.json(f.bindingFile, {
+    ...binding,
+    httpsMigration: {
+      ...binding.httpsMigration,
+      completedAt: Date.parse(envelope.expiresAt),
+    },
+  });
+  assert.equal(committed(), undefined);
   f.policy(to, certificate, {}, wrongSigning);
   f.json(f.bindingFile, {
     ...binding,
-    httpsMigrationSignature: f.get(join(runtime, MIGRATION_FILE)).signature,
+    httpsMigration: {
+      ...binding.httpsMigration,
+      signature: f.get(join(runtime, MIGRATION_FILE)).signature,
+    },
   });
   assert.equal(committed(), undefined);
 });

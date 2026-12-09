@@ -82,7 +82,7 @@ export async function startDesktopAuth({
     const origin = installation.origin;
     const dir = fileURLToPath(new URL('../..', import.meta.url));
     let platformMigration;
-    if (typeof installation.httpsMigrationSignature === 'string') {
+    if (installation.httpsMigration) {
       const { completedPlatformMigration } = await import(
         new URL('../runtime/platform-https-migration.mjs', import.meta.url).href
       );

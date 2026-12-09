@@ -109,7 +109,7 @@ function migrationSource(root, dir, dataHome) {
   return join(root, 'versions', state.previous);
 }
 
-function signedMigration(dir, previous, envelope) {
+function signedMigration(dir, previous, envelope, now) {
   const publicKey = optionalText(
     join(previous, 'auriga', 'runtime', 'release-public-key.txt'),
     4096,
@@ -121,7 +121,7 @@ function signedMigration(dir, previous, envelope) {
     4 * profileLimit,
   );
   return {
-    policy: verifyMigrationPolicy(envelope, { publicKey, version }),
+    policy: verifyMigrationPolicy(envelope, { publicKey, version, now }),
     publicKey,
     version,
   };
@@ -130,14 +130,26 @@ function signedMigration(dir, previous, envelope) {
 /** The launcher commits the receipt with the new binding, after HTTPS preflight.
  * Check it against the active package's policy and the previous release key. */
 export function completedPlatformMigration(root, dir, dataHome, binding) {
-  if (typeof binding.httpsMigrationSignature !== 'string') return undefined;
+  const receipt = binding.httpsMigration;
+  if (
+    typeof receipt?.signature !== 'string' ||
+    !Number.isSafeInteger(receipt.completedAt) ||
+    receipt.completedAt <= 0
+  )
+    return undefined;
   if (resolve(dirname(dir)) !== resolve(root, 'versions')) return undefined;
   try {
     const previous = migrationSource(root, dir, dataHome);
     const envelope = previous && readMigrationPolicy(dir);
-    if (!envelope || envelope.signature !== binding.httpsMigrationSignature)
-      return undefined;
-    const { policy } = signedMigration(dir, previous, envelope);
+    if (!envelope || envelope.signature !== receipt.signature) return undefined;
+    // Expiry fences new cutovers. A committed cutover survives a restart after
+    // the authorization window has closed.
+    const { policy } = signedMigration(
+      dir,
+      previous,
+      envelope,
+      receipt.completedAt,
+    );
     if (binding.origin === policy.to)
       return { from: policy.from, to: policy.to };
   } catch {
@@ -368,11 +380,7 @@ export async function migratePlatformBinding(dir, dataHome) {
       throw new Error('Desktop site trust and migration target differ');
     if (updateOrigin(binding.origin, binding) !== binding.confirmedOrigin)
       throw new Error('existing HTTP platform binding is not confirmed');
-    const next = {
-      ...binding,
-      origin: policy.to,
-      httpsMigrationSignature: envelope.signature,
-    };
+    const next = { ...binding, origin: policy.to };
     delete next.accessMode;
     delete next.confirmedOrigin;
     if (next.issuer !== undefined) {
@@ -424,6 +432,12 @@ export async function migratePlatformBinding(dir, dataHome) {
       optionalJson(bindingFile).origin !== policy.from
     )
       throw new Error('Desktop binding changed during HTTPS preflight');
+    const completedAt = Date.now();
+    if (completedAt >= Date.parse(policy.expiresAt))
+      throw new Error(
+        'Desktop HTTPS migration policy expired during preflight',
+      );
+    next.httpsMigration = { signature: envelope.signature, completedAt };
     const journal = join(root, MIGRATION_JOURNAL);
     journalStarted = true;
     durableJson(journal, { from: policy.from, to: policy.to, files });
