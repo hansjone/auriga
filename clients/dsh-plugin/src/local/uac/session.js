@@ -58,7 +58,7 @@ export function createLocalUacIdentity(options) {
   /** @type {string} */ let identityDomain;
   /** @type {{empNo:string,identityDomain:string|null}|null} */ let owner =
     null;
-  /** @type {{generation:string,empNo:string,token:string,clientIP:string,department?:string,displayName?:string,avatarUrl?:string,authMethod?:'sso'|'qr',loginAt:number,verifiedAt:number,attempt:number,nextRevalidateAt:number}|null} */
+  /** @type {{generation:string,empNo:string,token:string,clientIP:string,department?:string,displayName?:string,avatarUrl?:string,authMethod?:'sso'|'qr',loginAt?:number,verifiedAt:number,attempt:number,nextRevalidateAt:number}|null} */
   let session = null;
   /** @type {Set<()=>void>} */ const identityListeners = new Set();
   function notifyIdentity() {
@@ -139,7 +139,7 @@ export function createLocalUacIdentity(options) {
             ...(value.department ? { department: value.department } : {}),
             ...(value.displayName ? { displayName: value.displayName } : {}),
             ...(value.avatarUrl ? { avatarUrl: value.avatarUrl } : {}),
-            authMethod: value.authMethod ?? 'qr',
+            authMethod: value.authMethod,
             loginAt: value.loginAt,
           }),
         );
@@ -258,8 +258,16 @@ export function createLocalUacIdentity(options) {
         ...(department ? { department } : {}),
         ...(displayName ? { displayName } : {}),
         ...(avatarUrl ? { avatarUrl } : {}),
-        authMethod: saved.authMethod === 'sso' ? 'sso' : 'qr',
-        loginAt: typeof saved.loginAt === 'number' ? saved.loginAt : at,
+        authMethod: ['sso', 'qr'].includes(saved.authMethod)
+          ? saved.authMethod
+          : undefined,
+        // Restoring a session must never supply a new QR login time.
+        loginAt:
+          Number.isSafeInteger(saved.loginAt) &&
+          saved.loginAt > 0 &&
+          saved.loginAt <= 8640000000000000
+            ? saved.loginAt
+            : undefined,
         verifiedAt: at,
         attempt: 0,
         nextRevalidateAt: at + config.revalidation.intervalSeconds * 1000,
@@ -644,7 +652,9 @@ export function createLocalUacIdentity(options) {
               : {}),
             ...(session.avatarUrl ? { avatarUrl: session.avatarUrl } : {}),
             ...(session.authMethod ? { authMethod: session.authMethod } : {}),
-            loginAt: new Date(session.loginAt).toISOString(),
+            loginAt: new Date(
+              session.loginAt ?? session.verifiedAt,
+            ).toISOString(),
             verifiedAt: new Date(session.verifiedAt).toISOString(),
             revalidation: (session.attempt ?? 0) > 0 ? 'retrying' : 'ok',
           }
@@ -909,6 +919,9 @@ export function createLocalUacIdentity(options) {
         generation: session.generation,
         empNo: session.empNo,
         token: session.token,
+        ...(session.authMethod === 'qr' && session.loginAt !== undefined
+          ? { qrLoginAt: session.loginAt }
+          : {}),
       };
     },
     subscribe(/** @type {()=>void} */ listener) {

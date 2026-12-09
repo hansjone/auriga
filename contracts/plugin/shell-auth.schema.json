@@ -614,6 +614,12 @@
           "type": "string",
           "format": "uuid"
         },
+        "qrLoginAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8640000000000000,
+          "description": "Unix time in milliseconds of a completed local QR login. Restoring the session keeps this time, and automatic browser SSO omits it."
+        },
         "empNo": {
           "type": "string",
           "minLength": 1,

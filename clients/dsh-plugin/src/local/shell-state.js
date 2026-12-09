@@ -112,6 +112,8 @@ export function createShellState(options) {
   let failures = 0,
     started = false,
     stopped = false;
+  /** @type {number|undefined} */ let logoutAt;
+  let logoutInFlight = false;
   let lastConnectWarnKey = '',
     connectWarnStreak = 0;
   function connectWarnThrottleMs(/** @type {string} */ key) {
@@ -740,6 +742,7 @@ export function createShellState(options) {
   function connect(manualRetry = false) {
     if (closed) return Promise.resolve();
     stopped = false;
+    logoutAt = undefined;
     if (connecting) return connecting;
     clearTimeout(recoveryTimer);
     recoveryTimer = undefined;
@@ -771,10 +774,20 @@ export function createShellState(options) {
       };
     },
     connect,
-    // Activity may expedite an automatic reconnect, never undo an explicit
-    // disconnect/logout or start a new login.
-    recoverConnection: () =>
-      stopped || closed ? Promise.resolve() : connect(),
+    // A completed local QR login can resume discovery after logout. Ordinary
+    // activity and proof renewal cannot resume a stopped connection.
+    recoverConnection(/** @type {number|undefined} */ qrLoginAt = undefined) {
+      if (
+        closed ||
+        (stopped &&
+          (logoutInFlight ||
+            logoutAt === undefined ||
+            qrLoginAt === undefined ||
+            qrLoginAt <= logoutAt))
+      )
+        return Promise.resolve();
+      return connect();
+    },
     async command(
       /** @type {string} */ action,
       /** @type {any} */ input = undefined,
@@ -791,6 +804,7 @@ export function createShellState(options) {
         ].includes(action)
       )
         throw fail('common.validation_failed');
+      if (action === 'logout') logoutAt = now();
       if (action === 'logout' && !current()) {
         authorizationKey = null;
         stopped = true;
@@ -806,8 +820,10 @@ export function createShellState(options) {
         ['open_login', 'inline_login', 'retry_local_uac', 'reconnect'].includes(
           action,
         )
-      )
+      ) {
         stopped = false;
+        logoutAt = undefined;
+      }
       if (action === 'logout') {
         stopped = true;
         clearTimeout(recoveryTimer);
@@ -818,7 +834,10 @@ export function createShellState(options) {
         // identity while the logout command is in flight.
         const g = generation,
           c = connection;
-        const event = await options.transport.send(command);
+        logoutInFlight = true;
+        const event = await options.transport.send(command).finally(() => {
+          logoutInFlight = false;
+        });
         if (
           !closed &&
           c === connection &&
@@ -863,6 +882,7 @@ export function createShellState(options) {
       connected = false;
       wakeAt = undefined;
       stopped = true;
+      logoutAt = undefined;
       clearTimeout(recoveryTimer);
       connection++;
       unsubscribe?.();

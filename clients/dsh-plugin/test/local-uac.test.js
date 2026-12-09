@@ -555,12 +555,21 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   assert.equal(env.identity.status().challenge, undefined);
   // A restart retains the owner and restores the encrypted session after live verification.
   await loginFlow(env);
+  const beforeRestart = env.identity.proofCredentials();
+  assert.equal(
+    beforeRestart.qrLoginAt,
+    Date.parse(env.identity.status().loginAt),
+  );
   await env.identity.close();
   const restarted = env.make();
   await restarted.ready;
   assert.equal(restarted.status().state, 'authenticated');
   assert.equal(restarted.status().ownerBound, true);
   assert.equal(restarted.credentials()?.empNo, 'A1001');
+  assert.equal(
+    restarted.proofCredentials()?.qrLoginAt,
+    beforeRestart.qrLoginAt,
+  );
   // Explicit logout clears the persisted session so the next restart stays signed out.
   await restarted.logout();
   await restarted.close();

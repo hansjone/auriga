@@ -494,7 +494,79 @@ test('lost single-use exchange response persists a recovery gate across broker r
   await next.close();
 });
 
-test('explicit logout and remote revocation cannot silently recreate a device', async () => {
+test('only a scan completed after logout can silently create another device across restarts', async () => {
+  const f = setup();
+  let wallTime = f.broker.now();
+  const now = () => wallTime;
+  f.broker.now = now;
+  const old = { ...f.credential, qrLoginAt: now() - 1000 };
+  await f.publish(old);
+  await f.broker.check();
+  assert.equal(f.exchanges(), 1);
+  // The settings page can finish withdrawing local proof before cloud logout.
+  await f.publish(null);
+  await f.broker.logout();
+  await f.broker.close();
+  const { Broker } = await import('../broker.mjs');
+  const next = await new Broker({
+    platform: f.platform,
+    vault: f.vault,
+    openBrowser: async () => {},
+    now,
+  }).initialize();
+  try {
+    for (const proof of [
+      { ...old, token: 'renewed-token' },
+      { ...old, generation: randomUUID(), token: 'restored-token' },
+      { ...old, generation: randomUUID(), qrLoginAt: now() },
+      { ...f.credential, generation: randomUUID(), token: 'startup-sso-token' },
+    ]) {
+      await next.localUac(proof, OWNER);
+      await next.check();
+    }
+    assert.equal(f.exchanges(), 1);
+    assert.equal(next.snapshot().state, 'signed_out');
+    wallTime += 1000;
+    await next.localUac(
+      { ...old, generation: randomUUID(), qrLoginAt: now() },
+      OWNER,
+    );
+    await next.check();
+    assert.equal(next.snapshot().state, 'authenticated');
+    assert.equal(f.exchanges(), 2);
+  } finally {
+    await next.close();
+  }
+});
+
+test('a denied scan after logout cannot retry automatically with the same generation', async () => {
+  const f = setup();
+  let wallTime = f.broker.now();
+  f.broker.now = () => wallTime;
+  try {
+    await f.broker.logout();
+    const scan = { ...f.credential, qrLoginAt: ++wallTime };
+    f.fail(
+      Object.assign(new Error('proof denied'), {
+        status: 401,
+        code: 'iam.uac_proof_rejected',
+      }),
+    );
+    await f.publish(scan);
+    await f.broker.check();
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.broker.snapshot().state, 'reauth_required');
+    f.fail(undefined);
+    await f.publish({ ...scan, token: 'renewed-token' });
+    await f.broker.check();
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.exchanges(), 0);
+  } finally {
+    await f.broker.close();
+  }
+});
+
+test('explicit logout and remote revocation cannot silently recreate a device from passive proof', async () => {
   for (const revoke of [false, true]) {
     const f = setup();
     await f.publish();
@@ -510,7 +582,11 @@ test('explicit logout and remote revocation cannot silently recreate a device', 
       assert.equal(f.broker.snapshot().state, 'revoked');
     } else await f.broker.logout();
     for (let i = 0; i < 4; i++) {
-      await f.publish({ ...f.credential, generation: randomUUID() });
+      await f.publish({
+        ...f.credential,
+        generation: randomUUID(),
+        ...(revoke ? { qrLoginAt: f.broker.now() } : {}),
+      });
       await f.broker.check();
     }
     assert.equal(f.exchanges(), 1);

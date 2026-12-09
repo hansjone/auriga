@@ -7,7 +7,8 @@ const fault = (/** @type {string} */ code) =>
 const same = (/** @type {any} */ a, /** @type {any} */ b) =>
   a?.generation === b?.generation &&
   a?.empNo === b?.empNo &&
-  a?.token === b?.token;
+  a?.token === b?.token &&
+  a?.qrLoginAt === b?.qrLoginAt;
 
 /** Relay only from the local backend to its OS-authenticated shell peer.
  * Credentials stay in memory and never pass through page status/commands.
@@ -29,7 +30,7 @@ export function bindLocalUacProof({
   let closed = false;
   const proofTick = 10_000;
   const renewAfter = 15_000;
-  /** @type {{credential:{generation:string,empNo:string,token:string}|null,sentAt:number}|undefined} */ let delivered;
+  /** @type {{credential:{generation:string,empNo:string,token:string,qrLoginAt?:number}|null,sentAt:number}|undefined} */ let delivered;
   /** @type {{credential:any, dispatched:boolean, work:Promise<void>}|undefined} */ let active;
   let lastFailure = '',
     lastWarningAt = -Infinity,
@@ -81,9 +82,8 @@ export function bindLocalUacProof({
     job.work = (async () => {
       try {
         if (credential && broker.state && !broker.state.ipcReady()) {
-          // Snapshot discovery, never open_login or manual reconnect. An explicit
-          // logout/disconnect suppresses recovery in the shell state machine.
-          await broker.state.recoverConnection();
+          // Discover the shell peer without issuing any platform login command.
+          await broker.state.recoverConnection(credential.qrLoginAt);
           check();
           if (!broker.state.ipcReady()) throw fault('common.unavailable');
         }
