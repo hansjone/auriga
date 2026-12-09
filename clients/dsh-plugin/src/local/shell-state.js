@@ -127,7 +127,7 @@ export function createShellState(options) {
     stopped = false;
   let stoppedForLogout = false;
   let logoutInFlight = false;
-  /** @type {{epoch:string,revision:number,identity:string|undefined,authority:string}|undefined} */
+  /** @type {{epoch:string,revision:number,identity:string|undefined,authority:string,dispatched:boolean}|undefined} */
   let pendingLogout;
   let resumePendingLogout = false;
   let lastConnectWarnKey = '',
@@ -793,6 +793,10 @@ export function createShellState(options) {
 
   function connect(manualRetry = false) {
     if (closed) return Promise.resolve();
+    // An explicit reconnect can supersede an offline logout that was never
+    // dispatched. A command that may have reached the peer must be resolved.
+    if (manualRetry && pendingLogout?.dispatched === false && !resumePendingLogout)
+      pendingLogout = undefined;
     stopped = false;
     stoppedForLogout = false;
     if (connecting) return connecting;
@@ -858,6 +862,7 @@ export function createShellState(options) {
             revision: lastRevision,
             identity: lastIdentity,
             authority: lastAuthority,
+            dispatched: pendingLogout?.dispatched ?? false,
           };
       }
       if (action === 'logout' && !current()) {
@@ -889,6 +894,7 @@ export function createShellState(options) {
         // identity while the logout command is in flight.
         const g = generation,
           c = connection;
+        if (pendingLogout) pendingLogout.dispatched = true;
         logoutInFlight = true;
         const event = await options.transport.send(command).finally(() => {
           logoutInFlight = false;
