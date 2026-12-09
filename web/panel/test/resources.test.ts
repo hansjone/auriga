@@ -2639,7 +2639,7 @@ it('offers overwrite update with confirm for unproven owned local plugins', asyn
   const { pack, version, row } = pluginUpgradeFixture();
   Object.assign(pack, { upgradeOverwriteConfirm: true as const });
   Object.assign(version, { upgradeOverwriteConfirm: true as const });
-  let installation = row;
+  const installation = row;
   const select = vi.fn(async () =>
     json(
       {

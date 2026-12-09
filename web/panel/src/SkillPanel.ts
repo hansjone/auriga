@@ -4013,9 +4013,7 @@ export class SkillPanel {
     const versionLabel = local
       ? (local.version ?? this.text('未提供版本', 'Version not provided'))
       : this.kind === 'plugin'
-        ? (row?.pluginObservation?.version ??
-          pack?.market?.version ??
-          '—')
+        ? (row?.pluginObservation?.version ?? pack?.market?.version ?? '—')
         : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
     const top = element('div', undefined, 'resource-card-top');
     top.append(
@@ -4036,15 +4034,12 @@ export class SkillPanel {
     card.append(
       element(
         'p',
-        description ||
-          this.text(
-            '暂无简介。',
-            'No description available.',
-          ),
+        description || this.text('暂无简介。', 'No description available.'),
         'resource-description',
       ),
     );
-    if (pack) card.append(this.marketAttribution(pack, this.summaries.get(pack.id)));
+    if (pack)
+      card.append(this.marketAttribution(pack, this.summaries.get(pack.id)));
     if (row?.activationRestart) card.append(this.restartPrompt(row));
     if (row) this.pluginFailure(card, row, row.resource.identity.packageId);
     if (this.kind === 'plugin' && row)
@@ -4135,10 +4130,7 @@ export class SkillPanel {
     return data;
   }
 
-  private appendPrivateSkillActions(
-    actions: HTMLElement,
-    item: LocalResource,
-  ) {
+  private appendPrivateSkillActions(actions: HTMLElement, item: LocalResource) {
     const enabled = item.enabled !== false;
     const editBtn = this.button(this.text('编辑', 'Edit'), () => {
       void (async () => {
@@ -4533,10 +4525,7 @@ export class SkillPanel {
       : undefined;
   }
 
-  private appendMyPluginNativeActions(
-    actions: HTMLElement,
-    entry: MyResource,
-  ) {
+  private appendMyPluginNativeActions(actions: HTMLElement, entry: MyResource) {
     const manager = this.context.nativePluginManager;
     if (!manager) return;
     const pkgName = this.resolveMyPluginPackageName(entry);
@@ -4544,9 +4533,7 @@ export class SkillPanel {
     const busy = this.mineNativeBusy.has(pkgName);
     const enabled = this.myResourceIsEnabled(entry);
     const toggleBundle = this.button(
-      enabled
-        ? this.text('停用', 'Disable')
-        : this.text('启用', 'Enable'),
+      enabled ? this.text('停用', 'Disable') : this.text('启用', 'Enable'),
       () => {
         this.mineNativeBusy.add(pkgName);
         this.render();
