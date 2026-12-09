@@ -190,7 +190,6 @@ export class SkillPanel {
     busy?: boolean;
     error?: string;
   };
-  private source = new Map<string, string>();
   private searchTimer?: ReturnType<typeof setTimeout>;
   private searchSeq = 0;
   private paused = false;
@@ -464,11 +463,16 @@ export class SkillPanel {
     return this.zh ? zh : en;
   }
   private status(value: string) {
+    if (this.kind === 'skill') {
+      if (value === 'pending_restart')
+        return this.text('等待刷新', 'Awaiting refresh');
+      if (value === 'applied') return this.text('已安装', 'Installed');
+    }
     const zh: Record<string, string> = {
       applying: '正在应用',
       applied: '已生效',
       failed: '失败',
-      pending_restart: this.kind === 'plugin' ? '待重启 DSH' : '待确认生效',
+      pending_restart: '待重启 DSH',
       superseded: '已被新选择替代',
       overridden: '被同名技能覆盖',
       expired: '已过期',
@@ -483,8 +487,6 @@ export class SkillPanel {
       deprecated: '已下架',
       withdrawn: '已撤回',
     };
-    if (value === 'pending_restart' && this.kind === 'skill')
-      return this.text('待确认生效', 'Activation unconfirmed');
     return this.zh
       ? (zh[value] ?? '未知状态')
       : value === 'published'
@@ -1577,33 +1579,6 @@ export class SkillPanel {
       }
     });
   }
-  private observe(row: Installation) {
-    if (this.actionsBlocked) return;
-    void this.run(async () => {
-      const value = await this.request('observe', {
-        packageId: row.resource.identity.packageId,
-        preset: 'standard',
-      });
-      this.source.set(
-        row.resource.identity.packageId,
-        `${this.status(value.state)} · ${value.source?.provider ?? ''} · ${value.source?.path ?? ''}`,
-      );
-      this.notice = this.text(
-        '已在新建的 standard 会话中检查实际来源。',
-        'Checked actual source in a new standard session.',
-      );
-      const current = validateInstallations(
-        await this.request('installations'),
-      );
-      const installation = current.items.find(
-        (item) =>
-          item.resource.identity.packageId === row.resource.identity.packageId,
-      );
-      if (this.desktop) {
-        if (installation) this.desktop.updateInstallation(installation);
-      } else this.installationSnapshot(current);
-    });
-  }
   private badge(text: string) {
     return element('span', text, 'resource-badge');
   }
@@ -2572,24 +2547,18 @@ export class SkillPanel {
       this.newerVersion(defaultVersion, row.resource.identity.version);
     const inProgress =
       this.skillInstallRequest === pack.id || row?.state === 'applying';
-    const awaitingObservation = row?.state === 'pending_restart';
-    const canObserve =
-      awaitingObservation &&
-      !(this.hostBusy || this.pendingRestart) &&
-      (row.resource.desiredState ??
-        (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED';
+    const awaitingRefresh = row?.state === 'pending_restart';
     const label = inProgress
       ? row?.activationRestart
         ? this.installationStatus(row)
         : this.text('正在安装…', 'Installing…')
-      : awaitingObservation
+      : awaitingRefresh
         ? this.hostBusy || this.pendingRestart
           ? this.text(
               '共享目录占用，等待刷新',
               'Shared directory busy · awaiting refresh',
             )
-          : this.text('待确认生效 · ', 'Activation unconfirmed · ') +
-            row.resource.identity.version
+          : this.installationStatus(row)
         : sameVersion
           ? row.state === 'disabled'
             ? this.text('已停用', 'Disabled')
@@ -2609,34 +2578,18 @@ export class SkillPanel {
     const button = this.button(
       label,
       () =>
-        canObserve && row
-          ? this.observe(row)
-          : this.action(
-              pack.id,
-              defaultId,
-              'install',
-              undefined,
-              undefined,
-              kind,
-            ),
+        this.action(pack.id, defaultId, 'install', undefined, undefined, kind),
       sameVersion ||
-        (awaitingObservation && !canObserve) ||
+        awaitingRefresh ||
         inProgress ||
         this.actionsBlocked ||
         !this.sharedAvailable ||
-        (!canObserve && version && version.state !== 'published'),
+        (version && version.state !== 'published'),
     );
-    if (canObserve) {
-      button.title = this.text(
-        '点击在新会话中检查来源并确认生效',
-        'Click to check source in a new session and confirm activation',
-      );
-    }
     if (options?.emphasize) {
       button.className = 'primary resource-detail-action';
     } else {
-      button.className =
-        (upgrade && !sameVersion) || canObserve ? 'primary' : 'secondary';
+      button.className = upgrade && !sameVersion ? 'primary' : 'secondary';
       button.classList.add('resource-card-action');
     }
     return button;
@@ -3799,9 +3752,7 @@ export class SkillPanel {
             : currentVersion && installed?.state === 'applied'
               ? this.text('已安装', 'Installed')
               : currentVersion && installed
-                ? kind === 'skill' && installed.state === 'pending_restart'
-                  ? this.text('待确认生效', 'Activation unconfirmed')
-                  : this.installationStatus(installed)
+                ? this.installationStatus(installed)
                 : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
@@ -3994,7 +3945,7 @@ export class SkillPanel {
     labels.append(this.badge(source), this.badge(status));
     card.append(labels);
 
-    if (local && row?.state === 'pending_restart')
+    if (this.kind === 'plugin' && local && row?.state === 'pending_restart')
       card.append(
         this.badge(this.text('需要重启 DSH', 'Restart DSH required')),
       );
@@ -4622,21 +4573,10 @@ export class SkillPanel {
                 ['disable', 'remove'].includes(action)),
           ),
         );
-      actions.append(
-        this.button(
-          this.text('在新会话检查来源', 'Check source in a new session'),
-          () => this.observe(row),
-          this.actionsBlocked ||
-            (row.resource.desiredState ??
-              (row.resource.enabled ? 'ENABLED' : 'DISABLED')) !== 'ENABLED',
-        ),
-      );
       const footer = element('div', undefined, 'resource-card-footer');
       footer.append(actions);
       card.append(footer);
     }
-    if (this.source.has(id.packageId))
-      card.append(element('p', this.source.get(id.packageId), 'muted'));
   }
 
   render(focusPackageId?: string) {

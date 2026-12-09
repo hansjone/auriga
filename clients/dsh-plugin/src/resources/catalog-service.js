@@ -229,16 +229,18 @@ export function catalogService(options) {
       desktop.finish(who, currentIdentity);
     }
   }
-  /** Reconcile E's terminal receipts and successful content removals without claiming a server acknowledgement.
-   * @param {any[]} items */
-  async function syncReports(items) {
+  /** Reconcile desktop receipts; read-only listings can project a committed skill install.
+   * @param {any[]} items @param {boolean} [reconcile] */
+  async function syncReports(items, reconcile = true) {
     let reportPending = false;
     if (!cloud) {
       const local = items.some((row) => row.resource.identity.kind !== 'plugin')
-        ? desktop?.read(who)
+        ? reconcile
+          ? desktop?.read(who)
+          : desktop?.readSnapshot?.(who)
         : undefined;
       for (const row of items) {
-        if (row.resource.identity.kind !== 'plugin')
+        if (reconcile && row.resource.identity.kind !== 'plugin')
           delete row.nativeResourceId;
         if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
           continue;
@@ -251,12 +253,10 @@ export function catalogService(options) {
             canonicalize(i.resource.identity) ===
               canonicalize(row.resource.identity),
         );
-        if (recorded && ['applied', 'disabled'].includes(recorded.state))
-          row.nativeResourceId =
-            'skill:' + recorded.resource.envelope.statement.name;
         if (
           !recorded ||
           ![
+            'applied',
             'expired',
             'revoked',
             'disabled',
@@ -267,6 +267,20 @@ export function catalogService(options) {
           ].includes(recorded.state)
         )
           continue;
+        if (recorded.state === 'applied') {
+          if (!['applying', 'pending_restart', 'applied'].includes(row.state))
+            continue;
+          row.nativeResourceId =
+            'skill:' + recorded.resource.envelope.statement.name;
+          if (!reconcile) {
+            reportPending ||= row.state !== 'applied';
+            row.state = 'applied';
+            continue;
+          }
+        } else if (!reconcile) continue;
+        if (recorded.state === 'disabled')
+          row.nativeResourceId =
+            'skill:' + recorded.resource.envelope.statement.name;
         if (
           recorded.state === 'pending_restart' &&
           !['applying', 'pending_restart'].includes(row.state)
@@ -1728,8 +1742,8 @@ export function catalogService(options) {
             }
           }
           personal = await enforcePersonalPolicy();
-          if (!waiting && performReconcile)
-            synchronized = await syncReports(items);
+          if (!waiting)
+            synchronized = await syncReports(items, performReconcile);
           if (!waiting && !pendingRestart)
             localApplying = !!(
               performReconcile

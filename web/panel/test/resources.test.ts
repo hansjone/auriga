@@ -974,7 +974,6 @@ it('renders both sources in one My resources list and keeps same-name records an
     ['Enable', false],
     ['Disable', true],
     ['Remove', true],
-    ['Check source in a new session', false],
   ]);
   expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
 });
@@ -1007,7 +1006,7 @@ it('retains platform-managed skills read-only when the catalog goes offline', as
   const card = w.get('.cards .resource-card').element;
   expect(card.textContent).toContain('Platform-managed resource');
   const actions = Array.from(card.querySelectorAll('button'));
-  expect(actions).toHaveLength(4);
+  expect(actions).toHaveLength(3);
   for (const action of actions) {
     expect(action.disabled).toBe(true);
     action.click();
@@ -2356,7 +2355,7 @@ it.each(['DISABLED', 'REMOVED'])(
 it.each([
   ['applied', 'Installed'],
   ['applying', 'Installing…'],
-  ['pending_restart', 'Activation unconfirmed · 1.0.0'],
+  ['pending_restart', 'Awaiting refresh'],
   ['overridden', 'Overridden by a same-name skill'],
   ['disabled', 'Disabled'],
 ])(
@@ -2372,9 +2371,7 @@ it.each([
     });
     const action = w.get('.resource-card-action');
     expect(action.text()).toBe(label);
-    expect((action.element as HTMLButtonElement).disabled).toBe(
-      state !== 'pending_restart',
-    );
+    expect((action.element as HTMLButtonElement).disabled).toBe(true);
     expect(w.text()).not.toContain('Version unconfirmed');
     expect(w.text()).not.toContain('restart');
     const slots = w.findAll('.resource-card .resource-install-progress');
@@ -2388,37 +2385,72 @@ it.each([
   },
 );
 
-it('lets users click Activation unconfirmed on a marketplace skill card to observe and confirm it', async () => {
-  const f = fixture('skill', { identity: desktopOwner });
-  f.row.state = 'pending_restart';
-  const observeCalls: unknown[] = [];
-  const wrappedFetch: PanelContext['fetch'] = async (path, init) => {
-    if (path === 'catalog/observe') {
-      observeCalls.push(JSON.parse(String(init?.body ?? '{}')));
-      f.row.state = 'applied';
-      return Response.json({
-        state: 'applied',
-        source: { provider: 'auriga', path: '/shared/skills/demo' },
+it.each(['applied', 'pending_restart'])(
+  'updates the desktop skill card from the %s install response without observing a session',
+  async (state) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const f = fixture('skill', { identity: desktopOwner });
+    let installed = false;
+    const fetch = vi.fn<NonNullable<PanelContext['fetch']>>(
+      async (path, init) => {
+        if (path === 'catalog/actions') {
+          installed = true;
+          return json(
+            {
+              installation: { ...f.row, state },
+              reportPending: state === 'applied',
+            },
+            202,
+          );
+        }
+        if (path === 'catalog/installations')
+          return json({
+            identity: desktopOwner,
+            items: installed ? [{ ...f.row, state: 'applied' }] : [],
+          });
+        return f.fetch(path, init);
+      },
+    );
+    try {
+      const w = await render('skill', fetch, {
+        catalogSession: { ownerId: desktopOwner.ownerId },
       });
+      const readsBeforeInstall = fetch.mock.calls.filter(
+        ([path]) => path === 'catalog/installations',
+      ).length;
+      const install = w.get('.resource-card-action');
+      expect(install.text()).toBe('Install');
+      expect(install.element.disabled).toBe(false);
+      await install.trigger('click');
+      await flushPromises();
+      expect(installed).toBe(true);
+      expect(w.get('.resource-card-action').text()).toBe(
+        state === 'applied' ? 'Installed' : 'Awaiting refresh',
+      );
+      expect(w.get('.resource-card-action').element.disabled).toBe(true);
+      expect(
+        fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
+      ).toHaveLength(readsBeforeInstall);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(w.get('.resource-card-action').text()).toBe('Installed');
+      expect(
+        fetch.mock.calls.filter(([path]) => path === 'catalog/installations'),
+      ).toHaveLength(
+        readsBeforeInstall + (state === 'pending_restart' ? 1 : 0),
+      );
+      expect(
+        fetch.mock.calls.some(([path]) => path === 'catalog/observe'),
+      ).toBe(false);
+    } finally {
+      wrappers.splice(0).forEach((w) => {
+        w.element.destroy();
+        w.unmount();
+      });
+      AurigaTeamPanel.clearCatalog({ ownerId: desktopOwner.ownerId });
+      vi.useRealTimers();
     }
-    return f.fetch(path, init);
-  };
-  const w = await render('skill', wrappedFetch, {
-    catalogSession: { ownerId: desktopOwner.ownerId },
-  });
-  const action = w.get('.resource-card-action');
-  expect(action.text()).toBe('Activation unconfirmed · 1.0.0');
-  expect((action.element as HTMLButtonElement).disabled).toBe(false);
-  await action.trigger('click');
-  await flushPromises();
-  expect(observeCalls).toEqual([
-    { packageId: f.row.resource.identity.packageId, preset: 'standard' },
-  ]);
-  expect(w.get('.resource-card-action').text()).toBe('Installed');
-  expect(
-    (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
-  ).toBe(true);
-});
+  },
+);
 
 it('shows an installed restart-required result without offering another install', async () => {
   const f = desktopFixture();
@@ -3032,7 +3064,7 @@ for (const kind of ['plugin', 'skill'] as const)
         }
         expect(
           w.findAll('button').some((b) => b.text().includes('Check source')),
-        ).toBe(kind === 'skill');
+        ).toBe(false);
       },
     );
     it.each([400, 401, 403, 404, 409, 429, 503])(

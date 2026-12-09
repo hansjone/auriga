@@ -1062,7 +1062,10 @@ export function desktopSkills({ home, time = hostTime }) {
           )
             continue;
           if (desiredState(row.resource) === 'ENABLED')
-            row.state = 'pending_restart'; // Public host observation, not the permit, decides applied.
+            row.state =
+              row.resource.identity.kind === 'skill'
+                ? 'applied'
+                : 'pending_restart';
           const ref = row.resource,
             path = join(
               directory,
@@ -1301,7 +1304,7 @@ export function desktopSkills({ home, time = hostTime }) {
         return { contentDigest: sha(Buffer.from(source)) };
       });
     },
-    /** Only successful public observation becomes applied locally; overridden content remains guarded.
+    /** Preserve successful explicit observation for diagnostic and legacy callers.
      * @param {any} who @param {any} report */
     acknowledge(who, report) {
       return locked((lock) => {
