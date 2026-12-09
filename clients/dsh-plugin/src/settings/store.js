@@ -117,6 +117,7 @@ export async function createSettingsStore(directory, initialOrigin = '') {
   const beforeSave = new Set();
   return {
     snapshot: () => ({ ...state }),
+    whenIdle: () => pending,
     get hasSavedSettings() {
       return hasSavedSettings;
     },

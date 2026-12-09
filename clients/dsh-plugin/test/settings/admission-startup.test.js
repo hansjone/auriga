@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { apply } from '../../src/plugin.js';
+import { logDirectory } from '../../src/observability/index.js';
 import { createSettingsStore } from '../../src/settings/store.js';
+import { catalogFixture } from '../resources/catalog-fixture.js';
 
 const nativePeer = { principal: { kind: 'owner' } };
 
@@ -51,6 +54,8 @@ async function installation(t, preferences) {
           'connection/request',
           'plugin-manager/changed',
           'auriga/private-skills/changed',
+          'tools/execute',
+          'tools/result',
         ].includes(name),
         name,
       );
@@ -65,8 +70,28 @@ async function installation(t, preferences) {
       }
     },
     inject(keys, callback) {
-      if (!keys.includes('llm') && !keys.includes('aurigaNetwork'))
-        injections.push({ keys, callback, started: false });
+      if (keys.includes('llm') || keys.includes('aurigaNetwork')) return;
+      const row = { keys, callback, started: false, disposed: false };
+      const childEffects = [];
+      if (keys.join(',') === 'shellEnv,webServer' && ctx.shellEnv) {
+        row.started = true;
+        callback({
+          ...ctx,
+          effect(fn) {
+            childEffects.push(fn());
+          },
+          on(name, listener) {
+            childEffects.push(ctx.on(name, listener));
+          },
+        });
+      }
+      injections.push(row);
+      return {
+        dispose: () => {
+          row.disposed = true;
+          for (const dispose of childEffects.reverse()) dispose?.();
+        },
+      };
     },
   };
   t.after(async () => {
@@ -137,7 +162,8 @@ async function installation(t, preferences) {
     const outcomes = [];
     for (;;) {
       const ready = injections.filter(
-        (row) => !row.started && row.keys.every((key) => ctx[key]),
+        (row) =>
+          !row.disposed && !row.started && row.keys.every((key) => ctx[key]),
       );
       if (!ready.length) break;
       for (const row of ready) row.started = true;
@@ -181,6 +207,12 @@ async function installation(t, preferences) {
     runReady,
     closed,
     standalone,
+    executionBindings: () =>
+      injections.filter(
+        (row) =>
+          row.keys.join(',') ===
+            'agents,sessionPersistence,workspaceRegistry' && !row.disposed,
+      ).length,
     closeProfile: () => effects.get('auriga-dsh: profile admission')?.(),
   };
 }
@@ -417,4 +449,129 @@ test('R2 plugin profile disposal does not destroy DSH local WebSockets', async (
   host.closeProfile();
   assert.equal(req.socket.destroyed, undefined);
   await host.closed();
+});
+
+test('a failed resource identity fence keeps owner admission and the platform status route recovers without changing settings', async (t) => {
+  const resource = catalogFixture(t);
+  const logRoot = await mkdtemp(join(tmpdir(), 'auriga-startup-logs-'));
+  t.after(() => rm(logRoot, { recursive: true, force: true }));
+  const environment = {
+    DSH_HOME: resource.home,
+    LOCALAPPDATA: logRoot,
+    XDG_STATE_HOME: logRoot,
+  };
+  for (const [key, value] of Object.entries(environment)) {
+    const previous = process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+    process.env[key] = value;
+  }
+  const log = join(logDirectory(), 'auriga-dsh-0.jsonl');
+  const origin = 'https://portal.example.com';
+  const host = await installation(t, {
+    platformOrigin: origin,
+    deployment: 'cloud',
+  });
+  // An unowned active view must block identity publication while it needs repair.
+  await mkdir(resource.active, { recursive: true });
+  const conflict = join(resource.active, 'unowned.txt');
+  await writeFile(conflict, 'preserve me');
+  const uacOwners = new Set();
+  const uacRegistrations = [];
+  Object.assign(host.ctx, {
+    profileContext: { dir: host.dir },
+    tools: { register: () => () => {} },
+    sessions: { get() {}, flush() {} },
+    sessionController: { create() {}, prompt() {} },
+    shellEnv: {
+      register(contributor) {
+        assert.ok(contributor.variables.DSH_AURIGA_TOKEN);
+        assert.equal(
+          uacOwners.size,
+          0,
+          'only one contributor can own the UAC keys',
+        );
+        uacRegistrations.push(contributor.name);
+        uacOwners.add(contributor.name);
+        return () => uacOwners.delete(contributor.name);
+      },
+    },
+  });
+  assert.deepEqual(await host.runReady(), []);
+  await host.standalone();
+  assert.equal((await host.call('/auriga/shell/status')).status, 503);
+  assert.equal(host.executionBindings(), 0);
+  assert.deepEqual(uacRegistrations, [
+    'auriga-local-uac',
+    'auriga-enterprise',
+    'auriga-local-uac',
+  ]);
+  assert.deepEqual([...uacOwners], ['auriga-local-uac']);
+  assert.equal(
+    (await host.call('/auriga/shell/status', undefined, '')).status,
+    401,
+  );
+  assert.equal(await readFile(conflict, 'utf8'), 'preserve me');
+
+  await rm(conflict);
+  const status = await t.waitFor(
+    async () => {
+      const result = await host.call('/auriga/shell/status');
+      assert.equal(result.status, 200);
+      return result;
+    },
+    { timeout: 6000 },
+  );
+  assert.equal(status.body.loggedIn, false);
+  assert.equal(host.executionBindings(), 1);
+  assert.deepEqual([...uacOwners], ['auriga-enterprise']);
+  assert.equal(
+    (await host.call('/auriga/settings/state')).body.activeOrigin,
+    origin,
+  );
+  if (process.platform !== 'darwin') {
+    const events = (await readFile(log, 'utf8'))
+      .trim()
+      .split('\n')
+      .map(JSON.parse);
+    const failure = events.find((event) => event.stage === 'before_identity');
+    assert.equal(failure?.level, 'ERROR');
+    assert.equal(failure?.retry_delay_ms, 1000);
+    assert.match(failure?.exception, /resource\.storage_unavailable/);
+  }
+});
+
+test('clearing the platform during backoff does not restart its old runtime', async (t) => {
+  const host = await installation(t, {
+    platformOrigin: 'https://portal.example.com',
+    deployment: 'cloud',
+  });
+  const stateFile = join(host.dir, 'auriga-connect', 'connect.json');
+  await mkdir(join(host.dir, 'auriga-connect'), { recursive: true });
+  await writeFile(stateFile, '{');
+  Object.assign(host.ctx, {
+    profileContext: { dir: host.dir },
+    tools: { register: () => () => {} },
+    sessions: { get() {}, flush() {} },
+    sessionController: { create() {}, prompt() {} },
+  });
+  assert.deepEqual(await host.runReady(), []);
+  assert.equal((await host.call('/auriga/shell/status')).status, 503);
+
+  const cleared = await host.call(
+    '/auriga/settings/save',
+    { platformOrigin: '', deployment: 'cloud' },
+    'native=valid',
+    { 'x-auriga-settings': '1' },
+  );
+  assert.equal(cleared.status, 200);
+  await rm(stateFile);
+  await delay(1200);
+  assert.equal(
+    (await host.call('/auriga/settings/state')).body.activeOrigin,
+    '',
+  );
+  await host.standalone();
 });

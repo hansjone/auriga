@@ -32,6 +32,13 @@ export function createMemberRoutes(options) {
       );
     await identityFence.fromRuntime(runtime);
   }
+  /** @param {any} runtime */
+  function detach(runtime) {
+    for (const owners of [identityGates, subscriptions]) {
+      owners.get(runtime)?.();
+      owners.delete(runtime);
+    }
+  }
   const host = resourceHost(options.ctx);
   let closed = false;
   let identityReady = options.current() !== undefined;
@@ -146,16 +153,11 @@ export function createMemberRoutes(options) {
   async function attach(runtime) {
     await beforeIdentity(runtime);
     identityReady = true;
-    for (const [previous, unsubscribe] of identityGates)
-      if (previous !== runtime) {
-        unsubscribe();
-        identityGates.delete(previous);
-      }
-    for (const [previous, unsubscribe] of subscriptions)
-      if (previous !== runtime) {
-        unsubscribe();
-        subscriptions.delete(previous);
-      }
+    for (const previous of new Set([
+      ...identityGates.keys(),
+      ...subscriptions.keys(),
+    ]))
+      if (previous !== runtime) detach(previous);
     if (
       runtime &&
       !subscriptions.has(runtime) &&
@@ -192,6 +194,7 @@ export function createMemberRoutes(options) {
     ready,
     beforeIdentity,
     attach,
+    detach,
     reconcile,
     /** @param {any} runtime @param {any} req @param {any} res */
     async handle(runtime, req, res) {

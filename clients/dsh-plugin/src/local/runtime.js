@@ -55,7 +55,7 @@ const refuse = (code = 'common.unavailable') => {
  * The encrypted legacy vault is used only for local state; old platform material
  * cannot be replayed. No import operation exists, so migration safely requires
  * a fresh shell login and removes only old authentication fields.
- * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,proxyController?:any}} options */
+ * @param {{config:any,directory:string,ctx:any,connection?:any,enterpriseConfig?:()=>any,expectedIdentity?:{tenantId:string,ownerId:string},signal?:AbortSignal,authorizeLocal?:(context:any)=>Promise<boolean>,localUac?:any,takeLocalUacEnvironment?:()=>()=>void,proxyController?:any}} options */
 export async function createConnectRuntime({
   config,
   directory,
@@ -66,6 +66,7 @@ export async function createConnectRuntime({
   signal,
   authorizeLocal,
   localUac,
+  takeLocalUacEnvironment,
   proxyController,
 }) {
   config = Object.freeze({
@@ -700,8 +701,9 @@ export async function createConnectRuntime({
       void taskContexts.finish(id);
     },
   });
-  if (typeof ctx.inject === 'function')
-    ctx.inject(['shellEnv', 'webServer'], (/** @type {any} */ child) => {
+  const environmentBinding = ctx.inject?.(
+    ['shellEnv', 'webServer'],
+    (/** @type {any} */ child) => {
       if (
         typeof child.shellEnv?.register !== 'function' ||
         typeof child.on !== 'function' ||
@@ -725,8 +727,23 @@ export async function createConnectRuntime({
           }
         },
       });
+      const restoreLocalEnv = takeLocalUacEnvironment?.();
+      let unregister;
+      try {
+        unregister = child.shellEnv.register(toolEnvironment.contributor);
+      } catch (error) {
+        restoreLocalEnv?.();
+        throw error;
+      }
       environment = toolEnvironment;
-      child.shellEnv.register(toolEnvironment.contributor);
+      child.effect(
+        () => () => {
+          toolEnvironment.dispose();
+          unregister?.();
+          restoreLocalEnv?.();
+        },
+        'auriga: enterprise task lifetime',
+      );
       child.on(
         'tools/execute',
         (/** @type {any} */ exec, /** @type {()=>any} */ next) =>
@@ -737,11 +754,8 @@ export async function createConnectRuntime({
         (/** @type {any} */ exec, /** @type {any} */ result) =>
           toolEnvironment.finish(exec, result, child.jobs),
       );
-      child.effect(
-        () => () => toolEnvironment.dispose(),
-        'auriga: enterprise task lifetime',
-      );
-    });
+    },
+  );
   /** @param {{signal?:AbortSignal,check?:()=>void}} [options] */
   async function probeProvider({ signal, check } = {}) {
     const started = performance.now();
@@ -1326,26 +1340,34 @@ export async function createConnectRuntime({
       networkProvider?.close();
       broker.close();
       desktop?.close();
-      closing = Promise.allSettled([...storage, networkClosed, modelsClosed]);
+      closing = Promise.allSettled([
+        ...storage,
+        networkClosed,
+        modelsClosed,
+        Promise.resolve().then(() => environmentBinding?.dispose?.()),
+        Promise.resolve().then(() => executionBinding?.dispose?.()),
+      ]);
       return closing;
     },
   };
-  if (typeof ctx.inject === 'function')
-    ctx.inject(
-      ['agents', 'sessionPersistence', 'workspaceRegistry'],
-      (/** @type {any} */ native) => {
-        if (typeof native.effect !== 'function') return;
-        contexts.setHost(native);
-        taskContexts.setHost(native);
-        native.effect(
-          () => () => {
-            contexts?.setHost(undefined);
-            taskContexts.setHost(undefined);
+  const executionBinding =
+    typeof ctx.inject === 'function'
+      ? ctx.inject(
+          ['agents', 'sessionPersistence', 'workspaceRegistry'],
+          (/** @type {any} */ native) => {
+            if (typeof native.effect !== 'function') return;
+            contexts.setHost(native);
+            taskContexts.setHost(native);
+            native.effect(
+              () => () => {
+                contexts?.setHost(undefined);
+                taskContexts.setHost(undefined);
+              },
+              'auriga: native execution source',
+            );
           },
-          'auriga: native execution source',
-        );
-      },
-    );
+        )
+      : undefined;
   const profileRetry = setInterval(() => {
     void refreshProfile(key);
   }, 5000);
