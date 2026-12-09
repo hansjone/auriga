@@ -208,6 +208,10 @@ async function disconnectedFixture(
       identity = { ...identity, memberId: randomUUID() };
       revision++;
     },
+    refreshProfile() {
+      identity = { ...identity, displayName: 'Updated profile' };
+      revision++;
+    },
     tick: () => timer(),
     transition(next) {
       state = next;
@@ -455,6 +459,11 @@ test('an active local proof can recover when the logout command never reached th
   const discoveries = f.discoveries();
   await f.broker.state.recoverConnection();
   assert.equal(f.discoveries(), discoveries);
+  f.refreshProfile();
+  await f.broker.state.connect(true);
+  assert.equal(f.discoveries(), discoveries + 1);
+  assert.equal(f.broker.state.current(), undefined);
+  assert.equal(f.broker.state.authorization(), null);
   const credential = proof();
   const priorProofs = f.calls.length;
   f.set(credential);
@@ -473,8 +482,32 @@ test('an active local proof can recover when the logout command never reached th
   }
   assert.equal(f.broker.state.ipcReady(), true);
   assert.equal(f.broker.state.current().state, 'signed_out');
-  assert.equal(f.discoveries(), discoveries + 1);
+  assert.equal(f.discoveries(), discoveries + 2);
   assert.deepEqual(f.calls.at(-1).credential, credential);
+});
+
+test('a subscription update cannot reinstate authorization during cloud logout', async (t) => {
+  const started = signal();
+  const confirm = signal();
+  const f = await disconnectedFixture(undefined, () => {
+    started.resolve();
+    return confirm.promise;
+  });
+  t.after(f.close);
+  f.allowSubscription.resolve();
+  await f.broker.state.connect();
+  f.transition('authenticated');
+  const logout = f.broker.state.command('logout');
+  try {
+    await started.promise;
+    f.transition('authenticated');
+    assert.equal(f.broker.state.current(), undefined);
+    assert.equal(f.broker.state.authorization(), null);
+  } finally {
+    confirm.resolve();
+    await logout;
+  }
+  assert.equal(f.broker.state.current().state, 'signed_out');
 });
 
 test('a lost logout does not discard a different platform identity on recovery', async (t) => {

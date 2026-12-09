@@ -21,6 +21,19 @@ const fail = (
   /** @type {{detail?:string,ttl_ms?:number,event_type?:string}} */ extra = {},
 ) => Object.assign(new Error(code), { code, ...extra });
 const identity = (/** @type {any} */ s) => JSON.stringify(s?.identity ?? null);
+const authority = (/** @type {any} */ snapshot) => {
+  const who = snapshot?.identity;
+  return who
+    ? JSON.stringify([
+        who.tenantId,
+        who.memberId,
+        who.deviceId,
+        who.providerId,
+        who.uacSessionBinding?.sourceSessionId,
+        who.uacSessionBinding?.authGeneration,
+      ])
+    : '';
+};
 
 /** Consumes only an OS-authenticated C transport. It must never be mounted as
  * ordinary DSH HTTP or accept a browser-selected pipe, URL, identity or token.
@@ -114,7 +127,7 @@ export function createShellState(options) {
     stopped = false;
   let stoppedForLogout = false;
   let logoutInFlight = false;
-  /** @type {{epoch:string,revision:number,identity:string|undefined}|undefined} */
+  /** @type {{epoch:string,revision:number,identity:string|undefined,authority:string}|undefined} */
   let pendingLogout;
   let resumePendingLogout = false;
   let lastConnectWarnKey = '',
@@ -151,6 +164,7 @@ export function createShellState(options) {
   let authorizationIdentity = '';
   /** @type {string|undefined} */ let lastState;
   /** @type {string|undefined} */ let lastIdentity;
+  let lastAuthority = '';
   const retiredEpochs = new Set();
   /** @type {string|undefined} */ let subscription;
   /** @type {Set<()=>void>} */ const invalidations = new Set();
@@ -299,6 +313,8 @@ export function createShellState(options) {
     }
     if (value.revision < floor && !discover) return;
     if (retiredEpochs.has(value.shellEpoch)) throw fail('common.conflict');
+    if (pendingLogout && !['signed_out', 'revoked'].includes(value.state))
+      return;
     if (
       epoch === value.shellEpoch &&
       value.revision === lastRevision &&
@@ -318,8 +334,14 @@ export function createShellState(options) {
     epoch = value.shellEpoch;
     lastState = value.state;
     lastIdentity = identity(value);
+    lastAuthority = authority(value);
     lastRevision = value.revision;
     lastExpiry = expiry;
+    if (pendingLogout) {
+      floor = lastRevision;
+      pendingLogout = undefined;
+      resumePendingLogout = false;
+    }
     for (const pending of loginCommands.values()) {
       if (value.revision <= pending.revision) continue;
       if (!['authenticating', 'authenticated'].includes(value.state))
@@ -339,15 +361,7 @@ export function createShellState(options) {
       identity(snapshot) !== identity(value);
     const previousAuthorization = authorizationKey;
     if (value.state === 'authenticated') {
-      const key = JSON.stringify([
-        value.shellEpoch,
-        value.identity?.tenantId,
-        value.identity?.memberId,
-        value.identity?.deviceId,
-        value.identity?.providerId,
-        value.identity?.uacSessionBinding?.sourceSessionId,
-        value.identity?.uacSessionBinding?.authGeneration,
-      ]);
+      const key = `${value.shellEpoch}:${lastAuthority}`;
       if (!authorizationKey || key !== authorizationIdentity)
         authorizationKey = randomUUID();
       authorizationIdentity = key;
@@ -642,17 +656,18 @@ export function createShellState(options) {
           event_type: typeof event?.type === 'string' ? event.type : undefined,
         });
       let discovered = event.snapshot;
-      const logout = resumePendingLogout ? pendingLogout : undefined;
+      const logout = pendingLogout;
       if (logout) {
         // A lost logout cannot be resolved by publishing the old authorization
         // while the current local proof is still waiting for this connection.
         if (!['signed_out', 'revoked'].includes(discovered?.state)) {
+          if (!resumePendingLogout) throw fail('common.conflict');
           const sameRevision =
             discovered?.shellEpoch === logout.epoch &&
             discovered?.revision === logout.revision &&
             identity(discovered) === logout.identity;
           const sameAuthority =
-            !!discovered?.identity && identity(discovered) === logout.identity;
+            !!logout.authority && authority(discovered) === logout.authority;
           if (!sameRevision && !sameAuthority) throw fail('common.conflict');
           const replay = {
             ...command,
@@ -683,11 +698,6 @@ export function createShellState(options) {
         throw fail('common.conflict');
       if (discovered?.shellEpoch !== epoch) floor = 0;
       accept(discovered, true);
-      if (logout) {
-        floor = lastRevision;
-        pendingLogout = undefined;
-        resumePendingLogout = false;
-      }
       const subscribe = envelope('subscribe');
       subscription = subscribe.requestId;
       unsubscribe = options.transport.subscribe(
@@ -847,6 +857,7 @@ export function createShellState(options) {
             epoch,
             revision: lastRevision,
             identity: lastIdentity,
+            authority: lastAuthority,
           };
       }
       if (action === 'logout' && !current()) {
@@ -887,10 +898,8 @@ export function createShellState(options) {
           c === connection &&
           g !== generation &&
           acknowledgesPush(event, command)
-        ) {
-          pendingLogout = undefined;
+        )
           return;
-        }
         if (
           closed ||
           c !== connection ||
@@ -898,10 +907,8 @@ export function createShellState(options) {
           event?.requestId !== command.requestId
         )
           throw fail('common.conflict');
-        if (['snapshot', 'changed'].includes(event.type)) {
+        if (['snapshot', 'changed'].includes(event.type))
           accept(event.snapshot);
-          if (current()?.state === 'signed_out') pendingLogout = undefined;
-        }
         return;
       }
       if (['open_login', 'inline_login', 'retry_local_uac'].includes(action))
