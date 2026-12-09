@@ -10,6 +10,28 @@ export class PlatformError extends Error {
     this.code = code;
   }
 }
+
+function deviceTokenParts(token) {
+  if (typeof token !== 'string' || token.length > 16384)
+    throw new Error('invalid credential');
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts.some((part) => !/^[\w-]+$/.test(part)))
+    throw new Error('invalid credential');
+  return parts;
+}
+
+/** Recover the origin of a previously stored grant for routing only. The
+ * refreshed token still undergoes full signature and identity validation. */
+export function storedDeviceIssuer(token) {
+  try {
+    const [, payload] = deviceTokenParts(token);
+    const { iss } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    if (typeof iss === 'string') return iss;
+  } catch {
+    // An unreadable issuer cannot safely identify the refresh destination.
+  }
+}
+
 /** HTTP only for the installer's explicitly confirmed IP binding (ADR 0022): a
  * private or loopback literal IP, no path, and the same rule as the installer. */
 function confirmedIpOrigin(input) {
@@ -313,11 +335,7 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
     return { ...result, client_id: id };
   }
   async function verifyDevice(token, expected, audience = 'auriga') {
-    if (typeof token !== 'string' || token.length > 16384)
-      throw new Error('invalid credential');
-    const parts = token.split('.');
-    if (parts.length !== 3 || parts.some((s) => !/^[\w-]+$/.test(s)))
-      throw new Error('invalid credential');
+    const parts = deviceTokenParts(token);
     const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString()),
       claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
     const now = Date.now() / 1000;

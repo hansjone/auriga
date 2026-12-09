@@ -1,6 +1,6 @@
 import { networkTiming } from '../dsh-plugin/src/network/timing.js';
 import { clockToleranceMs } from '../dsh-plugin/src/network/clock.js';
-import { tracedFetch } from '../dsh-plugin/src/observability/index.js';
+import { traceFetch } from '../dsh-plugin/src/observability/index.js';
 import { createHash } from 'node:crypto';
 import { platformConfig } from '../dsh-plugin/src/local/config.js';
 import { PlatformError } from '../dsh-plugin/src/local/platform-error.js';
@@ -70,11 +70,12 @@ const uuid = (value) =>
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 /** Fixed native device control only; no UI/model identity, service/AI token or
  * frame-provided URL is accepted. Raw bytes reach strict JSON/JCS validation.
- * @param {{config:any,getDevice:(signal:AbortSignal)=>Promise<{accessToken:string,claims:{tid:string,did:string,sub:string}}>,now?:()=>number,controlIdentity?:import('../dsh-plugin/src/network/runtime-types.js').ControlIdentity,migrationPermit?:import('../dsh-plugin/src/generated/network/auto-renewal-v2.js').SignedMigrationPermit,loadInstallation?:(scope:{tenant_id:string,realm:string,target_id:string})=>Promise<any>}} options
+ * @param {{config:any,getDevice:(signal:AbortSignal)=>Promise<{accessToken:string,claims:{tid:string,did:string,sub:string}}>,fetcher?:typeof globalThis.fetch,now?:()=>number,controlIdentity?:import('../dsh-plugin/src/network/runtime-types.js').ControlIdentity,migrationPermit?:import('../dsh-plugin/src/generated/network/auto-renewal-v2.js').SignedMigrationPermit,loadInstallation?:(scope:{tenant_id:string,realm:string,target_id:string})=>Promise<any>}} options
  * @returns {import('../dsh-plugin/src/network/runtime-types.js').DeviceNetworkProvider} */
 export function createDeviceProvider({
   config: input,
   getDevice,
+  fetcher = globalThis.fetch,
   now = Date.now,
   controlIdentity,
   migrationPermit,
@@ -146,7 +147,8 @@ export function createDeviceProvider({
           )
         )
           throw new PlatformError(401, 'network.revoked');
-        const response = await tracedFetch(
+        const response = await traceFetch(
+          fetcher,
           new URL(path, config.platformOrigin),
           {
             method: body === undefined ? 'GET' : 'POST',

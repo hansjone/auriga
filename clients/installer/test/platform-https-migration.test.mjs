@@ -12,6 +12,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -28,6 +29,7 @@ import {
   MIGRATION_TYPE,
 } from '../runtime/platform-migration-policy.mjs';
 import {
+  completedPlatformMigration,
   migratePlatformBinding,
   recoverPlatformMigration,
 } from '../runtime/platform-https-migration.mjs';
@@ -270,13 +272,27 @@ test('signed site trust lets migration succeed without system trust', async (t) 
   assert.deepEqual(f.get(f.settings), f.preferences);
   assert.deepEqual(calls, []);
   f.siteTrust(to, certificate);
+  const committed = () =>
+    completedPlatformMigration(f.root, f.dir, f.dataHome, f.get(f.bindingFile));
+  assert.equal(
+    completedPlatformMigration(f.root, f.dir, f.dataHome, { origin: to }),
+    undefined,
+  );
   await owner.prepare();
   assert.deepEqual(reconciled, [from, to]);
+  const binding = f.get(f.bindingFile);
+  const envelope = f.get(join(runtime, MIGRATION_FILE));
   assert.deepEqual(f.get(f.bindingFile), {
     origin: to,
     issuer: to,
     clientId: 'custom-client',
+    httpsMigration: {
+      policy: envelope,
+      completedAt: binding.httpsMigration.completedAt,
+      packageId: 'candidate',
+    },
   });
+  assert.deepEqual(committed(), { from, to });
   assert.deepEqual(f.get(f.settings), {
     platformOrigin: to,
     deployment: 'local',
@@ -287,6 +303,55 @@ test('signed site trust lets migration succeed without system trust', async (t) 
     anonymousCall(jwksPath),
   ]);
   assert.equal(existsSync(f.journal), false);
+  const clock = t.mock.method(Date, 'now', () =>
+    Date.parse(envelope.expiresAt),
+  );
+  assert.deepEqual(committed(), { from, to });
+  const stateFile = join(f.root, 'install.json');
+  const state = f.get(stateFile);
+  const nextDir = join(f.root, 'versions', 'later');
+  const nextRuntime = join(nextDir, 'auriga', 'runtime');
+  mkdirSync(nextRuntime, { recursive: true });
+  const nextKey = join(nextRuntime, 'release-public-key.txt');
+  writeFileSync(nextKey, encode(signing.publicKey));
+  // The installer keeps only the active and previous releases. This also
+  // covers a later update where the original migration package was pruned.
+  const original = join(f.root, 'versions', state.previous);
+  const savedOriginal = join(f.root, 'saved-original');
+  const savedCandidate = join(f.root, 'saved-candidate');
+  renameSync(original, savedOriginal);
+  renameSync(f.dir, savedCandidate);
+  f.json(stateFile, { ...state, current: 'later', previous: state.current });
+  assert.deepEqual(
+    completedPlatformMigration(f.root, nextDir, f.dataHome, binding),
+    { from, to },
+  );
+  writeFileSync(nextKey, encode(wrongSigning.publicKey));
+  assert.equal(
+    completedPlatformMigration(f.root, nextDir, f.dataHome, binding),
+    undefined,
+  );
+  renameSync(savedOriginal, original);
+  renameSync(savedCandidate, f.dir);
+  f.json(stateFile, state);
+  clock.mock.restore();
+  f.json(f.bindingFile, {
+    ...binding,
+    httpsMigration: {
+      ...binding.httpsMigration,
+      completedAt: Date.parse(envelope.expiresAt),
+    },
+  });
+  assert.equal(committed(), undefined);
+  f.policy(to, certificate, {}, wrongSigning);
+  f.json(f.bindingFile, {
+    ...binding,
+    httpsMigration: {
+      ...binding.httpsMigration,
+      policy: f.get(join(runtime, MIGRATION_FILE)),
+    },
+  });
+  assert.equal(committed(), undefined);
 });
 
 test('trusted HTTPS still requires the deployment key and previous Desktop signature; preserves a custom profile', async (t) => {

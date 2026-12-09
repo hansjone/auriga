@@ -453,6 +453,7 @@ export class NetworkProxy {
       directory: this.directory,
     });
     const provider = core.createDeviceProvider({
+      fetcher: this.fetcher,
       config: {
         ...this.broker.platform.config,
         providerId: 'discover',

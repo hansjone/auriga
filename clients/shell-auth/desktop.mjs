@@ -80,6 +80,19 @@ export async function startDesktopAuth({
     if (!existsSync(originFile)) return undefined;
     const installation = JSON.parse(readFileSync(originFile, 'utf8'));
     const origin = installation.origin;
+    const dir = fileURLToPath(new URL('../..', import.meta.url));
+    let platformMigration;
+    if (installation.httpsMigration) {
+      const { completedPlatformMigration } = await import(
+        new URL('../runtime/platform-https-migration.mjs', import.meta.url).href
+      );
+      platformMigration = completedPlatformMigration(
+        effectiveRoot,
+        dir,
+        effectiveDataHome,
+        installation,
+      );
+    }
     // On the first restart after an online update, the launcher can still be
     // the old release. The newly loaded shell owns its site TLS transport.
     const siteFile = new URL(
@@ -91,7 +104,6 @@ export async function startDesktopAuth({
       const { boundSiteTrust, siteCaFor } = await import(
         new URL('../runtime/platform-site-trust.mjs', import.meta.url).href
       );
-      const dir = fileURLToPath(new URL('../..', import.meta.url));
       siteTrust = boundSiteTrust(effectiveRoot, dir);
       if (siteTrust) {
         const {
@@ -187,6 +199,7 @@ export async function startDesktopAuth({
       ),
       vault,
       openBrowser,
+      platformMigration,
       siteLoginOnly: Boolean(siteTrust),
       log,
     });

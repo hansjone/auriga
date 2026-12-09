@@ -41,15 +41,26 @@ test('forced refresh persists even when platform returns the same token object',
 test('missing legacy issuer is durably migrated once without skipping validation', async () => {
   const f = fixture();
   await login(f);
-  delete f.broker.record.tokensIssuer;
-  await f.broker.save();
+  const { tokensIssuer, ...legacy } = await f.vault.load();
+  const payload = Buffer.from(JSON.stringify({ iss: tokensIssuer })).toString(
+    'base64url',
+  );
+  await f.vault.save({
+    ...legacy,
+    tokens: {
+      ...legacy.tokens,
+      access_token: 'header.' + payload + '.signature',
+    },
+  });
+  await f.broker.close();
   const writes = f.saved.length;
-  await f.broker.check();
+  const restored = await restart(f).initialize();
+  assert.equal(restored.snapshot().state, 'authenticated');
   assert.equal(f.saved.length, writes + 1);
   assert.equal(f.saved.at(-1).tokensIssuer, f.broker.issuer());
-  await f.broker.check();
+  await restored.check();
   assert.equal(f.saved.length, writes + 1);
-  await f.broker.close();
+  await restored.close();
 });
 
 test('successful rotation keeps both checkpoint and verified-token durable writes', async () => {
@@ -80,6 +91,30 @@ test('restart never submits saved credentials to a different issuer', async () =
   assert.equal(restored.record.tokens, undefined);
   assert.equal(restored.record.manualLoginRequired, true);
   await restored.close();
+});
+
+test('legacy grants without an issuer label never reach a different issuer', async (t) => {
+  const f = fixture();
+  await f.vault.save({
+    manualLoginRequired: false,
+    tokens: {
+      ...f.tokens,
+      access_token:
+        'header.' +
+        Buffer.from(JSON.stringify({ iss: 'http://127.0.0.1:8080' })).toString(
+          'base64url',
+        ) +
+        '.signature',
+    },
+    revocations: ['old-revocation'],
+  });
+  f.platform.refresh = async () => assert.fail('foreign refresh sent');
+  f.platform.revoke = async () => assert.fail('foreign revocation sent');
+  const restored = await restart(f).initialize();
+  t.after(() => restored.close());
+  assert.equal(restored.record.manualLoginRequired, true);
+  assert.equal(restored.record.tokens, undefined);
+  assert.deepEqual(restored.record.revocations, []);
 });
 
 test('unchanged tokens still fail closed on profile credential rejection', async () => {
