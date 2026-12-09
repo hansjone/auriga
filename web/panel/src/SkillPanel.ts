@@ -4956,7 +4956,13 @@ export class SkillPanel {
         ? displayed.filter((pack) => {
             if (pack.kind !== 'plugin' || !pack.defaultVersionId) return false;
             const row = this.installation(pack.id);
-            return !!this.pluginUpgrade(pack, row, pack.defaultVersionId);
+            const upgrade = this.pluginUpgrade(
+              pack,
+              row,
+              pack.defaultVersionId,
+            );
+            // Overwrite needs the per-card confirm; keep it out of Update all.
+            return !!upgrade && upgrade.overwrite !== true;
           })
         : [];
       const filteredDisplayed = !this.mine

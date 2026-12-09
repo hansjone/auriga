@@ -2714,6 +2714,158 @@ it('cancels overwrite update when the user declines confirm', async () => {
   confirm.mockRestore();
 });
 
+it('excludes overwrite upgrades from Update all', async () => {
+  const verified = pluginUpgradeFixture();
+  const verifiedB = pluginUpgradeFixture();
+  Object.assign(verifiedB.pack, {
+    id: id(301),
+    name: '@example/npm-second',
+    packageName: '@example/npm-second',
+    defaultVersionId: id(304),
+  });
+  Object.assign(verifiedB.version, {
+    id: id(304),
+    packageId: id(301),
+  });
+  Object.assign(verifiedB.row, {
+    resource: {
+      ...verifiedB.row.resource,
+      identity: {
+        ...verifiedB.row.resource.identity,
+        packageId: id(301),
+        versionId: id(340),
+      },
+    },
+  });
+  const overwrite = pluginUpgradeFixture();
+  Object.assign(overwrite.pack, {
+    id: id(201),
+    name: '@example/overwrite-plugin',
+    packageName: '@example/overwrite-plugin',
+    defaultVersionId: id(204),
+    upgradeOverwriteConfirm: true as const,
+  });
+  Object.assign(overwrite.version, {
+    id: id(204),
+    packageId: id(201),
+    upgradeOverwriteConfirm: true as const,
+  });
+  Object.assign(overwrite.row, {
+    resource: {
+      ...overwrite.row.resource,
+      identity: {
+        ...overwrite.row.resource.identity,
+        packageId: id(201),
+        versionId: id(240),
+      },
+    },
+  });
+  const packs = [verified.pack, verifiedB.pack, overwrite.pack];
+  const rows = [verified.row, verifiedB.row, overwrite.row];
+  const versions = [verified.version, verifiedB.version, overwrite.version];
+  const select = vi.fn(async (input: { packageId: string }) => {
+    const pack = packs.find((item) => item.id === input.packageId)!;
+    const version = versions.find((item) => item.packageId === pack.id)!;
+    const row = rows.find(
+      (item) => item.resource.identity.packageId === pack.id,
+    )!;
+    return json(
+      {
+        accepted: true,
+        installation: {
+          ...row,
+          state: 'applied',
+          pluginObservation: {
+            ...row.pluginObservation,
+            version: version.version,
+          },
+        },
+      },
+      202,
+    );
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const fetch = async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/installations')
+      return json({ identity: desktopOwner, items: rows });
+    if (path === 'catalog/actions')
+      return select(JSON.parse(init!.body as string));
+    if (path.includes('/versions?')) return json({ items: versions });
+    for (const version of versions) {
+      if (path.endsWith('/versions/' + version.id)) return json(version);
+    }
+    const items = path.includes('kind=skill') ? [] : packs;
+    return json({ items, total: items.length });
+  };
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  const updateAll = w.get('.market-update-all');
+  expect(updateAll.text()).toBe('Update all (2)');
+  expect(
+    w
+      .findAll('.resource-card-action')
+      .map((node) => node.text())
+      .filter((label) => label === 'Overwrite update'),
+  ).toHaveLength(1);
+  await updateAll.trigger('click');
+  await flushPromises();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(select.mock.calls.map(([input]) => input.packageId).sort()).toEqual(
+    [verified.pack.id, verifiedB.pack.id].sort(),
+  );
+  confirm.mockRestore();
+});
+
+it('hides Update all when only overwrite upgrades remain', async () => {
+  const a = pluginUpgradeFixture();
+  Object.assign(a.pack, { upgradeOverwriteConfirm: true as const });
+  Object.assign(a.version, { upgradeOverwriteConfirm: true as const });
+  const b = pluginUpgradeFixture();
+  Object.assign(b.pack, {
+    id: id(211),
+    name: '@example/overwrite-two',
+    packageName: '@example/overwrite-two',
+    defaultVersionId: id(214),
+    upgradeOverwriteConfirm: true as const,
+  });
+  Object.assign(b.version, {
+    id: id(214),
+    packageId: id(211),
+    upgradeOverwriteConfirm: true as const,
+  });
+  Object.assign(b.row, {
+    resource: {
+      ...b.row.resource,
+      identity: {
+        ...b.row.resource.identity,
+        packageId: id(211),
+        versionId: id(241),
+      },
+    },
+  });
+  const packs = [a.pack, b.pack];
+  const rows = [a.row, b.row];
+  const fetch = async (path: string) => {
+    if (path === 'catalog/installations')
+      return json({ identity: desktopOwner, items: rows });
+    if (path.includes('/versions?'))
+      return json({ items: [a.version, b.version] });
+    const items = path.includes('kind=skill') ? [] : packs;
+    return json({ items, total: items.length });
+  };
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(w.findAll('.resource-card-action')).toHaveLength(2);
+  expect(
+    w
+      .findAll('.resource-card-action')
+      .every((node) => node.text().includes('Overwrite')),
+  ).toBe(true);
+  expect(w.find('.market-update-all').exists()).toBe(false);
+});
+
 it.each([
   'missing provenance',
   'missing availability',

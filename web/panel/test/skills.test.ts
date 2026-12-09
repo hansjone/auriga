@@ -109,9 +109,7 @@ it('offers a next step for empty skill markets and installations', async () => {
   );
   click(panel, 'My resources');
   await vi.waitFor(() =>
-    expect(panel.shadowRoot!.textContent).toContain(
-      'No installed skills.',
-    ),
+    expect(panel.shadowRoot!.textContent).toContain('No installed skills.'),
   );
 });
 async function settle() {
