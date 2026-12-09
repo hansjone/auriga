@@ -874,8 +874,32 @@ export class DesktopCatalog {
   isTrackingPlugin(packageId: string) {
     return (
       this.pendingPlugins.has(packageId) ||
+      this.pluginOperation?.packageId === packageId ||
       this.pluginOperation?.queued?.includes(packageId) === true
     );
+  }
+
+  /**
+   * Tracking/queue fingerprint for SkillPanel remounts (Install↔Installing).
+   * Phase/attempt stay out so progress text can update in place.
+   */
+  get pluginTrackingKey() {
+    const op = this.pluginOperation;
+    return [
+      [...this.pendingPlugins.keys()].sort().join(','),
+      op?.packageId ?? '',
+      [...(op?.queued ?? [])].sort().join(','),
+    ].join('|');
+  }
+
+  /** Full progress fingerprint including phase/attempt (diagnostics / tests). */
+  get pluginProgressKey() {
+    const op = this.pluginOperation;
+    return [
+      this.pluginTrackingKey,
+      op?.phase ?? '',
+      op?.attempt ? `${op.attempt.index}/${op.attempt.total}` : '',
+    ].join('|');
   }
 
   get pendingPluginResult() {

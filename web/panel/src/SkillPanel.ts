@@ -314,6 +314,8 @@ export class SkillPanel {
     const snapshot = desktop.snapshot;
     // Snapshots and version pages are replaced, not mutated. A progress tick
     // need not serialize every resource and every previously opened detail.
+    // Phase/attempt omitted so progress ticks only hit syncPluginProgress.
+    // Tracking/queue still remount cards so Install↔Installing stays accurate.
     const view = [
       snapshot,
       desktop.nativeInventory,
@@ -321,6 +323,7 @@ export class SkillPanel {
       this.selected && desktop.versions.get(this.selected.id),
       this.selected && desktop.versionFailure,
       desktop.pendingPluginResult,
+      desktop.pluginTrackingKey,
       desktop.mutating,
       desktop.stale,
       marketQueryKey(this.marketQuery()),
@@ -940,7 +943,10 @@ export class SkillPanel {
           ? ` · ${this.text('安装源', 'Registry')} ${attempt.index}/${attempt.total}`
           : '');
       const isPendingRestart = row?.state === 'pending_restart';
-      slot.querySelector('progress')!.hidden = isPendingRestart;
+      const track = slot.querySelector<HTMLElement>(
+        '.resource-install-progress-track, progress',
+      );
+      if (track) track.hidden = isPendingRestart;
       const label = slot.querySelector('span')!;
       if (label.textContent !== text) label.textContent = text;
       // Plugin pending_restart needs a full DSH relaunch; the desktop updater
@@ -1049,13 +1055,29 @@ export class SkillPanel {
     if (packageId) slot.dataset.packageId = packageId;
     slot.setAttribute('role', 'status');
     slot.setAttribute('aria-live', 'polite');
-    const bar = document.createElement('progress');
-    bar.setAttribute(
-      'aria-label',
-      this.text('安装进行中', 'Installation in progress'),
-    );
-    slot.append(bar, element('span'));
+    // Mounted on every plugin card for in-place updates; stay hidden until
+    // syncPluginProgress finds an active install/queue/restart for this id.
+    slot.hidden = true;
+    // Div track: Chromium/Electron often does not animate <progress> backgrounds.
+    const track = element('div', undefined, 'resource-install-progress-track');
+    track.setAttribute('aria-hidden', 'true');
+    track.append(element('div', undefined, 'resource-install-progress-bar'));
+    slot.append(track, element('span'));
     return slot;
+  }
+
+  /**
+   * Stable card markup for remount checks. Strip plugin progress slots only —
+   * skill restart controls also use `.resource-install-progress` and must remount.
+   */
+  private cardMarkupWithoutProgress(card: HTMLElement) {
+    const clone = card.cloneNode(true) as HTMLElement;
+    for (const slot of clone.querySelectorAll(
+      '.resource-install-progress[data-package-id]',
+    )) {
+      slot.remove();
+    }
+    return clone.outerHTML;
   }
 
   private pluginInProgress(
@@ -4658,13 +4680,19 @@ export class SkillPanel {
     const marketKey = marketList
       ? marketQueryKey(this.marketQuery())
       : undefined;
-    if (
-      marketKey &&
-      marketKey === this.renderedMarketKey &&
-      active instanceof HTMLElement &&
-      active.matches('.resource-card')
-    )
-      focusPackageId ??= active.dataset.packageId;
+    // Prefer restoring the focused control inside a card (detail/action). Card
+    // remounts during install used to drop Tab focus on those buttons.
+    let restoreFocusSelector: string | undefined;
+    if (active instanceof HTMLElement) {
+      const hostCard = active.closest<HTMLElement>('.resource-card');
+      if (hostCard?.dataset.packageId) {
+        focusPackageId ??= hostCard.dataset.packageId;
+        if (active.classList.contains('resource-card-detail-btn'))
+          restoreFocusSelector = '.resource-card-detail-btn';
+        else if (active.classList.contains('resource-card-action'))
+          restoreFocusSelector = '.resource-card-action';
+      }
+    }
     const scrollTop =
       marketKey === this.renderedMarketKey
         ? (this.root.querySelector('.cards')?.scrollTop ?? 0)
@@ -5308,17 +5336,30 @@ export class SkillPanel {
             row?.skillFailure?.reason ?? null,
             row?.pluginObservation?.state ?? null,
             row?.pluginObservation?.version ?? null,
+            row?.activationRestart ?? null,
+            row?.activationRestartRequestId ?? null,
+            // Tracking flips Install→Installing; phase/attempt stay out so
+            // syncPluginProgress can update the bar in place without remount.
+            this.desktop?.isTrackingPlugin(pack.id) ?? false,
+            this.desktop?.pluginOperation?.queued?.includes(pack.id) ?? false,
           ]);
           const prevCard = preservedCards?.get(pack.id);
+          // Progress slots start hidden and sync mutates label/visibility; ignore
+          // that subtree so like counts and disabled actions still remount.
           const mounted =
             prevCard &&
             prevCard.dataset.cardKey === card.dataset.cardKey &&
-            prevCard.outerHTML === card.outerHTML
+            this.cardMarkupWithoutProgress(prevCard) ===
+              this.cardMarkupWithoutProgress(card)
               ? prevCard
               : card;
           cards.append(mounted);
-          if (pack.id === focusPackageId)
-            mounted.focus({ preventScroll: true });
+          if (pack.id === focusPackageId) {
+            const control = restoreFocusSelector
+              ? mounted.querySelector<HTMLElement>(restoreFocusSelector)
+              : null;
+            (control ?? mounted).focus({ preventScroll: true });
+          }
         }
       }
       if (
@@ -5352,8 +5393,10 @@ export class SkillPanel {
           ),
         );
       }
+      // Mine cards also mount plugin progress slots; sync must run there too or
+      // idle installed cards keep a visible indeterminate bar forever.
+      if (marketList || this.mine) this.syncPluginProgress();
       if (marketList) {
-        this.syncPluginProgress();
         this.marketPager();
         cards.scrollTop = scrollTop;
       }

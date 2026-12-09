@@ -2502,7 +2502,11 @@ it('shows an installed restart-required result without offering another install'
   expect(slot.text()).toContain('restart DSH');
   expect(slot.text()).toContain('reloading the plugin is not sufficient');
   expect(
-    (slot.element.querySelector('progress') as HTMLProgressElement).hidden,
+    (
+      slot.element.querySelector(
+        '.resource-install-progress-track',
+      ) as HTMLElement
+    ).hidden,
   ).toBe(true);
 });
 
@@ -2969,9 +2973,12 @@ it('shows indeterminate accessible progress within an applying plugin card', asy
   });
   const slot = w.get('.resource-card .resource-install-progress');
   expect(slot.text()).toContain('Confirming installation result');
-  expect(slot.element.querySelector('progress')?.hasAttribute('value')).toBe(
-    false,
-  );
+  expect(
+    slot.element.querySelector('.resource-install-progress-track'),
+  ).toBeTruthy();
+  expect(
+    slot.element.querySelector('.resource-install-progress-bar'),
+  ).toBeTruthy();
   expect(slot.element.getAttribute('aria-live')).toBe('polite');
   expect(slot.text()).not.toContain('Refresh');
   const progressSlots = w.findAll('.resource-install-progress');
@@ -2990,6 +2997,139 @@ it('does not label an uncompleted plugin installation as an update', async () =>
   expect(
     (w.get('.resource-card-action').element as HTMLButtonElement).disabled,
   ).toBe(true);
+});
+
+it('hides idle plugin progress on Mine for already-installed cards', async () => {
+  const f = desktopFixture();
+  f.row.state = 'applied';
+  Object.assign(f.row, {
+    pluginObservation: { state: 'installed', installed: true, enabled: true },
+  });
+  const w = await render('plugin', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  w.element.showTab('mine');
+  await flushPromises();
+  const slots = w.findAll('.resource-card .resource-install-progress');
+  expect(slots.length).toBeGreaterThan(0);
+  expect(slots.every((slot) => (slot.element as HTMLElement).hidden)).toBe(
+    true,
+  );
+});
+
+it('updates plugin progress in place without remounting the card', async () => {
+  const f = desktopFixture();
+  const catalogSession = { ownerId: desktopOwner.ownerId };
+  const w = await render('plugin', f.fetch, { catalogSession });
+  expect(w.get('.resource-card-action').text()).toBe('Installing…');
+  const live = (
+    AurigaTeamPanel as unknown as {
+      desktopCatalogs: WeakMap<object, DesktopCatalog>;
+    }
+  ).desktopCatalogs.get(catalogSession)!;
+  const versionId = f.pack.defaultVersionId!;
+  // Establish active operation first so later phase/attempt ticks do not
+  // flip isTrackingPlugin and remount the card.
+  live.pluginOperation = {
+    packageId: f.pack.id,
+    versionId,
+    phase: 'downloading',
+    attempt: { index: 1, total: 2 },
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  const card = w.get('.resource-card').element as HTMLElement;
+  const detail = w.get('.resource-card-detail-btn')
+    .element as HTMLButtonElement;
+  detail.focus();
+  expect(w.element.shadowRoot?.activeElement).toBe(detail);
+  expect(w.get('.resource-install-progress span').text()).toContain('1/2');
+  live.pluginOperation = {
+    packageId: f.pack.id,
+    versionId,
+    phase: 'verifying',
+    attempt: { index: 2, total: 2 },
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  expect(w.get('.resource-card').element).toBe(card);
+  expect(w.get('.resource-card-detail-btn').element).toBe(detail);
+  expect(w.element.shadowRoot?.activeElement).toBe(detail);
+  expect(w.get('.resource-install-progress span').text()).toContain('2/2');
+});
+
+it('remounts a queued plugin card so Install becomes Installing', async () => {
+  const active = desktopFixture();
+  const waiting = {
+    ...active.pack,
+    id: id(20),
+    name: 'Queued plugin',
+    defaultVersionId: id(21),
+    market: {
+      authorId: id(3),
+      version: '1.0.0',
+      dshVersionRange: '^4.0.0',
+      description: 'Waiting in queue',
+      tags: [],
+      installationCount: 0,
+      starCount: 0,
+      starred: false,
+    },
+  };
+  const catalogSession = { ownerId: desktopOwner.ownerId };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.includes('catalog/packages?')) {
+      if (path.includes('kind=skill')) return json({ items: [], total: 0 });
+      return json({ items: [active.pack, waiting], total: 2 });
+    }
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [{ ...active.row, state: 'applied' }],
+        sharedAvailable: true,
+      });
+    return active.fetch(path, init);
+  });
+  const w = await render('plugin', fetch, { catalogSession });
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  const queuedSel = `.resource-card[data-package-id="${waiting.id}"]`;
+  expect(w.get(`${queuedSel} .resource-card-action`).text()).toBe('Install');
+  const live = (
+    AurigaTeamPanel as unknown as {
+      desktopCatalogs: WeakMap<object, DesktopCatalog>;
+    }
+  ).desktopCatalogs.get(catalogSession)!;
+  live.pluginOperation = {
+    packageId: active.pack.id,
+    versionId: active.pack.defaultVersionId!,
+    phase: 'downloading',
+    queued: [waiting.id],
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  const action = w.get(`${queuedSel} .resource-card-action`)
+    .element as HTMLButtonElement;
+  expect(action.textContent).toBe('Installing…');
+  expect(action.disabled).toBe(true);
+  expect(w.get(`${queuedSel} .resource-install-progress span`).text()).toBe(
+    'Queued for installation',
+  );
+  // Dequeue into the active operation: button must stay Installing, not flip
+  // back to a clickable Install while phase text still advances.
+  live.pluginOperation = {
+    packageId: waiting.id,
+    versionId: waiting.defaultVersionId!,
+    phase: 'installing_dependencies',
+  };
+  for (const listener of live.listeners) listener();
+  await flushPromises();
+  const activeAction = w.get(`${queuedSel} .resource-card-action`)
+    .element as HTMLButtonElement;
+  expect(activeAction.textContent).toBe('Installing…');
+  expect(activeAction.disabled).toBe(true);
+  expect(w.get(`${queuedSel} .resource-install-progress span`).text()).toBe(
+    'Installing dependencies',
+  );
 });
 
 it.each([
@@ -3870,7 +4010,10 @@ it('shows plugin install progress bar when applying even if pluginObservation is
   const slot = w.get('.resource-card .resource-install-progress')
     .element as HTMLElement;
   expect(slot.hidden).toBe(false);
-  expect(slot.querySelector('progress')?.hidden).toBe(false);
+  expect(
+    (slot.querySelector('.resource-install-progress-track') as HTMLElement)
+      .hidden,
+  ).toBe(false);
 });
 
 it('keeps already-installed plugin fenced when native localInventory is unknown (no dead Install click)', async () => {
