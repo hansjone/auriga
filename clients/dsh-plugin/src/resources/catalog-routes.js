@@ -395,6 +395,7 @@ export function catalogRoutes(options) {
         for (const row of Array.isArray(value.items) ? value.items : [value]) {
           delete row.upgradeAvailable;
           delete row.upgradeFromVersion;
+          delete row.upgradeOverwriteConfirm;
         }
         if (!options.managed && !runtime.resourceIdentity)
           await service(runtime, api.who).annotatePluginUpgrades?.(

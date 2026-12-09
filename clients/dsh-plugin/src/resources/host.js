@@ -291,7 +291,7 @@ export function resourceHost(ctx) {
       }
     },
     /** @param {string} file @param {string} name @param {(phase:string,attempt?:{index:number,total:number})=>void} [progress]
-     * @param {{version:string,prior?:{version:string,source:string,enabled:boolean},check:()=>void}} [selection] */
+     * @param {{version:string,prior?:{version:string,source?:string,enabled:boolean,overwrite?:boolean},check:()=>void}} [selection] */
     async install(file, name, progress, selection) {
       if (
         !marketPluginName(name) ||
@@ -304,6 +304,9 @@ export function resourceHost(ctx) {
         );
       const actual = await this.observe(name, true);
       const prior = selection?.prior;
+      // owned===true already excludes official / non-removable host plugins.
+      // Overwrite upgrades may replace an owned local copy without matching
+      // market tarball provenance or a prior.source.
       if (
         prior
           ? actual.state !== 'installed' ||
@@ -311,9 +314,9 @@ export function resourceHost(ctx) {
             actual.owned !== true ||
             actual.version !== prior.version ||
             actual.enabled !== prior.enabled ||
-            !actual.source ||
-            actual.source !== prior.source ||
-            !higherPluginVersion(selection?.version, actual.version)
+            !higherPluginVersion(selection?.version, actual.version) ||
+            (!prior.overwrite &&
+              (!actual.source || actual.source !== prior.source))
           : actual.state !== 'not_installed'
       )
         refuse('resource.state_conflict');

@@ -123,11 +123,11 @@ it('lists manually installed local resources even without platform installation 
   await plugins!.trigger('click');
   await flushPromises();
   expect(wrapper.text()).toContain('Manual disabled plugin');
-  expect(wrapper.text()).toContain('Installed · Disabled');
+  expect(wrapper.text()).toContain('Disabled');
   expect(wrapper.text()).toContain('4.0.0');
-  expect(wrapper.text()).toContain('Source: manual');
+  expect(wrapper.text()).not.toContain('Source: manual');
   expect(wrapper.text()).not.toContain('No shared');
-  expect(wrapper.text()).not.toContain('No local');
+  expect(wrapper.text()).not.toContain('No installed');
 });
 
 it.each([

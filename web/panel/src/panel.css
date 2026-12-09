@@ -782,6 +782,18 @@ dd {
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary, inherit);
 }
+/* Keep legacy mine cards that still use the label class aligned with market corner. */
+.resource-card-top > .resource-version-label {
+  flex: none;
+  margin-top: 2px;
+  margin-inline-start: 0;
+  max-width: none;
+  opacity: 0.72;
+  color: var(
+    --dsw-alias-label-tertiary,
+    var(--dsw-alias-label-secondary, inherit)
+  );
+}
 button.primary {
   background: var(
     --dsw-alias-button-main-bg,

@@ -170,28 +170,31 @@ test('the theme switch unloads and restores only the Auriga appearance scope', a
   const f = await fixture();
   const toggle = () => f.theme().children[0].children[1];
   try {
-    assert.equal(f.active(), 1);
-    assert.equal(toggle().props['aria-checked'], 'true');
-    await toggle().props.onClick();
     assert.equal(f.active(), 0);
     assert.equal(toggle().props['aria-checked'], 'false');
-    assert.equal(f.preference('auriga.theme.enabled'), 'false');
-    assert.equal(f.preference('dsh-dream-skin:skin'), 'ivory');
     assert.ok(!f.theme().children.includes('auriga.appearance.body'));
     await toggle().props.onClick();
     assert.equal(f.active(), 1);
     assert.equal(toggle().props['aria-checked'], 'true');
     assert.equal(f.preference('auriga.theme.enabled'), 'true');
+    assert.equal(f.preference('dsh-dream-skin:skin'), 'ivory');
     assert.ok(f.theme().children.includes('auriga.appearance.body'));
+    await toggle().props.onClick();
+    assert.equal(f.active(), 0);
+    assert.equal(toggle().props['aria-checked'], 'false');
+    assert.equal(f.preference('auriga.theme.enabled'), 'false');
+    assert.ok(!f.theme().children.includes('auriga.appearance.body'));
   } finally {
     f.close();
   }
-  for (const options of [{ enabled: false }, { standalone: true }]) {
+  for (const options of [{ enabled: true }, { standalone: true }]) {
     const restored = await fixture(options);
     try {
-      assert.equal(restored.active(), 0);
+      assert.equal(restored.active(), options.enabled === true ? 1 : 0);
       const page = restored.theme();
-      assert.ok(!page.children.includes('auriga.appearance.body'));
+      if (options.enabled === true)
+        assert.ok(page.children.includes('auriga.appearance.body'));
+      else assert.ok(!page.children.includes('auriga.appearance.body'));
     } finally {
       restored.close();
     }

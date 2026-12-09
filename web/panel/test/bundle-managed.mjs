@@ -219,7 +219,7 @@ try {
   assert.ok(root.textContent.includes(item.name));
   assert.ok(root.textContent.includes('Installed'));
   assert.equal(
-    root.querySelector('.resource-version-label').textContent,
+    root.querySelector('.resource-version-corner').textContent,
     '1.2.3',
   );
   assert.ok(

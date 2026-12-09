@@ -930,61 +930,70 @@ export function catalogService(options) {
     readHistoricalManifest = true,
     observed,
   ) {
-    if (!receipt || !marketPluginName(name) || !options.pluginHost)
-      refuse('resource.state_conflict');
-    const { market, watermark, legacy } = receipt;
-    if (
-      market &&
-      (market.origin !== options.runtime.config.platformOrigin ||
-        market.name !== name)
-    )
+    if (!marketPluginName(name) || !options.pluginHost)
       refuse('resource.state_conflict');
     const actual = observed ?? (await options.pluginHost.observe(name, true));
-    const source = marketTarballSource(actual?.source);
     if (
       actual?.state !== 'installed' ||
       actual.installed !== true ||
       actual.owned !== true ||
       typeof actual.enabled !== 'boolean' ||
-      !source ||
       !higherPluginVersion(version, actual.version)
     )
       refuse('resource.state_conflict');
-    if (market) {
-      if (
-        marketTarballSource(market.source) !== source ||
-        market.version !== actual.version
-      )
-        refuse('resource.state_conflict');
-    } else if (legacy) {
-      if (legacy.name !== name || legacy.version !== actual.version)
-        refuse('resource.state_conflict');
-    } else {
-      if (!readHistoricalManifest) refuse('resource.state_conflict');
-      // Older native installs already left a committed admitted release and a
-      // distinctive file dependency. Resolve its immutable catalog identity;
-      // do not substitute current selection, display name or a filename alone.
-      const { value: raw } = await api.request(
-        versionPath(packageId, watermark.versionId) + '/manifest',
-        { binary: true, max: 262144 },
-      );
-      if (!watermark.verifiedDigestAliases.includes(sha(raw)))
-        refuse('resource.state_conflict');
-      const historical = parseStrictJson(raw);
-      if (
-        !schemaValid('package', 'Manifest', historical) ||
-        historical.kind !== 'plugin' ||
-        historical.version !== actual.version ||
-        historical.plugin?.packageName !== name
-      )
-        refuse('resource.state_conflict');
-    }
-    return {
+    const source = marketTarballSource(actual?.source);
+    const base = {
       version: actual.version,
-      source,
       enabled: actual.enabled,
       active: actual.active === true,
     };
+    // Provenance-matched upgrade when this account's market/legacy receipt
+    // still describes the live owned install. Missing or mismatched proof falls
+    // through to an overwrite candidate (caller may confirm).
+    if (receipt) {
+      const { market, watermark, legacy } = receipt;
+      if (
+        market &&
+        market.origin === options.runtime.config.platformOrigin &&
+        market.name === name &&
+        source &&
+        marketTarballSource(market.source) === source &&
+        market.version === actual.version
+      )
+        return { ...base, source, overwrite: false };
+      if (
+        !market &&
+        legacy &&
+        legacy.name === name &&
+        legacy.version === actual.version &&
+        source
+      )
+        return { ...base, source, overwrite: false };
+      if (!market && !legacy && readHistoricalManifest && source && watermark) {
+        // Older native installs already left a committed admitted release and a
+        // distinctive file dependency. Resolve its immutable catalog identity;
+        // do not substitute current selection, display name or a filename alone.
+        try {
+          const { value: raw } = await api.request(
+            versionPath(packageId, watermark.versionId) + '/manifest',
+            { binary: true, max: 262144 },
+          );
+          if (watermark.verifiedDigestAliases.includes(sha(raw))) {
+            const historical = parseStrictJson(raw);
+            if (
+              schemaValid('package', 'Manifest', historical) &&
+              historical.kind === 'plugin' &&
+              historical.version === actual.version &&
+              historical.plugin?.packageName === name
+            )
+              return { ...base, source, overwrite: false };
+          }
+        } catch {
+          /* Incomplete historical proof is not eligibility; overwrite below. */
+        }
+      }
+    }
+    return { ...base, source, overwrite: true };
   }
   /** @param {string} packageId */
   const receiptOptions = (packageId) => ({
@@ -1186,8 +1195,10 @@ export function catalogService(options) {
             );
             if (
               fresh.version !== upgrade.prior.version ||
-              fresh.source !== upgrade.prior.source ||
-              fresh.enabled !== upgrade.prior.enabled
+              fresh.enabled !== upgrade.prior.enabled ||
+              Boolean(fresh.overwrite) !== Boolean(upgrade.prior.overwrite) ||
+              (!upgrade.prior.overwrite &&
+                fresh.source !== upgrade.prior.source)
             )
               refuse('resource.state_conflict');
           }
@@ -1578,7 +1589,7 @@ export function catalogService(options) {
           const version =
             detail?.version ??
             (marketPluginName(declaredName) ? row.market?.version : undefined);
-          if (!receipt || typeof version !== 'string') continue;
+          if (typeof version !== 'string') continue;
           const old = await upgradePrior(
             packageId,
             name,
@@ -1590,6 +1601,8 @@ export function catalogService(options) {
           row.packageName = name;
           row.upgradeAvailable = true;
           row.upgradeFromVersion = old.version;
+          if (old.overwrite) row.upgradeOverwriteConfirm = true;
+          else delete row.upgradeOverwriteConfirm;
           row.localObservation = {
             state: 'installed',
             installed: true,
