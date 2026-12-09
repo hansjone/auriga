@@ -1701,7 +1701,8 @@ export function catalogService(options) {
           if (!waiting && !waitExpired) {
             if (performReconcile) {
               try {
-                if (candidates.length || !items.length) await finish();
+                // No rows means this account makes no changes to the local selection.
+                if (candidates.length) await finish();
               } catch (error) {
                 if (!occupied(error)) throw error;
                 pendingRestart = true;
@@ -1715,7 +1716,7 @@ export function catalogService(options) {
                 const prepared = await prepareRows(candidates);
                 candidates = prepared.candidates;
                 pendingRestart = false;
-                if (candidates.length || !items.length) await finish();
+                if (candidates.length) await finish();
               }
               waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
             } else if (!cloud && candidates.length) {
@@ -2133,7 +2134,6 @@ export function catalogService(options) {
           await syncPlugins(rows);
           return { installation: row, accepted: true, cloud: false };
         }
-        desktop?.switchIdentity(who);
         const rows = await api.list();
         if (
           input.action === 'remove' &&

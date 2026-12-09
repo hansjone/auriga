@@ -25,7 +25,11 @@ import { installBundledSkill } from './resources/bundled-skill.js';
 import { createMemberRoutes } from './resources/member-routes.js';
 import { createLocalUacIdentity } from './local/uac/session.js';
 import { createUacRoutes } from './local/uac/routes.js';
-import { desktopProxyController } from './local/desktop.js';
+import {
+  desktopProxyController,
+  desktopStartupFailure,
+  desktopUpdater,
+} from './local/desktop.js';
 import { apply as installAppearanceHost } from './appearance/host.js';
 
 export const name = 'auriga-dsh';
@@ -39,7 +43,7 @@ export async function apply(ctx, config) {
   installNetworkDiagnosticSink(ctx);
   installObservability(ctx);
   const mode = selectMode();
-  let binding, profileOwner, memberResources, managedRuntime, localUac;
+  let binding, profileOwner, memberResources, managedRuntime, localUac, desktop;
   const proxyController =
     mode === 'managed'
       ? undefined
@@ -114,7 +118,7 @@ export async function apply(ctx, config) {
         }
       : {
           activeOrigin: () => binding?.runtime.config.platformOrigin ?? '',
-          desktop: () => binding?.runtime.desktop,
+          desktop: () => desktop,
           proxy: () => proxyController,
           broker: () => binding?.runtime.broker,
           diagnosticRuntime: () => binding?.runtime,
@@ -240,12 +244,16 @@ export async function apply(ctx, config) {
       ctx.inject(['profileContext'], async (profileCtx) => {
         const owner = {};
         profileOwner = owner;
+        desktop?.close();
+        desktop = undefined;
         configured = true;
         binding = undefined;
         profileCtx.effect(
           () => () => {
             if (profileOwner !== owner) return;
             profileOwner = undefined;
+            desktop?.close();
+            desktop = undefined;
             configured = true;
             binding = undefined;
           },
@@ -348,27 +356,71 @@ export async function apply(ctx, config) {
           },
           'auriga-dsh: member resource lifetime',
         );
-        const loading = settings.getStore(profile.dir).then((store) => {
-          if (profileOwner !== owner) return null;
-          configured = !!store.snapshot().platformOrigin;
-          const unwatchAdmission = store.subscribe(
-            async (next) => {
-              if (profileOwner === owner) configured = !!next.platformOrigin;
-            },
-            async (next) => {
-              if (
-                profileOwner === owner &&
-                next.platformOrigin !== store.snapshot().platformOrigin
-              )
-                configured = true;
-            },
-          );
-          profileCtx.effect(
-            () => unwatchAdmission,
-            'auriga-dsh: saved platform admission',
-          );
-          return store;
-        });
+        let desktopOrigin,
+          desktopGeneration = 0,
+          desktopStarting = false;
+        const refreshDesktop = async (origin) => {
+          if (profileOwner !== owner || origin === desktopOrigin) return;
+          desktopOrigin = origin;
+          const generation = ++desktopGeneration;
+          desktopStarting = true;
+          desktop?.close();
+          desktop = undefined;
+          const updater = await desktopUpdater({
+            origin,
+            proxyController,
+          }).catch((error) => {
+            logEvent('WARN', 'Desktop updater startup failed', {}, error);
+            return desktopStartupFailure(error);
+          });
+          if (profileOwner === owner && generation === desktopGeneration) {
+            desktop = updater;
+            desktopStarting = false;
+          } else updater?.close();
+        };
+        const attachResources = (runtime) => {
+          void resources.attach(runtime).catch((error) => {
+            logEvent(
+              'WARN',
+              'Local member resource attachment failed',
+              {
+                stage: 'attach_resources',
+              },
+              error,
+            );
+          });
+        };
+        const loading = settings.getStore(profile.dir).then(
+          (store) => {
+            if (profileOwner !== owner) return null;
+            const origin = store.snapshot().platformOrigin;
+            configured = !!origin;
+            void refreshDesktop(origin);
+            const unwatchAdmission = store.subscribe(
+              async (next) => {
+                if (profileOwner !== owner) return;
+                configured = !!next.platformOrigin;
+                void refreshDesktop(next.platformOrigin);
+              },
+              async (next) => {
+                if (
+                  profileOwner === owner &&
+                  next.platformOrigin !== store.snapshot().platformOrigin
+                )
+                  configured = true;
+              },
+            );
+            profileCtx.effect(
+              () => unwatchAdmission,
+              'auriga-dsh: saved platform admission',
+            );
+            return store;
+          },
+          (error) => {
+            void refreshDesktop('');
+            throw error;
+          },
+        );
         profileCtx.inject(
           ['tools', 'sessions', 'sessionController'],
           async (connectCtx) => {
@@ -406,6 +458,7 @@ export async function apply(ctx, config) {
               detachModels = undefined;
               if (previous) {
                 try {
+                  resources.detach(previous.runtime);
                   await previous.runtime.resetAuthentication();
                 } finally {
                   await previous.runtime.close();
@@ -427,9 +480,8 @@ export async function apply(ctx, config) {
                 try {
                   await invalidate(origin);
                   if (!active()) return;
-                  stage = 'standalone_resources';
                   if (!origin) {
-                    await resources.attach(undefined);
+                    attachResources(undefined);
                     retryDelay = 1000;
                     return;
                   }
@@ -447,11 +499,9 @@ export async function apply(ctx, config) {
                     ctx: connectCtx,
                     localUac: uac,
                     takeLocalUacEnvironment,
-                    proxyController,
+                    desktop: () => desktop,
+                    desktopStarting: () => desktopStarting,
                   });
-                  if (!active()) return;
-                  stage = 'before_identity';
-                  await resources.beforeIdentity(runtime);
                   if (!active()) return;
                   stage = 'attach_network';
                   if (networkProvider)
@@ -468,16 +518,7 @@ export async function apply(ctx, config) {
                   };
                   binding = owned;
                   retryDelay = 1000;
-                  await resources.attach(runtime).catch((error) => {
-                    logEvent(
-                      'WARN',
-                      'Local member resource attachment failed',
-                      {
-                        stage: 'attach_resources',
-                      },
-                      error,
-                    );
-                  });
+                  attachResources(runtime);
                 } catch (error) {
                   const delay = active() ? retryDelay : undefined;
                   logEvent(

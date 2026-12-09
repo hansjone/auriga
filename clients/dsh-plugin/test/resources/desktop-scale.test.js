@@ -97,7 +97,12 @@ test('100 signed text skills prepare and switch under separate real 30-second ho
   const switchStart = performance.now();
   desktop.finish(f.who, () => true);
   const finishMillis = performance.now() - switchStart;
-  assert.equal(readdirSync(f.active).length, 100);
+  assert.equal(
+    readdirSync(f.active, { withFileTypes: true }).filter((entry) =>
+      entry.isDirectory(),
+    ).length,
+    100,
+  );
   assert.equal(
     JSON.parse(readFileSync(join(f.directory, 'ledger.json'))).installations
       .length,

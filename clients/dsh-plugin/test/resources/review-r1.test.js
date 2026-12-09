@@ -188,6 +188,10 @@ test('F3: failed isolation cannot retain logout credentials; revocation and pend
   await assert.rejects(boundService.list(), {
     code: 'resource.storage_unavailable',
   });
+  assert.equal(
+    readFileSync(join(f.active, 'stray/SKILL.md'), 'utf8'),
+    'preserve unknown content',
+  );
   vault.close();
   vault = await createVault(directory);
   assert.equal(vault.snapshot().credential, null);

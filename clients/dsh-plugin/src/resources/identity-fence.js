@@ -6,7 +6,7 @@ import { catalogIdentity } from './catalog-api.js';
 import { desktopSkills } from './desktop-skills.js';
 import { canonicalize } from './json.js';
 import { uuid, refuse } from './trust.js';
-/** Awaited before identity publication; a losing lock cannot become a successful account switch.
+/** Resource-side recovery follows the published platform identity.
  * @param {{home?:string,desktop?:ReturnType<typeof desktopSkills>,timeout?:number}} [options] */
 export function createCatalogIdentityFence({
   home = process.env.DSH_HOME,
@@ -29,16 +29,13 @@ export function createCatalogIdentityFence({
         refuse('common.unauthenticated');
       const key = canonicalize(next ?? null);
       if (key === fingerprint) return;
-      // A failed logout must invalidate the old success cache, including a later
-      // sign-in to the same account while durable isolation is still pending.
+      // Retry resource recovery after a storage error, including for the same account.
       fingerprint = 'unseen';
       const end = Math.floor(uptime() * 1000) + timeout;
       for (;;) {
         if (closed) throw new Error('resource identity fence closed');
         try {
           const writer = desktop ?? desktopSkills({ home });
-          writer.startup();
-          if (next) writer.assertIdentityView(next);
           writer.switchIdentity(next);
           fingerprint = key;
           return;

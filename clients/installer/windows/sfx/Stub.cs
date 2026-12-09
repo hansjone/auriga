@@ -428,9 +428,9 @@ static class Setup
             items.Add(new ExtractItem { Index = i, Name = name, TargetFsPath = FileSystemPath(target), Length = entry.Length });
         }
 
-        // Cap at 3 workers: keeps some parallel unpack throughput while limiting
-        // Defender/EDR CloseHandle scans and mechanical-disk random seeks.
-        int workerCount = Math.Min(Math.Max(1, Environment.ProcessorCount), 3);
+        // Cap at 6 workers to balance parallel unpacking with Defender/EDR
+        // CloseHandle scans and mechanical-disk random seeks.
+        int workerCount = Math.Min(Math.Max(1, Environment.ProcessorCount), 6);
         if (items.Count <= 64 || workerCount <= 1 || string.IsNullOrEmpty(exePath))
         {
             long seqDone = 0;

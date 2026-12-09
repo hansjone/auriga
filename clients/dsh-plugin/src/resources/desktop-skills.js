@@ -6,13 +6,14 @@ import {
 import { commitMoves } from './file-commit.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
   openSync,
   fsyncSync,
@@ -44,12 +45,19 @@ function record(file, schema) {
  * @param {string} id */
 const previousId = (id) =>
   id.slice(0, -1) + (parseInt(id.at(-1) ?? '0', 16) ^ 1).toString(16);
+/** @param {any} row */
+const activeSkill = (row) =>
+  row.resource.identity.kind === 'skill' &&
+  desiredState(row.resource) === 'ENABLED' &&
+  ['applying', 'applied', 'pending_restart', 'overridden'].includes(row.state);
 /** C owns content transactions; E alone owns guardian state and high watermarks.
  * @param {{home:string,time?:typeof hostTime}} options */
 export function desktopSkills({ home, time = hostTime }) {
   assertLocalPath(home);
   const guardian = join(home, 'auriga/guardian'),
     active = join(home, 'auriga/skills-active/current');
+  const ownershipFile = '.auriga-installations.json';
+  const swapFile = join(guardian, 'skill-view-swap.json');
   /** Bounded cache for content-addressed immutable cache entries & unpacked trees. */
   /** @type {Map<string, {stamp:string, kind:'ledger'|'revocation'|'other', value?:any}>} */
   const cacheIndex = new Map();
@@ -254,14 +262,7 @@ export function desktopSkills({ home, time = hostTime }) {
   function tree(who, rows) {
     /** @type {Map<string,Buffer>} */ const files = new Map();
     const names = new Set();
-    for (const row of rows.filter(
-      (r) =>
-        r.resource.identity.kind === 'skill' &&
-        desiredState(r.resource) === 'ENABLED' &&
-        ['applying', 'applied', 'pending_restart', 'overridden'].includes(
-          r.state,
-        ),
-    )) {
+    for (const row of rows.filter(activeSkill)) {
       requireInstallation(row);
       const ref = row.resource,
         manifest = parseStrictJson(cached(who, ref.identity.manifestDigest));
@@ -305,6 +306,7 @@ export function desktopSkills({ home, time = hostTime }) {
     function visit(parent, prefix) {
       assertLocalPath(parent);
       for (const entry of readdirSync(parent, { withFileTypes: true })) {
+        if (!prefix && entry.name === ownershipFile) continue;
         const path = join(parent, entry.name);
         assertLocalPath(path);
         if (observed.size > 65536) refuse('resource.storage_unavailable');
@@ -326,6 +328,234 @@ export function desktopSkills({ home, time = hostTime }) {
       [...observed].some(([k, b]) => !b.equals(expected.get(k)))
     )
       refuse('resource.state_conflict');
+  }
+  /** @param {any} row */
+  function skillName(row) {
+    const name = row.resource.envelope.statement.name;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))
+      refuse('common.validation_failed');
+    return name;
+  }
+  /** @param {any} row */
+  const packageKey = (row) =>
+    row.resource.identity.tenantId + '/' + row.resource.identity.packageId;
+  /** @param {any} row */
+  const releaseKey = (row) =>
+    packageKey(row) +
+    '/' +
+    row.resource.identity.versionId +
+    '/' +
+    row.resource.identity.manifestDigest;
+  /** @typedef {{release:string,ownerId:string,hostId:string}} InstalledSkill */
+  /** @param {string} view @returns {Map<string,InstalledSkill>} */
+  function ownership(view) {
+    const file = join(view, ownershipFile);
+    assertLocalPath(file);
+    if (!existsSync(file)) return new Map();
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 2097152)
+      refuse('resource.storage_unavailable');
+    const entries = parseStrictJson(readFileSync(file), true);
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries))
+      refuse('resource.storage_unavailable');
+    for (const [name, value] of Object.entries(entries)) {
+      const item = /** @type {InstalledSkill | undefined} */ (value);
+      const parts =
+        typeof item?.release === 'string' ? item.release.split('/') : [];
+      if (
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) ||
+        parts.length !== 4 ||
+        !parts.slice(0, 3).every(uuid) ||
+        !/^sha256:[a-f0-9]{64}$/.test(parts[3]) ||
+        !uuid(item?.ownerId) ||
+        !uuid(item?.hostId)
+      )
+        refuse('resource.storage_unavailable');
+    }
+    return new Map(Object.entries(entries));
+  }
+  /** @param {Map<string,Buffer>} files @param {string} name */
+  function skillFiles(files, name) {
+    const prefix = name + '/';
+    return new Map(
+      [...files]
+        .filter(([path]) => path.startsWith(prefix))
+        .map(([path, bytes]) => [path.slice(prefix.length), bytes]),
+    );
+  }
+  /** @param {any} who @param {number} revision */
+  function priorLedger(who, revision) {
+    const cacheDir = join(root(who), 'cache');
+    assertLocalPath(cacheDir);
+    const names = readdirSync(cacheDir);
+    if (names.length > 8192) refuse('resource.storage_unavailable');
+    for (const name of names) {
+      if (!/^[a-f0-9]{64}$/.test(name)) continue;
+      const entry = inspectCacheJson(name, join(cacheDir, name, 'bytes'), who);
+      if (entry?.kind === 'ledger' && entry.value.revision === revision)
+        return entry.value;
+    }
+  }
+  /** Repair an interrupted directory swap before any account changes the view.
+   * @param {{check:()=>void}} lock */
+  function restoreInterruptedView(lock) {
+    assertLocalPath(swapFile);
+    if (!existsSync(swapFile)) return;
+    const stat = lstatSync(swapFile);
+    if (!stat.isFile() || stat.size > 1024)
+      refuse('resource.storage_unavailable');
+    const swap = parseStrictJson(readFileSync(swapFile), true);
+    if (!uuid(swap?.transactionId)) refuse('resource.storage_unavailable');
+    const backup = join(root(swap), 'staging', previousId(swap.transactionId));
+    assertLocalPath(active);
+    assertLocalPath(backup);
+    lock.check();
+    if (!existsSync(active)) commitMoves([[backup, active]]);
+    rmSync(swapFile);
+  }
+  /** @param {any} who @param {any} target @param {string} installed
+   * @param {any} prior @param {ReturnType<typeof acquireHostLock>} lock */
+  function verifyLegacySkill(who, target, installed, prior, lock) {
+    const name = skillName(target);
+    const identityKey = activeSkill(target) ? packageKey : releaseKey;
+    const key = identityKey(target);
+    /** @param {any} source @param {any} value */
+    function matches(source, value) {
+      const row = value?.installations.find(
+        (/** @type {any} */ item) =>
+          activeSkill(item) &&
+          skillName(item) === name &&
+          identityKey(item) === key,
+      );
+      if (!row) return false;
+      try {
+        checkTree(installed, skillFiles(tree(source, [row]), name));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (matches(who, prior)) return true;
+    const tenant = join(home, 'auriga/resources', who.tenantId);
+    assertLocalPath(tenant);
+    let scanned = 0;
+    for (const account of readdirSync(tenant, { withFileTypes: true })) {
+      if (++scanned > 8192) refuse('resource.storage_unavailable');
+      if (!account.isDirectory() || !uuid(account.name)) continue;
+      const accountPath = join(tenant, account.name);
+      assertLocalPath(accountPath);
+      for (const host of readdirSync(accountPath, { withFileTypes: true })) {
+        if (++scanned > 8192) refuse('resource.storage_unavailable');
+        if (scanned % 25 === 0) lock.renew?.();
+        if (!host.isDirectory() || !uuid(host.name)) continue;
+        const source = {
+          tenantId: who.tenantId,
+          ownerId: account.name,
+          hostId: host.name,
+        };
+        if (same(source, who)) continue;
+        try {
+          if (matches(source, ledger(source))) return true;
+        } catch {
+          // One unrelated ledger cannot prevent looking for verified ownership.
+        }
+      }
+    }
+    return false;
+  }
+  /** Merge the selected names into a copy of the current view under the host lock.
+   * The ownership record travels atomically with the directory it describes.
+   * @param {any} who @param {any} value @param {any} tx @param {string} staging
+   * @param {string} merged @param {ReturnType<typeof acquireHostLock>} lock */
+  function mergeView(who, value, tx, staging, merged, lock) {
+    assertLocalPath(active);
+    assertLocalPath(merged);
+    if (existsSync(merged)) rmSync(merged, { recursive: true });
+    const owners = ownership(active);
+    const skills = value.installations.filter(
+      (/** @type {any} */ row) => row.resource.identity.kind === 'skill',
+    );
+    const changes = new Set();
+    let prior;
+    // Apply explicit removals first so a different package can occupy a name
+    // only when the same selection also removes the previous owned package.
+    const ordered = skills.sort(
+      (/** @type {any} */ a, /** @type {any} */ b) =>
+        Number(desiredState(a.resource) === 'ENABLED') -
+        Number(desiredState(b.resource) === 'ENABLED'),
+    );
+    for (const row of ordered) {
+      const name = skillName(row);
+      const release = releaseKey(row);
+      const owner = owners.get(name)?.release;
+      const installed = join(active, name);
+      const enabling = activeSkill(row);
+      const matches = enabling
+        ? owner?.startsWith(packageKey(row) + '/')
+        : owner === release;
+      if (!changes.has(name) && existsSync(installed) && !matches) {
+        if (!owner) prior ??= priorLedger(who, tx.expectedLedgerRevision - 1);
+        if (owner || !verifyLegacySkill(who, row, installed, prior, lock)) {
+          if (enabling) refuse('resource.state_conflict');
+          continue;
+        }
+      }
+      changes.add(name);
+      if (enabling)
+        owners.set(name, { release, ownerId: who.ownerId, hostId: who.hostId });
+      else owners.delete(name);
+    }
+    mkdirSync(merged);
+    let copied = 0;
+    /** @param {string} source @param {string} destination */
+    function copy(source, destination) {
+      assertLocalPath(source);
+      if (++copied % 25 === 0) lock.renew?.();
+      const stat = lstatSync(source);
+      if (stat.isDirectory()) {
+        mkdirSync(destination);
+        for (const name of readdirSync(source))
+          copy(join(source, name), join(destination, name));
+        if (process.platform === 'win32') return;
+      } else {
+        if (!stat.isFile()) refuse('resource.storage_unavailable');
+        copyFileSync(source, destination);
+      }
+      const windows = process.platform === 'win32';
+      const readOnly = windows && stat.isFile() && !(stat.mode & 0o200);
+      if (readOnly) chmodSync(destination, stat.mode | 0o200);
+      const fd = openSync(destination, windows ? 'r+' : 'r');
+      try {
+        if (readOnly) chmodSync(destination, stat.mode);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    }
+    for (const name of readdirSync(active))
+      if (name !== ownershipFile && !changes.has(name))
+        copy(join(active, name), join(merged, name));
+    for (const name of readdirSync(staging))
+      copy(join(staging, name), join(merged, name));
+    if (owners.size)
+      durableJson(join(merged, ownershipFile), Object.fromEntries(owners));
+  }
+  /** @param {any[]} rows @param {Map<string,Buffer>} expected */
+  function checkSelection(rows, expected) {
+    const owners = ownership(active);
+    for (const row of rows) {
+      if (row.resource.identity.kind !== 'skill') continue;
+      const name = skillName(row);
+      const installed = join(active, name);
+      const files = activeSkill(row) ? skillFiles(expected, name) : new Map();
+      const owner = owners.get(name)?.release;
+      if (files.size) {
+        if (owner && owner !== releaseKey(row))
+          refuse('resource.state_conflict');
+        checkTree(installed, files);
+      } else if (owner === releaseKey(row) && existsSync(installed))
+        refuse('resource.state_conflict');
+    }
   }
   /** @param {any} who @param {any} value @param {{check:()=>void}} lock @returns {void} */
   function save(who, value, lock) {
@@ -485,19 +715,20 @@ export function desktopSkills({ home, time = hostTime }) {
       durableJson(file, { ...tx, phase: 'committed' });
     }
   }
-  /** Recover C's own interrupted identity removals without restoring an old view.
-   * @param {any} who @param {{check:()=>void}} lock @param {boolean} [resumeRemoval] */
-  function recoverIdentity(who, lock, resumeRemoval = false) {
+  /** Roll back identity removals prepared by earlier clients.
+   * @param {any} who @param {{check:()=>void}} lock */
+  function recoverIdentity(who, lock) {
     const value = ledger(who);
     if (!value) return;
     const directory = join(root(who), 'transactions');
     if (!existsSync(directory)) return;
     const names = readdirSync(directory);
     if (names.length > 8192) refuse('resource.storage_unavailable');
-    let reusable;
     for (const name of names) {
-      const tx = record(join(directory, name), 'UnifiedTransactionFile');
+      const file = join(directory, name);
+      const tx = record(file, 'UnifiedTransactionFile');
       if (
+        tx.writer !== 'plugin' ||
         tx.operation !== 'remove' ||
         !['prepared', 'switched'].includes(tx.phase)
       )
@@ -506,91 +737,129 @@ export function desktopSkills({ home, time = hostTime }) {
         refuse('resource.storage_unavailable');
       const backup = join(root(who), 'staging', tx.transactionId);
       assertLocalPath(backup);
-      if (
-        existsSync(backup) &&
-        existsSync(active) &&
-        (!lstatSync(active).isDirectory() || readdirSync(active).length)
-      )
-        refuse('resource.state_conflict');
-      if (!existsSync(backup) && existsSync(active)) {
-        // A failed directory move leaves the original view intact. On another
-        // switch away from this identity, resume that exact prepared removal.
-        if (
-          resumeRemoval &&
-          !reusable &&
-          tx.writer === 'plugin' &&
-          tx.phase === 'prepared' &&
-          tx.expectedLedgerRevision === value.revision &&
-          tx.selectionRevision === value.selectionRevision &&
-          tx.generation === value.generation
-        ) {
-          reusable = tx;
-          continue;
-        }
+      assertLocalPath(active);
+      const restore = existsSync(backup) && !existsSync(active);
+      if (restore) {
         lock.check();
-        durableJson(join(directory, name), { ...tx, phase: 'rolled_back' });
-        continue;
+        commitMoves([[backup, active]]);
       }
-      if (tx.expectedLedgerRevision === value.revision) {
-        value.installations = value.installations.map(
-          (/** @type {any} */ r) => ({ ...r, state: 'disabled' }),
-        );
-        value.revision++;
-        save(who, value, lock);
+      if (
+        value.revision === tx.expectedLedgerRevision + 1 &&
+        value.installations.every(
+          (/** @type {any} */ r) => r.state === 'disabled',
+        )
+      ) {
+        const previous = priorLedger(who, tx.expectedLedgerRevision);
+        if (
+          previous &&
+          (restore || (!existsSync(backup) && existsSync(active)))
+        ) {
+          value.installations = previous.installations;
+          value.revision++;
+          save(who, value, lock);
+        }
       }
       lock.check();
-      durableJson(join(directory, name), { ...tx, phase: 'committed' });
+      durableJson(file, { ...tx, phase: 'rolled_back' });
     }
-    return reusable?.expectedLedgerRevision === value.revision
-      ? reusable
-      : undefined;
   }
-  /** Collect only proven unmodified owned backups after a committed transaction. Conflicts are retained.
-   * @param {any} who @param {any} keep @param {{check:()=>void}} lock */
+  /** @param {string} before @param {string} after @param {()=>void} renew @returns {boolean} */
+  function unchangedEntry(before, after, renew) {
+    assertLocalPath(before);
+    assertLocalPath(after);
+    if (!existsSync(after)) return false;
+    renew();
+    const old = lstatSync(before),
+      next = lstatSync(after);
+    if (old.isFile() && next.isFile())
+      return (
+        old.size === next.size &&
+        readFileSync(before).equals(readFileSync(after))
+      );
+    if (!old.isDirectory() || !next.isDirectory()) return false;
+    const names = readdirSync(before);
+    if (names.length !== readdirSync(after).length) return false;
+    return names.every((name) =>
+      unchangedEntry(join(before, name), join(after, name), renew),
+    );
+  }
+  /** @param {string} name @param {InstalledSkill} installed */
+  function archivedSkillFiles(name, installed) {
+    const [tenantId, , , manifestDigest] = installed.release.split('/');
+    const source = {
+      tenantId,
+      ownerId: installed.ownerId,
+      hostId: installed.hostId,
+    };
+    const manifest = parseStrictJson(cached(source, manifestDigest));
+    if (
+      manifest.kind !== 'skill' ||
+      manifest.name !== name ||
+      manifest.artifacts?.length !== 1
+    )
+      refuse('resource.state_conflict');
+    return new Map(
+      Object.entries(
+        unpackSkill(cached(source, manifest.artifacts[0].digest), manifest),
+      ),
+    );
+  }
+  /** Remove proven duplicate entries from older backups and retain unique edits.
+   * @param {any} who @param {string} keep @param {ReturnType<typeof acquireHostLock>} lock */
   function collectViews(who, keep, lock) {
     const dir = root(who),
-      cacheDir = join(dir, 'cache'),
-      history = [];
-    for (const name of readdirSync(cacheDir)) {
-      if (!/^[a-f0-9]{64}$/.test(name)) continue;
-      const entry = inspectCacheJson(name, join(cacheDir, name, 'bytes'), who);
-      if (entry?.kind === 'ledger') history.push(entry.value);
-    }
-    for (const name of readdirSync(join(dir, 'transactions'))) {
-      const tx = record(
-        join(dir, 'transactions', name),
-        'UnifiedTransactionFile',
-      );
+      transactions = join(dir, 'transactions');
+    let checked = 0;
+    const renew = () => {
+      if (++checked % 25 === 0) lock.renew?.();
+    };
+    for (const name of readdirSync(transactions)) {
+      const tx = record(join(transactions, name), 'UnifiedTransactionFile');
       if (
         tx.phase !== 'committed' ||
-        !['install', 'remove'].includes(tx.operation) ||
-        tx.transactionId === keep.transactionId
+        tx.operation !== 'install' ||
+        tx.transactionId === keep
       )
         continue;
-      const backup = join(
-        dir,
-        'staging',
-        tx.operation === 'install'
-          ? previousId(tx.transactionId)
-          : tx.transactionId,
-      );
+      const backup = join(dir, 'staging', previousId(tx.transactionId));
       assertLocalPath(backup);
       if (!existsSync(backup)) continue;
-      const prior = history.find(
-        (v) =>
-          v.revision ===
-          tx.expectedLedgerRevision - (tx.operation === 'install' ? 1 : 0),
-      );
-      if (!prior) continue;
-      let unchanged = true;
+      const owners = ownership(backup);
+      const prior = priorLedger(who, tx.expectedLedgerRevision - 1);
+      /** @type {Map<string,Buffer>} */ let expected = new Map();
       try {
-        checkTree(backup, tree(who, prior.installations));
+        if (prior) expected = tree(who, prior.installations);
       } catch {
-        unchanged = false;
+        // An unavailable cache leaves only the copy in the active view as proof.
+      }
+      for (const entry of readdirSync(backup)) {
+        if (entry === ownershipFile) continue;
+        const path = join(backup, entry);
+        let duplicate = false;
+        try {
+          duplicate = unchangedEntry(path, join(active, entry), renew);
+          if (!duplicate) {
+            const installed = owners.get(entry);
+            const files = installed
+              ? archivedSkillFiles(entry, installed)
+              : skillFiles(expected, entry);
+            if (files.size) {
+              checkTree(path, files);
+              duplicate = true;
+            }
+          }
+        } catch {
+          // Leave entries with unverifiable bytes for manual recovery.
+        }
+        if (duplicate) {
+          lock.check();
+          rmSync(path, { recursive: true });
+        }
       }
       lock.check();
-      if (unchanged) rmSync(backup, { recursive: true });
-      else {
+      if (readdirSync(backup).every((entry) => entry === ownershipFile)) {
+        rmSync(backup, { recursive: true });
+      } else {
         const parent = join(dir, 'staging', randomUUID());
         mkdirSync(parent);
         commitMoves([[backup, join(parent, 'conflict-view')]]);
@@ -657,6 +926,7 @@ export function desktopSkills({ home, time = hostTime }) {
     },
     startup() {
       return locked((lock) => {
+        restoreInterruptedView(lock);
         const stateFile = join(guardian, 'state.json');
         if (!existsSync(stateFile)) return { cleanupPending: false };
         let state;
@@ -840,8 +1110,6 @@ export function desktopSkills({ home, time = hostTime }) {
         assertLocalPath(active);
         const previous = ledger(who),
           transactionId = randomUUID();
-        if (!previous && existsSync(active) && readdirSync(active).length)
-          refuse('resource.state_conflict');
         assertSelectionProgress(previous, rows);
         const omitted = (previous?.installations ?? []).filter(
           (/** @type {any} */ row) =>
@@ -962,6 +1230,7 @@ export function desktopSkills({ home, time = hostTime }) {
      * @param {any} who @param {()=>boolean} currentIdentity */
     finish(who, currentIdentity) {
       return locked((lock) => {
+        restoreInterruptedView(lock);
         recoverRecordTemps(who, lock);
         recoverIdentity(who, lock);
         cleanup(who, lock);
@@ -1005,54 +1274,59 @@ export function desktopSkills({ home, time = hostTime }) {
             return value;
           throw error;
         }
+        const backup = join(directory, 'staging', previousId(tx.transactionId));
+        const merged = staging + '.view';
+        assertLocalPath(backup);
+        assertLocalPath(merged);
         if (tx.phase === 'prepared') {
-          if (!existsSync(staging) && existsSync(active)) {
+          if (!existsSync(staging)) {
+            // An earlier client could have moved its single staged view.
             checkTree(active, expected);
-            tx.phase = 'switched';
-            lock.check();
-            durableJson(
-              join(directory, 'transactions', tx.transactionId + '.json'),
-              tx,
-            );
-          }
-        }
-        if (tx.phase === 'prepared') {
-          checkTree(staging, expected);
-          assertLocalPath(active);
-          mkdirSync(dirname(active), { recursive: true });
-          if (statSync(staging).dev !== statSync(dirname(active)).dev)
-            refuse('resource.storage_unavailable');
-          const backup = join(
-            directory,
-            'staging',
-            previousId(tx.transactionId),
-          );
-          if (existsSync(active)) {
-            if (existsSync(backup)) refuse('resource.state_conflict');
-            lock.check();
-            commitMoves([[active, backup]]);
-          }
-          try {
-            lock.check();
-            commitMoves([[staging, active]]);
-          } catch (error) {
-            if (existsSync(backup) && !existsSync(active)) {
-              try {
-                lock.check();
-                commitMoves([[backup, active]]);
-              } catch {
-                /* Keep the original activation error if rollback also fails. */
-              }
+          } else if (
+            !existsSync(backup) ||
+            existsSync(merged) ||
+            !existsSync(active)
+          ) {
+            checkTree(staging, expected);
+            assertLocalPath(active);
+            mkdirSync(dirname(active), { recursive: true });
+            if (existsSync(backup)) {
+              if (existsSync(active)) refuse('resource.state_conflict');
+              lock.check();
+              commitMoves([[backup, active]]);
             }
-            throw error;
+            mkdirSync(active, { recursive: true });
+            mergeView(who, value, tx, staging, merged, lock);
+            lock.check();
+            durableJson(swapFile, {
+              ...identity(who),
+              transactionId: tx.transactionId,
+            });
+            commitMoves([[active, backup]]);
+            try {
+              lock.check();
+              commitMoves([[merged, active]]);
+            } catch (error) {
+              if (!existsSync(active)) {
+                try {
+                  lock.check();
+                  commitMoves([[backup, active]]);
+                } catch {
+                  /* The next attempt can restore the prior view. */
+                }
+              }
+              throw error;
+            }
           }
+          checkSelection(value.installations, expected);
           tx.phase = 'switched';
           lock.check();
           durableJson(
             join(directory, 'transactions', tx.transactionId + '.json'),
             tx,
           );
-        } else checkTree(active, expected);
+          restoreInterruptedView(lock);
+        } else checkSelection(value.installations, expected);
         /** @type {[string,any][]} */ const receiptsToCommit = [];
         for (const row of value.installations) {
           if (
@@ -1103,74 +1377,16 @@ export function desktopSkills({ home, time = hostTime }) {
           join(directory, 'transactions', tx.transactionId + '.json'),
           { ...tx, phase: 'committed' },
         );
-        collectViews(who, tx, lock);
+        if (existsSync(staging)) rmSync(staging, { recursive: true });
+        collectViews(who, tx.transactionId, lock);
         return value;
       });
     },
-    /** Clear only the old identity's complete owned view; do not grant activation to a new identity.
+    /** Identity changes do not alter the installed skill view.
      * @param {any} next */
     switchIdentity(next) {
-      return locked((lock) => {
-        const file = join(guardian, 'state.json');
-        assertLocalPath(active);
-        if (!existsSync(file)) return;
-        let state;
-        try {
-          state = record(file, 'UnifiedGuardianStateFile');
-        } catch {
-          return;
-        }
-        const old = identity(state.guardian);
-        recoverRecordTemps(old, lock);
-        const changing = !next || !same(next, old);
-        const pending = recoverIdentity(old, lock, changing);
-        if (!changing) return;
-        const value = ledger(old);
-        if (!existsSync(active)) return;
-        if (!value) {
-          if (readdirSync(active).length)
-            refuse('resource.storage_unavailable');
-          return;
-        }
-        if (!lstatSync(active).isDirectory()) refuse('resource.state_conflict');
-        // Preserve the entire owned view, including hand edits, outside discovery. Never delete it here.
-        const tx = pending ?? {
-          schemaVersion: 1,
-          ...old,
-          transactionId: randomUUID(),
-          writer: 'plugin',
-          operation: 'remove',
-          phase: 'prepared',
-          expectedLedgerRevision: value.revision,
-          selectionRevision: value.selectionRevision,
-          generation: value.generation,
-          receiptId: randomUUID(),
-          recordedAt: new Date().toISOString(),
-        };
-        const txFile = join(
-          root(old),
-          'transactions',
-          tx.transactionId + '.json',
-        );
-        if (!pending) {
-          mkdirSync(dirname(txFile), { recursive: true });
-          lock.check();
-          durableJson(txFile, requireSchema('UnifiedTransactionFile', tx));
-        }
-        const backup = join(root(old), 'staging', tx.transactionId);
-        mkdirSync(dirname(backup), { recursive: true });
-        lock.check();
-        commitMoves([[active, backup]]);
-        lock.check();
-        durableJson(txFile, { ...tx, phase: 'switched' });
-        value.installations = value.installations.map(
-          (/** @type {any} */ r) => ({ ...r, state: 'disabled' }),
-        );
-        value.revision++;
-        save(old, value, lock);
-        lock.check();
-        durableJson(txFile, { ...tx, phase: 'committed' });
-      });
+      if (next) identity(next);
+      return this.startup();
     },
     /** Lock-free read of the atomically committed ledger for instant UI reads.
      * Never acquires host.lock.d or mutates disk state.
@@ -1289,7 +1505,7 @@ export function desktopSkills({ home, time = hostTime }) {
           !['pending_restart', 'applied'].includes(local.state)
         )
           return undefined;
-        checkTree(active, tree(who, value.installations));
+        checkSelection([local], tree(who, [local]));
         const manifest = parseStrictJson(
             cached(who, row.resource.identity.manifestDigest),
           ),
@@ -1322,7 +1538,7 @@ export function desktopSkills({ home, time = hostTime }) {
           row.generation !== report.generation
         )
           refuse('common.conflict');
-        checkTree(active, tree(who, value.installations));
+        checkSelection([row], tree(who, [row]));
         row.state = 'applied';
         row.report = report;
         value.revision++;
@@ -1368,9 +1584,7 @@ export function desktopSkills({ home, time = hostTime }) {
             },
           );
           if (cleared) {
-            const expected = tree(who, value.installations);
-            if (existsSync(active)) checkTree(active, expected);
-            else if (expected.size) return false;
+            checkSelection([local], new Map());
             return true;
           }
         }
@@ -1385,9 +1599,7 @@ export function desktopSkills({ home, time = hostTime }) {
           canonicalize(receipt.resource) !== canonicalize(local.resource)
         )
           return false;
-        const expected = tree(who, value.installations);
-        if (existsSync(active)) checkTree(active, expected);
-        else if (expected.size) return false;
+        checkSelection([local], new Map());
         return true;
       });
     },

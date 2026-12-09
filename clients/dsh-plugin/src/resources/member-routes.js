@@ -18,30 +18,13 @@ export function createMemberRoutes(options) {
   /** @type {Map<any,()=>void>} */ const subscriptions = new Map();
   const directory = join(options.directory, 'auriga-resources');
   const identityFence = createCatalogIdentityFence();
-  /** @type {Map<any,()=>void>} */ const identityGates = new Map();
-  /** @param {any} runtime */
-  async function beforeIdentity(runtime) {
-    if (
-      runtime &&
-      !identityGates.has(runtime) &&
-      typeof runtime.vault?.subscribeResourceIdentityGate === 'function'
-    )
-      identityGates.set(
-        runtime,
-        runtime.vault.subscribeResourceIdentityGate(identityFence.setIdentity),
-      );
-    await identityFence.fromRuntime(runtime);
-  }
   /** @param {any} runtime */
   function detach(runtime) {
-    for (const owners of [identityGates, subscriptions]) {
-      owners.get(runtime)?.();
-      owners.delete(runtime);
-    }
+    subscriptions.get(runtime)?.();
+    subscriptions.delete(runtime);
   }
   const host = resourceHost(options.ctx);
   let closed = false;
-  let identityReady = options.current() !== undefined;
   /** @param {string} scope @param {{tenantId:string,ownerId:string,clientId:string}} who */
   function openScope(scope, who) {
     const key = [scope, who.tenantId, who.ownerId, who.clientId].join('/');
@@ -54,7 +37,6 @@ export function createMemberRoutes(options) {
         trustFile: options.trustFile,
         now: options.now,
         fetchImpl: options.fetchImpl,
-        identityReady: () => identityReady,
         current: () => options.current(),
         alive: () =>
           !closed &&
@@ -121,6 +103,7 @@ export function createMemberRoutes(options) {
     await visit(directory, []);
   }
   let guardTail = Promise.resolve();
+  let latestReconciliation = guardTail;
   function reconcile() {
     const next = guardTail.then(async () => {
       if (closed) return;
@@ -146,17 +129,14 @@ export function createMemberRoutes(options) {
         }
       }
     });
+    latestReconciliation = next;
     guardTail = next.catch(() => {});
     return next;
   }
   /** @param {any} runtime */
   async function attach(runtime) {
-    await beforeIdentity(runtime);
-    identityReady = true;
-    for (const previous of new Set([
-      ...identityGates.keys(),
-      ...subscriptions.keys(),
-    ]))
+    if (closed || options.current() !== runtime) return;
+    for (const previous of subscriptions.keys())
       if (previous !== runtime) detach(previous);
     if (
       runtime &&
@@ -165,8 +145,10 @@ export function createMemberRoutes(options) {
     )
       subscriptions.set(
         runtime,
-        runtime.vault.subscribeResourceIdentity(() => reconcile()),
+        runtime.vault.subscribeResourceIdentity(() => attach(runtime)),
       );
+    await identityFence.fromRuntime(runtime);
+    if (closed || options.current() !== runtime) return;
     try {
       if (runtime) await engine(runtime);
     } catch {
@@ -181,9 +163,7 @@ export function createMemberRoutes(options) {
     if (checking || closed) return;
     checking = true;
     const runtime = options.current();
-    // An unavailable identity provider must not defer private ownership checks indefinitely.
-    if (!runtime) identityReady = true;
-    void (runtime ? attach(runtime) : reconcile())
+    void attach(runtime)
       .catch(() => {})
       .finally(() => {
         checking = false;
@@ -192,7 +172,6 @@ export function createMemberRoutes(options) {
   discovery.unref();
   return {
     ready,
-    beforeIdentity,
     attach,
     detach,
     reconcile,
@@ -213,7 +192,7 @@ export function createMemberRoutes(options) {
       const identity = runtime.resolve(req);
       if (!identity) return send(401, { code: 'common.unauthenticated' });
       try {
-        await ready;
+        await latestReconciliation;
         const path = req.url;
         if (req.method === 'GET' && path === base + 'installations') {
           const result = await (await engine(runtime)).list();
@@ -256,8 +235,7 @@ export function createMemberRoutes(options) {
       closed = true;
       clearInterval(discovery);
       for (const unsubscribe of subscriptions.values()) unsubscribe();
-      for (const unsubscribe of identityGates.values()) unsubscribe();
-      identityGates.clear();
+      subscriptions.clear();
       identityFence.close();
       await guardTail;
       await Promise.allSettled(
