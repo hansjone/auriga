@@ -223,6 +223,7 @@ export function resolveBuildPaths(options) {
     'uac-config-dir',
     'default-proxy-file',
     'platform-https-migration',
+    'platform-site-trust',
     'verify-key',
   ])
     if (options[key]) options[key] = resolve(options[key]);
@@ -538,6 +539,9 @@ export async function buildWorker(optionsFile, hooks = {}) {
       'resource-trust-json': o['resource-trust-json'],
       ...(o['platform-https-migration']
         ? { 'platform-https-migration': o['platform-https-migration'] }
+        : {}),
+      ...(o['platform-site-trust']
+        ? { 'platform-site-trust': o['platform-site-trust'] }
         : {}),
       ...(o['uac-config-dir'] ? { 'uac-config-dir': o['uac-config-dir'] } : {}),
       ...(o['default-proxy-file']

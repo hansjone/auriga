@@ -67,6 +67,7 @@ type clientOfflineBuildArgs struct {
 	ReleasePublicKey  string
 	ResourceTrustJSON string
 	HTTPSMigration    string
+	PlatformSiteTrust string
 	Channel           string
 	ToolsBaseline     string // deps.cache，供构建核对系统工具现场基线
 }
@@ -164,6 +165,9 @@ func (a clientOfflineBuildArgs) argv() []string {
 	if a.HTTPSMigration != "" {
 		args = append(args, "--platform-https-migration", a.HTTPSMigration)
 	}
+	if a.PlatformSiteTrust != "" {
+		args = append(args, "--platform-site-trust", a.PlatformSiteTrust)
+	}
 	return args
 }
 
@@ -176,6 +180,7 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	offline := f.Bool("offline", false, "")
 	sequence := f.Int64("sequence", 0, "")
 	httpsMigration := f.String("platform-https-migration", "", "")
+	platformSiteTrust := f.String("platform-site-trust", "", "")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -218,6 +223,12 @@ func clientBuildCommand(args []string, inv siteInvocation, w io.Writer) error {
 	}
 	if *httpsMigration != "" {
 		mapped.HTTPSMigration, err = filepath.Abs(*httpsMigration)
+		if err != nil {
+			return err
+		}
+	}
+	if *platformSiteTrust != "" {
+		mapped.PlatformSiteTrust, err = filepath.Abs(*platformSiteTrust)
 		if err != nil {
 			return err
 		}

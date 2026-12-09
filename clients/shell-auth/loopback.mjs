@@ -14,10 +14,12 @@ export async function createLoopback({
   broker,
   validate,
   onSkipLogin = () => {},
+  siteLoginOnly = false,
   now = () => performance.now(),
 }) {
   if (typeof validate !== 'function')
     throw new Error('frozen contract validator required');
+  const landing = siteLoginOnly ? '/?login=desktop' : '/';
   const tickets = new Map(),
     sessions = new Map();
   let origin, port;
@@ -42,8 +44,8 @@ export async function createLoopback({
         req.socket.remoteAddress !== '127.0.0.1'
       )
         throw denied();
-      if (req.method === 'GET' && ['/', '/page.js'].includes(req.url)) {
-        const file = req.url === '/' ? 'index.html' : 'page.js';
+      if (req.method === 'GET' && [landing, '/page.js'].includes(req.url)) {
+        const file = req.url === landing ? 'index.html' : 'page.js';
         res.writeHead(200, {
           'Content-Type': file.endsWith('html')
             ? 'text/html; charset=utf-8'
@@ -179,7 +181,7 @@ export async function createLoopback({
         epoch: broker.epoch,
         purpose: 'control',
       });
-      return `${origin}/#${ticket}`;
+      return `${origin}${landing}#${ticket}`;
     },
     async close() {
       tickets.clear();

@@ -4,6 +4,11 @@ import {
   verifyMigrationPolicy,
 } from '../runtime/platform-migration-policy.mjs';
 import {
+  SITE_TRUST_FILE,
+  SITE_TRUST_LIMIT,
+  verifySiteTrust,
+} from '../runtime/platform-site-trust.mjs';
+import {
   readBoundedJsonFile,
   validateProxyConfig,
 } from '../runtime/network-proxy.mjs';
@@ -342,6 +347,40 @@ export async function build(args, expectedTools) {
   const migrationPolicy = args['platform-https-migration']
     ? readBoundedJsonFile(resolve(args['platform-https-migration']))
     : null;
+  if (
+    args['platform-site-trust'] &&
+    (!args['release-public-key'] || !args['desktop-version'])
+  )
+    throw new Error(
+      'site trust requires a release public key and Desktop version',
+    );
+  const siteTrustEnvelope = args['platform-site-trust']
+    ? readBoundedJsonFile(
+        resolve(args['platform-site-trust']),
+        SITE_TRUST_LIMIT,
+      )
+    : null;
+  const siteTrust = args['platform-site-trust']
+    ? verifySiteTrust(siteTrustEnvelope, {
+        publicKey: readFileSync(args['release-public-key']),
+        version: args['desktop-version'],
+      })
+    : null;
+  const address = args['platform-origin'] ?? siteTrust?.origin;
+  const platform = address
+    ? normalizePlatformBinding(address, {
+        accessMode: args['platform-access-mode'],
+        confirmedOrigin: args['confirm-platform-origin'],
+      })
+    : null;
+  if (
+    siteTrust &&
+    (siteTrust.origin !== platform.origin ||
+      (migrationPolicy && siteTrust.origin !== migrationPolicy.to))
+  )
+    throw new Error(
+      'installer address or migration target differs from the signed site origin',
+    );
   if (args['platform-https-migration']) {
     if (!args['release-public-key'] || !args['desktop-version'])
       throw new Error(
@@ -654,12 +693,8 @@ export async function build(args, expectedTools) {
   );
   writeFileSync(join(payload, 'licenses', 'NOTICE.txt'), NOTICE);
   const defaultsPayload = {};
-  if (args['platform-origin']) {
-    const selected = normalizePlatformBinding(args['platform-origin'], {
-      accessMode: args['platform-access-mode'],
-      confirmedOrigin: args['confirm-platform-origin'],
-    });
-    const { origin, ...platformBinding } = selected;
+  if (platform) {
+    const { origin, ...platformBinding } = platform;
     defaultsPayload.platformOrigin = origin;
     defaultsPayload.platformBinding = platformBinding;
   }
@@ -734,6 +769,11 @@ export async function build(args, expectedTools) {
     writeFileSync(
       join(payload, 'auriga', 'runtime', MIGRATION_FILE),
       JSON.stringify(migrationPolicy) + '\n',
+    );
+  if (siteTrust)
+    writeFileSync(
+      join(payload, 'auriga', 'runtime', SITE_TRUST_FILE),
+      JSON.stringify(siteTrustEnvelope) + '\n',
     );
   if (target.target === 'win-x64') {
     cpSync(

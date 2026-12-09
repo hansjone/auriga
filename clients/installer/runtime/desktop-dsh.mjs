@@ -8,6 +8,12 @@ import { assertLocalPath } from './host-lock.mjs';
 import { DESKTOP_CORE_DIR } from './verify.mjs';
 import { ensureNativeProvider } from './native-provider-config.mjs';
 import { legacyMemwikiEnv } from './desktop-memwiki-profile.mjs';
+import { boundSiteTrust } from './platform-site-trust.mjs';
+import {
+  bundledDefaultsPath,
+  createProxyConfigStore,
+} from './network-proxy.mjs';
+import { createDesktopSiteFetch } from './desktop-site-fetch.mjs';
 
 const coreName = 'auriga-dsh';
 const memwikiName = 'dsh-memwiki';
@@ -21,6 +27,23 @@ if (entry !== join(core, 'src', 'plugin.js'))
   throw new Error('desktop core entry is outside the release');
 assertLocalPath(entry);
 const coreUrl = pathToFileURL(entry).href;
+const home = resolve(process.env.DSH_HOME);
+const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
+const [mode, ...args] = process.argv.slice(2);
+if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
+  const trust = boundSiteTrust(desktopRoot, dir);
+  if (trust) {
+    const proxy = createProxyConfigStore({
+      dataHome: home,
+      defaultsFile: bundledDefaultsPath(dir),
+    });
+    globalThis.fetch = createDesktopSiteFetch({
+      trust,
+      getProxyConfig: () => proxy.get().config,
+      undici: createRequire(entry)('undici'),
+    });
+  }
+}
 const fromInstallation = (name) =>
   import(pathToFileURL(require.resolve(name)).href);
 const [boot, { runProfile }] = await Promise.all([
@@ -28,10 +51,8 @@ const [boot, { runProfile }] = await Promise.all([
   fromInstallation('@deepseek-ai/dsh/profile-boot'),
 ]);
 
-const home = resolve(process.env.DSH_HOME);
 const profileName = 'auriga';
 const profileDir = join(home, 'profiles', profileName);
-const [mode, ...args] = process.argv.slice(2);
 const pnpm = {
   command: process.execPath,
   args: [fileURLToPath(new URL('./desktop-pnpm.mjs', import.meta.url)), home],
@@ -92,7 +113,6 @@ if (mode === 'plugin') {
   // Model URL migration, default selection, and auth all require the same
   // verified install binding (desktop-origin.json). Packaged defaults alone do
   // not establish a platform connection, so they must not seed auriga/auriga.
-  const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
   let bindingOrigin = '';
   if (desktopRoot) {
     try {

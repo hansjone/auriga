@@ -182,6 +182,7 @@ export class Broker extends EventEmitter {
     platform,
     vault,
     openBrowser,
+    siteLoginOnly = false,
     log = (event) => void event,
     now = Date.now,
     mono = () => performance.now(),
@@ -192,6 +193,7 @@ export class Broker extends EventEmitter {
     this.platform = platform;
     this.vault = vault;
     this.openBrowser = openBrowser;
+    this.siteLoginOnly = siteLoginOnly;
     this.log = (event) => {
       try {
         log(event);
@@ -564,6 +566,14 @@ export class Broker extends EventEmitter {
         attempt.busy = false;
       }
     } else if (command.action === 'open_login') {
+      if (this.siteLoginOnly)
+        throw Object.assign(
+          new Error('Sign in from the Auriga Desktop login dialog'),
+          {
+            code: 'common.forbidden',
+            status: 403,
+          },
+        );
       if (this.state === 'authenticated' || this.attempt) throw conflict();
       this.begin(owner);
     } else if (

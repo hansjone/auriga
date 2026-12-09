@@ -13,6 +13,7 @@ import {
   createControlledFetch,
   createProxyConfigStore,
 } from './network-proxy.mjs';
+import { boundSiteTrust } from './platform-site-trust.mjs';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const optionalJson = (file) => (existsSync(file) ? readJson(file) : null);
@@ -92,13 +93,16 @@ export function desktopUpdater(
   if (!request) {
     const state = readState(root);
     if (state?.dataHome) {
+      const dir = versionDir(root, state.current);
       const store = createProxyConfigStore({
         dataHome: state.dataHome,
-        defaultsFile: state.current
-          ? bundledDefaultsPath(versionDir(root, state.current))
-          : null,
+        defaultsFile: bundledDefaultsPath(dir),
       });
-      controlledFetcher = createControlledFetch(() => store.get().config);
+      controlledFetcher = createControlledFetch(
+        () => store.get().config,
+        {},
+        boundSiteTrust(root, dir),
+      );
     }
   }
   return createUpdater({

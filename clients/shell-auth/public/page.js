@@ -1,6 +1,7 @@
 /* Browser secrets live only in this document's memory. */
 (async () => {
   const ticket = location.hash.slice(1);
+  const siteLoginOnly = location.search === '?login=desktop';
   history.replaceState(null, '', '/');
   let session, snapshot;
   const status = document.getElementById('status');
@@ -44,6 +45,13 @@
       revoked: '平台授权已撤销，请重新登录。',
       reauth_required: '请重新登录。',
     }[snapshot.state];
+    if (
+      siteLoginOnly &&
+      !['authenticated', 'authenticating'].includes(snapshot.state)
+    )
+      status.textContent += ' 请返回 Auriga Desktop 登录弹窗连接内网站点。';
+    if (siteLoginOnly && snapshot.state === 'authenticating')
+      status.textContent = '请在 Auriga Desktop 登录弹窗中完成认证。';
     if (snapshot.reason === 'platform_rejected')
       status.textContent = '平台拒绝登录请求，请联系管理员检查客户端配置。';
     if (snapshot.loginError)
@@ -74,6 +82,10 @@
     ]) {
       const button = document.getElementById(id);
       if (!(button instanceof HTMLButtonElement)) throw new Error();
+      if (siteLoginOnly && action === 'open_login') {
+        button.hidden = true;
+        continue;
+      }
       button.disabled = false;
       button.onclick = () =>
         command(action, localLogin).catch((e) => {

@@ -1190,7 +1190,7 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         );
         if (safe.endsWith('[desktop.https_migration_failed]'))
           migrationFailure =
-            'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和系统证书信任后重启。';
+            'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。';
         else if (safe.endsWith('[desktop.https_identity_mismatch]'))
           migrationFailure =
             'HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。';
