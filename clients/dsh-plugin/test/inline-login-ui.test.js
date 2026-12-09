@@ -1168,7 +1168,7 @@ test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar
     department: '部门测试名',
     platformLink: 'matched',
     platformBinding: 'c'.repeat(64),
-    csrf: 'uac-csrf',
+    csrf: undefined,
   };
   let shellState = {
     configured: true,
@@ -1219,6 +1219,7 @@ test('settings.launcher replaces DSH bottom-left account slot with Auriga avatar
     assert.equal(requests.length, 1);
     assert.ok(requests[0].url.includes('/auriga/uac/logout'));
     rejectLocalLogout = false;
+    uacState = { ...uacState, csrf: 'uac-csrf' };
     const afterFailure = await f.renderLauncher({ wide: true });
     all(afterFailure)
       .find((n) => n.type === 'button')

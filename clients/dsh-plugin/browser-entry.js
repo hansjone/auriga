@@ -19329,9 +19329,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             setBusy(true);
             setOpen(false);
             try {
-              if (uacSignedIn && uac?.csrf)
+              if (uacSignedIn)
                 await postLocal('auriga/uac/logout', uac.csrf, {});
-              if (platformSignedIn && shell?.csrf)
+              if (platformSignedIn)
                 await postLocal('auriga/shell/command', shell.csrf, {
                   action: 'logout',
                 });
