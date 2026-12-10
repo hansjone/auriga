@@ -32,6 +32,7 @@ import {
   catalogStatus,
   isCatalogAccessError,
   marketQueryKey,
+  marketVersionId,
   needsNativeIdentity,
   nativeIndex,
   validateInstallations,
@@ -90,7 +91,7 @@ export class SkillPanel {
   private sharedAvailable?: boolean;
   private summaries = new Map<string, Version>();
   private mineVersions = new Map<string, Version | null>();
-  private mineVersionRead?: AbortSignal;
+  private mineVersionRead?: AbortController;
   private pendingRestart = false;
   private hostBusy = false;
   private search = '';
@@ -231,6 +232,7 @@ export class SkillPanel {
   }
   pause() {
     this.paused = true;
+    this.mineVersionRead?.abort();
     if (!this.confirmation) this.dismissNotice();
     this.detailRequest++;
     this.closeMarketMenu();
@@ -252,6 +254,7 @@ export class SkillPanel {
   }
   dispose() {
     this.tagRows?.disconnect();
+    this.mineVersionRead?.abort();
     this.root.removeEventListener('scroll', this.trackScroll, true);
     document.removeEventListener('visibilitychange', this.checkNativeChanges);
     document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
@@ -1180,17 +1183,21 @@ export class SkillPanel {
     this.detailRequest++;
     this.detailVersionError = undefined;
     this.failedVersionCursor = undefined;
-    if (this.mine && options?.force)
-      for (const [id, version] of this.mineVersions)
-        if (!version) this.mineVersions.delete(id);
+    if (this.mine && options?.force) {
+      this.mineVersionRead?.abort();
+      this.mineVersions.clear();
+    }
     if (this.desktop) {
       if (this.confirmation) {
         this.confirmation = undefined;
         this.render();
       }
       this.failed = false;
-      if (this.mine) await this.desktop.refreshMine(this.selected);
-      else {
+      if (this.mine) {
+        await this.desktop.refreshMine(this.selected);
+        if (options?.force && !this.paused && !this.controller?.signal.aborted)
+          this.render();
+      } else {
         await this.desktop.refresh(
           this.selected,
           this.marketQuery(),
@@ -1261,26 +1268,26 @@ export class SkillPanel {
         const installed = await this.request('installations');
         if (epoch !== this.epoch) return;
         this.installationSnapshot(installed);
-        const pendingVersions = this.packages.filter(
-          (pack) =>
-            pack.defaultVersionId &&
-            !pack.market &&
-            !this.summaries.has(pack.id),
-        );
+        const pendingVersions = this.packages.flatMap((pack) => {
+          const versionId = marketVersionId(pack);
+          return versionId && !pack.market ? [{ pack, versionId }] : [];
+        });
         for (let index = 0; index < pendingVersions.length; index += 4) {
           await Promise.allSettled(
-            pendingVersions.slice(index, index + 4).map(async (pack) => {
-              const version = await this.request(
-                'packages/' + pack.id + '/versions/' + pack.defaultVersionId,
-              );
-              if (
-                epoch === this.epoch &&
-                version.kind === pack.kind &&
-                version.packageId === pack.id &&
-                version.id === pack.defaultVersionId
-              )
-                this.summaries.set(pack.id, version);
-            }),
+            pendingVersions
+              .slice(index, index + 4)
+              .map(async ({ pack, versionId }) => {
+                const version = await this.request(
+                  'packages/' + pack.id + '/versions/' + versionId,
+                );
+                if (
+                  epoch === this.epoch &&
+                  version.kind === pack.kind &&
+                  version.packageId === pack.id &&
+                  version.id === versionId
+                )
+                  this.summaries.set(pack.id, version);
+              }),
           );
         }
         const selected = this.selected;
@@ -2597,10 +2604,6 @@ export class SkillPanel {
       : this.text('技能', 'Skill');
   }
 
-  private displayedMarketPackages() {
-    return this.packages;
-  }
-
   private resourceTags(pack?: Package, version?: Version) {
     const manifest = version?.manifest;
     const metadata =
@@ -2695,9 +2698,12 @@ export class SkillPanel {
     tags: string[],
   ) {
     const top = element('div', undefined, 'resource-card-top');
-    const status = element('div', undefined, 'resource-card-status');
-    status.append(...statuses.map((text) => this.badge(text)));
-    top.append(resourceHeading(title, kind, label, icon, version), status);
+    top.append(resourceHeading(title, kind, label, icon, version));
+    if (statuses.length) {
+      const status = element('div', undefined, 'resource-card-status');
+      status.append(...statuses.map((text) => this.badge(text)));
+      top.append(status);
+    }
     card.append(top);
     if (description)
       card.append(element('p', description, 'resource-description'));
@@ -4076,33 +4082,30 @@ export class SkillPanel {
   private myResourceDisplay(entry: MyResource, pack?: Package) {
     const locale = this.zh ? 'zh-CN' : 'en';
     const local = entry.source === 'local' ? entry.item : undefined;
-    const marketVersion = this.summaries.get(
-      pack?.id ?? entry.row?.resource.identity.packageId ?? '',
-    );
-    const installedVersion = this.mineVersions.get(
-      entry.row?.resource.identity.versionId ?? '',
-    );
-    const version = installedVersion ?? marketVersion;
+    const version =
+      this.mineVersions.get(entry.row?.resource.identity.versionId ?? '') ??
+      undefined;
     // Prefer market displayName; otherwise keep the local/envelope title instead
     // of falling back to a raw package id or catalog code name.
     const display = {
-      name: entry.name || pack?.name || '',
-      market: pack?.market,
-      latestVersion: version?.manifest ?? pack?.latestVersion,
+      market: entry.row ? undefined : pack?.market,
+      latestVersion:
+        version?.manifest ?? (entry.row ? undefined : pack?.latestVersion),
     };
     return {
       title: pack
-        ? marketTitle({ ...pack, name: display.name }, locale)
+        ? marketTitle({ ...pack, name: entry.name || pack.name }, locale)
         : entry.name,
       description: marketSummary(display, locale, local?.description),
       version,
-      tags: this.resourceTags(installedVersion ? undefined : pack, version),
+      tags: this.resourceTags(undefined, version),
     };
   }
 
   private async readMineVersions() {
-    const signal = this.controller?.signal;
-    if (!signal || signal.aborted || this.mineVersionRead === signal) return;
+    const { fetch, catalogSession } = this.context;
+    if (!fetch || this.paused || this.mineVersionRead?.signal.aborted === false)
+      return;
     const rows = this.rows;
     const installed = new Map(
       rows
@@ -4112,19 +4115,11 @@ export class SkillPanel {
     for (const id of this.mineVersions.keys())
       if (!installed.has(id)) this.mineVersions.delete(id);
     const pending = [...installed.values()].filter(
-      ({ versionId, packageId }) => {
-        if (this.mineVersions.has(versionId)) return false;
-        if (this.summaries.get(packageId)?.id === versionId) return false;
-        return !this.packages.some(
-          (pack) =>
-            pack.id === packageId &&
-            pack.defaultVersionId === versionId &&
-            pack.market,
-        );
-      },
+      ({ versionId }) => !this.mineVersions.has(versionId),
     );
     if (!pending.length) return;
-    this.mineVersionRead = signal;
+    const read = (this.mineVersionRead = new AbortController());
+    const { signal } = read;
     let changed = false;
     try {
       for (
@@ -4138,11 +4133,16 @@ export class SkillPanel {
             .map(async ({ packageId, versionId, kind }) => {
               let version: Version | null = null;
               try {
-                const candidate = await this.request(
+                const candidate = await catalogRequest(
+                  fetch,
                   'packages/' +
                     encodeURIComponent(packageId) +
                     '/versions/' +
                     encodeURIComponent(versionId),
+                  signal,
+                  undefined,
+                  catalogSession,
+                  true,
                 );
                 if (
                   candidate?.id === versionId &&
@@ -4161,7 +4161,7 @@ export class SkillPanel {
         );
       }
     } finally {
-      if (this.mineVersionRead === signal) this.mineVersionRead = undefined;
+      if (this.mineVersionRead === read) this.mineVersionRead = undefined;
     }
     if (changed && !signal.aborted && !this.paused && !this.selected)
       this.render();
@@ -4226,7 +4226,9 @@ export class SkillPanel {
     version?: Version,
   ) {
     const footer = element('div', undefined, 'resource-card-footer');
-    if (pack || version) footer.append(this.marketAttribution(pack, version));
+    const attributionPack = entry.row ? undefined : pack;
+    if (attributionPack || version)
+      footer.append(this.marketAttribution(attributionPack, version));
     const actions = element('div', undefined, 'resource-card-actions');
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
@@ -4887,7 +4889,7 @@ export class SkillPanel {
     }
     this.syncBusyState();
     this.headerActions();
-    const displayed = marketList ? this.displayedMarketPackages() : [];
+    const displayed = marketList ? this.packages : [];
     this.renderOperationNotice();
     if (
       this.desktop?.snapshot?.installations.cloudUnavailable &&
@@ -5394,14 +5396,16 @@ export class SkillPanel {
                 category?: string;
               })
             | undefined;
-          const lifecycle = pack.defaultVersionId
-            ? 'published'
-            : (version?.state ?? pack.latestVersion?.state ?? 'draft');
+          const lifecycle =
+            pack.enabled && pack.defaultVersionId
+              ? 'published'
+              : (version?.state ?? pack.latestVersion?.state ?? 'draft');
           const shownVersion =
             version?.version ??
             pack.market?.version ??
             pack.latestVersion?.version;
-          const statuses = [this.status(lifecycle)];
+          const statuses =
+            lifecycle === 'published' ? [] : [this.status(lifecycle)];
           if (
             row?.resource.installationMode === 'required' ||
             row?.resource.installationMode === 'default'

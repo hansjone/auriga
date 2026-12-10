@@ -429,6 +429,11 @@ export function marketQueryKey(query: MarketListQuery) {
   ]);
 }
 
+export function marketVersionId(pack: SkillPackage) {
+  if (!pack.enabled && pack.latestVersion) return pack.latestVersion.versionId;
+  return pack.defaultVersionId ?? pack.latestVersion?.versionId;
+}
+
 const marketCacheMaxAge = 60_000;
 const versionCacheMaxAge = 300_000;
 const marketCacheLimit = 24;
@@ -1532,18 +1537,17 @@ export class DesktopCatalog {
     signal: AbortSignal,
     resolveIdentity = false,
   ) {
-    const pending = packages.filter(
-      (pack) =>
-        (pack.defaultVersionId || pack.latestVersion?.versionId) &&
-        (!pack.market || resolveIdentity),
-    );
+    const pending = packages.flatMap((pack) => {
+      const versionId = marketVersionId(pack);
+      return versionId && (!pack.market || resolveIdentity)
+        ? [{ pack, versionId }]
+        : [];
+    });
     const result = new Map<string, SkillVersion>();
     for (let index = 0; index < pending.length; index += 6) {
       await readTogether(
-        pending.slice(index, index + 6).map(async (pack) => {
+        pending.slice(index, index + 6).map(async ({ pack, versionId }) => {
           try {
-            const versionId =
-              pack.defaultVersionId ?? pack.latestVersion?.versionId;
             const version = await catalogRequest(
               this.fetch,
               'packages/' + pack.id + '/versions/' + versionId,

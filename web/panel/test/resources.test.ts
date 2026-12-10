@@ -301,6 +301,57 @@ it.each([false, true])(
   },
 );
 
+it('never uses the viewed market tag for an older install or an unlinked local copy', async () => {
+  const f = desktopFixture();
+  const pack = {
+    ...f.pack,
+    defaultVersionId: id(99),
+    packageName: '@example/npm-original',
+    market: {
+      authorId: desktopOwner.ownerId,
+      version: '2.0.0',
+      description: 'New release',
+      installationCount: 0,
+      starCount: 0,
+      tags: ['new-release-tag'],
+    },
+  };
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (path.startsWith('catalog/packages?'))
+        return json({ items: [pack], total: 1 });
+      if (path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          localInventory: availableInventory,
+          localResources: [
+            {
+              id: 'local-only',
+              name: pack.packageName,
+              kind: 'plugin',
+              state: 'installed',
+            },
+          ],
+          items: [{ ...f.row, state: 'applied' }],
+        });
+      if (path.endsWith('/versions/' + f.version.id)) return json({}, 404);
+      if (path.endsWith('/versions/' + pack.defaultVersionId))
+        return json({
+          ...f.version,
+          id: pack.defaultVersionId,
+          version: '2.0.0',
+        });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  expect(w.get('.resource-tags button').text()).toBe('new-release-tag');
+  await click(w, 'My resources');
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  expect(w.find('.resource-tags').exists()).toBe(false);
+});
+
 it.each([true, false])(
   'recognizes a native plugin change on return to the panel with revision-only change=%s',
   async (revisionOnly) => {
@@ -394,6 +445,7 @@ it('refreshes My resources independently after visiting the market and can retur
   expect(paths.sort()).toEqual([
     'catalog/installations',
     'catalog/local-inventory',
+    `catalog/packages/${f.pack.id}/versions/${f.version.id}`,
   ]);
   expect(w.text()).toContain(f.pack.name);
   marketDown = false;
@@ -433,7 +485,7 @@ it('drops market follow-up when focus inventory resolves after switching to My r
           if (focused) installationReads++;
           return json({ ...inventory, identity: desktopOwner, items: [f.row] });
         }
-        if (focused && path.startsWith('catalog/packages')) {
+        if (focused && path.startsWith('catalog/packages?')) {
           marketReads++;
           return new Promise<Response>(() => {});
         }
@@ -583,6 +635,7 @@ it('combines a card tag with market search without opening the detail', async ()
   const w = await render('plugin', fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
+  expect(w.find('.resource-card-status').exists()).toBe(false);
   expect(w.findAll('.resource-tags button').map((tag) => tag.text())).toEqual([
     'automation',
     'development',
@@ -620,45 +673,51 @@ it('combines a card tag with market search without opening the detail', async ()
   expect(listQuery().get('search')).toBe('example');
 });
 
-it('reads and filters the installed version tags without opening the market', async () => {
+it('refreshes access to the installed version tags without reading the market', async () => {
   const f = desktopFixture();
-  const w = mountPanel({
+  let denied = false;
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        sharedAvailable: true,
+        items: [{ ...f.row, state: 'applied' }],
+        localInventory: availableInventory,
+        localResources: [
+          {
+            id: 'local-plugin',
+            kind: 'plugin',
+            name: 'Local only',
+            state: 'installed',
+          },
+        ],
+      });
+    if (path.endsWith('/versions/' + f.version.id))
+      return denied
+        ? json({}, 404)
+        : json({
+            ...f.version,
+            manifest: {
+              ...f.version.manifest,
+              plugin: {
+                packageName: '@example/npm-original',
+                tags: ['networking'],
+              },
+            },
+          });
+    return f.fetch(path, init);
+  });
+  const w = mountPanel();
+  wrappers.push(w);
+  w.element.setAttribute('tabs', 'host');
+  w.element.context = {
     mode: 'connect',
     protocol: 1,
     locale: 'en',
     catalogSession: { ownerId: desktopOwner.ownerId },
-    fetch: async (path, init) => {
-      if (path === 'catalog/installations')
-        return json({
-          identity: desktopOwner,
-          sharedAvailable: true,
-          items: [{ ...f.row, state: 'applied' }],
-          localInventory: availableInventory,
-          localResources: [
-            {
-              id: 'local-plugin',
-              kind: 'plugin',
-              name: 'Local only',
-              state: 'installed',
-            },
-          ],
-        });
-      if (path.endsWith('/versions/' + f.version.id))
-        return json({
-          ...f.version,
-          manifest: {
-            ...f.version.manifest,
-            plugin: {
-              packageName: '@example/npm-original',
-              tags: ['networking'],
-            },
-          },
-        });
-      return f.fetch(path, init);
-    },
-  });
-  wrappers.push(w);
-  await click(w, 'My resources');
+    fetch,
+  };
+  w.element.showTab('mine');
   await vi.waitFor(() =>
     expect(w.get('.resource-tags button').text()).toBe('networking'),
   );
@@ -672,7 +731,65 @@ it('reads and filters the installed version tags without opening the market', as
   await search.trigger('input');
   expect(w.findAll('.resource-card')).toHaveLength(1);
   expect(w.get('.resource-card h3').text()).toBe(f.pack.name);
+  denied = true;
+  await click(w, 'Refresh');
+  await vi.waitFor(() => expect(w.findAll('.resource-card')).toHaveLength(0));
+  const paths = fetch.mock.calls.map(([path]) => path);
+  expect(
+    paths.filter((path) => path.endsWith('/versions/' + f.version.id)),
+  ).toHaveLength(2);
+  expect(paths.some((path) => path.startsWith('catalog/packages?'))).toBe(
+    false,
+  );
 });
+
+it.each([false, true])(
+  'reads the visible pending version of a disabled market card (desktop=%s)',
+  async (desktop) => {
+    const f = desktopFixture();
+    const latest = {
+      ...f.version,
+      id: id(12),
+      version: '1.1.0',
+      state: 'pending_review',
+      manifest: {
+        ...f.version.manifest,
+        plugin: { packageName: '@example/npm-original', tags: ['draft-tag'] },
+      },
+    };
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('catalog/packages?'))
+        return json({
+          items: [
+            {
+              ...f.pack,
+              enabled: false,
+              defaultVersionId: f.version.id,
+              latestVersion: { ...latest, versionId: latest.id },
+            },
+          ],
+          total: 1,
+        });
+      if (path.endsWith('/versions/' + latest.id)) return json(latest);
+      return f.fetch(path, init);
+    });
+    const panel = await render(
+      'plugin',
+      fetch,
+      desktop ? { catalogSession: { ownerId: desktopOwner.ownerId } } : {},
+    );
+    await vi.waitFor(() =>
+      expect(panel.get('.resource-tags button').text()).toBe('draft-tag'),
+    );
+    expect(panel.get('.resource-card-version').text()).toBe('1.1.0');
+    expect(panel.get('.resource-card-status').text()).toBe('pending review');
+    expect(
+      fetch.mock.calls.some(([path]) =>
+        path.endsWith('/versions/' + f.version.id),
+      ),
+    ).toBe(false);
+  },
+);
 
 it('filters by installation status beside sort without changing the market query or count', async () => {
   const f = desktopFixture();
@@ -804,7 +921,7 @@ it('loads plugin market metadata from later pages and scopes likes to the native
   expect(w.text()).toContain(projected.name);
   expect(w.text()).toContain('2.0.0');
   expect(w.text()).toContain('Not provided');
-  expect(w.text()).toContain('Published');
+  expect(w.get('.resource-card').text()).not.toContain('Published');
   expect(w.text()).not.toContain(f.pack.name);
   const like = w
     .findAll('button')

@@ -733,7 +733,8 @@ public final class CatalogWorkflow {
     String versionJoin =
         """
          LEFT JOIN resource.catalog_version dv
-           ON dv.tenant_id=p.tenant_id AND dv.id=p.default_version_id AND dv.state='published'
+           ON p.enabled AND dv.tenant_id=p.tenant_id AND dv.package_id=p.id
+             AND dv.id=p.default_version_id AND dv.state='published'
         """;
     if (!query.isEmpty() || tag != null || "publishedAt".equals(sort)) from += versionJoin;
     if (!query.isEmpty() || tag != null)
