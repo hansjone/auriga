@@ -278,15 +278,19 @@ export function resourceHeading(
   options?: ResourceIconOptions,
   version?: string,
 ) {
-  const header = element('header', undefined, 'resource-heading');
-  const title = element('div');
+  const header = element(
+    'header',
+    undefined,
+    'resource-card-top resource-heading',
+  );
   const meta = element('div', undefined, 'resource-kind-version');
   meta.append(element('span', version ? label + ' ·' : label, 'resource-kind'));
-  if (version) meta.append(element('span', version, 'resource-card-version'));
-  title.append(element('h3', name), meta);
+  if (version)
+    meta.append(' ', element('span', version, 'resource-card-version'));
   header.append(
     resourceIcon(kind, 'resource-icon', { ...options, name }),
-    title,
+    element('h3', name),
+    meta,
   );
   return header;
 }

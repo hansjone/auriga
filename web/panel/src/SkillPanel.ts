@@ -2697,8 +2697,7 @@ export class SkillPanel {
     description: string,
     tags: string[],
   ) {
-    const top = element('div', undefined, 'resource-card-top');
-    top.append(resourceHeading(title, kind, label, icon, version));
+    const top = resourceHeading(title, kind, label, icon, version);
     if (statuses.length) {
       const status = element('div', undefined, 'resource-card-status');
       status.append(...statuses.map((text) => this.badge(text)));
@@ -2719,6 +2718,9 @@ export class SkillPanel {
       }
       card.append(chips);
     }
+    const feedback = element('div', undefined, 'resource-card-feedback');
+    card.append(feedback);
+    return feedback;
   }
 
   private marketAttribution(
@@ -4192,7 +4194,7 @@ export class SkillPanel {
           pack?.market?.version ??
           '—')
         : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
-    this.appendResourceCardContent(
+    const feedback = this.appendResourceCardContent(
       card,
       title,
       this.kind,
@@ -4211,10 +4213,10 @@ export class SkillPanel {
       description,
       tags,
     );
-    if (row?.activationRestart) card.append(this.restartPrompt(row));
-    if (row) this.pluginFailure(card, row, row.resource.identity.packageId);
+    if (row?.activationRestart) feedback.append(this.restartPrompt(row));
+    if (row) this.pluginFailure(feedback, row, row.resource.identity.packageId);
     if (this.kind === 'plugin' && row)
-      card.append(this.progressSlot(row.resource.identity.packageId));
+      feedback.append(this.progressSlot(row.resource.identity.packageId));
     this.appendMyResourceFooter(card, entry, pack, version);
     return card;
   }
@@ -5419,7 +5421,7 @@ export class SkillPanel {
               ),
             );
           const tags = this.resourceTags(pack, version);
-          this.appendResourceCardContent(
+          const feedback = this.appendResourceCardContent(
             card,
             title,
             this.resourceKind(pack),
@@ -5441,14 +5443,14 @@ export class SkillPanel {
             ),
             tags,
           );
-          this.pluginFailure(card, row, pack.id, undefined, pack);
+          this.pluginFailure(feedback, row, pack.id, undefined, pack);
           if (
             this.resourceKind(pack) === 'skill' &&
             this.sharedAvailable === false &&
             !(this.compactMarketStatus && this.sharedPlatformOffline) &&
             !row
           )
-            card.append(
+            feedback.append(
               element(
                 'p',
                 this.text('安装待配置', 'Setup required'),
@@ -5456,9 +5458,9 @@ export class SkillPanel {
               ),
             );
           if (this.resourceKind(pack) === 'plugin')
-            card.append(this.progressSlot(pack.id));
+            feedback.append(this.progressSlot(pack.id));
           const skillProgress = this.skillProgress(pack, row);
-          if (skillProgress) card.append(skillProgress);
+          if (skillProgress) feedback.append(skillProgress);
           card.append(this.marketCardFooter(pack, row, version));
           card.dataset.cardKey = JSON.stringify([
             pack.defaultVersionId ?? null,
