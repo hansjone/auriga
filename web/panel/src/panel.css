@@ -1353,31 +1353,6 @@ button.resource-version-toggle:hover {
 .cards {
   position: relative;
   padding: 6px 4px 16px;
-  background:
-    radial-gradient(
-      480px 260px at 12% 8%,
-      color-mix(
-        in srgb,
-        var(
-            --dsw-alias-brand-primary,
-            var(--dsw-alias-state-business-primary, currentColor)
-          )
-          7%,
-        transparent
-      ),
-      transparent 72%
-    ),
-    radial-gradient(
-      420px 240px at 88% 24%,
-      color-mix(
-        in srgb,
-        var(--dsw-alias-brand-primary-soft, var(--dsw-alias-bg-layer-3, Canvas))
-          18%,
-        transparent
-      ),
-      transparent 74%
-    );
-  border-radius: 16px;
 }
 
 .card.resource-card {
