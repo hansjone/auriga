@@ -1256,58 +1256,6 @@ button.resource-version-toggle:hover {
     width: 40%;
   }
 }
-/* Legacy <progress> slots (skills / older markup): static fill, no animation. */
-.resource-install-progress progress {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 100%;
-  height: 6px;
-  border: none;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(
-    --resource-line,
-    color-mix(in srgb, currentColor 18%, transparent)
-  );
-  accent-color: var(--dsw-alias-state-business-primary, currentColor);
-}
-.resource-install-progress progress::-webkit-progress-bar {
-  background: var(
-    --resource-line,
-    color-mix(in srgb, currentColor 18%, transparent)
-  );
-  border-radius: 999px;
-}
-.resource-install-progress progress::-webkit-progress-value {
-  background: var(--dsw-alias-state-business-primary, currentColor);
-  border-radius: 999px;
-}
-.resource-install-progress progress::-moz-progress-bar {
-  background: var(--dsw-alias-state-business-primary, currentColor);
-  border-radius: 999px;
-}
-/* Chromium + appearance:none leaves indeterminate fill at 0; paint a static bar. */
-.resource-install-progress progress:indeterminate {
-  background-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--dsw-alias-state-business-primary, currentColor) 20%,
-    var(--dsw-alias-state-business-primary, currentColor) 80%,
-    transparent 100%
-  );
-  background-repeat: no-repeat;
-  background-size: 40% 100%;
-  background-position: 50% 0;
-}
-.resource-install-progress progress:indeterminate::-webkit-progress-bar {
-  background: transparent;
-}
-.resource-install-progress progress:indeterminate::-webkit-progress-value {
-  background: transparent;
-}
-.resource-install-progress progress:indeterminate::-moz-progress-bar {
-  background: transparent;
-}
 .resource-card > p.muted {
   display: -webkit-box;
   -webkit-box-orient: vertical;
