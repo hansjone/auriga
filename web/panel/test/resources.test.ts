@@ -2401,8 +2401,11 @@ it.each([
     if (state === 'applying') {
       expect(slots).toHaveLength(1);
       const slot = w.get('.resource-card .resource-install-progress').element;
-      const track = slot.querySelector('.resource-install-progress-track');
-      expect(track?.getAttribute('aria-hidden')).toBe('true');
+      const track = slot.querySelector(
+        '.resource-install-progress-track[role="progressbar"]',
+      );
+      expect(track?.getAttribute('aria-label')).toBe('Installing skill…');
+      expect(track?.hasAttribute('aria-valuenow')).toBe(false);
       expect(
         track?.querySelector('.resource-install-progress-bar'),
       ).not.toBeNull();

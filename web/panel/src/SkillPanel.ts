@@ -1044,7 +1044,10 @@ export class SkillPanel {
       return slot;
     }
     const label = this.text('正在安装技能…', 'Installing skill…');
-    slot.append(this.installProgressTrack(), element('span', label));
+    const track = this.installProgressTrack();
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', label);
+    slot.append(track, element('span', label));
     return slot;
   }
 
@@ -1056,14 +1059,15 @@ export class SkillPanel {
     // Mounted on every plugin card for in-place updates; stay hidden until
     // syncPluginProgress finds an active install/queue/restart for this id.
     slot.hidden = true;
-    slot.append(this.installProgressTrack(), element('span'));
+    const track = this.installProgressTrack();
+    track.setAttribute('aria-hidden', 'true');
+    slot.append(track, element('span'));
     return slot;
   }
 
   private installProgressTrack() {
     // Div track: Chromium/Electron often does not animate <progress> backgrounds.
     const track = element('div', undefined, 'resource-install-progress-track');
-    track.setAttribute('aria-hidden', 'true');
     track.append(element('div', undefined, 'resource-install-progress-bar'));
     return track;
   }
