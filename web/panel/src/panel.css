@@ -722,9 +722,9 @@ dd {
 }
 .resource-tags {
   display: flex;
-  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
+  overflow: clip;
 }
 .card button.resource-tag,
 button.resource-tag {
@@ -748,6 +748,17 @@ button.resource-tag[aria-pressed='true'] {
   border-color: var(--dsw-alias-state-business-primary, currentColor);
   color: var(--dsw-alias-state-business-primary, inherit);
 }
+.resource-tags > button.resource-tag {
+  flex: none;
+  max-width: none;
+  white-space: nowrap;
+}
+.resource-tags > button[inert] {
+  visibility: hidden;
+}
+.resource-tags > button:focus-visible {
+  outline-offset: -2px;
+}
 .resource-attribution {
   margin: 0;
   display: flex;
@@ -768,6 +779,12 @@ button.resource-tag[aria-pressed='true'] {
 }
 .resource-attribution > .resource-author {
   color: var(--dsw-alias-label-primary, inherit);
+}
+.resource-attribution > .resource-department {
+  flex: 1 1 8ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .resource-setup-hint {
   margin: 0;

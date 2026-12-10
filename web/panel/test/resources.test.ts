@@ -590,6 +590,9 @@ it('combines a card tag with market search without opening the detail', async ()
   expect(w.get('.resource-card-footer .resource-author').text()).toBe(
     'Example author 000123',
   );
+  expect(
+    w.get('.resource-card-footer .resource-department').element.title,
+  ).toBe('Network / Operations');
   const search = w.get('.market-search input');
   search.element.value = 'example';
   await search.trigger('input');

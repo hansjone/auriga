@@ -95,6 +95,7 @@ export class SkillPanel {
   private hostBusy = false;
   private search = '';
   private activeTag = '';
+  private tagRows?: ResizeObserver;
   private kindFilter: 'all' | 'plugin' | 'skill' = 'all';
   private page = 1;
   private pageSize = 12;
@@ -250,6 +251,7 @@ export class SkillPanel {
     else void this.desktop?.refresh(undefined, this.marketQuery(), false);
   }
   dispose() {
+    this.tagRows?.disconnect();
     this.root.removeEventListener('scroll', this.trackScroll, true);
     document.removeEventListener('visibilitychange', this.checkNativeChanges);
     document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
@@ -2663,6 +2665,24 @@ export class SkillPanel {
     host.append(clear);
   }
 
+  private observeTagRows(cards: HTMLElement) {
+    if (typeof ResizeObserver === 'undefined') return;
+    this.tagRows ??= new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const row = target.getBoundingClientRect();
+        for (const tag of target.children) {
+          const chip = tag.getBoundingClientRect();
+          tag.toggleAttribute(
+            'inert',
+            chip.left < row.left - 0.5 || chip.right > row.right + 0.5,
+          );
+        }
+      }
+    });
+    for (const row of cards.querySelectorAll('.resource-tags'))
+      this.tagRows.observe(row);
+  }
+
   private appendResourceCardContent(
     card: HTMLElement,
     title: string,
@@ -2712,7 +2732,9 @@ export class SkillPanel {
     const line = element('p', undefined, 'resource-attribution');
     line.append(element('span', author, 'resource-author'));
     if (department) {
-      line.append(element('span', department, 'resource-department'));
+      const label = element('span', department, 'resource-department');
+      label.title = department;
+      line.append(label);
     }
     return line;
   }
@@ -4790,6 +4812,7 @@ export class SkillPanel {
   }
 
   render(focusPackageId?: string) {
+    this.tagRows?.disconnect();
     const marketList = !this.mine && !this.selected;
     const listPending =
       this.pending ||
@@ -5505,6 +5528,7 @@ export class SkillPanel {
       // Mine cards also mount plugin progress slots; sync must run there too or
       // idle installed cards keep a visible indeterminate bar forever.
       if (marketList || this.mine) this.syncPluginProgress();
+      this.observeTagRows(cards);
       if (this.mine) void this.readMineVersions();
       cards.scrollTop = scrollTop;
       if (marketList) {
