@@ -5732,6 +5732,17 @@
             }
           },
           {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "description": "Match a complete resource tag before pagination. Only with page.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,

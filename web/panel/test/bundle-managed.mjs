@@ -213,13 +213,19 @@ try {
   const requestsBeforeInventory = calls.length;
   button('My resources').click();
   await flush();
-  assert.equal(calls.length, requestsBeforeInventory + 1);
-  assert.equal(calls.at(-1).url.pathname, `${base}/installations`);
+  assert.deepEqual(
+    calls.slice(requestsBeforeInventory).map((call) => call.url.pathname),
+    [
+      `${base}/installations`,
+      `${base}/packages/${packageId}/versions/${versionId}`,
+    ],
+  );
   assert.equal(root.querySelectorAll('.card').length, 1);
   assert.ok(root.textContent.includes(item.name));
   assert.ok(root.textContent.includes('Installed'));
   assert.equal(
-    root.querySelector('.resource-version-corner').textContent,
+    root.querySelector('.resource-kind-version .resource-card-version')
+      .textContent,
     '1.2.3',
   );
   assert.ok(

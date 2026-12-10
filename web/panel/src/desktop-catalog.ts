@@ -361,6 +361,7 @@ export type MarketListQuery = {
   pageSize: number;
   kind?: Kind;
   search: string;
+  tag?: string;
   sort: MarketSort;
 };
 export type MarketPage = {
@@ -423,6 +424,7 @@ export function marketQueryKey(query: MarketListQuery) {
     query.pageSize,
     query.kind ?? '',
     query.search.trim(),
+    query.tag ?? '',
     query.sort,
   ]);
 }
@@ -1482,6 +1484,7 @@ export class DesktopCatalog {
     });
     if (query.kind) params.set('kind', query.kind);
     if (query.search.trim()) params.set('search', query.search.trim());
+    if (query.tag) params.set('tag', query.tag);
     if (query.sort) params.set('sort', query.sort);
     const value = await catalogRequest(
       this.fetch,

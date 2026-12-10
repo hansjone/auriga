@@ -24,6 +24,7 @@ type ShellAuthInputUnifiedListResourcePackages struct {
 	Kind            *string `json:"kind,omitempty"`
 	Page            *int32  `json:"page,omitempty"`
 	Search          *string `json:"search,omitempty"`
+	Tag             *string `json:"tag,omitempty"`
 	Sort            *string `json:"sort,omitempty"`
 	IncludeArchived *bool   `json:"includeArchived,omitempty"`
 }
@@ -213,6 +214,38 @@ func (o *ShellAuthInputUnifiedListResourcePackages) SetSearch(v string) {
 	o.Search = &v
 }
 
+// GetTag returns the Tag field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetTag() string {
+	if o == nil || IsNil(o.Tag) {
+		var ret string
+		return ret
+	}
+	return *o.Tag
+}
+
+// GetTagOk returns a tuple with the Tag field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetTagOk() (*string, bool) {
+	if o == nil || IsNil(o.Tag) {
+		return nil, false
+	}
+	return o.Tag, true
+}
+
+// HasTag returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) HasTag() bool {
+	if o != nil && !IsNil(o.Tag) {
+		return true
+	}
+
+	return false
+}
+
+// SetTag gets a reference to the given string and assigns it to the Tag field.
+func (o *ShellAuthInputUnifiedListResourcePackages) SetTag(v string) {
+	o.Tag = &v
+}
+
 // GetSort returns the Sort field value if set, zero value otherwise.
 func (o *ShellAuthInputUnifiedListResourcePackages) GetSort() string {
 	if o == nil || IsNil(o.Sort) {
@@ -301,6 +334,9 @@ func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface
 	}
 	if !IsNil(o.Search) {
 		toSerialize["search"] = o.Search
+	}
+	if !IsNil(o.Tag) {
+		toSerialize["tag"] = o.Tag
 	}
 	if !IsNil(o.Sort) {
 		toSerialize["sort"] = o.Sort

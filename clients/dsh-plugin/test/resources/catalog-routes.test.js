@@ -360,7 +360,7 @@ test('a live desktop runtime creates installation services for each owner and na
   assert.equal((await list(firstOwner, firstGeneration)).status, 401);
 });
 
-test('catalog packages list defaults to page=1 when search or sort is given without page, and rejects cursor with search/sort', async (t) => {
+test('market query parameters default to page=1 and cannot be combined with a cursor', async (t) => {
   const f = catalogFixture(t);
   const seen = [];
   const route = catalogRoutes({
@@ -395,10 +395,22 @@ test('catalog packages list defaults to page=1 when search or sort is given with
     200,
   );
   assert.match(seen.at(-1), /search=netx&limit=5&page=1$/);
+  assert.equal(
+    (await get('/auriga/resources/catalog/packages?tag=automation&search=netx'))
+      .status,
+    200,
+  );
+  assert.match(seen.at(-1), /tag=automation&search=netx&page=1$/);
 
   assert.equal(
     (await get('/auriga/resources/catalog/packages?cursor=abc&sort=name'))
       .status,
     400,
   );
+  for (const query of ['cursor=abc&tag=automation', 'tag=', 'tag=a&tag=b']) {
+    assert.equal(
+      (await get('/auriga/resources/catalog/packages?' + query)).status,
+      400,
+    );
+  }
 });

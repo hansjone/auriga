@@ -51,6 +51,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  container-type: inline-size;
 }
 * {
   box-sizing: border-box;
@@ -429,14 +430,30 @@ input:focus-visible {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: max-content;
   gap: 14px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   margin-bottom: 0;
-  overflow: auto;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   align-content: start;
   align-items: stretch;
+}
+.cards > .notice {
+  grid-column: 1 / -1;
+}
+@container (width < 730px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width < 470px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .card {
   padding: 16px 18px;
@@ -607,32 +624,48 @@ dd {
 .resource-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  height: 100%;
+  min-height: 160px;
+}
+.resource-card > * {
+  flex-shrink: 0;
 }
 .resource-card[data-package-id][tabindex='0']:not([aria-disabled='true']) {
   cursor: pointer;
 }
 .resource-card-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 12px;
+  gap: 6px 10px;
 }
 .resource-card-top .resource-heading {
-  flex: 1;
+  flex: 1 0 min(145px, 100%);
   min-width: 0;
 }
-.resource-version-corner {
-  flex: none;
-  margin-top: 2px;
+.resource-card-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+}
+.resource-card-version {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(
-    --dsw-alias-label-tertiary,
-    var(--dsw-alias-label-secondary, inherit)
-  );
-  opacity: 0.72;
+  color: var(--dsw-alias-label-secondary, inherit);
+  overflow-wrap: anywhere;
+}
+.resource-kind-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  line-height: 1.3;
+  color: var(--dsw-alias-label-secondary, inherit);
 }
 .resource-heading {
   display: flex;
@@ -686,38 +719,55 @@ dd {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  min-height: calc(1.55em * 2);
+}
+.resource-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.card button.resource-tag,
+button.resource-tag {
+  min-height: 18px;
+  max-width: 100%;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--dsw-alias-interactive-bg-hover, transparent);
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.resource-tag:hover {
+  border-color: var(--resource-line, currentColor);
+}
+button.resource-tag:focus-visible,
+button.resource-tag[aria-pressed='true'] {
+  border-color: var(--dsw-alias-state-business-primary, currentColor);
+  color: var(--dsw-alias-state-business-primary, inherit);
 }
 .resource-attribution {
   margin: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0;
+  gap: 0 6px;
   min-width: 0;
   min-height: 1.4em;
   font-size: 12px;
   line-height: 1.4;
   color: var(--dsw-alias-label-secondary, inherit);
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .resource-attribution > .resource-author,
 .resource-attribution > .resource-department {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .resource-attribution > .resource-author {
-  flex: none;
-  max-width: 40%;
   color: var(--dsw-alias-label-primary, inherit);
-}
-.resource-attribution > .resource-attribution-sep {
-  flex: none;
-  padding-inline: 2px;
-}
-.resource-attribution > .resource-department {
-  flex: 1;
-  min-width: 0;
 }
 .resource-setup-hint {
   margin: 0;
@@ -743,6 +793,13 @@ dd {
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--resource-line, currentColor);
+}
+.resource-card > .resource-card-footer {
+  gap: 5px 8px;
+  padding-top: 7px;
+}
+.resource-card > .resource-card-footer > .resource-attribution {
+  flex-basis: 100%;
 }
 .resource-card-meta {
   display: flex;
@@ -781,18 +838,6 @@ dd {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary, inherit);
-}
-/* Keep legacy mine cards that still use the label class aligned with market corner. */
-.resource-card-top > .resource-version-label {
-  flex: none;
-  margin-top: 2px;
-  margin-inline-start: 0;
-  max-width: none;
-  opacity: 0.72;
-  color: var(
-    --dsw-alias-label-tertiary,
-    var(--dsw-alias-label-secondary, inherit)
-  );
 }
 button.primary {
   background: var(
@@ -1305,9 +1350,8 @@ button.resource-version-toggle:hover {
 
 .card.resource-card {
   position: relative;
-  overflow: hidden;
   border-radius: 16px;
-  padding: 16px 18px;
+  padding: 12px 14px;
   background: var(
     --dsw-menu-surface-fill,
     color-mix(
@@ -1743,10 +1787,17 @@ button.resource-version-toggle:hover {
 
 .resource-card-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  flex: none;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
   margin-inline-start: auto;
+}
+.resource-card-actions > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .resource-card-detail-btn {
   padding: 5px 10px;

@@ -1637,6 +1637,78 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void marketTagFiltersBeforePaginationAndRespectsVisibleVersions() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var matching = upload(false, "plugin", "auriga-card-tag");
+          var otherMatch = upload(false, "plugin", "auriga-card-tag");
+          var similar = upload(false, "plugin", "auriga-card-tag-similar");
+          var draft = upload(false, "plugin", "auriga-card-tag", "draft-only-tag");
+          approvePublish(matching);
+          approvePublish(otherMatch);
+          approvePublish(similar);
+          var mvc = MockMvcBuilders.standaloneSetup(new CatalogController(catalog)).build();
+          var context = SecurityContextHolder.getContext();
+          context.setAuthentication(new AurigaAuthentication(actor(GENERAL)));
+          try {
+            var first = tagPage(mvc, 1, "card");
+            var second = tagPage(mvc, 2, "card");
+            var empty = tagPage(mvc, 3, "card");
+            assertEquals(2, first.path("total").asInt());
+            assertEquals(2, second.path("total").asInt());
+            assertEquals(2, empty.path("total").asInt());
+            assertTrue(empty.path("items").isEmpty());
+            assertEquals(
+                Set.of(matching.pkg, otherMatch.pkg),
+                Set.of(
+                    uuid(first.path("items").get(0), "id"),
+                    uuid(second.path("items").get(0), "id")));
+            assertEquals(0, tagPage(mvc, 1, "unrelated").path("total").asInt());
+            assertEquals(0, tagPage(mvc, 1, "draft-only").path("total").asInt());
+
+            context.setAuthentication(new AurigaAuthentication(actor(AUTHOR)));
+            var ownerPage = tagPage(mvc, 3, "");
+            assertEquals(3, ownerPage.path("total").asInt());
+            assertEquals(draft.pkg, uuid(tagPage(mvc, 1, "draft-only").path("items").get(0), "id"));
+            var onlyDraft =
+                catalog.list(
+                    actor(AUTHOR),
+                    null,
+                    "plugin",
+                    1,
+                    null,
+                    null,
+                    1,
+                    draft.value.path("manifest").path("name").asString(),
+                    "name",
+                    false,
+                    "auriga-card-tag");
+            assertEquals(draft.pkg, uuid(onlyDraft.path("items").get(0), "id"));
+          } finally {
+            SecurityContextHolder.clearContext();
+          }
+          return null;
+        });
+  }
+
+  private JsonNode tagPage(MockMvc mvc, int page, String search) throws Exception {
+    var response =
+        mvc.perform(
+                get("/api/resource/v1/catalog/packages")
+                    .param("kind", "plugin")
+                    .param("limit", "1")
+                    .param("page", String.valueOf(page))
+                    .param("sort", "name")
+                    .param("search", search)
+                    .param("tag", "auriga-card-tag"))
+            .andReturn()
+            .getResponse();
+    assertEquals(200, response.getStatus());
+    return JSON.readTree(response.getContentAsByteArray());
+  }
+
+  @Test
   void marketHttpValidatorsFollowTheAuthenticatedRepresentation() throws Exception {
     TenantContext.call(
         TENANT,
@@ -1762,7 +1834,7 @@ class CatalogWorkflowTest {
     return upload(command, "skill");
   }
 
-  Upload upload(boolean command, String kind) throws Exception {
+  Upload upload(boolean command, String kind, String... tags) throws Exception {
     JsonNode p =
         kind.equals("skill")
             ? create()
@@ -1833,6 +1905,10 @@ class CatalogWorkflowTest {
                   "packageName",
                   kind.equals("npm-plugin") ? "@example/dsh-plugin" : "@example/" + name)
               .put("dshVersionRange", "*"));
+      if (tags.length != 0) {
+        var tagArray = ((ObjectNode) manifest.path("plugin")).putArray("tags");
+        for (String tag : tags) tagArray.add(tag);
+      }
       var artifact = (ObjectNode) manifest.path("artifacts").get(0);
       artifact.put("digest", CatalogManifest.digest(bytes)).put("sizeBytes", bytes.length);
     }

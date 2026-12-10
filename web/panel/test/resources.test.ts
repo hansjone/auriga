@@ -559,6 +559,118 @@ function desktopFixture() {
   return { ...f, fetch };
 }
 
+it('combines a card tag with market search without opening the detail', async () => {
+  const f = desktopFixture();
+  const tags = ['automation', 'automation', '', 'development'];
+  const pack = {
+    ...f.pack,
+    market: {
+      authorId: desktopOwner.ownerId,
+      authorName: 'Example author 000123',
+      authorDepartment: 'Network / Operations',
+      version: '1.0.0',
+      description: 'Example summary',
+      installationCount: 0,
+      starCount: 0,
+      tags,
+    },
+  };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith('catalog/packages?'))
+      return json({ items: [pack], total: 1 });
+    return f.fetch(path, init);
+  });
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  expect(w.findAll('.resource-tags button').map((tag) => tag.text())).toEqual([
+    'automation',
+    'development',
+  ]);
+  expect(w.get('.resource-card-footer .resource-author').text()).toBe(
+    'Example author 000123',
+  );
+  const search = w.get('.market-search input');
+  search.element.value = 'example';
+  await search.trigger('input');
+  await click(w, 'automation');
+  expect(w.find('.resource-detail').exists()).toBe(false);
+  const listQuery = () =>
+    new URLSearchParams(
+      fetch.mock.calls
+        .filter(([path]) => path.startsWith('catalog/packages?'))
+        .at(-1)?.[0]
+        .split('?')[1],
+    );
+  expect(Object.fromEntries(listQuery())).toMatchObject({
+    kind: 'plugin',
+    page: '1',
+    search: 'example',
+    tag: 'automation',
+  });
+  expect(
+    w.get('.resource-tags button').element.getAttribute('aria-pressed'),
+  ).toBe('true');
+  await w.get('.resource-tag-clear').trigger('click');
+  await flushPromises();
+  expect(listQuery().has('tag')).toBe(false);
+  expect(listQuery().get('search')).toBe('example');
+});
+
+it('reads and filters the installed version tags without opening the market', async () => {
+  const f = desktopFixture();
+  const w = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    catalogSession: { ownerId: desktopOwner.ownerId },
+    fetch: async (path, init) => {
+      if (path === 'catalog/installations')
+        return json({
+          identity: desktopOwner,
+          sharedAvailable: true,
+          items: [{ ...f.row, state: 'applied' }],
+          localInventory: availableInventory,
+          localResources: [
+            {
+              id: 'local-plugin',
+              kind: 'plugin',
+              name: 'Local only',
+              state: 'installed',
+            },
+          ],
+        });
+      if (path.endsWith('/versions/' + f.version.id))
+        return json({
+          ...f.version,
+          manifest: {
+            ...f.version.manifest,
+            plugin: {
+              packageName: '@example/npm-original',
+              tags: ['networking'],
+            },
+          },
+        });
+      return f.fetch(path, init);
+    },
+  });
+  wrappers.push(w);
+  await click(w, 'My resources');
+  await vi.waitFor(() =>
+    expect(w.get('.resource-tags button').text()).toBe('networking'),
+  );
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  await click(w, 'networking');
+  expect(w.findAll('.resource-card')).toHaveLength(1);
+  expect(w.get('.resource-card h3').text()).toBe(f.pack.name);
+  await w.get('.resource-tag-clear').trigger('click');
+  const search = w.get('input[type="search"]');
+  search.element.value = 'network';
+  await search.trigger('input');
+  expect(w.findAll('.resource-card')).toHaveLength(1);
+  expect(w.get('.resource-card h3').text()).toBe(f.pack.name);
+});
+
 it('filters by installation status beside sort without changing the market query or count', async () => {
   const f = desktopFixture();
   const other = {
@@ -960,8 +1072,9 @@ it('renders both sources in one My resources list and keeps same-name records an
     expect(card.className).toBe('card resource-card');
     expect(card.matches('[role="listitem"]')).toBe(true);
     expect(
-      card.querySelector('.resource-card-top .resource-version-corner')
-        ?.textContent,
+      card.querySelector(
+        '.resource-card-top .resource-kind-version .resource-card-version',
+      )?.textContent,
     ).toBe('1.0.0');
   }
   const [, localCard, platformCard] = cards;
@@ -3799,9 +3912,9 @@ it.each([
     if (state === 'removed') {
       expect(w.findAll('.cards .resource-card')).toHaveLength(0);
     } else {
-      expect(w.get('.resource-version-corner').text()).toBe(
-        observation?.version ?? '—',
-      );
+      expect(
+        w.get('.resource-kind-version .resource-card-version').text(),
+      ).toBe(observation?.version ?? '—');
     }
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
   },

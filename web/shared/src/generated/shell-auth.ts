@@ -1950,6 +1950,7 @@ export interface components {
       kind?: 'plugin' | 'skill' | 'tool';
       page?: number;
       search?: string;
+      tag?: string;
       /** @enum {string} */
       sort?: 'publishedAt' | 'installationCount' | 'starCount' | 'name';
       /** @default false */

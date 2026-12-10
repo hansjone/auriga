@@ -203,7 +203,7 @@ function pagePackages(query: URLSearchParams) {
   );
   const filtered = filterPlugins(
     kind ? catalog.filter((pack) => pack.kind === kind) : catalog,
-    { search, author: '', department: '', tag: '', sort },
+    { search, author: '', department: '', tag: query.get('tag') ?? '', sort },
   );
   const start = (page - 1) * limit;
   return {
@@ -269,7 +269,12 @@ async function fakeCatalog(
         license: 'MIT',
         permissions: { tools: [], outboundHosts: [], dataAccess: [] },
         ...(pack.kind === 'plugin'
-          ? { plugin: { packageName: '@example/' + pack.name } }
+          ? {
+              plugin: {
+                packageName: '@example/' + pack.name,
+                tags: pack.market?.tags,
+              },
+            }
           : { skill: { entry: 'SKILL.md' } }),
       },
       digest: 'sha256:' + 'a'.repeat(64),

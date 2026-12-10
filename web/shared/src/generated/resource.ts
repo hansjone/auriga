@@ -6782,6 +6782,8 @@ export interface operations {
         page?: number;
         /** @description Case-insensitive substring match on name, description, author, department, or tags. Only with page. */
         search?: string;
+        /** @description Match a complete resource tag before pagination. Only with page. */
+        tag?: string;
         /** @description Market sort. Omit the parameter to keep default catalog order. Only with page. */
         sort?: 'publishedAt' | 'installationCount' | 'starCount' | 'name';
         /** @description When true, include archived packages in catalog results. Defaults to false. */
