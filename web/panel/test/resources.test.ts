@@ -2401,7 +2401,12 @@ it.each([
     if (state === 'applying') {
       expect(slots).toHaveLength(1);
       const slot = w.get('.resource-card .resource-install-progress').element;
-      expect(slot.querySelector('progress')?.hasAttribute('value')).toBe(false);
+      const track = slot.querySelector('.resource-install-progress-track');
+      expect(track?.getAttribute('aria-hidden')).toBe('true');
+      expect(
+        track?.querySelector('.resource-install-progress-bar'),
+      ).not.toBeNull();
+      expect(slot.querySelector('span')?.textContent).toBe('Installing skill…');
       expect(slot.getAttribute('aria-live')).toBe('polite');
       expect((slot as HTMLElement).hidden).toBe(false);
     } else expect(slots).toHaveLength(0);

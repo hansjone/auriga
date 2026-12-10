@@ -944,7 +944,7 @@ export class SkillPanel {
           : '');
       const isPendingRestart = row?.state === 'pending_restart';
       const track = slot.querySelector<HTMLElement>(
-        '.resource-install-progress-track, progress',
+        '.resource-install-progress-track',
       );
       if (track) track.hidden = isPendingRestart;
       const label = slot.querySelector('span')!;
@@ -1043,10 +1043,8 @@ export class SkillPanel {
       slot.append(this.restartPrompt(row));
       return slot;
     }
-    const bar = document.createElement('progress');
     const label = this.text('正在安装技能…', 'Installing skill…');
-    bar.setAttribute('aria-label', label);
-    slot.append(bar, element('span', label));
+    slot.append(this.installProgressTrack(), element('span', label));
     return slot;
   }
 
@@ -1058,12 +1056,16 @@ export class SkillPanel {
     // Mounted on every plugin card for in-place updates; stay hidden until
     // syncPluginProgress finds an active install/queue/restart for this id.
     slot.hidden = true;
+    slot.append(this.installProgressTrack(), element('span'));
+    return slot;
+  }
+
+  private installProgressTrack() {
     // Div track: Chromium/Electron often does not animate <progress> backgrounds.
     const track = element('div', undefined, 'resource-install-progress-track');
     track.setAttribute('aria-hidden', 'true');
     track.append(element('div', undefined, 'resource-install-progress-bar'));
-    slot.append(track, element('span'));
-    return slot;
+    return track;
   }
 
   /**
