@@ -220,6 +220,7 @@ async function measure(page) {
       return { top, right, bottom, left, width, height };
     };
     const cards = [...grid.querySelectorAll('.resource-card')].map((card) => {
+      const actions = card.querySelector('.resource-card-actions');
       const contents = [
         ...card.querySelectorAll(
           'h3, .resource-card-version, .resource-author, .resource-department, .resource-tag, .resource-card-actions button',
@@ -227,6 +228,7 @@ async function measure(page) {
       ];
       return {
         ...box(card),
+        actionsBottom: actions?.getBoundingClientRect().bottom,
         overflow: card.scrollWidth > card.clientWidth + 1,
         contents: contents.map((el) => ({
           ...box(el),
@@ -274,6 +276,8 @@ function verify(layout, label) {
     );
     near(card.top, row.top, 'row top');
     near(card.height, row.height, 'equal row height');
+    if (card.actionsBottom !== undefined && row.actionsBottom !== undefined)
+      near(card.actionsBottom, row.actionsBottom, 'action baseline');
     if (index >= columns && index % columns === 0)
       near(card.top - layout.cards[index - columns].bottom, 12, 'row gap');
     assert.ok(!card.overflow, label + ' card overflow');
@@ -320,6 +324,7 @@ async function scanWidths(page) {
       }
       return results;
     },
+    undefined,
     { timeout: 120_000 },
   );
 }
