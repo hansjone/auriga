@@ -27,9 +27,13 @@ export function createContactReceiver({
     host: {
       ...host,
       async createSession(input) {
-        if (!(await canReceive())) throw new Error('receive_none');
-        current();
-        return host.createSession(input);
+        return host.createSession({
+          ...input,
+          async beforeCreate() {
+            if (!(await canReceive())) throw new Error('receive_none');
+            current();
+          },
+        });
       },
     },
     network: {
@@ -131,8 +135,14 @@ export function createContactRoutes({
   const locks = createKeyedMutex();
   /** @param {SubmitRequest} request @param {any} submitted @param {AbortSignal|undefined} execution */
   async function waitForRoute(request, submitted, execution) {
-    if (submitted.status !== 'contact_pending')
+    if (submitted && submitted.status !== 'contact_pending')
       throw new Error('invalid contact submission');
+    const selector = submitted
+      ? { contact_id: submitted.message_id }
+      : {
+          producer_epoch: request.idempotency.producer_epoch,
+          producer_key: request.idempotency.key,
+        };
     const deadline = AbortSignal.timeout(12000);
     const signal = execution
       ? AbortSignal.any([deadline, execution])
@@ -142,7 +152,7 @@ export function createContactRoutes({
         const reply = await client.request(
           client.frame('contact_route', {
             boot_id: bootId,
-            contact_id: submitted.message_id,
+            ...selector,
             source_binding: request.source.source_binding,
           }),
           'contact_route_result',
@@ -151,8 +161,9 @@ export function createContactRoutes({
         current();
         signal.throwIfAborted();
         if (
-          reply.contact_id !== submitted.message_id ||
-          reply.thread_id !== submitted.thread_id
+          submitted &&
+          (reply.contact_id !== submitted.message_id ||
+            reply.thread_id !== submitted.thread_id)
         )
           throw new Error('contact result differs from submission');
         if (reply.assigned_address !== null) {
@@ -189,7 +200,6 @@ export function createContactRoutes({
                 (saved) =>
                   saved.bindingId === bindingId &&
                   !saved.failure &&
-                  (saved.result || now() < saved.expiresAt) &&
                   saved.request.kind === 'first_contact' &&
                   saved.request.to.node === request.to.node &&
                   saved.request.to.realm === request.to.realm,
@@ -197,7 +207,9 @@ export function createContactRoutes({
         if (previous) {
           const submitted = previous.result
             ? parseStrictJson(Buffer.from(previous.result))
-            : await send(previous.request);
+            : now() < previous.expiresAt
+              ? await send(previous.request)
+              : null;
           try {
             return await waitForRoute(previous.request, submitted, signal);
           } catch (error) {

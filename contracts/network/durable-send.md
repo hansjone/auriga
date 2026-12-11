@@ -78,7 +78,8 @@ gateway 转 `ReceiveSet`。collab 在当前连接和登记锁内 CAS，返回签
 `contact_route` 得到经签名确认的目标会话地址和线程，随后用原普通消息路径发送正文。
 续聊复用这个线程。首条正文持久化后，会话关联到接收工作区。关闭收件后不为新的首联分配会话。
 首联的建会话许可不授予模型执行权。等待建会话超时返回 `network.contact_pending`，表示正文未提交，可显式重试。
-重连只恢复已经保存的正文请求，不会单独重放首联控制帧。终止首联由下一次明确发件重新开启。
+重连只恢复已经保存的正文请求，不会单独重放首联控制帧。首联提交确认丢失且本地期限已过时，下次发件
+凭原来源及幂等键只读查询已有会话；平台确认原首联未成功或已终止后，才重新开启首联。
 
 `AttemptBegin` 搬运现有 attempt_begin，按 recipient/attempt_id 幂等计数；
 `ExecutionAdmit` 搬运现有 execution_admit，稳定 host_request_id=recipient_id，首次准入获许可，

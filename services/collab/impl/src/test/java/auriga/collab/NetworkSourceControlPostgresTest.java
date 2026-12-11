@@ -913,6 +913,19 @@ class NetworkSourceControlPostgresTest {
     assertEquals("on-2", applied.path("preference_revision").asString());
     var retry = NetworkJson.parse(call(() -> wire.receiveSet(to.c(), bytes(policy))));
     assertEquals("4", retry.path("state_version").asString());
+    var lookup = frame(from, "contact_route");
+    lookup.remove(List.of("registration", "native_witness"));
+    lookup.put("source_binding", first.path("source").path("source_binding").asString());
+    lookup.put("producer_epoch", first.path("idempotency").path("producer_epoch").asString());
+    lookup.put("producer_key", first.path("idempotency").path("key").asString());
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.receiveSet(from.c(), bytes(lookup))), "network.contact_denied");
+    assertEquals(0, sentCount(from, "network_message"));
+    var submitted = NetworkJson.parse(call(() -> wire.submit(from.c(), bytes(first))));
+    var found = NetworkJson.parse(call(() -> wire.receiveSet(from.c(), bytes(lookup))));
+    assertEquals(submitted.path("message_id").asString(), found.path("contact_id").asString());
+    assertEquals(submitted.path("thread_id").asString(), found.path("thread_id").asString());
+    assertEquals(1, sentCount(from, "network_message"));
   }
 
   @Test

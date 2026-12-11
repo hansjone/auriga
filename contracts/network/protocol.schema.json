@@ -1530,6 +1530,8 @@
         "epoch": { "$ref": "#/$defs/P64" },
         "boot_id": { "$ref": "#/$defs/Id" },
         "contact_id": { "$ref": "#/$defs/Id" },
+        "producer_epoch": { "$ref": "#/$defs/P64" },
+        "producer_key": { "$ref": "#/$defs/Id" },
         "source_binding": { "$ref": "#/$defs/Id" }
       },
       "required": [
@@ -1538,8 +1540,17 @@
         "request_id",
         "epoch",
         "boot_id",
-        "contact_id",
         "source_binding"
+      ],
+      "oneOf": [
+        {
+          "required": ["contact_id"],
+          "properties": { "contact_id": true, "producer_epoch": false, "producer_key": false }
+        },
+        {
+          "required": ["producer_epoch", "producer_key"],
+          "properties": { "contact_id": false, "producer_epoch": true, "producer_key": true }
+        }
       ],
       "additionalProperties": false
     },

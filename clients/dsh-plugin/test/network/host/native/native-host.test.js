@@ -57,6 +57,33 @@ test('missing/archived sessions do not wake or create; read failures are not abs
   );
 });
 
+test('a receive-off decision after preset resolution prevents native session creation', async () => {
+  const f = fixture();
+  const host = await createPort(f);
+  const resolve = f.ctx.agentPresets.resolve.bind(f.ctx.agentPresets);
+  let enabled = true;
+  f.ctx.agentPresets.resolve = async (...args) => {
+    const result = await resolve(...args);
+    enabled = false;
+    return result;
+  };
+  await assert.rejects(
+    host.createSession({
+      id: 'new',
+      cwd: '/work/project',
+      preset: 'coding',
+      async beforeCreate() {
+        if (!enabled) throw new Error('receive_none');
+      },
+    }),
+    incompatible,
+  );
+  assert.equal(
+    f.calls.some(([kind]) => kind === 'create'),
+    false,
+  );
+});
+
 test('create uses explicit id/cwd/preset and validates the resulting binding', async () => {
   const f = fixture();
   const host = await createPort(f);

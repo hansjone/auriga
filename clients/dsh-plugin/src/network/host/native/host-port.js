@@ -252,7 +252,7 @@ export async function createHostPortOperations({
       const record = await inspect(id);
       return record ? validHeader(record.meta, id) : null;
     },
-    async createSession({ id, cwd, preset }) {
+    async createSession({ id, cwd, preset, beforeCreate }) {
       await ready('create');
       validId(id);
       if (
@@ -289,6 +289,7 @@ export async function createHostPortOperations({
           )
             throw incompatible();
           await ready('create');
+          if (beforeCreate) await beforeCreate();
           const result = await ctx.sessionController.create({
             sessionId: id,
             cwd,

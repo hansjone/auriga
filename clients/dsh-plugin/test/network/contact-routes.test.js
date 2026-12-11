@@ -20,11 +20,17 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
     contact_scope: 'conversation',
     to: address,
     source: { source_binding: 'binding' },
+    idempotency: { producer_epoch: '1', key: 'original' },
     body: { subtype: 'text', text: '实际问题' },
   };
   submissions.expired = {
     bindingId: 'local',
-    request: { ...request, body: { subtype: 'text', text: '' }, ttl: 30 },
+    request: {
+      ...request,
+      idempotency: { producer_epoch: '1', key: 'no-commit' },
+      body: { subtype: 'text', text: '' },
+      ttl: 30,
+    },
     expiresAt: 1,
     result: null,
   };
@@ -39,6 +45,14 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
       async request(frame) {
         assert.equal(frame.type, 'contact_route');
         assert.equal(frame.source_binding, 'binding');
+        if (frame.producer_key === 'no-commit')
+          throw new MailboxError({ code: 'network.contact_denied' }, 1);
+        if (frame.producer_key === 'lost-response')
+          return {
+            contact_id: 'committed-contact',
+            thread_id: 'committed-thread',
+            assigned_address: { ...address, type: 'session', local: '6' },
+          };
         if (frame.contact_id === deniedContact)
           throw new MailboxError({ code: 'network.contact_denied' }, 1);
         return {
@@ -62,7 +76,7 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
       message_id: id,
       thread_id: 'thread-' + id,
     };
-    submissions[id] = {
+    submissions['control-' + id] = {
       bindingId: 'local',
       request: control,
       result: JSON.stringify(result),
@@ -98,6 +112,21 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
   await assert.rejects(
     routes.resolve(request, 'local', false, undefined, send),
     /invalid address/,
+  );
+  assert.equal(sent.length, 3);
+  submissions.recovered = {
+    ...submissions.expired,
+    request: {
+      ...submissions.expired.request,
+      idempotency: { producer_epoch: '1', key: 'lost-response' },
+    },
+  };
+  assert.deepEqual(
+    await routes.resolve(request, 'local', false, undefined, send),
+    {
+      target: 'aur1:1.4.6',
+      thread: 'committed-thread',
+    },
   );
   assert.equal(sent.length, 3);
 });

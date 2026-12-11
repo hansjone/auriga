@@ -184,6 +184,10 @@ public class NetworkMailboxWireService {
           return tx.execute(
               status -> {
                 lockSourceGate(gate, true);
+                UUID contactId =
+                    request.has("contact_id")
+                        ? uuid(request.path("contact_id").asString())
+                        : contactIdByProducerKey(c, request);
                 var rows =
                     jdbc.queryForList(
                         """
@@ -201,7 +205,7 @@ public class NetworkMailboxWireService {
                           AND s.source_binding=? AND q.receive_policy_version IS NOT NULL
                         """,
                         TenantContext.require(),
-                        uuid(request.path("contact_id").asString()),
+                        contactId,
                         c.getRealm(),
                         c.getNode(),
                         request.path("source_binding").asString());
@@ -219,7 +223,7 @@ public class NetworkMailboxWireService {
                 var result =
                     base("contact_route_result")
                         .put("request_id", gate.target().requestId())
-                        .put("contact_id", request.path("contact_id").asString())
+                        .put("contact_id", contactId.toString())
                         .put("thread_id", row.get("thread_id").toString());
                 if (opened)
                   result.set(
@@ -232,6 +236,34 @@ public class NetworkMailboxWireService {
                 return signed(result, "ContactRouteResult", gate.target());
               });
         });
+  }
+
+  private UUID contactIdByProducerKey(NetworkAuthorityConnection c, JsonNode request) {
+    var rows =
+        jdbc.queryForList(
+            """
+            SELECT s.message_id,s.result_json IS NOT NULL AS committed,
+              COALESCE(s.reservation_until>now(),false) AS pending
+            FROM collab.network_submit s
+            JOIN collab.network_source_binding b ON b.tenant_id=s.tenant_id AND b.source_binding=s.source_binding
+            JOIN collab.network_source_lineage l ON l.tenant_id=b.tenant_id AND l.id=b.lineage_id
+            WHERE s.tenant_id=? AND l.realm=? AND l.node_id=?
+              AND s.source_binding=? AND s.producer_epoch=? AND s.producer_key=?
+              AND s.request_json::jsonb->>'kind'='first_contact'
+            """,
+            TenantContext.require(),
+            c.getRealm(),
+            c.getNode(),
+            request.path("source_binding").asString(),
+            request.path("producer_epoch").asString(),
+            request.path("producer_key").asString());
+    require(!rows.isEmpty(), NetworkErrors.CONTACT_DENIED);
+    var row = rows.getFirst();
+    require(
+        !Boolean.TRUE.equals(row.get("pending")) || Boolean.TRUE.equals(row.get("committed")),
+        NetworkErrors.CONFLICT);
+    require(Boolean.TRUE.equals(row.get("committed")), NetworkErrors.CONTACT_DENIED);
+    return (UUID) row.get("message_id");
   }
 
   private static ObjectNode sessionAddress(String realm, String node, String local) {

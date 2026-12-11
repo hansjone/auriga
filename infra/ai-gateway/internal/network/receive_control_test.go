@@ -48,6 +48,24 @@ func TestNodeReceiveRequestShape(t *testing.T) {
 	}
 }
 
+func TestContactRouteRequiresExactlyOneSelector(t *testing.T) {
+	const envelope = `{"app_version":"1.0","type":"contact_route","request_id":"route-1","boot_id":"boot-1","epoch":"42","source_binding":"binding-1"`
+	for _, tc := range []struct {
+		fields string
+		valid  bool
+	}{
+		{`,"contact_id":"contact-1"`, true},
+		{`,"producer_epoch":"1","producer_key":"key-1"`, true},
+		{`,"contact_id":"contact-1","producer_epoch":"1","producer_key":"key-1"`, false},
+		{`,"producer_epoch":"1"`, false},
+	} {
+		_, err := decodeReceiveRequest([]byte(envelope+tc.fields+"}"), "contact_route")
+		if (err == nil) != tc.valid {
+			t.Fatalf("unexpected request validation for %s: %v", tc.fields, err)
+		}
+	}
+}
+
 func TestReceiveControlForwarding(t *testing.T) {
 	f := &fakeMailboxRPC{}
 	run, nc, down, b, cfg := sourceFixture(t, f, f)

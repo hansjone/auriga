@@ -9,6 +9,7 @@ const turn = () => new Promise((resolve) => setImmediate(resolve));
 
 test('offline control import pauses the only writer and cannot resurrect a logout during import', async (t) => {
   let writer = false,
+    acceptsLegacyContact,
     release,
     entered;
   const gate = new Promise((resolve) => {
@@ -22,8 +23,10 @@ test('offline control import pauses the only writer and cannot resurrect a logou
     ctx: {},
     getAccess: async () => 'test',
     authorizeLocal: async () => false,
+    acceptsNewConversations: async () => false,
     defaultProvider: { prepare: async () => ({}) },
-    open: async () => {
+    open: async (options) => {
+      acceptsLegacyContact = await options.acceptsNewConversations?.();
       writer = true;
       return {
         status: { connected: true },
@@ -49,6 +52,7 @@ test('offline control import pauses the only writer and cannot resurrect a logou
   });
   lifecycle.login();
   await until(() => lifecycle.status.connected);
+  assert.equal(acceptsLegacyContact, false);
   const operation = lifecycle.importControlOffline('public');
   await started;
   lifecycle.logout();
