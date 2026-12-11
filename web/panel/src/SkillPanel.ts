@@ -3,7 +3,6 @@ import type { NativePluginBundle } from './resources';
 import {
   marketAuthor,
   marketDepartment,
-  marketOptions,
   marketSummary,
   marketTitle,
   validateStar,
@@ -19,6 +18,7 @@ import {
   refreshCwIcon,
   resourceHeading,
   resourceIcon,
+  type ResourceIconOptions,
 } from './market-ui';
 import {
   diagnosticRepairHint,
@@ -32,6 +32,7 @@ import {
   catalogStatus,
   isCatalogAccessError,
   marketQueryKey,
+  marketVersionId,
   needsNativeIdentity,
   nativeIndex,
   validateInstallations,
@@ -89,21 +90,20 @@ export class SkillPanel {
   private busy = false;
   private sharedAvailable?: boolean;
   private summaries = new Map<string, Version>();
+  private mineVersions = new Map<string, Version | null>();
+  private mineVersionRead?: AbortController;
   private pendingRestart = false;
   private hostBusy = false;
   private search = '';
+  private activeTag = '';
+  private tagRows?: ResizeObserver;
   private kindFilter: 'all' | 'plugin' | 'skill' = 'all';
   private page = 1;
   private pageSize = 12;
   private total = 0;
   private openMarketMenu?: MarketMenu;
   private marketMenuCloser?: () => void;
-  private filters = {
-    author: '',
-    department: '',
-    tag: '',
-    sort: '' as MarketSort,
-  };
+  private sort: MarketSort = '';
   private sharedReason?: string;
   private confirmation?: {
     packageId: string;
@@ -232,6 +232,7 @@ export class SkillPanel {
   }
   pause() {
     this.paused = true;
+    this.mineVersionRead?.abort();
     if (!this.confirmation) this.dismissNotice();
     this.detailRequest++;
     this.closeMarketMenu();
@@ -240,7 +241,7 @@ export class SkillPanel {
     if (!this.paused) return;
     this.paused = false;
     if (this.desktop) this.syncDesktop();
-    if (this.doctorOpen) this.render();
+    if (this.doctorOpen || this.mine) this.render();
     const scroll = this.root.querySelector('.cards, .resource-detail');
     if (scroll && this.scrollPosition?.key === this.scrollKey)
       scroll.scrollTop = this.scrollPosition.top;
@@ -252,6 +253,8 @@ export class SkillPanel {
     else void this.desktop?.refresh(undefined, this.marketQuery(), false);
   }
   dispose() {
+    this.tagRows?.disconnect();
+    this.mineVersionRead?.abort();
     this.root.removeEventListener('scroll', this.trackScroll, true);
     document.removeEventListener('visibilitychange', this.checkNativeChanges);
     document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
@@ -298,7 +301,8 @@ export class SkillPanel {
       pageSize: this.pageSize,
       kind: this.kindFilter === 'all' ? undefined : this.kindFilter,
       search: this.search,
-      sort: this.filters.sort,
+      tag: this.activeTag || undefined,
+      sort: this.sort,
     };
   }
 
@@ -1179,14 +1183,21 @@ export class SkillPanel {
     this.detailRequest++;
     this.detailVersionError = undefined;
     this.failedVersionCursor = undefined;
+    if (this.mine && options?.force) {
+      this.mineVersionRead?.abort();
+      this.mineVersions.clear();
+    }
     if (this.desktop) {
       if (this.confirmation) {
         this.confirmation = undefined;
         this.render();
       }
       this.failed = false;
-      if (this.mine) await this.desktop.refreshMine(this.selected);
-      else {
+      if (this.mine) {
+        await this.desktop.refreshMine(this.selected);
+        if (options?.force && !this.paused && !this.controller?.signal.aborted)
+          this.render();
+      } else {
         await this.desktop.refresh(
           this.selected,
           this.marketQuery(),
@@ -1222,6 +1233,7 @@ export class SkillPanel {
         });
         if (query.kind) params.set('kind', query.kind);
         if (query.search.trim()) params.set('search', query.search.trim());
+        if (query.tag) params.set('tag', query.tag);
         if (query.sort) params.set('sort', query.sort);
         const value = await this.request('packages?' + params);
         if (
@@ -1256,26 +1268,26 @@ export class SkillPanel {
         const installed = await this.request('installations');
         if (epoch !== this.epoch) return;
         this.installationSnapshot(installed);
-        const pendingVersions = this.packages.filter(
-          (pack) =>
-            pack.defaultVersionId &&
-            !pack.market &&
-            !this.summaries.has(pack.id),
-        );
+        const pendingVersions = this.packages.flatMap((pack) => {
+          const versionId = marketVersionId(pack);
+          return versionId && !pack.market ? [{ pack, versionId }] : [];
+        });
         for (let index = 0; index < pendingVersions.length; index += 4) {
           await Promise.allSettled(
-            pendingVersions.slice(index, index + 4).map(async (pack) => {
-              const version = await this.request(
-                'packages/' + pack.id + '/versions/' + pack.defaultVersionId,
-              );
-              if (
-                epoch === this.epoch &&
-                version.kind === pack.kind &&
-                version.packageId === pack.id &&
-                version.id === pack.defaultVersionId
-              )
-                this.summaries.set(pack.id, version);
-            }),
+            pendingVersions
+              .slice(index, index + 4)
+              .map(async ({ pack, versionId }) => {
+                const version = await this.request(
+                  'packages/' + pack.id + '/versions/' + versionId,
+                );
+                if (
+                  epoch === this.epoch &&
+                  version.kind === pack.kind &&
+                  version.packageId === pack.id &&
+                  version.id === versionId
+                )
+                  this.summaries.set(pack.id, version);
+              }),
           );
         }
         const selected = this.selected;
@@ -1667,65 +1679,6 @@ export class SkillPanel {
     return resourceErrorMessage(error, !this.zh);
   }
 
-  private marketSelect(
-    key: keyof SkillPanel['filters'],
-    label: string,
-    options: [string, string][],
-  ) {
-    const field = element('label', label);
-    const select = element('select');
-    select.dataset.marketFilter = key;
-    select.disabled = this.pending;
-    for (const [value, name] of options) {
-      const option = element('option', name);
-      option.value = value;
-      select.append(option);
-    }
-    select.value = this.filters[key];
-    select.onchange = () => {
-      Object.assign(this.filters, { [key]: select.value });
-      this.render();
-      this.root
-        .querySelector<HTMLSelectElement>(`[data-market-filter="${key}"]`)
-        ?.focus();
-    };
-    field.append(select);
-    return field;
-  }
-
-  /** Filter dropdown UI kept for later; list view currently searches these fields. */
-  private marketFilters() {
-    const locale = this.zh ? 'zh-CN' : 'en';
-    const options = marketOptions(this.packages, locale);
-    const filters = element('div', undefined, 'resource-market-filters');
-    const all = this.text('全部', 'All');
-    const unknown = this.text('未知', 'Unknown');
-    filters.append(
-      this.marketSelect('author', this.text('作者', 'Author'), [
-        ['', all],
-        ...options.authors.map(([id, name]): [string, string] => [
-          id,
-          name ?? `${unknown} (${id})`,
-        ]),
-      ]),
-      this.marketSelect('department', this.text('部门', 'Department'), [
-        ['', all],
-        ...options.departments.map((value): [string, string] => [value, value]),
-      ]),
-      this.marketSelect('tag', this.text('标签', 'Tag'), [
-        ['', all],
-        ...options.tags.map((value): [string, string] => [value, value]),
-      ]),
-      this.marketSelect('sort', this.text('排序', 'Sort by'), [
-        ['', this.text('目录顺序', 'Catalog order')],
-        ['publishedAt', this.text('发布时间', 'Publication date')],
-        ['installationCount', this.text('安装数', 'Installations')],
-        ['starCount', this.text('点赞数', 'Likes')],
-      ]),
-    );
-    return filters;
-  }
-
   private searchWrap?: HTMLElement;
   private searchInput?: HTMLInputElement;
   private chromeEl?: HTMLElement;
@@ -1933,9 +1886,9 @@ export class SkillPanel {
         'sort',
         this.text('排序', 'Sort'),
         this.sortOptions(),
-        this.filters.sort,
+        this.sort,
         (value) => {
-          this.filters.sort = value;
+          this.sort = value;
           this.page = 1;
           void this.load();
         },
@@ -2015,6 +1968,7 @@ export class SkillPanel {
         this.total + ' resources',
       );
     this.syncMarketMenus();
+    this.syncTagFilter(this.chromeEl.querySelector('.market-summary')!);
     this.chromeEl.querySelector('.market-update-all')?.remove();
     const refresh = this.chromeEl.querySelector<HTMLButtonElement>(
       'button.resource-refresh',
@@ -2068,6 +2022,7 @@ export class SkillPanel {
     );
     const summary = element('div', undefined, 'market-summary');
     summary.append(count);
+    this.syncTagFilter(summary);
     chrome.append(this.searchControl(), toolbar, summary);
     this.chromeEl = chrome;
     this.marketCountEl = count;
@@ -2649,28 +2604,145 @@ export class SkillPanel {
       : this.text('技能', 'Skill');
   }
 
-  private displayedMarketPackages() {
-    return this.packages;
+  private resourceTags(pack?: Package, version?: Version) {
+    const manifest = version?.manifest;
+    const metadata =
+      manifest?.kind === 'plugin'
+        ? manifest.plugin
+        : manifest?.kind === 'skill'
+          ? manifest.skill
+          : undefined;
+    const source =
+      pack?.market?.tags ??
+      (metadata as { tags?: unknown } | undefined)?.tags ??
+      (manifest as { tags?: unknown } | undefined)?.tags;
+    if (!Array.isArray(source)) return [];
+    return [
+      ...new Set(
+        source.flatMap((tag: unknown) =>
+          typeof tag === 'string' && tag.trim() ? [tag.trim()] : [],
+        ),
+      ),
+    ];
   }
 
-  private marketAttribution(pack: Package, version: Version | undefined) {
+  private changeTag(tag: string) {
+    this.activeTag = tag;
+    this.page = 1;
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchTimer = undefined;
+    if (this.mine) {
+      const cards = this.root.querySelector('.cards');
+      if (cards) cards.scrollTop = 0;
+      this.render();
+    } else {
+      if (this.chromeEl)
+        this.syncTagFilter(this.chromeEl.querySelector('.market-summary')!);
+      void this.load();
+    }
+    if (tag)
+      this.root.querySelector<HTMLElement>('.resource-tag-clear')?.focus();
+    else (this.mine ? this.mineSearchInput : this.searchInput)?.focus();
+  }
+
+  private syncTagFilter(host: HTMLElement) {
+    const current = host.querySelector<HTMLButtonElement>(
+      '.resource-tag-clear',
+    );
+    if (current && current.dataset.tag === this.activeTag) return;
+    current?.remove();
+    if (!this.activeTag) return;
+    const tag = this.activeTag;
+    const clear = element(
+      'button',
+      this.text(`标签 · ${tag} ×`, `Tag · ${tag} ×`),
+      'resource-tag resource-tag-clear',
+    );
+    clear.type = 'button';
+    clear.onclick = () => this.changeTag('');
+    clear.dataset.tag = tag;
+    clear.setAttribute(
+      'aria-label',
+      this.text(`清除标签筛选 ${tag}`, `Clear tag filter ${tag}`),
+    );
+    host.append(clear);
+  }
+
+  private observeTagRows(cards: HTMLElement) {
+    if (typeof ResizeObserver === 'undefined') return;
+    this.tagRows ??= new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const row = target.getBoundingClientRect();
+        for (const tag of target.children) {
+          const chip = tag.getBoundingClientRect();
+          tag.toggleAttribute(
+            'inert',
+            chip.left < row.left - 0.5 || chip.right > row.right + 0.5,
+          );
+        }
+      }
+    });
+    for (const row of cards.querySelectorAll('.resource-tags'))
+      this.tagRows.observe(row);
+  }
+
+  private appendResourceCardContent(
+    card: HTMLElement,
+    title: string,
+    kind: 'plugin' | 'skill',
+    label: string,
+    version: string | undefined,
+    statuses: string[],
+    icon: ResourceIconOptions,
+    description: string,
+    tags: string[],
+  ) {
+    const top = resourceHeading(title, kind, label, icon, version);
+    if (statuses.length) {
+      const status = element('div', undefined, 'resource-card-status');
+      status.append(...statuses.map((text) => this.badge(text)));
+      top.append(status);
+    }
+    card.append(top);
+    if (description)
+      card.append(element('p', description, 'resource-description'));
+    if (tags.length) {
+      const chips = element('div', undefined, 'resource-tags');
+      for (const tag of tags) {
+        const button = element('button', tag, 'resource-tag');
+        button.type = 'button';
+        button.onclick = () =>
+          this.changeTag(this.activeTag === tag ? '' : tag);
+        button.setAttribute('aria-pressed', String(this.activeTag === tag));
+        chips.append(button);
+      }
+      card.append(chips);
+    }
+    const feedback = element('div', undefined, 'resource-card-feedback');
+    card.append(feedback);
+    return feedback;
+  }
+
+  private marketAttribution(
+    pack: Package | undefined,
+    version: Version | undefined,
+  ) {
     const author =
-      (pack.market && marketAuthor(pack.market)) ||
-      pack.latestVersion?.authorName ||
+      (pack?.market && marketAuthor(pack.market)) ||
+      pack?.latestVersion?.authorName ||
       version?.authorName ||
       version?.manifest.author?.displayName ||
       this.text('未提供', 'Not provided');
     const department =
-      (pack.market && marketDepartment(pack.market)) ||
-      pack.latestVersion?.authorDepartment ||
+      (pack?.market && marketDepartment(pack.market)) ||
+      pack?.latestVersion?.authorDepartment ||
       version?.authorDepartment;
     const line = element('p', undefined, 'resource-attribution');
     line.append(element('span', author, 'resource-author'));
     if (department) {
-      line.append(
-        element('span', ' · ', 'resource-attribution-sep'),
-        element('span', department, 'resource-department'),
-      );
+      const label = element('span', department, 'resource-department');
+      label.title = department;
+      line.append(label);
     }
     return line;
   }
@@ -2681,6 +2753,7 @@ export class SkillPanel {
     version: Version | undefined,
   ) {
     const footer = element('div', undefined, 'resource-card-footer');
+    footer.append(this.marketAttribution(pack, version));
     const meta = element('div', undefined, 'resource-card-meta');
     if (pack.market) {
       const installs = element('span', undefined, 'resource-stat');
@@ -4011,24 +4084,96 @@ export class SkillPanel {
   private myResourceDisplay(entry: MyResource, pack?: Package) {
     const locale = this.zh ? 'zh-CN' : 'en';
     const local = entry.source === 'local' ? entry.item : undefined;
-    const version = this.summaries.get(
-      pack?.id ?? entry.row?.resource.identity.packageId ?? '',
-    );
+    const version =
+      this.mineVersions.get(entry.row?.resource.identity.versionId ?? '') ??
+      undefined;
     // Prefer market displayName; otherwise keep the local/envelope title instead
     // of falling back to a raw package id or catalog code name.
-    const title = pack
-      ? marketTitle({ ...pack, name: entry.name || pack.name }, locale)
-      : entry.name;
-    const description =
-      (pack &&
-        marketSummary(
-          { market: pack.market, latestVersion: version?.manifest },
-          locale,
-          local?.description,
-        )) ||
-      local?.description ||
-      '';
-    return { title, description, locale, version };
+    const display = {
+      market: entry.row ? undefined : pack?.market,
+      latestVersion:
+        version?.manifest ?? (entry.row ? undefined : pack?.latestVersion),
+    };
+    return {
+      title: pack
+        ? marketTitle({ ...pack, name: entry.name || pack.name }, locale)
+        : entry.name,
+      description: marketSummary(display, locale, local?.description),
+      version,
+      tags: this.resourceTags(undefined, version),
+    };
+  }
+
+  private async readMineVersions() {
+    const { fetch, catalogSession } = this.context;
+    if (!fetch || this.paused || this.mineVersionRead?.signal.aborted === false)
+      return;
+    const rows = this.rows;
+    const installed = new Map(
+      rows
+        .filter((row) => row.state !== 'removed' && row.state !== 'superseded')
+        .map((row) => [row.resource.identity.versionId, row.resource.identity]),
+    );
+    for (const id of this.mineVersions.keys())
+      if (!installed.has(id)) this.mineVersions.delete(id);
+    const pending = [...installed.values()].filter(
+      ({ versionId }) => !this.mineVersions.has(versionId),
+    );
+    if (!pending.length) return;
+    const read = (this.mineVersionRead = new AbortController());
+    const { signal } = read;
+    let changed = false;
+    try {
+      for (
+        let offset = 0;
+        offset < pending.length && !signal.aborted;
+        offset += 6
+      ) {
+        await Promise.all(
+          pending
+            .slice(offset, offset + 6)
+            .map(async ({ packageId, versionId, kind }) => {
+              let version: Version | null = null;
+              try {
+                const candidate = await catalogRequest(
+                  fetch,
+                  'packages/' +
+                    encodeURIComponent(packageId) +
+                    '/versions/' +
+                    encodeURIComponent(versionId),
+                  signal,
+                  undefined,
+                  catalogSession,
+                  true,
+                );
+                if (
+                  candidate?.id === versionId &&
+                  candidate.packageId === packageId &&
+                  candidate.kind === kind
+                )
+                  version = candidate;
+              } catch {
+                // An unavailable catalog must not block the local inventory.
+              }
+              if (!signal.aborted) {
+                this.mineVersions.set(versionId, version);
+                changed ||= version !== null;
+              }
+            }),
+        );
+      }
+    } finally {
+      if (this.mineVersionRead === read) this.mineVersionRead = undefined;
+    }
+    if (changed && !signal.aborted && !this.paused && !this.selected)
+      this.render();
+    else if (
+      rows !== this.rows &&
+      !signal.aborted &&
+      !this.paused &&
+      !this.selected
+    )
+      void this.readMineVersions();
   }
 
   private myResourceCard(entry: MyResource) {
@@ -4037,15 +4182,26 @@ export class SkillPanel {
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
     const pack = this.marketPackForMine(entry);
-    const { title, description } = this.myResourceDisplay(entry, pack);
+    const { title, description, version, tags } = this.myResourceDisplay(
+      entry,
+      pack,
+    );
     const versionLabel = local
       ? (local.version ?? this.text('未提供版本', 'Version not provided'))
       : this.kind === 'plugin'
-        ? (row?.pluginObservation?.version ?? pack?.market?.version ?? '—')
+        ? (row?.pluginObservation?.version ??
+          row?.resource.identity.version ??
+          pack?.market?.version ??
+          '—')
         : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
-    const top = element('div', undefined, 'resource-card-top');
-    top.append(
-      resourceHeading(title, this.kind, this.label, {
+    const feedback = this.appendResourceCardContent(
+      card,
+      title,
+      this.kind,
+      this.label,
+      versionLabel,
+      [this.myResourceBadge(entry)],
+      {
         id: row?.resource.identity.packageId ?? local?.id ?? entry.name,
         category: pack?.market
           ? (pack.market as { category?: string }).category
@@ -4053,26 +4209,15 @@ export class SkillPanel {
         icon: pack?.market
           ? (pack.market as { icon?: string }).icon
           : undefined,
-      }),
-      this.badge(this.myResourceBadge(entry)),
+      },
+      description,
+      tags,
     );
-    if (versionLabel)
-      top.append(element('span', versionLabel, 'resource-version-corner'));
-    card.append(top);
-    card.append(
-      element(
-        'p',
-        description || this.text('暂无简介。', 'No description available.'),
-        'resource-description',
-      ),
-    );
-    if (pack)
-      card.append(this.marketAttribution(pack, this.summaries.get(pack.id)));
-    if (row?.activationRestart) card.append(this.restartPrompt(row));
-    if (row) this.pluginFailure(card, row, row.resource.identity.packageId);
+    if (row?.activationRestart) feedback.append(this.restartPrompt(row));
+    if (row) this.pluginFailure(feedback, row, row.resource.identity.packageId);
     if (this.kind === 'plugin' && row)
-      card.append(this.progressSlot(row.resource.identity.packageId));
-    this.appendMyResourceFooter(card, entry, pack);
+      feedback.append(this.progressSlot(row.resource.identity.packageId));
+    this.appendMyResourceFooter(card, entry, pack, version);
     return card;
   }
 
@@ -4080,8 +4225,12 @@ export class SkillPanel {
     card: HTMLElement,
     entry: MyResource,
     pack?: Package,
+    version?: Version,
   ) {
     const footer = element('div', undefined, 'resource-card-footer');
+    const attributionPack = entry.row ? undefined : pack;
+    if (attributionPack || version)
+      footer.append(this.marketAttribution(attributionPack, version));
     const actions = element('div', undefined, 'resource-card-actions');
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
@@ -4131,10 +4280,8 @@ export class SkillPanel {
       }
     }
 
-    if (actions.childNodes.length) {
-      footer.append(actions);
-      card.append(footer);
-    }
+    if (actions.childNodes.length) footer.append(actions);
+    if (footer.childNodes.length) card.append(footer);
   }
 
   private async settingsSkillsRequest(body?: Record<string, unknown>) {
@@ -4669,6 +4816,7 @@ export class SkillPanel {
   }
 
   render(focusPackageId?: string) {
+    this.tagRows?.disconnect();
     const marketList = !this.mine && !this.selected;
     const listPending =
       this.pending ||
@@ -4743,7 +4891,7 @@ export class SkillPanel {
     }
     this.syncBusyState();
     this.headerActions();
-    const displayed = marketList ? this.displayedMarketPackages() : [];
+    const displayed = marketList ? this.packages : [];
     this.renderOperationNotice();
     if (
       this.desktop?.snapshot?.installations.cloudUnavailable &&
@@ -4881,19 +5029,23 @@ export class SkillPanel {
             })
           : rawMyResources;
       const myResources =
-        this.mine && queryLower
+        this.mine && (queryLower || this.activeTag)
           ? statusFilteredMine.filter((entry) => {
               const pack = this.marketPackForMine(entry);
-              const { title, description } = this.myResourceDisplay(
+              const { title, description, tags } = this.myResourceDisplay(
                 entry,
                 pack,
               );
+              if (this.activeTag && !tags.includes(this.activeTag))
+                return false;
+              if (!queryLower) return true;
               const haystack = [
                 title,
                 description,
                 entry.name,
                 entry.source === 'local' ? (entry.item.description ?? '') : '',
                 entry.row?.resource.identity.packageId ?? '',
+                ...tags,
               ]
                 .join(' ')
                 .toLowerCase();
@@ -4962,6 +5114,7 @@ export class SkillPanel {
           statusFilters.append(btn);
         }
         mineBar.append(statusFilters, input);
+        this.syncTagFilter(mineBar);
         if (this.kind === 'skill' && this.desktop) {
           const createBtn = this.button(
             this.text('新建私有技能', 'New private skill'),
@@ -5233,96 +5386,71 @@ export class SkillPanel {
             event.preventDefault();
             openDetails();
           };
-          const top = element('div', undefined, 'resource-card-top');
           const packMarket = pack.market as
             | (typeof pack.market & {
                 icon?: string;
                 category?: string;
-                tags?: string[];
               })
             | undefined;
           const versionManifest = version?.manifest as
             | (Record<string, unknown> & {
                 icon?: string;
                 category?: string;
-                tags?: string[];
               })
             | undefined;
-          top.append(
-            resourceHeading(
-              title,
-              this.resourceKind(pack),
-              this.packLabel(pack),
-              {
-                id: pack.id,
-                category:
-                  packMarket?.category ??
-                  (typeof versionManifest?.category === 'string'
-                    ? versionManifest.category
-                    : undefined),
-                tags: Array.isArray(packMarket?.tags)
-                  ? packMarket.tags
-                  : Array.isArray(versionManifest?.tags)
-                    ? versionManifest.tags
-                    : undefined,
-                icon:
-                  packMarket?.icon ??
-                  (typeof versionManifest?.icon === 'string'
-                    ? versionManifest.icon
-                    : undefined),
-              },
-            ),
-          );
-          const lifecycle = pack.defaultVersionId
-            ? 'published'
-            : (version?.state ?? pack.latestVersion?.state ?? 'draft');
-          top.append(this.badge(this.status(lifecycle)));
+          const lifecycle =
+            pack.enabled && pack.defaultVersionId
+              ? 'published'
+              : (version?.state ?? pack.latestVersion?.state ?? 'draft');
           const shownVersion =
             version?.version ??
             pack.market?.version ??
             pack.latestVersion?.version;
-          if (shownVersion)
-            top.append(
-              element('span', shownVersion, 'resource-version-corner'),
-            );
-          card.append(
-            top,
-            element(
-              'p',
-              marketSummary(
-                { market: pack.market, latestVersion: version?.manifest },
-                locale,
-              ) ||
-                this.text(
-                  '查看版本、权限与来源，选择适合的技能。',
-                  'Review versions, permissions and source to choose a skill.',
-                ),
-              'resource-description',
-            ),
-            this.marketAttribution(pack, version),
-          );
+          const statuses =
+            lifecycle === 'published' ? [] : [this.status(lifecycle)];
           if (
             row?.resource.installationMode === 'required' ||
             row?.resource.installationMode === 'default'
           )
-            card.append(
-              this.badge(
-                this.text(
-                  { required: '必装', default: '默认安装' }[
-                    row.resource.installationMode
-                  ],
-                  row.resource.installationMode,
-                ),
+            statuses.push(
+              this.text(
+                { required: '必装', default: '默认安装' }[
+                  row.resource.installationMode
+                ],
+                row.resource.installationMode,
               ),
             );
-          this.pluginFailure(card, row, pack.id, undefined, pack);
+          const tags = this.resourceTags(pack, version);
+          const feedback = this.appendResourceCardContent(
+            card,
+            title,
+            this.resourceKind(pack),
+            this.packLabel(pack),
+            shownVersion,
+            statuses,
+            {
+              id: pack.id,
+              category: packMarket?.category ?? versionManifest?.category,
+              icon: packMarket?.icon ?? versionManifest?.icon,
+              tags,
+            },
+            marketSummary(
+              {
+                market: pack.market,
+                latestVersion: version?.manifest ?? pack.latestVersion,
+              },
+              locale,
+            ),
+            tags,
+          );
+          this.pluginFailure(feedback, row, pack.id, undefined, pack);
           if (
             this.resourceKind(pack) === 'skill' &&
             this.sharedAvailable === false &&
             !(this.compactMarketStatus && this.sharedPlatformOffline) &&
             !row
           )
-            card.append(
+            feedback.append(
               element(
                 'p',
                 this.text('安装待配置', 'Setup required'),
@@ -5330,9 +5458,9 @@ export class SkillPanel {
               ),
             );
           if (this.resourceKind(pack) === 'plugin')
-            card.append(this.progressSlot(pack.id));
+            feedback.append(this.progressSlot(pack.id));
           const skillProgress = this.skillProgress(pack, row);
-          if (skillProgress) card.append(skillProgress);
+          if (skillProgress) feedback.append(skillProgress);
           card.append(this.marketCardFooter(pack, row, version));
           card.dataset.cardKey = JSON.stringify([
             pack.defaultVersionId ?? null,
@@ -5382,19 +5510,23 @@ export class SkillPanel {
         this.root.append(
           element(
             'p',
-            this.mine
-              ? this.text(
-                  '暂无已安装的' + kindLabel + '。',
-                  'No installed ' + kindLabel.toLowerCase() + 's.',
-                )
-              : this.text(
-                  '市场暂无共享' +
-                    kindLabel +
-                    '，请联系管理员前往管理台发布后刷新。',
-                  'No shared ' +
-                    kindLabel.toLowerCase() +
-                    's in the market. Ask an administrator to publish from the admin console, then refresh.',
-                ),
+            this.activeTag ||
+              queryLower ||
+              (this.mine && this.mineStatusFilter !== 'all')
+              ? this.text('没有符合条件的资源。', 'No matching resources.')
+              : this.mine
+                ? this.text(
+                    '暂无已安装的' + kindLabel + '。',
+                    'No installed ' + kindLabel.toLowerCase() + 's.',
+                  )
+                : this.text(
+                    '市场暂无共享' +
+                      kindLabel +
+                      '，请联系管理员前往管理台发布后刷新。',
+                    'No shared ' +
+                      kindLabel.toLowerCase() +
+                      's in the market. Ask an administrator to publish from the admin console, then refresh.',
+                  ),
             'notice',
           ),
         );
@@ -5402,9 +5534,11 @@ export class SkillPanel {
       // Mine cards also mount plugin progress slots; sync must run there too or
       // idle installed cards keep a visible indeterminate bar forever.
       if (marketList || this.mine) this.syncPluginProgress();
+      this.observeTagRows(cards);
+      if (this.mine) void this.readMineVersions();
+      cards.scrollTop = scrollTop;
       if (marketList) {
         this.marketPager();
-        cards.scrollTop = scrollTop;
       }
     }
   }

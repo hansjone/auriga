@@ -1637,6 +1637,142 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void marketTagFiltersBeforePaginationAndRespectsVisibleVersions() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var matching = upload(false, "plugin", "auriga-card-tag");
+          var otherMatch = upload(false, "plugin", "auriga-card-tag");
+          var similar = upload(false, "plugin", "auriga-card-tag-similar");
+          var draft = upload(false, "plugin", "auriga-card-tag", "draft-only-tag");
+          approvePublish(matching);
+          approvePublish(otherMatch);
+          approvePublish(similar);
+          var mvc = MockMvcBuilders.standaloneSetup(new CatalogController(catalog)).build();
+          var context = SecurityContextHolder.getContext();
+          context.setAuthentication(new AurigaAuthentication(actor(GENERAL)));
+          try {
+            var first = tagPage(mvc, 1, "card");
+            var second = tagPage(mvc, 2, "card");
+            var empty = tagPage(mvc, 3, "card");
+            assertEquals(2, first.path("total").asInt());
+            assertEquals(2, second.path("total").asInt());
+            assertEquals(2, empty.path("total").asInt());
+            assertTrue(empty.path("items").isEmpty());
+            assertEquals(
+                Set.of(matching.pkg, otherMatch.pkg),
+                Set.of(
+                    uuid(first.path("items").get(0), "id"),
+                    uuid(second.path("items").get(0), "id")));
+            assertEquals(0, tagPage(mvc, 1, "unrelated").path("total").asInt());
+            assertEquals(0, tagPage(mvc, 1, "draft-only").path("total").asInt());
+
+            context.setAuthentication(new AurigaAuthentication(actor(AUTHOR)));
+            var ownerPage = tagPage(mvc, 3, "");
+            assertEquals(3, ownerPage.path("total").asInt());
+            assertEquals(draft.pkg, uuid(tagPage(mvc, 1, "draft-only").path("items").get(0), "id"));
+            var onlyDraft =
+                catalog.list(
+                    actor(AUTHOR),
+                    null,
+                    "plugin",
+                    1,
+                    null,
+                    null,
+                    1,
+                    draft.value.path("manifest").path("name").asString(),
+                    "name",
+                    false,
+                    "auriga-card-tag");
+            assertEquals(draft.pkg, uuid(onlyDraft.path("items").get(0), "id"));
+          } finally {
+            SecurityContextHolder.clearContext();
+          }
+          return null;
+        });
+  }
+
+  private JsonNode tagPage(MockMvc mvc, int page, String search) throws Exception {
+    return tagPage(mvc, page, search, "auriga-card-tag");
+  }
+
+  private JsonNode tagPage(MockMvc mvc, int page, String search, String tag) throws Exception {
+    var response =
+        mvc.perform(
+                get("/api/resource/v1/catalog/packages")
+                    .param("kind", "plugin")
+                    .param("limit", "1")
+                    .param("page", String.valueOf(page))
+                    .param("sort", "name")
+                    .param("search", search)
+                    .param("tag", tag))
+            .andReturn()
+            .getResponse();
+    assertEquals(200, response.getStatus());
+    return JSON.readTree(response.getContentAsByteArray());
+  }
+
+  @Test
+  void disabledMarketPackageFiltersOnLatestVersionVisibleToEachReader() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var release = upload(false, "plugin", "published-tag");
+          approvePublish(release);
+          var manifest = (ObjectNode) JSON.readTree(release.manifest);
+          manifest.put("version", "1.1.0");
+          var plugin = (ObjectNode) manifest.path("plugin");
+          plugin.putArray("tags").add("owner-draft-tag");
+          var payload =
+              pluginArchive(
+                  plugin.path("packageName").asString(),
+                  "1.1.0",
+                  "package/package.json",
+                  false,
+                  false);
+          ((ObjectNode) manifest.path("artifacts").get(0))
+              .put("digest", CatalogManifest.digest(payload))
+              .put("sizeBytes", payload.length);
+          var raw = manifest.toString().getBytes(StandardCharsets.UTF_8);
+          var draft =
+              catalog.upload(
+                  actor(AUTHOR),
+                  release.pkg,
+                  JSON.createObjectNode()
+                      .put("version", "1.1.0")
+                      .put("expectedDigest", CatalogManifest.digest(raw)),
+                  raw,
+                  List.of(new ByteArrayInputStream(payload)),
+                  key(),
+                  etag(catalog.detail(actor(AUTHOR), release.pkg, null, false)));
+          catalog.updatePackage(
+              actor(PUBLISHER),
+              release.pkg,
+              JSON.createObjectNode().put("enabled", false),
+              key(),
+              etag(catalog.detail(actor(PUBLISHER), release.pkg, null, false)));
+
+          var mvc = MockMvcBuilders.standaloneSetup(new CatalogController(catalog)).build();
+          var context = SecurityContextHolder.getContext();
+          var search = manifest.path("name").asString();
+          try {
+            context.setAuthentication(new AurigaAuthentication(actor(AUTHOR)));
+            assertEquals(0, tagPage(mvc, 1, search, "published-tag").path("total").asInt());
+            var owner = tagPage(mvc, 1, search, "owner-draft-tag").path("items").get(0);
+            assertEquals(draft.path("id"), owner.path("latestVersion").path("versionId"));
+
+            context.setAuthentication(new AurigaAuthentication(actor(GENERAL)));
+            assertEquals(0, tagPage(mvc, 1, search, "owner-draft-tag").path("total").asInt());
+            var member = tagPage(mvc, 1, search, "published-tag").path("items").get(0);
+            assertEquals(release.version, uuid(member.path("latestVersion"), "versionId"));
+          } finally {
+            SecurityContextHolder.clearContext();
+          }
+          return null;
+        });
+  }
+
+  @Test
   void marketHttpValidatorsFollowTheAuthenticatedRepresentation() throws Exception {
     TenantContext.call(
         TENANT,
@@ -1762,7 +1898,7 @@ class CatalogWorkflowTest {
     return upload(command, "skill");
   }
 
-  Upload upload(boolean command, String kind) throws Exception {
+  Upload upload(boolean command, String kind, String... tags) throws Exception {
     JsonNode p =
         kind.equals("skill")
             ? create()
@@ -1833,6 +1969,10 @@ class CatalogWorkflowTest {
                   "packageName",
                   kind.equals("npm-plugin") ? "@example/dsh-plugin" : "@example/" + name)
               .put("dshVersionRange", "*"));
+      if (tags.length != 0) {
+        var tagArray = ((ObjectNode) manifest.path("plugin")).putArray("tags");
+        for (String tag : tags) tagArray.add(tag);
+      }
       var artifact = (ObjectNode) manifest.path("artifacts").get(0);
       artifact.put("digest", CatalogManifest.digest(bytes)).put("sizeBytes", bytes.length);
     }

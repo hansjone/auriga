@@ -585,23 +585,39 @@ public final class CatalogWorkflow {
       String search,
       String sort,
       boolean includeArchived) {
+    return list(actor, p, kind, limit, cursor, phase, page, search, sort, includeArchived, null);
+  }
+
+  public JsonNode list(
+      AurigaPrincipal actor,
+      UUID p,
+      String kind,
+      int limit,
+      String cursor,
+      String phase,
+      Integer page,
+      String search,
+      String sort,
+      boolean includeArchived,
+      String tag) {
     if (limit < 1
         || limit > 200
         || kind != null && !Set.of("plugin", "skill", "tool").contains(kind)) throw invalid();
-    boolean hasSearchOrSort =
-        (search != null && !search.isBlank()) || (sort != null && !sort.isBlank());
-    if (page == null && hasSearchOrSort && cursor == null && p == null && phase == null) {
+    boolean hasMarketQuery =
+        (search != null && !search.isBlank()) || (sort != null && !sort.isBlank()) || tag != null;
+    if (page == null && hasMarketQuery && cursor == null && p == null && phase == null) {
       page = 1;
     }
     if (page != null) {
       if (cursor != null || p != null || phase != null) throw invalid();
       if (page < 1
           || (search != null && search.length() > 200)
+          || (tag != null && (tag.isBlank() || tag.length() > 200))
           || (sort != null
               && !sort.isBlank()
               && !Set.of("publishedAt", "installationCount", "starCount", "name").contains(sort)))
         throw invalid();
-    } else if (hasSearchOrSort) throw invalid();
+    } else if (hasMarketQuery) throw invalid();
     final Integer effectivePage = page;
     var r =
         phase == null
@@ -610,7 +626,8 @@ public final class CatalogWorkflow {
                 actor,
                 phase.equals("review") ? "resource.versions.review" : "resource.versions.publish");
     if (effectivePage != null)
-      return tx.read(() -> listPage(r, kind, limit, effectivePage, search, sort, includeArchived));
+      return tx.read(
+          () -> listPage(r, kind, limit, effectivePage, search, sort, includeArchived, tag));
     Supplier<JsonNode> keyset =
         () -> {
           if (p != null) pkg(r, p, false);
@@ -709,15 +726,39 @@ public final class CatalogWorkflow {
       int page,
       String search,
       String sort,
-      boolean includeArchived) {
+      boolean includeArchived,
+      String tag) {
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
     String from = "resource.catalog_package p";
     String versionJoin =
         """
          LEFT JOIN resource.catalog_version dv
-           ON dv.tenant_id=p.tenant_id AND dv.id=p.default_version_id AND dv.state='published'
+           ON p.enabled AND dv.tenant_id=p.tenant_id AND dv.package_id=p.id
+             AND dv.id=p.default_version_id AND dv.state='published'
         """;
-    if (!query.isEmpty()) from += versionJoin;
+    if (!query.isEmpty() || tag != null || "publishedAt".equals(sort)) from += versionJoin;
+    if (!query.isEmpty() || tag != null)
+      from +=
+          """
+           LEFT JOIN LATERAL (
+             SELECT v.manifest FROM resource.catalog_version v
+             WHERE dv.id IS NULL AND v.tenant_id=p.tenant_id AND v.package_id=p.id
+               AND (v.author_id=:account OR v.state IN ('published','deprecated')
+                    OR (v.state='withdrawn' AND v.release_sequence IS NOT NULL))
+             ORDER BY v.id DESC LIMIT 1
+           ) latest ON true
+           CROSS JOIN LATERAL (
+             SELECT coalesce(dv.manifest, latest.manifest) AS manifest
+           ) shown
+           CROSS JOIN LATERAL (
+             SELECT CASE
+               WHEN jsonb_typeof(shown.manifest->p.kind->'tags') = 'array'
+                 THEN shown.manifest->p.kind->'tags'
+               WHEN jsonb_typeof(shown.manifest->'tags') = 'array' THEN shown.manifest->'tags'
+               ELSE '[]'::jsonb
+             END AS tags
+           ) metadata
+          """;
     String where =
         " WHERE p.tenant_id=:tenant"
             + visible(r)
@@ -729,7 +770,18 @@ public final class CatalogWorkflow {
           """
            AND (p.name LIKE :q ESCAPE '\\'
              OR EXISTS (SELECT 1 FROM unnest(dv.market_search_fields) AS field
-                        WHERE field LIKE :q ESCAPE '\\'))
+                        WHERE field LIKE :q ESCAPE '\\')
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(metadata.tags) AS tags(value)
+                        WHERE jsonb_typeof(value) = 'string'
+                          AND lower(value #>> '{}') LIKE :q ESCAPE '\\'))
+          """;
+    if (tag != null)
+      where +=
+          """
+           AND EXISTS (
+             SELECT 1 FROM jsonb_array_elements(metadata.tags) AS tags(value)
+             WHERE jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') = :tag
+           )
           """;
     String countJoin =
         "installationCount".equals(sort) || "starCount".equals(sort)
@@ -766,11 +818,11 @@ public final class CatalogWorkflow {
             (long) (page - 1) * limit);
     if (!query.isEmpty())
       a.put("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
+    if (tag != null) a.put("tag", tag.strip());
     var rows =
         db.rows(
             "SELECT p.*, COUNT(*) OVER () AS total FROM "
                 + from
-                + (query.isEmpty() && "publishedAt".equals(sort) ? versionJoin : "")
                 + countJoin
                 + where
                 + " ORDER BY "

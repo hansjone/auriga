@@ -361,6 +361,7 @@ export type MarketListQuery = {
   pageSize: number;
   kind?: Kind;
   search: string;
+  tag?: string;
   sort: MarketSort;
 };
 export type MarketPage = {
@@ -423,8 +424,14 @@ export function marketQueryKey(query: MarketListQuery) {
     query.pageSize,
     query.kind ?? '',
     query.search.trim(),
+    query.tag ?? '',
     query.sort,
   ]);
+}
+
+export function marketVersionId(pack: SkillPackage) {
+  if (!pack.enabled && pack.latestVersion) return pack.latestVersion.versionId;
+  return pack.defaultVersionId ?? pack.latestVersion?.versionId;
 }
 
 const marketCacheMaxAge = 60_000;
@@ -1482,6 +1489,7 @@ export class DesktopCatalog {
     });
     if (query.kind) params.set('kind', query.kind);
     if (query.search.trim()) params.set('search', query.search.trim());
+    if (query.tag) params.set('tag', query.tag);
     if (query.sort) params.set('sort', query.sort);
     const value = await catalogRequest(
       this.fetch,
@@ -1529,18 +1537,17 @@ export class DesktopCatalog {
     signal: AbortSignal,
     resolveIdentity = false,
   ) {
-    const pending = packages.filter(
-      (pack) =>
-        (pack.defaultVersionId || pack.latestVersion?.versionId) &&
-        (!pack.market || resolveIdentity),
-    );
+    const pending = packages.flatMap((pack) => {
+      const versionId = marketVersionId(pack);
+      return versionId && (!pack.market || resolveIdentity)
+        ? [{ pack, versionId }]
+        : [];
+    });
     const result = new Map<string, SkillVersion>();
     for (let index = 0; index < pending.length; index += 6) {
       await readTogether(
-        pending.slice(index, index + 6).map(async (pack) => {
+        pending.slice(index, index + 6).map(async ({ pack, versionId }) => {
           try {
-            const versionId =
-              pack.defaultVersionId ?? pack.latestVersion?.versionId;
             const version = await catalogRequest(
               this.fetch,
               'packages/' + pack.id + '/versions/' + versionId,

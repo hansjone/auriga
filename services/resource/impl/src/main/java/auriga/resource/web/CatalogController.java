@@ -46,12 +46,13 @@ public class CatalogController {
       @RequestParam(required = false) Integer page,
       @RequestParam(required = false) String search,
       @RequestParam(required = false) String sort,
+      @RequestParam(required = false) String tag,
       @RequestParam(defaultValue = "false") boolean includeArchived,
       HttpServletRequest request) {
     var current = actor();
     var body =
         workflow.list(
-            current, null, kind, limit, cursor, null, page, search, sort, includeArchived);
+            current, null, kind, limit, cursor, null, page, search, sort, includeArchived, tag);
     var validators = request.getHeaders(HttpHeaders.IF_NONE_MATCH);
     // Spring MVC handles the ordinary weak tag comparison. A lone wildcard matches any
     // authorized representation, including an empty list.

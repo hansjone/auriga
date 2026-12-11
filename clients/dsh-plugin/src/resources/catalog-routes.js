@@ -321,9 +321,15 @@ export function catalogRoutes(options) {
         const params = new URLSearchParams(query);
         for (const [key, value] of params) {
           if (
-            !['cursor', 'limit', 'kind', 'page', 'search', 'sort'].includes(
-              key,
-            ) ||
+            ![
+              'cursor',
+              'limit',
+              'kind',
+              'page',
+              'search',
+              'sort',
+              'tag',
+            ].includes(key) ||
             (key === 'kind' && !['plugin', 'skill'].includes(value)) ||
             params.getAll(key).length !== 1 ||
             (key === 'limit' &&
@@ -331,6 +337,10 @@ export function catalogRoutes(options) {
             (key === 'cursor' && (!value || value.length > 2048)) ||
             (key === 'page' && !/^[1-9][0-9]*$/.test(value)) ||
             (key === 'search' && value.length > 200) ||
+            (key === 'tag' &&
+              (pathname !== 'packages' ||
+                !value.trim() ||
+                value.length > 200)) ||
             (key === 'sort' &&
               value !== '' &&
               ![
@@ -344,13 +354,15 @@ export function catalogRoutes(options) {
             refuse('common.validation_failed');
         }
         if (params.get('sort') === '') params.delete('sort');
-        const hasSearchOrSort =
-          (params.get('search')?.trim().length ?? 0) > 0 || params.has('sort');
-        if (hasSearchOrSort && params.has('cursor'))
+        const hasMarketQuery =
+          (params.get('search')?.trim().length ?? 0) > 0 ||
+          params.has('sort') ||
+          params.has('tag');
+        if (hasMarketQuery && params.has('cursor'))
           refuse('common.validation_failed');
         if (
           pathname === 'packages' &&
-          hasSearchOrSort &&
+          hasMarketQuery &&
           !params.has('page') &&
           !params.has('cursor')
         )
