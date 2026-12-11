@@ -1274,7 +1274,7 @@ export function catalogService(options) {
   }
   /** @type {Map<string,{fingerprint:string,etag?:string,retryPackageId?:string,expires:number}>} */
   const submissions = new Map();
-  /** @typedef {{manifest:any,archive:Uint8Array,reason:string,key:string,packageId?:string,changeNotes?:string}} PreparedSubmission */
+  /** @typedef {{manifest:any,localizedTags:any,usage:any,archive:Uint8Array,reason:string,key:string,packageId?:string,changeNotes?:string}} PreparedSubmission */
   /** @template T @param {'package'|'upload'|'submit'} stage @param {()=>Promise<T>} action */
   async function submissionStage(stage, action) {
     try {
@@ -1308,6 +1308,8 @@ export function catalogService(options) {
       (input.packageId !== undefined && !uuid(input.packageId)) ||
       !(input.archive instanceof Uint8Array) ||
       !['skill', 'plugin'].includes(input.manifest?.kind) ||
+      !schemaValid('package', 'BilingualTags', input.localizedTags) ||
+      !schemaValid('package', 'BilingualUsage', input.usage) ||
       !schemaValid('package', 'Manifest', input.manifest)
     )
       refuse('common.validation_failed');
@@ -1315,7 +1317,7 @@ export function catalogService(options) {
     const { kind, name, version, artifacts } = parseStrictJson(bytes, true);
     if (bytes.length > 262144 || input.archive.length > 536870912)
       refuse('common.validation_failed');
-    const { key, reason, packageId, changeNotes } = input;
+    const { key, reason, packageId, changeNotes, localizedTags, usage } = input;
     const manifestDigest = sha(bytes);
     if (
       artifacts.length !== 1 ||
@@ -1333,6 +1335,8 @@ export function catalogService(options) {
       manifestDigest,
       reason,
       changeNotes ?? null,
+      localizedTags,
+      usage,
     ]);
     const time = now();
     for (const [key, attempt] of submissions) {
@@ -1377,6 +1381,8 @@ export function catalogService(options) {
           JSON.stringify({
             version,
             expectedDigest: manifestDigest,
+            localizedTags,
+            usage,
             ...(changeNotes ? { changeNotes } : {}),
           }),
         ],
@@ -2319,7 +2325,7 @@ export function catalogService(options) {
       refuse('common.validation_failed');
     },
     /** Explicit upload of an immutable snapshot, never of a subsequently edited private bundle.
-     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any}} input */
+     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any,localizedTags:any,usage:any}} input */
     submit(input) {
       return serial(async () => {
         api.check();

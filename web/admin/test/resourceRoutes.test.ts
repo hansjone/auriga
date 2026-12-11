@@ -66,8 +66,8 @@ it('opens the plugin and skill directories and review queues via the catalog', a
     view.findAll('[aria-current="page"]').map((n) => n.attributes('href')),
   ).toContain('/resources/skills/review');
   expect(get.mock.calls.map(([path]) => path)).toEqual([
-    '/api/resource/v1/catalog/packages?kind=plugin&limit=20',
-    '/api/resource/v1/catalog/packages?kind=skill&limit=20',
+    '/api/resource/v1/catalog/packages?kind=plugin&limit=20&marketMetadata=true',
+    '/api/resource/v1/catalog/packages?kind=skill&limit=20&marketMetadata=true',
     '/api/resource/v1/admin/catalog/review?kind=plugin&limit=20',
     '/api/resource/v1/admin/catalog/review?kind=skill&limit=20',
   ]);

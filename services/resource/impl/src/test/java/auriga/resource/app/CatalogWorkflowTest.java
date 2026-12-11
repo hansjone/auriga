@@ -262,9 +262,7 @@ class CatalogWorkflowTest {
         catalog.upload(
             actor(AUTHOR),
             first.pkg,
-            JSON.createObjectNode()
-                .put("version", version)
-                .put("expectedDigest", CatalogManifest.digest(raw)),
+            uploadMetadata(raw, version),
             raw,
             List.of(new ByteArrayInputStream(first.payload)),
             key(),
@@ -688,9 +686,7 @@ class CatalogWorkflowTest {
               catalog.upload(
                   actor(AUTHOR),
                   first.pkg,
-                  JSON.createObjectNode()
-                      .put("version", "1.2.0")
-                      .put("expectedDigest", CatalogManifest.digest(raw)),
+                  uploadMetadata(raw, "1.2.0"),
                   raw,
                   List.of(new ByteArrayInputStream(payload)),
                   key(),
@@ -1039,9 +1035,7 @@ class CatalogWorkflowTest {
                 catalog.upload(
                     actor(AUTHOR),
                     first.pkg,
-                    JSON.createObjectNode()
-                        .put("version", "1.1.0")
-                        .put("expectedDigest", CatalogManifest.digest(raw)),
+                    uploadMetadata(raw, "1.1.0"),
                     raw,
                     List.of(new ByteArrayInputStream(bytes)),
                     key(),
@@ -1527,9 +1521,7 @@ class CatalogWorkflowTest {
                   catalog.upload(
                       actor(AUTHOR),
                       upload.pkg,
-                      JSON.createObjectNode()
-                          .put("version", "1.1.0")
-                          .put("expectedDigest", CatalogManifest.digest(raw)),
+                      uploadMetadata(raw, "1.1.0"),
                       raw,
                       List.of(new ByteArrayInputStream(payload)),
                       key(),
@@ -1555,7 +1547,7 @@ class CatalogWorkflowTest {
                   jdbc.update(
                       """
                       UPDATE resource.catalog_version
-                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段'))
+                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段')), market_metadata='{}'::jsonb
                       WHERE tenant_id=? AND id IN (?,?)
                       """,
                       search,
@@ -1637,6 +1629,125 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void versionUploadsRequireBothBilingualFields() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          for (String kind : List.of("plugin", "skill")) {
+            var first = upload(false, kind);
+            for (String missing : List.of("localizedTags", "usage")) {
+              var manifest = (ObjectNode) JSON.readTree(first.manifest);
+              manifest.put("version", "1.1.0");
+              byte[] payload =
+                  kind.equals("skill")
+                      ? first.payload
+                      : pluginArchive(
+                          manifest.path("plugin").path("packageName").asString(),
+                          "1.1.0",
+                          "package/package.json",
+                          false,
+                          false);
+              ((ObjectNode) manifest.path("artifacts").get(0))
+                  .put("digest", CatalogManifest.digest(payload))
+                  .put("sizeBytes", payload.length);
+              byte[] raw = JSON.writeValueAsBytes(manifest);
+              var metadata = uploadMetadata(raw, "1.1.0");
+              metadata.remove(missing);
+              var error =
+                  assertThrows(
+                      AurigaException.class,
+                      () ->
+                          catalog.upload(
+                              actor(AUTHOR),
+                              first.pkg,
+                              metadata,
+                              raw,
+                              List.of(new ByteArrayInputStream(payload)),
+                              key(),
+                              etag(catalog.detail(actor(AUTHOR), first.pkg, null, false))));
+              assertEquals("common.validation_failed", error.errorCode().code());
+            }
+          }
+          return null;
+        });
+  }
+
+  @Test
+  void skillMarketFiltersBilingualTagsAcrossPages() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          String tag = "topic-" + key().substring(0, 10);
+          var matching = upload(false, "skill", tag);
+          var other = upload(false, "skill", tag + "-other");
+          var pending = submit(matching);
+          assertFalse(pending.path("version").has("usage"));
+          var reviewer = catalog.reviewDetail(actor(GENERAL), uuid(pending, "reviewId"));
+          assertEquals("用作示例。", reviewer.path("version").path("usage").path("zh-CN").asString());
+          assertTrue(reviewer.path("version").path("localizedTags").isObject());
+          publish(matching, decide(pending, GENERAL, "general"));
+          approvePublish(other);
+          var result =
+              catalog.list(
+                  actor(GENERAL),
+                  null,
+                  "skill",
+                  1,
+                  null,
+                  null,
+                  1,
+                  null,
+                  "name",
+                  false,
+                  "中文-" + tag,
+                  "zh-CN",
+                  true);
+          assertEquals(1, result.path("total").asInt());
+          assertEquals(matching.pkg, uuid(result.path("items").get(0), "id"));
+          assertTrue(result.path("tagOptions").path("en").toString().contains(tag + "-other"));
+          assertFalse(result.path("items").get(0).has("usage"));
+          var detail = catalog.detail(actor(GENERAL), matching.pkg, matching.version, false, true);
+          assertEquals("用作示例。", detail.path("usage").path("zh-CN").asString());
+          assertFalse(detail.path("manifest").has("localizedTags"));
+          assertFalse(detail.path("manifest").has("usage"));
+          var legacy =
+              catalog.list(
+                  actor(GENERAL),
+                  null,
+                  "skill",
+                  1,
+                  null,
+                  null,
+                  1,
+                  null,
+                  "name",
+                  false,
+                  "中文-" + tag);
+          assertFalse(legacy.has("tagOptions"));
+          assertFalse(legacy.path("items").get(0).has("localizedTags"));
+          assertFalse(
+              catalog.detail(actor(GENERAL), matching.pkg, matching.version, false).has("usage"));
+          var wrongLanguage =
+              catalog.list(
+                  actor(GENERAL),
+                  null,
+                  "skill",
+                  1,
+                  null,
+                  null,
+                  1,
+                  null,
+                  "name",
+                  false,
+                  "中文-" + tag,
+                  "en",
+                  true);
+          assertEquals(0, wrongLanguage.path("total").asInt());
+          return null;
+        });
+  }
+
+  @Test
   void marketTagFiltersBeforePaginationAndRespectsVisibleVersions() throws Exception {
     TenantContext.call(
         TENANT,
@@ -1655,6 +1766,12 @@ class CatalogWorkflowTest {
             var first = tagPage(mvc, 1, "card");
             var second = tagPage(mvc, 2, "card");
             var empty = tagPage(mvc, 3, "card");
+            assertEquals(2, tagPage(mvc, 1, "", "中文-auriga-card-tag").path("total").asInt());
+            var tags = first.path("tagOptions");
+            assertTrue(tags.path("en").toString().contains("auriga-card-tag-similar"));
+            assertTrue(tags.path("zh-CN").toString().contains("中文-auriga-card-tag"));
+            assertFalse(tags.toString().contains("draft-only-tag"));
+            assertFalse(first.path("items").get(0).has("usage"));
             assertEquals(2, first.path("total").asInt());
             assertEquals(2, second.path("total").asInt());
             assertEquals(2, empty.path("total").asInt());
@@ -1705,7 +1822,8 @@ class CatalogWorkflowTest {
                     .param("page", String.valueOf(page))
                     .param("sort", "name")
                     .param("search", search)
-                    .param("tag", tag))
+                    .param("tag", tag)
+                    .param("marketMetadata", "true"))
             .andReturn()
             .getResponse();
     assertEquals(200, response.getStatus());
@@ -1722,7 +1840,6 @@ class CatalogWorkflowTest {
           var manifest = (ObjectNode) JSON.readTree(release.manifest);
           manifest.put("version", "1.1.0");
           var plugin = (ObjectNode) manifest.path("plugin");
-          plugin.putArray("tags").add("owner-draft-tag");
           var payload =
               pluginArchive(
                   plugin.path("packageName").asString(),
@@ -1738,9 +1855,7 @@ class CatalogWorkflowTest {
               catalog.upload(
                   actor(AUTHOR),
                   release.pkg,
-                  JSON.createObjectNode()
-                      .put("version", "1.1.0")
-                      .put("expectedDigest", CatalogManifest.digest(raw)),
+                  uploadMetadata(raw, "1.1.0", "owner-draft-tag"),
                   raw,
                   List.of(new ByteArrayInputStream(payload)),
                   key(),
@@ -1894,6 +2009,22 @@ class CatalogWorkflowTest {
     return etag;
   }
 
+  private static ObjectNode uploadMetadata(byte[] raw, String version, String... tags) {
+    var metadata =
+        JSON.createObjectNode()
+            .put("version", version)
+            .put("expectedDigest", CatalogManifest.digest(raw));
+    var localizedTags = metadata.putObject("localizedTags");
+    var english = localizedTags.putArray("en");
+    var chinese = localizedTags.putArray("zh-CN");
+    for (String tag : tags.length == 0 ? new String[] {"Example"} : tags) {
+      english.add(tag);
+      chinese.add("中文-" + tag);
+    }
+    metadata.putObject("usage").put("en", "Use as an example.").put("zh-CN", "用作示例。");
+    return metadata;
+  }
+
   Upload upload(boolean command) throws Exception {
     return upload(command, "skill");
   }
@@ -1982,9 +2113,7 @@ class CatalogWorkflowTest {
         catalog.upload(
             actor(AUTHOR),
             id,
-            JSON.createObjectNode()
-                .put("version", "1.0.0")
-                .put("expectedDigest", CatalogManifest.digest(raw)),
+            uploadMetadata(raw, "1.0.0", tags),
             raw,
             List.of(new ByteArrayInputStream(bytes)),
             key(),
@@ -2082,9 +2211,7 @@ class CatalogWorkflowTest {
                       catalog.upload(
                           actor(AUTHOR),
                           u.pkg,
-                          JSON.createObjectNode()
-                              .put("version", "1.0.0")
-                              .put("expectedDigest", CatalogManifest.digest(raw)),
+                          uploadMetadata(raw, "1.0.0"),
                           raw,
                           List.of(new ByteArrayInputStream(payload)),
                           key(),
@@ -2176,9 +2303,7 @@ class CatalogWorkflowTest {
                       catalog.upload(
                           actor(AUTHOR),
                           u.pkg,
-                          JSON.createObjectNode()
-                              .put("version", "1.0.0")
-                              .put("expectedDigest", CatalogManifest.digest(raw)),
+                          uploadMetadata(raw, "1.0.0"),
                           raw,
                           List.of(new ByteArrayInputStream(payload)),
                           key(),
@@ -2206,9 +2331,7 @@ class CatalogWorkflowTest {
                     catalog.upload(
                         actor(AUTHOR),
                         u.pkg,
-                        JSON.createObjectNode()
-                            .put("version", "1.0.0")
-                            .put("expectedDigest", CatalogManifest.digest(u.manifest)),
+                        uploadMetadata(u.manifest, "1.0.0"),
                         u.manifest,
                         List.of(oversized),
                         key(),
@@ -2362,9 +2485,7 @@ class CatalogWorkflowTest {
                     catalog.upload(
                         actor(AUTHOR),
                         u.pkg,
-                        JSON.createObjectNode()
-                            .put("version", "1.0.0")
-                            .put("expectedDigest", CatalogManifest.digest(u.manifest)),
+                        uploadMetadata(u.manifest, "1.0.0"),
                         u.manifest,
                         List.of(new ByteArrayInputStream(u.payload)),
                         key(),
@@ -2860,9 +2981,7 @@ class CatalogWorkflowTest {
                     catalog.upload(
                         actor(AUTHOR),
                         u.pkg,
-                        JSON.createObjectNode()
-                            .put("version", "9.0.0")
-                            .put("expectedDigest", CatalogManifest.digest(u.manifest)),
+                        uploadMetadata(u.manifest, "9.0.0"),
                         u.manifest,
                         List.of(stream),
                         key(),
@@ -2892,9 +3011,7 @@ class CatalogWorkflowTest {
                 catalog.upload(
                     actor(AUTHOR),
                     first.pkg,
-                    JSON.createObjectNode()
-                        .put("version", "1.0.1")
-                        .put("expectedDigest", CatalogManifest.digest(raw)),
+                    uploadMetadata(raw, "1.0.1"),
                     raw,
                     List.of(new ByteArrayInputStream(first.payload)),
                     key(),
@@ -3923,9 +4040,7 @@ class CatalogWorkflowTest {
               catalog.upload(
                   actor(AUTHOR),
                   v1.pkg,
-                  JSON.createObjectNode()
-                      .put("version", "1.1.0")
-                      .put("expectedDigest", CatalogManifest.digest(raw2)),
+                  uploadMetadata(raw2, "1.1.0"),
                   raw2,
                   List.of(new ByteArrayInputStream(v1.payload)),
                   key(),

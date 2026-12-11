@@ -22,6 +22,8 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVers
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion struct {
+	LocalizedTags *ShellAuthresourcePackageSchemaJsonDefsBilingualTags  `json:"localizedTags,omitempty"`
+	Usage         *ShellAuthresourcePackageSchemaJsonDefsBilingualUsage `json:"usage,omitempty"`
 	// Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.
 	ReviewId         *string                                                            `json:"reviewId,omitempty"`
 	Id               string                                                             `json:"id"`
@@ -72,6 +74,70 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion(id string, p
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersionWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion{}
 	return &this
+}
+
+// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetLocalizedTags() ShellAuthresourcePackageSchemaJsonDefsBilingualTags {
+	if o == nil || IsNil(o.LocalizedTags) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualTags
+		return ret
+	}
+	return *o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetLocalizedTagsOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualTags, bool) {
+	if o == nil || IsNil(o.LocalizedTags) {
+		return nil, false
+	}
+	return o.LocalizedTags, true
+}
+
+// HasLocalizedTags returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) HasLocalizedTags() bool {
+	if o != nil && !IsNil(o.LocalizedTags) {
+		return true
+	}
+
+	return false
+}
+
+// SetLocalizedTags gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualTags and assigns it to the LocalizedTags field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) SetLocalizedTags(v ShellAuthresourcePackageSchemaJsonDefsBilingualTags) {
+	o.LocalizedTags = &v
+}
+
+// GetUsage returns the Usage field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetUsage() ShellAuthresourcePackageSchemaJsonDefsBilingualUsage {
+	if o == nil || IsNil(o.Usage) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualUsage
+		return ret
+	}
+	return *o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetUsageOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualUsage, bool) {
+	if o == nil || IsNil(o.Usage) {
+		return nil, false
+	}
+	return o.Usage, true
+}
+
+// HasUsage returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) HasUsage() bool {
+	if o != nil && !IsNil(o.Usage) {
+		return true
+	}
+
+	return false
+}
+
+// SetUsage gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualUsage and assigns it to the Usage field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) SetUsage(v ShellAuthresourcePackageSchemaJsonDefsBilingualUsage) {
+	o.Usage = &v
 }
 
 // GetReviewId returns the ReviewId field value if set, zero value otherwise.
@@ -572,6 +638,12 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) MarshalJSON
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.LocalizedTags) {
+		toSerialize["localizedTags"] = o.LocalizedTags
+	}
+	if !IsNil(o.Usage) {
+		toSerialize["usage"] = o.Usage
+	}
 	if !IsNil(o.ReviewId) {
 		toSerialize["reviewId"] = o.ReviewId
 	}

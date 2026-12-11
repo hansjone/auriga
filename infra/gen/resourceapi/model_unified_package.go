@@ -33,6 +33,8 @@ type UnifiedPackage struct {
 	CreatedAt        time.Time                    `json:"createdAt"`
 	Enabled          bool                         `json:"enabled"`
 	DefaultVersionId NullableString               `json:"defaultVersionId"`
+	LocalizedTags    *BilingualTags               `json:"localizedTags,omitempty"`
+	Usage            *BilingualUsage              `json:"usage,omitempty"`
 	LatestVersion    *UnifiedPackageLatestVersion `json:"latestVersion,omitempty"`
 	// Whether the package has been archived and hidden from default market listings.
 	Archived *bool `json:"archived,omitempty"`
@@ -369,6 +371,70 @@ func (o *UnifiedPackage) SetDefaultVersionId(v string) {
 	o.DefaultVersionId.Set(&v)
 }
 
+// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
+func (o *UnifiedPackage) GetLocalizedTags() BilingualTags {
+	if o == nil || IsNil(o.LocalizedTags) {
+		var ret BilingualTags
+		return ret
+	}
+	return *o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedPackage) GetLocalizedTagsOk() (*BilingualTags, bool) {
+	if o == nil || IsNil(o.LocalizedTags) {
+		return nil, false
+	}
+	return o.LocalizedTags, true
+}
+
+// HasLocalizedTags returns a boolean if a field has been set.
+func (o *UnifiedPackage) HasLocalizedTags() bool {
+	if o != nil && !IsNil(o.LocalizedTags) {
+		return true
+	}
+
+	return false
+}
+
+// SetLocalizedTags gets a reference to the given BilingualTags and assigns it to the LocalizedTags field.
+func (o *UnifiedPackage) SetLocalizedTags(v BilingualTags) {
+	o.LocalizedTags = &v
+}
+
+// GetUsage returns the Usage field value if set, zero value otherwise.
+func (o *UnifiedPackage) GetUsage() BilingualUsage {
+	if o == nil || IsNil(o.Usage) {
+		var ret BilingualUsage
+		return ret
+	}
+	return *o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedPackage) GetUsageOk() (*BilingualUsage, bool) {
+	if o == nil || IsNil(o.Usage) {
+		return nil, false
+	}
+	return o.Usage, true
+}
+
+// HasUsage returns a boolean if a field has been set.
+func (o *UnifiedPackage) HasUsage() bool {
+	if o != nil && !IsNil(o.Usage) {
+		return true
+	}
+
+	return false
+}
+
+// SetUsage gets a reference to the given BilingualUsage and assigns it to the Usage field.
+func (o *UnifiedPackage) SetUsage(v BilingualUsage) {
+	o.Usage = &v
+}
+
 // GetLatestVersion returns the LatestVersion field value if set, zero value otherwise.
 func (o *UnifiedPackage) GetLatestVersion() UnifiedPackageLatestVersion {
 	if o == nil || IsNil(o.LatestVersion) {
@@ -500,6 +566,12 @@ func (o UnifiedPackage) ToMap() (map[string]interface{}, error) {
 	toSerialize["createdAt"] = o.CreatedAt
 	toSerialize["enabled"] = o.Enabled
 	toSerialize["defaultVersionId"] = o.DefaultVersionId.Get()
+	if !IsNil(o.LocalizedTags) {
+		toSerialize["localizedTags"] = o.LocalizedTags
+	}
+	if !IsNil(o.Usage) {
+		toSerialize["usage"] = o.Usage
+	}
 	if !IsNil(o.LatestVersion) {
 		toSerialize["latestVersion"] = o.LatestVersion
 	}
@@ -574,6 +646,8 @@ func (o *UnifiedPackage) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "createdAt")
 		delete(additionalProperties, "enabled")
 		delete(additionalProperties, "defaultVersionId")
+		delete(additionalProperties, "localizedTags")
+		delete(additionalProperties, "usage")
 		delete(additionalProperties, "latestVersion")
 		delete(additionalProperties, "archived")
 		delete(additionalProperties, "archivedAt")

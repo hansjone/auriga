@@ -2351,6 +2351,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "marketMetadata": {
+          "type": "boolean",
+          "default": false
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -2380,6 +2384,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "tagLocale": {
+          "type": "string",
+          "enum": [
+            "en",
+            "zh-CN"
+          ]
         },
         "sort": {
           "type": "string",
@@ -2417,6 +2428,31 @@
           "type": "integer",
           "minimum": 0,
           "description": "Total matching packages when page mode is used."
+        },
+        "tagOptions": {
+          "type": "object",
+          "description": "Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag.",
+          "properties": {
+            "en": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            },
+            "zh-CN": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "en",
+            "zh-CN"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2558,6 +2594,12 @@
           ],
           "format": "uuid"
         },
+        "localizedTags": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
+        },
+        "usage": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
+        },
         "latestVersion": {
           "type": "object",
           "properties": {
@@ -2673,6 +2715,70 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        }
+      },
+      "required": [
+        "en",
+        "zh-CN"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthresource_package_schema_json__defs_BilingualTags": {
+      "description": "Market tags. Each language has one to five distinct labels.",
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[^\\s,，\\u0000-\\u001f\\u007f](?:[^,，\\u0000-\\u001f\\u007f]*[^\\s,，\\u0000-\\u001f\\u007f])?$"
+          }
+        },
+        "zh-CN": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^[^\\s,，\\u0000-\\u001f\\u007f](?:[^,，\\u0000-\\u001f\\u007f]*[^\\s,，\\u0000-\\u001f\\u007f])?$"
+          }
+        }
+      },
+      "required": [
+        "en",
+        "zh-CN"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthresource_package_schema_json__defs_BilingualUsage": {
+      "description": "Plain-text usage instructions displayed in the market.",
+      "type": "object",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "\\S",
+          "not": {
+            "type": "string",
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]"
+          }
+        },
+        "zh-CN": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "\\S",
+          "not": {
+            "type": "string",
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]"
+          }
         }
       },
       "required": [
@@ -2851,6 +2957,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "marketMetadata": {
+          "type": "boolean",
+          "default": false
+        },
         "packageId": {
           "type": "string",
           "format": "uuid"
@@ -3027,6 +3137,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "marketMetadata": {
+          "type": "boolean",
+          "default": false
+        },
         "packageId": {
           "type": "string",
           "format": "uuid"
@@ -3070,6 +3184,12 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion": {
       "type": "object",
       "properties": {
+        "localizedTags": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
+        },
+        "usage": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
+        },
         "reviewId": {
           "type": "string",
           "format": "uuid",
@@ -4408,6 +4528,12 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedUploadMetadata": {
       "type": "object",
       "properties": {
+        "localizedTags": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
+        },
+        "usage": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
+        },
         "version": {
           "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_Version"
         },
@@ -4422,10 +4548,12 @@
       },
       "required": [
         "version",
-        "expectedDigest"
+        "expectedDigest",
+        "localizedTags",
+        "usage"
       ],
       "additionalProperties": false,
-      "description": "Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Validate all hashes before committing the immutable version."
+      "description": "Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version."
     },
     "ShellAuthInput_UnifiedUploadResourceVersion": {
       "type": "object",
@@ -4536,6 +4664,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "marketMetadata": {
+          "type": "boolean",
+          "default": false
+        },
         "packageId": {
           "type": "string",
           "format": "uuid"

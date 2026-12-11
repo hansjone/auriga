@@ -15,7 +15,8 @@ const maxHandles = 8;
 const maxReviewReason = 1024;
 const maxChangeNotes = 4096;
 const str = { type: 'string', minLength: 1 };
-const tags = documents.package.$defs.Plugin.properties.tags;
+const tags = documents.package.$defs.BilingualTags;
+const usage = documents.package.$defs.BilingualUsage;
 const permissionsSchema = documents.package.$defs.Permissions;
 const metadataFields = {
   name: {
@@ -159,7 +160,7 @@ function checkPrepare(args) {
     Array.isArray(args.metadata)
   )
     validationFailed();
-  const { permissions, tags: pluginTags, ...fields } = args.metadata;
+  const { permissions, tags, usage, ...fields } = args.metadata;
   /** @param {unknown} value @param {number} max */
   const bilingualOk = (value, max) =>
     !!value &&
@@ -177,17 +178,8 @@ function checkPrepare(args) {
     }) ||
     (args.kind === 'skill' &&
       (!text(fields.version) || !text(fields.license))) ||
-    (pluginTags !== undefined &&
-      (args.kind !== 'plugin' ||
-        !Array.isArray(pluginTags) ||
-        pluginTags.length > 5 ||
-        new Set(pluginTags).size !== pluginTags.length ||
-        pluginTags.some(
-          (tag) =>
-            typeof tag !== 'string' ||
-            tag.length > 32 ||
-            !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(tag),
-        ))) ||
+    !schemaValid('package', 'BilingualTags', tags) ||
+    !schemaValid('package', 'BilingualUsage', usage) ||
     !schemaValid('package', 'Permissions', permissions)
   )
     validationFailed();
@@ -203,7 +195,7 @@ function estimateRisk(kind, permissions, hasScripts = false) {
   return hasPermissions ? 'r2' : 'r1';
 }
 
-/** @typedef {{manifest:any,archive:Buffer,files?:string[],hasScripts?:boolean,changeNotes?:string}} Prepared */
+/** @typedef {{manifest:any,localizedTags:any,usage:any,archive:Buffer,files?:string[],hasScripts?:boolean,changeNotes?:string}} Prepared */
 /** @typedef {{cwd:string,directory:string,kind:'plugin'|'skill',metadata:any}} PrepareInput */
 /** @typedef {{packageId:string,versionId:string,state:'pending_review',digest:string}} Receipt */
 /** @typedef {{reason:string,packageId?:string,changeNotes?:string,key:string}} Operation */
@@ -338,13 +330,20 @@ export function installSubmissionTools(
         try {
           const { directory, kind, metadata } = args;
           /** @type {Prepared} */
-          const { manifest, archive, files, hasScripts, changeNotes } =
-            await prepare({
-              cwd: native.cwd,
-              directory,
-              kind,
-              metadata,
-            });
+          const {
+            manifest,
+            localizedTags,
+            usage,
+            archive,
+            files,
+            hasScripts,
+            changeNotes,
+          } = await prepare({
+            cwd: native.cwd,
+            directory,
+            kind,
+            metadata,
+          });
           check();
           if (
             !Buffer.isBuffer(archive) ||
@@ -427,6 +426,8 @@ export function installSubmissionTools(
           handles.set(handle, {
             prepared: {
               manifest: globalThis.structuredClone(manifest),
+              localizedTags: globalThis.structuredClone(localizedTags),
+              usage: globalThis.structuredClone(usage),
               archive: Buffer.from(archive),
               ...(Array.isArray(files) ? { files: [...files] } : {}),
               ...(normalizedChangeNotes
@@ -456,6 +457,8 @@ export function installSubmissionTools(
             kind,
             name: manifest.name,
             version: manifest.version,
+            tags: globalThis.structuredClone(localizedTags),
+            usage: globalThis.structuredClone(usage),
             displayName: manifest.displayName
               ? globalThis.structuredClone(manifest.displayName)
               : undefined,
@@ -464,9 +467,6 @@ export function installSubmissionTools(
               : undefined,
             license: manifest.license ?? '',
             ...(dshVersionRange ? { dshVersionRange } : {}),
-            ...(kind === 'plugin' && Array.isArray(manifest.plugin?.tags)
-              ? { tags: [...manifest.plugin.tags] }
-              : {}),
             permissions: manifest.permissions
               ? globalThis.structuredClone(manifest.permissions)
               : { tools: [], outboundHosts: [], dataAccess: [] },
@@ -555,6 +555,10 @@ export function installSubmissionTools(
           ).submitPrepared(
             {
               manifest: globalThis.structuredClone(row.prepared.manifest),
+              localizedTags: globalThis.structuredClone(
+                row.prepared.localizedTags,
+              ),
+              usage: globalThis.structuredClone(row.prepared.usage),
               archive: Buffer.from(row.prepared.archive),
               ...operation,
             },
@@ -668,9 +672,16 @@ export function installSubmissionTools(
                       properties: {
                         ...metadataFields,
                         tags,
+                        usage,
                         permissions: permissionsSchema,
                       },
-                      required: ['displayName', 'description', 'permissions'],
+                      required: [
+                        'displayName',
+                        'description',
+                        'tags',
+                        'usage',
+                        'permissions',
+                      ],
                       additionalProperties: false,
                     },
                   },

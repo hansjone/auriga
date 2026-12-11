@@ -227,6 +227,10 @@ nav {
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
 }
+.market-dropdown[data-menu='tag'] .market-dropdown-menu {
+  max-height: min(45vh, 24rem);
+  overflow-y: auto;
+}
 .market-dropdown[data-menu='status'] .market-dropdown-menu {
   inset-inline: 0 auto;
 }
@@ -1125,6 +1129,10 @@ button.resource-detail-action {
 }
 .resource-detail-capabilities {
   margin-top: 22px;
+}
+.resource-usage-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .resource-detail-section-title {
   margin: 0 0 10px;

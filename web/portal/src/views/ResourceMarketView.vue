@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
 import { isApiError } from '@auriga/shared';
+import { pickResourceText } from '../../../shared/src/locale';
 import {
   allPluginPackages,
   filterPlugins,
@@ -11,10 +12,10 @@ import {
   marketDepartment,
   marketOptions,
   marketSummary,
+  marketTags,
   marketTitle,
   PluginPaginationError,
   type MarketSort,
-  type PluginMarket,
 } from '../../../shared/src/plugin-market';
 import { apiClient } from '../api';
 import { createPlacementApi, type Placement } from './placement-api';
@@ -48,10 +49,12 @@ const hasMarket = computed(() => packages.value.some((pack) => pack.market));
 const options = computed(() => marketOptions(packages.value, locale.value));
 const displayed = computed(() =>
   kind.value === 'plugin'
-    ? filterPlugins(packages.value, filters.value)
+    ? filterPlugins(packages.value, { ...filters.value, locale: locale.value })
     : packages.value,
 );
-function facts(market: PluginMarket): [string, string | number][] {
+function facts(pack: ResourcePackage): [string, string | number][] {
+  const market = pack.market;
+  if (!market) return [];
   const date = marketDate(market);
   return [
     ['author', marketAuthor(market) ?? t('unknown')],
@@ -67,7 +70,7 @@ function facts(market: PluginMarket): [string, string | number][] {
     ],
     ['version', market.version],
     ['dshRange', market.dshVersionRange],
-    ['tags', market.tags.join(' · ') || '—'],
+    ['tags', marketTags(pack, locale.value).join(' · ') || '—'],
     ['installationCount', market.installationCount],
     ['starCount', market.starCount],
   ];
@@ -75,6 +78,9 @@ function facts(market: PluginMarket): [string, string | number][] {
 const names = ref<Record<string, string>>({});
 const selected = ref<ResourcePackage>();
 const latest = ref<ResourceVersion>();
+const usage = computed(() =>
+  pickResourceText(latest.value?.usage, locale.value),
+);
 const pluginPermissions = computed(() => {
   const manifest = latest.value?.manifest;
   if (manifest?.kind !== 'plugin') return undefined;
@@ -430,10 +436,7 @@ onBeforeUnmount(() => {
             <template v-if="pack.market">
               <p>{{ marketSummary(pack, locale) }}</p>
               <dl class="market-facts">
-                <template
-                  v-for="[label, value] in facts(pack.market)"
-                  :key="label"
-                >
+                <template v-for="[label, value] in facts(pack)" :key="label">
                   <dt>{{ t(label) }}</dt>
                   <dd>{{ value }}</dd>
                 </template>
@@ -481,6 +484,10 @@ onBeforeUnmount(() => {
                 <dd>{{ values?.join(' · ') || t('permissions.none') }}</dd>
               </template>
             </dl>
+            <section v-if="usage">
+              <h4>{{ t('usage') }}</h4>
+              <p class="resource-usage">{{ usage }}</p>
+            </section>
             <p v-if="same">{{ t('same') }}</p>
             <ElButton
               type="primary"
@@ -530,6 +537,10 @@ onBeforeUnmount(() => {
 }
 a {
   color: var(--auriga-accent-line);
+}
+.resource-usage {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .resource-list {
   padding: 0;

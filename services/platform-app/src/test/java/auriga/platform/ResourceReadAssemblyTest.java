@@ -1414,7 +1414,12 @@ class ResourceReadAssemblyTest {
         List.of(
             Map.entry(
                 "metadata",
-                ("{\"version\":\"1.0.0\",\"expectedDigest\":\"" + digest + "\"}")
+                """
+                {"version":"1.0.0","expectedDigest":"%s",
+                 "localizedTags":{"en":["Review"],"zh-CN":["审核"]},
+                 "usage":{"en":"Open the example.","zh-CN":"打开示例。"}}
+                """
+                    .formatted(digest)
                     .getBytes(StandardCharsets.UTF_8)),
             Map.entry("manifest", manifest),
             Map.entry("artifacts", archive))) {
@@ -1484,7 +1489,19 @@ class ResourceReadAssemblyTest {
     assertEquals("published", published.path("state").asString());
     var visible = deviceRequest(version, workflowToken(BOB), null);
     deviceStatus(200, visible);
-    assertEquals("published", JSON.readTree(visible.body()).path("state").asString());
+    var legacyRead = JSON.readTree(visible.body());
+    assertEquals("published", legacyRead.path("state").asString());
+    assertFalse(legacyRead.has("localizedTags"));
+    assertFalse(legacyRead.has("usage"));
+    var localized = deviceRequest(version + "?marketMetadata=true", workflowToken(BOB), null);
+    deviceStatus(200, localized);
+    var detail = JSON.readTree(localized.body());
+    assertEquals(digest, detail.path("digest").asString());
+    assertEquals("Review", detail.path("localizedTags").path("en").get(0).asString());
+    assertEquals("审核", detail.path("localizedTags").path("zh-CN").get(0).asString());
+    assertEquals("Open the example.", detail.path("usage").path("en").asString());
+    assertEquals("打开示例。", detail.path("usage").path("zh-CN").asString());
+    assertFalse(detail.path("manifest").has("usage"));
     deviceCredentials.revoke(T1, grant.device());
     catalogPost(submit, grant.token(), reason, revision, "submit", 403);
   }

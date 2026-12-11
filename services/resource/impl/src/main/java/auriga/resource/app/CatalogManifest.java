@@ -29,6 +29,15 @@ public final class CatalogManifest {
           SchemaLocation.of(
               "classpath:auriga/contracts/resource/package.schema.json#/$defs/UnifiedManifest"));
 
+  private static final Schema TAGS =
+      REGISTRY.getSchema(
+          SchemaLocation.of(
+              "classpath:auriga/contracts/resource/package.schema.json#/$defs/BilingualTags"));
+  private static final Schema USAGE =
+      REGISTRY.getSchema(
+          SchemaLocation.of(
+              "classpath:auriga/contracts/resource/package.schema.json#/$defs/BilingualUsage"));
+
   private CatalogManifest() {}
 
   public static ObjectNode parse(byte[] raw, String name, String version, String expected) {
@@ -56,6 +65,27 @@ public final class CatalogManifest {
     // Validate npm-style bounded comparisons; no unresolved or arbitrary expressions.
     range(text(m.path(plugin ? "plugin" : "skill"), "dshVersionRange", 128));
     return m;
+  }
+
+  static ObjectNode uploadMarketMetadata(ObjectNode upload) {
+    var tags = upload.path("localizedTags");
+    var usage = upload.path("usage");
+    if (!tags.isObject()
+        || !usage.isObject()
+        || !TAGS.validate(tags).isEmpty()
+        || !USAGE.validate(usage).isEmpty()) throw invalid();
+    var utf8 = StandardCharsets.UTF_8.newEncoder();
+    for (String locale : List.of("en", "zh-CN")) {
+      if (usage.path(locale).asString().isBlank() || !utf8.canEncode(usage.path(locale).asString()))
+        throw invalid();
+      for (var tag : tags.path(locale)) {
+        if (tag.asString().isBlank() || !utf8.canEncode(tag.asString())) throw invalid();
+      }
+    }
+    var metadata = upload.objectNode();
+    metadata.set("localizedTags", tags);
+    metadata.set("usage", usage);
+    return metadata;
   }
 
   public static void range(String value) {

@@ -23,6 +23,11 @@ const file = (path: string, text: string) => {
   Object.defineProperty(f, 'webkitRelativePath', { value: path });
   return f;
 };
+const marketMetadata = {
+  localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+};
+
 const manifest = (
   kind = 'skill',
   digest = 'sha256:' + 'a'.repeat(64),
@@ -83,7 +88,7 @@ it('freezes a folder snapshot and writes the actual packed digest into a new man
     ),
   ]);
   const template = file('auriga-resource.json', JSON.stringify(manifest()));
-  const prepared = await prepareFolderUpload(template, payload);
+  const prepared = await prepareFolderUpload(template, payload, marketMetadata);
   const actual =
     'sha256:' +
     Buffer.from(
@@ -204,7 +209,7 @@ it('derives exact manifest hash and rejects mismatched artifact bytes and npm ex
     'auriga-resource.json',
     JSON.stringify(manifest('plugin', hash), null, 2),
   );
-  const prepared = await prepareUpload(raw, [bytes], 'plugin');
+  const prepared = await prepareUpload(raw, [bytes], 'plugin', marketMetadata);
   expect(prepared.manifest.kind).toBe('plugin');
   expect(prepared.metadata.expectedDigest).toBe(
     'sha256:' +
@@ -213,10 +218,12 @@ it('derives exact manifest hash and rejects mismatched artifact bytes and npm ex
       ).toString('hex'),
   );
   await expect(
-    prepareUpload(raw, [file('payload.tgz', 'no')], 'plugin'),
+    prepareUpload(raw, [file('payload.tgz', 'no')], 'plugin', marketMetadata),
   ).rejects.toThrow();
   await expect(
-    prepareUpload(raw, [file('payload.gz', 'ok')], 'plugin'),
+    prepareUpload(raw, [file('payload.gz', 'ok')], 'plugin', marketMetadata),
   ).rejects.toThrow();
-  await expect(prepareUpload(raw, [bytes], 'skill')).rejects.toThrow();
+  await expect(
+    prepareUpload(raw, [bytes], 'skill', marketMetadata),
+  ).rejects.toThrow();
 });

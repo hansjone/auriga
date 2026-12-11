@@ -299,6 +299,22 @@ export async function prepare(sourceArgument, outputArgument) {
     name: 'clear-task-summary',
     description: 'Summarize a task using supplied facts only',
   };
+  const marketMetadata = {
+    plugin: {
+      localizedTags: { en: ['Memory'], 'zh-CN': ['记忆'] },
+      usage: {
+        en: 'Select the wiki vault, then ask DSH to read or update an entry.',
+        'zh-CN': '选定记忆库后，请 DSH 查阅或更新指定条目。',
+      },
+    },
+    skill: {
+      localizedTags: { en: ['Summarization'], 'zh-CN': ['摘要'] },
+      usage: {
+        en: 'Give DSH the task notes and ask for a summary of the results and open questions.',
+        'zh-CN': '把任务记录交给 DSH，请它总结结果和待确认事项。',
+      },
+    },
+  };
   const [pluginManifest, skillManifest] = [
     ['plugin', pkg.name, pkg.version],
     ['skill', meta.name, '1.0.0'],
@@ -344,7 +360,12 @@ export async function prepare(sourceArgument, outputArgument) {
   files.set('package/package.json', Buffer.from(json(pkg)));
   // The admin console reads this metadata from the tgz and calculates the
   // artifact fields from the selected file. The sidecar uses those same bytes.
-  files.set('package/auriga.manifest.json', Buffer.from(json(pluginManifest)));
+  files.set(
+    'package/auriga.manifest.json',
+    Buffer.from(
+      json({ ...pluginManifest, marketMetadata: marketMetadata.plugin }),
+    ),
+  );
   for (const [path, bytes] of files) {
     const destination = join(run, path);
     await mkdir(dirname(destination), { recursive: true });
@@ -398,6 +419,10 @@ export async function prepare(sourceArgument, outputArgument) {
       filename = `${name}-${version}.tgz`;
     await writeFile(join(output, filename), bytes);
     await writeFile(join(output, name + '.auriga-resource.json'), raw);
+    await writeFile(
+      join(output, name + '.auriga-resource.json.market.json'),
+      json(marketMetadata[kind]),
+    );
     summary.push({
       name,
       version,

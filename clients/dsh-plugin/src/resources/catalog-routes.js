@@ -329,6 +329,8 @@ export function catalogRoutes(options) {
               'search',
               'sort',
               'tag',
+              'tagLocale',
+              'marketMetadata',
             ].includes(key) ||
             (key === 'kind' && !['plugin', 'skill'].includes(value)) ||
             params.getAll(key).length !== 1 ||
@@ -341,6 +343,11 @@ export function catalogRoutes(options) {
               (pathname !== 'packages' ||
                 !value.trim() ||
                 value.length > 200)) ||
+            (key === 'marketMetadata' && !['true', 'false'].includes(value)) ||
+            (key === 'tagLocale' &&
+              (pathname !== 'packages' ||
+                !params.has('tag') ||
+                !['en', 'zh-CN'].includes(value))) ||
             (key === 'sort' &&
               value !== '' &&
               ![
@@ -550,6 +557,8 @@ export function catalogRoutes(options) {
         path === 'submissions' &&
         (exact(input, [
           'snapshotId',
+          'localizedTags',
+          'usage',
           'version',
           'license',
           'author',
@@ -559,6 +568,8 @@ export function catalogRoutes(options) {
         ]) ||
           exact(input, [
             'snapshotId',
+            'localizedTags',
+            'usage',
             'version',
             'license',
             'author',

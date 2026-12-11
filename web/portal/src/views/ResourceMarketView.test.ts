@@ -139,6 +139,7 @@ it('shows the selected published plugin version permissions, including empty dec
             state: 'published',
             version: '2.1.0',
             releaseSequence: 3,
+            usage: { en: 'Run the example.', 'zh-CN': '运行示例。' },
             manifest: {
               kind: 'plugin',
               plugin: { dshVersionRange: '^4.0.0' },
@@ -154,6 +155,7 @@ it('shows the selected published plugin version permissions, including empty dec
             state: 'draft',
             version: '3.0.0',
             releaseSequence: 4,
+            usage: { en: 'Run the example.', 'zh-CN': '运行示例。' },
             manifest: {
               kind: 'plugin',
               permissions: { tools: ['draft_only'] },

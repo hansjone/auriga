@@ -28,6 +28,10 @@ const manifest = {
     dshVersionRange: '*',
   },
 } as parser.ResourceSource['manifest'];
+const marketMetadata = {
+  localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+};
 const file = new NodeFile(['x'], 'skill.tar.gz') as unknown as File;
 const pack = {
   id: 'p1',
@@ -55,6 +59,7 @@ const wrappers: ReturnType<typeof mount>[] = [];
 function setup() {
   vi.spyOn(parser, 'parseResourceSource').mockResolvedValue({
     manifest,
+    marketMetadata,
     payload: file,
     embedded: false,
   });
@@ -62,7 +67,11 @@ function setup() {
     manifest,
     file,
     artifacts: [file],
-    metadata: { version: '1.0.0', expectedDigest: 'sha256:' + 'a'.repeat(64) },
+    metadata: {
+      ...marketMetadata,
+      version: '1.0.0',
+      expectedDigest: 'sha256:' + 'a'.repeat(64),
+    },
   });
   vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'create').mockResolvedValue(pack);

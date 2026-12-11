@@ -69,8 +69,11 @@ for (const [status, message] of [
     ...panel.context,
     fetch: async (path, init) => {
       hostRequests++;
-      // Default market tab is "all": page/limit without a kind filter.
-      assert.equal(path, 'catalog/packages?limit=12&page=1');
+      // Default market tab is "all": metadata and pagination without a kind filter.
+      assert.equal(
+        path,
+        'catalog/packages?marketMetadata=true&limit=12&page=1',
+      );
       assert.equal(init.method, 'GET');
       return Response.json(
         { detail: 'private-authorization-detail' },
@@ -122,7 +125,10 @@ panel.context = {
 panel.shadowRoot.querySelectorAll('nav button')[1].click();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.deepEqual(installationRequests, [
-  { path: 'catalog/packages?limit=12&page=1', method: 'GET' },
+  {
+    path: 'catalog/packages?marketMetadata=true&limit=12&page=1',
+    method: 'GET',
+  },
   { path: 'catalog/installations', method: 'GET' },
 ]);
 assert.ok(

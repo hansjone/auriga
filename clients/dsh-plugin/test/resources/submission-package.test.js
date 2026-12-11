@@ -21,6 +21,8 @@ const metadata = {
   license: 'MIT',
   displayName: { en: 'Hello', 'zh-CN': '你好' },
   description: { en: 'Hello bundle', 'zh-CN': '示例插件' },
+  tags: { en: ['Operations'], 'zh-CN': ['运维'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
   permissions: { tools: [], outboundHosts: [], dataAccess: [] },
 };
 
@@ -72,17 +74,23 @@ test('scoped plugin uses explicit payload, a different catalog slug and frozen b
   await put('src/tsconfig.json', 'excluded-sample');
   await put('src/credentials.json', 'excluded-sample');
   await put('unlisted.txt', 'excluded-sample');
-  const { manifest, archive } = await prepare('plugin', {
+  const { manifest, archive, localizedTags, usage } = await prepare('plugin', {
     metadata: {
       ...metadata,
       name: 'catalog-name',
-      tags: ['operations', 'network'],
+      tags: { en: ['operations', 'network'], 'zh-CN': ['运维', '网络'] },
     },
   });
   const tar = gunzipSync(archive).toString();
   assert.equal(manifest.name, 'catalog-name');
   assert.equal(manifest.plugin.packageName, '@example/hello');
-  assert.deepEqual(manifest.plugin.tags, ['operations', 'network']);
+  assert.deepEqual(localizedTags, {
+    en: ['operations', 'network'],
+    'zh-CN': ['运维', '网络'],
+  });
+  assert.deepEqual(usage, metadata.usage);
+  assert.equal(manifest.localizedTags, undefined);
+  assert.equal(manifest.usage, undefined);
   assert.equal(
     manifest.artifacts[0].digest,
     'sha256:' + createHash('sha256').update(archive).digest('hex'),

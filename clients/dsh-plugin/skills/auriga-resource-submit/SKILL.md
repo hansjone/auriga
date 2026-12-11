@@ -15,6 +15,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 - **“改名”只改别名**：用户说改名、换中文名、换英文展示名时，只改下面的中英别名；**不要改 `name`**。若必须换技术名，只能新建另一个包再发布，旧包另行下架，不算原地改名。
 - **别名（`displayName`）必填中英两套**：`metadata.displayName.en` 与 `metadata.displayName.zh-CN` 都必须是非空可读名称（给人看的，可含空格与汉字）。市场按系统语言优先显示对应别名。
 - **简介（`description`）必填中英两套**：`metadata.description.en` 与 `metadata.description.zh-CN` 都必须非空（各 1–1024 字符），写清用途与适用场景，不要模板占位。市场按系统语言显示对应简介。
+- **标签（`metadata.tags`）与使用说明（`metadata.usage`）必填中英两套**：插件和技能首次上传与版本更新都需要。使用 `en` 和 `zh-CN` 键。每种语言填写 1–5 个不重复的标签，每个最多 32 字符。使用说明写清使用入口、操作步骤或调用示例，每种语言最多 4096 字符。
 - **正文语言不要求双语**：`SKILL.md` 正文或插件源码用中文或英文均可，对模型执行无额外语言要求。技能 frontmatter 里仍须有单行 `description`，且与 `metadata.description.en` 一致（宿主校验用）；插件 `package.json` 的 `description` 建议与 `metadata.description.en` 一致。
 
 ## 一、标准流程（首次发布 / 版本升级）
@@ -58,6 +59,11 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
   "kind": "skill",
   "directory": "skills/example",
   "metadata": {
+    "tags": { "en": ["operations"], "zh-CN": ["运维"] },
+    "usage": {
+      "en": "Ask the assistant to run the operations check.",
+      "zh-CN": "请助手执行运维检查。"
+    },
     "version": "1.0.0",
     "license": "MIT",
     "displayName": {
@@ -110,7 +116,11 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
   "kind": "plugin",
   "directory": "plugins/example",
   "metadata": {
-    "tags": ["operations"],
+    "tags": { "en": ["operations"], "zh-CN": ["运维"] },
+    "usage": {
+      "en": "Ask the assistant to run the operations check.",
+      "zh-CN": "请助手执行运维检查。"
+    },
     "displayName": {
       "en": "Example ops helper",
       "zh-CN": "示例运维助手"
@@ -130,8 +140,6 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
 实际声明中完整填写工具名、外连主机，以及适用的 `workspace_read`、`workspace_write` 或 `user_selected_files`。保留运行所需依赖，并如实说明权限。
 
 ## 提交参数与错误处理
-
-插件预检可用 `metadata.tags` 填最多五个功能标签，例如 `["data-analysis", "operations"]`。标签由小写字母、数字和短横线组成，每个最多 32 个字符。
 
 `auriga_resource_submit` 接受 `handle`、1 至 1024 字符的非空 `reason`，以及可选的 `packageId` 与 `changeNotes`。句柄在同一登录、设备和会话中有效 15 分钟。
 

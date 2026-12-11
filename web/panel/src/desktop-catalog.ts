@@ -1,4 +1,10 @@
 import {
+  readResourceTagOptions,
+  type ResourceTagOptions,
+  type ResourceTags,
+} from '../../shared/src/resource-metadata';
+import type { BilingualText } from '../../shared/src/locale';
+import {
   allPluginPackages,
   validateStar,
   type MarketSort,
@@ -362,6 +368,7 @@ export type MarketListQuery = {
   kind?: Kind;
   search: string;
   tag?: string;
+  tagLocale?: keyof ResourceTags;
   sort: MarketSort;
 };
 export type MarketPage = {
@@ -370,6 +377,7 @@ export type MarketPage = {
   total: number;
   query: MarketListQuery;
   requestedPage: number;
+  tagOptions?: ResourceTagOptions;
 };
 
 // Inventory arrays are immutable after a read. Index once per snapshot, not
@@ -425,6 +433,7 @@ export function marketQueryKey(query: MarketListQuery) {
     query.kind ?? '',
     query.search.trim(),
     query.tag ?? '',
+    query.tagLocale ?? '',
     query.sort,
   ]);
 }
@@ -578,6 +587,7 @@ export class DesktopCatalog {
       const allEntry = this.marketPages.get(allKey);
       if (
         allEntry &&
+        !allEntry.page.tagOptions &&
         (allowExpired || now - allEntry.at < marketCacheMaxAge) &&
         allEntry.page.total <= allEntry.page.packages.length
       ) {
@@ -636,6 +646,7 @@ export class DesktopCatalog {
       query.page === 1 &&
       marketQueryKey({ ...query, kind: undefined }) ===
         marketQueryKey(base.query) &&
+      !base.tagOptions &&
       base.total === base.packages.length
     ) {
       const packages = base.packages.filter((pack) => pack.kind === query.kind);
@@ -1168,6 +1179,8 @@ export class DesktopCatalog {
   async submitSnapshot(
     input: {
       snapshotId: string;
+      localizedTags: ResourceTags;
+      usage: BilingualText;
       version: string;
       license: string;
       author: string;
@@ -1484,12 +1497,14 @@ export class DesktopCatalog {
     signal: AbortSignal,
   ): Promise<MarketPage> {
     const params = new URLSearchParams({
+      marketMetadata: 'true',
       limit: String(query.pageSize),
       page: String(query.page),
     });
     if (query.kind) params.set('kind', query.kind);
     if (query.search.trim()) params.set('search', query.search.trim());
     if (query.tag) params.set('tag', query.tag);
+    if (query.tagLocale) params.set('tagLocale', query.tagLocale);
     if (query.sort) params.set('sort', query.sort);
     const value = await catalogRequest(
       this.fetch,
@@ -1529,6 +1544,7 @@ export class DesktopCatalog {
       total,
       query,
       requestedPage: query.page,
+      tagOptions: readResourceTagOptions(value.tagOptions),
     } satisfies MarketPage;
   }
 
@@ -1965,7 +1981,9 @@ export class DesktopCatalog {
     cursor?: string,
   ) {
     const path =
-      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
+      'packages/' +
+      encodeURIComponent(pack.id) +
+      '/versions?limit=200&marketMetadata=true';
     const page = await this.get(
       cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
       signal,

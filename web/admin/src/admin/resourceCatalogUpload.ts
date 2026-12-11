@@ -1,4 +1,5 @@
 /* global File, TextEncoder, TextDecoder, CompressionStream, ReadableStream, BufferSource */
+import type { ResourceMarketMetadata } from '../../../shared/src/resource-metadata';
 import type { components } from '../../../shared/src/generated/resource';
 import { sha256 } from './resourceHash';
 
@@ -12,7 +13,11 @@ export type PreparedUpload = {
 };
 const encoder = new TextEncoder();
 const invalid = () => new Error('Invalid resource upload');
-export async function prepareFolderUpload(template: File, payload: File) {
+export async function prepareFolderUpload(
+  template: File,
+  payload: File,
+  marketMetadata: ResourceMarketMetadata,
+) {
   if (!template.size || template.size > 262144) throw invalid();
   const manifest: Manifest = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(
@@ -36,12 +41,13 @@ export async function prepareFolderUpload(template: File, payload: File) {
     'auriga-resource.json',
     { type: 'application/json' },
   );
-  return prepareUpload(file, [payload], 'skill');
+  return prepareUpload(file, [payload], 'skill', marketMetadata);
 }
 export async function prepareUpload(
   file: File,
   artifacts: File[],
   kind: CatalogKind,
+  marketMetadata: ResourceMarketMetadata,
 ): Promise<PreparedUpload> {
   if (!file.size || file.size > 262144 || artifacts.length !== 1)
     throw invalid();
@@ -83,6 +89,7 @@ export async function prepareUpload(
     file,
     artifacts: [...artifacts],
     metadata: {
+      ...marketMetadata,
       version: manifest.version,
       expectedDigest: 'sha256:' + (await sha256(file)),
     },

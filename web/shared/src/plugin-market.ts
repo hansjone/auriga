@@ -44,6 +44,7 @@ interface MarketPackage {
   id: string;
   name: string;
   market?: PluginMarket | null;
+  localizedTags?: components['schemas']['BilingualTags'];
 }
 
 export function validateStar(value: unknown): StarResult {
@@ -97,18 +98,29 @@ export const marketDate = (market: PluginMarket) => {
   return Number.isFinite(timestamp) ? timestamp : undefined;
 };
 
+export function marketTags(pack: MarketPackage, locale: string) {
+  return (
+    pack.localizedTags?.[
+      locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
+    ] ??
+    pack.market?.tags ??
+    []
+  );
+}
+
 export function marketOptions(packages: MarketPackage[], locale: string) {
   const authors = new Map<string, string | undefined>();
   const departments = new Set<string>();
   const tags = new Set<string>();
-  for (const { market } of packages) {
+  for (const pack of packages) {
+    const { market } = pack;
     if (!market) continue;
     const author = marketAuthor(market);
     if (author || !authors.has(market.authorId))
       authors.set(market.authorId, author);
     const department = marketDepartment(market);
     if (department) departments.add(department);
-    market.tags.forEach((tag) => tags.add(tag));
+    marketTags(pack, locale).forEach((tag) => tags.add(tag));
   }
   const alphabetic = (a: string, b: string) => a.localeCompare(b, locale);
   return {
@@ -125,6 +137,7 @@ export function filterPlugins<T extends MarketPackage>(
     author: string;
     department: string;
     tag: string;
+    locale?: string;
     sort: MarketSort;
   },
   legacyDescription: (pack: T) => string | undefined = () => undefined,
@@ -137,6 +150,9 @@ export function filterPlugins<T extends MarketPackage>(
     const market = pack.market;
     const description = market?.description;
     const displayName = market?.displayName;
+    const tags = pack.localizedTags
+      ? [...pack.localizedTags.en, ...pack.localizedTags['zh-CN']]
+      : (market?.tags ?? []);
     return (
       (!query ||
         [
@@ -145,13 +161,16 @@ export function filterPlugins<T extends MarketPackage>(
           pickResourceText(displayName, 'zh-CN'),
           pickResourceText(description, 'en', legacyDescription(pack)),
           pickResourceText(description, 'zh-CN'),
-          ...(market?.tags ?? []),
+          ...tags,
           market ? marketAuthor(market) : undefined,
           market ? marketDepartment(market) : undefined,
         ].some((text) => text?.toLowerCase().includes(query))) &&
       (!author || market?.authorId === author) &&
       (!department || (market && marketDepartment(market) === department)) &&
-      (!tag || market?.tags.includes(tag))
+      (!tag ||
+        (filters.locale ? marketTags(pack, filters.locale) : tags).includes(
+          tag,
+        ))
     );
   });
   if (!sort) return result;

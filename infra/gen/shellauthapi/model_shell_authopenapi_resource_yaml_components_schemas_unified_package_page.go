@@ -11,7 +11,6 @@ API version: 1.0.0
 package shellauthapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -24,7 +23,9 @@ type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage struct {
 	Items      []ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage `json:"items"`
 	NextCursor *string                                                       `json:"nextCursor,omitempty"`
 	// Total matching packages when page mode is used.
-	Total *int32 `json:"total,omitempty"`
+	Total                *int32                                                                     `json:"total,omitempty"`
+	TagOptions           *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
+	AdditionalProperties map[string]interface{}
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage
@@ -135,6 +136,38 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) SetTot
 	o.Total = &v
 }
 
+// GetTagOptions returns the TagOptions field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetTagOptions() ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions {
+	if o == nil || IsNil(o.TagOptions) {
+		var ret ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions
+		return ret
+	}
+	return *o.TagOptions
+}
+
+// GetTagOptionsOk returns a tuple with the TagOptions field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetTagOptionsOk() (*ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions, bool) {
+	if o == nil || IsNil(o.TagOptions) {
+		return nil, false
+	}
+	return o.TagOptions, true
+}
+
+// HasTagOptions returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) HasTagOptions() bool {
+	if o != nil && !IsNil(o.TagOptions) {
+		return true
+	}
+
+	return false
+}
+
+// SetTagOptions gets a reference to the given ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions and assigns it to the TagOptions field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) SetTagOptions(v ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions) {
+	o.TagOptions = &v
+}
+
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -152,6 +185,14 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) ToMap()
 	if !IsNil(o.Total) {
 		toSerialize["total"] = o.Total
 	}
+	if !IsNil(o.TagOptions) {
+		toSerialize["tagOptions"] = o.TagOptions
+	}
+
+	for key, value := range o.AdditionalProperties {
+		toSerialize[key] = value
+	}
+
 	return toSerialize, nil
 }
 
@@ -179,15 +220,23 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) Unmars
 
 	varShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage := _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage{}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	err = decoder.Decode(&varShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage)
+	err = json.Unmarshal(data, &varShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage)
 
 	if err != nil {
 		return err
 	}
 
 	*o = ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage(varShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage)
+
+	additionalProperties := make(map[string]interface{})
+
+	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "items")
+		delete(additionalProperties, "nextCursor")
+		delete(additionalProperties, "total")
+		delete(additionalProperties, "tagOptions")
+		o.AdditionalProperties = additionalProperties
+	}
 
 	return err
 }

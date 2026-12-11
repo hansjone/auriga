@@ -120,6 +120,8 @@ const upgradeTarget = shallowRef<{
   name: string;
   latestVersion?: string;
   expectedPackageName?: string;
+  localizedTags?: CatalogPackage['localizedTags'];
+  usage?: CatalogPackage['usage'];
 }>();
 const pending = shallowRef<{
   label: string;
@@ -360,12 +362,14 @@ async function changePageSize(size: number) {
 async function startUpgrade(p: CatalogPackage) {
   const reqEpoch = ++upgradeEpoch;
   let expectedPackageName: string | undefined;
+  let previousVersion: CatalogVersion | undefined;
   error.value = '';
-  if (p.kind === 'plugin') {
-    const knownVersionId = p.latestVersion?.versionId ?? p.defaultVersionId;
+  const knownVersionId = p.latestVersion?.versionId ?? p.defaultVersionId;
+  if (p.kind === 'plugin' || (knownVersionId && p.localizedTags)) {
     try {
       if (knownVersionId) {
         const res = await api.version(p.id, knownVersionId);
+        previousVersion = res.data;
         if (res.data.manifest.kind === 'plugin')
           expectedPackageName = res.data.manifest.plugin.packageName;
       } else {
@@ -392,6 +396,8 @@ async function startUpgrade(p: CatalogPackage) {
     packageId: p.id,
     name: p.name,
     latestVersion: p.latestVersion?.version ?? p.market?.version,
+    localizedTags: previousVersion?.localizedTags ?? p.localizedTags,
+    usage: previousVersion?.usage ?? p.usage,
     ...(expectedPackageName ? { expectedPackageName } : {}),
   };
   uploadOpen.value = true;
@@ -1368,6 +1374,36 @@ onBeforeUnmount(() => {
                 }}
               </dd>
             </div>
+            <template
+              v-if="
+                selected.manifest.kind === 'plugin' ||
+                selected.manifest.kind === 'skill'
+              "
+            >
+              <template
+                v-for="language in ['zh-CN', 'en'] as const"
+                :key="language"
+              >
+                <div v-if="selected.localizedTags">
+                  <dt>
+                    {{
+                      t(
+                        language === 'zh-CN'
+                          ? 'functionalTagsZh'
+                          : 'functionalTagsEn',
+                      )
+                    }}
+                  </dt>
+                  <dd>
+                    {{ selected.localizedTags[language].join(' · ') }}
+                  </dd>
+                </div>
+                <div v-if="selected.usage" class="resource-usage">
+                  <dt>{{ t(language === 'zh-CN' ? 'usageZh' : 'usageEn') }}</dt>
+                  <dd>{{ selected.usage[language] }}</dd>
+                </div>
+              </template>
+            </template>
             <div>
               <dt>{{ t('risk') }}</dt>
               <dd>{{ selected.risk.level.toUpperCase() }}</dd>
@@ -1805,5 +1841,9 @@ onBeforeUnmount(() => {
   padding: 12px;
   background: var(--admin-soft);
   border-radius: 8px;
+}
+.resource-usage dd {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 </style>
