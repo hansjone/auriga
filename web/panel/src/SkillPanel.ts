@@ -1,9 +1,6 @@
-import { pickResourceText, type BilingualText } from '../../shared/src/locale';
+import { pickResourceText } from '../../shared/src/locale';
 import {
   readResourceTagOptions,
-  splitResourceTags,
-  validResourceTags,
-  validResourceUsage,
   type ResourceTagOptions,
 } from '../../shared/src/resource-metadata';
 import type { NativePluginBundle } from './resources';
@@ -186,15 +183,15 @@ export class SkillPanel {
   };
   private privateSubmit?: {
     name: string;
-    snapshotId: string;
+    enabled: boolean;
+    revision: string;
+    snapshotId?: string;
     targets: Array<{ id: string; name: string }>;
     packageId: string;
     version: string;
     license: string;
     author: string;
     reason: string;
-    tags: BilingualText;
-    usage: BilingualText;
     busy?: boolean;
     error?: string;
   };
@@ -1241,7 +1238,6 @@ export class SkillPanel {
       } else {
         const query = this.marketQuery();
         const params = new URLSearchParams({
-          marketMetadata: 'true',
           limit: String(query.pageSize),
           page: String(query.page),
         });
@@ -1423,9 +1419,7 @@ export class SkillPanel {
     cursor?: string,
   ): Promise<{ items: Version[]; nextCursor?: string }> {
     const path =
-      'packages/' +
-      encodeURIComponent(pack.id) +
-      '/versions?limit=200&marketMetadata=true';
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
     const value = this.desktop
       ? await this.desktop.versionsFor(pack, this.controller!.signal, cursor)
       : await this.request(
@@ -2658,9 +2652,10 @@ export class SkillPanel {
           ? manifest.skill
           : undefined;
     const source =
-      (pack?.localizedTags ?? version?.localizedTags)?.[
-        this.zh ? 'zh-CN' : 'en'
-      ] ??
+      (pack?.localizedTags ??
+        (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
+          ? manifest.localizedTags
+          : undefined))?.[this.zh ? 'zh-CN' : 'en'] ??
       pack?.market?.tags ??
       (metadata as { tags?: unknown } | undefined)?.tags ??
       (manifest as { tags?: unknown } | undefined)?.tags;
@@ -3725,10 +3720,13 @@ export class SkillPanel {
         tags.append(element('span', tag, 'resource-tag'));
       main.append(tags);
     }
+    const manifest =
+      this.versions.find((v) => v.id === defaultVersion?.id)?.manifest ??
+      defaultVersion?.manifest;
     const usage = pickResourceText(
-      pack.usage ??
-        this.versions.find((v) => v.id === defaultVersion?.id)?.usage ??
-        defaultVersion?.usage,
+      (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
+        ? manifest.usage
+        : undefined) ?? pack.usage,
       this.zh ? 'zh-CN' : 'en',
     );
     if (usage) {
@@ -4205,8 +4203,7 @@ export class SkillPanel {
                   'packages/' +
                     encodeURIComponent(packageId) +
                     '/versions/' +
-                    encodeURIComponent(versionId) +
-                    '?marketMetadata=true',
+                    encodeURIComponent(versionId),
                   signal,
                   undefined,
                   catalogSession,
@@ -4371,6 +4368,65 @@ export class SkillPanel {
     return data;
   }
 
+  async #freezePrivateSubmission(
+    sub: NonNullable<SkillPanel['privateSubmit']>,
+    file?: File,
+  ) {
+    const desktop = this.desktop;
+    if (sub.busy || this.privateSubmit !== sub || !desktop) return;
+    const previousPackage = sub.targets.length ? sub.packageId : undefined;
+    sub.busy = true;
+    sub.snapshotId = undefined;
+    sub.error = undefined;
+    this.render();
+    try {
+      let manifest;
+      if (file) {
+        if (
+          file.name !== 'auriga-resource.json' ||
+          !file.size ||
+          file.size > 262144
+        )
+          throw new Error('invalidManifest');
+        manifest = new TextDecoder('utf-8', {
+          fatal: true,
+          ignoreBOM: true,
+        }).decode(await file.arrayBuffer());
+      }
+      if (this.privateSubmit !== sub) return;
+      const frozen = await this.#settingsSkillsRequest({
+        action: 'freeze',
+        name: sub.name,
+        enabled: sub.enabled,
+        revision: sub.revision,
+        ...(manifest === undefined ? {} : { manifest }),
+      });
+      if (this.privateSubmit !== sub) return;
+      if (typeof frozen.snapshotId !== 'string')
+        throw new Error('invalidSnapshot');
+      const targets = await desktop.submissionTargets(
+        frozen.snapshotId,
+        this.controller?.signal,
+      );
+      if (this.privateSubmit !== sub) return;
+      sub.targets = targets.items ?? [];
+      sub.packageId =
+        previousPackage === '' ||
+        sub.targets.some((target) => target.id === previousPackage)
+          ? (previousPackage ?? '')
+          : (sub.targets[0]?.id ?? '');
+      sub.snapshotId = frozen.snapshotId;
+    } catch {
+      sub.error = this.text(
+        '无法准备送审。请选择该技能的 auriga-resource.json，核对双语标签和使用说明。技能文件如有改动，请关闭表单后重新打开。',
+        'Could not prepare the submission. Choose this skill’s auriga-resource.json and check its bilingual tags and usage. If the skill files changed, reopen the form.',
+      );
+    } finally {
+      sub.busy = false;
+      if (this.privateSubmit === sub) this.render();
+    }
+  }
+
   #appendPrivateSkillActions(actions: HTMLElement, item: LocalResource) {
     const enabled = item.enabled !== false;
     const editBtn = this.button(this.text('编辑', 'Edit'), () => {
@@ -4411,35 +4467,25 @@ export class SkillPanel {
               name: item.name,
               enabled,
             });
-            const frozen = await this.#settingsSkillsRequest({
-              action: 'freeze',
+            this.privateEditor = undefined;
+            const sub = (this.privateSubmit = {
               name: item.name,
               enabled,
               revision: data.revision,
-            });
-            const targetsRes = this.desktop
-              ? await this.desktop
-                  .submissionTargets(frozen.snapshotId, this.controller?.signal)
-                  .catch(() => ({ items: [] }))
-              : { items: [] };
-            this.privateEditor = undefined;
-            this.privateSubmit = {
-              name: item.name,
-              snapshotId: frozen.snapshotId,
-              targets: targetsRes.items ?? [],
-              packageId: targetsRes.items?.[0]?.id ?? '',
+              targets: [],
+              packageId: '',
               version: '1.0.0',
               license: 'MIT',
               author: '',
               reason: '',
-              tags: { en: '', 'zh-CN': '' },
-              usage: { en: '', 'zh-CN': '' },
-            };
+            });
             this.render();
+            if (typeof data.files?.['auriga-resource.json'] === 'string')
+              await this.#freezePrivateSubmission(sub);
           } catch {
             this.notice = this.text(
-              '冻结私有技能失败，请检查 SKILL.md 格式后重试。',
-              'Failed to freeze private skill for submission.',
+              '无法读取私有技能，请检查 SKILL.md 后重试。',
+              'Could not read the private skill. Check SKILL.md and try again.',
             );
             this.render();
           }
@@ -4627,6 +4673,35 @@ export class SkillPanel {
       ),
     );
     if (sub.error) box.append(element('p', sub.error, 'notice'));
+    const manifestLabel = element('label', undefined, 'resource-field');
+    manifestLabel.append(
+      element(
+        'span',
+        this.text('导入 auriga-resource.json', 'Import auriga-resource.json'),
+      ),
+    );
+    const manifestInput = document.createElement('input');
+    manifestInput.type = 'file';
+    manifestInput.accept = '.json';
+    manifestInput.disabled = !!sub.busy || this.actionsBlocked;
+    manifestInput.onchange = () => {
+      const file = manifestInput.files?.[0];
+      if (file) void this.#freezePrivateSubmission(sub, file);
+    };
+    manifestLabel.append(manifestInput);
+    box.append(manifestLabel);
+    box.append(
+      element(
+        'p',
+        sub.snapshotId
+          ? this.text('已读取发布清单。', 'Release manifest loaded.')
+          : this.text(
+              '请选择发布清单。可让 Agent 使用 Auriga 资源提交技能准备该文件。',
+              'Choose the release manifest. The Auriga resource submission skill can prepare it.',
+            ),
+        'muted',
+      ),
+    );
     const mkInput = (
       label: string,
       val: string,
@@ -4698,67 +4773,20 @@ export class SkillPanel {
         this.text('简述用途与变更', 'Describe purpose and changes'),
       ),
     );
-    for (const locale of ['zh-CN', 'en'] as const) {
-      box.append(
-        mkInput(
-          locale === 'en'
-            ? this.text('英文标签', 'English tags')
-            : this.text('中文标签', 'Chinese tags'),
-          sub.tags[locale],
-          (value) => {
-            sub.tags[locale] = value;
-          },
-          this.text('用逗号分隔，最多 5 个', 'Comma-separated, up to 5'),
-        ),
-      );
-      const label = element('label', undefined, 'resource-field');
-      label.append(
-        element(
-          'span',
-          locale === 'en'
-            ? this.text('英文使用说明', 'English usage instructions')
-            : this.text('中文使用说明', 'Chinese usage instructions'),
-          'muted',
-        ),
-      );
-      const input = document.createElement('textarea');
-      input.rows = 4;
-      input.maxLength = 4096;
-      input.required = true;
-      input.value = sub.usage[locale];
-      input.oninput = () => {
-        sub.usage[locale] = input.value;
-      };
-      label.append(input);
-      box.append(label);
-    }
     const actions = element('div', undefined, 'resource-actions');
     const submitBtn = this.button(
       sub.busy
-        ? this.text('提交中…', 'Submitting…')
+        ? sub.snapshotId
+          ? this.text('提交中…', 'Submitting…')
+          : this.text('读取清单中…', 'Reading manifest…')
         : this.text('确认送审', 'Submit for review'),
       () => {
         void (async () => {
+          if (!sub.snapshotId || sub.busy) return;
           if (!sub.version.trim() || !sub.author.trim() || !sub.reason.trim()) {
             sub.error = this.text(
               '请填写版本号、作者和提交说明。',
               'Version, author, and reason are required.',
-            );
-            this.render();
-            return;
-          }
-          const localizedTags = {
-            en: splitResourceTags(sub.tags.en),
-            'zh-CN': splitResourceTags(sub.tags['zh-CN']),
-          };
-          const usage = {
-            en: sub.usage.en.trim(),
-            'zh-CN': sub.usage['zh-CN'].trim(),
-          };
-          if (!validResourceTags(localizedTags) || !validResourceUsage(usage)) {
-            sub.error = this.text(
-              '请填写中文和英文的标签与使用说明。每种语言填写 1 至 5 个不重复的标签，每个最多 32 字。',
-              'Enter usage instructions and 1–5 distinct tags in each language. Tags can have at most 32 characters.',
             );
             this.render();
             return;
@@ -4770,8 +4798,6 @@ export class SkillPanel {
             await this.desktop!.submitSnapshot(
               {
                 snapshotId: sub.snapshotId,
-                localizedTags,
-                usage,
                 version: sub.version.trim(),
                 license: sub.license.trim() || 'MIT',
                 author: sub.author.trim(),
@@ -4795,7 +4821,7 @@ export class SkillPanel {
           }
         })();
       },
-      !!sub.busy || this.actionsBlocked,
+      !sub.snapshotId || !!sub.busy || this.actionsBlocked,
     );
     const cancelBtn = this.button(this.text('取消', 'Cancel'), () => {
       this.privateSubmit = undefined;

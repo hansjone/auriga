@@ -9,13 +9,13 @@ node scripts/resource-seed/prepare.mjs 'D:\path\to\dsh-memwiki'
 node seed-resources/publish-unified-plugin.mjs ./seed-resources/dsh-memwiki-0.4.0.tgz ./seed-resources/dsh-memwiki.auriga-resource.json
 ```
 
-正式上传同时读取同目录的 `<manifest.json>.market.json`，逐版本提供中英文标签和使用说明。这份元数据与签名清单分别提交。
+每个版本的 `auriga-resource.json` 包含中英文标签和使用说明。平台在发布时签发一份绑定清单与制品摘要的发行声明。
 
 预览使用与发布相同的本地校验，核对原始清单 schema、权限域名与版本范围、tgz 大小与 SHA-256、归档格式及 npm 元数据。包内 `engines.dsh` 如果存在，须与清单的 DSH 范围逐字一致。成功时直接输出原始清单字节，预览无需网络、平台地址或令牌。
 
 ## IP 模式使用浏览器管理台
 
-1. 用作者账号登录 IP 模式的管理入口，打开 `/resources/plugins`，选择本次准备生成的 .tgz。准备脚本把资源名、能力和运行时声明放在包内的 `package/auriga.manifest.json`，管理台读取这些字段并按实际文件计算制品摘要。早期产物需重新运行准备命令。
+1. 用作者账号登录 IP 模式的管理入口，打开 `/resources/plugins`，同时选择本次准备生成的 .tgz 和对应的 `*.auriga-resource.json`。管理台直接读取清单，展示中英文标签和使用说明，并校验包的摘要。早期产物需重新运行准备命令。
 2. 对照同批清单核对介绍、权限和 DSH 兼容范围，确认共享范围，选择「上传并送审」。管理台处理浏览器会话、CSRF 登记及身份再验证。
 3. 两名不同的非作者分别登录同一管理入口，在 `/resources/plugins/review` 核对版本、原始清单和制品摘要，分别记录普通与安全审核。安全审核者须具备当前资格。
 4. 有发布权限的非作者从 `/resources/plugins/published` 打开审核通过的版本，完成身份验证及发布确认。用同批 `checksums.json` 对照管理台详情的清单和制品摘要，从正常市场入口验证安装。

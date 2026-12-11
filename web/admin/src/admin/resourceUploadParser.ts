@@ -1,6 +1,5 @@
 /* global File, TextEncoder, TextDecoder, DecompressionStream */
 import {
-  type ResourceMarketMetadata,
   validResourceTags,
   validResourceUsage,
 } from '../../../shared/src/resource-metadata';
@@ -14,6 +13,7 @@ import {
   packSkillFolder,
   prepareUpload,
   type CatalogKind,
+  type PreparedUpload,
 } from './resourceCatalogUpload';
 import { sha256 } from './resourceHash';
 
@@ -34,7 +34,8 @@ export type Manifest =
 type Entry = { path: string; sizeBytes: number; bytes?: Uint8Array };
 export type ResourceSource = {
   manifest: Manifest;
-  marketMetadata?: ResourceMarketMetadata;
+  hasUploadManifest?: boolean;
+  preparedArchive?: PreparedUpload;
   payload: File;
   skillFiles?: File[];
   embedded: boolean;
@@ -522,6 +523,8 @@ function validatePlugin(entries: Entry[]) {
     fail('pluginPatch', patch);
   return pkg;
 }
+const uploadManifestName = /^(?:.+\.)?auriga-resource\.json$/i;
+
 export async function parseResourceSource(
   files: File[],
   kind: CatalogKind,
@@ -529,8 +532,26 @@ export async function parseResourceSource(
 ): Promise<ResourceSource> {
   let entries: Entry[], payload: File, skillFiles: File[] | undefined;
   const folder = kind === 'skill' && files.some((f) => !!f.webkitRelativePath);
+  const manifests = files.filter(
+    (file) =>
+      uploadManifestName.test(file.name) &&
+      (!folder || file.webkitRelativePath?.split('/').length === 2),
+  );
+  if (manifests.length > 1) fail('selectManifest');
+  const inputManifest = manifests[0];
+  const content = files.filter((file) => file !== inputManifest);
+  let supplied: Manifest | undefined;
+  if (inputManifest) {
+    if (!inputManifest.size || inputManifest.size > 262144)
+      fail('sizeLimit', inputManifest.name);
+    supplied = json(
+      new Uint8Array(await inputManifest.arrayBuffer()),
+      inputManifest.name,
+    ) as Manifest;
+    validateManifest(supplied, kind);
+  }
   if (folder) {
-    const listed = skillEntries(files);
+    const listed = skillEntries(content);
     if (!listed.some((e) => e.path === 'SKILL.md')) fail('missingSkill');
     let total = 0;
     for (const e of listed) {
@@ -565,8 +586,8 @@ export async function parseResourceSource(
     );
     payload = new File([], 'skill.tar.gz');
   } else {
-    if (files.length !== 1) fail('selectOne');
-    payload = files[0]!;
+    if (content.length !== 1) fail('selectOne');
+    payload = content[0]!;
     entries = await archive(payload, kind);
   }
   let embedded: Record<string, unknown> | undefined;
@@ -574,7 +595,7 @@ export async function parseResourceSource(
     (e) =>
       e.path === (kind === 'plugin' ? 'package/' : '') + 'auriga.manifest.json',
   );
-  if (advanced) {
+  if (advanced && !supplied) {
     if (advanced.sizeBytes > 262144) fail('sizeLimit', advanced.path);
     embedded = json(entryBytes(advanced), advanced.path);
   }
@@ -653,7 +674,10 @@ export async function parseResourceSource(
         .normalize('NFC');
       if (seen.has(key)) fail('pathCollision', e.path);
       seen.add(key);
-      if (e.path === 'auriga.manifest.json') continue;
+      if (e.path === 'auriga.manifest.json') {
+        if (supplied && !folder) fail('skillFileInvalid', e.path);
+        continue;
+      }
       if (systemFile(e.path)) fail('systemFile', e.path);
       const slash = e.path.lastIndexOf('/');
       const dot = e.path.lastIndexOf('.');
@@ -716,25 +740,55 @@ export async function parseResourceSource(
       },
     };
   }
-  let marketMetadata: ResourceMarketMetadata | undefined;
-  if (embedded && Object.hasOwn(embedded, 'marketMetadata')) {
-    const market = object(embedded.marketMetadata);
-    if (!validResourceTags(market.localizedTags)) fail('tagsInvalid');
-    if (!validResourceUsage(market.usage)) fail('usageInvalid');
-    marketMetadata = {
-      localizedTags: market.localizedTags,
-      usage: market.usage as BilingualText,
+  if (supplied && inputManifest && !folder) {
+    if (
+      supplied.kind === 'plugin' &&
+      (supplied.version !== pluginVersion ||
+        supplied.plugin.packageName !== pluginPackageName)
+    )
+      fail('pluginMismatch');
+    if (
+      supplied.kind === 'plugin' &&
+      engineRange !== undefined &&
+      supplied.plugin.dshVersionRange !== engineRange
+    )
+      fail('rangeMismatch');
+    if (
+      supplied.kind === 'skill' &&
+      (supplied.name !== base.name ||
+        supplied.description.en !== englishDescription(base.description))
+    )
+      fail('skillManifestMismatch');
+    const expected = await payloadArtifact(payload);
+    if (
+      supplied.artifacts?.length !== 1 ||
+      supplied.artifacts[0]?.digest !== expected.digest ||
+      supplied.artifacts[0]?.sizeBytes !== expected.sizeBytes
+    )
+      fail('artifactMismatch');
+    const preparedArchive = await prepareUpload(
+      inputManifest,
+      [payload],
+      kind,
+      expected.digest,
+    );
+    return {
+      manifest: supplied,
+      hasUploadManifest: true,
+      preparedArchive,
+      payload,
+      embedded: false,
     };
-    delete embedded.marketMetadata;
   }
-  const manifest = (embedded ?? {
-    schemaVersion: 1,
-    kind,
-    ...base,
-    permissions: { tools: [], outboundHosts: [], dataAccess: [] },
-    runtimes: [],
-    signature: { mode: 'detached', algorithm: 'Ed25519' },
-  }) as Manifest;
+  const manifest = (supplied ??
+    embedded ?? {
+      schemaVersion: 1,
+      kind,
+      ...base,
+      permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+      runtimes: [],
+      signature: { mode: 'detached', algorithm: 'Ed25519' },
+    }) as Manifest;
   if (embedded && (manifest.schemaVersion !== 1 || manifest.kind !== kind))
     fail('manifestInvalid');
   // Input widgets need strings even for legacy npm metadata. Preserve long
@@ -804,7 +858,7 @@ export async function parseResourceSource(
     warnings.push('rangeInvalid');
   const source: ResourceSource = {
     manifest,
-    marketMetadata,
+    hasUploadManifest: !!supplied,
     payload,
     skillFiles,
     embedded: !!embedded,
@@ -830,6 +884,8 @@ export function validateManifest(
     'version',
     'displayName',
     'description',
+    'localizedTags',
+    'usage',
     'author',
     'license',
     'permissions',
@@ -853,6 +909,13 @@ export function validateManifest(
       !semver.test(m.version))
   )
     fail('versionInvalid');
+  if (
+    (!preview || m.localizedTags !== undefined) &&
+    !validResourceTags(m.localizedTags)
+  )
+    fail('tagsInvalid');
+  if ((!preview || m.usage !== undefined) && !validResourceUsage(m.usage))
+    fail('usageInvalid');
   if (!preview && !bilingualOk(m.displayName, 128, false))
     fail('metadataInvalid');
   if (!preview && !bilingualOk(m.description, 1024, false))
@@ -867,6 +930,7 @@ export function validateManifest(
     )
       fail('metadataInvalid');
   if (
+    !m.author ||
     Object.keys(m.author).some((k) => k !== 'displayName') ||
     m.signature?.mode !== 'detached' ||
     m.signature.algorithm !== 'Ed25519' ||
@@ -976,13 +1040,15 @@ export function validateManifest(
 export async function finalizeResourceUpload(
   source: ResourceSource,
   manifest = source.manifest,
-  marketMetadata = source.marketMetadata,
 ) {
+  if (source.preparedArchive) {
+    return {
+      ...source.preparedArchive,
+      metadata: { ...source.preparedArchive.metadata },
+    };
+  }
   const m = JSON.parse(JSON.stringify(manifest)) as Manifest;
   validateManifest(m, source.manifest.kind);
-  if (!marketMetadata || !validResourceTags(marketMetadata.localizedTags))
-    fail('tagsInvalid');
-  if (!validResourceUsage(marketMetadata.usage)) fail('usageInvalid');
   if (
     m.kind === 'plugin' &&
     (m.version !== source.pluginVersion ||
@@ -1002,7 +1068,7 @@ export async function finalizeResourceUpload(
     'auriga-resource.json',
     { type: 'application/json' },
   );
-  return prepareUpload(file, [payload], m.kind, marketMetadata);
+  return prepareUpload(file, [payload], m.kind, m.artifacts[0]!.digest);
 }
 async function snapshotPayload(source: ResourceSource, m: Manifest) {
   let payload = source.payload;

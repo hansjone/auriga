@@ -1,5 +1,8 @@
 /* global File, TextEncoder, TextDecoder, CompressionStream, ReadableStream, BufferSource */
-import type { ResourceMarketMetadata } from '../../../shared/src/resource-metadata';
+import {
+  validResourceTags,
+  validResourceUsage,
+} from '../../../shared/src/resource-metadata';
 import type { components } from '../../../shared/src/generated/resource';
 import { sha256 } from './resourceHash';
 
@@ -13,11 +16,7 @@ export type PreparedUpload = {
 };
 const encoder = new TextEncoder();
 const invalid = () => new Error('Invalid resource upload');
-export async function prepareFolderUpload(
-  template: File,
-  payload: File,
-  marketMetadata: ResourceMarketMetadata,
-) {
+export async function prepareFolderUpload(template: File, payload: File) {
   if (!template.size || template.size > 262144) throw invalid();
   const manifest: Manifest = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(
@@ -41,13 +40,13 @@ export async function prepareFolderUpload(
     'auriga-resource.json',
     { type: 'application/json' },
   );
-  return prepareUpload(file, [payload], 'skill', marketMetadata);
+  return prepareUpload(file, [payload], 'skill', manifest.artifacts[0]!.digest);
 }
 export async function prepareUpload(
   file: File,
   artifacts: File[],
   kind: CatalogKind,
-  marketMetadata: ResourceMarketMetadata,
+  payloadDigest?: string,
 ): Promise<PreparedUpload> {
   if (!file.size || file.size > 262144 || artifacts.length !== 1)
     throw invalid();
@@ -59,6 +58,8 @@ export async function prepareUpload(
     !manifest ||
     manifest.schemaVersion !== 1 ||
     manifest.kind !== kind ||
+    !validResourceTags(manifest.localizedTags) ||
+    !validResourceUsage(manifest.usage) ||
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.name) ||
     manifest.name.length > 64 ||
     !manifest.version ||
@@ -81,7 +82,7 @@ export async function prepareUpload(
     payload.size > (kind === 'plugin' ? 512 : 5) * 1024 * 1024 ||
     artifact.sizeBytes !== payload.size ||
     (kind === 'plugin' && !payload.name.toLowerCase().endsWith('.tgz')) ||
-    artifact.digest !== 'sha256:' + (await sha256(payload))
+    artifact.digest !== (payloadDigest ?? 'sha256:' + (await sha256(payload)))
   )
     throw invalid();
   return {
@@ -89,7 +90,6 @@ export async function prepareUpload(
     file,
     artifacts: [...artifacts],
     metadata: {
-      ...marketMetadata,
       version: manifest.version,
       expectedDigest: 'sha256:' + (await sha256(file)),
     },

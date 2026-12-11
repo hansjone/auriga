@@ -454,8 +454,8 @@ test('new receiver without durable native session cannot publish a binding or AC
 
 test('fast reply before open response defers unknown mapping, then reaches the original source on retry', async (t) => {
   // Each pull below is an awaited delivery/ACK barrier, so do not race it
-  // against the production interval's in-flight pull.
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  // against the production timer's in-flight pull.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   syncBuiltinESMExports();
   t.after(() => {
     t.mock.timers.reset();
@@ -577,9 +577,9 @@ test('lost open response persists source intent across restart and same-key retr
 });
 
 test('aborted or abandoned open and a new-key retry do not block first messages from the same peer or a third peer', async (t) => {
-  // This case pulls explicitly; a concurrent interval pull makes poll() return
+  // This case pulls explicitly; a concurrent scheduled pull makes poll() return
   // before that in-flight delivery/ACK finishes. Keep its scheduler controlled.
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   syncBuiltinESMExports();
   t.after(() => {
     t.mock.timers.reset();

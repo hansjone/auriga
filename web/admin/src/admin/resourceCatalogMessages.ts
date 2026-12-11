@@ -65,13 +65,13 @@ export const catalogMessages = {
     uploadAction: '上传{kind}',
     uploadTitle: '上传{kind}',
     uploadPluginHint:
-      '选择插件包，自动读取名称、版本和介绍；确认权限后即可上传。',
+      '选中插件 .tgz 和同一版本的 auriga-resource.json，管理台会读取清单中的中英文标签和使用说明。',
     uploadSkillHint:
-      '选择技能文件夹，自动读取 SKILL.md；也可选择符合现有限制的 .tgz 或 .tar.gz。',
-    choosePlugin: '选择 .tgz',
-    chooseArchive: '选择压缩包',
-    dropPlugin: '或将 .tgz 拖到这里',
-    skillFilesHint: '文件夹根目录需要 SKILL.md，仅支持文本资料。',
+      '选择含 SKILL.md 和 auriga-resource.json 的技能文件夹，或同时选择压缩包和清单。',
+    choosePlugin: '选择插件包和清单',
+    chooseArchive: '选择压缩包和清单',
+    dropPlugin: '也可以将插件包和清单一起拖到这里',
+    skillFilesHint: '文件夹根目录需要 SKILL.md 和 auriga-resource.json。',
     description: '介绍',
     displayNameEn: '英文展示名',
     displayNameZh: '中文展示名',
@@ -205,11 +205,8 @@ export const catalogMessages = {
     usageZh: '中文使用说明',
     usageEn: '英文使用说明',
     parse_tagsInvalid:
-      '请分别填写 1 至 5 个不重复的中文和英文标签，每个标签最多 32 字。',
-    parse_usageInvalid: '请填写中文和英文使用说明，每种语言最多 4096 字。',
-    preview_tagsInvalid: '清单中的中英文标签格式无效。',
-    preview_usageInvalid: '清单中的中英文使用说明格式无效。',
-    functionalTagsHint: '用逗号分隔，每种语言最多 5 个标签。',
+      '清单中的中文和英文标签各须有 1 至 5 个，同一种语言内不得重复，每个标签最多 32 字。',
+    parse_usageInvalid: '清单须含有效的中英文使用说明，每种语言最多 4096 字。',
     visibilityHint: '已有同名资源沿用原可见范围；此项仅在首次创建时生效。',
     pluginVersionHint: '版本来自包内 package.json；更新版本请重新打包。',
     permissionsHint:
@@ -262,7 +259,11 @@ export const catalogMessages = {
       '压缩包含链接、特殊文件或可执行的技能文件，请重新打包。',
     parse_archiveInvalid: '压缩包损坏、校验失败或内容不完整，请重新打包。',
     parse_folderInvalid: '文件夹结构不完整，请重新选择整个技能文件夹。',
-    parse_selectOne: '请一次选择一个压缩包。',
+    parse_selectOne: '请一次选择一个压缩包和对应的清单。',
+    parse_selectManifest: '请提供一份与当前资源对应的 auriga-resource.json。',
+    parse_artifactMismatch:
+      '压缩包的大小或摘要与清单不一致，请选择同一次打包生成的文件。',
+    parse_skillManifestMismatch: 'SKILL.md 的名称或英文介绍与清单不一致。',
     parse_pluginScripts: '插件包不能含安装或构建脚本：{path}',
     parse_pluginBuild: '插件包不能含本地构建声明：{path}',
     parse_pluginDependencies:
@@ -529,14 +530,14 @@ export const catalogMessages = {
     uploadAction: 'Upload {kind}',
     uploadTitle: 'Upload {kind}',
     uploadPluginHint:
-      'Choose a plugin package to read its name, version and description, then confirm its permissions.',
+      'Choose the plugin .tgz and its auriga-resource.json to read the bilingual tags and usage instructions.',
     uploadSkillHint:
-      'Choose a skill folder or a supported .tgz / .tar.gz archive to read SKILL.md.',
-    choosePlugin: 'Choose .tgz',
-    chooseArchive: 'Choose archive',
-    dropPlugin: 'or drop a .tgz here',
+      'Choose a folder with SKILL.md and auriga-resource.json, or choose an archive and its manifest together.',
+    choosePlugin: 'Choose plugin archive and manifest',
+    chooseArchive: 'Choose archive and manifest',
+    dropPlugin: 'or drop the plugin archive and manifest here',
     skillFilesHint:
-      'The folder needs a root SKILL.md and text attachments only.',
+      'The folder needs SKILL.md and auriga-resource.json at its root.',
     description: 'Description',
     displayNameEn: 'Display name (EN)',
     displayNameZh: 'Display name (ZH)',
@@ -677,14 +678,9 @@ export const catalogMessages = {
     usageZh: 'Chinese usage instructions',
     usageEn: 'English usage instructions',
     parse_tagsInvalid:
-      'Enter 1–5 distinct tags per language with at most 32 characters each.',
+      'The manifest must contain 1–5 distinct tags per language, with up to 32 characters per tag.',
     parse_usageInvalid:
-      'Enter usage instructions in both languages, up to 4096 characters each.',
-    preview_tagsInvalid: 'The manifest contains invalid bilingual tags.',
-    preview_usageInvalid:
-      'The manifest contains invalid bilingual usage instructions.',
-    functionalTagsHint:
-      'Separate tags with commas. Enter up to five per language.',
+      'The manifest must contain usage instructions in both languages, with up to 4096 characters each.',
     visibilityHint:
       'Existing packages keep their visibility. This choice applies only to new packages.',
     pluginVersionHint:
@@ -745,7 +741,12 @@ export const catalogMessages = {
     parse_archiveInvalid:
       'Archive is corrupt, truncated or failed checksum validation.',
     parse_folderInvalid: 'Choose the complete skill folder again.',
-    parse_selectOne: 'Choose one archive at a time.',
+    parse_selectOne: 'Choose one archive and its manifest at a time.',
+    parse_selectManifest: 'Provide one auriga-resource.json for this resource.',
+    parse_artifactMismatch:
+      'The archive size or digest differs from the manifest. Choose files from the same build.',
+    parse_skillManifestMismatch:
+      'The name or English description in SKILL.md differs from the manifest.',
     parse_pluginScripts:
       'Installation or build scripts are not allowed: {path}',
     parse_pluginBuild: 'Native build declarations are not allowed: {path}',

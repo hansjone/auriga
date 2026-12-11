@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { catalogFixture } from './catalog-fixture.js';
 import { catalogService } from './broker-fixture.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
@@ -9,18 +11,41 @@ const localizedMetadata = {
   localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
   usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
 };
+function preparedPluginFixture(t) {
+  const fixture = catalogFixture(t, undefined, { kind: 'plugin' });
+  return {
+    ...fixture,
+    manifest: { ...fixture.manifest, ...localizedMetadata },
+  };
+}
+
 test('submission uploads the exact frozen private snapshot and its declarations, independent of later local edits', async (t) => {
   const f = catalogFixture(t),
     privateSkills = createPrivateSkills({ home: f.home });
   const source =
     '---\nname: example\ndescription: "Public fixture"\n---\nBEFORE FREEZE';
-  let row = await privateSkills.create(source);
+  await privateSkills.create(source);
+  const manifestFile = join(
+    f.home,
+    'skills',
+    'example',
+    'auriga-resource.json',
+  );
+  await writeFile(manifestFile, JSON.stringify(localizedMetadata));
+  let row = await privateSkills.read('example', true);
   const frozen = await privateSkills.change({ ...row, action: 'freeze' });
   await privateSkills.change({
     ...row,
     action: 'edit',
     source: source.replace('BEFORE FREEZE', 'LATER PRIVATE EDIT'),
   });
+  await writeFile(
+    manifestFile,
+    JSON.stringify({
+      ...localizedMetadata,
+      usage: { en: 'Later private instructions.', 'zh-CN': '后续私有说明。' },
+    }),
+  );
   const requests = [];
   let manifestDigest, uploadedManifest;
   const pack = {
@@ -60,10 +85,12 @@ test('submission uploads the exact frozen private snapshot and its declarations,
       manifestDigest = sha(bytes);
       uploadedManifest = manifest;
       assert.equal(metadata.expectedDigest, manifestDigest);
-      assert.equal(manifest.localizedTags, undefined);
-      assert.equal(manifest.usage, undefined);
-      assert.deepEqual(metadata.localizedTags, localizedMetadata.localizedTags);
-      assert.deepEqual(metadata.usage, localizedMetadata.usage);
+      assert.deepEqual(manifest.localizedTags, localizedMetadata.localizedTags);
+      assert.deepEqual(manifest.usage, localizedMetadata.usage);
+      assert.deepEqual(metadata, {
+        version: '1.0.0',
+        expectedDigest: manifestDigest,
+      });
       assert.deepEqual(manifest.permissions, {
         tools: ['terminal.run'],
         outboundHosts: ['example.com'],
@@ -74,6 +101,7 @@ test('submission uploads the exact frozen private snapshot and its declarations,
         ),
         files = unpackSkill(archive, manifest);
       assert.match(files['SKILL.md'].toString(), /BEFORE FREEZE/);
+      assert.equal(files['auriga-resource.json'], undefined);
       assert.doesNotMatch(files['SKILL.md'].toString(), /LATER PRIVATE/);
       assert.equal(manifest.artifacts[0].digest, sha(archive));
       return Response.json(
@@ -120,7 +148,6 @@ test('submission uploads the exact frozen private snapshot and its declarations,
   assert.equal((await s.targets(frozen.snapshotId)).items.length, 1);
   const input = {
     snapshotId: frozen.snapshotId,
-    ...localizedMetadata,
     version: '1.0.0',
     license: 'MIT',
     author: 'Example',
@@ -154,7 +181,7 @@ test('submission uploads the exact frozen private snapshot and its declarations,
 });
 
 test('prepared plugin submission replays attach with its initial ETag and fresh upload refs', async (t) => {
-  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const f = preparedPluginFixture(t);
   const base = '/api/resource/v1/catalog/packages/' + f.packageId;
   const pack = {
     id: f.packageId,
@@ -193,7 +220,6 @@ test('prepared plugin submission replays attach with its initial ETag and fresh 
           {
             version: f.manifest.version,
             expectedDigest: version.digest,
-            ...localizedMetadata,
           },
         );
         assert.deepEqual(
@@ -228,7 +254,6 @@ test('prepared plugin submission replays attach with its initial ETag and fresh 
   });
   const input = {
     manifest: f.manifest,
-    ...localizedMetadata,
     archive: f.archive,
     packageId: f.packageId,
     key: 'attach',
@@ -263,7 +288,7 @@ test('prepared plugin submission replays attach with its initial ETag and fresh 
 });
 
 test('prepared submission fences a device generation change during broker staging', async (t) => {
-  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const f = preparedPluginFixture(t);
   let generation = 1;
   f.runtime.catalogGeneration = () => generation;
   const calls = [];
@@ -295,7 +320,6 @@ test('prepared submission fences a device generation change during broker stagin
   await assert.rejects(
     s.submitPrepared({
       manifest: f.manifest,
-      ...localizedMetadata,
       archive: f.archive,
       key: 'new',
       reason: 'review',
@@ -313,7 +337,7 @@ for (const loseDuring of [
   test(
     'prepared submission stops when trusted execution ends at ' + loseDuring,
     async (t) => {
-      const f = catalogFixture(t, undefined, { kind: 'plugin' });
+      const f = preparedPluginFixture(t);
       const requests = [];
       let active = loseDuring !== 'queue entry';
       const s = catalogService({
@@ -351,7 +375,6 @@ for (const loseDuring of [
         s.submitPrepared(
           {
             manifest: f.manifest,
-            ...localizedMetadata,
             archive: f.archive,
             key: 'cancelled',
             reason: 'review',
@@ -380,7 +403,7 @@ for (const loseDuring of [
 }
 
 test('new package upload refreshes its verified package after a definite 412', async (t) => {
-  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const f = preparedPluginFixture(t);
   const base = '/api/resource/v1/catalog/packages';
   const packagePath = base + '/' + f.packageId;
   const pack = {
@@ -429,7 +452,6 @@ test('new package upload refreshes its verified package after a definite 412', a
   });
   const input = {
     manifest: f.manifest,
-    ...localizedMetadata,
     archive: f.archive,
     key: 'fresh',
     reason: 'review',
@@ -454,7 +476,7 @@ test('prepared submission rejects missing, non-payload or conflicting payload di
     'upload-role',
     'submit-conflict',
   ]) {
-    const f = catalogFixture(t, undefined, { kind: 'plugin' });
+    const f = preparedPluginFixture(t);
     const base = '/api/resource/v1/catalog/packages';
     const pack = {
       id: f.packageId,
@@ -524,7 +546,6 @@ test('prepared submission rejects missing, non-payload or conflicting payload di
     await assert.rejects(
       s.submitPrepared({
         manifest: f.manifest,
-        ...localizedMetadata,
         archive: f.archive,
         key: 'bad-' + mode,
         reason: 'review',

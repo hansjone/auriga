@@ -25,6 +25,8 @@ type ShellAuthresourcePackageSchemaJsonDefsSkillManifest struct {
 	Version              string                                                        `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
 	DisplayName          *ShellAuthresourcePackageSchemaJsonDefsBilingualName          `json:"displayName,omitempty"`
 	Description          ShellAuthresourcePackageSchemaJsonDefsManifestDescription     `json:"description"`
+	LocalizedTags        *ShellAuthresourcePackageSchemaJsonDefsBilingualTags          `json:"localizedTags,omitempty"`
+	Usage                *ShellAuthresourcePackageSchemaJsonDefsBilingualUsage         `json:"usage,omitempty"`
 	Author               ShellAuthresourcePackageSchemaJsonDefsPluginManifestAuthor    `json:"author"`
 	License              string                                                        `json:"license"`
 	Permissions          ShellAuthresourcePackageSchemaJsonDefsPermissions             `json:"permissions"`
@@ -193,6 +195,70 @@ func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetDescriptionOk()
 // SetDescription sets field value
 func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetDescription(v ShellAuthresourcePackageSchemaJsonDefsManifestDescription) {
 	o.Description = v
+}
+
+// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetLocalizedTags() ShellAuthresourcePackageSchemaJsonDefsBilingualTags {
+	if o == nil || IsNil(o.LocalizedTags) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualTags
+		return ret
+	}
+	return *o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetLocalizedTagsOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualTags, bool) {
+	if o == nil || IsNil(o.LocalizedTags) {
+		return nil, false
+	}
+	return o.LocalizedTags, true
+}
+
+// HasLocalizedTags returns a boolean if a field has been set.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) HasLocalizedTags() bool {
+	if o != nil && !IsNil(o.LocalizedTags) {
+		return true
+	}
+
+	return false
+}
+
+// SetLocalizedTags gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualTags and assigns it to the LocalizedTags field.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetLocalizedTags(v ShellAuthresourcePackageSchemaJsonDefsBilingualTags) {
+	o.LocalizedTags = &v
+}
+
+// GetUsage returns the Usage field value if set, zero value otherwise.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetUsage() ShellAuthresourcePackageSchemaJsonDefsBilingualUsage {
+	if o == nil || IsNil(o.Usage) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualUsage
+		return ret
+	}
+	return *o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) GetUsageOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualUsage, bool) {
+	if o == nil || IsNil(o.Usage) {
+		return nil, false
+	}
+	return o.Usage, true
+}
+
+// HasUsage returns a boolean if a field has been set.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) HasUsage() bool {
+	if o != nil && !IsNil(o.Usage) {
+		return true
+	}
+
+	return false
+}
+
+// SetUsage gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualUsage and assigns it to the Usage field.
+func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) SetUsage(v ShellAuthresourcePackageSchemaJsonDefsBilingualUsage) {
+	o.Usage = &v
 }
 
 // GetAuthor returns the Author field value
@@ -404,6 +470,12 @@ func (o ShellAuthresourcePackageSchemaJsonDefsSkillManifest) ToMap() (map[string
 		toSerialize["displayName"] = o.DisplayName
 	}
 	toSerialize["description"] = o.Description
+	if !IsNil(o.LocalizedTags) {
+		toSerialize["localizedTags"] = o.LocalizedTags
+	}
+	if !IsNil(o.Usage) {
+		toSerialize["usage"] = o.Usage
+	}
 	toSerialize["author"] = o.Author
 	toSerialize["license"] = o.License
 	toSerialize["permissions"] = o.Permissions
@@ -471,6 +543,8 @@ func (o *ShellAuthresourcePackageSchemaJsonDefsSkillManifest) UnmarshalJSON(data
 		delete(additionalProperties, "version")
 		delete(additionalProperties, "displayName")
 		delete(additionalProperties, "description")
+		delete(additionalProperties, "localizedTags")
+		delete(additionalProperties, "usage")
 		delete(additionalProperties, "author")
 		delete(additionalProperties, "license")
 		delete(additionalProperties, "permissions")

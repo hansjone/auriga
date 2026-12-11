@@ -689,9 +689,20 @@ it.each(['plugin', 'skill'] as const)(
           }
         : v.manifest;
     draft.manifest = manifest;
-    const editable = manifest as uploadHelpers.Manifest;
+    const editable = {
+      ...manifest,
+      localizedTags: {
+        en: ['Operations', 'Networking'],
+        'zh-CN': ['运维', '网络'],
+      },
+      usage: {
+        en: 'Open the page and run the check.',
+        'zh-CN': '打开页面并运行检查。',
+      },
+    } as uploadHelpers.Manifest;
     vi.spyOn(uploadHelpers, 'parseResourceSource').mockResolvedValue({
       manifest: editable,
+      hasUploadManifest: true,
       payload,
       embedded: false,
     });
@@ -702,14 +713,6 @@ it.each(['plugin', 'skill'] as const)(
       metadata: {
         version: '1.0.0',
         expectedDigest: v.digest,
-        localizedTags: {
-          en: ['Operations', 'Networking'],
-          'zh-CN': ['运维', '网络'],
-        },
-        usage: {
-          en: 'Open the page and run the check.',
-          'zh-CN': '打开页面并运行检查。',
-        },
       },
     });
     const view = setup('directory');
@@ -732,31 +735,24 @@ it.each(['plugin', 'skill'] as const)(
         .value,
     ).toBe(manifest.version);
     if (kind === 'plugin') expect(view.text()).toContain('@example/sample');
-    await view.get('[data-testid="upload-tags-zh-CN"]').setValue('运维，网络');
-    await view
-      .get('[data-testid="upload-tags-en"]')
-      .setValue('Operations, Networking');
-    await view
-      .get('[data-testid="upload-usage-zh-CN"]')
-      .setValue('打开页面并运行检查。');
-    await view
-      .get('[data-testid="upload-usage-en"]')
-      .setValue('Open the page and run the check.');
+    for (const [field, expected] of [
+      ['tags-zh-CN', '运维，网络'],
+      ['tags-en', 'Operations, Networking'],
+      ['usage-zh-CN', '打开页面并运行检查。'],
+      ['usage-en', 'Open the page and run the check.'],
+    ]) {
+      const input = view.get('[data-testid="upload-' + field + '"]');
+      expect(input.attributes('readonly')).toBeDefined();
+      expect(input.element).toHaveProperty('value', expected);
+    }
     await view.get('[data-testid="permissions-confirm"]').setValue(true);
     await view.get('[data-testid="catalog-upload"]').trigger('submit');
     await flushPromises();
     expect(uploadHelpers.finalizeResourceUpload).toHaveBeenCalledWith(
       expect.anything(),
-      expect.anything(),
       expect.objectContaining({
-        localizedTags: {
-          en: ['Operations', 'Networking'],
-          'zh-CN': ['运维', '网络'],
-        },
-        usage: {
-          en: 'Open the page and run the check.',
-          'zh-CN': '打开页面并运行检查。',
-        },
+        localizedTags: editable.localizedTags,
+        usage: editable.usage,
       }),
     );
     expect(create).toHaveBeenCalledWith(
@@ -838,6 +834,7 @@ it('continues a definitely rejected submission from the saved version details wi
   const editable = v.manifest as uploadHelpers.Manifest;
   vi.spyOn(uploadHelpers, 'parseResourceSource').mockResolvedValue({
     manifest: editable,
+    hasUploadManifest: true,
     payload: file,
     embedded: false,
   });
@@ -848,8 +845,6 @@ it('continues a definitely rejected submission from the saved version details wi
     metadata: {
       version: v.version,
       expectedDigest: v.digest,
-      localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
-      usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
     },
   });
   const view = setup('directory');

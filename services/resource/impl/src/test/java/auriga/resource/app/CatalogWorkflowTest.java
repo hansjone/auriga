@@ -1490,8 +1490,12 @@ class CatalogWorkflowTest {
   }
 
   JsonNode create() {
+    return create(actor(AUTHOR));
+  }
+
+  private JsonNode create(AurigaPrincipal author) {
     return catalog.create(
-        actor(AUTHOR),
+        author,
         JSON.createObjectNode()
             .put("kind", "skill")
             .put("name", "skill-" + key())
@@ -1547,7 +1551,7 @@ class CatalogWorkflowTest {
                   jdbc.update(
                       """
                       UPDATE resource.catalog_version
-                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段')), market_metadata='{}'::jsonb
+                      SET manifest=jsonb_set(manifest - 'localizedTags' - 'usage', '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段'))
                       WHERE tenant_id=? AND id IN (?,?)
                       """,
                       search,
@@ -1650,9 +1654,9 @@ class CatalogWorkflowTest {
               ((ObjectNode) manifest.path("artifacts").get(0))
                   .put("digest", CatalogManifest.digest(payload))
                   .put("sizeBytes", payload.length);
+              manifest.remove(missing);
               byte[] raw = JSON.writeValueAsBytes(manifest);
               var metadata = uploadMetadata(raw, "1.1.0");
-              metadata.remove(missing);
               var error =
                   assertThrows(
                       AurigaException.class,
@@ -1683,8 +1687,10 @@ class CatalogWorkflowTest {
           var pending = submit(matching);
           assertFalse(pending.path("version").has("usage"));
           var reviewer = catalog.reviewDetail(actor(GENERAL), uuid(pending, "reviewId"));
-          assertEquals("用作示例。", reviewer.path("version").path("usage").path("zh-CN").asString());
-          assertTrue(reviewer.path("version").path("localizedTags").isObject());
+          var reviewedManifest = reviewer.path("version").path("manifest");
+          assertEquals("用作示例。", reviewedManifest.path("usage").path("zh-CN").asString());
+          assertEquals(
+              "中文-" + tag, reviewedManifest.path("localizedTags").path("zh-CN").get(0).asString());
           publish(matching, decide(pending, GENERAL, "general"));
           approvePublish(other);
           var result =
@@ -1700,33 +1706,21 @@ class CatalogWorkflowTest {
                   "name",
                   false,
                   "中文-" + tag,
-                  "zh-CN",
-                  true);
+                  "zh-CN");
           assertEquals(1, result.path("total").asInt());
           assertEquals(matching.pkg, uuid(result.path("items").get(0), "id"));
           assertTrue(result.path("tagOptions").path("en").toString().contains(tag + "-other"));
           assertFalse(result.path("items").get(0).has("usage"));
-          var detail = catalog.detail(actor(GENERAL), matching.pkg, matching.version, false, true);
-          assertEquals("用作示例。", detail.path("usage").path("zh-CN").asString());
-          assertFalse(detail.path("manifest").has("localizedTags"));
-          assertFalse(detail.path("manifest").has("usage"));
-          var legacy =
-              catalog.list(
-                  actor(GENERAL),
-                  null,
-                  "skill",
-                  1,
-                  null,
-                  null,
-                  1,
-                  null,
-                  "name",
-                  false,
-                  "中文-" + tag);
-          assertFalse(legacy.has("tagOptions"));
-          assertFalse(legacy.path("items").get(0).has("localizedTags"));
-          assertFalse(
-              catalog.detail(actor(GENERAL), matching.pkg, matching.version, false).has("usage"));
+          assertEquals(
+              "中文-" + tag,
+              result.path("items").get(0).path("localizedTags").path("zh-CN").get(0).asString());
+          var detail = catalog.detail(actor(GENERAL), matching.pkg, matching.version, false);
+          assertFalse(detail.has("usage"));
+          assertFalse(detail.has("localizedTags"));
+          assertEquals(reviewedManifest, detail.path("manifest"));
+          var pack = catalog.packageDetail(actor(GENERAL), matching.pkg);
+          assertEquals(reviewedManifest.path("usage"), pack.path("usage"));
+          assertEquals(reviewedManifest.path("localizedTags"), pack.path("localizedTags"));
           var wrongLanguage =
               catalog.list(
                   actor(GENERAL),
@@ -1740,9 +1734,47 @@ class CatalogWorkflowTest {
                   "name",
                   false,
                   "中文-" + tag,
-                  "en",
-                  true);
+                  "en");
           assertEquals(0, wrongLanguage.path("total").asInt());
+          return null;
+        });
+  }
+
+  @Test
+  void catalogWithoutVisibleLabelsOmitsTagOptions() throws Exception {
+    UUID tenant = UUID.randomUUID();
+    TenantContext.call(
+        tenant,
+        () -> {
+          var author = actor(AUTHOR, tenant);
+          var empty = catalog.list(author, null, "plugin", 1, null, null, 1, null, null);
+          assertTrue(empty.path("items").isEmpty());
+          assertEquals(0, empty.path("total").asInt());
+          assertFalse(empty.has("tagOptions"));
+
+          var fixture = upload(author, false, "plugin");
+          var manifest = (ObjectNode) JSON.readTree(fixture.manifest);
+          manifest.remove(List.of("localizedTags", "usage"));
+          byte[] raw = JSON.writeValueAsBytes(manifest);
+          tx.write(
+              () ->
+                  jdbc.update(
+                      """
+                      UPDATE resource.catalog_version
+                      SET manifest=CAST(? AS jsonb), manifest_bytes=?, digest=?
+                      WHERE tenant_id=? AND id=?
+                      """,
+                      manifest.toString(),
+                      raw,
+                      CatalogManifest.digest(raw),
+                      tenant,
+                      fixture.version));
+
+          var historical = catalog.list(author, null, "plugin", 1, null, null, 1, null, null);
+          assertEquals(1, historical.path("total").asInt());
+          assertEquals(fixture.pkg, uuid(historical.path("items").get(0), "id"));
+          assertFalse(historical.path("items").get(0).has("localizedTags"));
+          assertFalse(historical.has("tagOptions"));
           return null;
         });
   }
@@ -1822,8 +1854,7 @@ class CatalogWorkflowTest {
                     .param("page", String.valueOf(page))
                     .param("sort", "name")
                     .param("search", search)
-                    .param("tag", tag)
-                    .param("marketMetadata", "true"))
+                    .param("tag", tag))
             .andReturn()
             .getResponse();
     assertEquals(200, response.getStatus());
@@ -1850,12 +1881,13 @@ class CatalogWorkflowTest {
           ((ObjectNode) manifest.path("artifacts").get(0))
               .put("digest", CatalogManifest.digest(payload))
               .put("sizeBytes", payload.length);
+          putBilingualMarketFields(manifest, "owner-draft-tag");
           var raw = manifest.toString().getBytes(StandardCharsets.UTF_8);
           var draft =
               catalog.upload(
                   actor(AUTHOR),
                   release.pkg,
-                  uploadMetadata(raw, "1.1.0", "owner-draft-tag"),
+                  uploadMetadata(raw, "1.1.0"),
                   raw,
                   List.of(new ByteArrayInputStream(payload)),
                   key(),
@@ -2009,20 +2041,21 @@ class CatalogWorkflowTest {
     return etag;
   }
 
-  private static ObjectNode uploadMetadata(byte[] raw, String version, String... tags) {
-    var metadata =
-        JSON.createObjectNode()
-            .put("version", version)
-            .put("expectedDigest", CatalogManifest.digest(raw));
-    var localizedTags = metadata.putObject("localizedTags");
+  private static ObjectNode uploadMetadata(byte[] raw, String version) {
+    return JSON.createObjectNode()
+        .put("version", version)
+        .put("expectedDigest", CatalogManifest.digest(raw));
+  }
+
+  private static void putBilingualMarketFields(ObjectNode manifest, String... tags) {
+    var localizedTags = manifest.putObject("localizedTags");
     var english = localizedTags.putArray("en");
     var chinese = localizedTags.putArray("zh-CN");
     for (String tag : tags.length == 0 ? new String[] {"Example"} : tags) {
       english.add(tag);
       chinese.add("中文-" + tag);
     }
-    metadata.putObject("usage").put("en", "Use as an example.").put("zh-CN", "用作示例。");
-    return metadata;
+    manifest.putObject("usage").put("en", "Use as an example.").put("zh-CN", "用作示例。");
   }
 
   Upload upload(boolean command) throws Exception {
@@ -2030,11 +2063,16 @@ class CatalogWorkflowTest {
   }
 
   Upload upload(boolean command, String kind, String... tags) throws Exception {
+    return upload(actor(AUTHOR), command, kind, tags);
+  }
+
+  private Upload upload(AurigaPrincipal author, boolean command, String kind, String... tags)
+      throws Exception {
     JsonNode p =
         kind.equals("skill")
-            ? create()
+            ? create(author)
             : catalog.create(
-                actor(AUTHOR),
+                author,
                 JSON.createObjectNode()
                     .put("kind", "plugin")
                     .put("name", "plugin-" + key())
@@ -2107,13 +2145,14 @@ class CatalogWorkflowTest {
       var artifact = (ObjectNode) manifest.path("artifacts").get(0);
       artifact.put("digest", CatalogManifest.digest(bytes)).put("sizeBytes", bytes.length);
     }
+    putBilingualMarketFields(manifest, tags);
     byte[] raw = (" \n" + manifest + "\n").getBytes(StandardCharsets.UTF_8);
     UUID id = UUID.fromString(p.path("id").asString());
     var value =
         catalog.upload(
-            actor(AUTHOR),
+            author,
             id,
-            uploadMetadata(raw, "1.0.0", tags),
+            uploadMetadata(raw, "1.0.0"),
             raw,
             List.of(new ByteArrayInputStream(bytes)),
             key(),

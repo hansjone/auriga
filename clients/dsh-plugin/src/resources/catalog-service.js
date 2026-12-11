@@ -39,6 +39,10 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSkills, sha } from './desktop-skills.js';
 import { packSkill } from './skill-package.js';
+import {
+  readSubmissionMarket,
+  submissionManifestName,
+} from './submission-manifest.js';
 import { canonicalize, parseStrictJson } from './json.js';
 import { schemaValid, requireSchema } from './schema.js';
 import { readResourceRoots, refuse, uuid } from './trust.js';
@@ -1274,7 +1278,7 @@ export function catalogService(options) {
   }
   /** @type {Map<string,{fingerprint:string,etag?:string,retryPackageId?:string,expires:number}>} */
   const submissions = new Map();
-  /** @typedef {{manifest:any,localizedTags:any,usage:any,archive:Uint8Array,reason:string,key:string,packageId?:string,changeNotes?:string}} PreparedSubmission */
+  /** @typedef {{manifest:any,archive:Uint8Array,reason:string,key:string,packageId?:string,changeNotes?:string}} PreparedSubmission */
   /** @template T @param {'package'|'upload'|'submit'} stage @param {()=>Promise<T>} action */
   async function submissionStage(stage, action) {
     try {
@@ -1308,8 +1312,8 @@ export function catalogService(options) {
       (input.packageId !== undefined && !uuid(input.packageId)) ||
       !(input.archive instanceof Uint8Array) ||
       !['skill', 'plugin'].includes(input.manifest?.kind) ||
-      !schemaValid('package', 'BilingualTags', input.localizedTags) ||
-      !schemaValid('package', 'BilingualUsage', input.usage) ||
+      !schemaValid('package', 'BilingualTags', input.manifest.localizedTags) ||
+      !schemaValid('package', 'BilingualUsage', input.manifest.usage) ||
       !schemaValid('package', 'Manifest', input.manifest)
     )
       refuse('common.validation_failed');
@@ -1317,7 +1321,7 @@ export function catalogService(options) {
     const { kind, name, version, artifacts } = parseStrictJson(bytes, true);
     if (bytes.length > 262144 || input.archive.length > 536870912)
       refuse('common.validation_failed');
-    const { key, reason, packageId, changeNotes, localizedTags, usage } = input;
+    const { key, reason, packageId, changeNotes } = input;
     const manifestDigest = sha(bytes);
     if (
       artifacts.length !== 1 ||
@@ -1335,8 +1339,6 @@ export function catalogService(options) {
       manifestDigest,
       reason,
       changeNotes ?? null,
-      localizedTags,
-      usage,
     ]);
     const time = now();
     for (const [key, attempt] of submissions) {
@@ -1381,8 +1383,6 @@ export function catalogService(options) {
           JSON.stringify({
             version,
             expectedDigest: manifestDigest,
-            localizedTags,
-            usage,
             ...(changeNotes ? { changeNotes } : {}),
           }),
         ],
@@ -2325,12 +2325,17 @@ export function catalogService(options) {
       refuse('common.validation_failed');
     },
     /** Explicit upload of an immutable snapshot, never of a subsequently edited private bundle.
-     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any,localizedTags:any,usage:any}} input */
+     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any}} input */
     submit(input) {
       return serial(async () => {
         api.check();
-        const frozen = await options.privateSkills.frozen(input.snapshotId),
-          archive = packSkill(frozen.files, frozen);
+        const frozen = await options.privateSkills.frozen(input.snapshotId);
+        const { [submissionManifestName]: source, ...files } = frozen.files;
+        const market = readSubmissionMarket(
+          source === undefined ? undefined : Buffer.from(source),
+          { kind: 'skill', name: frozen.name },
+        );
+        const archive = packSkill(files, frozen);
         const manifest = {
           schemaVersion: 1,
           kind: 'skill',
@@ -2342,6 +2347,7 @@ export function catalogService(options) {
           license: input.license,
           permissions: input.permissions,
           runtimes: [],
+          ...market,
           artifacts: [
             {
               id: 'payload',

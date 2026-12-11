@@ -5693,12 +5693,6 @@
         "x-events": [],
         "parameters": [
           {
-            "name": "marketMetadata",
-            "in": "query",
-            "description": "Include localized tag labels and, in page mode, the available tags for this resource kind.",
-            "schema": { "type": "boolean", "default": false }
-          },
-          {
             "$ref": "./common.yaml#/components/parameters/Limit"
           },
           {
@@ -6102,12 +6096,6 @@
         ],
         "x-events": [],
         "parameters": [
-          {
-            "name": "marketMetadata",
-            "in": "query",
-            "description": "Include localized market metadata for the displayed version.",
-            "schema": { "type": "boolean", "default": false }
-          },
           {
             "name": "packageId",
             "in": "path",
@@ -6620,12 +6608,6 @@
         "x-events": [],
         "parameters": [
           {
-            "name": "marketMetadata",
-            "in": "query",
-            "description": "Include localized market metadata for the default version, or latest visible version when no enabled default exists.",
-            "schema": { "type": "boolean", "default": false }
-          },
-          {
             "name": "packageId",
             "in": "path",
             "required": true,
@@ -7024,12 +7006,6 @@
         ],
         "x-events": [],
         "parameters": [
-          {
-            "name": "marketMetadata",
-            "in": "query",
-            "description": "Include localized tags and usage instructions for this version.",
-            "schema": { "type": "boolean", "default": false }
-          },
           {
             "name": "packageId",
             "in": "path",
@@ -14855,12 +14831,6 @@
       "UnifiedVersion": {
         "type": "object",
         "properties": {
-          "localizedTags": {
-            "$ref": "../resource/package.schema.json#/$defs/BilingualTags"
-          },
-          "usage": {
-            "$ref": "../resource/package.schema.json#/$defs/BilingualUsage"
-          },
           "reviewId": {
             "type": "string",
             "format": "uuid",
@@ -14972,12 +14942,6 @@
       "UnifiedUploadMetadata": {
         "type": "object",
         "properties": {
-          "localizedTags": {
-            "$ref": "../resource/package.schema.json#/$defs/BilingualTags"
-          },
-          "usage": {
-            "$ref": "../resource/package.schema.json#/$defs/BilingualUsage"
-          },
           "version": {
             "$ref": "../resource/package.schema.json#/$defs/Version"
           },
@@ -14992,12 +14956,10 @@
         },
         "required": [
           "version",
-          "expectedDigest",
-          "localizedTags",
-          "usage"
+          "expectedDigest"
         ],
         "additionalProperties": false,
-        "description": "Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version."
+        "description": "Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Each new plugin and skill version requires bilingual localizedTags and usage in the signed manifest. Validate all hashes before committing the immutable version."
       },
       "UnifiedPackagePage": {
         "type": "object",

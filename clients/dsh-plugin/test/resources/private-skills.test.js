@@ -47,6 +47,17 @@ test('private lifecycle preserves attachments, stays out of shared roots, and fr
   await mkdir(asset);
   await writeFile(join(asset, 'note.md'), 'private attachment');
   let row = await store.read('example', true);
+  await assert.rejects(store.change({ ...row, action: 'freeze' }), {
+    code: 'common.validation_failed',
+  });
+  await writeFile(
+    join(home, 'skills/example/auriga-resource.json'),
+    JSON.stringify({
+      localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+      usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+    }),
+  );
+  row = await store.read('example', true);
   const frozen = await store.change({ ...row, action: 'freeze' });
   const snapshotPath = join(
     home,
@@ -77,6 +88,62 @@ test('private lifecycle preserves attachments, stays out of shared roots, and fr
     { code: 'ENOENT' },
   );
 });
+test('imports a release manifest into one immutable snapshot without editing the skill directory', async (t) => {
+  const { home, store } = await fixture(t);
+  const row = await store.create(source());
+  const freeze = { ...row, action: 'freeze' };
+  const manifest =
+    JSON.stringify(
+      {
+        kind: 'skill',
+        name: row.name,
+        localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+        usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+      },
+      null,
+      2,
+    ).replaceAll('\n', '\r\n') + '\r\n';
+  await assert.rejects(
+    store.change({ ...freeze, revision: 'stale', manifest }),
+    {
+      code: 'common.conflict',
+    },
+  );
+  await assert.rejects(
+    store.change({ ...freeze, manifest: ' '.repeat(262145) }),
+    {
+      code: 'common.validation_failed',
+    },
+  );
+  await assert.rejects(
+    store.change({
+      ...freeze,
+      manifest: manifest.replace('"skill"', '"plugin"'),
+    }),
+    /does not match/,
+  );
+  await assert.rejects(
+    store.change({
+      ...freeze,
+      manifest: manifest.replace('"example"', '"other"'),
+    }),
+    /does not match/,
+  );
+  await assert.rejects(
+    store.change({
+      ...freeze,
+      manifest: manifest.replace('"zh-CN": [', '"en": ['),
+    }),
+    /duplicate keys/,
+  );
+  const result = await store.change({ ...freeze, manifest });
+  const frozen = await store.frozen(result.snapshotId);
+  assert.equal(frozen.files['auriga-resource.json'], manifest);
+  assert.notEqual(result.revision, row.revision);
+  assert.equal(frozen.revision, result.revision);
+  assert.deepEqual(await readdir(join(home, 'skills/example')), ['SKILL.md']);
+});
+
 test('concurrent edits and manual changes cannot overwrite a stale revision', async (t) => {
   const { home, store } = await fixture(t);
   const row = await store.create(source());

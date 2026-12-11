@@ -2,9 +2,9 @@
 
 执行 `node scripts/resource-seed/prepare.mjs <dsh-memwiki源码目录> [输出目录]`。默认产物位于工位 `seed-resources/`，入口从任意当前目录均可运行。需要 Node 22、npm 和锁定工作区依赖。
 
-每次在输出目录下创建独立 `build-*`，复制通用发行代码、包元数据及固定清单中的三个模板/技能文件，以 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund` 安装锁定生产依赖。源码提交号、工作区改动和实际输入字节摘要一并记录。归档从显式文件映射构造，收录四个 JS 入口、package.json、供管理台预览的 `package/auriga.manifest.json`、Cordis patch、许可证及固定资料文件。旧输出与隐藏附件不会进入映射。脚本只读源码，不访问用户记忆库、凭据或个人配置。
+每次在输出目录下创建独立 `build-*`，复制通用发行代码、包元数据及固定清单中的三个模板/技能文件，以 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund` 安装锁定生产依赖。源码提交号、工作区改动和实际输入字节摘要一并记录。归档从显式文件映射构造，收录四个 JS 入口、package.json、Cordis patch、许可证及固定资料文件。旧输出与隐藏附件不会进入映射。脚本只读源码，不访问用户记忆库、凭据或个人配置。
 
-产物为两个 tgz、两份 `*.auriga-resource.json`、两份独立的双语元数据 `*.auriga-resource.json.market.json`、`checksums.json`、`build-source.json`。制品和现场证据留工位且被忽略。memwiki 将发行 JS 和生产依赖打成 Node ESM，去掉 lifecycle scripts 和外网安装依赖，保留 host/client/MCP CLI、通用模板和 skills；修正 bundle 后模板相对路径，并收集依赖许可证。示例 skill 仅根据用户提供的文字总结任务，无命令、外连和敏感内容。
+产物为两个 tgz、每个制品各一份包含中英文标签和使用说明的 `*.auriga-resource.json`、`checksums.json`、`build-source.json`。制品和现场证据留工位且被忽略。memwiki 将发行 JS 和生产依赖打成 Node ESM，去掉 lifecycle scripts 和外网安装依赖，保留 host/client/MCP CLI、通用模板和 skills；修正 bundle 后模板相对路径，并收集依赖许可证。示例 skill 仅根据用户提供的文字总结任务，无命令、外连和敏感内容。
 
 现有校验器验证清单 schema、插件 validateArchive、skill packSkill/unpackSkill。构建时执行 bundle 后的 CLI 空库初始化，核对模板路径。`build-source.json` 记录源码提交号、锁文件摘要、输入文件摘要、esbuild 版本、所有实际打入包中的依赖名和版本，以及包文件清单。
 

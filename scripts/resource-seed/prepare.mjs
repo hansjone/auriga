@@ -299,7 +299,7 @@ export async function prepare(sourceArgument, outputArgument) {
     name: 'clear-task-summary',
     description: 'Summarize a task using supplied facts only',
   };
-  const marketMetadata = {
+  const marketFields = {
     plugin: {
       localizedTags: { en: ['Memory'], 'zh-CN': ['记忆'] },
       usage: {
@@ -322,10 +322,19 @@ export async function prepare(sourceArgument, outputArgument) {
     schemaVersion: 1,
     name,
     version,
+    displayName:
+      kind === 'plugin'
+        ? { en: 'Memwiki', 'zh-CN': '共享记忆库' }
+        : { en: 'Clear task summary', 'zh-CN': '任务摘要' },
     description:
       kind === 'plugin'
-        ? `Shared memory wiki with ${tools.length} MCP tools, including credential list/get/set/delete. Reads and writes the selected vault and credentials. Executes git, including push to user-configured remotes. Windows secrets use DPAPI; non-Windows secrets are stored as plaintext. Git remote hosts are user-configured and not enumerable.`
-        : meta.description,
+        ? {
+            en: `Shared memory wiki with ${tools.length} MCP tools, including credential list/get/set/delete. Reads and writes the selected vault and credentials. Executes git, including push to user-configured remotes. Windows secrets use DPAPI; non-Windows secrets are stored as plaintext. Git remote hosts are user-configured and not enumerable.`,
+            'zh-CN':
+              '提供共享记忆库与凭据读写。插件会执行 Git 操作，包括推送到用户配置的远端。Windows 使用 DPAPI 保护凭据，其他系统以明文存储。',
+          }
+        : { en: meta.description, 'zh-CN': '仅根据用户提供的事实总结任务。' },
+    ...marketFields[kind],
     author: {
       displayName:
         typeof original.author === 'string'
@@ -358,14 +367,6 @@ export async function prepare(sourceArgument, outputArgument) {
         }),
   }));
   files.set('package/package.json', Buffer.from(json(pkg)));
-  // The admin console reads this metadata from the tgz and calculates the
-  // artifact fields from the selected file. The sidecar uses those same bytes.
-  files.set(
-    'package/auriga.manifest.json',
-    Buffer.from(
-      json({ ...pluginManifest, marketMetadata: marketMetadata.plugin }),
-    ),
-  );
   for (const [path, bytes] of files) {
     const destination = join(run, path);
     await mkdir(dirname(destination), { recursive: true });
@@ -419,10 +420,6 @@ export async function prepare(sourceArgument, outputArgument) {
       filename = `${name}-${version}.tgz`;
     await writeFile(join(output, filename), bytes);
     await writeFile(join(output, name + '.auriga-resource.json'), raw);
-    await writeFile(
-      join(output, name + '.auriga-resource.json.market.json'),
-      json(marketMetadata[kind]),
-    );
     summary.push({
       name,
       version,

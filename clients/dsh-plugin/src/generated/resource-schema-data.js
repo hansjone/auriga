@@ -551,6 +551,16 @@ export default {
             $ref: '#/$defs/BilingualName',
           },
           description: { $ref: '#/$defs/ManifestDescription' },
+          localizedTags: {
+            description:
+              'Required for new uploads; absent on historical signed manifests.',
+            $ref: '#/$defs/BilingualTags',
+          },
+          usage: {
+            description:
+              'Required for new uploads; absent on historical signed manifests.',
+            $ref: '#/$defs/BilingualUsage',
+          },
           author: {
             type: 'object',
             properties: {
@@ -613,6 +623,16 @@ export default {
             $ref: '#/$defs/BilingualName',
           },
           description: { $ref: '#/$defs/ManifestDescription' },
+          localizedTags: {
+            description:
+              'Required for new uploads; absent on historical signed manifests.',
+            $ref: '#/$defs/BilingualTags',
+          },
+          usage: {
+            description:
+              'Required for new uploads; absent on historical signed manifests.',
+            $ref: '#/$defs/BilingualUsage',
+          },
           author: {
             type: 'object',
             properties: {

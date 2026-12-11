@@ -13,12 +13,26 @@ import {
 } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
+import {
+  readSubmissionMarket,
+  submissionManifestLimit,
+  submissionManifestName,
+} from './submission-manifest.js';
 import { refuse } from './trust.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
+const frozenSnapshotLimit = 41943040;
 const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const hash = (/** @type {Uint8Array} */ bytes) =>
   'sha256:' + createHash('sha256').update(bytes).digest('hex');
+
+/** @param {Record<string,string>} files */
+function snapshotRevision(files) {
+  const ordered = Object.keys(files)
+    .sort()
+    .map((key) => [key, files[key]]);
+  return hash(Buffer.from(JSON.stringify(ordered)));
+}
 /** Parse the native YAML format without tags, aliases, duplicate keys or deep graphs.
  * Preserve the original SKILL.md bytes; parsed metadata is for validation only.
  * @param {string} source */
@@ -276,12 +290,15 @@ export function createPrivateSkills({ home }) {
           const dot = path.lastIndexOf('.');
           const extExact = dot > slash ? path.slice(dot) : '';
           const ext = extExact.toLowerCase();
+          const maxBytes =
+            path === submissionManifestName ? submissionManifestLimit : 2097152;
           if (
             !stat.isFile() ||
-            stat.size > 2097152 ||
+            stat.size > maxBytes ||
             (process.platform !== 'win32' && stat.mode & 0o111) ||
             (path !== 'SKILL.md' &&
               ![
+                submissionManifestName,
                 'requirements.txt',
                 'pyproject.toml',
                 'package.json',
@@ -322,7 +339,7 @@ export function createPrivateSkills({ home }) {
           )
             refuse('common.validation_failed');
           const bytes = await readFile(target);
-          if (bytes.length > 2097152 || (size += bytes.length) > 20971520)
+          if (bytes.length > maxBytes || (size += bytes.length) > 20971520)
             refuse('common.validation_failed');
           const content = decoder.decode(bytes);
           if (content.includes('\0')) refuse('common.validation_failed');
@@ -332,13 +349,10 @@ export function createPrivateSkills({ home }) {
     }
     await visit(dir, '');
     const metadata = validatePrivateSkill(files['SKILL.md']);
-    const ordered = Object.keys(files)
-      .sort()
-      .map((key) => [key, files[key]]);
     return {
       ...metadata,
       files,
-      revision: hash(Buffer.from(JSON.stringify(ordered))),
+      revision: snapshotRevision(files),
     };
   }
   /** @param {string} name @param {boolean} enabled */
@@ -366,13 +380,10 @@ export function createPrivateSkills({ home }) {
       const file = join(hidden, 'frozen', id + '.json');
       await safe(file);
       const stat = await lstat(file);
-      if (!stat.isFile() || stat.size > 41943040)
+      if (!stat.isFile() || stat.size > frozenSnapshotLimit)
         refuse('common.validation_failed');
       const value = JSON.parse(await readFile(file, 'utf8'));
-      const ordered = Object.keys(value.files)
-        .sort()
-        .map((key) => [key, value.files[key]]);
-      if (value.revision !== hash(Buffer.from(JSON.stringify(ordered))))
+      if (value.revision !== snapshotRevision(value.files))
         refuse('common.conflict');
       const meta = validatePrivateSkill(value.files['SKILL.md']);
       if (meta.name !== value.name || meta.description !== value.description)
@@ -471,7 +482,7 @@ export function createPrivateSkills({ home }) {
       });
     },
     /** CAS checks include all attachments; never overwrite an externally edited bundle.
-     * @param {{name:string,enabled:boolean,revision:string,action:string,source?:string}} input */
+     * @param {{name:string,enabled:boolean,revision:string,action:string,source?:string,manifest?:string}} input */
     change(input) {
       return locked(async () => {
         const { name, enabled, revision, action } = input;
@@ -504,18 +515,36 @@ export function createPrivateSkills({ home }) {
         if (!['enable', 'disable', 'remove', 'freeze'].includes(action))
           refuse('common.validation_failed');
         if (action === 'freeze') {
+          const manifest =
+            input.manifest === undefined
+              ? before.files[submissionManifestName]
+              : input.manifest;
+          if (
+            typeof manifest !== 'string' ||
+            Buffer.byteLength(manifest) > submissionManifestLimit
+          )
+            refuse('common.validation_failed');
+          const bytes = Buffer.from(manifest);
+          if (bytes.toString('utf8') !== manifest)
+            refuse('common.validation_failed');
+          readSubmissionMarket(bytes, { kind: 'skill', name });
+          const files = { ...before.files, [submissionManifestName]: manifest };
+          const revision = snapshotRevision(files);
+          const snapshotJson = JSON.stringify({ ...before, files, revision });
+          if (Buffer.byteLength(snapshotJson) > frozenSnapshotLimit)
+            refuse('common.validation_failed');
           const id = randomUUID(),
             parent = join(hidden, 'frozen');
           await safe(parent, true);
           await mkdir(parent, { recursive: true });
           const file = await open(join(parent, id + '.json'), 'wx', 0o600);
           try {
-            await file.writeFile(JSON.stringify(before));
+            await file.writeFile(snapshotJson);
             await file.sync();
           } finally {
             await file.close();
           }
-          return { snapshotId: id, revision: before.revision };
+          return { snapshotId: id, revision };
         }
         if (
           (action === 'enable' && enabled) ||

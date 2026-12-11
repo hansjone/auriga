@@ -60,35 +60,28 @@ test(
     const manifest = JSON.parse(
       await readFile(join(output, 'dsh-memwiki.auriga-resource.json'), 'utf8'),
     );
-    const embedded = await readFile(
-      join(second.run, 'package/auriga.manifest.json'),
-      'utf8',
+    assert.ok(
+      !gunzipSync(secondBytes).includes(Buffer.from('auriga.manifest.json')),
     );
-    assert.ok(gunzipSync(secondBytes).includes(Buffer.from(embedded)));
-    const marketMetadata = JSON.parse(
-      await readFile(
-        join(output, 'dsh-memwiki.auriga-resource.json.market.json'),
-        'utf8',
-      ),
-    );
-    assert.deepEqual(JSON.parse(embedded), {
-      ...manifest,
-      artifacts: [],
-      marketMetadata,
-    });
-    assert.deepEqual(marketMetadata.localizedTags, {
+    assert.deepEqual(manifest.localizedTags, {
       en: ['Memory'],
       'zh-CN': ['记忆'],
     });
-    assert.ok(marketMetadata.usage.en && marketMetadata.usage['zh-CN']);
-    assert.equal(manifest.localizedTags, undefined);
-    assert.equal(manifest.usage, undefined);
+    assert.ok(manifest.usage.en && manifest.usage['zh-CN']);
+    const skill = JSON.parse(
+      await readFile(
+        join(output, 'clear-task-summary.auriga-resource.json'),
+        'utf8',
+      ),
+    );
+    assert.deepEqual(skill.localizedTags['zh-CN'], ['摘要']);
+    assert.ok(skill.usage.en && skill.usage['zh-CN']);
     assert.deepEqual(manifest.runtimes, [
       { kind: 'node', versionRange: '>=22.0.0' },
     ]);
     assert.ok(manifest.permissions.tools.includes('memwiki_secret_get'));
     assert.ok(manifest.permissions.tools.includes('memwiki_secret_delete'));
-    assert.match(manifest.description, /push.*user-configured.*plaintext/);
+    assert.match(manifest.description.en, /push.*user-configured.*plaintext/);
     assert.deepEqual(manifest.permissions.outboundHosts, []);
   },
 );

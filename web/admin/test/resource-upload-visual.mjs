@@ -1,10 +1,11 @@
 ﻿// Local visual QA only: real admin routes with isolated, in-memory API fixtures.
 // Run from the worktree root: node web/admin/test/resource-upload-visual.mjs
-// Rework-only QA: set AURIGA_UPLOAD_REWORK=1 to capture notices and draft recovery.
+// Rework-only QA: set AURIGA_UPLOAD_REWORK=1 to capture draft recovery.
 /* global localStorage */
 import { Buffer } from 'node:buffer';
 import { createServer } from 'vite';
 import { chromium } from '../../../e2e/node_modules/playwright/index.mjs';
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -49,33 +50,142 @@ function tar(entries) {
   return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }
 const pluginPath = resolve(output, 'example-plugin.tgz');
-await writeFile(
-  pluginPath,
-  tar({
-    'package/package.json': JSON.stringify({
-      name: '@example/team-summary',
-      version: '1.2.0',
-      description: 'Team documentation summaries for DSH.',
-      author: rework
-        ? 'Alice <author@example.com> (https://example.com/alice)'
-        : 'Alice',
-      license: 'MIT',
-      peerDependencies: {
-        '@deepseek-ai/dsh': rework ? '0.2.x' : '^0.2.1-rc.3',
-      },
-      dsh: { bundle: { patch: 'index.js' } },
-    }),
-    'package/index.js': 'export default {}',
+const pluginArchive = tar({
+  'package/package.json': JSON.stringify({
+    name: '@example/team-summary',
+    version: '1.2.0',
+    description: 'Team documentation summaries for DSH.',
+    author: rework
+      ? 'Alice <author@example.com> (https://example.com/alice)'
+      : 'Alice',
+    license: 'MIT',
+    peerDependencies: {
+      '@deepseek-ai/dsh': rework ? '0.2.x' : '^0.2.1-rc.3',
+    },
+    dsh: { bundle: { patch: 'index.js' } },
   }),
+  'package/index.js': 'export default {}',
+});
+await writeFile(pluginPath, pluginArchive);
+const localizedTags = { en: ['Summaries'], 'zh-CN': ['摘要'] };
+const usage = {
+  en: 'Select team documents and ask for a summary.',
+  'zh-CN': '选择团队文档并请求摘要。',
+};
+function uploadManifest(kind) {
+  return {
+    schemaVersion: 1,
+    kind,
+    name: kind === 'plugin' ? 'team-summary' : 'example-skill',
+    version: '1.2.0',
+    displayName: { en: 'Team summary', 'zh-CN': '团队摘要' },
+    description: {
+      en:
+        kind === 'plugin'
+          ? 'Team documentation summaries for DSH.'
+          : 'Summarize team documentation with clear next steps.',
+      'zh-CN': '总结团队文档。',
+    },
+    localizedTags,
+    usage,
+    author: { displayName: 'Alice' },
+    license: 'MIT',
+    permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+    runtimes: [],
+    artifacts:
+      kind === 'plugin'
+        ? [
+            {
+              id: 'payload',
+              role: 'payload',
+              digest:
+                'sha256:' +
+                createHash('sha256').update(pluginArchive).digest('hex'),
+              sizeBytes: pluginArchive.length,
+              mediaType: 'application/gzip',
+              os: 'any',
+              arch: 'any',
+            },
+          ]
+        : [],
+    signature: { mode: 'detached', algorithm: 'Ed25519' },
+    [kind]:
+      kind === 'plugin'
+        ? {
+            packageName: '@example/team-summary',
+            dshVersionRange: '^0.2.1-rc.3',
+          }
+        : {
+            entry: 'SKILL.md',
+            contentProfile: 'text-only',
+            dshVersionRange: '^0.2.1-rc.3',
+          },
+  };
+}
+const pluginManifestPath = resolve(output, 'auriga-resource.json');
+const pluginManifestBytes = JSON.stringify(uploadManifest('plugin'), null, 4);
+await writeFile(pluginManifestPath, pluginManifestBytes);
+await writeFile(
+  resolve(skillFolder, 'auriga-resource.json'),
+  JSON.stringify(uploadManifest('skill')),
 );
 const reservation = net.createServer();
 await new Promise((r) => reservation.listen(0, '127.0.0.1', r));
 const port = reservation.address().port;
 await new Promise((r) => reservation.close(r));
+const uploads = [];
 const server = await createServer({
   root: resolve('web/admin'),
   server: { host: '127.0.0.1', port, strictPort: true },
+  plugins: [
+    {
+      name: 'resource-upload-visual-fixture',
+      configureServer(server) {
+        server.middlewares.use(recordUpload);
+      },
+    },
+  ],
 });
+async function recordUpload(req, res, next) {
+  if (req.method !== 'POST' || !req.url?.endsWith('/versions')) return next();
+  try {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const fields = await new globalThis.Response(Buffer.concat(chunks), {
+      headers: { 'Content-Type': req.headers['content-type'] },
+    }).formData();
+    const raw = await fields.get('manifest').text();
+    const metadata = JSON.parse(await fields.get('metadata').text());
+    const manifest = JSON.parse(raw);
+    assert.deepEqual(manifest.localizedTags, localizedTags);
+    assert.deepEqual(manifest.usage, usage);
+    assert.deepEqual(Object.keys(metadata).sort(), [
+      'expectedDigest',
+      'version',
+    ]);
+    assert.equal(
+      metadata.expectedDigest,
+      'sha256:' + createHash('sha256').update(raw).digest('hex'),
+    );
+    if (manifest.kind === 'plugin') assert.equal(raw, pluginManifestBytes);
+    uploads.push(manifest.kind);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(
+      JSON.stringify({
+        id: 'v1',
+        packageId: 'p1',
+        kind: manifest.kind,
+        version: manifest.version,
+        revision: 2,
+        manifest,
+      }),
+    );
+  } catch (error) {
+    console.error(error);
+    res.statusCode = 400;
+    res.end();
+  }
+}
 let browser;
 try {
   await server.listen();
@@ -104,40 +214,7 @@ try {
             errors.push(e.message);
             console.error('PAGE', e.message);
           });
-          const manifest = {
-            schemaVersion: 1,
-            kind,
-            name: kind === 'plugin' ? 'team-summary' : 'example-skill',
-            version: '1.2.0',
-            description: 'Team documentation summaries.',
-            author: { displayName: 'Alice' },
-            license: 'MIT',
-            permissions: { tools: [], outboundHosts: [], dataAccess: [] },
-            runtimes: [],
-            artifacts: [
-              {
-                id: 'payload',
-                role: 'payload',
-                digest: 'sha256:' + 'a'.repeat(64),
-                sizeBytes: 512,
-                mediaType: 'application/gzip',
-                os: 'any',
-                arch: 'any',
-              },
-            ],
-            signature: { mode: 'detached', algorithm: 'Ed25519' },
-            [kind]:
-              kind === 'plugin'
-                ? {
-                    packageName: '@example/team-summary',
-                    dshVersionRange: '^0.2.1-rc.3',
-                  }
-                : {
-                    entry: 'SKILL.md',
-                    contentProfile: 'text-only',
-                    dshVersionRange: '^0.2.1-rc.3',
-                  },
-          };
+          const manifest = uploadManifest(kind);
           const pack = {
             id: 'p1',
             tenantId: 'tenant',
@@ -222,15 +299,7 @@ try {
               req.method() === 'POST'
             ) {
               uploadCount++;
-              assert.ok(
-                req.headers()['content-type'].includes('multipart/form-data'),
-              );
-              assert.ok(
-                req
-                  .postDataBuffer()
-                  .includes(Buffer.from('auriga-resource.json')),
-              );
-              body = version;
+              return route.continue();
             } else if (u.pathname.endsWith('/submissions')) {
               if (rework && !rejected) {
                 rejected = true;
@@ -310,26 +379,45 @@ try {
             (kind === 'plugin' ? 'plugins' : 'skills') +
             (phase === 'directory' ? '' : '/' + phase);
           await page.goto(origin + path);
-          await page.locator('.catalog-list-toolbar').waitFor();
+          await page.locator('.resource-phase-toolbar').waitFor();
           await page
             .getByRole('status')
             .filter({ hasText: '加载中' })
             .waitFor({ state: 'hidden' });
           if (phase === 'directory') {
             await page
+              .getByRole('button', {
+                name: kind === 'plugin' ? '上传插件' : '上传技能',
+                exact: true,
+              })
+              .click();
+            await page
               .locator(
                 kind === 'plugin'
                   ? '[data-testid="catalog-artifacts"]'
                   : '[data-testid="catalog-folder"]',
               )
-              .setInputFiles(kind === 'plugin' ? pluginPath : skillFolder);
+              .setInputFiles(
+                kind === 'plugin'
+                  ? [pluginPath, pluginManifestPath]
+                  : skillFolder,
+              );
             await page
               .locator('[data-testid="catalog-upload-preview"]')
               .waitFor();
+            assert.equal(
+              await page.getByTestId('upload-tags-zh-CN').inputValue(),
+              '摘要',
+            );
+            assert.equal(
+              await page.getByTestId('upload-usage-en').inputValue(),
+              usage.en,
+            );
+            assert.equal(
+              await page.getByTestId('upload-usage-en').isEditable(),
+              false,
+            );
             if (rework) {
-              await page
-                .locator('[data-testid="upload-preview-notices"]')
-                .waitFor();
               assert.equal(
                 await page.locator('[data-testid="upload-range"]').inputValue(),
                 '^0.2.1-rc.3',
@@ -348,7 +436,7 @@ try {
           );
           assert.equal(
             await page
-              .locator('.resource-center nav [aria-current="page"]')
+              .locator('.resource-phase-toolbar [aria-current="page"]')
               .count(),
             1,
           );
@@ -381,7 +469,21 @@ try {
               ),
               fullPage: true,
             });
+            const submitted = page.waitForResponse(
+              (response) =>
+                response.url().endsWith('/submissions') &&
+                response.status() === (rework ? 403 : 200),
+            );
             await page.locator('[data-testid="upload-submit"]').click();
+            await submitted.catch(async (error) => {
+              console.error(
+                'UPLOAD',
+                requests,
+                await page.locator('body').innerText(),
+              );
+              throw error;
+            });
+            assert.equal(uploads.at(-1), kind);
             if (rework) {
               await page.locator('[data-testid="upload-open-draft"]').waitFor();
               assert.equal(
@@ -393,6 +495,9 @@ try {
                 fullPage: true,
               });
               await page.locator('[data-testid="upload-open-draft"]').click();
+              await page
+                .getByRole('button', { name: '送审', exact: true })
+                .click();
               await page.locator('[data-testid="catalog-reason"]').waitFor();
               await page
                 .locator('[data-testid="catalog-reason"]')
@@ -401,7 +506,7 @@ try {
                 );
               assert.equal(
                 await page
-                  .locator('.catalog-detail')
+                  .getByRole('dialog')
                   .getByRole('button', { name: '送审', exact: true })
                   .isEnabled(),
                 true,
@@ -413,10 +518,9 @@ try {
                 fullPage: true,
               });
             } else
-              await page
-                .getByRole('status')
-                .filter({ hasText: '已上传并送审' })
-                .waitFor();
+              await page.getByTestId('catalog-upload-preview').waitFor({
+                state: 'hidden',
+              });
           }
           await context.close();
         }
