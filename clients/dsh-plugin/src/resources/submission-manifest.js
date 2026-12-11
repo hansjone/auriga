@@ -5,8 +5,8 @@ import { invalid } from './submission-files.js';
 export const submissionManifestName = 'auriga-resource.json';
 export const submissionManifestLimit = 262144;
 
-/** @param {Uint8Array | undefined} bytes */
-export function readSubmissionMarket(bytes) {
+/** @param {Uint8Array | undefined} bytes @param {{kind:string,name:string}} [expected] */
+export function readSubmissionMarket(bytes, expected) {
   if (!bytes || !bytes.length || bytes.length > submissionManifestLimit)
     invalid(
       submissionManifestName,
@@ -21,6 +21,15 @@ export function readSubmissionMarket(bytes) {
       'expected UTF-8 JSON without duplicate keys',
     );
   }
+  if (
+    expected &&
+    ((manifest?.kind !== undefined && manifest.kind !== expected.kind) ||
+      (manifest?.name !== undefined && manifest.name !== expected.name))
+  )
+    invalid(
+      submissionManifestName,
+      'manifest does not match the selected resource',
+    );
   if (!schemaValid('package', 'BilingualTags', manifest?.localizedTags))
     invalid(
       submissionManifestName,

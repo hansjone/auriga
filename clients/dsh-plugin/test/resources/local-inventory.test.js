@@ -532,6 +532,7 @@ test('successful private skill settings writes invalidate the shared inventory i
     },
   });
   const created = { name: 'private-example', enabled: true };
+  const manifest = '{"localizedTags":{"en":["Audit"],"zh-CN":["审计"]}}';
   const settings = createSettingsHandler({
     store: { snapshot: () => ({}) },
     activeOrigin: '',
@@ -541,7 +542,8 @@ test('successful private skill settings writes invalidate the shared inventory i
         skills = [created];
         return created;
       },
-      async change({ action }) {
+      async change({ action, manifest: imported }) {
+        if (action === 'freeze') assert.equal(imported, manifest);
         if (action === 'disable') skills = [{ ...created, enabled: false }];
         if (action === 'remove') skills = [];
         return {};
@@ -572,6 +574,8 @@ test('successful private skill settings writes invalidate the shared inventory i
   assert.equal((await route.warmInventory()).inventoryRevision, 1);
   const first = await write({ action: 'create', source: 'private body' });
   const input = { name: created.name, enabled: true, revision: 'r1' };
+  const frozen = await write({ ...input, action: 'freeze', manifest });
+  assert.equal(frozen.inventoryRevision, first.inventoryRevision);
   const second = await write({ ...input, action: 'disable' });
   const last = await write({ ...input, action: 'remove' });
   assert.deepEqual(

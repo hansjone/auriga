@@ -512,7 +512,10 @@ export function createSettingsHandler({
             (input.action === 'edit' &&
               keys === 'action,enabled,name,revision,source') ||
             (['enable', 'disable', 'remove', 'freeze'].includes(input.action) &&
-              keys === 'action,enabled,name,revision')
+              keys === 'action,enabled,name,revision') ||
+            (input.action === 'freeze' &&
+              keys === 'action,enabled,manifest,name,revision' &&
+              typeof input.manifest === 'string')
           ) {
             const result = await privateSkills.change(input);
             if (input.action !== 'freeze') onPrivateSkillsChanged?.();

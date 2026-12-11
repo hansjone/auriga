@@ -131,7 +131,11 @@ async function render(
   });
   wrappers.push(w);
   await flushPromises();
-  await click(w, kind === 'skill' ? 'Skills' : 'Plugins');
+  const zh = extra.locale === 'zh-CN';
+  await click(
+    w,
+    kind === 'skill' ? (zh ? '技能' : 'Skills') : zh ? '插件' : 'Plugins',
+  );
   await flushPromises();
   return w;
 }
@@ -139,11 +143,18 @@ async function render(
 const desktopOwner = { ownerId: id(3), tenantId: id(1) };
 const availableInventory = { plugins: 'available', skills: 'available' };
 
-it.each([false, true])(
-  'publishes a frozen private skill without manual bilingual fields (update: %s)',
-  async (update) => {
+it.each([
+  { atRoot: true, importFile: false, update: false },
+  { atRoot: false, importFile: true, update: false },
+  { atRoot: true, importFile: true, update: true },
+])(
+  'publishes a frozen private skill without manual bilingual fields ($atRoot, $importFile, $update)',
+  async ({ atRoot, importFile, update }) => {
     const f = fixture('skill');
     const snapshotId = id(10);
+    const importedSnapshotId = id(11);
+    const manifest =
+      '{\r\n  "localizedTags": {"en": ["Audit"], "zh-CN": ["审计"]},\r\n  "usage": {"en": "Run audit.", "zh-CN": "运行审计。"}\r\n}\r\n';
     const writes: unknown[] = [];
     const native = {
       localInventory: availableInventory,
@@ -160,9 +171,23 @@ it.each([false, true])(
     const settings = vi.fn(async (path: string, init?: RequestInit) => {
       expect(path).toBe('/auriga/settings/skills');
       const input = JSON.parse(String(init?.body));
-      return input.action === 'read'
-        ? json({ revision: 'current' })
-        : json({ snapshotId, revision: 'current' });
+      if (input.action === 'read')
+        return json({
+          revision: 'current',
+          files: atRoot ? { 'auriga-resource.json': manifest } : {},
+        });
+      expect(input).toEqual({
+        action: 'freeze',
+        name: 'example',
+        enabled: true,
+        revision: 'current',
+        ...(input.manifest !== undefined ? { manifest } : {}),
+      });
+      return json({
+        snapshotId:
+          input.manifest === undefined ? snapshotId : importedSnapshotId,
+        revision: 'current',
+      });
     });
     vi.stubGlobal('fetch', settings);
     const w = await render(
@@ -185,8 +210,35 @@ it.each([false, true])(
     );
     await click(w, 'My resources');
     await click(w, 'Publish');
-    expect(settings).toHaveBeenCalledTimes(2);
-    expect(w.findAll('.resource-private-submit input')).toHaveLength(4);
+    expect(settings).toHaveBeenCalledTimes(atRoot ? 2 : 1);
+    expect(w.findAll('.resource-private-submit input[type=text]')).toHaveLength(
+      4,
+    );
+    const picker = '.resource-private-submit input[type=file]';
+    expect(w.get(picker).element.accept).toBe('.json');
+    if (importFile) {
+      const file = {
+        name: 'auriga-resource.json',
+        size: new TextEncoder().encode(manifest).byteLength,
+        arrayBuffer: async () => new TextEncoder().encode(manifest).buffer,
+      };
+      if (!atRoot) {
+        await click(w, 'Submit for review');
+        expect(writes).toHaveLength(0);
+        Object.defineProperty(w.get(picker).element, 'files', {
+          value: [{ ...file, name: 'auriga-resource.json.market.json' }],
+        });
+        await w.get(picker).trigger('change');
+        await flushPromises();
+        expect(settings).toHaveBeenCalledTimes(1);
+        expect(w.text()).toContain('Could not prepare the submission');
+      }
+      Object.defineProperty(w.get(picker).element, 'files', { value: [file] });
+      await w.get(picker).trigger('change');
+      await flushPromises();
+      expect(settings).toHaveBeenCalledTimes(atRoot ? 3 : 2);
+      expect(w.text()).toContain('Release manifest loaded.');
+    }
     expect(w.find('.resource-private-submit textarea').exists()).toBe(false);
     await w.get('input[placeholder="Team / Name"]').setValue('Author');
     await w
@@ -195,7 +247,7 @@ it.each([false, true])(
     await click(w, 'Submit for review');
     expect(writes).toEqual([
       {
-        snapshotId,
+        snapshotId: importFile ? importedSnapshotId : snapshotId,
         version: '1.0.0',
         license: 'MIT',
         author: 'Author',
@@ -863,9 +915,14 @@ it.each([false, true])(
   },
 );
 
-it.each(['plugin', 'skill'] as const)(
-  'filters %s by a tag on another page and displays localized usage',
-  async (kind) => {
+it.each([
+  ['plugin', 'en'],
+  ['skill', 'en'],
+  ['plugin', 'zh-CN'],
+  ['skill', 'zh-CN'],
+] as const)(
+  'filters %s by a tag on another page and displays localized usage (%s)',
+  async (kind, locale) => {
     const f = fixture(kind);
     const tagOptions = {
       en: ['Current', 'Another page'],
@@ -899,29 +956,34 @@ it.each(['plugin', 'skill'] as const)(
         });
       return f.fetch(path, init);
     });
-    const w = await render(kind, fetch);
-    expect(w.get('.resource-tags button').text()).toBe('Current');
+    const w = await render(kind, fetch, { locale });
+    const [currentTag, otherTag] = tagOptions[locale];
+    expect(w.get('.resource-tags button').text()).toBe(currentTag);
     const trigger = '[data-menu="tag"] > button';
     await w.get(trigger).trigger('click');
     const option = w
       .findAll('[data-menu="tag"] [role="option"]')
-      .find((row) => row.text() === 'Another page');
+      .find((row) => row.text() === otherTag);
     expect(option).toBeDefined();
     await option!.trigger('click');
     await flushPromises();
     expect(
-      fetch.mock.calls.some(
-        ([path]) =>
-          path.includes('tag=Another+page') && path.includes('tagLocale=en'),
-      ),
+      fetch.mock.calls.some(([path]) => {
+        const params = new URLSearchParams(path.split('?')[1]);
+        return (
+          params.get('tag') === otherTag && params.get('tagLocale') === locale
+        );
+      }),
     ).toBe(true);
-    expect(w.get('.resource-tags button').text()).toBe('Another page');
+    expect(w.get('.resource-tags button').text()).toBe(otherTag);
     await w.get('.resource-card').trigger('click');
     await flushPromises();
     expect(w.get('.resource-detail-usage').text()).toContain(
-      'Usage instructions',
+      locale === 'en' ? 'Usage instructions' : '使用说明',
     );
-    expect(w.get('.resource-usage-text').element.textContent).toBe(usage.en);
+    expect(w.get('.resource-usage-text').element.textContent).toBe(
+      usage[locale],
+    );
   },
 );
 
