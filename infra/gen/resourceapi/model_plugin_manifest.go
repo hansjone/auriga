@@ -24,8 +24,12 @@ type PluginManifest struct {
 	Name          string `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
 	Version       string `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
 	// Optional for historical signed manifests; new market submissions must provide bilingual aliases.
-	DisplayName          *BilingualName          `json:"displayName,omitempty"`
-	Description          ManifestDescription     `json:"description"`
+	DisplayName *BilingualName      `json:"displayName,omitempty"`
+	Description ManifestDescription `json:"description"`
+	// Required for new uploads; absent on historical signed manifests.
+	LocalizedTags *BilingualTags `json:"localizedTags,omitempty"`
+	// Required for new uploads; absent on historical signed manifests.
+	Usage                *BilingualUsage         `json:"usage,omitempty"`
 	Author               PluginManifestAuthor    `json:"author"`
 	License              string                  `json:"license"`
 	Permissions          Permissions             `json:"permissions"`
@@ -194,6 +198,70 @@ func (o *PluginManifest) GetDescriptionOk() (*ManifestDescription, bool) {
 // SetDescription sets field value
 func (o *PluginManifest) SetDescription(v ManifestDescription) {
 	o.Description = v
+}
+
+// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
+func (o *PluginManifest) GetLocalizedTags() BilingualTags {
+	if o == nil || IsNil(o.LocalizedTags) {
+		var ret BilingualTags
+		return ret
+	}
+	return *o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *PluginManifest) GetLocalizedTagsOk() (*BilingualTags, bool) {
+	if o == nil || IsNil(o.LocalizedTags) {
+		return nil, false
+	}
+	return o.LocalizedTags, true
+}
+
+// HasLocalizedTags returns a boolean if a field has been set.
+func (o *PluginManifest) HasLocalizedTags() bool {
+	if o != nil && !IsNil(o.LocalizedTags) {
+		return true
+	}
+
+	return false
+}
+
+// SetLocalizedTags gets a reference to the given BilingualTags and assigns it to the LocalizedTags field.
+func (o *PluginManifest) SetLocalizedTags(v BilingualTags) {
+	o.LocalizedTags = &v
+}
+
+// GetUsage returns the Usage field value if set, zero value otherwise.
+func (o *PluginManifest) GetUsage() BilingualUsage {
+	if o == nil || IsNil(o.Usage) {
+		var ret BilingualUsage
+		return ret
+	}
+	return *o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *PluginManifest) GetUsageOk() (*BilingualUsage, bool) {
+	if o == nil || IsNil(o.Usage) {
+		return nil, false
+	}
+	return o.Usage, true
+}
+
+// HasUsage returns a boolean if a field has been set.
+func (o *PluginManifest) HasUsage() bool {
+	if o != nil && !IsNil(o.Usage) {
+		return true
+	}
+
+	return false
+}
+
+// SetUsage gets a reference to the given BilingualUsage and assigns it to the Usage field.
+func (o *PluginManifest) SetUsage(v BilingualUsage) {
+	o.Usage = &v
 }
 
 // GetAuthor returns the Author field value
@@ -405,6 +473,12 @@ func (o PluginManifest) ToMap() (map[string]interface{}, error) {
 		toSerialize["displayName"] = o.DisplayName
 	}
 	toSerialize["description"] = o.Description
+	if !IsNil(o.LocalizedTags) {
+		toSerialize["localizedTags"] = o.LocalizedTags
+	}
+	if !IsNil(o.Usage) {
+		toSerialize["usage"] = o.Usage
+	}
 	toSerialize["author"] = o.Author
 	toSerialize["license"] = o.License
 	toSerialize["permissions"] = o.Permissions
@@ -472,6 +546,8 @@ func (o *PluginManifest) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "version")
 		delete(additionalProperties, "displayName")
 		delete(additionalProperties, "description")
+		delete(additionalProperties, "localizedTags")
+		delete(additionalProperties, "usage")
 		delete(additionalProperties, "author")
 		delete(additionalProperties, "license")
 		delete(additionalProperties, "permissions")

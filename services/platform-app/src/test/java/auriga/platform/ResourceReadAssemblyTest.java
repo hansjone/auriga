@@ -1399,6 +1399,8 @@ class ResourceReadAssemblyTest {
         {"schemaVersion":1,"kind":"skill","name":"example-skill","version":"1.0.0",
          "displayName":{"en":"Review fixture","zh-CN":"审核夹具"},
          "description":{"en":"Review fixture","zh-CN":"审核夹具"},
+         "localizedTags":{"en":["Review"],"zh-CN":["审核"]},
+         "usage":{"en":"Open the example.","zh-CN":"打开示例。"},
          "author":{"displayName":"Fixture"},"license":"MIT",
          "permissions":{"tools":[],"outboundHosts":[],"dataAccess":[]},"runtimes":[],
          "signature":{"mode":"detached","algorithm":"Ed25519"},
@@ -1415,9 +1417,7 @@ class ResourceReadAssemblyTest {
             Map.entry(
                 "metadata",
                 """
-                {"version":"1.0.0","expectedDigest":"%s",
-                 "localizedTags":{"en":["Review"],"zh-CN":["审核"]},
-                 "usage":{"en":"Open the example.","zh-CN":"打开示例。"}}
+                {"version":"1.0.0","expectedDigest":"%s"}
                 """
                     .formatted(digest)
                     .getBytes(StandardCharsets.UTF_8)),
@@ -1489,19 +1489,21 @@ class ResourceReadAssemblyTest {
     assertEquals("published", published.path("state").asString());
     var visible = deviceRequest(version, workflowToken(BOB), null);
     deviceStatus(200, visible);
-    var legacyRead = JSON.readTree(visible.body());
-    assertEquals("published", legacyRead.path("state").asString());
-    assertFalse(legacyRead.has("localizedTags"));
-    assertFalse(legacyRead.has("usage"));
-    var localized = deviceRequest(version + "?marketMetadata=true", workflowToken(BOB), null);
-    deviceStatus(200, localized);
-    var detail = JSON.readTree(localized.body());
+    var detail = JSON.readTree(visible.body());
+    assertEquals("published", detail.path("state").asString());
     assertEquals(digest, detail.path("digest").asString());
-    assertEquals("Review", detail.path("localizedTags").path("en").get(0).asString());
-    assertEquals("审核", detail.path("localizedTags").path("zh-CN").get(0).asString());
-    assertEquals("Open the example.", detail.path("usage").path("en").asString());
-    assertEquals("打开示例。", detail.path("usage").path("zh-CN").asString());
-    assertFalse(detail.path("manifest").has("usage"));
+    assertFalse(detail.has("localizedTags"));
+    assertFalse(detail.has("usage"));
+    var signedManifest = detail.path("manifest");
+    assertEquals("Review", signedManifest.path("localizedTags").path("en").get(0).asString());
+    assertEquals("审核", signedManifest.path("localizedTags").path("zh-CN").get(0).asString());
+    assertEquals("Open the example.", signedManifest.path("usage").path("en").asString());
+    assertEquals("打开示例。", signedManifest.path("usage").path("zh-CN").asString());
+    assertEquals(
+        digest,
+        published.path("resourceEnvelope").path("statement").path("manifestDigest").asString());
+    assertFalse(
+        published.path("resourceEnvelope").path("signature").path("value").asString().isBlank());
     deviceCredentials.revoke(T1, grant.device());
     catalogPost(submit, grant.token(), reason, revision, "submit", 403);
   }
