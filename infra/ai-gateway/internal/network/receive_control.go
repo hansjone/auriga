@@ -3,14 +3,15 @@ package network
 import "encoding/json"
 
 func receiveOperation(op string) bool {
-	return op == "receive_set" || op == "attempt_begin" || op == "execution_admit"
+	return op == "receive_set" || op == "contact_assign" || op == "contact_route" ||
+		op == "attempt_begin" || op == "execution_admit"
 }
 
 func decodeReceiveRequest(raw []byte, op string) (map[string]json.RawMessage, *AppError) {
 	fields := "app_version type request_id boot_id "
 	switch op {
-	case "receive_set":
-		fields += "epoch registration enabled expected_version"
+	case "receive_set", "contact_assign", "contact_route":
+		fields += "epoch"
 	case "attempt_begin":
 		fields += "epoch attempt_id delivery_id recipient_id purpose"
 	case "execution_admit":
@@ -26,8 +27,23 @@ func decodeReceiveRequest(raw []byte, op string) (map[string]json.RawMessage, *A
 	}
 	valid = valid && registrationNumber(m[epoch], true)
 	switch op {
+	case "contact_assign":
+		valid = valid && sourceIDs(m, "contact_id registration_id creation_attempt_id") &&
+			registrationNumber(m["decision_version"], true) && m["assigned_address"] != nil
+	case "contact_route":
+		valid = valid && sourceIDs(m, "contact_id source_binding")
 	case "receive_set":
-		valid = valid && sourceRegistration(m["registration"]) && registrationNumber(m["expected_version"], true) && (string(m["enabled"]) == "true" || string(m["enabled"]) == "false")
+		switch {
+		case string(m["scope"]) == `"node"`:
+			valid = valid && m["registration"] == nil
+			if m["enabled"] != nil || m["expected_version"] != nil {
+				valid = valid && validReceiveUpdate(m)
+			}
+		case m["scope"] == nil:
+			valid = valid && sourceRegistration(m["registration"]) && validReceiveUpdate(m)
+		default:
+			valid = false
+		}
 	case "attempt_begin":
 		valid = valid && sourceIDs(m, "attempt_id delivery_id recipient_id") && registrationString(m["purpose"]) == "process"
 	case "execution_admit":
@@ -37,4 +53,9 @@ func decodeReceiveRequest(raw []byte, op string) (map[string]json.RawMessage, *A
 		return nil, protocolError(registrationString(m["request_id"]), "receive control")
 	}
 	return m, nil
+}
+
+func validReceiveUpdate(m map[string]json.RawMessage) bool {
+	return registrationNumber(m["expected_version"], true) &&
+		(string(m["enabled"]) == "true" || string(m["enabled"]) == "false")
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -17,10 +17,22 @@ test('network profile updates persist separately and reject stale saves or syste
   try {
     const store = createNetworkPreferences(directory);
     const original = await store.load();
+    const { receiveMessages, ...old } = original.preferences;
+    assert.equal(receiveMessages, false);
+    await writeFile(
+      join(directory, 'network-preferences.json'),
+      JSON.stringify({
+        revision: 'old',
+        preferences: { ...old, acceptNewConversations: true },
+      }),
+    );
+    const restored = await store.load();
+    assert.equal(restored.preferences.receiveMessages, false);
     const first = await store.save({
-      ...original,
+      ...restored,
       preferences: {
-        ...original.preferences,
+        ...restored.preferences,
+        receiveMessages: true,
         displayName: ' 总部 ',
         preset: 'standard',
       },

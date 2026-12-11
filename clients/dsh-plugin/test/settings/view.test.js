@@ -42,7 +42,7 @@ const signedIn = {
   models: { available: false },
 };
 
-test('message network settings show the system URL and first-contact switch', async (t) => {
+test('message network settings show the system address and one receive switch for all conversations', async (t) => {
   const paths = [];
   const f = harness(async (url) => {
     paths.push(url);
@@ -58,7 +58,7 @@ test('message network settings show the system URL and first-contact switch', as
           preset: '',
           workspace: '',
           model: '',
-          acceptNewConversations: true,
+          receiveMessages: true,
         },
       });
     if (url.endsWith('/auriga/shell/status'))
@@ -79,11 +79,11 @@ test('message network settings show the system URL and first-contact switch', as
   const tree = f.render();
   assert.match(text(tree), /DSH 系统地址（URL）/);
   assert.match(text(tree), /aur1:1\.4\.0/);
-  assert.ok(
-    nodes(tree).some(
-      (n) =>
-        n.props.role === 'switch' && n.props['aria-label'] === '接收新对话',
-    ),
+  assert.deepEqual(
+    nodes(tree)
+      .filter((n) => n.props.role === 'switch')
+      .map((n) => n.props['aria-label']),
+    ['接收网络消息'],
   );
   assert.doesNotMatch(text(tree), /暂无已登记会话|此会话可接收成员消息/);
   assert.ok(paths.every((path) => !path.endsWith('/messaging/snapshot')));

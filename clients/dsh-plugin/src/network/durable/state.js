@@ -35,6 +35,8 @@ export function checkDurable(state) {
       !saved.bindingId ||
       !Number.isSafeInteger(saved.expiresAt) ||
       !(saved.result === null || typeof saved.result === 'string') ||
+      (saved.failure !== undefined &&
+        (saved.result !== null || !/^network\.[a-z_]+$/.test(saved.failure))) ||
       key !==
         canonicalize([
           saved.request.source.source_binding,
@@ -110,7 +112,8 @@ export function fenceDurable(before, draft) {
           canonicalize(next.sourceSnapshot) ||
         value.bindingId !== next.bindingId ||
         value.expiresAt !== next.expiresAt ||
-        (value.result !== null && value.result !== next.result)
+        (value.result !== null && value.result !== next.result) ||
+        (value.failure !== undefined && value.failure !== next.failure)
       )
         invalid();
     }

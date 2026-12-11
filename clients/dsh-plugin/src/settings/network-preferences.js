@@ -13,7 +13,7 @@ const limits = {
   model: 240,
 };
 
-/** @typedef {{publicId:string,displayName:string,department:string,clientLabel:string,description:string,preset:string,workspace:string,model:string,acceptNewConversations:boolean}} NetworkPreferences */
+/** @typedef {{publicId:string,displayName:string,department:string,clientLabel:string,description:string,preset:string,workspace:string,model:string,receiveMessages:boolean}} NetworkPreferences */
 const defaults = {
   publicId: '',
   displayName: '',
@@ -23,7 +23,7 @@ const defaults = {
   preset: '',
   workspace: '',
   model: '',
-  acceptNewConversations: true,
+  receiveMessages: false,
 };
 
 /** @param {unknown} input @returns {NetworkPreferences} */
@@ -33,12 +33,12 @@ function validate(input) {
   const value = /** @type {Record<string, unknown>} */ (input);
   if (
     Object.keys(value).length !== Object.keys(defaults).length ||
-    typeof value.acceptNewConversations !== 'boolean'
+    typeof value.receiveMessages !== 'boolean'
   )
     throw new Error('invalidSettings');
   const result = {
     ...defaults,
-    acceptNewConversations: value.acceptNewConversations,
+    receiveMessages: value.receiveMessages,
   };
   for (const [field, maxLength] of Object.entries(limits)) {
     const key = /** @type {keyof typeof limits} */ (field);
@@ -68,11 +68,14 @@ export function createNetworkPreferences(directory) {
       const saved = JSON.parse(await readFile(file, 'utf8'));
       if (typeof saved.revision !== 'string' || !saved.revision)
         throw new Error('networkPreferencesUnavailable');
+      // The old preference was enabled even for users who never opted in.
+      const preferences = { ...saved.preferences };
+      delete preferences.acceptNewConversations;
       return {
         revision: saved.revision,
         preferences: validate({
-          acceptNewConversations: true,
-          ...saved.preferences,
+          receiveMessages: false,
+          ...preferences,
         }),
       };
     } catch (error) {

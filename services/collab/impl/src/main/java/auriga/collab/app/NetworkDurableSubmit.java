@@ -60,9 +60,17 @@ final class NetworkDurableSubmit {
             "origin",
             "correlation_id",
             "causation_id")) check(!request.has(forbidden));
+    boolean contact = "first_contact".equals(request.path("kind").asString());
     check(
-        "message".equals(request.path("kind").asString())
-            && "session".equals(request.path("to").path("type").asString())
+        (contact
+                ? "system".equals(request.path("to").path("type").asString())
+                    && "conversation".equals(request.path("contact_scope").asString())
+                    && !request.has("thread_id")
+                    && request.path("ttl").asInt() > 0
+                    && request.path("ttl").asInt() <= 120
+                    && request.path("body").path("text").asString().isEmpty()
+                : "message".equals(request.path("kind").asString())
+                    && "session".equals(request.path("to").path("type").asString()))
             && "durable".equals(request.path("durability").asString())
             && request.path("source").hasNonNull("source_binding")
             && !request.path("source").has("human_intent_id")
@@ -76,13 +84,17 @@ final class NetworkDurableSubmit {
     var request = NetworkJson.parse(bytes);
     validate(request);
     check(connection.getRealm().equals(request.path("to").path("realm").asString()));
+    var contactCeilings =
+        "first_contact".equals(request.path("kind").asString())
+            ? mailbox.automaticContactCeilings(connection.getRealm(), connection.getNode())
+            : null;
     return authority.sourceRequest(
         () -> {
           // Request ID is an internal correlation only; the HTTPS body remains SubmitRequest.
           var gate =
               wire.sourceGate(
                   connection, NetworkJson.object().put("request_id", UuidV7.next().toString()));
-          var pending = tx.execute(s -> freeze(gate, request));
+          var pending = tx.execute(s -> freeze(gate, request, contactCeilings));
           var saved = outcome(pending);
           if (saved.terminal()) return saved.replay();
           SourceGate targetGate;
@@ -134,7 +146,8 @@ final class NetworkDurableSubmit {
         });
   }
 
-  private Map<String, Object> freeze(SourceGate gate, JsonNode request) {
+  private Map<String, Object> freeze(
+      SourceGate gate, JsonNode request, auriga.iam.api.NetworkAuthority.Decision contactCeilings) {
     lockNodes(
         gate.connection().getRealm(),
         gate.connection().getNode(),
@@ -199,14 +212,14 @@ final class NetworkDurableSubmit {
             verified.realm(),
             verified.node(),
             verified.local(),
-            "message",
+            request.path("kind").asString(),
             NetworkJson.canonical(request.path("body")),
             request.has("thread_id") ? uuid(request.path("thread_id").asString()) : null,
             List.of(
                 new NetworkMailboxService.NodeTarget(
                     request.path("to").path("node").asString(),
                     List.of(request.path("to").path("local").asString()))),
-            null,
+            contactCeilings == null ? null : "conversation",
             null,
             true);
     var message =
@@ -217,7 +230,7 @@ final class NetworkDurableSubmit {
             clock.instant(),
             NetworkJson.canonical(fields),
             null,
-            "session");
+            request.path("to").path("type").asString());
     UUID thread = uuid(message.path("thread_id").asString());
     lockThread(thread);
     // The pending row remains the exclusive sequence reservation after this short transaction.
@@ -226,6 +239,16 @@ final class NetworkDurableSubmit {
     message.put("thread_sequence", nextSequence(thread));
     var context = NetworkSourceStamp.context(verified, message);
     mailbox.preflightSubmit(message, context);
+    if (contactCeilings != null)
+      mailbox.reserveAutomaticContact(
+          tenant(),
+          verified,
+          store.targets().getFirst().nodeId(),
+          idempotency.path("producer_epoch").asString(),
+          idempotency.path("key").asString(),
+          NetworkJson.digest(request),
+          Instant.parse(message.path("expires_at").asString()),
+          contactCeilings);
     UUID id = UuidV7.next();
     jdbc.update(
         """
@@ -295,11 +318,12 @@ final class NetworkDurableSubmit {
     jdbc.update(
         """
         INSERT INTO collab.network_message(id,tenant_id,realm,kind,body,source_node,source_local,thread_id,message_json,source_context_json)
-        VALUES (?,?,?,'message',?,?,?,?,?,?)
+        VALUES (?,?,?,?,?,?,?,?,?,?)
         """,
         pending.get("message_id"),
         tenant(),
         gate.connection().getRealm(),
+        message.path("kind").asString(),
         NetworkJson.canonical(request.path("body")),
         gate.connection().getNode(),
         message.path("from").path("local").asString(),
@@ -321,15 +345,41 @@ final class NetworkDurableSubmit {
         targetGate.connection().getRealm(),
         targetGate.connection().getNode(),
         seq);
+    var receivePolicy = NetworkJson.parse(current.get("target_fence_json").toString()).path("node");
     jdbc.update(
-        "INSERT INTO collab.network_recipient(id,tenant_id,delivery_id,target_local) VALUES (?,?,?,?)",
+        """
+        INSERT INTO collab.network_recipient(id,tenant_id,delivery_id,target_local,receive_policy_version)
+        VALUES (?,?,?,?,?)
+        """,
         pending.get("recipient_id"),
         tenant(),
         pending.get("delivery_id"),
-        request.path("to").path("local").asString());
+        request.path("to").path("local").asString(),
+        receivePolicy.path("receive_policy_enabled").isNull()
+            ? null
+            : Long.valueOf(receivePolicy.path("receive_policy_version").asString()));
+    boolean contact = "first_contact".equals(message.path("kind").asString());
+    if (contact)
+      jdbc.update(
+          """
+          INSERT INTO collab.network_contact(id,tenant_id,message_id,scope,status,
+            source_realm,source_node,source_local,target_realm,target_node,expires_at,status_viewer,decided_at,
+            receive_policy_version)
+          VALUES (?,?,?,'conversation','allowed',?,?,?,?,?,?,true,now(),?)
+          """,
+          pending.get("message_id"),
+          tenant(),
+          pending.get("message_id"),
+          gate.connection().getRealm(),
+          gate.connection().getNode(),
+          message.path("from").path("local").asString(),
+          targetGate.connection().getRealm(),
+          targetGate.connection().getNode(),
+          Timestamp.from(Instant.parse(message.path("expires_at").asString())),
+          Long.valueOf(receivePolicy.path("receive_policy_version").asString()));
     var result =
         NetworkJson.object()
-            .put("status", "platform_stored")
+            .put("status", contact ? "contact_pending" : "platform_stored")
             .put("message_id", pending.get("message_id").toString())
             .put("thread_id", thread.toString())
             .put("message_class", "unicast")
@@ -483,14 +533,20 @@ final class NetworkDurableSubmit {
 
   private ObjectNode target(JsonNode address) {
     var node = node(address.path("realm").asString(), address.path("node").asString());
+    var result = NetworkJson.object();
+    result.set("node", snapshot(node));
+    Boolean policy = (Boolean) node.get("receive_policy_enabled");
+    if ("system".equals(address.path("type").asString())) {
+      if (!Boolean.TRUE.equals(policy)) throw new AurigaException(NetworkErrors.TARGET_UNAVAILABLE);
+      return result;
+    }
     var registration =
         registration(
             address.path("realm").asString(),
             address.path("node").asString(),
             address.path("local").asString());
-    check(Boolean.TRUE.equals(registration.get("receive_enabled")));
-    var result = NetworkJson.object();
-    result.set("node", snapshot(node));
+    if (policy == null) check(Boolean.TRUE.equals(registration.get("receive_enabled")));
+    else if (!policy) throw new AurigaException(NetworkErrors.TARGET_UNAVAILABLE);
     result.set("registration", snapshot(registration));
     return result;
   }
@@ -526,7 +582,11 @@ final class NetworkDurableSubmit {
   private Map<String, Object> node(String realm, String node) {
     var row =
         jdbc.queryForMap(
-            "SELECT realm,node_id,wire_binding_json,connection_epoch,wire_status,local_identity_status,local_boot_id,producer_epoch FROM collab.network_node WHERE tenant_id=? AND realm=? AND node_id=?",
+            """
+            SELECT realm,node_id,wire_binding_json,connection_epoch,wire_status,local_identity_status,
+              local_boot_id,producer_epoch,receive_policy_enabled,receive_policy_version
+            FROM collab.network_node WHERE tenant_id=? AND realm=? AND node_id=?
+            """,
             tenant(),
             realm,
             node);

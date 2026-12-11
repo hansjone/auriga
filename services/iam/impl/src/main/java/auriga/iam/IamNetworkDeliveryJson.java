@@ -80,7 +80,8 @@ final class IamNetworkDeliveryJson {
     var auth = message.path("authorization_ref");
     if (!"agent".equals(message.path("sender_kind").asString())
         || !"session".equals(from.path("type").asString())
-        || !Set.of("message", "reply").contains(message.path("kind").asString())
+        || (!Set.of("message", "reply").contains(message.path("kind").asString())
+            && !automaticFirstContact(message))
         || !Set.of("information", "request").contains(message.path("intent").asString())
         || !"durable".equals(message.path("durability").asString())
         || !"unicast".equals(message.path("message_class").asString())
@@ -125,6 +126,16 @@ final class IamNetworkDeliveryJson {
       fail();
     for (String reserved : Set.of("总部", "管理员", "系统", "headquarters", "administrator", "system"))
       if (normalized.contains(reserved)) fail();
+  }
+
+  static boolean automaticFirstContact(JsonNode message) {
+    return "first_contact".equals(message.path("kind").asString())
+        && "system".equals(message.path("to").path("type").asString())
+        && "conversation".equals(message.path("contact_scope").asString())
+        && "request".equals(message.path("intent").asString())
+        && "".equals(message.path("body").path("text").asString(null))
+        && message.path("ttl").asInt() > 0
+        && message.path("ttl").asInt() <= 120;
   }
 
   private static void schema(String definition, JsonNode value) {

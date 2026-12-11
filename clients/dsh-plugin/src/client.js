@@ -4301,9 +4301,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           expanded,
           onToggle,
           badges = {},
+          showInbox = true,
         }) {
           const top = aurigaNavRegistry.list('top');
-          const bottom = aurigaNavRegistry.list('bottom');
+          const bottom = aurigaNavRegistry
+            .list('bottom')
+            .filter((entry) => showInbox || entry.id !== 'inbox');
           const items = [...top, ...bottom];
           const focusNav = (event, index) => {
             const next = {
@@ -4390,6 +4393,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           onToggleExpanded,
           badges,
           banners,
+          showInbox,
           children,
         }) {
           return h(
@@ -4404,6 +4408,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               expanded,
               onToggle: onToggleExpanded,
               badges,
+              showInbox,
             }),
             h(
               'div',
@@ -6489,6 +6494,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !!desktop?.required,
           ]);
           React.useEffect(() => {
+            if (local) {
+              if (tab === 'inbox') setTab('overview');
+              return;
+            }
             let cancelled = false;
             const refreshBadge = () => {
               Promise.resolve()
@@ -6517,7 +6526,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               clearInterval(timer);
               document.removeEventListener('visibilitychange', onVis);
             };
-          }, [tab]);
+          }, [local, tab]);
           React.useEffect(() => {
             const onKeyDown = (event) => {
               if (
@@ -6634,6 +6643,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               expanded: navExpanded,
               onToggleExpanded: toggleNavExpanded,
               badges: { inbox: inboxBadge || undefined },
+              showInbox: !local,
               banners,
             },
             panel(
@@ -6749,10 +6759,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     })
                   : platformBlocked(),
             ),
-            panel(
-              'inbox',
-              DedicatedInbox ? h(DedicatedInbox) : h(ConsentSection),
-            ),
+            !local &&
+              panel(
+                'inbox',
+                DedicatedInbox ? h(DedicatedInbox) : h(ConsentSection),
+              ),
             panel(
               'appearance',
               tab === 'appearance' && h(ThemePage, { renderSlot }),

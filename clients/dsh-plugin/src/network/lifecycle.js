@@ -8,7 +8,7 @@ import {
 
 /** Provider lifetime and login lifetime are independent. Late register/prepare
  * responses cannot resurrect an old login or a disposed native provider.
- * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,acceptsNewConversations?:()=>Promise<boolean>,open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number}}} options */
+ * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,networkPreferences?:import('./runtime-types.js').FullRuntimeOptions['networkPreferences'],open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number}}} options */
 export function createNetworkLifecycle(options) {
   const installation = options.installation;
   let authenticated = false;
@@ -98,7 +98,7 @@ export function createNetworkLifecycle(options) {
             ctx: options.ctx,
             getAccess: options.getAccess,
             authorizeLocal: options.authorizeLocal,
-            acceptsNewConversations: options.acceptsNewConversations,
+            networkPreferences: options.networkPreferences,
             onClosed(/** @type {string} */ why) {
               if (ended) return;
               closeReason = why;

@@ -236,7 +236,7 @@ test('dedicated settings persist through authorized RPC and reject a revoked ope
     preferences: {
       ...before.preferences,
       displayName: '总部',
-      acceptNewConversations: false,
+      receiveMessages: false,
     },
   };
   const { value: saved } = await call(write);

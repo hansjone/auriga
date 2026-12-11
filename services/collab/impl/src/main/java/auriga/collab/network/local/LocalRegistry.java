@@ -155,53 +155,53 @@ public final class LocalRegistry {
    * but receives the ORIGINAL attempt, for lookup only; it never transfers the permit to a clone.
    */
   public Assignment assign(UUID tenant, String json) {
+    authorize(tenant);
+    outsideTransaction();
+    var frame = LocalFrames.read("ContactAssign", json);
+    Target target = target(tenant);
+    var address = frame.path("assigned_address");
+    require(
+        target.realm().equals(text(address, "realm"))
+            && target.node().equals(text(address, "node")),
+        NetworkErrors.UNAUTHORIZED);
+    // Recursive subagent admission requires the separate N2 host/lineage gate.
+    require("session".equals(text(address, "type")), NetworkErrors.PROTOCOL_ERROR);
+    checkIam(target.realm(), target.node(), target.node(), "0", Operation.RECEIVE);
+    UUID contactId = uuid(frame, "contact_id");
+    var observed = tx.execute(status -> assignmentContact(tenant, target, contactId, false));
+    ContactAuthorization sourceAuthorization = authorizeContact(tenant, target, observed);
+    checkIam(
+        observed.get("source_realm").toString(),
+        observed.get("source_node").toString(),
+        target.node(),
+        observed.get("source_local").toString(),
+        observed.get("receive_policy_version") == null ? Operation.FIRST_CONTACT : Operation.SEND,
+        sourceAuthorization.sender());
     return run(
         tenant,
         () -> {
-          var frame = LocalFrames.read("ContactAssign", json);
-          Target target = target(tenant);
-          var address = frame.path("assigned_address");
-          require(
-              target.realm().equals(text(address, "realm"))
-                  && target.node().equals(text(address, "node")),
-              NetworkErrors.UNAUTHORIZED);
-          // Recursive subagent admission requires the separate N2 host/lineage gate.
-          require("session".equals(text(address, "type")), NetworkErrors.PROTOCOL_ERROR);
-          checkIam(target.realm(), target.node(), target.node(), "0", Operation.RECEIVE);
-          UUID contactId = uuid(frame, "contact_id");
           // Match CONTACT_DECIDE/expiry's contact -> node order. READY only locks the node.
-          var contact =
-              one(
-                  """
-          SELECT * FROM collab.network_contact WHERE tenant_id=? AND id=? FOR UPDATE
-          """,
-                  tenant,
-                  contactId);
+          var contact = assignmentContact(tenant, target, contactId, true);
           require(
-              contact != null
-                  && target.realm().equals(contact.get("target_realm"))
-                  && target.node().equals(contact.get("target_node")),
-              NetworkErrors.UNAUTHORIZED);
+              Objects.equals(observed.get("message_id"), contact.get("message_id")),
+              NetworkErrors.CONFLICT);
           var node = lockNode(tenant, target);
           fence(tenant, target, node, frame);
           ErrorCode health = health(node);
           if (health != null) return failed(health);
           require("conversation".equals(contact.get("scope")), NetworkErrors.PROTOCOL_ERROR);
-          require(target.realm().equals(contact.get("source_realm")), NetworkErrors.UNAUTHORIZED);
+          var receiveVersion = contact.get("receive_policy_version");
+          if (receiveVersion != null)
+            require(
+                Boolean.TRUE.equals(node.get("receive_policy_enabled"))
+                    && receiveVersion.equals(node.get("receive_policy_version")),
+                NetworkErrors.CONTACT_DENIED);
           Instant contactExpiry = ((java.sql.Timestamp) contact.get("expires_at")).toInstant();
           require(contactExpiry.isAfter(clock.instant()), NetworkErrors.CONTACT_EXPIRED);
           require("allowed".equals(contact.get("status")), NetworkErrors.CONTACT_DENIED);
           require(
               number(text(frame, "decision_version")).equals(number(contact, "decision_version")),
               NetworkErrors.CONFLICT);
-          ContactAuthorization sourceAuthorization = authorizeContact(tenant, target, contact);
-          checkIam(
-              contact.get("source_realm").toString(),
-              contact.get("source_node").toString(),
-              target.node(),
-              contact.get("source_local").toString(),
-              Operation.FIRST_CONTACT,
-              sourceAuthorization.sender());
           sourceAuthorization.requireCurrent(clock);
           require(contactExpiry.isAfter(clock.instant()), NetworkErrors.CONTACT_EXPIRED);
           require(target.validUntil().isAfter(clock.instant()), NetworkErrors.UNAUTHORIZED);
@@ -273,6 +273,23 @@ public final class LocalRegistry {
                   text(frame, "boot_id"),
                   permission.validUntil()));
         });
+  }
+
+  private Map<String, Object> assignmentContact(
+      UUID tenant, Target target, UUID contactId, boolean lock) {
+    var contact =
+        one(
+            "SELECT * FROM collab.network_contact WHERE tenant_id=? AND id=?"
+                + (lock ? " FOR UPDATE" : ""),
+            tenant,
+            contactId);
+    require(
+        contact != null
+            && target.realm().equals(contact.get("target_realm"))
+            && target.node().equals(contact.get("target_node"))
+            && target.realm().equals(contact.get("source_realm")),
+        NetworkErrors.UNAUTHORIZED);
+    return contact;
   }
 
   /**
@@ -430,12 +447,15 @@ public final class LocalRegistry {
   private ContactAuthorization authorizeContact(
       UUID tenant, Target target, Map<String, Object> contact) {
     var message =
-        one(
-            """
-        SELECT message_json,source_context_json FROM collab.network_message WHERE tenant_id=? AND id=?
-        """,
-            tenant,
-            contact.get("message_id"));
+        tx.execute(
+            status ->
+                one(
+                    """
+                    SELECT message_json,source_context_json FROM collab.network_message
+                    WHERE tenant_id=? AND id=?
+                    """,
+                    tenant,
+                    contact.get("message_id")));
     require(
         message != null
             && message.get("message_json") != null
@@ -453,8 +473,6 @@ public final class LocalRegistry {
         NetworkErrors.UNAUTHORIZED);
     Instant until;
     try {
-      // This collab adapter may read its own witnesses in the SAME transaction, like mailbox FETCH.
-      // Only calls to the separate IAM service are suspended below.
       until = authority.authorizeDelivery(tenant, body, source, target.node());
     } catch (AurigaException e) {
       throw e;

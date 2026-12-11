@@ -425,6 +425,10 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     return permitted(request, limits());
   }
 
+  boolean automaticFirstContactEnabled() {
+    return config().path("firstContact").asBoolean(true);
+  }
+
   /** Shared HTTP identities are checked by SharedMessages, never disguised as device nodes. */
   boolean sharedMessagePolicy(
       auriga.contracts.iam.v1.CheckNetworkRequest r, Map<Limit, Long> limits) {

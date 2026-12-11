@@ -875,6 +875,34 @@ class NetworkSourceControlPostgresTest {
   }
 
   @Test
+  void nodeReceiveOffRejectsExistingSessionAndFirstContact() {
+    var from = fresh();
+    var to = fresh();
+    var ordinary = sendRequest(from, to); // The old session preference is enabled.
+    var policy = receive(to, false, "1").put("scope", "node");
+    policy.remove("registration");
+    var applied = NetworkJson.parse(call(() -> wire.receiveSet(to.c(), bytes(policy))));
+    assertEquals("node", applied.path("scope").asString());
+    assertEquals("2", applied.path("state_version").asString());
+    assertTrue(applied.path("enabled").isBoolean());
+    assertFalse(applied.path("enabled").asBoolean());
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(ordinary))), "network.target_unavailable");
+
+    var first = ordinary.deepCopy()
+        .put("kind", "first_contact")
+        .put("intent", "request")
+        .put("contact_scope", "conversation")
+        .put("ttl", 120);
+    ((ObjectNode) first.path("to")).put("local", "0").put("type", "system");
+    ((ObjectNode) first.path("body")).put("text", "");
+    ((ObjectNode) first.path("idempotency")).put("key", "contact-" + UuidV7.next());
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(first))), "network.target_unavailable");
+    assertEquals(0, sentCount(from, "network_message"));
+  }
+
+  @Test
   void sendConcurrentSameKeyAndLostReplyRecoverOneOriginalResult() throws Exception {
     var from = fresh();
     var to = fresh();

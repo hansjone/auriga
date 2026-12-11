@@ -45,7 +45,7 @@ func (c *MailboxClient) Call(ctx context.Context, b liveBinding, operation strin
 		var resp *collab.NetworkMailboxServiceSubmitResponse
 		resp, err = c.rpc.Submit(ctx, &collab.NetworkMailboxServiceSubmitRequest{Connection: id, SubmitJson: raw}, options...)
 		data = resp.GetResultJson()
-	case "receive_set":
+	case "receive_set", "contact_assign", "contact_route":
 		var resp *collab.NetworkMailboxServiceReceiveSetResponse
 		resp, err = c.rpc.ReceiveSet(ctx, &collab.NetworkMailboxServiceReceiveSetRequest{Connection: id, FrameJson: raw}, options...)
 		data = resp.GetFrameJson()
@@ -113,7 +113,7 @@ func mailboxError(err error) *AppError {
 	code := status.Convert(err).Message()
 	scope := "request"
 	switch code {
-	case "network.unauthorized", "network.revoked", CodeConflict, CodeOutcomeUnknown, "network.expired", CodeProtocolError, "network.resume_unavailable", "network.unsupported_app_version":
+	case "network.unauthorized", "network.revoked", CodeConflict, CodeOutcomeUnknown, "network.expired", CodeProtocolError, "network.resume_unavailable", "network.unsupported_app_version", "network.target_unavailable", "network.contact_denied", "network.quota_exceeded":
 	case CodeStaleEpoch:
 		scope = "connection"
 	default:

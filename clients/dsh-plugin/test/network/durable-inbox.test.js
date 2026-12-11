@@ -223,6 +223,7 @@ async function fixture(t, options = {}) {
     trust: signer.trust,
     ready,
     assertCurrent() {},
+    canReceive: options.canReceive,
     now: signer.now,
   });
   function delivery(seq = '1', local = '1') {
@@ -448,6 +449,21 @@ test('默认 receive_none 拒收；正常控制开启后 HostPort 持久接受�
   assert.ok(f.n.calls.some((v) => v[0] === 'persistence-flush'));
   await f.inbox.setReceive('1', false);
   await assert.rejects(f.inbox.deliver(f.delivery('2')), /receive_none/);
+});
+test('设备收件决定覆盖既有和后建会话，无需逐会话切换', async (t) => {
+  let enabled = false;
+  const f = await fixture(t, { canReceive: async () => enabled });
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  enabled = true;
+  await f.inbox.deliver(f.delivery());
+  await f.join('another-session');
+  await f.inbox.deliver(f.delivery('2', '2'));
+  assert.equal(f.n.calls.filter(([kind]) => kind === 'prompt').length, 2);
+  assert.equal(f.requests.some(({ type }) => type === 'receive_set'), false);
+  enabled = false;
+  await assert.rejects(f.inbox.deliver(f.delivery('3', '1')), /receive_none/);
+  await assert.rejects(f.inbox.deliver(f.delivery('4', '2')), /receive_none/);
+  assert.equal(f.n.calls.filter(([kind]) => kind === 'prompt').length, 2);
 });
 test('FETCH continuation 保留原 resume，逐页真实宿主 seam 收件', async (t) => {
   const f = await fixture(t);

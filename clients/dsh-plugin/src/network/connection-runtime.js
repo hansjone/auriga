@@ -409,6 +409,15 @@ export async function openConnectionRuntime(options) {
       )
         throw new Error('registration connection changed');
     };
+    const registerLocal = connectionRegistrar({
+      transport: entry.facade,
+      trust,
+      identity: ledger.identity,
+      ready: proof,
+      signal: abort.signal,
+      assertCurrent,
+      now,
+    });
     const capability = createSessionRegistration({
       ctx: hostContext,
       ledger,
@@ -417,15 +426,7 @@ export async function openConnectionRuntime(options) {
         void close('storage_failure').catch(() => {});
       },
       onRegistered: (local) => source.establish(local),
-      registerLocal: connectionRegistrar({
-        transport: entry.facade,
-        trust,
-        identity: ledger.identity,
-        ready: proof,
-        signal: abort.signal,
-        assertCurrent,
-        now,
-      }),
+      registerLocal,
     });
     registrationCapability = capability;
     registrationWork = registrationWork.then(async () => {
@@ -441,6 +442,8 @@ export async function openConnectionRuntime(options) {
         ledger,
         prepared,
         source,
+        networkPreferences: options.networkPreferences,
+        registerLocal,
         ensureSession: (execution) => capability.ensure(execution),
         transport: entry.facade,
         ready: proof,
@@ -1024,6 +1027,9 @@ export async function openConnectionRuntime(options) {
               'agents',
               'sessionPersistence',
               'workspaceRegistry',
+              ...(options.networkPreferences
+                ? ['agentPresets', 'sessionProjections']
+                : []),
             ],
             (/** @type {any} */ ctx) => {
               const stable = createStableNetworkTools(ctx.tools);

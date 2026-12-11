@@ -4,7 +4,7 @@ import { createKeyedMutex } from '../host/keyed-mutex.js';
 import { registrationSession } from '../host/native/host-port.js';
 import { verifyFetchPage } from '../session/page.js';
 import { digest } from '../trust/verifier.js';
-import { isUint64String } from '../host/address.js';
+import { formatAddress, isUint64String } from '../host/address.js';
 import { canonicalize } from '../trust/jcs.js';
 import { cursorEvidencePrefix, isTerminalEvidence } from './recovery.js';
 import { MailboxError } from './client.js';
@@ -12,7 +12,7 @@ import { logEvent } from '../../observability/index.js';
 
 /** Explicit, same-tenant ordinary-session intake. HostPort is the public native
  * adapter; it proves provider acceptance before any host_accepted receipt.
- * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,ready:{epoch:string,channelNonce:string,bootId:string},trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,assertCurrent:()=>void,now?:()=>number}} options */
+ * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,ready:{epoch:string,channelNonce:string,bootId:string},trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,assertCurrent:()=>void,canReceive?:()=>Promise<boolean>,openContact?:ReturnType<typeof import('./contact.js').createContactReceiver>,now?:()=>number}} options */
 export function createDurableInbox({
   ctx,
   ledger,
@@ -21,6 +21,8 @@ export function createDurableInbox({
   ready,
   trust,
   assertCurrent,
+  canReceive,
+  openContact,
   now = Date.now,
 }) {
   const locks = createKeyedMutex();
@@ -84,6 +86,7 @@ export function createDurableInbox({
       throw new Error('network.local_registration_required');
     if (
       receiving &&
+      !canReceive &&
       (b.receiveMode === 'receive_none' ||
         !state.durable?.receive[local]?.enabled ||
         state.durable.receive[local].pending?.enabled === false)
@@ -175,6 +178,8 @@ export function createDurableInbox({
    * @param {any} item */
   async function deliver(item) {
     const m = item.message;
+    if (item.type === 'delivery' && m?.kind === 'first_contact')
+      return deliverContact(item);
     if (
       item.type !== 'delivery' ||
       m?.kind !== 'message' ||
@@ -260,6 +265,9 @@ export function createDurableInbox({
       if (r.stateVersion !== wire.state_version && r.stage !== 'accepted')
         throw new Error('recipient state version changed');
       if (r.stage === 'received') {
+        if (canReceive && !(await canReceive()))
+          throw new Error('receive_none');
+        check();
         // A reconnect before admission uses a new attempt for the new C. The
         // original durable recipient/host_request_id never changes.
         if (r.epoch !== ready.epoch)
@@ -336,10 +344,14 @@ export function createDurableInbox({
           await change(id, (v) => {
             v.stage = 'invoking';
           });
+          if (canReceive && !(await canReceive()))
+            throw new Error('receive_none');
           check();
           await host.prompt(n.b.hostSessionId, {
             requestId: id,
-            text: `[Auriga DSH external message ${m.message_id}]\n${m.body.text}`,
+            text: canReceive
+              ? `[Auriga DSH external message ${m.message_id}; reply to ${formatAddress(m.from)} in thread ${m.thread_id}]\n${m.body.text}`
+              : `[Auriga DSH external message ${m.message_id}]\n${m.body.text}`,
             mode: 'queue',
           });
           check();
@@ -360,6 +372,63 @@ export function createDurableInbox({
       await commitReceipt(id, item);
     });
   }
+  /** @param {any} item */
+  async function deliverContact(item) {
+    const { message, contact, recipients } = item;
+    const wire = recipients?.[0];
+    if (
+      !openContact ||
+      message.message_class !== 'unicast' ||
+      message.contact_scope !== 'conversation' ||
+      message.to.type !== 'system' ||
+      message.to.realm !== ledger.identity.realm ||
+      message.to.node !== ledger.identity.node ||
+      message.body.subtype !== 'text' ||
+      message.body.text !== '' ||
+      message.ttl < 1 ||
+      message.ttl > 120 ||
+      contact?.state !== 'contact_allowed' ||
+      contact.contact_id !== message.message_id ||
+      recipients?.length !== 1 ||
+      wire?.type !== 'system' ||
+      wire?.local !== '0'
+    )
+      throw new Error('unsupported first-contact delivery');
+    const id = wire.recipient_id;
+    return locks.run('recipient:' + id, async () => {
+      const previous = ledger.peek().durable?.inbound[id];
+      if (previous) {
+        if (
+          previous.delivery.delivery_id !== item.delivery_id ||
+          previous.delivery.source_context.message_digest !==
+            item.source_context.message_digest
+        )
+          throw new Error('recipient conflict');
+        return commitReceipt(id, previous.delivery);
+      }
+      if (!(await canReceive?.()) || now() >= Date.parse(message.expires_at))
+        throw new Error('receive_none');
+      const binding = await openContact(item);
+      current();
+      await ledger.update((draft) => {
+        if (!draft.durable) throw new Error('durable unavailable');
+        draft.durable.inbound[id] = {
+          delivery: structuredClone(item),
+          recipientId: id,
+          local: binding.local,
+          bindingId: binding.bindingId,
+          hostSessionId: binding.hostSessionId,
+          attemptId: randomUUID(),
+          epoch: ready.epoch,
+          stateVersion: wire.state_version,
+          stage: 'accepted',
+          admission: null,
+          receipt: null,
+        };
+      }, current);
+      return commitReceipt(id, item);
+    });
+  }
   /** @param {string} id @param {any} item */
   async function commitReceipt(id, item) {
     current();
@@ -367,6 +436,7 @@ export function createDurableInbox({
     if (!r || r.stage === 'committed') return;
     if (r.stage !== 'accepted') throw new Error('durable acceptance required');
     const m = item.message;
+    const contact = m.kind === 'first_contact';
     if (!r.receipt) {
       const receipt = client.frame('receipt', {
         operation_id: randomUUID(),
@@ -380,8 +450,9 @@ export function createDurableInbox({
             host_request_id: id,
             status: 'host_accepted',
             expected_state_version: r.stateVersion,
-            accepted_by: 'session',
-            acceptance_mode: 'normal',
+            accepted_by: contact ? 'system' : 'session',
+            acceptance_mode: contact ? 'inbox_only' : 'normal',
+            ...(contact ? { execution_status: 'not_applicable' } : {}),
             evidence_digest: digest({
               recipient_id: id,
               binding_id: r.bindingId,
@@ -555,7 +626,7 @@ export function createDurableInbox({
     },
     async recover() {
       for (const [local, value] of Object.entries(
-        ledger.peek().durable?.receive ?? {},
+        canReceive ? {} : (ledger.peek().durable?.receive ?? {}),
       ))
         if (value.pending)
           await isolate('receive', local, () =>

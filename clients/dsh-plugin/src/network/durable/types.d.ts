@@ -10,6 +10,7 @@ export interface Submission {
   } | null;
   expiresAt: number;
   result: string | null;
+  failure?: string;
 }
 export interface Intake {
   delivery: any;

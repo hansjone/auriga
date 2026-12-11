@@ -166,8 +166,9 @@ const messages = {
     networkDedicated: '独享客户端',
     networkLocal: '本地客户端',
     networkManaged: '平台托管',
-    networkAcceptNew: '接收新对话',
-    networkAcceptNewHint: '关闭后不为首次联系创建会话，仍保持入网。',
+    networkReceive: '接收网络消息',
+    networkReceiveHint:
+      '开启后自动接收首联和已有对话的新消息，适用于所有会话。',
     received: '已收消息',
     reason: '原因',
     networkRetry: '重试',
@@ -407,9 +408,9 @@ const messages = {
     networkDedicated: 'Dedicated client',
     networkLocal: 'Local client',
     networkManaged: 'Platform managed',
-    networkAcceptNew: 'Accept new conversations',
-    networkAcceptNewHint:
-      'Turn off to stop creating sessions for first contacts while staying on the network.',
+    networkReceive: 'Receive network messages',
+    networkReceiveHint:
+      'Automatically receive first contacts and new messages in all conversations.',
     received: 'Received messages',
     reason: 'Reason',
     networkRetry: 'Retry',
@@ -582,16 +583,23 @@ export function createSettingsView(
           },
         }),
       });
-    const save = async () => {
+    const save = async (/** @type {boolean|undefined} */ receiveMessages = undefined) => {
       setBusy(true);
       setMessage('');
       try {
+        const preferences = receiveMessages === undefined
+          ? draft
+          : { ...saved.preferences, receiveMessages };
         const value = await call(path, {
           revision: saved.revision,
-          preferences: draft,
+          preferences,
         });
         setSaved(value);
-        setDraft(value.preferences);
+        setDraft(
+          receiveMessages === undefined || draft === saved.preferences
+            ? value.preferences
+            : { ...draft, receiveMessages },
+        );
         setMessage(t.networkSaved);
       } catch (error) {
         setMessage(
@@ -654,26 +662,20 @@ export function createSettingsView(
               {
                 primary: true,
                 disabled: busy || draft === saved.preferences,
-                onClick: save,
+                onClick: () => void save(),
               },
               t.networkSave,
             ),
           ),
         },
         h(SettingRow, {
-          label: t.networkAcceptNew,
-          description: t.networkAcceptNewHint,
+          label: t.networkReceive,
+          description: t.networkReceiveHint,
           control: h(SettingSwitch, {
-            'aria-label': t.networkAcceptNew,
-            checked: draft.acceptNewConversations === true,
+            'aria-label': t.networkReceive,
+            checked: saved.preferences.receiveMessages === true,
             disabled: busy,
-            onChange: (/** @type {boolean} */ enabled) => {
-              setDraft((/** @type {Record<string,unknown>} */ current) => ({
-                ...current,
-                acceptNewConversations: enabled,
-              }));
-              setMessage('');
-            },
+            onChange: (/** @type {boolean} */ enabled) => void save(enabled),
           }),
         }),
         field('preset', t.networkPreset, 160, 'standard'),

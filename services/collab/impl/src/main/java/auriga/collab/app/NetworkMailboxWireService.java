@@ -72,6 +72,9 @@ public class NetworkMailboxWireService {
   }
 
   public String receiveSet(NetworkAuthorityConnection c, byte[] bytes) {
+    var operation = NetworkJson.parse(bytes).path("type").asString();
+    if ("contact_assign".equals(operation)) return assignContact(c, bytes);
+    if ("contact_route".equals(operation)) return contactRoute(c, bytes);
     var request = frame(bytes, "ReceiveSet");
     return source.sourceRequest(
         () -> {
@@ -79,6 +82,9 @@ public class NetworkMailboxWireService {
           return tx.execute(
               s -> {
                 lockSourceGate(gate, true);
+                if ("node".equals(request.path("scope").asString()))
+                  return nodeReceiveSet(c, request, gate.target());
+                require(locked(c).get("receive_policy_enabled") == null, NetworkErrors.CONFLICT);
                 var registration = request.path("registration");
                 requireReceiveRegistrationScope(c, registration);
                 var actual =
@@ -129,6 +135,149 @@ public class NetworkMailboxWireService {
                     gate.target());
               });
         });
+  }
+
+  private String assignContact(NetworkAuthorityConnection c, byte[] bytes) {
+    var request = NetworkJson.parse(bytes);
+    NetworkSchemas.validate("protocol", "ContactAssign", request);
+    return source.sourceRequest(
+        () -> {
+          var gate = sourceGate(c, request);
+          return source.withTarget(
+              c,
+              gate.target(),
+              () -> {
+                var assignment =
+                    locals.assign(TenantContext.require(), NetworkJson.canonical(request));
+                var result =
+                    base("assign_result")
+                        .put("request_id", gate.target().requestId())
+                        .put("contact_id", assignment.contactId().toString())
+                        .put("creation_attempt_id", assignment.creationAttemptId())
+                        .put("result", assignment.result())
+                        .put("creation_permit", assignment.creationPermit());
+                result.set(
+                    "assigned_address",
+                    sessionAddress(assignment.realm(), assignment.node(), assignment.local()));
+                var target = gate.target();
+                return signed(
+                    result,
+                    "AssignResult",
+                    new Target(
+                        target.realm(),
+                        target.node(),
+                        target.incarnation(),
+                        target.epoch(),
+                        target.channelNonce(),
+                        target.requestId(),
+                        assignment.validUntil()));
+              });
+        });
+  }
+
+  private String contactRoute(NetworkAuthorityConnection c, byte[] bytes) {
+    var request = NetworkJson.parse(bytes);
+    NetworkSchemas.validate("protocol", "ContactRoute", request);
+    return source.sourceRequest(
+        () -> {
+          var gate = sourceGate(c, request);
+          return tx.execute(
+              status -> {
+                lockSourceGate(gate, true);
+                var rows =
+                    jdbc.queryForList(
+                        """
+                        SELECT a.local_id, q.target_node,
+                          COALESCE(r.transport_status='host_accepted', false) AS accepted,
+                          COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version, false) AS enabled,
+                          q.expires_at,m.thread_id
+                        FROM collab.network_contact q
+                        JOIN collab.network_message m ON m.tenant_id=q.tenant_id AND m.id=q.message_id
+                        JOIN collab.network_submit s ON s.tenant_id=q.tenant_id AND s.message_id=q.message_id
+                        JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
+                        LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
+                        LEFT JOIN collab.network_recipient r ON r.tenant_id=q.tenant_id AND r.id=s.recipient_id
+                        WHERE q.tenant_id=? AND q.id=? AND q.source_realm=? AND q.source_node=?
+                          AND s.source_binding=? AND q.receive_policy_version IS NOT NULL
+                        """,
+                        TenantContext.require(),
+                        uuid(request.path("contact_id").asString()),
+                        c.getRealm(),
+                        c.getNode(),
+                        request.path("source_binding").asString());
+                require(rows.size() == 1, NetworkErrors.UNAUTHORIZED);
+                var row = rows.getFirst();
+                boolean opened =
+                    row.get("local_id") != null && Boolean.TRUE.equals(row.get("accepted"));
+                require(
+                    opened
+                        || (Boolean.TRUE.equals(row.get("enabled"))
+                            && ((java.sql.Timestamp) row.get("expires_at"))
+                                .toInstant()
+                                .isAfter(clock.instant())),
+                    NetworkErrors.CONTACT_DENIED);
+                var result =
+                    base("contact_route_result")
+                        .put("request_id", gate.target().requestId())
+                        .put("contact_id", request.path("contact_id").asString())
+                        .put("thread_id", row.get("thread_id").toString());
+                if (opened)
+                  result.set(
+                      "assigned_address",
+                      sessionAddress(
+                          c.getRealm(),
+                          row.get("target_node").toString(),
+                          row.get("local_id").toString()));
+                else result.putNull("assigned_address");
+                return signed(result, "ContactRouteResult", gate.target());
+              });
+        });
+  }
+
+  private static ObjectNode sessionAddress(String realm, String node, String local) {
+    return NetworkJson.object()
+        .put("version", 1)
+        .put("realm", realm)
+        .put("node", node)
+        .put("local", local)
+        .put("type", "session");
+  }
+
+  private String nodeReceiveSet(NetworkAuthorityConnection c, JsonNode request, Target target) {
+    var row = locked(c);
+    Boolean enabled = (Boolean) row.get("receive_policy_enabled");
+    long version = number(row, "receive_policy_version");
+    if (request.has("enabled")) {
+      boolean desired = request.path("enabled").asBoolean();
+      long expected = decimal(request, "expected_version");
+      if (version == expected && !Boolean.valueOf(desired).equals(enabled)) {
+        jdbc.update(
+            """
+            UPDATE collab.network_node
+            SET receive_policy_enabled=?,receive_policy_version=receive_policy_version+1
+            WHERE tenant_id=? AND realm=? AND node_id=?
+            """,
+            desired,
+            TenantContext.require(),
+            c.getRealm(),
+            c.getNode());
+        enabled = desired;
+        version++;
+      } else {
+        require(
+            Boolean.valueOf(desired).equals(enabled)
+                && (version == expected || version - 1 == expected),
+            NetworkErrors.CONFLICT);
+      }
+    }
+    var result =
+        base("receive_set_result")
+            .put("request_id", target.requestId())
+            .put("scope", "node")
+            .put("state_version", Long.toString(version));
+    if (enabled == null) result.putNull("enabled");
+    else result.put("enabled", enabled);
+    return signed(result, "ReceiveSetResult", target);
   }
 
   static void requireReceiveRegistrationScope(NetworkAuthorityConnection c, JsonNode registration) {
@@ -333,16 +482,22 @@ public class NetworkMailboxWireService {
     var rows =
         jdbc.queryForList(
             """
-        SELECT r.*,m.message_json,m.source_context_json,l.id AS registration_id,l.receive_version,l.registration_revision,sl.stop_version AS source_stop_version,sl.permission_version AS source_permission_version FROM collab.network_recipient r JOIN collab.network_mail_item i ON i.tenant_id=r.tenant_id AND i.id=r.delivery_id
-        JOIN collab.network_message m ON m.tenant_id=i.tenant_id AND m.id=i.message_id
-        LEFT JOIN collab.network_submit sub ON sub.tenant_id=m.tenant_id AND sub.message_id=m.id
-        LEFT JOIN collab.network_source_binding sb ON sb.tenant_id=sub.tenant_id AND sb.source_binding=sub.source_binding
-        LEFT JOIN collab.network_source_lineage sl ON sl.tenant_id=sb.tenant_id AND sl.id=sb.lineage_id
-        JOIN collab.network_local_registration l ON l.tenant_id=i.tenant_id AND l.realm=i.target_realm AND l.node_id=i.target_node AND l.local_id::text=r.target_local
-        WHERE r.tenant_id=? AND r.id=? AND i.target_realm=? AND i.target_node=? AND r.transport_status='pending'
-          AND m.kind='message' AND (sub.id IS NULL OR NOT sl.stopped) AND l.address_type='session' AND l.status='registered' AND l.receive_enabled
-          AND (m.message_json::jsonb->>'expires_at')::timestamptz>now()
-        """
+            SELECT r.*,m.message_json,m.source_context_json,l.id AS registration_id,
+              CASE WHEN n.receive_policy_enabled IS NULL THEN l.receive_version ELSE n.receive_policy_version END AS receive_version,
+              l.registration_revision,sl.stop_version AS source_stop_version,sl.permission_version AS source_permission_version
+            FROM collab.network_recipient r JOIN collab.network_mail_item i ON i.tenant_id=r.tenant_id AND i.id=r.delivery_id
+            JOIN collab.network_node n ON n.tenant_id=i.tenant_id AND n.realm=i.target_realm AND n.node_id=i.target_node
+            JOIN collab.network_message m ON m.tenant_id=i.tenant_id AND m.id=i.message_id
+            LEFT JOIN collab.network_submit sub ON sub.tenant_id=m.tenant_id AND sub.message_id=m.id
+            LEFT JOIN collab.network_source_binding sb ON sb.tenant_id=sub.tenant_id AND sb.source_binding=sub.source_binding
+            LEFT JOIN collab.network_source_lineage sl ON sl.tenant_id=sb.tenant_id AND sl.id=sb.lineage_id
+            JOIN collab.network_local_registration l ON l.tenant_id=i.tenant_id AND l.realm=i.target_realm AND l.node_id=i.target_node AND l.local_id::text=r.target_local
+            WHERE r.tenant_id=? AND r.id=? AND i.target_realm=? AND i.target_node=? AND r.transport_status='pending'
+              AND m.kind='message' AND (sub.id IS NULL OR NOT sl.stopped) AND l.address_type='session' AND l.status='registered'
+              AND ((n.receive_policy_enabled IS NULL AND l.receive_enabled)
+                OR (n.receive_policy_enabled AND r.receive_policy_version=n.receive_policy_version))
+              AND (m.message_json::jsonb->>'expires_at')::timestamptz>now()
+            """
                 + (lock ? " FOR UPDATE OF r,l" : ""),
             TenantContext.require(),
             uuid(id),
@@ -1041,6 +1196,8 @@ public class NetworkMailboxWireService {
           continue;
         }
         require(!"host_accepted".equals(record.get("transport_status")), NetworkErrors.CONFLICT);
+        if ("first_contact".equals(message.path("kind").asString()))
+          requireAutomaticContactAssignment(c, (UUID) record.get("message_id"));
         newProofs.put(recipient, proof);
       }
       require(
@@ -1113,6 +1270,28 @@ public class NetworkMailboxWireService {
         canonical,
         NetworkJson.canonical(result));
     return signed;
+  }
+
+  private void requireAutomaticContactAssignment(NetworkAuthorityConnection c, UUID message) {
+    var rows =
+        jdbc.queryForList(
+            """
+            SELECT q.receive_policy_version,
+              COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version
+                AND a.registration_id IS NOT NULL AND q.expires_at>now(), false) AS assigned
+            FROM collab.network_contact q
+            JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
+            LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
+            WHERE q.tenant_id=? AND q.message_id=? AND q.target_realm=? AND q.target_node=?
+            """,
+            TenantContext.require(),
+            message,
+            c.getRealm(),
+            c.getNode());
+    require(rows.size() == 1, NetworkErrors.UNAUTHORIZED);
+    var row = rows.getFirst();
+    if (row.get("receive_policy_version") != null)
+      require(Boolean.TRUE.equals(row.get("assigned")), NetworkErrors.CONTACT_DENIED);
   }
 
   private interface Work {

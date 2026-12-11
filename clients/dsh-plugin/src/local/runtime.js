@@ -472,11 +472,11 @@ export async function createConnectRuntime({
       : undefined;
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
-    async acceptsNewConversations() {
+    async networkPreferences() {
       const store = createNetworkPreferences(
         join(dirname(directory), 'auriga-settings'),
       );
-      return (await store.load()).preferences.acceptNewConversations;
+      return (await store.load()).preferences;
     },
     ctx,
     installation: config.network,

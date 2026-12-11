@@ -23,6 +23,29 @@ func (f *fakeMailboxRPC) ExecutionAdmit(ctx context.Context, q *collab.NetworkMa
 	return &collab.NetworkMailboxServiceExecutionAdmitResponse{FrameJson: b}, e
 }
 
+func TestNodeReceiveRequestShape(t *testing.T) {
+	const envelope = `{"app_version":"1.0","type":"receive_set","request_id":"receive-1","boot_id":"boot-1","epoch":"42","scope":"node"`
+	for _, tc := range []struct {
+		name   string
+		fields string
+		valid  bool
+	}{
+		{"read", "", true},
+		{"enable", `,"enabled":true,"expected_version":"2"`, true},
+		{"disable", `,"enabled":false,"expected_version":"2"`, true},
+		{"missing version", `,"enabled":false`, false},
+		{"missing enabled", `,"expected_version":"2"`, false},
+		{"extra registration", `,"registration":{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeReceiveRequest([]byte(envelope+tc.fields+"}"), "receive_set")
+			if (err == nil) != tc.valid {
+				t.Fatalf("unexpected request validation: %v", err)
+			}
+		})
+	}
+}
+
 func TestReceiveControlForwarding(t *testing.T) {
 	f := &fakeMailboxRPC{}
 	run, nc, down, b, cfg := sourceFixture(t, f, f)

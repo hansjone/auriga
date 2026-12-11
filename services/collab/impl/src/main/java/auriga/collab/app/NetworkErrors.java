@@ -24,6 +24,8 @@ public final class NetworkErrors {
       ErrorCode.of("network.contact_expired", 410, Status.Code.FAILED_PRECONDITION);
   public static final ErrorCode CONTACT_DENIED =
       ErrorCode.of("network.contact_denied", 403, Status.Code.PERMISSION_DENIED);
+  public static final ErrorCode TARGET_UNAVAILABLE =
+      ErrorCode.of("network.target_unavailable", 403, Status.Code.PERMISSION_DENIED);
   public static final ErrorCode PROTOCOL_ERROR =
       ErrorCode.of("network.protocol_error", 400, Status.Code.INVALID_ARGUMENT);
 

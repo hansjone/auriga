@@ -63,6 +63,8 @@ export function createDurableOutbox({
         throw new Error('network.conflict');
       if (existing?.result)
         return parseStrictJson(Buffer.from(existing.result));
+      if (existing?.failure)
+        throw Object.assign(new Error(existing.failure), { code: existing.failure });
       const binding = Object.values(ledger.peek().bindings).find(
         (value) => value.bindingId === bindingId,
       );
@@ -85,7 +87,7 @@ export function createDurableOutbox({
       };
       if (!existing) {
         if (
-          Object.values(state.submissions).filter((v) => v.result === null)
+          Object.values(state.submissions).filter((v) => v.result === null && !v.failure)
             .length >= 128
         )
           throw new Error('network.overloaded');
@@ -131,6 +133,18 @@ export function createDurableOutbox({
             Buffer.from(bytes).toString('utf8');
         }, current);
         return result;
+      } catch (error) {
+        const code = /** @type {{code?:string}|null} */ (error)?.code;
+        if (code && [
+          'network.target_unavailable', 'network.contact_denied',
+          'network.quota_exceeded', 'network.protocol_error',
+        ].includes(code)) {
+          await ledger.update((draft) => {
+            if (!draft.durable) throw new Error('producer epoch unavailable');
+            draft.durable.submissions[key].failure = code;
+          }, current);
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', stop);
@@ -145,7 +159,7 @@ export function createDurableOutbox({
         ledger.peek().durable?.submissions ?? {},
       )) {
         current();
-        if (!saved.result && now() < saved.expiresAt)
+        if (!saved.result && !saved.failure && now() < saved.expiresAt)
           await send(saved.request, saved.bindingId).catch(() => current());
       }
     },

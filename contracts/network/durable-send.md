@@ -65,6 +65,18 @@ gateway 转 `ReceiveSet`。collab 在当前连接和登记锁内 CAS，返回签
 关闭或关闭后重开均改变版本，已在途的旧发送不能越过这个 fence。
 规则以当前同 tenant 接收许可为准，不另建好友/首联关系；不得直接改插件 ledger 或数据库开通。
 
+桌面设备使用 `receive_set` 的 `scope=node` 读取或更新整个已认证节点的收件策略。
+节点策略首次同步后，已有和后来登记的会话使用同一策略。服务端以签名的
+`receive_set_result` 确认版本。提交记录接收策略的版本，执行准入再次核对。
+关闭和重新开启后，旧版本下提交的消息不能取得新的执行准入。
+未同步节点策略的旧客户端仍使用原会话控制路径。
+
+带节点策略的桌面首联先向对方系统地址提交短有效期的空正文 `first_contact`。
+平台核租户、节点互联策略、首联配额和当前收件策略。接收端验签后申请
+`contact_assign`，持久创建并登记一个新会话，再确认系统收件。原发起端按
+`contact_route` 得到经签名确认的目标会话地址和线程，随后用原普通消息路径发送正文。
+续聊复用这个线程。关闭收件后不为新的首联分配会话。首联的建会话许可不授予模型执行权。
+
 `AttemptBegin` 搬运现有 attempt_begin，按 recipient/attempt_id 幂等计数；
 `ExecutionAdmit` 搬运现有 execution_admit，稳定 host_request_id=recipient_id，首次准入获许可，
 重试只返回 already_admitted。仅开放普通 session/process；两者均核当前 READY、boot、目标

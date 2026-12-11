@@ -336,6 +336,8 @@ final class IamNetworkSourceAuthority {
                       && bodyBytes <= limits.get(NetworkAuthority.Limit.BODY_BYTES),
                   FORBIDDEN);
               var from = message.path("from");
+              if (IamNetworkDeliveryJson.automaticFirstContact(message))
+                require(!sharedTarget && network.automaticFirstContactEnabled(), FORBIDDEN);
               for (var operation :
                   List.of(NetworkAuthority.Operation.SEND, NetworkAuthority.Operation.RECEIVE)) {
                 require(
