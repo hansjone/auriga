@@ -2633,6 +2633,8 @@ test('plugin actual entry resumes verified native device into official factory, 
   const core = await import('../../../shell-auth/network-core.mjs');
   const { buildBroker } = await import('../../../shell-auth/build.mjs');
   const { startIpc } = await import('../../../shell-auth/ipc.mjs');
+  const { bindControlDescriptorRenegotiation } =
+    await import('../../../installer/runtime/shell-auth.mjs');
   const { spawn } = await import('node:child_process');
   const source = brokerFixture();
   Object.assign(source.identity, {
@@ -2704,9 +2706,12 @@ test('plugin actual entry resumes verified native device into official factory, 
     ],
     {
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+      // Follow the Windows launcher: the controlled child requests its
+      // descriptor over Node IPC after startup, without a one-shot fd3 write.
+      stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'ipc'],
       env: {
         ...process.env,
+        AURIGA_DESKTOP_AUTH_OWNER_PID: String(process.pid),
         LOCALAPPDATA: join(profile, 'local-state'),
         XDG_STATE_HOME: join(profile, 'local-state'),
       },
@@ -2720,9 +2725,19 @@ test('plugin actual entry resumes verified native device into official factory, 
     output += bytes;
   });
   const exited = once(child, 'exit');
-  await ipc.attach(child);
+  let descriptorRequests = 0;
+  child.on('message', (message) => {
+    if (message?.aurigaDesktop === 'shell-descriptor-request')
+      descriptorRequests++;
+  });
+  const unbind = bindControlDescriptorRenegotiation(ipc, child);
+  t.after(unbind);
   const [code] = await exited;
   assert.equal(code, 0, output);
+  assert.ok(
+    descriptorRequests > 0,
+    'child requested its descriptor over control IPC',
+  );
   const result = JSON.parse(
     await readFile(join(profile, 'entry-result.json'), 'utf8'),
   );
