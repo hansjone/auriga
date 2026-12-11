@@ -361,6 +361,7 @@ type Listing = {
   summaries: Map<string, SkillVersion>;
 };
 type VersionPage = { items: SkillVersion[]; nextCursor?: string };
+export const defaultMarketPageSize = 48;
 export type MarketListQuery = {
   page: number;
   pageSize: number;
@@ -756,7 +757,7 @@ export class DesktopCatalog {
             undefined,
             {
               page: 1,
-              pageSize: 12,
+              pageSize: defaultMarketPageSize,
               search: '',
               sort: '',
             },

@@ -1158,7 +1158,7 @@ it('uses one login prefetch across tabs and even after remounting the desktop pa
     1,
   );
   expect(paths.some((path) => path.includes('page=1'))).toBe(true);
-  expect(paths.some((path) => path.includes('limit=12'))).toBe(true);
+  expect(paths.some((path) => path.includes('limit=48'))).toBe(true);
   expect(fetch.mock.calls[0][1]?.headers).toMatchObject({
     'x-auriga-catalog-owner': catalogSession.ownerId,
   });
@@ -1195,7 +1195,7 @@ it('uses one login prefetch across tabs and even after remounting the desktop pa
   AurigaTeamPanel.clearCatalog(catalogSession);
 });
 
-it('renders only the requested 12 of 500 packages before native inventory resolves', async () => {
+it('renders only the requested 48 of 500 packages before native inventory resolves', async () => {
   const f = desktopFixture();
   const catalog = Array.from({ length: 500 }, (_, i) => ({
     ...f.pack,
@@ -1216,7 +1216,7 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
     const params = new URLSearchParams(path.split('?')[1]);
     const page = Number(params.get('page'));
     const size = Number(params.get('limit'));
-    expect(size).toBe(12);
+    expect(size).toBe(48);
     expect(new Headers(init?.headers).get('x-auriga-catalog-view')).toBe(
       'summary',
     );
@@ -1238,12 +1238,12 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   });
   wrappers.push(w);
   await flushPromises();
-  expect(w.findAll('article.resource-card')).toHaveLength(12);
+  expect(w.findAll('article.resource-card')).toHaveLength(48);
   expect(w.get('.resource-card-action').text()).toBe('Install');
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(pages).toEqual([1]);
   await click(w, 'Skills');
-  expect(w.findAll('article.resource-card')).toHaveLength(12);
+  expect(w.findAll('article.resource-card')).toHaveLength(48);
   expect(w.get('.resource-card').text()).toContain('Resource 1');
   expect(w.get('.resource-card-action').text()).toBe('Install');
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
@@ -1252,8 +1252,8 @@ it('renders only the requested 12 of 500 packages before native inventory resolv
   await flushPromises();
   await w.get('.market-pager-page[aria-label="Page 2"]').trigger('click');
   await flushPromises();
-  expect(w.findAll('article.resource-card')).toHaveLength(12);
-  expect(w.get('.resource-card').text()).toContain('Resource 25');
+  expect(w.findAll('article.resource-card')).toHaveLength(48);
+  expect(w.get('.resource-card').text()).toContain('Resource 97');
   expect(pages).toEqual([1, 1, 2]);
   expect(
     fetch.mock.calls.filter(([path]) => path !== 'catalog/local-inventory'),
@@ -1799,9 +1799,9 @@ it('uses placeholders only on cold navigation and reuses catalog pages without r
     ) {
       if (query.get('kind') === 'plugin' && query.get('page') === '2') {
         await blocked;
-        return json({ items: [second], total: 13 });
+        return json({ items: [second], total: 49 });
       }
-      return json({ items: [f.pack], total: 13 });
+      return json({ items: [f.pack], total: 49 });
     }
     return f.fetch(path, init);
   });
@@ -2203,7 +2203,7 @@ it('keeps authenticated local resources when paginated selected version list ret
   expect(live).toBeDefined();
   await live!.refresh(f.pack as never, {
     page: 1,
-    pageSize: 12,
+    pageSize: 48,
     kind: 'plugin',
     search: '',
     sort: '',
@@ -4008,7 +4008,7 @@ for (const kind of ['plugin', 'skill'] as const)
     });
     it('pages through server totals and keeps query on refresh', async () => {
       const f = fixture(kind);
-      const packs = Array.from({ length: 13 }, (_, index) => ({
+      const packs = Array.from({ length: 49 }, (_, index) => ({
         ...f.pack,
         id: id(20 + index),
         name: `Paged ${kind} ${index + 1}`,
@@ -4017,7 +4017,7 @@ for (const kind of ['plugin', 'skill'] as const)
         if (!p.includes('catalog/packages?')) return f.fetch(p, i);
         const params = new URLSearchParams(p.slice(p.indexOf('?') + 1));
         const page = Number(params.get('page') ?? '1');
-        const limit = Number(params.get('limit') ?? '12');
+        const limit = Number(params.get('limit'));
         const start = (page - 1) * limit;
         return json({
           items: packs.slice(start, start + limit),
@@ -4026,25 +4026,23 @@ for (const kind of ['plugin', 'skill'] as const)
       });
       expect(w.text()).toContain('Paged ' + kind + ' 1');
       expect(w.find('[aria-label="Pagination"]').exists()).toBe(true);
-      expect(w.text()).toContain('1–12 of 13');
+      expect(w.text()).toContain('1–48 of 49');
       await click(w, 'Next page');
-      expect(w.text()).toContain('Paged ' + kind + ' 13');
-      expect(w.text()).toContain('13–13 of 13');
+      expect(w.text()).toContain('Paged ' + kind + ' 49');
+      expect(w.text()).toContain('49–49 of 49');
       await click(w, 'Refresh');
-      expect(w.text()).toContain('Paged ' + kind + ' 13');
-      expect(w.text()).toContain('13–13 of 13');
+      expect(w.text()).toContain('Paged ' + kind + ' 49');
+      expect(w.text()).toContain('49–49 of 49');
 
       const pageSize = 'select[aria-label="Page size"]';
+      w.get(pageSize).element.value = '100';
+      await w.get(pageSize).trigger('change');
+      await flushPromises();
+      expect(w.findAll('.resource-card')).toHaveLength(49);
       w.get(pageSize).element.value = '24';
       await w.get(pageSize).trigger('change');
       await flushPromises();
-      expect(w.get('.cards').element.getAttribute('data-page-size')).toBe('24');
-      expect(w.findAll('.resource-card')).toHaveLength(13);
-      w.get(pageSize).element.value = '12';
-      await w.get(pageSize).trigger('change');
-      await flushPromises();
-      expect(w.get('.cards').element.getAttribute('data-page-size')).toBe('12');
-      expect(w.findAll('.resource-card')).toHaveLength(12);
+      expect(w.findAll('.resource-card')).toHaveLength(24);
     });
     it('refuses the wrong kind returned by the server', async () => {
       const f = fixture(kind === 'plugin' ? 'skill' : 'plugin');

@@ -13,6 +13,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   height: 100%;
   padding: 16px 20px 12px;
   overflow: hidden;
@@ -50,8 +51,8 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
-  container-type: inline-size;
 }
 * {
   box-sizing: border-box;
@@ -433,15 +434,15 @@ input:focus-visible {
   font-weight: 600;
 }
 .cards {
-  --resource-card-width: clamp(310px, calc((100cqi - 72px) / 4), 340px);
-  --resource-card-unit: calc(var(--resource-card-width) / 310);
+  --resource-card-width: 300px;
+  --resource-card-unit: calc(max(260px, var(--resource-card-width)) / 310);
   display: grid;
   grid-template-columns: repeat(
-    auto-fill,
+    var(--resource-grid-columns, auto-fill),
     min(100%, var(--resource-card-width))
   );
   grid-auto-rows: max-content;
-  gap: 14px;
+  gap: 12px;
   justify-content: start;
   flex: 1 1 0;
   min-width: 0;
@@ -452,20 +453,8 @@ input:focus-visible {
   align-content: start;
   align-items: stretch;
 }
-.cards[data-page-size='24'] {
-  --resource-card-width: clamp(290px, calc((100cqi - 88px) / 5), 320px);
-}
-.cards[data-page-size='48'] {
-  --resource-card-width: clamp(280px, calc((100cqi - 100px) / 6), 300px);
-}
 .cards > .notice {
   grid-column: 1 / -1;
-}
-@container (width >= 1320px) {
-  /* Keep a full twelve-item market page in three rows. */
-  .cards:not([data-page-size='24'], [data-page-size='48']) {
-    grid-template-columns: repeat(4, minmax(0, var(--resource-card-width)));
-  }
 }
 .card {
   padding: 16px 18px;
@@ -715,9 +704,9 @@ dd {
 }
 .resource-tags {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
-  overflow: clip;
 }
 .card button.resource-tag,
 button.resource-tag {
@@ -740,14 +729,6 @@ button.resource-tag:focus-visible,
 button.resource-tag[aria-pressed='true'] {
   border-color: var(--dsw-alias-state-business-primary, currentColor);
   color: var(--dsw-alias-state-business-primary, inherit);
-}
-.resource-tags > button.resource-tag {
-  flex: none;
-  max-width: none;
-  white-space: nowrap;
-}
-.resource-tags > button[inert] {
-  visibility: hidden;
 }
 .resource-tags > button:focus-visible {
   outline-offset: -2px;
@@ -775,9 +756,6 @@ button.resource-tag[aria-pressed='true'] {
 }
 .resource-attribution > .resource-department {
   flex: 1 1 8ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .resource-setup-hint {
   margin: 0;

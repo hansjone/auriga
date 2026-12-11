@@ -34,6 +34,7 @@ import {
 import {
   catalogRequest,
   catalogStatus,
+  defaultMarketPageSize,
   isCatalogAccessError,
   marketQueryKey,
   marketVersionId,
@@ -58,6 +59,29 @@ type MyResource = { name: string } & (
 );
 type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
 type MarketMenu = 'tag' | 'status' | 'sort';
+const marketPageSizes: readonly number[] = [24, defaultMarketPageSize, 100];
+
+function sizeResourceGrid(grid: HTMLElement, width: number) {
+  const gap = Number.parseFloat(getComputedStyle(grid).columnGap);
+  const min = 260;
+  const ideal = 300;
+  const max = 360;
+  const widthWithGap = width + gap;
+  const fits = Math.max(1, Math.floor(widthWithGap / (min + gap)));
+  const idealColumns = widthWithGap / (ideal + gap);
+  const lower = Math.max(1, Math.floor(idealColumns));
+  const upper = Math.min(fits, lower + 1);
+  const track = (columns: number) => widthWithGap / columns - gap;
+  // Track widths decrease as columns are added. Only the two counts around
+  // the ideal can be closest, and the higher count must fit the minimum.
+  const columns =
+    Math.abs(track(upper) - ideal) <= Math.abs(track(lower) - ideal)
+      ? upper
+      : lower;
+  const cardWidth = Math.min(max, track(columns));
+  grid.style.setProperty('--resource-grid-columns', String(columns));
+  grid.style.setProperty('--resource-card-width', `${cardWidth}px`);
+}
 
 /** Native resource channel owns identity, downloads and all filesystem operations. */
 export class SkillPanel {
@@ -101,10 +125,10 @@ export class SkillPanel {
   private search = '';
   private activeTag = '';
   private tagOptions?: ResourceTagOptions;
-  private tagRows?: ResizeObserver;
+  private gridResize?: ResizeObserver;
   private kindFilter: 'all' | 'plugin' | 'skill' = 'all';
   private page = 1;
-  private pageSize = 12;
+  private pageSize = defaultMarketPageSize;
   private total = 0;
   private openMarketMenu?: MarketMenu;
   #marketMenuCloser?: () => void;
@@ -260,7 +284,7 @@ export class SkillPanel {
     else void this.desktop?.refresh(undefined, this.marketQuery(), false);
   }
   dispose() {
-    this.tagRows?.disconnect();
+    this.gridResize?.disconnect();
     this.mineVersionRead?.abort();
     this.root.removeEventListener('scroll', this.trackScroll, true);
     document.removeEventListener('visibilitychange', this.#checkNativeChanges);
@@ -2071,7 +2095,7 @@ export class SkillPanel {
     const select = element('select');
     select.setAttribute('aria-label', this.text('每页数量', 'Page size'));
     select.disabled = this.pending;
-    for (const size of [12, 24, 48] as const) {
+    for (const size of marketPageSizes) {
       const option = element('option', String(size));
       option.value = String(size);
       if (size === this.pageSize) option.selected = true;
@@ -2079,7 +2103,7 @@ export class SkillPanel {
     }
     select.onchange = () => {
       const next = Number(select.value);
-      if (![12, 24, 48].includes(next) || next === this.pageSize) return;
+      if (!marketPageSizes.includes(next) || next === this.pageSize) return;
       this.pageSize = next;
       this.page = 1;
       void this.load();
@@ -2089,7 +2113,8 @@ export class SkillPanel {
   }
 
   private marketPager() {
-    if (this.total <= this.pageSize && this.pageSize === 12) return;
+    if (this.total <= this.pageSize && this.pageSize === defaultMarketPageSize)
+      return;
     const totalPages = Math.max(1, Math.ceil(this.total / this.pageSize));
     const start = this.total === 0 ? 0 : (this.page - 1) * this.pageSize + 1;
     const end = Math.min(this.page * this.pageSize, this.total);
@@ -2712,22 +2737,15 @@ export class SkillPanel {
     host.append(clear);
   }
 
-  private observeTagRows(cards: HTMLElement) {
+  private observeResourceGrid(cards: HTMLElement) {
     if (typeof ResizeObserver === 'undefined') return;
-    this.tagRows ??= new ResizeObserver((entries) => {
-      for (const { target } of entries) {
-        const row = target.getBoundingClientRect();
-        for (const tag of target.children) {
-          const chip = tag.getBoundingClientRect();
-          tag.toggleAttribute(
-            'inert',
-            chip.left < row.left - 0.5 || chip.right > row.right + 0.5,
-          );
-        }
+    this.gridResize ??= new ResizeObserver((entries) => {
+      for (const { target, contentRect } of entries) {
+        if (target instanceof HTMLElement && contentRect.width > 0)
+          sizeResourceGrid(target, contentRect.width);
       }
     });
-    for (const row of cards.querySelectorAll('.resource-tags'))
-      this.tagRows.observe(row);
+    this.gridResize.observe(cards);
   }
 
   #appendResourceCardContent(
@@ -2752,7 +2770,7 @@ export class SkillPanel {
       card.append(element('p', description, 'resource-description'));
     if (tags.length) {
       const chips = element('div', undefined, 'resource-tags');
-      for (const tag of tags) {
+      for (const tag of tags.slice(0, 5)) {
         const button = element('button', tag, 'resource-tag');
         button.type = 'button';
         button.onclick = () =>
@@ -4959,7 +4977,7 @@ export class SkillPanel {
   }
 
   render(focusPackageId?: string) {
-    this.tagRows?.disconnect();
+    this.gridResize?.disconnect();
     const marketList = !this.mine && !this.selected;
     const listPending =
       this.pending ||
@@ -5159,7 +5177,6 @@ export class SkillPanel {
       this.#syncPluginProgress();
     } else {
       const cards = marketCards ?? element('div', undefined, 'cards');
-      if (!this.mine) cards.dataset.pageSize = String(this.pageSize);
       cards.replaceChildren();
       const queryLower = this.search.trim().toLowerCase();
       const rawMyResources = this.mine ? this.myResources() : [];
@@ -5678,7 +5695,7 @@ export class SkillPanel {
       // Mine cards also mount plugin progress slots; sync must run there too or
       // idle installed cards keep a visible indeterminate bar forever.
       if (marketList || this.mine) this.#syncPluginProgress();
-      this.observeTagRows(cards);
+      this.observeResourceGrid(cards);
       if (this.mine) void this.#readMineVersions();
       cards.scrollTop = scrollTop;
       if (marketList) {
