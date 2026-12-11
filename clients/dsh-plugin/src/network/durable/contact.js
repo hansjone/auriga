@@ -1,3 +1,4 @@
+/* global AbortSignal */
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHostAdapter } from '../host/adapter.js';
 import { createKeyedMutex } from '../host/keyed-mutex.js';
