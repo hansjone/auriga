@@ -1642,6 +1642,8 @@ export interface components {
     };
     /** @description Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable. */
     UnifiedVersion: {
+      localizedTags?: components['schemas']['BilingualTags'];
+      usage?: components['schemas']['BilingualUsage'];
       /**
        * Format: uuid
        * @description Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.
@@ -1683,8 +1685,10 @@ export interface components {
       authorDepartment?: string;
       changeNotes?: string;
     };
-    /** @description Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Validate all hashes before committing the immutable version. */
+    /** @description Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version. */
     UnifiedUploadMetadata: {
+      localizedTags: components['schemas']['BilingualTags'];
+      usage: components['schemas']['BilingualUsage'];
       version: components['schemas']['$defs-Version'];
       expectedDigest: components['schemas']['Digest'];
       changeNotes?: string;
@@ -2494,10 +2498,6 @@ export interface components {
       };
       /** @constant */
       kind: 'plugin';
-      /** @description Required on upload. Omitted only in historical manifests. */
-      localizedTags?: components['schemas']['BilingualTags'];
-      /** @description Required on upload. Omitted only in historical manifests. */
-      usage?: components['schemas']['BilingualUsage'];
       plugin: components['schemas']['Plugin'];
     };
     SkillArtifact: {
@@ -2543,10 +2543,6 @@ export interface components {
       };
       /** @constant */
       kind: 'skill';
-      /** @description Required on upload. Omitted only in historical manifests. */
-      localizedTags?: components['schemas']['BilingualTags'];
-      /** @description Required on upload. Omitted only in historical manifests. */
-      usage?: components['schemas']['BilingualUsage'];
       skill: components['schemas']['Skill'];
     };
     Artifact: {
@@ -6799,6 +6795,8 @@ export interface operations {
   UnifiedListResourcePackages: {
     parameters: {
       query?: {
+        /** @description Include localized tag labels and, in page mode, the available tags for this resource kind. */
+        marketMetadata?: boolean;
         limit?: components['parameters']['Limit'];
         /** @description 上一页响应里的 nextCursor。 */
         cursor?: components['parameters']['Cursor'];
@@ -6809,6 +6807,8 @@ export interface operations {
         search?: string;
         /** @description Match a complete resource tag before pagination. Only with page. */
         tag?: string;
+        /** @description Language of an exact tag filter. With no language, either translation may match. Legacy tags match in both languages. */
+        tagLocale?: 'en' | 'zh-CN';
         /** @description Market sort. Omit the parameter to keep default catalog order. Only with page. */
         sort?: 'publishedAt' | 'installationCount' | 'starCount' | 'name';
         /** @description When true, include archived packages in catalog results. Defaults to false. */
@@ -7046,7 +7046,10 @@ export interface operations {
   };
   UnifiedGetResourcePackage: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Include localized market metadata for the displayed version. */
+        marketMetadata?: boolean;
+      };
       header?: never;
       path: {
         packageId: string;
@@ -7401,6 +7404,8 @@ export interface operations {
   UnifiedListResourceVersions: {
     parameters: {
       query?: {
+        /** @description Include localized market metadata for the default version, or latest visible version when no enabled default exists. */
+        marketMetadata?: boolean;
         limit?: components['parameters']['Limit'];
         /** @description 上一页响应里的 nextCursor。 */
         cursor?: components['parameters']['Cursor'];
@@ -7655,7 +7660,10 @@ export interface operations {
   };
   UnifiedGetResourceVersion: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Include localized tags and usage instructions for this version. */
+        marketMetadata?: boolean;
+      };
       header?: never;
       path: {
         packageId: string;

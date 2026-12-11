@@ -376,8 +376,6 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     version,
     displayName,
     description,
-    localizedTags: structuredClone(metadata.tags),
-    usage,
     author: { displayName: authorDisplayName },
     license: license.trim(),
     permissions: {
@@ -404,6 +402,8 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     invalid('metadata', 'invalid catalog manifest fields after normalization');
   return {
     manifest,
+    localizedTags: globalThis.structuredClone(metadata.tags),
+    usage,
     archive,
     files,
     hasScripts,

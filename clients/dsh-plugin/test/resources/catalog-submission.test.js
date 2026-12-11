@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogFixture as baseCatalogFixture } from './catalog-fixture.js';
+import { catalogFixture } from './catalog-fixture.js';
 import { catalogService } from './broker-fixture.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
 import { unpackSkill } from '../../src/resources/skill-package.js';
@@ -9,11 +9,6 @@ const localizedMetadata = {
   localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
   usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
 };
-function catalogFixture(...args) {
-  const fixture = baseCatalogFixture(...args);
-  Object.assign(fixture.manifest, localizedMetadata);
-  return fixture;
-}
 test('submission uploads the exact frozen private snapshot and its declarations, independent of later local edits', async (t) => {
   const f = catalogFixture(t),
     privateSkills = createPrivateSkills({ home: f.home });
@@ -65,8 +60,10 @@ test('submission uploads the exact frozen private snapshot and its declarations,
       manifestDigest = sha(bytes);
       uploadedManifest = manifest;
       assert.equal(metadata.expectedDigest, manifestDigest);
-      assert.deepEqual(manifest.localizedTags, localizedMetadata.localizedTags);
-      assert.deepEqual(manifest.usage, localizedMetadata.usage);
+      assert.equal(manifest.localizedTags, undefined);
+      assert.equal(manifest.usage, undefined);
+      assert.deepEqual(metadata.localizedTags, localizedMetadata.localizedTags);
+      assert.deepEqual(metadata.usage, localizedMetadata.usage);
       assert.deepEqual(manifest.permissions, {
         tools: ['terminal.run'],
         outboundHosts: ['example.com'],
@@ -196,6 +193,7 @@ test('prepared plugin submission replays attach with its initial ETag and fresh 
           {
             version: f.manifest.version,
             expectedDigest: version.digest,
+            ...localizedMetadata,
           },
         );
         assert.deepEqual(
@@ -230,6 +228,7 @@ test('prepared plugin submission replays attach with its initial ETag and fresh 
   });
   const input = {
     manifest: f.manifest,
+    ...localizedMetadata,
     archive: f.archive,
     packageId: f.packageId,
     key: 'attach',
@@ -296,6 +295,7 @@ test('prepared submission fences a device generation change during broker stagin
   await assert.rejects(
     s.submitPrepared({
       manifest: f.manifest,
+      ...localizedMetadata,
       archive: f.archive,
       key: 'new',
       reason: 'review',
@@ -351,6 +351,7 @@ for (const loseDuring of [
         s.submitPrepared(
           {
             manifest: f.manifest,
+            ...localizedMetadata,
             archive: f.archive,
             key: 'cancelled',
             reason: 'review',
@@ -428,6 +429,7 @@ test('new package upload refreshes its verified package after a definite 412', a
   });
   const input = {
     manifest: f.manifest,
+    ...localizedMetadata,
     archive: f.archive,
     key: 'fresh',
     reason: 'review',
@@ -522,6 +524,7 @@ test('prepared submission rejects missing, non-payload or conflicting payload di
     await assert.rejects(
       s.submitPrepared({
         manifest: f.manifest,
+        ...localizedMetadata,
         archive: f.archive,
         key: 'bad-' + mode,
         reason: 'review',

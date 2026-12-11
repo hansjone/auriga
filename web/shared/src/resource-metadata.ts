@@ -1,10 +1,22 @@
-import { isBilingual } from './locale';
+import { isBilingual, type BilingualText } from './locale';
 import type { components } from './generated/resource';
 
 export type ResourceTags = components['schemas']['BilingualTags'];
+export type ResourceMarketMetadata = {
+  localizedTags: ResourceTags;
+  usage: BilingualText;
+};
+
 export type ResourceTagOptions = NonNullable<
   components['schemas']['UnifiedPackagePage']['tagOptions']
 >;
+
+function hasControl(value: string) {
+  return [...value].some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
+}
 
 export function splitResourceTags(value: string): string[] {
   return value
@@ -29,7 +41,8 @@ export function validResourceTags(value: unknown): value is ResourceTags {
           tag.length > 0 &&
           [...tag].length <= 32 &&
           tag === tag.trim() &&
-          !/[,\r\n]/.test(tag),
+          !/[，,]/.test(tag) &&
+          !hasControl(tag),
       ),
   );
 }
@@ -38,8 +51,10 @@ export function validResourceUsage(value: unknown) {
   return (
     isBilingual(value) &&
     Object.keys(value).length === 2 &&
-    [...value.en].length <= 4096 &&
-    [...value['zh-CN']].length <= 4096
+    [value.en, value['zh-CN']].every(
+      (text) =>
+        [...text].length <= 4096 && !hasControl(text.replace(/[\t\n\r]/g, '')),
+    )
   );
 }
 

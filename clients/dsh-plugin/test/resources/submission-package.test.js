@@ -74,7 +74,7 @@ test('scoped plugin uses explicit payload, a different catalog slug and frozen b
   await put('src/tsconfig.json', 'excluded-sample');
   await put('src/credentials.json', 'excluded-sample');
   await put('unlisted.txt', 'excluded-sample');
-  const { manifest, archive } = await prepare('plugin', {
+  const { manifest, archive, localizedTags, usage } = await prepare('plugin', {
     metadata: {
       ...metadata,
       name: 'catalog-name',
@@ -84,11 +84,13 @@ test('scoped plugin uses explicit payload, a different catalog slug and frozen b
   const tar = gunzipSync(archive).toString();
   assert.equal(manifest.name, 'catalog-name');
   assert.equal(manifest.plugin.packageName, '@example/hello');
-  assert.deepEqual(manifest.localizedTags, {
+  assert.deepEqual(localizedTags, {
     en: ['operations', 'network'],
     'zh-CN': ['运维', '网络'],
   });
-  assert.deepEqual(manifest.usage, metadata.usage);
+  assert.deepEqual(usage, metadata.usage);
+  assert.equal(manifest.localizedTags, undefined);
+  assert.equal(manifest.usage, undefined);
   assert.equal(
     manifest.artifacts[0].digest,
     'sha256:' + createHash('sha256').update(archive).digest('hex'),

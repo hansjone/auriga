@@ -60,10 +60,18 @@ export function createResourceMarketApi(client: ApiClient) {
         Omit<Schemas['UnifiedPackagePage'], 'items'> & {
           items: ResourcePackage[];
         }
-      >(base + '/packages' + page(cursor) + '&kind=' + kind, {
-        signal,
-        cache: 'no-store',
-      }),
+      >(
+        base +
+          '/packages' +
+          page(cursor) +
+          '&kind=' +
+          kind +
+          '&marketMetadata=true',
+        {
+          signal,
+          cache: 'no-store',
+        },
+      ),
     star: async (id: string, starred: boolean, signal: AbortSignal) =>
       validateStar(
         await client.post<unknown>(
@@ -79,7 +87,8 @@ export function createResourceMarketApi(client: ApiClient) {
       do {
         const result = await client.get<Schemas['UnifiedVersionPage']>(
           `${base}/packages/${encodeURIComponent(pack.id)}/versions` +
-            page(cursor),
+            page(cursor) +
+            '&marketMetadata=true',
           { signal, cache: 'no-store' },
         );
         for (const version of result.items) {
@@ -95,6 +104,16 @@ export function createResourceMarketApi(client: ApiClient) {
           throw new Error('Resource pagination did not advance');
         if (cursor) seen.add(cursor);
       } while (cursor);
+      if (latest && !latest.usage && pack.localizedTags)
+        return client.get<ResourceVersion>(
+          base +
+            '/packages/' +
+            encodeURIComponent(pack.id) +
+            '/versions/' +
+            encodeURIComponent(latest.id) +
+            '?marketMetadata=true',
+          { signal, cache: 'no-store' },
+        );
       return latest;
     },
     select: (

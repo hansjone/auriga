@@ -19,11 +19,13 @@ import (
 // checks if the UnifiedUploadMetadata type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &UnifiedUploadMetadata{}
 
-// UnifiedUploadMetadata Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Validate all hashes before committing the immutable version.
+// UnifiedUploadMetadata Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version.
 type UnifiedUploadMetadata struct {
-	Version        string  `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
-	ExpectedDigest string  `json:"expectedDigest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
-	ChangeNotes    *string `json:"changeNotes,omitempty"`
+	LocalizedTags  BilingualTags  `json:"localizedTags"`
+	Usage          BilingualUsage `json:"usage"`
+	Version        string         `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
+	ExpectedDigest string         `json:"expectedDigest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
+	ChangeNotes    *string        `json:"changeNotes,omitempty"`
 }
 
 type _UnifiedUploadMetadata UnifiedUploadMetadata
@@ -32,8 +34,10 @@ type _UnifiedUploadMetadata UnifiedUploadMetadata
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewUnifiedUploadMetadata(version string, expectedDigest string) *UnifiedUploadMetadata {
+func NewUnifiedUploadMetadata(localizedTags BilingualTags, usage BilingualUsage, version string, expectedDigest string) *UnifiedUploadMetadata {
 	this := UnifiedUploadMetadata{}
+	this.LocalizedTags = localizedTags
+	this.Usage = usage
 	this.Version = version
 	this.ExpectedDigest = expectedDigest
 	return &this
@@ -45,6 +49,54 @@ func NewUnifiedUploadMetadata(version string, expectedDigest string) *UnifiedUpl
 func NewUnifiedUploadMetadataWithDefaults() *UnifiedUploadMetadata {
 	this := UnifiedUploadMetadata{}
 	return &this
+}
+
+// GetLocalizedTags returns the LocalizedTags field value
+func (o *UnifiedUploadMetadata) GetLocalizedTags() BilingualTags {
+	if o == nil {
+		var ret BilingualTags
+		return ret
+	}
+
+	return o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value
+// and a boolean to check if the value has been set.
+func (o *UnifiedUploadMetadata) GetLocalizedTagsOk() (*BilingualTags, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.LocalizedTags, true
+}
+
+// SetLocalizedTags sets field value
+func (o *UnifiedUploadMetadata) SetLocalizedTags(v BilingualTags) {
+	o.LocalizedTags = v
+}
+
+// GetUsage returns the Usage field value
+func (o *UnifiedUploadMetadata) GetUsage() BilingualUsage {
+	if o == nil {
+		var ret BilingualUsage
+		return ret
+	}
+
+	return o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value
+// and a boolean to check if the value has been set.
+func (o *UnifiedUploadMetadata) GetUsageOk() (*BilingualUsage, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.Usage, true
+}
+
+// SetUsage sets field value
+func (o *UnifiedUploadMetadata) SetUsage(v BilingualUsage) {
+	o.Usage = v
 }
 
 // GetVersion returns the Version field value
@@ -137,6 +189,8 @@ func (o UnifiedUploadMetadata) MarshalJSON() ([]byte, error) {
 
 func (o UnifiedUploadMetadata) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	toSerialize["localizedTags"] = o.LocalizedTags
+	toSerialize["usage"] = o.Usage
 	toSerialize["version"] = o.Version
 	toSerialize["expectedDigest"] = o.ExpectedDigest
 	if !IsNil(o.ChangeNotes) {
@@ -150,6 +204,8 @@ func (o *UnifiedUploadMetadata) UnmarshalJSON(data []byte) (err error) {
 	// by unmarshalling the object into a generic map with string keys and checking
 	// that every required field exists as a key in the generic map.
 	requiredProperties := []string{
+		"localizedTags",
+		"usage",
 		"version",
 		"expectedDigest",
 	}

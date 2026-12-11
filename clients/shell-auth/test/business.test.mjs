@@ -489,6 +489,12 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
   const archive = Buffer.from('fixture archive');
   const expectedDigest =
     'sha256:' + createHash('sha256').update(manifest).digest('hex');
+  const metadata = {
+    version: '1.0.0',
+    expectedDigest,
+    localizedTags: { en: ['Audit'], 'zh-CN': ['审计'] },
+    usage: { en: 'Run the audit.', 'zh-CN': '运行审计。' },
+  };
   let rule = 'bundle_patch_missing';
   let requests = 0;
   const proxy = new BusinessProxy(
@@ -511,10 +517,7 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
         assert.equal(options.headers['Content-Type'], undefined);
         assert.deepEqual(
           JSON.parse(await options.body.get('metadata').text()),
-          {
-            version: '1.0.0',
-            expectedDigest,
-          },
+          metadata,
         );
         assert.deepEqual(
           Buffer.from(await options.body.get('manifest').arrayBuffer()),
@@ -568,7 +571,7 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
     packageId,
     headers: { 'if-match': '"1"', 'idempotency-key': 'upload' },
     body: {
-      metadata: { version: '1.0.0', expectedDigest },
+      metadata,
       manifest: await stage(manifest, 'application/json'),
       artifacts: [await stage(archive, 'application/gzip')],
     },

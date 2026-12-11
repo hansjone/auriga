@@ -9,6 +9,8 @@ node scripts/resource-seed/prepare.mjs 'D:\path\to\dsh-memwiki'
 node seed-resources/publish-unified-plugin.mjs ./seed-resources/dsh-memwiki-0.4.0.tgz ./seed-resources/dsh-memwiki.auriga-resource.json
 ```
 
+正式上传同时读取同目录的 `<manifest.json>.market.json`，逐版本提供中英文标签和使用说明。这份元数据与签名清单分别提交。
+
 预览使用与发布相同的本地校验，核对原始清单 schema、权限域名与版本范围、tgz 大小与 SHA-256、归档格式及 npm 元数据。包内 `engines.dsh` 如果存在，须与清单的 DSH 范围逐字一致。成功时直接输出原始清单字节，预览无需网络、平台地址或令牌。
 
 ## IP 模式使用浏览器管理台

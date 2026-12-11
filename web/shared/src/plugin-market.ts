@@ -137,6 +137,7 @@ export function filterPlugins<T extends MarketPackage>(
     author: string;
     department: string;
     tag: string;
+    locale?: string;
     sort: MarketSort;
   },
   legacyDescription: (pack: T) => string | undefined = () => undefined,
@@ -166,7 +167,10 @@ export function filterPlugins<T extends MarketPackage>(
         ].some((text) => text?.toLowerCase().includes(query))) &&
       (!author || market?.authorId === author) &&
       (!department || (market && marketDepartment(market) === department)) &&
-      (!tag || tags.includes(tag))
+      (!tag ||
+        (filters.locale ? marketTags(pack, filters.locale) : tags).includes(
+          tag,
+        ))
     );
   });
   if (!sort) return result;

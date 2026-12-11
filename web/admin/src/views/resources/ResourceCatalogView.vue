@@ -362,12 +362,14 @@ async function changePageSize(size: number) {
 async function startUpgrade(p: CatalogPackage) {
   const reqEpoch = ++upgradeEpoch;
   let expectedPackageName: string | undefined;
+  let previousVersion: CatalogVersion | undefined;
   error.value = '';
-  if (p.kind === 'plugin') {
-    const knownVersionId = p.latestVersion?.versionId ?? p.defaultVersionId;
+  const knownVersionId = p.latestVersion?.versionId ?? p.defaultVersionId;
+  if (p.kind === 'plugin' || (knownVersionId && p.localizedTags)) {
     try {
       if (knownVersionId) {
         const res = await api.version(p.id, knownVersionId);
+        previousVersion = res.data;
         if (res.data.manifest.kind === 'plugin')
           expectedPackageName = res.data.manifest.plugin.packageName;
       } else {
@@ -394,8 +396,8 @@ async function startUpgrade(p: CatalogPackage) {
     packageId: p.id,
     name: p.name,
     latestVersion: p.latestVersion?.version ?? p.market?.version,
-    localizedTags: p.localizedTags,
-    usage: p.usage,
+    localizedTags: previousVersion?.localizedTags ?? p.localizedTags,
+    usage: previousVersion?.usage ?? p.usage,
     ...(expectedPackageName ? { expectedPackageName } : {}),
   };
   uploadOpen.value = true;
@@ -1382,7 +1384,7 @@ onBeforeUnmount(() => {
                 v-for="language in ['zh-CN', 'en'] as const"
                 :key="language"
               >
-                <div v-if="selected.manifest.localizedTags">
+                <div v-if="selected.localizedTags">
                   <dt>
                     {{
                       t(
@@ -1393,12 +1395,12 @@ onBeforeUnmount(() => {
                     }}
                   </dt>
                   <dd>
-                    {{ selected.manifest.localizedTags[language].join(' · ') }}
+                    {{ selected.localizedTags[language].join(' · ') }}
                   </dd>
                 </div>
-                <div v-if="selected.manifest.usage" class="resource-usage">
+                <div v-if="selected.usage" class="resource-usage">
                   <dt>{{ t(language === 'zh-CN' ? 'usageZh' : 'usageEn') }}</dt>
-                  <dd>{{ selected.manifest.usage[language] }}</dd>
+                  <dd>{{ selected.usage[language] }}</dd>
                 </div>
               </template>
             </template>

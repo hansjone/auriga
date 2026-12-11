@@ -24,20 +24,16 @@ type SkillManifest struct {
 	Name          string `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
 	Version       string `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
 	// Optional for historical signed manifests; new market submissions must provide bilingual aliases.
-	DisplayName *BilingualName          `json:"displayName,omitempty"`
-	Description ManifestDescription     `json:"description"`
-	Author      PluginManifestAuthor    `json:"author"`
-	License     string                  `json:"license"`
-	Permissions Permissions             `json:"permissions"`
-	Runtimes    []Runtime               `json:"runtimes"`
-	Artifacts   []SkillArtifact         `json:"artifacts"`
-	Signature   PluginManifestSignature `json:"signature"`
-	Kind        string                  `json:"kind"`
-	// Required on upload. Omitted only in historical manifests.
-	LocalizedTags *BilingualTags `json:"localizedTags,omitempty"`
-	// Required on upload. Omitted only in historical manifests.
-	Usage                *BilingualUsage `json:"usage,omitempty"`
-	Skill                Skill           `json:"skill"`
+	DisplayName          *BilingualName          `json:"displayName,omitempty"`
+	Description          ManifestDescription     `json:"description"`
+	Author               PluginManifestAuthor    `json:"author"`
+	License              string                  `json:"license"`
+	Permissions          Permissions             `json:"permissions"`
+	Runtimes             []Runtime               `json:"runtimes"`
+	Artifacts            []SkillArtifact         `json:"artifacts"`
+	Signature            PluginManifestSignature `json:"signature"`
+	Kind                 string                  `json:"kind"`
+	Skill                Skill                   `json:"skill"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -368,70 +364,6 @@ func (o *SkillManifest) SetKind(v string) {
 	o.Kind = v
 }
 
-// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
-func (o *SkillManifest) GetLocalizedTags() BilingualTags {
-	if o == nil || IsNil(o.LocalizedTags) {
-		var ret BilingualTags
-		return ret
-	}
-	return *o.LocalizedTags
-}
-
-// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *SkillManifest) GetLocalizedTagsOk() (*BilingualTags, bool) {
-	if o == nil || IsNil(o.LocalizedTags) {
-		return nil, false
-	}
-	return o.LocalizedTags, true
-}
-
-// HasLocalizedTags returns a boolean if a field has been set.
-func (o *SkillManifest) HasLocalizedTags() bool {
-	if o != nil && !IsNil(o.LocalizedTags) {
-		return true
-	}
-
-	return false
-}
-
-// SetLocalizedTags gets a reference to the given BilingualTags and assigns it to the LocalizedTags field.
-func (o *SkillManifest) SetLocalizedTags(v BilingualTags) {
-	o.LocalizedTags = &v
-}
-
-// GetUsage returns the Usage field value if set, zero value otherwise.
-func (o *SkillManifest) GetUsage() BilingualUsage {
-	if o == nil || IsNil(o.Usage) {
-		var ret BilingualUsage
-		return ret
-	}
-	return *o.Usage
-}
-
-// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *SkillManifest) GetUsageOk() (*BilingualUsage, bool) {
-	if o == nil || IsNil(o.Usage) {
-		return nil, false
-	}
-	return o.Usage, true
-}
-
-// HasUsage returns a boolean if a field has been set.
-func (o *SkillManifest) HasUsage() bool {
-	if o != nil && !IsNil(o.Usage) {
-		return true
-	}
-
-	return false
-}
-
-// SetUsage gets a reference to the given BilingualUsage and assigns it to the Usage field.
-func (o *SkillManifest) SetUsage(v BilingualUsage) {
-	o.Usage = &v
-}
-
 // GetSkill returns the Skill field value
 func (o *SkillManifest) GetSkill() Skill {
 	if o == nil {
@@ -480,12 +412,6 @@ func (o SkillManifest) ToMap() (map[string]interface{}, error) {
 	toSerialize["artifacts"] = o.Artifacts
 	toSerialize["signature"] = o.Signature
 	toSerialize["kind"] = o.Kind
-	if !IsNil(o.LocalizedTags) {
-		toSerialize["localizedTags"] = o.LocalizedTags
-	}
-	if !IsNil(o.Usage) {
-		toSerialize["usage"] = o.Usage
-	}
 	toSerialize["skill"] = o.Skill
 
 	for key, value := range o.AdditionalProperties {
@@ -553,8 +479,6 @@ func (o *SkillManifest) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "artifacts")
 		delete(additionalProperties, "signature")
 		delete(additionalProperties, "kind")
-		delete(additionalProperties, "localizedTags")
-		delete(additionalProperties, "usage")
 		delete(additionalProperties, "skill")
 		o.AdditionalProperties = additionalProperties
 	}

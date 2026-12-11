@@ -49,7 +49,7 @@ const hasMarket = computed(() => packages.value.some((pack) => pack.market));
 const options = computed(() => marketOptions(packages.value, locale.value));
 const displayed = computed(() =>
   kind.value === 'plugin'
-    ? filterPlugins(packages.value, filters.value)
+    ? filterPlugins(packages.value, { ...filters.value, locale: locale.value })
     : packages.value,
 );
 function facts(pack: ResourcePackage): [string, string | number][] {
@@ -78,12 +78,9 @@ function facts(pack: ResourcePackage): [string, string | number][] {
 const names = ref<Record<string, string>>({});
 const selected = ref<ResourcePackage>();
 const latest = ref<ResourceVersion>();
-const usage = computed(() => {
-  const manifest = latest.value?.manifest;
-  if (manifest?.kind === 'plugin' || manifest?.kind === 'skill')
-    return pickResourceText(manifest.usage, locale.value);
-  return '';
-});
+const usage = computed(() =>
+  pickResourceText(latest.value?.usage, locale.value),
+);
 const pluginPermissions = computed(() => {
   const manifest = latest.value?.manifest;
   if (manifest?.kind !== 'plugin') return undefined;

@@ -63,7 +63,11 @@ function manifestBytes(tgz, changes) {
         ...manifest,
         ...changes,
         artifacts: [
-          { ...manifest.artifacts[0], digest: digest(tgz), sizeBytes: tgz.length },
+          {
+            ...manifest.artifacts[0],
+            digest: digest(tgz),
+            sizeBytes: tgz.length,
+          },
         ],
       },
       null,
@@ -74,7 +78,7 @@ function manifestBytes(tgz, changes) {
 
 function packageMetadataVariant(changes) {
   const tar = gunzipSync(payload);
-  for (let offset = 0; offset < tar.length; ) {
+  for (let offset = 0; offset < tar.length;) {
     const header = Buffer.from(tar.subarray(offset, offset + 512));
     if (header.every((byte) => byte === 0)) break;
     const name = header.toString('utf8', 0, 100).split('\0')[0];
@@ -199,6 +203,7 @@ async function assertPublication(tgz, sidecar) {
     tgz,
     sidecar,
     tokens,
+    marketMetadata,
     send,
   );
   assert.deepEqual(receipt, {
@@ -231,6 +236,11 @@ async function assertPublication(tgz, sidecar) {
   );
 }
 
+const marketMetadata = {
+  localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+};
+
 test('seed uses original multipart bytes, distinct review roles, exact digest and revision', async () => {
   await assertPublication(payload, rawManifest);
 });
@@ -249,7 +259,14 @@ test('schema-valid outbound hosts and npm metadata fail before any request when 
     });
     assert(schemaValid('package', 'PluginManifest', JSON.parse(sidecar)), host);
     await assert.rejects(
-      publishPlugin(adminOrigin, payload, sidecar, tokens, noNetwork),
+      publishPlugin(
+        adminOrigin,
+        payload,
+        sidecar,
+        tokens,
+        marketMetadata,
+        noNetwork,
+      ),
       /outboundHosts/,
       host,
     );
@@ -266,6 +283,7 @@ test('schema-valid outbound hosts and npm metadata fail before any request when 
         plugin: { ...manifest.plugin, dshVersionRange: '*' },
       }),
       tokens,
+      marketMetadata,
       noNetwork,
     ),
     /engines\.dsh must exactly match/,
@@ -325,6 +343,7 @@ test('catalog rejects reserved names, noncanonical ranges and unsupported npm de
         tgz,
         manifestBytes(tgz, changes),
         tokens,
+        marketMetadata,
         noNetwork,
       ),
       error,
@@ -337,14 +356,28 @@ test('seed rejects a mismatched payload or npm version before creating a package
   const changedPayload = Buffer.from(payload);
   changedPayload[0] ^= 1;
   await assert.rejects(
-    publishPlugin('https://example.com', changedPayload, rawManifest, {}, send),
+    publishPlugin(
+      'https://example.com',
+      changedPayload,
+      rawManifest,
+      {},
+      marketMetadata,
+      send,
+    ),
     /does not match its manifest size and digest/,
   );
   const changedVersion = Buffer.from(
     JSON.stringify({ ...manifest, version: '1.0.1' }),
   );
   await assert.rejects(
-    publishPlugin('https://example.com', payload, changedVersion, {}, send),
+    publishPlugin(
+      'https://example.com',
+      payload,
+      changedVersion,
+      {},
+      marketMetadata,
+      send,
+    ),
     /resource.apply_failed/,
   );
 });
@@ -357,7 +390,7 @@ test('legacy abbreviated runtime range is rejected before contacting the origin'
     }),
   );
   await assert.rejects(
-    publishPlugin(adminOrigin, payload, legacy, tokens, () =>
+    publishPlugin(adminOrigin, payload, legacy, tokens, marketMetadata, () =>
       assert.fail('unexpected network request'),
     ),
     /full SemVer.*prepare\.mjs/,
@@ -368,8 +401,10 @@ async function cliFixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'auriga-seed-preview-'));
   const sidecar = join(directory, 'example-seed.auriga-resource.json');
   await writeFile(sidecar, rawManifest);
+  await writeFile(sidecar + '.market.json', JSON.stringify(marketMetadata));
   t.after(async () => {
     await unlink(sidecar);
+    await unlink(sidecar + '.market.json');
     await rmdir(directory);
   });
   return [
@@ -449,6 +484,7 @@ test('seed stops on rejected upload without leaking response or token', async ()
       payload,
       rawManifest,
       { ...tokens, author: 'secret-value' },
+      marketMetadata,
       async (url, request) => {
         if (request.method === 'GET') return adminPreflight(url, request);
         count++;

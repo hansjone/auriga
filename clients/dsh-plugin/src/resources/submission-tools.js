@@ -195,7 +195,7 @@ function estimateRisk(kind, permissions, hasScripts = false) {
   return hasPermissions ? 'r2' : 'r1';
 }
 
-/** @typedef {{manifest:any,archive:Buffer,files?:string[],hasScripts?:boolean,changeNotes?:string}} Prepared */
+/** @typedef {{manifest:any,localizedTags:any,usage:any,archive:Buffer,files?:string[],hasScripts?:boolean,changeNotes?:string}} Prepared */
 /** @typedef {{cwd:string,directory:string,kind:'plugin'|'skill',metadata:any}} PrepareInput */
 /** @typedef {{packageId:string,versionId:string,state:'pending_review',digest:string}} Receipt */
 /** @typedef {{reason:string,packageId?:string,changeNotes?:string,key:string}} Operation */
@@ -330,13 +330,20 @@ export function installSubmissionTools(
         try {
           const { directory, kind, metadata } = args;
           /** @type {Prepared} */
-          const { manifest, archive, files, hasScripts, changeNotes } =
-            await prepare({
-              cwd: native.cwd,
-              directory,
-              kind,
-              metadata,
-            });
+          const {
+            manifest,
+            localizedTags,
+            usage,
+            archive,
+            files,
+            hasScripts,
+            changeNotes,
+          } = await prepare({
+            cwd: native.cwd,
+            directory,
+            kind,
+            metadata,
+          });
           check();
           if (
             !Buffer.isBuffer(archive) ||
@@ -419,6 +426,8 @@ export function installSubmissionTools(
           handles.set(handle, {
             prepared: {
               manifest: globalThis.structuredClone(manifest),
+              localizedTags: globalThis.structuredClone(localizedTags),
+              usage: globalThis.structuredClone(usage),
               archive: Buffer.from(archive),
               ...(Array.isArray(files) ? { files: [...files] } : {}),
               ...(normalizedChangeNotes
@@ -448,8 +457,8 @@ export function installSubmissionTools(
             kind,
             name: manifest.name,
             version: manifest.version,
-            tags: globalThis.structuredClone(manifest.localizedTags),
-            usage: globalThis.structuredClone(manifest.usage),
+            tags: globalThis.structuredClone(localizedTags),
+            usage: globalThis.structuredClone(usage),
             displayName: manifest.displayName
               ? globalThis.structuredClone(manifest.displayName)
               : undefined,
@@ -458,9 +467,6 @@ export function installSubmissionTools(
               : undefined,
             license: manifest.license ?? '',
             ...(dshVersionRange ? { dshVersionRange } : {}),
-            ...(kind === 'plugin' && Array.isArray(manifest.plugin?.tags)
-              ? { tags: [...manifest.plugin.tags] }
-              : {}),
             permissions: manifest.permissions
               ? globalThis.structuredClone(manifest.permissions)
               : { tools: [], outboundHosts: [], dataAccess: [] },
@@ -549,6 +555,10 @@ export function installSubmissionTools(
           ).submitPrepared(
             {
               manifest: globalThis.structuredClone(row.prepared.manifest),
+              localizedTags: globalThis.structuredClone(
+                row.prepared.localizedTags,
+              ),
+              usage: globalThis.structuredClone(row.prepared.usage),
               archive: Buffer.from(row.prepared.archive),
               ...operation,
             },

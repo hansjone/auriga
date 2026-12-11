@@ -28,16 +28,26 @@ test('market pagination reaches the broker as a positive integer', async () => {
         assert.equal(id, operation.operation);
         validate(operation.input, input);
         accepted.push(input);
-        return {
+        const body = {
+          items: [],
+          total: 0,
+          ...(input.marketMetadata
+            ? { tagOptions: { en: ['Audit'], 'zh-CN': ['审计'] } }
+            : {}),
+        };
+        const response = {
           statusCode: 200,
           headers: { 'content-type': 'application/json' },
-          body: { items: [], total: 0 },
+          body,
         };
+        validate(operation.output, response);
+        return response;
       },
     },
   };
   for (const [query, status] of [
     ['limit=12&page=1&kind=plugin', 200],
+    ['page=1&marketMetadata=true&tag=Audit&tagLocale=en', 200],
     ['limit=12&cursor=opaque', 200],
     ['page=0', 400],
     ['page=1.5', 400],
@@ -56,6 +66,7 @@ test('market pagination reaches the broker as a positive integer', async () => {
   );
   assert.deepEqual(accepted, [
     { limit: 12, page: 1, kind: 'plugin' },
+    { page: 1, marketMetadata: true, tag: 'Audit', tagLocale: 'en' },
     { limit: 12, cursor: 'opaque' },
   ]);
 });

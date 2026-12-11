@@ -368,6 +368,7 @@ export type MarketListQuery = {
   kind?: Kind;
   search: string;
   tag?: string;
+  tagLocale?: keyof ResourceTags;
   sort: MarketSort;
 };
 export type MarketPage = {
@@ -432,6 +433,7 @@ export function marketQueryKey(query: MarketListQuery) {
     query.kind ?? '',
     query.search.trim(),
     query.tag ?? '',
+    query.tagLocale ?? '',
     query.sort,
   ]);
 }
@@ -1495,12 +1497,14 @@ export class DesktopCatalog {
     signal: AbortSignal,
   ): Promise<MarketPage> {
     const params = new URLSearchParams({
+      marketMetadata: 'true',
       limit: String(query.pageSize),
       page: String(query.page),
     });
     if (query.kind) params.set('kind', query.kind);
     if (query.search.trim()) params.set('search', query.search.trim());
     if (query.tag) params.set('tag', query.tag);
+    if (query.tagLocale) params.set('tagLocale', query.tagLocale);
     if (query.sort) params.set('sort', query.sort);
     const value = await catalogRequest(
       this.fetch,
@@ -1977,7 +1981,9 @@ export class DesktopCatalog {
     cursor?: string,
   ) {
     const path =
-      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
+      'packages/' +
+      encodeURIComponent(pack.id) +
+      '/versions?limit=200&marketMetadata=true';
     const page = await this.get(
       cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
       signal,

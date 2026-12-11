@@ -60,7 +60,7 @@ function finalizeWithMetadata(
   source: Parameters<typeof finalizeResourceUpload>[0],
   manifest = source.manifest,
 ) {
-  return finalizeResourceUpload(source, { ...manifest, ...localizedMetadata });
+  return finalizeResourceUpload(source, manifest, localizedMetadata);
 }
 it('requires usage instructions and distinct tags in both languages for new uploads', async () => {
   const source = await parseResourceSource([plugin()], 'plugin', 'Current');
@@ -68,20 +68,21 @@ it('requires usage instructions and distinct tags in both languages for new uplo
     code: 'tagsInvalid',
   });
   await expect(
-    finalizeResourceUpload(source, {
-      ...source.manifest,
-      localizedTags: localizedMetadata.localizedTags,
+    finalizeResourceUpload(source, source.manifest, {
+      ...localizedMetadata,
+      usage: { en: 'Run the check.', 'zh-CN': '' },
     }),
   ).rejects.toMatchObject({ code: 'usageInvalid' });
   await expect(
-    finalizeResourceUpload(source, {
-      ...source.manifest,
+    finalizeResourceUpload(source, source.manifest, {
       ...localizedMetadata,
       localizedTags: { en: ['Example'], 'zh-CN': ['示例', '示例'] },
     }),
   ).rejects.toMatchObject({ code: 'tagsInvalid' });
   const ready = await finalizeWithMetadata(source);
-  expect(ready.manifest).toMatchObject(localizedMetadata);
+  expect(ready.metadata).toMatchObject(localizedMetadata);
+  expect(ready.manifest).not.toHaveProperty('usage');
+  expect(ready.manifest).not.toHaveProperty('localizedTags');
 });
 
 const pkg = {

@@ -19,11 +19,13 @@ import (
 // checks if the ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata{}
 
-// ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Validate all hashes before committing the immutable version.
+// ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata struct {
-	Version        string  `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
-	ExpectedDigest string  `json:"expectedDigest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
-	ChangeNotes    *string `json:"changeNotes,omitempty"`
+	LocalizedTags  ShellAuthresourcePackageSchemaJsonDefsBilingualTags  `json:"localizedTags"`
+	Usage          ShellAuthresourcePackageSchemaJsonDefsBilingualUsage `json:"usage"`
+	Version        string                                               `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
+	ExpectedDigest string                                               `json:"expectedDigest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
+	ChangeNotes    *string                                              `json:"changeNotes,omitempty"`
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata
@@ -32,8 +34,10 @@ type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata ShellAu
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata(version string, expectedDigest string) *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata {
+func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata(localizedTags ShellAuthresourcePackageSchemaJsonDefsBilingualTags, usage ShellAuthresourcePackageSchemaJsonDefsBilingualUsage, version string, expectedDigest string) *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata{}
+	this.LocalizedTags = localizedTags
+	this.Usage = usage
 	this.Version = version
 	this.ExpectedDigest = expectedDigest
 	return &this
@@ -45,6 +49,54 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata(versi
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadataWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata{}
 	return &this
+}
+
+// GetLocalizedTags returns the LocalizedTags field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) GetLocalizedTags() ShellAuthresourcePackageSchemaJsonDefsBilingualTags {
+	if o == nil {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualTags
+		return ret
+	}
+
+	return o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) GetLocalizedTagsOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualTags, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.LocalizedTags, true
+}
+
+// SetLocalizedTags sets field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) SetLocalizedTags(v ShellAuthresourcePackageSchemaJsonDefsBilingualTags) {
+	o.LocalizedTags = v
+}
+
+// GetUsage returns the Usage field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) GetUsage() ShellAuthresourcePackageSchemaJsonDefsBilingualUsage {
+	if o == nil {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualUsage
+		return ret
+	}
+
+	return o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) GetUsageOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualUsage, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.Usage, true
+}
+
+// SetUsage sets field value
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) SetUsage(v ShellAuthresourcePackageSchemaJsonDefsBilingualUsage) {
+	o.Usage = v
 }
 
 // GetVersion returns the Version field value
@@ -137,6 +189,8 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) Mars
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	toSerialize["localizedTags"] = o.LocalizedTags
+	toSerialize["usage"] = o.Usage
 	toSerialize["version"] = o.Version
 	toSerialize["expectedDigest"] = o.ExpectedDigest
 	if !IsNil(o.ChangeNotes) {
@@ -150,6 +204,8 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedUploadMetadata) Unm
 	// by unmarshalling the object into a generic map with string keys and checking
 	// that every required field exists as a key in the generic map.
 	requiredProperties := []string{
+		"localizedTags",
+		"usage",
 		"version",
 		"expectedDigest",
 	}

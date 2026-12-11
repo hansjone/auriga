@@ -24,20 +24,16 @@ type PluginManifest struct {
 	Name          string `json:"name" validate:"regexp=^[a-z0-9]+(?:-[a-z0-9]+)*$"`
 	Version       string `json:"version" validate:"regexp=^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"`
 	// Optional for historical signed manifests; new market submissions must provide bilingual aliases.
-	DisplayName *BilingualName          `json:"displayName,omitempty"`
-	Description ManifestDescription     `json:"description"`
-	Author      PluginManifestAuthor    `json:"author"`
-	License     string                  `json:"license"`
-	Permissions Permissions             `json:"permissions"`
-	Runtimes    []Runtime               `json:"runtimes"`
-	Artifacts   []PluginArtifact        `json:"artifacts"`
-	Signature   PluginManifestSignature `json:"signature"`
-	Kind        string                  `json:"kind"`
-	// Required on upload. Omitted only in historical manifests.
-	LocalizedTags *BilingualTags `json:"localizedTags,omitempty"`
-	// Required on upload. Omitted only in historical manifests.
-	Usage                *BilingualUsage `json:"usage,omitempty"`
-	Plugin               Plugin          `json:"plugin"`
+	DisplayName          *BilingualName          `json:"displayName,omitempty"`
+	Description          ManifestDescription     `json:"description"`
+	Author               PluginManifestAuthor    `json:"author"`
+	License              string                  `json:"license"`
+	Permissions          Permissions             `json:"permissions"`
+	Runtimes             []Runtime               `json:"runtimes"`
+	Artifacts            []PluginArtifact        `json:"artifacts"`
+	Signature            PluginManifestSignature `json:"signature"`
+	Kind                 string                  `json:"kind"`
+	Plugin               Plugin                  `json:"plugin"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -368,70 +364,6 @@ func (o *PluginManifest) SetKind(v string) {
 	o.Kind = v
 }
 
-// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
-func (o *PluginManifest) GetLocalizedTags() BilingualTags {
-	if o == nil || IsNil(o.LocalizedTags) {
-		var ret BilingualTags
-		return ret
-	}
-	return *o.LocalizedTags
-}
-
-// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *PluginManifest) GetLocalizedTagsOk() (*BilingualTags, bool) {
-	if o == nil || IsNil(o.LocalizedTags) {
-		return nil, false
-	}
-	return o.LocalizedTags, true
-}
-
-// HasLocalizedTags returns a boolean if a field has been set.
-func (o *PluginManifest) HasLocalizedTags() bool {
-	if o != nil && !IsNil(o.LocalizedTags) {
-		return true
-	}
-
-	return false
-}
-
-// SetLocalizedTags gets a reference to the given BilingualTags and assigns it to the LocalizedTags field.
-func (o *PluginManifest) SetLocalizedTags(v BilingualTags) {
-	o.LocalizedTags = &v
-}
-
-// GetUsage returns the Usage field value if set, zero value otherwise.
-func (o *PluginManifest) GetUsage() BilingualUsage {
-	if o == nil || IsNil(o.Usage) {
-		var ret BilingualUsage
-		return ret
-	}
-	return *o.Usage
-}
-
-// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *PluginManifest) GetUsageOk() (*BilingualUsage, bool) {
-	if o == nil || IsNil(o.Usage) {
-		return nil, false
-	}
-	return o.Usage, true
-}
-
-// HasUsage returns a boolean if a field has been set.
-func (o *PluginManifest) HasUsage() bool {
-	if o != nil && !IsNil(o.Usage) {
-		return true
-	}
-
-	return false
-}
-
-// SetUsage gets a reference to the given BilingualUsage and assigns it to the Usage field.
-func (o *PluginManifest) SetUsage(v BilingualUsage) {
-	o.Usage = &v
-}
-
 // GetPlugin returns the Plugin field value
 func (o *PluginManifest) GetPlugin() Plugin {
 	if o == nil {
@@ -480,12 +412,6 @@ func (o PluginManifest) ToMap() (map[string]interface{}, error) {
 	toSerialize["artifacts"] = o.Artifacts
 	toSerialize["signature"] = o.Signature
 	toSerialize["kind"] = o.Kind
-	if !IsNil(o.LocalizedTags) {
-		toSerialize["localizedTags"] = o.LocalizedTags
-	}
-	if !IsNil(o.Usage) {
-		toSerialize["usage"] = o.Usage
-	}
 	toSerialize["plugin"] = o.Plugin
 
 	for key, value := range o.AdditionalProperties {
@@ -553,8 +479,6 @@ func (o *PluginManifest) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "artifacts")
 		delete(additionalProperties, "signature")
 		delete(additionalProperties, "kind")
-		delete(additionalProperties, "localizedTags")
-		delete(additionalProperties, "usage")
 		delete(additionalProperties, "plugin")
 		o.AdditionalProperties = additionalProperties
 	}

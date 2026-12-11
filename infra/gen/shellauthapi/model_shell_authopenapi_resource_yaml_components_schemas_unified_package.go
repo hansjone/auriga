@@ -33,6 +33,8 @@ type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage struct {
 	CreatedAt        time.Time                                                                 `json:"createdAt"`
 	Enabled          bool                                                                      `json:"enabled"`
 	DefaultVersionId NullableString                                                            `json:"defaultVersionId"`
+	LocalizedTags    *ShellAuthresourcePackageSchemaJsonDefsBilingualTags                      `json:"localizedTags,omitempty"`
+	Usage            *ShellAuthresourcePackageSchemaJsonDefsBilingualUsage                     `json:"usage,omitempty"`
 	LatestVersion    *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion `json:"latestVersion,omitempty"`
 	// Whether the package has been archived and hidden from default market listings.
 	Archived *bool `json:"archived,omitempty"`
@@ -369,6 +371,70 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetDefault
 	o.DefaultVersionId.Set(&v)
 }
 
+// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetLocalizedTags() ShellAuthresourcePackageSchemaJsonDefsBilingualTags {
+	if o == nil || IsNil(o.LocalizedTags) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualTags
+		return ret
+	}
+	return *o.LocalizedTags
+}
+
+// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetLocalizedTagsOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualTags, bool) {
+	if o == nil || IsNil(o.LocalizedTags) {
+		return nil, false
+	}
+	return o.LocalizedTags, true
+}
+
+// HasLocalizedTags returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasLocalizedTags() bool {
+	if o != nil && !IsNil(o.LocalizedTags) {
+		return true
+	}
+
+	return false
+}
+
+// SetLocalizedTags gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualTags and assigns it to the LocalizedTags field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetLocalizedTags(v ShellAuthresourcePackageSchemaJsonDefsBilingualTags) {
+	o.LocalizedTags = &v
+}
+
+// GetUsage returns the Usage field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetUsage() ShellAuthresourcePackageSchemaJsonDefsBilingualUsage {
+	if o == nil || IsNil(o.Usage) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsBilingualUsage
+		return ret
+	}
+	return *o.Usage
+}
+
+// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetUsageOk() (*ShellAuthresourcePackageSchemaJsonDefsBilingualUsage, bool) {
+	if o == nil || IsNil(o.Usage) {
+		return nil, false
+	}
+	return o.Usage, true
+}
+
+// HasUsage returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasUsage() bool {
+	if o != nil && !IsNil(o.Usage) {
+		return true
+	}
+
+	return false
+}
+
+// SetUsage gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsBilingualUsage and assigns it to the Usage field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetUsage(v ShellAuthresourcePackageSchemaJsonDefsBilingualUsage) {
+	o.Usage = &v
+}
+
 // GetLatestVersion returns the LatestVersion field value if set, zero value otherwise.
 func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetLatestVersion() ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageLatestVersion {
 	if o == nil || IsNil(o.LatestVersion) {
@@ -500,6 +566,12 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) ToMap() (ma
 	toSerialize["createdAt"] = o.CreatedAt
 	toSerialize["enabled"] = o.Enabled
 	toSerialize["defaultVersionId"] = o.DefaultVersionId.Get()
+	if !IsNil(o.LocalizedTags) {
+		toSerialize["localizedTags"] = o.LocalizedTags
+	}
+	if !IsNil(o.Usage) {
+		toSerialize["usage"] = o.Usage
+	}
 	if !IsNil(o.LatestVersion) {
 		toSerialize["latestVersion"] = o.LatestVersion
 	}
@@ -574,6 +646,8 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) UnmarshalJ
 		delete(additionalProperties, "createdAt")
 		delete(additionalProperties, "enabled")
 		delete(additionalProperties, "defaultVersionId")
+		delete(additionalProperties, "localizedTags")
+		delete(additionalProperties, "usage")
 		delete(additionalProperties, "latestVersion")
 		delete(additionalProperties, "archived")
 		delete(additionalProperties, "archivedAt")

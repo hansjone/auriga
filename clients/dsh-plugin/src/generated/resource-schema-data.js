@@ -239,7 +239,8 @@ export default {
             items: {
               type: 'string',
               maxLength: 32,
-              pattern: '^[^\\s,\\r\\n](?:[^,\\r\\n]*[^\\s,\\r\\n])?$',
+              pattern:
+                '^[^\\s,，\\u0000-\\u001f\\u007f](?:[^,，\\u0000-\\u001f\\u007f]*[^\\s,，\\u0000-\\u001f\\u007f])?$',
             },
           },
           'zh-CN': {
@@ -250,7 +251,8 @@ export default {
             items: {
               type: 'string',
               maxLength: 32,
-              pattern: '^[^\\s,\\r\\n](?:[^,\\r\\n]*[^\\s,\\r\\n])?$',
+              pattern:
+                '^[^\\s,，\\u0000-\\u001f\\u007f](?:[^,，\\u0000-\\u001f\\u007f]*[^\\s,，\\u0000-\\u001f\\u007f])?$',
             },
           },
         },
@@ -261,12 +263,25 @@ export default {
         description: 'Plain-text usage instructions displayed in the market.',
         type: 'object',
         properties: {
-          en: { type: 'string', minLength: 1, maxLength: 4096, pattern: '\\S' },
+          en: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 4096,
+            pattern: '\\S',
+            not: {
+              type: 'string',
+              pattern: '[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]',
+            },
+          },
           'zh-CN': {
             type: 'string',
             minLength: 1,
             maxLength: 4096,
             pattern: '\\S',
+            not: {
+              type: 'string',
+              pattern: '[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]',
+            },
           },
         },
         required: ['en', 'zh-CN'],
@@ -568,16 +583,6 @@ export default {
             additionalProperties: false,
           },
           kind: { type: 'string', const: 'plugin' },
-          localizedTags: {
-            description:
-              'Required on upload. Omitted only in historical manifests.',
-            $ref: '#/$defs/BilingualTags',
-          },
-          usage: {
-            description:
-              'Required on upload. Omitted only in historical manifests.',
-            $ref: '#/$defs/BilingualUsage',
-          },
           plugin: { $ref: '#/$defs/Plugin' },
         },
         required: [
@@ -640,16 +645,6 @@ export default {
             additionalProperties: false,
           },
           kind: { type: 'string', const: 'skill' },
-          localizedTags: {
-            description:
-              'Required on upload. Omitted only in historical manifests.',
-            $ref: '#/$defs/BilingualTags',
-          },
-          usage: {
-            description:
-              'Required on upload. Omitted only in historical manifests.',
-            $ref: '#/$defs/BilingualUsage',
-          },
           skill: { $ref: '#/$defs/Skill' },
         },
         required: [

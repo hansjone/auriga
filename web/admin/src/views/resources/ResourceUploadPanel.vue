@@ -189,11 +189,8 @@ async function choose(files: File[]) {
     }
     source.value = value;
     manifest.value = JSON.parse(JSON.stringify(value.manifest));
-    const parsed = value.manifest;
-    const shareable =
-      parsed.kind === 'plugin' || parsed.kind === 'skill' ? parsed : undefined;
     const existingTags =
-      shareable?.localizedTags ?? props.upgradeTarget?.localizedTags;
+      value.marketMetadata?.localizedTags ?? props.upgradeTarget?.localizedTags;
     tags.value = {
       en:
         existingTags?.en.join(', ') ??
@@ -202,7 +199,8 @@ async function choose(files: File[]) {
           : ''),
       'zh-CN': existingTags?.['zh-CN'].join('，') ?? '',
     };
-    const existingUsage = shareable?.usage ?? props.upgradeTarget?.usage;
+    const existingUsage =
+      value.marketMetadata?.usage ?? props.upgradeTarget?.usage;
     usage.value = {
       en: existingUsage?.en ?? '',
       'zh-CN': existingUsage?.['zh-CN'] ?? '',
@@ -284,17 +282,16 @@ async function start(submit: boolean) {
         .split(/[,\n]/)
         .map((v) => v.trim())
         .filter(Boolean);
-    if (m.kind !== 'plugin' && m.kind !== 'skill')
-      throw new UploadParseError('manifestInvalid');
-    m.localizedTags = {
-      en: splitResourceTags(tags.value.en),
-      'zh-CN': splitResourceTags(tags.value['zh-CN']),
+    const marketMetadata = {
+      localizedTags: {
+        en: splitResourceTags(tags.value.en),
+        'zh-CN': splitResourceTags(tags.value['zh-CN']),
+      },
+      usage: {
+        en: usage.value.en.trim(),
+        'zh-CN': usage.value['zh-CN'].trim(),
+      },
     };
-    m.usage = {
-      en: usage.value.en.trim(),
-      'zh-CN': usage.value['zh-CN'].trim(),
-    };
-    if (m.kind === 'plugin') delete m.plugin.tags;
     m.permissions.tools = split(tools.value);
     m.permissions.outboundHosts = split(hosts.value);
     const groupIds = visibility.value === 'groups' ? split(groups.value) : [];
@@ -309,7 +306,7 @@ async function start(submit: boolean) {
         ))
     )
       throw new UploadParseError('groupsInvalid');
-    const draft = await finalizeResourceUpload(source.value, m);
+    const draft = await finalizeResourceUpload(source.value, m, marketMetadata);
     if (!alive) return;
     if (props.upgradeTarget) {
       if (

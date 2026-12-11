@@ -101,7 +101,8 @@ function fixture(
     if (path === 'catalog/actions')
       return json({ accepted: true, installation: row }, 202);
     if (path.includes('/versions?')) return json({ items: [version] });
-    if (path.endsWith('/versions/' + version.id)) return json(version);
+    if (path.split('?')[0]!.endsWith('/versions/' + version.id))
+      return json(version);
     if (path.includes('catalog/packages')) {
       const kind = path.includes('kind=skill')
         ? 'skill'
@@ -445,7 +446,7 @@ it('refreshes My resources independently after visiting the market and can retur
   expect(paths.sort()).toEqual([
     'catalog/installations',
     'catalog/local-inventory',
-    `catalog/packages/${f.pack.id}/versions/${f.version.id}`,
+    `catalog/packages/${f.pack.id}/versions/${f.version.id}?marketMetadata=true`,
   ]);
   expect(w.text()).toContain(f.pack.name);
   marketDown = false;
@@ -692,7 +693,7 @@ it('refreshes access to the installed version tags without reading the market', 
           },
         ],
       });
-    if (path.endsWith('/versions/' + f.version.id))
+    if (path.split('?')[0]!.endsWith('/versions/' + f.version.id))
       return denied
         ? json({}, 404)
         : json({
@@ -736,7 +737,9 @@ it('refreshes access to the installed version tags without reading the market', 
   await vi.waitFor(() => expect(w.findAll('.resource-card')).toHaveLength(0));
   const paths = fetch.mock.calls.map(([path]) => path);
   expect(
-    paths.filter((path) => path.endsWith('/versions/' + f.version.id)),
+    paths.filter((path) =>
+      path.split('?')[0]!.endsWith('/versions/' + f.version.id),
+    ),
   ).toHaveLength(2);
   expect(paths.some((path) => path.startsWith('catalog/packages?'))).toBe(
     false,
@@ -806,10 +809,10 @@ it.each(['plugin', 'skill'] as const)(
     const other = {
       ...first,
       localizedTags: { en: ['Another page'], 'zh-CN': ['另一页'] },
-      usage: {
-        en: 'Open the panel.\nRun the example.',
-        'zh-CN': '打开面板。\n运行示例。',
-      },
+    };
+    const usage = {
+      en: 'Open the panel.\nRun the example.',
+      'zh-CN': '打开面板。\n运行示例。',
     };
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path.startsWith('catalog/packages?')) {
@@ -821,6 +824,8 @@ it.each(['plugin', 'skill'] as const)(
           total: tag ? 1 : 13,
         });
       }
+      if (path.includes('/versions?'))
+        return json({ items: [{ ...f.version, usage }] });
       return f.fetch(path, init);
     });
     const w = await render(kind, fetch);
@@ -834,7 +839,10 @@ it.each(['plugin', 'skill'] as const)(
     await option!.trigger('click');
     await flushPromises();
     expect(
-      fetch.mock.calls.some(([path]) => path.includes('tag=Another+page')),
+      fetch.mock.calls.some(
+        ([path]) =>
+          path.includes('tag=Another+page') && path.includes('tagLocale=en'),
+      ),
     ).toBe(true);
     expect(w.get('.resource-tags button').text()).toBe('Another page');
     await w.get('.resource-card').trigger('click');
@@ -842,9 +850,7 @@ it.each(['plugin', 'skill'] as const)(
     expect(w.get('.resource-detail-usage').text()).toContain(
       'Usage instructions',
     );
-    expect(w.get('.resource-usage-text').element.textContent).toBe(
-      other.usage.en,
-    );
+    expect(w.get('.resource-usage-text').element.textContent).toBe(usage.en);
   },
 );
 

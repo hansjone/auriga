@@ -97,8 +97,6 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
                 version: '1.0.0',
                 displayName: bilingual.displayName,
                 description: bilingual.description,
-                localizedTags: bilingual.tags,
-                usage: bilingual.usage,
                 artifacts: [
                   {
                     id: 'payload',
@@ -109,6 +107,8 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
                 ],
                 details: 'internal detail',
               },
+              localizedTags: args.metadata.tags,
+              usage: args.metadata.usage,
               archive: Buffer.from('portable snapshot'),
             };
       },

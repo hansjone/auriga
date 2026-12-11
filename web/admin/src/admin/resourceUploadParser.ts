@@ -1,7 +1,9 @@
+/* global File, TextEncoder, TextDecoder, DecompressionStream */
 import {
+  type ResourceMarketMetadata,
   validResourceTags,
   validResourceUsage,
-} from '../../../shared/src/resource-metadata'; /* global File, TextEncoder, TextDecoder, DecompressionStream */
+} from '../../../shared/src/resource-metadata';
 import type { components } from '../../../shared/src/generated/resource';
 import {
   bilingualDraft,
@@ -32,6 +34,7 @@ export type Manifest =
 type Entry = { path: string; sizeBytes: number; bytes?: Uint8Array };
 export type ResourceSource = {
   manifest: Manifest;
+  marketMetadata?: ResourceMarketMetadata;
   payload: File;
   skillFiles?: File[];
   embedded: boolean;
@@ -713,6 +716,17 @@ export async function parseResourceSource(
       },
     };
   }
+  let marketMetadata: ResourceMarketMetadata | undefined;
+  if (embedded && Object.hasOwn(embedded, 'marketMetadata')) {
+    const market = object(embedded.marketMetadata);
+    if (!validResourceTags(market.localizedTags)) fail('tagsInvalid');
+    if (!validResourceUsage(market.usage)) fail('usageInvalid');
+    marketMetadata = {
+      localizedTags: market.localizedTags,
+      usage: market.usage as BilingualText,
+    };
+    delete embedded.marketMetadata;
+  }
   const manifest = (embedded ?? {
     schemaVersion: 1,
     kind,
@@ -790,6 +804,7 @@ export async function parseResourceSource(
     warnings.push('rangeInvalid');
   const source: ResourceSource = {
     manifest,
+    marketMetadata,
     payload,
     skillFiles,
     embedded: !!embedded,
@@ -815,8 +830,6 @@ export function validateManifest(
     'version',
     'displayName',
     'description',
-    'localizedTags',
-    'usage',
     'author',
     'license',
     'permissions',
@@ -844,15 +857,6 @@ export function validateManifest(
     fail('metadataInvalid');
   if (!preview && !bilingualOk(m.description, 1024, false))
     fail('metadataInvalid');
-  if (m.kind === 'plugin' || m.kind === 'skill') {
-    if (
-      (!preview || m.localizedTags !== undefined) &&
-      !validResourceTags(m.localizedTags)
-    )
-      fail('tagsInvalid');
-    if ((!preview || m.usage !== undefined) && !validResourceUsage(m.usage))
-      fail('usageInvalid');
-  }
   for (const [value, max] of [
     [m.author?.displayName, 128],
     [m.license, 128],
@@ -972,9 +976,13 @@ export function validateManifest(
 export async function finalizeResourceUpload(
   source: ResourceSource,
   manifest = source.manifest,
+  marketMetadata = source.marketMetadata,
 ) {
   const m = JSON.parse(JSON.stringify(manifest)) as Manifest;
-  validateManifest(m, source.manifest.kind as CatalogKind);
+  validateManifest(m, source.manifest.kind);
+  if (!marketMetadata || !validResourceTags(marketMetadata.localizedTags))
+    fail('tagsInvalid');
+  if (!validResourceUsage(marketMetadata.usage)) fail('usageInvalid');
   if (
     m.kind === 'plugin' &&
     (m.version !== source.pluginVersion ||
@@ -994,7 +1002,7 @@ export async function finalizeResourceUpload(
     'auriga-resource.json',
     { type: 'application/json' },
   );
-  return prepareUpload(file, [payload], m.kind as CatalogKind);
+  return prepareUpload(file, [payload], m.kind, marketMetadata);
 }
 async function snapshotPayload(source: ResourceSource, m: Manifest) {
   let payload = source.payload;

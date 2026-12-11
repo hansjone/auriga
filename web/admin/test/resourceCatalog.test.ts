@@ -699,7 +699,18 @@ it.each(['plugin', 'skill'] as const)(
       manifest: editable,
       file,
       artifacts: [payload],
-      metadata: { version: '1.0.0', expectedDigest: v.digest },
+      metadata: {
+        version: '1.0.0',
+        expectedDigest: v.digest,
+        localizedTags: {
+          en: ['Operations', 'Networking'],
+          'zh-CN': ['运维', '网络'],
+        },
+        usage: {
+          en: 'Open the page and run the check.',
+          'zh-CN': '打开页面并运行检查。',
+        },
+      },
     });
     const view = setup('directory');
     await view.setProps({ kind });
@@ -736,6 +747,7 @@ it.each(['plugin', 'skill'] as const)(
     await flushPromises();
     expect(uploadHelpers.finalizeResourceUpload).toHaveBeenCalledWith(
       expect.anything(),
+      expect.anything(),
       expect.objectContaining({
         localizedTags: {
           en: ['Operations', 'Networking'],
@@ -753,7 +765,7 @@ it.each(['plugin', 'skill'] as const)(
     );
     expect(upload).toHaveBeenCalledWith(
       'p1',
-      { version: '1.0.0', expectedDigest: v.digest },
+      expect.objectContaining({ version: '1.0.0', expectedDigest: v.digest }),
       file,
       [payload],
       '"package-tag"',
@@ -833,7 +845,12 @@ it('continues a definitely rejected submission from the saved version details wi
     manifest: editable,
     file,
     artifacts: [file],
-    metadata: { version: v.version, expectedDigest: v.digest },
+    metadata: {
+      version: v.version,
+      expectedDigest: v.digest,
+      localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+      usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+    },
   });
   const view = setup('directory');
   vi.mocked(api.version).mockResolvedValue({

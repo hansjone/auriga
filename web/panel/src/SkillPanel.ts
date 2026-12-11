@@ -312,6 +312,7 @@ export class SkillPanel {
       kind: this.kindFilter === 'all' ? undefined : this.kindFilter,
       search: this.search,
       tag: this.activeTag || undefined,
+      tagLocale: this.activeTag ? (this.zh ? 'zh-CN' : 'en') : undefined,
       sort: this.sort,
     };
   }
@@ -1239,12 +1240,14 @@ export class SkillPanel {
       } else {
         const query = this.marketQuery();
         const params = new URLSearchParams({
+          marketMetadata: 'true',
           limit: String(query.pageSize),
           page: String(query.page),
         });
         if (query.kind) params.set('kind', query.kind);
         if (query.search.trim()) params.set('search', query.search.trim());
         if (query.tag) params.set('tag', query.tag);
+        if (query.tagLocale) params.set('tagLocale', query.tagLocale);
         if (query.sort) params.set('sort', query.sort);
         const value = await this.request('packages?' + params);
         if (
@@ -1419,7 +1422,9 @@ export class SkillPanel {
     cursor?: string,
   ): Promise<{ items: Version[]; nextCursor?: string }> {
     const path =
-      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
+      'packages/' +
+      encodeURIComponent(pack.id) +
+      '/versions?limit=200&marketMetadata=true';
     const value = this.desktop
       ? await this.desktop.versionsFor(pack, this.controller!.signal, cursor)
       : await this.request(
@@ -2646,12 +2651,10 @@ export class SkillPanel {
         : manifest?.kind === 'skill'
           ? manifest.skill
           : undefined;
-    const localizedTags =
-      manifest?.kind === 'plugin' || manifest?.kind === 'skill'
-        ? manifest.localizedTags
-        : undefined;
     const source =
-      (pack?.localizedTags ?? localizedTags)?.[this.zh ? 'zh-CN' : 'en'] ??
+      (pack?.localizedTags ?? version?.localizedTags)?.[
+        this.zh ? 'zh-CN' : 'en'
+      ] ??
       pack?.market?.tags ??
       (metadata as { tags?: unknown } | undefined)?.tags ??
       (manifest as { tags?: unknown } | undefined)?.tags;
@@ -3719,12 +3722,10 @@ export class SkillPanel {
         tags.append(element('span', tag, 'resource-tag'));
       main.append(tags);
     }
-    const manifest = defaultVersion?.manifest;
     const usage = pickResourceText(
       pack.usage ??
-        (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
-          ? manifest.usage
-          : undefined),
+        this.versions.find((v) => v.id === defaultVersion?.id)?.usage ??
+        defaultVersion?.usage,
       this.zh ? 'zh-CN' : 'en',
     );
     if (usage) {
@@ -4201,7 +4202,8 @@ export class SkillPanel {
                   'packages/' +
                     encodeURIComponent(packageId) +
                     '/versions/' +
-                    encodeURIComponent(versionId),
+                    encodeURIComponent(versionId) +
+                    '?marketMetadata=true',
                   signal,
                   undefined,
                   catalogSession,

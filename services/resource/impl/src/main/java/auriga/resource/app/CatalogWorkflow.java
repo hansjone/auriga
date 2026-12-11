@@ -219,6 +219,7 @@ public final class CatalogWorkflow {
             WITH latest AS (
               SELECT DISTINCT ON (v.package_id)
                      v.package_id, v.id, v.version, v.state, v.created_at, v.manifest, v.author_id,
+                     v.market_metadata,
                      v.market_author_name, v.market_author_department
               FROM resource.catalog_version v
               WHERE :includeLatest AND v.tenant_id=:tenant AND v.package_id IN (:packages)
@@ -229,6 +230,7 @@ public final class CatalogWorkflow {
             SELECT p.id AS package_id,
                    dv.version AS published_version,
                    dv.manifest AS release_manifest, dv.author_id AS release_author_id,
+                   coalesce(dv.market_metadata, latest.market_metadata) AS shown_market_metadata,
                    dv.market_author_name AS release_author_name,
                    dv.market_author_department AS release_author_department,
                    dv.market_published_at AS release_published_at,
@@ -296,7 +298,10 @@ public final class CatalogWorkflow {
   }
 
   private ObjectNode marketPackage(
-      ResourceAccess.Reader reader, Map<String, Object> pack, Map<String, Object> data) {
+      ResourceAccess.Reader reader,
+      Map<String, Object> pack,
+      Map<String, Object> data,
+      boolean includeTags) {
     var result = packageJson(pack);
     if (data.get("latest_id") != null) {
       var manifest = json(data, "latest_manifest");
@@ -321,8 +326,11 @@ public final class CatalogWorkflow {
     }
     var shown =
         json(data, data.get("published_version") == null ? "latest_manifest" : "release_manifest");
-    if (shown.has("localizedTags")) result.set("localizedTags", shown.path("localizedTags"));
-    if (shown.has("usage")) result.set("usage", shown.path("usage"));
+    if (includeTags) {
+      var metadata = json(data, "shown_market_metadata");
+      if (metadata.has("localizedTags"))
+        result.set("localizedTags", metadata.path("localizedTags"));
+    }
     if (!hasMarketRelease(pack, data)) return result;
     var manifest = shown;
     String range =
@@ -353,6 +361,11 @@ public final class CatalogWorkflow {
     else if (data.get("release_issued_at") instanceof String issuedAt)
       market.put("publishedAt", issuedAt);
     return result;
+  }
+
+  private static void putMarketMetadata(ObjectNode result, JsonNode metadata) {
+    if (metadata.has("localizedTags")) result.set("localizedTags", metadata.path("localizedTags"));
+    if (metadata.has("usage")) result.set("usage", metadata.path("usage"));
   }
 
   private static boolean hasMarketRelease(Map<String, Object> pack, Map<String, Object> data) {
@@ -524,6 +537,10 @@ public final class CatalogWorkflow {
   }
 
   public JsonNode packageDetail(AurigaPrincipal actor, UUID id) {
+    return packageDetail(actor, id, false);
+  }
+
+  public JsonNode packageDetail(AurigaPrincipal actor, UUID id, boolean includeMarketMetadata) {
     if (actor.type() == PrincipalType.DEVICE) {
       ResourceAccess.Reader reader;
       try {
@@ -533,22 +550,30 @@ public final class CatalogWorkflow {
         var contributor = access.desktopContributor(actor);
         return tx.write(() -> packageJson(ownedSubmissionPackage(contributor, id)));
       }
-      return tx.write(() -> visibleMarketPackage(reader, id, true));
+      return tx.write(() -> visibleMarketPackage(reader, id, includeMarketMetadata));
     }
-    return detail(actor, id, null, false);
+    return detail(actor, id, null, false, includeMarketMetadata);
   }
 
   public JsonNode detail(AurigaPrincipal actor, UUID p, UUID v, boolean admin) {
+    return detail(actor, p, v, admin, false);
+  }
+
+  public JsonNode detail(
+      AurigaPrincipal actor, UUID p, UUID v, boolean admin, boolean includeMarketMetadata) {
     var r = admin ? access.administrator(actor, "resource.versions.review") : access.member(actor);
     return tx.write(
         () -> {
-          if (v != null) return versionJson(r, ver(r, p, v, admin), true);
-          return visibleMarketPackage(r, p, true);
+          if (v == null) return visibleMarketPackage(r, p, includeMarketMetadata);
+          var version = ver(r, p, v, admin);
+          var result = versionJson(r, version, true);
+          if (includeMarketMetadata) putMarketMetadata(result, json(version, "market_metadata"));
+          return result;
         });
   }
 
   private ObjectNode visibleMarketPackage(
-      ResourceAccess.Reader reader, UUID id, boolean includeLatest) {
+      ResourceAccess.Reader reader, UUID id, boolean includeMarketMetadata) {
     var pack = pkg(reader, id, false);
     if (!reader.account().equals(pack.get("owner_id"))
         && db.rows(
@@ -556,8 +581,10 @@ public final class CatalogWorkflow {
                     + discoverable(),
                 args(reader, "p", id, "account", reader.account()))
             .isEmpty()) throw missing();
-    return marketPackage(
-        reader, pack, marketReleases(reader, List.of(pack), includeLatest).get(id));
+    var release = marketReleases(reader, List.of(pack), true).get(id);
+    var result = marketPackage(reader, pack, release, includeMarketMetadata);
+    if (includeMarketMetadata) putMarketMetadata(result, json(release, "shown_market_metadata"));
+    return result;
   }
 
   public JsonNode list(
@@ -604,6 +631,38 @@ public final class CatalogWorkflow {
       String sort,
       boolean includeArchived,
       String tag) {
+    return list(
+        actor,
+        p,
+        kind,
+        limit,
+        cursor,
+        phase,
+        page,
+        search,
+        sort,
+        includeArchived,
+        tag,
+        null,
+        false);
+  }
+
+  public JsonNode list(
+      AurigaPrincipal actor,
+      UUID p,
+      String kind,
+      int limit,
+      String cursor,
+      String phase,
+      Integer page,
+      String search,
+      String sort,
+      boolean includeArchived,
+      String tag,
+      String tagLocale,
+      boolean includeMarketMetadata) {
+    if (tagLocale != null && (tag == null || !Set.of("en", "zh-CN").contains(tagLocale)))
+      throw invalid();
     if (limit < 1
         || limit > 200
         || kind != null && !Set.of("plugin", "skill", "tool").contains(kind)) throw invalid();
@@ -631,10 +690,21 @@ public final class CatalogWorkflow {
                 phase.equals("review") ? "resource.versions.review" : "resource.versions.publish");
     if (effectivePage != null)
       return tx.read(
-          () -> listPage(r, kind, limit, effectivePage, search, sort, includeArchived, tag));
+          () ->
+              listPage(
+                  r,
+                  kind,
+                  limit,
+                  effectivePage,
+                  search,
+                  sort,
+                  includeArchived,
+                  tag,
+                  tagLocale,
+                  includeMarketMetadata));
     Supplier<JsonNode> keyset =
         () -> {
-          if (p != null) pkg(r, p, false);
+          var pack = p != null ? pkg(r, p, false) : Map.<String, Object>of();
           String scope =
               "catalog/" + p + "/" + kind + "/" + phase + (includeArchived ? "/archived" : "");
           String from =
@@ -702,13 +772,22 @@ public final class CatalogWorkflow {
           boolean packagePage = p == null && phase == null;
           Map<Object, Map<String, Object>> releases =
               packagePage ? marketReleases(r, window, true) : Map.of();
-          for (var row : window)
-            items.add(
-                packagePage
-                    ? marketPackage(r, row, releases.get(row.get("id")))
-                    : phase != null && phase.equals("review")
-                        ? reviewJson(r, (UUID) row.get("review_id"), true)
-                        : versionJson(r, row, true));
+          Object marketVersionId =
+              Boolean.TRUE.equals(pack.get("enabled")) && pack.get("default_version_id") != null
+                  ? pack.get("default_version_id")
+                  : pos.ceiling();
+          for (var row : window) {
+            if (packagePage) {
+              items.add(marketPackage(r, row, releases.get(row.get("id")), includeMarketMetadata));
+            } else if ("review".equals(phase)) {
+              items.add(reviewJson(r, (UUID) row.get("review_id"), true));
+            } else {
+              var version = versionJson(r, row, true);
+              if (includeMarketMetadata && p != null && marketVersionId.equals(row.get("id")))
+                putMarketMetadata(version, json(row, "market_metadata"));
+              items.add(version);
+            }
+          }
           if (rows.size() > limit)
             result.put(
                 "nextCursor",
@@ -731,7 +810,9 @@ public final class CatalogWorkflow {
       String search,
       String sort,
       boolean includeArchived,
-      String tag) {
+      String tag,
+      String tagLocale,
+      boolean includeMarketMetadata) {
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
     String from = "resource.catalog_package p";
     String versionJoin =
@@ -745,14 +826,15 @@ public final class CatalogWorkflow {
             + versionJoin
             + """
            LEFT JOIN LATERAL (
-             SELECT v.manifest FROM resource.catalog_version v
+             SELECT v.manifest, v.market_metadata FROM resource.catalog_version v
              WHERE dv.id IS NULL AND v.tenant_id=p.tenant_id AND v.package_id=p.id
                AND (v.author_id=:account OR v.state IN ('published','deprecated')
                     OR (v.state='withdrawn' AND v.release_sequence IS NOT NULL))
              ORDER BY v.id DESC LIMIT 1
            ) latest ON true
            CROSS JOIN LATERAL (
-             SELECT coalesce(dv.manifest, latest.manifest) AS manifest
+             SELECT coalesce(dv.manifest, latest.manifest) AS manifest,
+                    coalesce(dv.market_metadata, latest.market_metadata) AS market_metadata
            ) shown
            CROSS JOIN LATERAL (
              SELECT CASE
@@ -763,8 +845,8 @@ public final class CatalogWorkflow {
              END AS tags
            ) legacy
            CROSS JOIN LATERAL (
-             SELECT coalesce(shown.manifest#>'{localizedTags,en}', legacy.tags) AS en,
-                    coalesce(shown.manifest#>'{localizedTags,zh-CN}', legacy.tags) AS zh
+             SELECT coalesce(shown.market_metadata#>'{localizedTags,en}', legacy.tags) AS en,
+                    coalesce(shown.market_metadata#>'{localizedTags,zh-CN}', legacy.tags) AS zh
            ) metadata
           """;
     if (!query.isEmpty() || tag != null) from = taggedFrom;
@@ -790,7 +872,9 @@ public final class CatalogWorkflow {
       where +=
           """
            AND EXISTS (
-             SELECT 1 FROM jsonb_array_elements(metadata.en || metadata.zh) AS tags(value)
+             SELECT 1 FROM jsonb_array_elements(CASE CAST(:tagLocale AS text)
+               WHEN 'en' THEN metadata.en WHEN 'zh-CN' THEN metadata.zh
+               ELSE metadata.en || metadata.zh END) AS tags(value)
              WHERE jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') = :tag
            )
           """;
@@ -829,7 +913,10 @@ public final class CatalogWorkflow {
             (long) (page - 1) * limit);
     if (!query.isEmpty())
       a.put("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
-    if (tag != null) a.put("tag", tag.strip());
+    if (tag != null) {
+      a.put("tag", tag.strip());
+      a.put("tagLocale", tagLocale);
+    }
     var rows =
         db.rows(
             "SELECT p.*, COUNT(*) OVER () AS total FROM "
@@ -842,26 +929,28 @@ public final class CatalogWorkflow {
             a);
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
-    var options = result.putObject("tagOptions");
-    var english = options.putArray("en");
-    var chinese = options.putArray("zh-CN");
-    for (var option :
-        db.rows(
-            """
-        SELECT DISTINCT language, btrim(value #>> '{}') AS label FROM
-        """
-                + taggedFrom
-                + """
-        CROSS JOIN LATERAL (VALUES ('en', metadata.en), ('zh-CN', metadata.zh)) AS l(language, labels)
-        CROSS JOIN LATERAL jsonb_array_elements(labels) AS t(value)
-        """
-                + visibleWhere
-                + """
-          AND jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') <> ''
-        ORDER BY language, label
-        """,
-            a)) {
-      ("en".equals(option.get("language")) ? english : chinese).add((String) option.get("label"));
+    if (includeMarketMetadata) {
+      var options = result.putObject("tagOptions");
+      var english = options.putArray("en");
+      var chinese = options.putArray("zh-CN");
+      for (var option :
+          db.rows(
+              """
+          SELECT DISTINCT language, btrim(value #>> '{}') AS label FROM
+          """
+                  + taggedFrom
+                  + """
+          CROSS JOIN LATERAL (VALUES ('en', metadata.en), ('zh-CN', metadata.zh)) AS l(language, labels)
+          CROSS JOIN LATERAL jsonb_array_elements(labels) AS t(value)
+          """
+                  + visibleWhere
+                  + """
+            AND jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') <> ''
+          ORDER BY language, label
+          """,
+              a)) {
+        ("en".equals(option.get("language")) ? english : chinese).add((String) option.get("label"));
+      }
     }
     if (rows.isEmpty()) {
       // A window count has no carrier row on an out-of-range page. The read transaction
@@ -873,7 +962,8 @@ public final class CatalogWorkflow {
       return result.put("total", total);
     }
     var releases = marketReleases(r, rows, true);
-    for (var row : rows) items.add(marketPackage(r, row, releases.get(row.get("id"))));
+    for (var row : rows)
+      items.add(marketPackage(r, row, releases.get(row.get("id")), includeMarketMetadata));
     result.put("total", number(rows.getFirst(), "total"));
     return result;
   }
@@ -954,7 +1044,7 @@ public final class CatalogWorkflow {
           x -> {
             var locked = ownerPackage.apply(x);
             match(etag, number(locked, "revision"));
-            CatalogManifest.requireUploadMetadata(m);
+            var marketMetadata = CatalogManifest.uploadMarketMetadata(metadata);
             UUID id = UuidV7.next();
             for (var s : staged) {
               db.lock("object/" + s.object().digest());
@@ -962,7 +1052,7 @@ public final class CatalogWorkflow {
             }
             var author = access.authorSnapshot(actor, x);
             db.update(
-                "INSERT INTO resource.catalog_version(id,tenant_id,package_id,author_id,version,digest,manifest_bytes,manifest,state,minimum_risk,risk,change_notes,market_author_name,market_author_department,created_at) VALUES(:id,:tenant,:p,:author,:version,:digest,:bytes,CAST(:manifest AS jsonb),'draft',:risk,:risk,:changeNotes,:authorName,:authorDepartment,:now)",
+                "INSERT INTO resource.catalog_version(id,tenant_id,package_id,author_id,version,digest,manifest_bytes,manifest,state,minimum_risk,risk,change_notes,market_metadata,market_author_name,market_author_department,created_at) VALUES(:id,:tenant,:p,:author,:version,:digest,:bytes,CAST(:manifest AS jsonb),'draft',:risk,:risk,:changeNotes,CAST(:marketMetadata AS jsonb),:authorName,:authorDepartment,:now)",
                 db.args(
                     "id",
                     id,
@@ -982,6 +1072,8 @@ public final class CatalogWorkflow {
                     risk,
                     "changeNotes",
                     changeNotes,
+                    "marketMetadata",
+                    marketMetadata.toString(),
                     "authorName",
                     author.name(),
                     "authorDepartment",
