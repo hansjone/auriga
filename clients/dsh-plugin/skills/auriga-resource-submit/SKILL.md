@@ -15,7 +15,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 - **“改名”只改别名**：用户说改名、换中文名、换英文展示名时，只改下面的中英别名；**不要改 `name`**。若必须换技术名，只能新建另一个包再发布，旧包另行下架，不算原地改名。
 - **别名（`displayName`）必填中英两套**：`metadata.displayName.en` 与 `metadata.displayName.zh-CN` 都必须是非空可读名称（给人看的，可含空格与汉字）。市场按系统语言优先显示对应别名。
 - **简介（`description`）必填中英两套**：`metadata.description.en` 与 `metadata.description.zh-CN` 都必须非空（各 1–1024 字符），写清用途与适用场景，不要模板占位。市场按系统语言显示对应简介。
-- **标签（`metadata.tags`）与使用说明（`metadata.usage`）必填中英两套**：插件和技能首次上传与版本更新都需要。使用 `en` 和 `zh-CN` 键。每种语言填写 1–5 个不重复的标签，每个最多 32 字符。使用说明写清使用入口、操作步骤或调用示例，每种语言最多 4096 字符。
+- **标签（`localizedTags`）与使用说明（`usage`）从资源根目录的 `auriga-resource.json` 读取**。插件和技能首次上传与版本更新都需要 `en` 和 `zh-CN`。每种语言含 1–5 个不重复的标签，每个最多 32 字符。使用说明写清使用入口、操作步骤或调用示例，每种语言最多 4096 字符。
 - **正文语言不要求双语**：`SKILL.md` 正文或插件源码用中文或英文均可，对模型执行无额外语言要求。技能 frontmatter 里仍须有单行 `description`，且与 `metadata.description.en` 一致（宿主校验用）；插件 `package.json` 的 `description` 建议与 `metadata.description.en` 一致。
 
 ## 一、标准流程（首次发布 / 版本升级）
@@ -29,6 +29,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 2. **核对必填信息与中英展示字段**：
    - 填写完整的 `metadata.displayName.en` / `metadata.displayName.zh-CN` 与 `metadata.description.en` / `metadata.description.zh-CN`（见上一节），缺任一语言不得送审。
    - 技能同步 `SKILL.md` frontmatter 的 `description` 为英文简介；插件同步 `package.json` 的 `description` 为英文简介。
+   - 从资源已有内容整理中英文标签和使用说明，写入根目录 `auriga-resource.json`。工具用这份清单里的字段生成送审清单，归档只包含运行制品。
    - 如实声明实际所需权限 `permissions`（`tools`、`outboundHosts`、`dataAccess`），插件如 `package.json` 已有 `license` 可省略 `metadata.license`。
    - **不要把 npm 带 `@scope/` 的包名填进 `metadata.name`**；留空 `metadata.name` 即可自动派生合法的目录名（小写字母、数字和短横线）。
 3. **预检（`auriga_resource_prepare`）**：
@@ -41,11 +42,26 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
    - 升级已有资源时，可显式传入 `packageId`（预检命中同名已有资源时也会自动关联该 `packageId`）。
    - 平台校验归档通过后返回 `state: "pending_review"` 与平台确认的 `digest`（与预检 `digest` 一致），告知用户已进入审核队列，并提供 `packageId`、`versionId` 与 `digest` 供跟踪。
 
+## 双语发布字段
+
+资源根目录 `auriga-resource.json` 中的字段示例。
+
+```json
+{
+  "localizedTags": { "en": ["operations"], "zh-CN": ["运维"] },
+  "usage": {
+    "en": "Ask the assistant to run the operations check.",
+    "zh-CN": "请助手执行运维检查。"
+  }
+}
+```
+
 ## 技能目录示例
 
 ```text
 <会话工作目录>/
   skills/example/SKILL.md
+  skills/example/auriga-resource.json
   skills/example/requirements.txt      # 可选：根目录依赖清单（requirements.txt / pyproject.toml / package.json / uv.lock / poetry.lock）
   skills/example/scripts/run.py        # 可选：UTF-8 脚本（.py / .sh / .ps1 / .js / .ts 等）
   skills/example/references/guide.md   # 可选：参考文档与配置
@@ -59,11 +75,6 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
   "kind": "skill",
   "directory": "skills/example",
   "metadata": {
-    "tags": { "en": ["operations"], "zh-CN": ["运维"] },
-    "usage": {
-      "en": "Ask the assistant to run the operations check.",
-      "zh-CN": "请助手执行运维检查。"
-    },
     "version": "1.0.0",
     "license": "MIT",
     "displayName": {
@@ -107,6 +118,7 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
 ```text
 <会话工作目录>/
   plugins/example/package.json
+  plugins/example/auriga-resource.json
   plugins/example/cordis.patch.yml
   plugins/example/src/index.js
 ```
@@ -116,11 +128,6 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
   "kind": "plugin",
   "directory": "plugins/example",
   "metadata": {
-    "tags": { "en": ["operations"], "zh-CN": ["运维"] },
-    "usage": {
-      "en": "Ask the assistant to run the operations check.",
-      "zh-CN": "请助手执行运维检查。"
-    },
     "displayName": {
       "en": "Example ops helper",
       "zh-CN": "示例运维助手"

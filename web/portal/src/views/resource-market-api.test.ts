@@ -75,6 +75,7 @@ it('rejects mixed view revisions across installation pages', async () => {
 });
 
 it('reads guidance for the latest published release even when the pinned default is older', async () => {
+  const usage = { en: 'Run the audit.', 'zh-CN': '运行审计。' };
   const newest = {
     id: 'new',
     packageId: 'pack',
@@ -82,8 +83,8 @@ it('reads guidance for the latest published release even when the pinned default
     state: 'published',
     releaseSequence: 3,
     digest: 'sha256:' + 'a'.repeat(64),
+    manifest: { kind: 'skill', usage },
   };
-  const usage = { en: 'Run the audit.', 'zh-CN': '运行审计。' };
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(
@@ -99,18 +100,16 @@ it('reads guidance for the latest published release even when the pinned default
       Response.json({
         items: [newest],
       }),
-    )
-    .mockResolvedValueOnce(Response.json({ ...newest, usage }));
+    );
   const client = createApiClient({ fetch });
   const result = await createResourceMarketApi(client).latest(
     { id: 'pack', kind: 'skill', defaultVersionId: 'old' } as ResourcePackage,
     new AbortController().signal,
   );
   expect(result?.id).toBe('new');
-  expect(result?.usage).toEqual(usage);
-  expect(fetch.mock.lastCall?.[0]).toContain(
-    '/versions/new?marketMetadata=true',
-  );
+  expect(result?.manifest).toMatchObject({ usage });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.lastCall?.[0]).toContain('/versions?limit=200&cursor=next');
 });
 
 it('sets the desired plugin like using the portal session and CSRF token', async () => {

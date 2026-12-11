@@ -13,7 +13,9 @@ const sampleDigest = 'sha256:' + 'a'.repeat(64);
 const bilingual = {
   displayName: { en: 'Example', 'zh-CN': '示例' },
   description: { en: 'Public fixture', 'zh-CN': '公开夹具' },
-  tags: { en: ['Operations'], 'zh-CN': ['运维'] },
+};
+const market = {
+  localizedTags: { en: ['Operations'], 'zh-CN': ['运维'] },
   usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
 };
 const input = {
@@ -92,6 +94,7 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
           ? prepare(args)
           : {
               manifest: {
+                ...market,
                 kind: args.kind,
                 name: 'example',
                 version: '1.0.0',
@@ -107,8 +110,6 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
                 ],
                 details: 'internal detail',
               },
-              localizedTags: args.metadata.tags,
-              usage: args.metadata.usage,
               archive: Buffer.from('portable snapshot'),
             };
       },
@@ -182,8 +183,8 @@ test('uses the exact native session cwd, advertises three tools, rejects author 
     version: '1.0.0',
     displayName: bilingual.displayName,
     description: bilingual.description,
-    tags: bilingual.tags,
-    usage: bilingual.usage,
+    tags: market.localizedTags,
+    usage: market.usage,
     license: '',
     permissions: { tools: [], outboundHosts: [], dataAccess: [] },
     digest: sampleDigest,
@@ -204,6 +205,7 @@ test('verifies digest match on submit and elevates risk for skills with scripts'
   const f = setup(t, {
     prepare: async (args) => ({
       manifest: {
+        ...market,
         kind: args.kind,
         name: 'scripted-skill',
         version: '1.0.1',
@@ -250,6 +252,7 @@ test('lists owned packages, detects upgrade mode, warns on duplicate version and
     ],
     prepare: async (args) => ({
       manifest: {
+        ...market,
         kind: args.kind,
         name: 'my-decoration',
         version: args.metadata.version ?? '1.1.0',
@@ -336,6 +339,7 @@ test('marks mode unknown and warns when catalog listing is incomplete or fails',
 test('freezes bytes, coalesces concurrent submits and retries only the frozen operation', async (t) => {
   const archive = Buffer.from('first');
   const manifest = {
+    ...market,
     kind: 'skill',
     name: 'example',
     version: '1.0.0',
@@ -432,7 +436,7 @@ test('discards prepare or submit results after auth changes while work is pendin
     async prepare({ kind }) {
       const value = {
         archive: Buffer.from('package'),
-        manifest: { kind, name: 'example', version: '1.0.0' },
+        manifest: { ...market, kind, name: 'example', version: '1.0.0' },
       };
       if (generation === 'prepare') {
         const work = Promise.withResolvers();
@@ -494,7 +498,7 @@ test('returns actionable native error text without forwarding private server det
         });
       return {
         archive: Buffer.from('package'),
-        manifest: { kind, name: 'example', version: '1.0.0' },
+        manifest: { ...market, kind, name: 'example', version: '1.0.0' },
       };
     },
     submit: async () => {

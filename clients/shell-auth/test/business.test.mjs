@@ -485,15 +485,19 @@ test('catalog upload sends fixed multipart and only returns recognized correctio
   const f = fixture();
   await login(f);
   const packageId = randomUUID();
-  const manifest = Buffer.from('{"schemaVersion":1}');
+  const manifest = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 1,
+      localizedTags: { en: ['Audit'], 'zh-CN': ['审计'] },
+      usage: { en: 'Run the audit.', 'zh-CN': '运行审计。' },
+    }),
+  );
   const archive = Buffer.from('fixture archive');
   const expectedDigest =
     'sha256:' + createHash('sha256').update(manifest).digest('hex');
   const metadata = {
     version: '1.0.0',
     expectedDigest,
-    localizedTags: { en: ['Audit'], 'zh-CN': ['审计'] },
-    usage: { en: 'Run the audit.', 'zh-CN': '运行审计。' },
   };
   let rule = 'bundle_patch_missing';
   let requests = 0;

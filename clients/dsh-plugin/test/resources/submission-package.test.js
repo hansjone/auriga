@@ -21,9 +21,12 @@ const metadata = {
   license: 'MIT',
   displayName: { en: 'Hello', 'zh-CN': '你好' },
   description: { en: 'Hello bundle', 'zh-CN': '示例插件' },
-  tags: { en: ['Operations'], 'zh-CN': ['运维'] },
-  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
   permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+};
+
+const market = {
+  localizedTags: { en: ['Operations'], 'zh-CN': ['运维'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
 };
 
 async function fixture(t) {
@@ -37,11 +40,12 @@ async function fixture(t) {
       typeof bytes === 'string' ? bytes : JSON.stringify(bytes),
     );
   };
+  await put('auriga-resource.json', market);
   const pkg = {
     name: '@example/hello',
     version: '1.2.3',
     description: 'Hello bundle',
-    files: ['src', 'cordis.patch.yml'],
+    files: ['src', 'cordis.patch.yml', 'auriga-resource.json'],
     main: 'src/index.js',
     dsh: { bundle: { patch: './cordis.patch.yml' } },
     engines: { dsh: '>=0.2.1-rc.3' },
@@ -74,23 +78,18 @@ test('scoped plugin uses explicit payload, a different catalog slug and frozen b
   await put('src/tsconfig.json', 'excluded-sample');
   await put('src/credentials.json', 'excluded-sample');
   await put('unlisted.txt', 'excluded-sample');
-  const { manifest, archive, localizedTags, usage } = await prepare('plugin', {
+  const { manifest, archive } = await prepare('plugin', {
     metadata: {
       ...metadata,
       name: 'catalog-name',
-      tags: { en: ['operations', 'network'], 'zh-CN': ['运维', '网络'] },
     },
   });
   const tar = gunzipSync(archive).toString();
   assert.equal(manifest.name, 'catalog-name');
   assert.equal(manifest.plugin.packageName, '@example/hello');
-  assert.deepEqual(localizedTags, {
-    en: ['operations', 'network'],
-    'zh-CN': ['运维', '网络'],
-  });
-  assert.deepEqual(usage, metadata.usage);
-  assert.equal(manifest.localizedTags, undefined);
-  assert.equal(manifest.usage, undefined);
+  assert.deepEqual(manifest.localizedTags, market.localizedTags);
+  assert.deepEqual(manifest.usage, market.usage);
+  assert.doesNotMatch(tar, /package\/auriga-resource\.json|Run the check/);
   assert.equal(
     manifest.artifacts[0].digest,
     'sha256:' + createHash('sha256').update(archive).digest('hex'),
@@ -161,6 +160,8 @@ test('skill validates metadata, packs scripts and dependency manifests, and reje
     description: manifest.description.en,
   });
   assert.equal(manifest.name, 'hello');
+  assert.deepEqual(manifest.localizedTags, market.localizedTags);
+  assert.deepEqual(manifest.usage, market.usage);
   assert.equal(hasScripts, true);
   assert.equal(files['SKILL.md'].toString(), skill);
   assert.equal(files['requirements.txt'].toString(), 'pydantic>=2.0\n');
@@ -224,6 +225,19 @@ test('plugin release patterns stay inside an explicit directory', async (t) => {
   assert.doesNotMatch(unpacked, /locale\/config.local.json|locale\/notes.txt/);
   await plugin({ files: ['**/*.json', 'cordis.patch.yml'] });
   await assert.rejects(prepare(), /package.json.*explicit directory/);
+});
+
+test('rejects missing, malformed or incomplete bilingual publication manifests', async (t) => {
+  const { cwd, plugin, put, prepare } = await fixture(t);
+  await plugin();
+  await rm(join(cwd, 'auriga-resource.json'));
+  await assert.rejects(prepare(), /auriga-resource\.json/);
+  await put('auriga-resource.json', '{"usage":{},"usage":{}}');
+  await assert.rejects(prepare(), /without duplicate keys/);
+  await put('auriga-resource.json', { localizedTags: market.localizedTags });
+  await assert.rejects(prepare(), /auriga-resource\.json.*usage/);
+  await put('auriga-resource.json', { usage: market.usage });
+  await assert.rejects(prepare(), /auriga-resource\.json.*localizedTags/);
 });
 
 test('source preflight rejects oversized skill files before packaging', async (t) => {

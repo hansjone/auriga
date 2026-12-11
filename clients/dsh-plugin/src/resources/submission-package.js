@@ -15,6 +15,11 @@ import {
   safePath,
   submissionFiles,
 } from './submission-files.js';
+import {
+  readSubmissionMarket,
+  submissionManifestLimit,
+  submissionManifestName,
+} from './submission-manifest.js';
 import { packPluginDirectory } from './submission-plugin.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -101,7 +106,11 @@ async function packSkillDirectory(source) {
   }
 
   for await (const name of source.children('')) {
-    if (!skillExcluded('', name)) await visit(name);
+    if (
+      name.toLowerCase() !== submissionManifestName &&
+      !skillExcluded('', name)
+    )
+      await visit(name);
   }
   if (!files['SKILL.md'])
     invalid('SKILL.md', 'missing required SKILL.md at skill root');
@@ -222,8 +231,7 @@ function bilingual(value, field, max) {
  *    description:{en:string,'zh-CN':string},
  *    author?:string, license?:string,
  *    permissions:{tools:string[],outboundHosts:string[],dataAccess:string[]},
- *    dshVersionRange?:string, tags:{en:string[],'zh-CN':string[]},
- *    usage:{en:string,'zh-CN':string}, changeNotes?:string
+ *    dshVersionRange?:string, changeNotes?:string
  *  }
  * }} input
  */
@@ -232,6 +240,12 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     invalid('metadata', 'expected plugin or skill submission metadata');
 
   const source = submissionFiles(await openSubmissionDirectory(cwd, directory));
+  const info = await source.stat(submissionManifestName);
+  const market = readSubmissionMarket(
+    info
+      ? await source.read(submissionManifestName, info, submissionManifestLimit)
+      : undefined,
+  );
   let name,
     version,
     displayName,
@@ -244,12 +258,6 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     dshVersionRange;
   displayName = bilingual(metadata.displayName, 'metadata.displayName', 128);
   description = bilingual(metadata.description, 'metadata.description', 1024);
-  const usage = bilingual(metadata.usage, 'metadata.usage', 4096);
-  if (!schemaValid('package', 'BilingualTags', metadata.tags))
-    invalid(
-      'metadata.tags',
-      'expected one to five distinct tags in each language',
-    );
   if (kind === 'plugin') {
     const {
       pkg,
@@ -384,6 +392,7 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
       dataAccess: [...metadata.permissions.dataAccess],
     },
     runtimes: [],
+    ...market,
     artifacts: [
       {
         id: 'payload',
@@ -402,8 +411,6 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     invalid('metadata', 'invalid catalog manifest fields after normalization');
   return {
     manifest,
-    localizedTags: globalThis.structuredClone(metadata.tags),
-    usage,
     archive,
     files,
     hasScripts,

@@ -1,9 +1,6 @@
-import { pickResourceText, type BilingualText } from '../../shared/src/locale';
+import { pickResourceText } from '../../shared/src/locale';
 import {
   readResourceTagOptions,
-  splitResourceTags,
-  validResourceTags,
-  validResourceUsage,
   type ResourceTagOptions,
 } from '../../shared/src/resource-metadata';
 import type { NativePluginBundle } from './resources';
@@ -193,8 +190,6 @@ export class SkillPanel {
     license: string;
     author: string;
     reason: string;
-    tags: BilingualText;
-    usage: BilingualText;
     busy?: boolean;
     error?: string;
   };
@@ -1241,7 +1236,6 @@ export class SkillPanel {
       } else {
         const query = this.marketQuery();
         const params = new URLSearchParams({
-          marketMetadata: 'true',
           limit: String(query.pageSize),
           page: String(query.page),
         });
@@ -1423,9 +1417,7 @@ export class SkillPanel {
     cursor?: string,
   ): Promise<{ items: Version[]; nextCursor?: string }> {
     const path =
-      'packages/' +
-      encodeURIComponent(pack.id) +
-      '/versions?limit=200&marketMetadata=true';
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
     const value = this.desktop
       ? await this.desktop.versionsFor(pack, this.controller!.signal, cursor)
       : await this.request(
@@ -2658,9 +2650,10 @@ export class SkillPanel {
           ? manifest.skill
           : undefined;
     const source =
-      (pack?.localizedTags ?? version?.localizedTags)?.[
-        this.zh ? 'zh-CN' : 'en'
-      ] ??
+      (pack?.localizedTags ??
+        (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
+          ? manifest.localizedTags
+          : undefined))?.[this.zh ? 'zh-CN' : 'en'] ??
       pack?.market?.tags ??
       (metadata as { tags?: unknown } | undefined)?.tags ??
       (manifest as { tags?: unknown } | undefined)?.tags;
@@ -3725,10 +3718,13 @@ export class SkillPanel {
         tags.append(element('span', tag, 'resource-tag'));
       main.append(tags);
     }
+    const manifest =
+      this.versions.find((v) => v.id === defaultVersion?.id)?.manifest ??
+      defaultVersion?.manifest;
     const usage = pickResourceText(
-      pack.usage ??
-        this.versions.find((v) => v.id === defaultVersion?.id)?.usage ??
-        defaultVersion?.usage,
+      (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
+        ? manifest.usage
+        : undefined) ?? pack.usage,
       this.zh ? 'zh-CN' : 'en',
     );
     if (usage) {
@@ -4205,8 +4201,7 @@ export class SkillPanel {
                   'packages/' +
                     encodeURIComponent(packageId) +
                     '/versions/' +
-                    encodeURIComponent(versionId) +
-                    '?marketMetadata=true',
+                    encodeURIComponent(versionId),
                   signal,
                   undefined,
                   catalogSession,
@@ -4432,14 +4427,12 @@ export class SkillPanel {
               license: 'MIT',
               author: '',
               reason: '',
-              tags: { en: '', 'zh-CN': '' },
-              usage: { en: '', 'zh-CN': '' },
             };
             this.render();
           } catch {
             this.notice = this.text(
-              '冻结私有技能失败，请检查 SKILL.md 格式后重试。',
-              'Failed to freeze private skill for submission.',
+              '无法准备技能送审。请检查 SKILL.md 和根目录 auriga-resource.json 中的中英文标签与使用说明。',
+              'Could not prepare the skill for review. Check SKILL.md and the bilingual tags and usage in auriga-resource.json at the skill root.',
             );
             this.render();
           }
@@ -4698,40 +4691,6 @@ export class SkillPanel {
         this.text('简述用途与变更', 'Describe purpose and changes'),
       ),
     );
-    for (const locale of ['zh-CN', 'en'] as const) {
-      box.append(
-        mkInput(
-          locale === 'en'
-            ? this.text('英文标签', 'English tags')
-            : this.text('中文标签', 'Chinese tags'),
-          sub.tags[locale],
-          (value) => {
-            sub.tags[locale] = value;
-          },
-          this.text('用逗号分隔，最多 5 个', 'Comma-separated, up to 5'),
-        ),
-      );
-      const label = element('label', undefined, 'resource-field');
-      label.append(
-        element(
-          'span',
-          locale === 'en'
-            ? this.text('英文使用说明', 'English usage instructions')
-            : this.text('中文使用说明', 'Chinese usage instructions'),
-          'muted',
-        ),
-      );
-      const input = document.createElement('textarea');
-      input.rows = 4;
-      input.maxLength = 4096;
-      input.required = true;
-      input.value = sub.usage[locale];
-      input.oninput = () => {
-        sub.usage[locale] = input.value;
-      };
-      label.append(input);
-      box.append(label);
-    }
     const actions = element('div', undefined, 'resource-actions');
     const submitBtn = this.button(
       sub.busy
@@ -4747,22 +4706,6 @@ export class SkillPanel {
             this.render();
             return;
           }
-          const localizedTags = {
-            en: splitResourceTags(sub.tags.en),
-            'zh-CN': splitResourceTags(sub.tags['zh-CN']),
-          };
-          const usage = {
-            en: sub.usage.en.trim(),
-            'zh-CN': sub.usage['zh-CN'].trim(),
-          };
-          if (!validResourceTags(localizedTags) || !validResourceUsage(usage)) {
-            sub.error = this.text(
-              '请填写中文和英文的标签与使用说明。每种语言填写 1 至 5 个不重复的标签，每个最多 32 字。',
-              'Enter usage instructions and 1–5 distinct tags in each language. Tags can have at most 32 characters.',
-            );
-            this.render();
-            return;
-          }
           sub.busy = true;
           sub.error = undefined;
           this.render();
@@ -4770,8 +4713,6 @@ export class SkillPanel {
             await this.desktop!.submitSnapshot(
               {
                 snapshotId: sub.snapshotId,
-                localizedTags,
-                usage,
                 version: sub.version.trim(),
                 license: sub.license.trim() || 'MIT',
                 author: sub.author.trim(),

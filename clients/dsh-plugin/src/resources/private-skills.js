@@ -13,6 +13,11 @@ import {
 } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
+import {
+  readSubmissionMarket,
+  submissionManifestLimit,
+  submissionManifestName,
+} from './submission-manifest.js';
 import { refuse } from './trust.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -276,12 +281,15 @@ export function createPrivateSkills({ home }) {
           const dot = path.lastIndexOf('.');
           const extExact = dot > slash ? path.slice(dot) : '';
           const ext = extExact.toLowerCase();
+          const maxBytes =
+            path === submissionManifestName ? submissionManifestLimit : 2097152;
           if (
             !stat.isFile() ||
-            stat.size > 2097152 ||
+            stat.size > maxBytes ||
             (process.platform !== 'win32' && stat.mode & 0o111) ||
             (path !== 'SKILL.md' &&
               ![
+                submissionManifestName,
                 'requirements.txt',
                 'pyproject.toml',
                 'package.json',
@@ -322,7 +330,7 @@ export function createPrivateSkills({ home }) {
           )
             refuse('common.validation_failed');
           const bytes = await readFile(target);
-          if (bytes.length > 2097152 || (size += bytes.length) > 20971520)
+          if (bytes.length > maxBytes || (size += bytes.length) > 20971520)
             refuse('common.validation_failed');
           const content = decoder.decode(bytes);
           if (content.includes('\0')) refuse('common.validation_failed');
@@ -504,6 +512,10 @@ export function createPrivateSkills({ home }) {
         if (!['enable', 'disable', 'remove', 'freeze'].includes(action))
           refuse('common.validation_failed');
         if (action === 'freeze') {
+          const manifest = before.files[submissionManifestName];
+          readSubmissionMarket(
+            manifest === undefined ? undefined : Buffer.from(manifest),
+          );
           const id = randomUUID(),
             parent = join(hidden, 'frozen');
           await safe(parent, true);

@@ -4,6 +4,7 @@ import { validateArchive } from './archive.js';
 import { parseStrictJson } from './json.js';
 import { schemaValid } from './schema.js';
 import { excluded, invalid, safePath } from './submission-files.js';
+import { submissionManifestName } from './submission-manifest.js';
 import { encodeUstar } from './ustar.js';
 
 const packageJsonLimit = 1048576;
@@ -175,6 +176,7 @@ export async function packPluginDirectory(source) {
 
   /** @param {string} path @param {boolean} [optional] @returns {Promise<void>} */
   async function visit(path, optional = false) {
+    if (path.toLowerCase() === submissionManifestName) return;
     validatePath(path);
     const info = await source.stat(path, optional);
     if (!info) return;
