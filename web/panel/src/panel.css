@@ -824,6 +824,9 @@ button.resource-tag[aria-pressed='true'] {
   .resource-card > .resource-card-footer {
     grid-row: 5;
     margin-top: 0;
+    align-content: end;
+  }
+  .resource-card > .resource-card-footer:has(> .resource-attribution) {
     align-content: space-between;
   }
 }

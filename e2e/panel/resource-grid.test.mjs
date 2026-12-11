@@ -62,6 +62,26 @@ async function openPanel(page, count, tab = 'market') {
           installationCount: 0,
         },
       }));
+      const localResources =
+        tab === 'mine' && count === 100
+          ? [
+              {
+                id: 'plugin:aurigaz-local-plugin',
+                name: 'aurigaz-local-plugin',
+                kind: 'plugin',
+                state: 'installed',
+                version: '1.2.3',
+              },
+            ]
+          : [];
+      const inventory = {
+        localResources,
+        localInventory: { plugins: 'available', skills: 'available' },
+      };
+      const installed =
+        localResources.length > 0
+          ? packs.filter((_, index) => index !== 1)
+          : packs;
       const allTags = [...tags, 'Tools', 'Last page only'];
       const digest = 'sha256:' + 'a'.repeat(64);
       const requests = [];
@@ -74,14 +94,21 @@ async function openPanel(page, count, tab = 'market') {
         catalogSession: { ownerId: identity.ownerId },
         locale: 'en',
         theme: 'light',
+        nativePluginManager: {
+          inspect: async () => null,
+          setBundleEnabled: async () => ({}),
+          setPluginEnabled: async () => ({}),
+          removeBundle: async () => ({}),
+        },
         fetch: async (path) => {
           if (path === 'catalog/local-inventory')
-            return Response.json({ localResources: [] });
+            return Response.json(inventory);
           if (path === 'catalog/installations') {
             return Response.json({
               identity,
+              ...inventory,
               sharedAvailable: true,
-              items: packs.map((pack, i) => ({
+              items: installed.map((pack, i) => ({
                 clientId: id(500 + i),
                 installationRevision: 1,
                 selectionRevision: 1,
@@ -221,6 +248,8 @@ async function measure(page) {
     };
     const cards = [...grid.querySelectorAll('.resource-card')].map((card) => {
       const actions = card.querySelector('.resource-card-actions');
+      const actionsBottom = actions?.getBoundingClientRect().bottom;
+      const footer = actions?.closest('.resource-card-footer');
       const contents = [
         ...card.querySelectorAll(
           'h3, .resource-card-version, .resource-author, .resource-department, .resource-tag, .resource-card-actions button',
@@ -228,7 +257,11 @@ async function measure(page) {
       ];
       return {
         ...box(card),
-        actionsBottom: actions?.getBoundingClientRect().bottom,
+        actionsBottom,
+        actionsBottomGap:
+          footer && actionsBottom !== undefined
+            ? footer.getBoundingClientRect().bottom - actionsBottom
+            : undefined,
         overflow: card.scrollWidth > card.clientWidth + 1,
         contents: contents.map((el) => ({
           ...box(el),
@@ -278,6 +311,8 @@ function verify(layout, label) {
     near(card.height, row.height, 'equal row height');
     if (card.actionsBottom !== undefined && row.actionsBottom !== undefined)
       near(card.actionsBottom, row.actionsBottom, 'action baseline');
+    if (card.actionsBottomGap !== undefined)
+      near(card.actionsBottomGap, 0, 'actions at footer bottom');
     if (index >= columns && index % columns === 0)
       near(card.top - layout.cards[index - columns].bottom, 12, 'row gap');
     assert.ok(!card.overflow, label + ' card overflow');
@@ -399,6 +434,17 @@ test(
             .getByRole('combobox', { name: 'Page size' })
             .selectOption('100');
           await waitForCards(page, 100);
+        } else {
+          const local = page.locator('.resource-card').filter({
+            has: page.getByRole('heading', {
+              name: 'aurigaz-local-plugin',
+              exact: true,
+            }),
+          });
+          await local
+            .getByRole('button', { name: 'Disable', exact: true })
+            .waitFor();
+          assert.equal(await local.locator('.resource-attribution').count(), 0);
         }
         const before = await requests();
         for (const width of [...widthsWithLimits].sort((a, b) => a - b)) {
