@@ -19,7 +19,6 @@ var _ MappedNullable = &ShellAuthInputUnifiedListResourcePackages{}
 
 // ShellAuthInputUnifiedListResourcePackages struct for ShellAuthInputUnifiedListResourcePackages
 type ShellAuthInputUnifiedListResourcePackages struct {
-	MarketMetadata  *bool   `json:"marketMetadata,omitempty"`
 	Limit           *int32  `json:"limit,omitempty"`
 	Cursor          *string `json:"cursor,omitempty"`
 	Kind            *string `json:"kind,omitempty"`
@@ -37,8 +36,6 @@ type ShellAuthInputUnifiedListResourcePackages struct {
 // will change when the set of required properties is changed
 func NewShellAuthInputUnifiedListResourcePackages() *ShellAuthInputUnifiedListResourcePackages {
 	this := ShellAuthInputUnifiedListResourcePackages{}
-	var marketMetadata bool = false
-	this.MarketMetadata = &marketMetadata
 	var limit int32 = 50
 	this.Limit = &limit
 	var includeArchived bool = false
@@ -51,45 +48,11 @@ func NewShellAuthInputUnifiedListResourcePackages() *ShellAuthInputUnifiedListRe
 // but it doesn't guarantee that properties required by API are set
 func NewShellAuthInputUnifiedListResourcePackagesWithDefaults() *ShellAuthInputUnifiedListResourcePackages {
 	this := ShellAuthInputUnifiedListResourcePackages{}
-	var marketMetadata bool = false
-	this.MarketMetadata = &marketMetadata
 	var limit int32 = 50
 	this.Limit = &limit
 	var includeArchived bool = false
 	this.IncludeArchived = &includeArchived
 	return &this
-}
-
-// GetMarketMetadata returns the MarketMetadata field value if set, zero value otherwise.
-func (o *ShellAuthInputUnifiedListResourcePackages) GetMarketMetadata() bool {
-	if o == nil || IsNil(o.MarketMetadata) {
-		var ret bool
-		return ret
-	}
-	return *o.MarketMetadata
-}
-
-// GetMarketMetadataOk returns a tuple with the MarketMetadata field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *ShellAuthInputUnifiedListResourcePackages) GetMarketMetadataOk() (*bool, bool) {
-	if o == nil || IsNil(o.MarketMetadata) {
-		return nil, false
-	}
-	return o.MarketMetadata, true
-}
-
-// HasMarketMetadata returns a boolean if a field has been set.
-func (o *ShellAuthInputUnifiedListResourcePackages) HasMarketMetadata() bool {
-	if o != nil && !IsNil(o.MarketMetadata) {
-		return true
-	}
-
-	return false
-}
-
-// SetMarketMetadata gets a reference to the given bool and assigns it to the MarketMetadata field.
-func (o *ShellAuthInputUnifiedListResourcePackages) SetMarketMetadata(v bool) {
-	o.MarketMetadata = &v
 }
 
 // GetLimit returns the Limit field value if set, zero value otherwise.
@@ -390,9 +353,6 @@ func (o ShellAuthInputUnifiedListResourcePackages) MarshalJSON() ([]byte, error)
 
 func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
-	if !IsNil(o.MarketMetadata) {
-		toSerialize["marketMetadata"] = o.MarketMetadata
-	}
 	if !IsNil(o.Limit) {
 		toSerialize["limit"] = o.Limit
 	}

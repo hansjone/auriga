@@ -22,8 +22,6 @@ var _ MappedNullable = &UnifiedVersion{}
 
 // UnifiedVersion Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable.
 type UnifiedVersion struct {
-	LocalizedTags *BilingualTags  `json:"localizedTags,omitempty"`
-	Usage         *BilingualUsage `json:"usage,omitempty"`
 	// Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.
 	ReviewId  *string `json:"reviewId,omitempty"`
 	Id        string  `json:"id"`
@@ -76,70 +74,6 @@ func NewUnifiedVersion(id string, packageId string, version string, digest strin
 func NewUnifiedVersionWithDefaults() *UnifiedVersion {
 	this := UnifiedVersion{}
 	return &this
-}
-
-// GetLocalizedTags returns the LocalizedTags field value if set, zero value otherwise.
-func (o *UnifiedVersion) GetLocalizedTags() BilingualTags {
-	if o == nil || IsNil(o.LocalizedTags) {
-		var ret BilingualTags
-		return ret
-	}
-	return *o.LocalizedTags
-}
-
-// GetLocalizedTagsOk returns a tuple with the LocalizedTags field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *UnifiedVersion) GetLocalizedTagsOk() (*BilingualTags, bool) {
-	if o == nil || IsNil(o.LocalizedTags) {
-		return nil, false
-	}
-	return o.LocalizedTags, true
-}
-
-// HasLocalizedTags returns a boolean if a field has been set.
-func (o *UnifiedVersion) HasLocalizedTags() bool {
-	if o != nil && !IsNil(o.LocalizedTags) {
-		return true
-	}
-
-	return false
-}
-
-// SetLocalizedTags gets a reference to the given BilingualTags and assigns it to the LocalizedTags field.
-func (o *UnifiedVersion) SetLocalizedTags(v BilingualTags) {
-	o.LocalizedTags = &v
-}
-
-// GetUsage returns the Usage field value if set, zero value otherwise.
-func (o *UnifiedVersion) GetUsage() BilingualUsage {
-	if o == nil || IsNil(o.Usage) {
-		var ret BilingualUsage
-		return ret
-	}
-	return *o.Usage
-}
-
-// GetUsageOk returns a tuple with the Usage field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *UnifiedVersion) GetUsageOk() (*BilingualUsage, bool) {
-	if o == nil || IsNil(o.Usage) {
-		return nil, false
-	}
-	return o.Usage, true
-}
-
-// HasUsage returns a boolean if a field has been set.
-func (o *UnifiedVersion) HasUsage() bool {
-	if o != nil && !IsNil(o.Usage) {
-		return true
-	}
-
-	return false
-}
-
-// SetUsage gets a reference to the given BilingualUsage and assigns it to the Usage field.
-func (o *UnifiedVersion) SetUsage(v BilingualUsage) {
-	o.Usage = &v
 }
 
 // GetReviewId returns the ReviewId field value if set, zero value otherwise.
@@ -640,12 +574,6 @@ func (o UnifiedVersion) MarshalJSON() ([]byte, error) {
 
 func (o UnifiedVersion) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
-	if !IsNil(o.LocalizedTags) {
-		toSerialize["localizedTags"] = o.LocalizedTags
-	}
-	if !IsNil(o.Usage) {
-		toSerialize["usage"] = o.Usage
-	}
 	if !IsNil(o.ReviewId) {
 		toSerialize["reviewId"] = o.ReviewId
 	}

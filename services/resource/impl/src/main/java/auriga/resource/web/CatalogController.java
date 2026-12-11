@@ -48,7 +48,6 @@ public class CatalogController {
       @RequestParam(required = false) String sort,
       @RequestParam(required = false) String tag,
       @RequestParam(required = false) String tagLocale,
-      @RequestParam(defaultValue = "false") boolean marketMetadata,
       @RequestParam(defaultValue = "false") boolean includeArchived,
       HttpServletRequest request) {
     var current = actor();
@@ -65,8 +64,7 @@ public class CatalogController {
             sort,
             includeArchived,
             tag,
-            tagLocale,
-            marketMetadata);
+            tagLocale);
     var validators = request.getHeaders(HttpHeaders.IF_NONE_MATCH);
     // Spring MVC handles the ordinary weak tag comparison. A lone wildcard matches any
     // authorized representation, including an empty list.
@@ -114,9 +112,8 @@ public class CatalogController {
 
   @GetMapping("/catalog/packages/{p}")
   @AuthenticatedOnly
-  public ResponseEntity<JsonNode> detail(
-      @PathVariable UUID p, @RequestParam(defaultValue = "false") boolean marketMetadata) {
-    return response(workflow.packageDetail(actor(), p, marketMetadata), 200);
+  public ResponseEntity<JsonNode> detail(@PathVariable UUID p) {
+    return response(workflow.packageDetail(actor(), p), 200);
   }
 
   @PatchMapping("/catalog/packages/{p}")
@@ -174,33 +171,14 @@ public class CatalogController {
   public ResponseEntity<JsonNode> versions(
       @PathVariable UUID p,
       @RequestParam(defaultValue = "50") int limit,
-      @RequestParam(required = false) String cursor,
-      @RequestParam(defaultValue = "false") boolean marketMetadata) {
-    return response(
-        workflow.list(
-            actor(),
-            p,
-            null,
-            limit,
-            cursor,
-            null,
-            null,
-            null,
-            null,
-            false,
-            null,
-            null,
-            marketMetadata),
-        200);
+      @RequestParam(required = false) String cursor) {
+    return response(workflow.list(actor(), p, null, limit, cursor, null), 200);
   }
 
   @GetMapping("/catalog/packages/{p}/versions/{v}")
   @RequiresPermission(ResourceAccess.READ)
-  public ResponseEntity<JsonNode> version(
-      @PathVariable UUID p,
-      @PathVariable UUID v,
-      @RequestParam(defaultValue = "false") boolean marketMetadata) {
-    return response(workflow.detail(actor(), p, v, false, marketMetadata), 200);
+  public ResponseEntity<JsonNode> version(@PathVariable UUID p, @PathVariable UUID v) {
+    return response(workflow.detail(actor(), p, v, false), 200);
   }
 
   @DeleteMapping("/catalog/packages/{p}/versions/{v}")
@@ -264,7 +242,7 @@ public class CatalogController {
           parse(
               metadata.getInputStream().readNBytes(131073),
               131072,
-              Set.of("version", "expectedDigest", "changeNotes", "localizedTags", "usage"),
+              Set.of("version", "expectedDigest", "changeNotes"),
               Set.of("version", "expectedDigest"));
       if (body.has("changeNotes")) text(body, "changeNotes", 4096);
       byte[] manifest = r.getPart("manifest").getInputStream().readNBytes(262145);
