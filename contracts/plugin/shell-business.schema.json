@@ -2351,10 +2351,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "marketMetadata": {
-          "type": "boolean",
-          "default": false
-        },
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -2957,10 +2953,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "marketMetadata": {
-          "type": "boolean",
-          "default": false
-        },
         "packageId": {
           "type": "string",
           "format": "uuid"
@@ -3137,10 +3129,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "marketMetadata": {
-          "type": "boolean",
-          "default": false
-        },
         "packageId": {
           "type": "string",
           "format": "uuid"
@@ -3184,12 +3172,6 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion": {
       "type": "object",
       "properties": {
-        "localizedTags": {
-          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
-        },
-        "usage": {
-          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
-        },
         "reviewId": {
           "type": "string",
           "format": "uuid",
@@ -3431,6 +3413,12 @@
         },
         "description": {
           "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_ManifestDescription"
+        },
+        "localizedTags": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
+        },
+        "usage": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
         },
         "author": {
           "type": "object",
@@ -3692,6 +3680,12 @@
         },
         "description": {
           "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_ManifestDescription"
+        },
+        "localizedTags": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
+        },
+        "usage": {
+          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
         },
         "author": {
           "type": "object",
@@ -4528,12 +4522,6 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedUploadMetadata": {
       "type": "object",
       "properties": {
-        "localizedTags": {
-          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualTags"
-        },
-        "usage": {
-          "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualUsage"
-        },
         "version": {
           "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_Version"
         },
@@ -4548,12 +4536,10 @@
       },
       "required": [
         "version",
-        "expectedDigest",
-        "localizedTags",
-        "usage"
+        "expectedDigest"
       ],
       "additionalProperties": false,
-      "description": "Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version."
+      "description": "Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Each new plugin and skill version requires bilingual localizedTags and usage in the signed manifest. Validate all hashes before committing the immutable version."
     },
     "ShellAuthInput_UnifiedUploadResourceVersion": {
       "type": "object",
@@ -4664,10 +4650,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "marketMetadata": {
-          "type": "boolean",
-          "default": false
-        },
         "packageId": {
           "type": "string",
           "format": "uuid"
