@@ -68,30 +68,30 @@ export class SkillPanel {
   private controller?: AbortController;
   private packages: Package[] = [];
   private rows: Installation[] = [];
-  private installationsByPackage = new Map<string, Installation>();
+  #installationsByPackage = new Map<string, Installation>();
   private replaceRows(rows: Installation[]) {
     this.rows = rows;
-    this.installationsByPackage.clear();
+    this.#installationsByPackage.clear();
     for (const row of rows) {
       const id = row.resource.identity.packageId;
       // Keep the first match, as multiple installations can share a package.
-      if (!this.installationsByPackage.has(id))
-        this.installationsByPackage.set(id, row);
+      if (!this.#installationsByPackage.has(id))
+        this.#installationsByPackage.set(id, row);
     }
   }
   private versions: Version[] = [];
   private selected?: Package;
   private detailTab: 'status' | 'overview' | 'versions' = 'overview';
   private nativeBundle?: NativePluginBundle | null;
-  private nativeBundlePackageName?: string;
-  private nativeBundleLoading = false;
-  private nativeBundleBusy = false;
-  private nativeBundleError = '';
-  private nativeBundleNotice = '';
+  #nativeBundlePackageName?: string;
+  #nativeBundleLoading = false;
+  #nativeBundleBusy = false;
+  #nativeBundleError = '';
+  #nativeBundleNotice = '';
   /** Bumped on detail reset / newer action so late native results cannot mutate another pack. */
   private nativeActionSeq = 0;
-  private expandedVersionIds = new Set<string>();
-  private pendingListScroll?: number;
+  #expandedVersionIds = new Set<string>();
+  #pendingListScroll?: number;
   private cursor?: string;
   private versionCursor?: string;
   private busy = false;
@@ -110,7 +110,7 @@ export class SkillPanel {
   private pageSize = 12;
   private total = 0;
   private openMarketMenu?: MarketMenu;
-  private marketMenuCloser?: () => void;
+  #marketMenuCloser?: () => void;
   private sort: MarketSort = '';
   private sharedReason?: string;
   private confirmation?: {
@@ -121,7 +121,7 @@ export class SkillPanel {
     token: string;
     kind: 'plugin' | 'skill';
   };
-  private skillInstallRequest?: string;
+  #skillInstallRequest?: string;
   private noticeText = '';
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private get notice() {
@@ -162,7 +162,7 @@ export class SkillPanel {
   };
   private doctorError = '';
   private repairNotice = '';
-  private mineStatusFilter: 'all' | 'enabled' | 'disabled' | 'private' = 'all';
+  #mineStatusFilter: 'all' | 'enabled' | 'disabled' | 'private' = 'all';
   private batchUpdate?: {
     total: number;
     done: number;
@@ -173,8 +173,8 @@ export class SkillPanel {
   };
   private mineNativeBusy = new Set<string>();
   private mineSearchInput?: HTMLInputElement;
-  private confirmDeletePrivateSkill?: string;
-  private confirmUninstallPlugin?: string;
+  #confirmDeletePrivateSkill?: string;
+  #confirmUninstallPlugin?: string;
   private privateEditor?: {
     mode: 'create' | 'edit';
     name: string;
@@ -201,7 +201,7 @@ export class SkillPanel {
   private searchTimer?: ReturnType<typeof setTimeout>;
   private searchSeq = 0;
   private paused = false;
-  private checkNativeChanges = () => {
+  #checkNativeChanges = () => {
     if (!this.paused && document.visibilityState === 'visible')
       void this.desktop?.checkNativeChanges(
         this.selected,
@@ -211,7 +211,7 @@ export class SkillPanel {
   };
   private scrollPosition?: { key: string; top: number };
   private get scrollKey() {
-    return this.selected?.id ?? this.renderedMarketKey ?? 'mine';
+    return this.selected?.id ?? this.#renderedMarketKey ?? 'mine';
   }
   private trackScroll = (event: Event) => {
     const target = event.target;
@@ -234,8 +234,8 @@ export class SkillPanel {
     if (desktop) {
       this.controller = new AbortController();
       desktop.listeners.add(this.syncDesktop);
-      document.addEventListener('visibilitychange', this.checkNativeChanges);
-      document.defaultView?.addEventListener('focus', this.checkNativeChanges);
+      document.addEventListener('visibilitychange', this.#checkNativeChanges);
+      document.defaultView?.addEventListener('focus', this.#checkNativeChanges);
       this.revalidate();
       this.syncDesktop();
     } else void this.load();
@@ -258,7 +258,7 @@ export class SkillPanel {
     this.revalidate();
   }
   revalidate() {
-    this.checkNativeChanges();
+    this.#checkNativeChanges();
     if (this.mine) void this.desktop?.prefetch(true);
     else void this.desktop?.refresh(undefined, this.marketQuery(), false);
   }
@@ -266,8 +266,11 @@ export class SkillPanel {
     this.tagRows?.disconnect();
     this.mineVersionRead?.abort();
     this.root.removeEventListener('scroll', this.trackScroll, true);
-    document.removeEventListener('visibilitychange', this.checkNativeChanges);
-    document.defaultView?.removeEventListener('focus', this.checkNativeChanges);
+    document.removeEventListener('visibilitychange', this.#checkNativeChanges);
+    document.defaultView?.removeEventListener(
+      'focus',
+      this.#checkNativeChanges,
+    );
     this.desktop?.listeners.delete(this.syncDesktop);
     this.dismissNotice();
     this.detailRequest++;
@@ -286,14 +289,14 @@ export class SkillPanel {
   }
 
   private closeMarketMenu(sync = true) {
-    this.marketMenuCloser?.();
-    this.marketMenuCloser = undefined;
+    this.#marketMenuCloser?.();
+    this.#marketMenuCloser = undefined;
     if (!this.openMarketMenu) return;
     this.openMarketMenu = undefined;
     if (sync) this.syncMarketMenus();
   }
   private desktopError?: unknown;
-  private pluginActionErrors = new Map<
+  #pluginActionErrors = new Map<
     string,
     { versionId?: string; reason: string; trace_id?: string; message: string }
   >();
@@ -319,7 +322,7 @@ export class SkillPanel {
 
   private desktopView?: readonly unknown[];
   private listReading = false;
-  private get kindNavigationBlocked() {
+  get #kindNavigationBlocked() {
     return (this.busy && !this.listReading) || this.desktop?.mutating === true;
   }
 
@@ -351,20 +354,20 @@ export class SkillPanel {
       const previousError = this.desktopError;
       this.desktopError = desktop.error;
       this.syncReadNotice();
-      this.syncPluginProgress();
+      this.#syncPluginProgress();
       if (
         catalogStatus(desktop.error) === 401 &&
         catalogStatus(previousError) !== 401
       )
-        this.authenticationRequired();
+        this.#authenticationRequired();
       const refresh = this.root.querySelector<HTMLButtonElement>(
         'button.resource-refresh',
       );
-      if (refresh) this.syncRefreshButton(refresh);
+      if (refresh) this.#syncRefreshButton(refresh);
       const headerRefresh = this.actionsHost?.querySelector<HTMLButtonElement>(
         'button.resource-refresh',
       );
-      if (headerRefresh) this.syncRefreshButton(headerRefresh);
+      if (headerRefresh) this.#syncRefreshButton(headerRefresh);
       this.syncBusyState();
       if (
         !this.mine &&
@@ -407,7 +410,7 @@ export class SkillPanel {
       this.cursor = undefined;
       this.total = 0;
     }
-    this.installationSnapshot(snapshot?.installations ?? { items: [] });
+    this.#installationSnapshot(snapshot?.installations ?? { items: [] });
     if (this.selected) {
       this.selected = this.packages.find(
         (pack) => pack.id === this.selected?.id,
@@ -425,7 +428,7 @@ export class SkillPanel {
       catalogStatus(desktop.error) === 401;
     this.desktopError = desktop.error;
     this.render();
-    if (needsAuth) this.authenticationRequired();
+    if (needsAuth) this.#authenticationRequired();
     // A tab opened during another query's refresh waits for that read, then
     // loads only its missing query rather than enqueueing duplicate refreshes.
     if (
@@ -460,7 +463,7 @@ export class SkillPanel {
       ? this.text('插件', 'Plugin')
       : this.text('技能', 'Skill');
   }
-  private installationSnapshot(value: InstallationSnapshot) {
+  #installationSnapshot(value: InstallationSnapshot) {
     validateInstallations(value);
     const kinds = this.activeKinds();
     this.replaceRows(
@@ -505,9 +508,7 @@ export class SkillPanel {
         ? 'Published'
         : value.replaceAll('_', ' ');
   }
-  private nativeBundleErrors(
-    bundle?: NativePluginBundle | null,
-  ): string | undefined {
+  #nativeBundleErrors(bundle?: NativePluginBundle | null): string | undefined {
     if (!bundle) return undefined;
     const parts: string[] = [];
     const pushUnique = (text?: string) => {
@@ -539,7 +540,7 @@ export class SkillPanel {
           : row.skillFailure
         : undefined;
     if (row && serverFailure) {
-      this.pluginActionErrors.delete(row.resource.identity.packageId);
+      this.#pluginActionErrors.delete(row.resource.identity.packageId);
       const { reason, trace_id, stage, detail } = serverFailure;
       const effectiveDetail = detail?.trim() || fallbackDetail?.trim();
       const headline = pluginFailureHeadline({ reason, stage }, !this.zh);
@@ -572,7 +573,7 @@ export class SkillPanel {
       if (effectiveDetail) {
         card.append(element('pre', effectiveDetail, 'native-plugin-error'));
       }
-      this.appendCopyDiagnostic(card, {
+      this.#appendCopyDiagnostic(card, {
         packageId: row.resource.identity.packageId,
         reason,
         stage,
@@ -583,7 +584,7 @@ export class SkillPanel {
     }
     const id = packageId ?? row?.resource.identity.packageId;
     if (!id) return;
-    const local = this.pluginActionErrors.get(id);
+    const local = this.#pluginActionErrors.get(id);
     if (
       !local ||
       (versionId && local.versionId && local.versionId !== versionId)
@@ -596,7 +597,7 @@ export class SkillPanel {
       row.state === 'applied' &&
       row.resource.identity.versionId === local.versionId
     ) {
-      this.pluginActionErrors.delete(id);
+      this.#pluginActionErrors.delete(id);
       return;
     }
     const localHeadline = pluginFailureHeadline(
@@ -624,7 +625,7 @@ export class SkillPanel {
     if (localFallback && !local.message.includes(localFallback)) {
       card.append(element('pre', localFallback, 'native-plugin-error'));
     }
-    this.appendCopyDiagnostic(card, {
+    this.#appendCopyDiagnostic(card, {
       packageId: id,
       reason: local.reason,
       trace_id: local.trace_id,
@@ -632,7 +633,7 @@ export class SkillPanel {
     });
   }
 
-  private appendCopyDiagnostic(
+  #appendCopyDiagnostic(
     card: HTMLElement,
     info: {
       packageId: string;
@@ -670,7 +671,7 @@ export class SkillPanel {
         () => {
           exportBtn.disabled = true;
           exportBtn.textContent = this.text('正在导出…', 'Exporting…');
-          void this.exportDiagnosticsBundle().then((ok) => {
+          void this.#exportDiagnosticsBundle().then((ok) => {
             exportBtn.disabled = false;
             exportBtn.textContent = ok
               ? this.text('已导出诊断包', 'Exported')
@@ -683,7 +684,7 @@ export class SkillPanel {
       const repairAction = diagnosticRepairHint(info.reason);
       if (repairAction) {
         const repairBtn = this.button(
-          this.repairActionLabel(repairAction),
+          this.#repairActionLabel(repairAction),
           () => {
             void this.triggerRepair(repairAction);
           },
@@ -695,7 +696,7 @@ export class SkillPanel {
     card.append(actions);
   }
 
-  private repairActionLabel(action: ResourceRepairAction): string {
+  #repairActionLabel(action: ResourceRepairAction): string {
     switch (action) {
       case 'reclaim_stale_lock':
         return this.text('回收僵尸锁', 'Reclaim stale lock');
@@ -751,7 +752,7 @@ export class SkillPanel {
     }
   }
 
-  private renderDoctorPanel(): HTMLElement {
+  #renderDoctorPanel(): HTMLElement {
     const panel = element('section', undefined, 'card resource-doctor-panel');
     const head = element('div', undefined, 'resource-card-footer');
     head.append(
@@ -773,7 +774,7 @@ export class SkillPanel {
       this.text('导出诊断包', 'Export bundle'),
       () => {
         exportBtn.disabled = true;
-        void this.exportDiagnosticsBundle().then((ok) => {
+        void this.#exportDiagnosticsBundle().then((ok) => {
           exportBtn.disabled = false;
           this.repairNotice = ok
             ? this.text('诊断包已导出。', 'Diagnostics bundle exported.')
@@ -868,7 +869,7 @@ export class SkillPanel {
         'clean_orphans',
         'clear_stale_failures',
       ] as ResourceRepairAction[]) {
-        const b = this.button(this.repairActionLabel(act), () => {
+        const b = this.button(this.#repairActionLabel(act), () => {
           void this.triggerRepair(act);
         });
         b.className = 'secondary';
@@ -879,7 +880,7 @@ export class SkillPanel {
     return panel;
   }
 
-  private async exportDiagnosticsBundle(): Promise<boolean> {
+  async #exportDiagnosticsBundle(): Promise<boolean> {
     // Resource-scoped context.fetch rewrites absolute settings paths under
     // /auriga/resources/; use the page fetch for the settings host only.
     const pageFetch = globalThis.fetch?.bind(globalThis);
@@ -907,7 +908,7 @@ export class SkillPanel {
     }
   }
 
-  private syncPluginProgress() {
+  #syncPluginProgress() {
     for (const slot of this.root.querySelectorAll<HTMLElement>(
       '.resource-install-progress',
     )) {
@@ -972,7 +973,7 @@ export class SkillPanel {
     }
   }
 
-  private installationStatus(row: Installation) {
+  #installationStatus(row: Installation) {
     if (row.resource.identity.kind === 'skill') {
       if (row.state === 'pending_restart')
         return this.text('等待刷新', 'Awaiting refresh');
@@ -1014,7 +1015,7 @@ export class SkillPanel {
     actions.append(
       this.button(
         this.text('立即重启 DSH', 'Restart DSH now'),
-        () => this.chooseSkillRestart(requestId, 'restart'),
+        () => this.#chooseSkillRestart(requestId, 'restart'),
         this.actionsBlocked,
       ),
     );
@@ -1022,14 +1023,14 @@ export class SkillPanel {
       actions.append(
         this.button(
           this.text('稍后重启', 'Restart later'),
-          () => this.chooseSkillRestart(requestId, 'later'),
+          () => this.#chooseSkillRestart(requestId, 'later'),
           this.actionsBlocked,
         ),
       );
     prompt.append(actions);
     return prompt;
   }
-  private chooseSkillRestart(requestId: string, decision: 'restart' | 'later') {
+  #chooseSkillRestart(requestId: string, decision: 'restart' | 'later') {
     if (this.actionsBlocked) return;
     void this.run(async () => {
       await this.request('skill-restart', { requestId, decision });
@@ -1039,7 +1040,7 @@ export class SkillPanel {
           await this.desktop.refresh(this.selected, undefined, true, {
             installationsOnly: this.mine,
           });
-        else this.installationSnapshot(await this.request('installations'));
+        else this.#installationSnapshot(await this.request('installations'));
       } else {
         this.notice = this.text('已请求重启 DSH。', 'DSH restart requested.');
       }
@@ -1048,7 +1049,7 @@ export class SkillPanel {
   private skillProgress(pack: Package, row?: Installation) {
     if (
       this.resourceKind(pack) !== 'skill' ||
-      (this.skillInstallRequest !== pack.id && row?.state !== 'applying')
+      (this.#skillInstallRequest !== pack.id && row?.state !== 'applying')
     )
       return undefined;
     const slot = element('div', undefined, 'resource-install-progress');
@@ -1060,7 +1061,7 @@ export class SkillPanel {
       return slot;
     }
     const label = this.text('正在安装技能…', 'Installing skill…');
-    const track = this.installProgressTrack();
+    const track = this.#installProgressTrack();
     track.setAttribute('role', 'progressbar');
     track.setAttribute('aria-label', label);
     slot.append(track, element('span', label));
@@ -1075,13 +1076,13 @@ export class SkillPanel {
     // Mounted on every plugin card for in-place updates; stay hidden until
     // syncPluginProgress finds an active install/queue/restart for this id.
     slot.hidden = true;
-    const track = this.installProgressTrack();
+    const track = this.#installProgressTrack();
     track.setAttribute('aria-hidden', 'true');
     slot.append(track, element('span'));
     return slot;
   }
 
-  private installProgressTrack() {
+  #installProgressTrack() {
     // Div track: Chromium/Electron often does not animate <progress> backgrounds.
     const track = element('div', undefined, 'resource-install-progress-track');
     track.append(element('div', undefined, 'resource-install-progress-bar'));
@@ -1092,7 +1093,7 @@ export class SkillPanel {
    * Stable card markup for remount checks. Strip plugin progress slots only —
    * skill restart controls also use `.resource-install-progress` and must remount.
    */
-  private cardMarkupWithoutProgress(card: HTMLElement) {
+  #cardMarkupWithoutProgress(card: HTMLElement) {
     const clone = card.cloneNode(true) as HTMLElement;
     for (const slot of clone.querySelectorAll(
       '.resource-install-progress[data-package-id]',
@@ -1102,7 +1103,7 @@ export class SkillPanel {
     return clone.outerHTML;
   }
 
-  private pluginInProgress(
+  #pluginInProgress(
     packageId: string,
     row?: Installation,
     versionId?: string,
@@ -1116,7 +1117,7 @@ export class SkillPanel {
           ['applying', 'pending_restart'].includes(row.state)))
     );
   }
-  private retryPluginInstall(
+  #retryPluginInstall(
     row: Installation | undefined,
     versionId: string,
     kind: 'plugin' | 'skill' = this.kind,
@@ -1131,7 +1132,7 @@ export class SkillPanel {
         (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED'
     );
   }
-  private authenticationRequired() {
+  #authenticationRequired() {
     this.root.dispatchEvent(
       new CustomEvent('auriga-auth-required', {
         bubbles: true,
@@ -1151,7 +1152,7 @@ export class SkillPanel {
       );
     } catch (error) {
       if (!this.desktop && catalogStatus(error) === 401)
-        this.authenticationRequired();
+        this.#authenticationRequired();
       throw error;
     }
   }
@@ -1165,7 +1166,7 @@ export class SkillPanel {
     try {
       await work();
     } catch (error) {
-      if (this.epoch === epoch) this.reportRunFailure(error);
+      if (this.epoch === epoch) this.#reportRunFailure(error);
     } finally {
       if (this.epoch === epoch) {
         this.busy = false;
@@ -1173,7 +1174,7 @@ export class SkillPanel {
       }
     }
   }
-  private reportRunFailure(error: unknown) {
+  #reportRunFailure(error: unknown) {
     if (
       this.desktop &&
       this.desktop.error !== error &&
@@ -1193,8 +1194,8 @@ export class SkillPanel {
   private async load(options?: { force?: boolean }) {
     this.dismissNotice();
     this.detailRequest++;
-    this.detailVersionError = undefined;
-    this.failedVersionCursor = undefined;
+    this.#detailVersionError = undefined;
+    this.#failedVersionCursor = undefined;
     if (this.mine && options?.force) {
       this.mineVersionRead?.abort();
       this.mineVersions.clear();
@@ -1224,7 +1225,7 @@ export class SkillPanel {
     this.listReading = !this.mine && !this.selected;
     if (
       this.listReading &&
-      this.renderedMarketKey !== marketQueryKey(this.marketQuery())
+      this.#renderedMarketKey !== marketQueryKey(this.marketQuery())
     ) {
       this.packages = [];
       this.summaries.clear();
@@ -1236,7 +1237,7 @@ export class SkillPanel {
       if (this.mine) {
         const value = await this.request('installations');
         if (epoch !== this.epoch) return;
-        this.installationSnapshot(value);
+        this.#installationSnapshot(value);
       } else {
         const query = this.marketQuery();
         const params = new URLSearchParams({
@@ -1282,7 +1283,7 @@ export class SkillPanel {
         this.render(); // Present the list while installation and version data load.
         const installed = await this.request('installations');
         if (epoch !== this.epoch) return;
-        this.installationSnapshot(installed);
+        this.#installationSnapshot(installed);
         const pendingVersions = this.packages.flatMap((pack) => {
           const versionId = marketVersionId(pack);
           return versionId && !pack.market ? [{ pack, versionId }] : [];
@@ -1310,7 +1311,7 @@ export class SkillPanel {
           const current = () =>
             epoch === this.epoch && this.selected?.id === selected.id;
           try {
-            const detail = await this.readDetailVersions(selected);
+            const detail = await this.#readDetailVersions(selected);
             if (current()) {
               this.versions = detail.items;
               this.versionCursor = detail.nextCursor;
@@ -1318,7 +1319,7 @@ export class SkillPanel {
           } catch (error) {
             if (!current()) return;
             if (isCatalogAccessError(error)) throw error;
-            this.detailVersionError = this.errorMessage(error);
+            this.#detailVersionError = this.errorMessage(error);
           }
         }
       }
@@ -1354,8 +1355,8 @@ export class SkillPanel {
     return !!this.desktop && !this.desktop.snapshot;
   }
   private detailRequest = 0;
-  private detailVersionError?: string;
-  private failedVersionCursor?: string;
+  #detailVersionError?: string;
+  #failedVersionCursor?: string;
   private async open(pack: Package) {
     if (this.detailBlocked) return;
     this.dismissNotice();
@@ -1369,26 +1370,26 @@ export class SkillPanel {
       this.packages.some((item) => item.id === pack.id) &&
       marketKey === marketQueryKey(this.marketQuery());
     const show = (page?: { items: Version[]; nextCursor?: string }) => {
-      this.pendingListScroll =
+      this.#pendingListScroll =
         this.root.querySelector('.cards')?.scrollTop ?? 0;
       this.selected = pack;
-      this.expandedVersionIds = new Set();
+      this.#expandedVersionIds = new Set();
       this.versions = page?.items ?? [];
       this.versionCursor = page?.nextCursor;
       const installed = this.installation(pack.id);
-      this.resetNativeBundleState();
-      this.detailTab = this.detailVersionError
+      this.#resetNativeBundleState();
+      this.detailTab = this.#detailVersionError
         ? 'versions'
-        : this.hasNativeStatusTab(pack, installed)
+        : this.#hasNativeStatusTab(pack, installed)
           ? 'status'
           : 'overview';
       if (this.detailTab === 'status') {
-        const pkgName = this.pluginPackageName(pack, installed);
-        if (pkgName) void this.loadNativeBundle(pkgName);
+        const pkgName = this.#pluginPackageName(pack, installed);
+        if (pkgName) void this.#loadNativeBundle(pkgName);
       }
     };
-    this.detailVersionError = undefined;
-    this.failedVersionCursor = undefined;
+    this.#detailVersionError = undefined;
+    this.#failedVersionCursor = undefined;
     const opened = !!cached || this.actionsBlocked;
     if (opened) {
       show(cached);
@@ -1396,7 +1397,7 @@ export class SkillPanel {
       if (this.actionsBlocked) return;
     }
     try {
-      const page = await this.readDetailVersions(pack);
+      const page = await this.#readDetailVersions(pack);
       if (!current()) return;
       if (opened) {
         this.versions = page.items;
@@ -1408,16 +1409,16 @@ export class SkillPanel {
         (error instanceof DOMException && error.name === 'AbortError')
       )
         return;
-      if (this.rejectDetailAccess(error)) {
+      if (this.#rejectDetailAccess(error)) {
         return;
       }
-      this.detailVersionError = this.errorMessage(error);
+      this.#detailVersionError = this.errorMessage(error);
       if (!opened) show();
     }
     this.render();
   }
 
-  private async readDetailVersions(
+  async #readDetailVersions(
     pack: Package,
     cursor?: string,
   ): Promise<{ items: Version[]; nextCursor?: string }> {
@@ -1440,17 +1441,17 @@ export class SkillPanel {
     return value;
   }
 
-  private rejectDetailAccess(error: unknown) {
+  #rejectDetailAccess(error: unknown) {
     if (!isCatalogAccessError(error)) return false;
     if (this.desktop) this.desktop.rejectAccess(error);
     else {
-      this.reportRunFailure(error);
+      this.#reportRunFailure(error);
       this.render();
     }
     return true;
   }
 
-  private async loadDetailVersions(
+  async #loadDetailVersions(
     pack: Package,
     button: HTMLButtonElement,
     cursor?: string,
@@ -1463,7 +1464,7 @@ export class SkillPanel {
       this.selected?.id === pack.id;
     button.disabled = true;
     try {
-      const page = await this.readDetailVersions(pack, cursor);
+      const page = await this.#readDetailVersions(pack, cursor);
       if (!current()) return;
       if (cursor) {
         const merged = [...this.versions, ...page.items];
@@ -1480,17 +1481,17 @@ export class SkillPanel {
         });
       } else this.versions = page.items;
       this.versionCursor = page.nextCursor || undefined;
-      this.detailVersionError = undefined;
-      this.failedVersionCursor = undefined;
+      this.#detailVersionError = undefined;
+      this.#failedVersionCursor = undefined;
     } catch (error) {
       if (
         !current() ||
         (error instanceof DOMException && error.name === 'AbortError')
       )
         return;
-      if (this.rejectDetailAccess(error)) return;
-      this.detailVersionError = this.errorMessage(error);
-      this.failedVersionCursor = cursor;
+      if (this.#rejectDetailAccess(error)) return;
+      this.#detailVersionError = this.errorMessage(error);
+      this.#failedVersionCursor = cursor;
     }
     this.render();
   }
@@ -1498,14 +1499,14 @@ export class SkillPanel {
   private backToMarket() {
     this.dismissNotice();
     this.detailRequest++;
-    this.detailVersionError = undefined;
-    this.failedVersionCursor = undefined;
+    this.#detailVersionError = undefined;
+    this.#failedVersionCursor = undefined;
     const packageId = this.selected?.id;
     this.selected = undefined;
     this.versions = [];
     this.versionCursor = undefined;
     this.detailTab = 'overview';
-    this.expandedVersionIds = new Set();
+    this.#expandedVersionIds = new Set();
     this.render(packageId);
   }
   private action(
@@ -1529,23 +1530,23 @@ export class SkillPanel {
         !pack ||
         pack.kind !== 'plugin' ||
         action !== 'install' ||
-        this.pluginInProgress(packageId, row, versionId, kind) ||
+        this.#pluginInProgress(packageId, row, versionId, kind) ||
         (version
           ? version.state !== 'published'
           : versionId !== pack.defaultVersionId) ||
         (upgrade
           ? !this.pluginUpgrade(pack, row, versionId, version)
           : !(
-              this.retryPluginInstall(row, versionId, kind) ||
-              (this.canInstallPlugin(row) &&
-                !this.pluginMarketStatus(pack, row, version))
+              this.#retryPluginInstall(row, versionId, kind) ||
+              (this.#canInstallPlugin(row) &&
+                !this.#pluginMarketStatus(pack, row, version))
             ))
       )
         return;
     }
     const trackSkill = kind === 'skill' && action === 'install';
-    if (trackSkill) this.skillInstallRequest = packageId;
-    if (kind === 'plugin') this.pluginActionErrors.delete(packageId);
+    if (trackSkill) this.#skillInstallRequest = packageId;
+    if (kind === 'plugin') this.#pluginActionErrors.delete(packageId);
     return this.run(async () => {
       this.confirmation = undefined;
       const old = this.installation(packageId);
@@ -1576,7 +1577,7 @@ export class SkillPanel {
               : 'apply_failed';
           const trace_id =
             error instanceof ResourceDiagnosticError ? error.trace : undefined;
-          this.pluginActionErrors.set(packageId, {
+          this.#pluginActionErrors.set(packageId, {
             versionId,
             reason,
             trace_id,
@@ -1628,8 +1629,8 @@ export class SkillPanel {
         ]);
       }
     }).finally(() => {
-      if (trackSkill && this.skillInstallRequest === packageId) {
-        this.skillInstallRequest = undefined;
+      if (trackSkill && this.#skillInstallRequest === packageId) {
+        this.#skillInstallRequest = undefined;
         if (!this.controller?.signal.aborted) this.render();
       }
     });
@@ -1637,7 +1638,7 @@ export class SkillPanel {
   private badge(text: string) {
     return element('span', text, 'resource-badge');
   }
-  private canInstallPlugin(row?: Installation) {
+  #canInstallPlugin(row?: Installation) {
     if (!row) return true;
     return row.pluginObservation?.state !== 'installed';
   }
@@ -1658,7 +1659,7 @@ export class SkillPanel {
     return this.text('状态待确认', 'Status unconfirmed');
   }
   private installation(packageId: string) {
-    return this.installationsByPackage.get(packageId);
+    return this.#installationsByPackage.get(packageId);
   }
   private permissions(version: Version) {
     const permissions = version.manifest.permissions;
@@ -1679,7 +1680,7 @@ export class SkillPanel {
       ],
     ]);
   }
-  private cloudSessionUnavailable(error: unknown) {
+  #cloudSessionUnavailable(error: unknown) {
     return (
       !!this.desktop &&
       (catalogStatus(error) === 401 ||
@@ -1688,7 +1689,7 @@ export class SkillPanel {
     );
   }
   private errorMessage(error: unknown) {
-    if (this.cloudSessionUnavailable(error))
+    if (this.#cloudSessionUnavailable(error))
       return this.text(
         '云端会话暂不可用，可在首页查看连接状态。',
         'The cloud session is unavailable. Connection status is available on Home.',
@@ -1700,7 +1701,7 @@ export class SkillPanel {
   private searchInput?: HTMLInputElement;
   private chromeEl?: HTMLElement;
   private marketCountEl?: HTMLElement;
-  private renderedMarketKey?: string;
+  #renderedMarketKey?: string;
 
   private searchControl() {
     if (this.searchWrap && this.searchInput) {
@@ -1831,7 +1832,7 @@ export class SkillPanel {
         this.closeMarketMenu();
       };
       document.addEventListener('pointerdown', closer, true);
-      this.marketMenuCloser = () =>
+      this.#marketMenuCloser = () =>
         document.removeEventListener('pointerdown', closer, true);
       if (event.detail === 0)
         this.chromeEl
@@ -1930,7 +1931,7 @@ export class SkillPanel {
           this.page = 1;
           void this.load();
         },
-        this.kindNavigationBlocked,
+        this.#kindNavigationBlocked,
       ),
     ];
   }
@@ -1963,11 +1964,11 @@ export class SkillPanel {
     button.setAttribute('aria-label', this.text('刷新', 'Refresh'));
     button.title = this.text('刷新', 'Refresh');
     button.append(refreshCwIcon());
-    this.syncRefreshButton(button);
+    this.#syncRefreshButton(button);
     return button;
   }
 
-  private syncRefreshButton(button: HTMLButtonElement) {
+  #syncRefreshButton(button: HTMLButtonElement) {
     button.disabled = this.pending || this.desktop?.loading === true;
     button.classList.toggle('is-loading', this.desktop?.loading ?? this.busy);
   }
@@ -1989,7 +1990,7 @@ export class SkillPanel {
     host.replaceChildren(...buttons);
   }
 
-  private syncMarketChrome() {
+  #syncMarketChrome() {
     if (!this.chromeEl) return;
     for (const button of this.chromeEl.querySelectorAll<HTMLButtonElement>(
       '.market-kind-filter',
@@ -1998,7 +1999,7 @@ export class SkillPanel {
         'aria-pressed',
         String(this.kindFilter === button.dataset.kind),
       );
-      button.disabled = this.kindNavigationBlocked;
+      button.disabled = this.#kindNavigationBlocked;
     }
     if (this.marketCountEl)
       this.marketCountEl.textContent = this.text(
@@ -2011,7 +2012,7 @@ export class SkillPanel {
     const refresh = this.chromeEl.querySelector<HTMLButtonElement>(
       'button.resource-refresh',
     );
-    if (refresh) this.syncRefreshButton(refresh);
+    if (refresh) this.#syncRefreshButton(refresh);
   }
 
   private marketChrome() {
@@ -2030,7 +2031,7 @@ export class SkillPanel {
       button.type = 'button';
       button.className = 'market-kind-filter';
       button.dataset.kind = value;
-      button.disabled = this.kindNavigationBlocked;
+      button.disabled = this.#kindNavigationBlocked;
       button.setAttribute('aria-pressed', String(this.kindFilter === value));
       button.onclick = () => {
         if (this.kindFilter === value) return;
@@ -2045,7 +2046,7 @@ export class SkillPanel {
         // A new query may be queued behind an uncancellable identity refresh.
         if (
           this.desktop &&
-          this.renderedMarketKey !== marketQueryKey(this.marketQuery())
+          this.#renderedMarketKey !== marketQueryKey(this.marketQuery())
         )
           this.syncDesktop();
       };
@@ -2199,7 +2200,7 @@ export class SkillPanel {
             return;
           this.failed = true;
           this.notice = this.errorMessage(error);
-          this.renderOperationNotice();
+          this.#renderOperationNotice();
         });
         return;
       }
@@ -2228,7 +2229,7 @@ export class SkillPanel {
     return (compareVersions(candidate, current) ?? 0) > 0;
   }
 
-  private nativeObservation(pack: Package, version?: Version) {
+  #nativeObservation(pack: Package, version?: Version) {
     const kind = this.resourceKind(pack);
     const inventory = this.desktop?.nativeInventory;
     const manifestName =
@@ -2311,7 +2312,7 @@ export class SkillPanel {
 
     // Offers can outlive a native inventory refresh. Don't honor a stale offer
     // when the current observations disagree with its installed version.
-    const local = this.nativeObservation(pack, version);
+    const local = this.#nativeObservation(pack, version);
     const observations = [
       local,
       row?.pluginObservation,
@@ -2343,7 +2344,7 @@ export class SkillPanel {
     };
   }
 
-  private pluginUpdateButton(
+  #pluginUpdateButton(
     pack: Package,
     row: Installation | undefined,
     versionId: string,
@@ -2377,19 +2378,19 @@ export class SkillPanel {
         );
       },
       this.actionsBlocked ||
-        !!this.pluginInProgress(pack.id, row, versionId, 'plugin'),
+        !!this.#pluginInProgress(pack.id, row, versionId, 'plugin'),
     );
     button.className = className;
     button.title = `${upgrade.from} → ${upgrade.target}`;
     return button;
   }
 
-  private pluginMarketStatus(
+  #pluginMarketStatus(
     pack: Package,
     row?: Installation,
     version?: Version,
   ): { label: string; help?: true } | undefined {
-    const nativeObserved = this.nativeObservation(pack, version);
+    const nativeObserved = this.#nativeObservation(pack, version);
     const observed =
       nativeObserved && nativeObserved.state !== 'unknown'
         ? nativeObserved
@@ -2399,7 +2400,7 @@ export class SkillPanel {
       // or uninstalled plugins fall back to Install.
       if (
         row?.state === 'failed' &&
-        this.retryPluginInstall(
+        this.#retryPluginInstall(
           row,
           version?.id ??
             pack.defaultVersionId ??
@@ -2475,7 +2476,7 @@ export class SkillPanel {
     return { label: this.text('已安装', 'Installed') };
   }
 
-  private pluginUpdateHelp(label: string) {
+  #pluginUpdateHelp(label: string) {
     const details = element('details', undefined, 'resource-update-help');
     details.append(
       element(
@@ -2494,7 +2495,7 @@ export class SkillPanel {
   }
 
   /** The card body opens version detail for permissions. */
-  private marketPrimaryButton(
+  #marketPrimaryButton(
     pack: Package,
     row: Installation | undefined,
     version: Version | undefined,
@@ -2519,7 +2520,7 @@ export class SkillPanel {
     if (kind === 'plugin' && defaultId === pack.defaultVersionId) {
       const upgrade = this.pluginUpgrade(pack, row, defaultId, version);
       if (upgrade)
-        return this.pluginUpdateButton(
+        return this.#pluginUpdateButton(
           pack,
           row,
           defaultId,
@@ -2529,13 +2530,13 @@ export class SkillPanel {
             : 'primary resource-card-action',
         );
     }
-    const localMatch = this.nativeObservation(pack, version);
+    const localMatch = this.#nativeObservation(pack, version);
     const observed = kind === 'skill' ? localMatch : undefined;
     const blocked =
       kind === 'plugin'
-        ? this.pluginMarketStatus(pack, row, version)
+        ? this.#pluginMarketStatus(pack, row, version)
         : undefined;
-    if (blocked?.help) return this.pluginUpdateHelp(blocked.label);
+    if (blocked?.help) return this.#pluginUpdateHelp(blocked.label);
     if (blocked) {
       const button = this.button(blocked.label, () => undefined, true);
       button.className = 'secondary resource-card-action';
@@ -2549,8 +2550,13 @@ export class SkillPanel {
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
     if (kind === 'plugin') {
-      const retry = this.retryPluginInstall(row, defaultId, kind);
-      const inProgress = !!this.pluginInProgress(pack.id, row, defaultId, kind);
+      const retry = this.#retryPluginInstall(row, defaultId, kind);
+      const inProgress = !!this.#pluginInProgress(
+        pack.id,
+        row,
+        defaultId,
+        kind,
+      );
       const button = this.button(
         inProgress
           ? this.text('正在安装…', 'Installing…')
@@ -2584,11 +2590,11 @@ export class SkillPanel {
       installed &&
       this.newerVersion(defaultVersion, row.resource.identity.version);
     const inProgress =
-      this.skillInstallRequest === pack.id || row?.state === 'applying';
+      this.#skillInstallRequest === pack.id || row?.state === 'applying';
     const awaitingRefresh = row?.state === 'pending_restart';
     const label = inProgress
       ? row?.activationRestart
-        ? this.installationStatus(row)
+        ? this.#installationStatus(row)
         : this.text('正在安装…', 'Installing…')
       : awaitingRefresh
         ? this.hostBusy || this.pendingRestart
@@ -2596,7 +2602,7 @@ export class SkillPanel {
               '共享目录占用，等待刷新',
               'Shared directory busy · awaiting refresh',
             )
-          : this.installationStatus(row)
+          : this.#installationStatus(row)
         : sameVersion
           ? row.state === 'disabled'
             ? this.text('已停用', 'Disabled')
@@ -2729,7 +2735,7 @@ export class SkillPanel {
       this.tagRows.observe(row);
   }
 
-  private appendResourceCardContent(
+  #appendResourceCardContent(
     card: HTMLElement,
     title: string,
     kind: 'plugin' | 'skill',
@@ -2766,10 +2772,7 @@ export class SkillPanel {
     return feedback;
   }
 
-  private marketAttribution(
-    pack: Package | undefined,
-    version: Version | undefined,
-  ) {
+  #marketAttribution(pack: Package | undefined, version: Version | undefined) {
     const author =
       (pack?.market && marketAuthor(pack.market)) ||
       pack?.latestVersion?.authorName ||
@@ -2790,13 +2793,13 @@ export class SkillPanel {
     return line;
   }
 
-  private marketCardFooter(
+  #marketCardFooter(
     pack: Package,
     row: Installation | undefined,
     version: Version | undefined,
   ) {
     const footer = element('div', undefined, 'resource-card-footer');
-    footer.append(this.marketAttribution(pack, version));
+    footer.append(this.#marketAttribution(pack, version));
     const meta = element('div', undefined, 'resource-card-meta');
     if (pack.market) {
       const installs = element('span', undefined, 'resource-stat');
@@ -2819,19 +2822,19 @@ export class SkillPanel {
       void this.open(pack);
     };
     actions.append(details);
-    const primary = this.marketPrimaryButton(pack, row, version);
+    const primary = this.#marketPrimaryButton(pack, row, version);
     if (primary) actions.append(primary);
     footer.append(actions);
     return footer;
   }
 
   private readNoticeKey?: string;
-  private get compactMarketStatus() {
+  get #compactMarketStatus() {
     return (
       !!this.desktop && !this.mine && !this.selected && this.packages.length > 0
     );
   }
-  private get sharedPlatformOffline() {
+  get #sharedPlatformOffline() {
     return (
       this.sharedAvailable === false && this.sharedReason === 'platform_offline'
     );
@@ -2850,15 +2853,15 @@ export class SkillPanel {
       (this.mine || !!this.desktop?.pageFor(this.marketQuery()));
     const cloudOffline =
       this.desktop?.snapshot?.installations.cloudUnavailable ||
-      this.sharedPlatformOffline;
+      this.#sharedPlatformOffline;
     const reason =
       this.desktopError instanceof ResourceDiagnosticError
         ? this.desktopError.reason
         : undefined;
-    const cloudSessionUnavailable = this.cloudSessionUnavailable(
+    const cloudSessionUnavailable = this.#cloudSessionUnavailable(
       this.desktopError,
     );
-    const compact = this.compactMarketStatus;
+    const compact = this.#compactMarketStatus;
     // Outside the market, native inventory already explains a busy host.
     const quietBusy = !compact && busyError && this.desktop?.stale === true;
     const message = nativeWhileBusy
@@ -2986,7 +2989,7 @@ export class SkillPanel {
       );
   }
 
-  private renderOperationNotice() {
+  #renderOperationNotice() {
     if (!this.notice || this.confirmation) return;
     this.root.querySelector('.resource-operation-notice')?.remove();
     const notice = element(
@@ -3004,7 +3007,7 @@ export class SkillPanel {
     this.root.append(notice);
   }
 
-  private defaultDetailVersion(pack: Package) {
+  #defaultDetailVersion(pack: Package) {
     const summary = this.summaries.get(pack.id);
     if (summary) return summary;
     const marketVersion = pack.market?.version;
@@ -3018,15 +3021,15 @@ export class SkillPanel {
     );
   }
 
-  private renderMarketDetail(pack: Package) {
+  #renderMarketDetail(pack: Package) {
     const locale = this.zh ? 'zh-CN' : 'en';
     const kind = this.resourceKind(pack);
     const title = marketTitle(pack, locale);
     const summary = marketSummary(pack, locale) || '';
     const installed = this.installation(pack.id);
-    const defaultVersion = this.defaultDetailVersion(pack);
+    const defaultVersion = this.#defaultDetailVersion(pack);
     const page = element('div', undefined, 'resource-detail');
-    const showStatusTab = this.hasNativeStatusTab(pack, installed);
+    const showStatusTab = this.#hasNativeStatusTab(pack, installed);
     if (this.detailTab === 'status' && !showStatusTab)
       this.detailTab = 'overview';
     page.append(
@@ -3035,7 +3038,7 @@ export class SkillPanel {
       this.detailTabs(showStatusTab, pack, installed),
     );
     if (this.detailTab === 'status' && showStatusTab)
-      page.append(this.detailNativeStatus(pack, installed));
+      page.append(this.#detailNativeStatus(pack, installed));
     else if (this.detailTab === 'overview')
       page.append(this.detailOverview(pack, summary, defaultVersion));
     else page.append(this.detailVersions(pack, installed));
@@ -3103,7 +3106,7 @@ export class SkillPanel {
     }
     main.append(resourceIcon(kind, 'resource-icon resource-detail-icon'), copy);
     const actions = element('div', undefined, 'resource-detail-actions');
-    const primary = this.marketPrimaryButton(
+    const primary = this.#marketPrimaryButton(
       pack,
       installed,
       defaultVersion ?? this.summaries.get(pack.id),
@@ -3120,7 +3123,7 @@ export class SkillPanel {
     return hero;
   }
 
-  private pluginPackageName(pack: Package, installed?: Installation) {
+  #pluginPackageName(pack: Package, installed?: Installation) {
     const nativeId = installed?.nativeResourceId?.trim();
     const fromNativeId =
       nativeId &&
@@ -3151,9 +3154,9 @@ export class SkillPanel {
     );
   }
 
-  private hasNativeStatusTab(pack: Package, installed?: Installation) {
+  #hasNativeStatusTab(pack: Package, installed?: Installation) {
     const obs = installed?.pluginObservation;
-    const pkgName = this.pluginPackageName(pack, installed);
+    const pkgName = this.#pluginPackageName(pack, installed);
     // Keep the tab when inspect returns null/errors so the user can see empty
     // state or retry; only hide when install observation says not present.
     return (
@@ -3167,31 +3170,31 @@ export class SkillPanel {
     );
   }
 
-  private resetNativeBundleState() {
+  #resetNativeBundleState() {
     this.nativeActionSeq += 1;
     this.nativeBundle = undefined;
-    this.nativeBundlePackageName = undefined;
-    this.nativeBundleLoading = false;
-    this.nativeBundleBusy = false;
-    this.nativeBundleError = '';
-    this.nativeBundleNotice = '';
+    this.#nativeBundlePackageName = undefined;
+    this.#nativeBundleLoading = false;
+    this.#nativeBundleBusy = false;
+    this.#nativeBundleError = '';
+    this.#nativeBundleNotice = '';
   }
 
-  private async loadNativeBundle(packageName: string) {
+  async #loadNativeBundle(packageName: string) {
     const api = this.context?.nativePluginManager;
     if (!api) return;
     const packId = this.selected?.id;
     const seq = this.nativeActionSeq;
-    this.nativeBundlePackageName = packageName;
-    this.nativeBundleLoading = true;
-    this.nativeBundleError = '';
+    this.#nativeBundlePackageName = packageName;
+    this.#nativeBundleLoading = true;
+    this.#nativeBundleError = '';
     this.render();
     try {
       const bundle = await api.inspect(packageName);
       if (
         this.nativeActionSeq !== seq ||
         this.selected?.id !== packId ||
-        this.nativeBundlePackageName !== packageName
+        this.#nativeBundlePackageName !== packageName
       )
         return;
       this.nativeBundle = bundle;
@@ -3199,11 +3202,11 @@ export class SkillPanel {
       if (
         this.nativeActionSeq !== seq ||
         this.selected?.id !== packId ||
-        this.nativeBundlePackageName !== packageName
+        this.#nativeBundlePackageName !== packageName
       )
         return;
       this.nativeBundle = undefined;
-      this.nativeBundleError =
+      this.#nativeBundleError =
         error instanceof Error
           ? error.message
           : this.text(
@@ -3213,38 +3216,38 @@ export class SkillPanel {
     } finally {
       if (
         this.nativeActionSeq === seq &&
-        this.nativeBundlePackageName === packageName
+        this.#nativeBundlePackageName === packageName
       ) {
-        this.nativeBundleLoading = false;
+        this.#nativeBundleLoading = false;
         this.render();
       }
     }
   }
 
-  private async runNativePluginAction(
+  async #runNativePluginAction(
     pack: Package,
     packageName: string,
     action: () => Promise<{ restartRequired?: boolean }>,
     options?: { removed?: boolean },
   ) {
-    if (this.nativeBundleBusy) return;
+    if (this.#nativeBundleBusy) return;
     const packId = pack.id;
     const seq = ++this.nativeActionSeq;
-    this.nativeBundleBusy = true;
-    this.nativeBundleError = '';
-    this.nativeBundleNotice = '';
+    this.#nativeBundleBusy = true;
+    this.#nativeBundleError = '';
+    this.#nativeBundleNotice = '';
     this.render();
     try {
       const result = await action();
       if (this.nativeActionSeq !== seq || this.selected?.id !== packId) return;
       if (result?.restartRequired) {
-        this.nativeBundleNotice = this.text(
+        this.#nativeBundleNotice = this.text(
           '更改已保存，重启 DSH 后生效。',
           'Changes saved. Restart DSH to take effect.',
         );
       }
       if (options?.removed) {
-        this.pluginActionErrors.delete(packId);
+        this.#pluginActionErrors.delete(packId);
         const existingRow = this.installation(packId);
         if (this.desktop && existingRow?.state === 'failed') {
           try {
@@ -3256,7 +3259,7 @@ export class SkillPanel {
             return;
         }
         this.nativeBundle = null;
-        this.nativeBundlePackageName = packageName;
+        this.#nativeBundlePackageName = packageName;
         this.detailTab = 'overview';
         this.notice = result?.restartRequired
           ? this.text(
@@ -3265,7 +3268,7 @@ export class SkillPanel {
             )
           : this.text('插件已卸载。', 'Plugin uninstalled.');
       } else {
-        await this.loadNativeBundle(packageName);
+        await this.#loadNativeBundle(packageName);
         if (this.nativeActionSeq !== seq || this.selected?.id !== packId)
           return;
       }
@@ -3279,13 +3282,13 @@ export class SkillPanel {
       }
     } catch (error) {
       if (this.nativeActionSeq !== seq || this.selected?.id !== packId) return;
-      this.nativeBundleError =
+      this.#nativeBundleError =
         error instanceof Error
           ? error.message
           : this.text('原生插件操作失败', 'Native plugin operation failed');
     } finally {
       if (this.nativeActionSeq === seq) {
-        this.nativeBundleBusy = false;
+        this.#nativeBundleBusy = false;
         this.render();
       }
     }
@@ -3308,17 +3311,17 @@ export class SkillPanel {
     return btn;
   }
 
-  private detailNativeStatus(pack: Package, installed?: Installation) {
+  #detailNativeStatus(pack: Package, installed?: Installation) {
     const wrap = element('div', undefined, 'native-plugin-status');
-    const pkgName = this.pluginPackageName(pack, installed);
+    const pkgName = this.#pluginPackageName(pack, installed);
     if (
       pkgName &&
-      this.nativeBundlePackageName !== pkgName &&
-      !this.nativeBundleLoading
+      this.#nativeBundlePackageName !== pkgName &&
+      !this.#nativeBundleLoading
     ) {
-      void this.loadNativeBundle(pkgName);
+      void this.#loadNativeBundle(pkgName);
     }
-    if (this.nativeBundleLoading && !this.nativeBundle) {
+    if (this.#nativeBundleLoading && !this.nativeBundle) {
       wrap.append(
         element(
           'p',
@@ -3331,22 +3334,22 @@ export class SkillPanel {
       );
       return wrap;
     }
-    if (this.nativeBundleError) {
+    if (this.#nativeBundleError) {
       const err = element('div', undefined, 'native-plugin-empty');
-      err.append(element('p', this.nativeBundleError, 'native-plugin-error'));
+      err.append(element('p', this.#nativeBundleError, 'native-plugin-error'));
       if (pkgName) {
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.textContent = this.text('刷新状态', 'Refresh status');
-        retry.onclick = () => void this.loadNativeBundle(pkgName);
+        retry.onclick = () => void this.#loadNativeBundle(pkgName);
         err.append(retry);
       }
       wrap.append(err);
       if (!this.nativeBundle) return wrap;
     }
-    if (this.nativeBundleNotice) {
+    if (this.#nativeBundleNotice) {
       wrap.append(
-        element('p', this.nativeBundleNotice, 'native-plugin-notice'),
+        element('p', this.#nativeBundleNotice, 'native-plugin-notice'),
       );
     }
     const bundle = this.nativeBundle;
@@ -3366,15 +3369,15 @@ export class SkillPanel {
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.textContent = this.text('刷新状态', 'Refresh status');
-        retry.onclick = () => void this.loadNativeBundle(pkgName);
+        retry.onclick = () => void this.#loadNativeBundle(pkgName);
         empty.append(retry);
       }
       wrap.append(empty);
       return wrap;
     }
     const installedRow = this.installation(pack.id);
-    const bundleErrorDetail = this.nativeBundleErrors(bundle);
-    const localActionError = this.pluginActionErrors.get(pack.id);
+    const bundleErrorDetail = this.#nativeBundleErrors(bundle);
+    const localActionError = this.#pluginActionErrors.get(pack.id);
     const hasActiveLocalFailure =
       Boolean(localActionError) &&
       !(
@@ -3420,7 +3423,7 @@ export class SkillPanel {
       const uninstallBtn = document.createElement('button');
       uninstallBtn.type = 'button';
       uninstallBtn.className = 'native-plugin-uninstall-btn';
-      uninstallBtn.disabled = this.nativeBundleBusy;
+      uninstallBtn.disabled = this.#nativeBundleBusy;
       uninstallBtn.textContent = this.text('卸载', 'Uninstall');
       uninstallBtn.onclick = () => {
         if (
@@ -3433,7 +3436,7 @@ export class SkillPanel {
           )
         )
           return;
-        void this.runNativePluginAction(
+        void this.#runNativePluginAction(
           pack,
           bundle.name,
           () => api.removeBundle(bundle.name),
@@ -3446,10 +3449,10 @@ export class SkillPanel {
       controls.append(
         this.createSwitch(
           bundle.enabled,
-          this.nativeBundleBusy,
+          this.#nativeBundleBusy,
           this.text('启用或停用插件', 'Toggle plugin'),
           () =>
-            void this.runNativePluginAction(pack, bundle.name, () =>
+            void this.#runNativePluginAction(pack, bundle.name, () =>
               api.setBundleEnabled(bundle.name, !bundle.enabled),
             ),
         ),
@@ -3549,13 +3552,13 @@ export class SkillPanel {
           right.append(
             this.createSwitch(
               bundle.enabled && comp.enabled,
-              this.nativeBundleBusy || !bundle.enabled,
+              this.#nativeBundleBusy || !bundle.enabled,
               this.text(
                 `启用或停用组件 ${comp.title || comp.moduleName}`,
                 `Toggle component ${comp.title || comp.moduleName}`,
               ),
               () =>
-                void this.runNativePluginAction(pack, bundle.name, () =>
+                void this.#runNativePluginAction(pack, bundle.name, () =>
                   api.setPluginEnabled(comp.entryId!, !comp.enabled),
                 ),
             ),
@@ -3623,8 +3626,8 @@ export class SkillPanel {
         this.dismissNotice();
         this.detailTab = id;
         if (id === 'status' && pack) {
-          const pkgName = this.pluginPackageName(pack, installed);
-          if (pkgName) void this.loadNativeBundle(pkgName);
+          const pkgName = this.#pluginPackageName(pack, installed);
+          if (pkgName) void this.#loadNativeBundle(pkgName);
         }
         this.render();
       };
@@ -3844,7 +3847,7 @@ export class SkillPanel {
     list.setAttribute('aria-label', this.text('版本记录', 'Version history'));
     const refreshFailure = this.desktop?.versionFailure;
     const versionError =
-      this.detailVersionError ??
+      this.#detailVersionError ??
       (refreshFailure?.packageId === pack.id
         ? this.errorMessage(refreshFailure.error)
         : undefined);
@@ -3860,7 +3863,7 @@ export class SkillPanel {
       const retry = this.button(
         this.text('重试', 'Retry'),
         () =>
-          void this.loadDetailVersions(pack, retry, this.failedVersionCursor),
+          void this.#loadDetailVersions(pack, retry, this.#failedVersionCursor),
         this.actionsBlocked,
       );
       row.append(message, retry);
@@ -3868,7 +3871,7 @@ export class SkillPanel {
     }
     const latest = pack.market?.version;
     for (const version of this.versions) {
-      const expanded = this.expandedVersionIds.has(version.id);
+      const expanded = this.#expandedVersionIds.has(version.id);
       const row = element(
         'article',
         undefined,
@@ -3882,15 +3885,15 @@ export class SkillPanel {
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
       if (installed?.resource.identity.versionId === version.id)
-        identity.append(this.badge(this.installationStatus(installed)));
+        identity.append(this.badge(this.#installationStatus(installed)));
       const time = this.formatTime(version.createdAt);
       if (time) identity.append(element('span', time, 'resource-version-time'));
       const actions = element('div', undefined, 'resource-version-row-actions');
       const toggle = this.button(
         expanded ? this.text('收起', 'Hide') : this.text('详情', 'Details'),
         () => {
-          if (expanded) this.expandedVersionIds.delete(version.id);
-          else this.expandedVersionIds.add(version.id);
+          if (expanded) this.#expandedVersionIds.delete(version.id);
+          else this.#expandedVersionIds.add(version.id);
           this.render();
         },
       );
@@ -3899,17 +3902,17 @@ export class SkillPanel {
       // even if a stale selection row still points at this versionId.
       const retry =
         kind === 'plugin' &&
-        this.retryPluginInstall(installed, version.id, kind);
+        this.#retryPluginInstall(installed, version.id, kind);
       const blocked =
         !retry &&
         kind === 'plugin' &&
-        this.pluginMarketStatus(pack, installed, version);
+        this.#pluginMarketStatus(pack, installed, version);
       const upgrade =
         kind === 'plugin' &&
         this.pluginUpgrade(pack, installed, version.id, version);
       if (upgrade) {
         actions.append(
-          this.pluginUpdateButton(
+          this.#pluginUpdateButton(
             pack,
             installed,
             version.id,
@@ -3921,7 +3924,7 @@ export class SkillPanel {
       } else if (blocked) {
         actions.append(
           blocked.help
-            ? this.pluginUpdateHelp(blocked.label)
+            ? this.#pluginUpdateHelp(blocked.label)
             : this.badge(blocked.label),
           toggle,
         );
@@ -3935,7 +3938,7 @@ export class SkillPanel {
             : currentVersion && installed?.state === 'applied'
               ? this.text('已安装', 'Installed')
               : currentVersion && installed
-                ? this.installationStatus(installed)
+                ? this.#installationStatus(installed)
                 : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
@@ -3949,7 +3952,7 @@ export class SkillPanel {
           this.actionsBlocked ||
             version.state !== 'published' ||
             !this.sharedAvailable ||
-            this.pluginInProgress(pack.id, installed, version.id, kind) ||
+            this.#pluginInProgress(pack.id, installed, version.id, kind) ||
             !!currentVersion,
         );
         install.className = 'secondary resource-version-install';
@@ -3959,7 +3962,7 @@ export class SkillPanel {
       row.append(head);
       if (
         installed?.resource.identity.versionId === version.id ||
-        this.pluginActionErrors.get(pack.id)?.versionId === version.id
+        this.#pluginActionErrors.get(pack.id)?.versionId === version.id
       )
         this.pluginFailure(row, installed, pack.id, version.id);
       if (expanded) row.append(this.versionExpanded(pack, version));
@@ -3977,10 +3980,10 @@ export class SkillPanel {
         ),
       );
     const cursor = this.versionCursor;
-    if (cursor && !this.failedVersionCursor) {
+    if (cursor && !this.#failedVersionCursor) {
       const more = this.button(
         this.text('更多版本', 'More versions'),
-        () => void this.loadDetailVersions(pack, more, cursor),
+        () => void this.#loadDetailVersions(pack, more, cursor),
         this.actionsBlocked,
       );
       list.append(more);
@@ -4084,11 +4087,11 @@ export class SkillPanel {
     return resources.sort((a, b) => names.compare(a.name, b.name));
   }
 
-  private myResourceIsPrivate(entry: MyResource) {
+  #myResourceIsPrivate(entry: MyResource) {
     return entry.source === 'local' && entry.item.provider === 'private';
   }
 
-  private myResourceIsEnabled(entry: MyResource) {
+  #myResourceIsEnabled(entry: MyResource) {
     if (entry.source === 'local') return entry.item.enabled !== false;
     if (this.kind === 'plugin') {
       const observation = entry.row.pluginObservation;
@@ -4102,7 +4105,7 @@ export class SkillPanel {
   }
 
   private myResourceBadge(entry: MyResource) {
-    if (this.myResourceIsPrivate(entry))
+    if (this.#myResourceIsPrivate(entry))
       return this.text('本地自建', 'Private');
     if (entry.source === 'local' && entry.item.lastKnown)
       return this.text('状态待确认', 'Status unconfirmed');
@@ -4110,14 +4113,14 @@ export class SkillPanel {
     if (entry.row) {
       return this.kind === 'plugin'
         ? this.pluginStatus(entry.row)
-        : this.installationStatus(entry.row);
+        : this.#installationStatus(entry.row);
     }
-    return this.myResourceIsEnabled(entry)
+    return this.#myResourceIsEnabled(entry)
       ? this.text('已安装', 'Installed')
       : this.text('已停用', 'Disabled');
   }
 
-  private marketPackForMine(entry: MyResource) {
+  #marketPackForMine(entry: MyResource) {
     const packageId =
       entry.row?.resource.identity.packageId ??
       (entry.source === 'local' && entry.row
@@ -4130,7 +4133,7 @@ export class SkillPanel {
     const npmName =
       entry.source === 'local'
         ? entry.item.name
-        : this.resolveMyPluginPackageName(entry);
+        : this.#resolveMyPluginPackageName(entry);
     if (!npmName) return undefined;
     return this.packages.find((pack) => {
       if (this.resourceKind(pack) !== this.kind) return false;
@@ -4143,7 +4146,7 @@ export class SkillPanel {
     });
   }
 
-  private myResourceDisplay(entry: MyResource, pack?: Package) {
+  #myResourceDisplay(entry: MyResource, pack?: Package) {
     const locale = this.zh ? 'zh-CN' : 'en';
     const local = entry.source === 'local' ? entry.item : undefined;
     const version =
@@ -4166,7 +4169,7 @@ export class SkillPanel {
     };
   }
 
-  private async readMineVersions() {
+  async #readMineVersions() {
     const { fetch, catalogSession } = this.context;
     if (!fetch || this.paused || this.mineVersionRead?.signal.aborted === false)
       return;
@@ -4236,7 +4239,7 @@ export class SkillPanel {
       !this.paused &&
       !this.selected
     )
-      void this.readMineVersions();
+      void this.#readMineVersions();
   }
 
   private myResourceCard(entry: MyResource) {
@@ -4244,8 +4247,8 @@ export class SkillPanel {
     card.setAttribute('role', 'listitem');
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
-    const pack = this.marketPackForMine(entry);
-    const { title, description, version, tags } = this.myResourceDisplay(
+    const pack = this.#marketPackForMine(entry);
+    const { title, description, version, tags } = this.#myResourceDisplay(
       entry,
       pack,
     );
@@ -4257,7 +4260,7 @@ export class SkillPanel {
           pack?.market?.version ??
           '—')
         : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
-    const feedback = this.appendResourceCardContent(
+    const feedback = this.#appendResourceCardContent(
       card,
       title,
       this.kind,
@@ -4280,11 +4283,11 @@ export class SkillPanel {
     if (row) this.pluginFailure(feedback, row, row.resource.identity.packageId);
     if (this.kind === 'plugin' && row)
       feedback.append(this.progressSlot(row.resource.identity.packageId));
-    this.appendMyResourceFooter(card, entry, pack, version);
+    this.#appendMyResourceFooter(card, entry, pack, version);
     return card;
   }
 
-  private appendMyResourceFooter(
+  #appendMyResourceFooter(
     card: HTMLElement,
     entry: MyResource,
     pack?: Package,
@@ -4293,7 +4296,7 @@ export class SkillPanel {
     const footer = element('div', undefined, 'resource-card-footer');
     const attributionPack = entry.row ? undefined : pack;
     if (attributionPack || version)
-      footer.append(this.marketAttribution(attributionPack, version));
+      footer.append(this.#marketAttribution(attributionPack, version));
     const actions = element('div', undefined, 'resource-card-actions');
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
@@ -4317,11 +4320,11 @@ export class SkillPanel {
       local.provider === 'private' &&
       this.desktop
     ) {
-      this.appendPrivateSkillActions(actions, local);
+      this.#appendPrivateSkillActions(actions, local);
     } else if (this.kind === 'plugin' && this.context.nativePluginManager) {
-      this.appendMyPluginNativeActions(actions, entry);
+      this.#appendMyPluginNativeActions(actions, entry);
     } else if (this.kind === 'skill' && row) {
-      this.appendMyPlatformSkillActions(actions, row);
+      this.#appendMyPlatformSkillActions(actions, row);
     }
 
     if (pack && this.kind === 'plugin' && pack.defaultVersionId) {
@@ -4332,7 +4335,7 @@ export class SkillPanel {
       );
       if (upgrade) {
         actions.append(
-          this.pluginUpdateButton(
+          this.#pluginUpdateButton(
             pack,
             row ?? this.installation(pack.id),
             pack.defaultVersionId,
@@ -4347,7 +4350,7 @@ export class SkillPanel {
     if (footer.childNodes.length) card.append(footer);
   }
 
-  private async settingsSkillsRequest(body?: Record<string, unknown>) {
+  async #settingsSkillsRequest(body?: Record<string, unknown>) {
     const pageFetch = globalThis.fetch?.bind(globalThis);
     if (!pageFetch) throw new Error('settings_unavailable');
     const response = await pageFetch('/auriga/settings/skills', {
@@ -4368,12 +4371,12 @@ export class SkillPanel {
     return data;
   }
 
-  private appendPrivateSkillActions(actions: HTMLElement, item: LocalResource) {
+  #appendPrivateSkillActions(actions: HTMLElement, item: LocalResource) {
     const enabled = item.enabled !== false;
     const editBtn = this.button(this.text('编辑', 'Edit'), () => {
       void (async () => {
         try {
-          const data = await this.settingsSkillsRequest({
+          const data = await this.#settingsSkillsRequest({
             action: 'read',
             name: item.name,
             enabled,
@@ -4403,12 +4406,12 @@ export class SkillPanel {
       () => {
         void (async () => {
           try {
-            const data = await this.settingsSkillsRequest({
+            const data = await this.#settingsSkillsRequest({
               action: 'read',
               name: item.name,
               enabled,
             });
-            const frozen = await this.settingsSkillsRequest({
+            const frozen = await this.#settingsSkillsRequest({
               action: 'freeze',
               name: item.name,
               enabled,
@@ -4451,12 +4454,12 @@ export class SkillPanel {
       () => {
         void (async () => {
           try {
-            const data = await this.settingsSkillsRequest({
+            const data = await this.#settingsSkillsRequest({
               action: 'read',
               name: item.name,
               enabled,
             });
-            await this.settingsSkillsRequest({
+            await this.#settingsSkillsRequest({
               action: enabled ? 'disable' : 'enable',
               name: item.name,
               enabled,
@@ -4483,26 +4486,26 @@ export class SkillPanel {
     toggleBtn.className = 'secondary resource-card-action';
 
     const confirmKey = `${enabled ? 'on' : 'off'}:${item.name}`;
-    const confirmingDelete = this.confirmDeletePrivateSkill === confirmKey;
+    const confirmingDelete = this.#confirmDeletePrivateSkill === confirmKey;
     const removeBtn = this.button(
       confirmingDelete
         ? this.text('确认删除', 'Confirm delete')
         : this.text('删除', 'Delete'),
       () => {
         if (!confirmingDelete) {
-          this.confirmDeletePrivateSkill = confirmKey;
+          this.#confirmDeletePrivateSkill = confirmKey;
           this.render();
           return;
         }
-        this.confirmDeletePrivateSkill = undefined;
+        this.#confirmDeletePrivateSkill = undefined;
         void (async () => {
           try {
-            const data = await this.settingsSkillsRequest({
+            const data = await this.#settingsSkillsRequest({
               action: 'read',
               name: item.name,
               enabled,
             });
-            await this.settingsSkillsRequest({
+            await this.#settingsSkillsRequest({
               action: 'remove',
               name: item.name,
               enabled,
@@ -4532,7 +4535,7 @@ export class SkillPanel {
     actions.append(editBtn, publishBtn, toggleBtn, removeBtn);
   }
 
-  private renderPrivateSkillEditor(): HTMLElement {
+  #renderPrivateSkillEditor(): HTMLElement {
     const ed = this.privateEditor!;
     const box = element('section', undefined, 'card resource-private-editor');
     box.append(
@@ -4565,7 +4568,7 @@ export class SkillPanel {
           this.render();
           try {
             if (ed.mode === 'create') {
-              await this.settingsSkillsRequest({
+              await this.#settingsSkillsRequest({
                 action: 'create',
                 source: ed.source,
               });
@@ -4574,7 +4577,7 @@ export class SkillPanel {
                 'Private skill created.',
               );
             } else {
-              await this.settingsSkillsRequest({
+              await this.#settingsSkillsRequest({
                 action: 'edit',
                 name: ed.name,
                 enabled: ed.enabled,
@@ -4614,7 +4617,7 @@ export class SkillPanel {
     return box;
   }
 
-  private renderPrivateSkillSubmit(): HTMLElement {
+  #renderPrivateSkillSubmit(): HTMLElement {
     const sub = this.privateSubmit!;
     const box = element('section', undefined, 'card resource-private-submit');
     box.append(
@@ -4804,7 +4807,7 @@ export class SkillPanel {
     return box;
   }
 
-  private resolveMyPluginPackageName(entry: MyResource): string | undefined {
+  #resolveMyPluginPackageName(entry: MyResource): string | undefined {
     if (entry.source === 'local') return entry.item.name;
     const row = entry.row;
     if (!row) return undefined;
@@ -4817,13 +4820,13 @@ export class SkillPanel {
       : undefined;
   }
 
-  private appendMyPluginNativeActions(actions: HTMLElement, entry: MyResource) {
+  #appendMyPluginNativeActions(actions: HTMLElement, entry: MyResource) {
     const manager = this.context.nativePluginManager;
     if (!manager) return;
-    const pkgName = this.resolveMyPluginPackageName(entry);
+    const pkgName = this.#resolveMyPluginPackageName(entry);
     if (!pkgName) return;
     const busy = this.mineNativeBusy.has(pkgName);
-    const enabled = this.myResourceIsEnabled(entry);
+    const enabled = this.#myResourceIsEnabled(entry);
     const toggleBundle = this.button(
       enabled ? this.text('停用', 'Disable') : this.text('启用', 'Enable'),
       () => {
@@ -4851,18 +4854,18 @@ export class SkillPanel {
       busy,
     );
     toggleBundle.className = 'secondary resource-card-action';
-    const confirmingUninstall = this.confirmUninstallPlugin === pkgName;
+    const confirmingUninstall = this.#confirmUninstallPlugin === pkgName;
     const uninstallBundle = this.button(
       confirmingUninstall
         ? this.text('确认卸载', 'Confirm uninstall')
         : this.text('卸载', 'Uninstall'),
       () => {
         if (!confirmingUninstall) {
-          this.confirmUninstallPlugin = pkgName;
+          this.#confirmUninstallPlugin = pkgName;
           this.render();
           return;
         }
-        this.confirmUninstallPlugin = undefined;
+        this.#confirmUninstallPlugin = undefined;
         this.mineNativeBusy.add(pkgName);
         this.render();
         void manager
@@ -4870,7 +4873,7 @@ export class SkillPanel {
           .then(async () => {
             const platformRow = entry.row;
             if (platformRow) {
-              this.pluginActionErrors.delete(
+              this.#pluginActionErrors.delete(
                 platformRow.resource.identity.packageId,
               );
             }
@@ -4903,10 +4906,7 @@ export class SkillPanel {
     actions.append(toggleBundle, uninstallBundle);
   }
 
-  private appendMyPlatformSkillActions(
-    actions: HTMLElement,
-    row: Installation,
-  ) {
+  #appendMyPlatformSkillActions(actions: HTMLElement, row: Installation) {
     const id = row.resource.identity;
     for (const [action, zh, en] of [
       ['enable', '启用', 'Enable'],
@@ -4919,7 +4919,7 @@ export class SkillPanel {
         this.actionsBlocked ||
           !this.sharedAvailable ||
           (action === 'enable' && !!row.activationRestart) ||
-          this.pluginInProgress(
+          this.#pluginInProgress(
             id.packageId,
             row,
             action === 'enable' ? id.versionId : undefined,
@@ -4965,11 +4965,11 @@ export class SkillPanel {
       }
     }
     const scrollTop =
-      marketKey === this.renderedMarketKey
+      marketKey === this.#renderedMarketKey
         ? (this.root.querySelector('.cards')?.scrollTop ?? 0)
-        : (this.pendingListScroll ?? 0);
-    if (marketKey) this.pendingListScroll = undefined;
-    this.renderedMarketKey = marketKey;
+        : (this.#pendingListScroll ?? 0);
+    if (marketKey) this.#pendingListScroll = undefined;
+    this.#renderedMarketKey = marketKey;
     const keepChrome =
       marketList &&
       !!this.chromeEl &&
@@ -4986,7 +4986,7 @@ export class SkillPanel {
         }
       }
       while (this.chromeEl!.nextSibling) this.chromeEl!.nextSibling.remove();
-      this.syncMarketChrome();
+      this.#syncMarketChrome();
     } else {
       this.root.replaceChildren();
       this.chromeEl = undefined;
@@ -5009,10 +5009,10 @@ export class SkillPanel {
     this.syncBusyState();
     this.headerActions();
     const displayed = marketList ? this.packages : [];
-    this.renderOperationNotice();
+    this.#renderOperationNotice();
     if (
       this.desktop?.snapshot?.installations.cloudUnavailable &&
-      !this.compactMarketStatus
+      !this.#compactMarketStatus
     )
       this.root.append(
         element(
@@ -5028,7 +5028,7 @@ export class SkillPanel {
     if (
       this.activeKinds().includes('skill') &&
       this.sharedAvailable === false &&
-      !(this.compactMarketStatus && this.sharedPlatformOffline) &&
+      !(this.#compactMarketStatus && this.#sharedPlatformOffline) &&
       !this.pending
     )
       this.root.append(
@@ -5051,7 +5051,7 @@ export class SkillPanel {
           'notice',
         ),
       );
-    if (this.hostBusy && !this.compactMarketStatus)
+    if (this.hostBusy && !this.#compactMarketStatus)
       this.root.append(
         element(
           'p',
@@ -5083,7 +5083,7 @@ export class SkillPanel {
       this.root.append(loading);
     }
     if (this.doctorOpen && this.desktop) {
-      this.root.append(this.renderDoctorPanel());
+      this.root.append(this.#renderDoctorPanel());
     }
     this.syncReadNotice();
     if (this.confirmation) {
@@ -5127,29 +5127,29 @@ export class SkillPanel {
       this.root.append(confirmBar);
     }
     if (this.selected) {
-      this.renderMarketDetail(this.selected);
+      this.#renderMarketDetail(this.selected);
       const detail = this.root.querySelector('.resource-detail');
       if (detail) detail.scrollTop = detailScroll;
-      this.syncPluginProgress();
+      this.#syncPluginProgress();
     } else {
       const cards = marketCards ?? element('div', undefined, 'cards');
       cards.replaceChildren();
       const queryLower = this.search.trim().toLowerCase();
       const rawMyResources = this.mine ? this.myResources() : [];
       const statusFilteredMine =
-        this.mine && this.mineStatusFilter !== 'all'
+        this.mine && this.#mineStatusFilter !== 'all'
           ? rawMyResources.filter((entry) => {
-              if (this.mineStatusFilter === 'private')
-                return this.myResourceIsPrivate(entry);
-              const enabled = this.myResourceIsEnabled(entry);
-              return this.mineStatusFilter === 'enabled' ? enabled : !enabled;
+              if (this.#mineStatusFilter === 'private')
+                return this.#myResourceIsPrivate(entry);
+              const enabled = this.#myResourceIsEnabled(entry);
+              return this.#mineStatusFilter === 'enabled' ? enabled : !enabled;
             })
           : rawMyResources;
       const myResources =
         this.mine && (queryLower || this.activeTag)
           ? statusFilteredMine.filter((entry) => {
-              const pack = this.marketPackForMine(entry);
-              const { title, description, tags } = this.myResourceDisplay(
+              const pack = this.#marketPackForMine(entry);
+              const { title, description, tags } = this.#myResourceDisplay(
                 entry,
                 pack,
               );
@@ -5222,10 +5222,10 @@ export class SkillPanel {
           btn.type = 'button';
           btn.setAttribute(
             'aria-pressed',
-            String(this.mineStatusFilter === val),
+            String(this.#mineStatusFilter === val),
           );
           btn.onclick = () => {
-            this.mineStatusFilter = val;
+            this.#mineStatusFilter = val;
             this.render();
           };
           statusFilters.append(btn);
@@ -5252,9 +5252,9 @@ export class SkillPanel {
         }
         this.root.append(mineBar);
         if (this.privateEditor)
-          this.root.append(this.renderPrivateSkillEditor());
+          this.root.append(this.#renderPrivateSkillEditor());
         if (this.privateSubmit)
-          this.root.append(this.renderPrivateSkillSubmit());
+          this.root.append(this.#renderPrivateSkillSubmit());
       }
       const upgradablePlugins = !this.mine
         ? displayed.filter((pack) => {
@@ -5274,7 +5274,7 @@ export class SkillPanel {
             if (this.statusFilter === 'all') return true;
             const row = this.installation(pack.id);
             const observed =
-              this.nativeObservation(pack) ?? row?.pluginObservation;
+              this.#nativeObservation(pack) ?? row?.pluginObservation;
             if (this.statusFilter === 'upgradable') {
               if (!pack.defaultVersionId) return false;
               if (pack.kind === 'plugin')
@@ -5287,7 +5287,7 @@ export class SkillPanel {
             }
             if (this.statusFilter === 'failed')
               return (
-                row?.state === 'failed' || this.pluginActionErrors.has(pack.id)
+                row?.state === 'failed' || this.#pluginActionErrors.has(pack.id)
               );
             return (
               observed?.state === 'installed' ||
@@ -5367,7 +5367,7 @@ export class SkillPanel {
                 if (state.cancelled) break;
                 if (!pack.defaultVersionId) continue;
                 this.failed = false;
-                this.pluginActionErrors.delete(pack.id);
+                this.#pluginActionErrors.delete(pack.id);
                 let threw = false;
                 try {
                   await this.action(
@@ -5385,7 +5385,7 @@ export class SkillPanel {
                   if (
                     threw ||
                     this.failed ||
-                    this.pluginActionErrors.has(pack.id)
+                    this.#pluginActionErrors.has(pack.id)
                   ) {
                     state.failed.push(
                       marketTitle(pack, this.zh ? 'zh-CN' : 'en'),
@@ -5538,7 +5538,7 @@ export class SkillPanel {
               ),
             );
           const tags = this.resourceTags(pack, version);
-          const feedback = this.appendResourceCardContent(
+          const feedback = this.#appendResourceCardContent(
             card,
             title,
             this.resourceKind(pack),
@@ -5564,7 +5564,7 @@ export class SkillPanel {
           if (
             this.resourceKind(pack) === 'skill' &&
             this.sharedAvailable === false &&
-            !(this.compactMarketStatus && this.sharedPlatformOffline) &&
+            !(this.#compactMarketStatus && this.#sharedPlatformOffline) &&
             !row
           )
             feedback.append(
@@ -5578,7 +5578,7 @@ export class SkillPanel {
             feedback.append(this.progressSlot(pack.id));
           const skillProgress = this.skillProgress(pack, row);
           if (skillProgress) feedback.append(skillProgress);
-          card.append(this.marketCardFooter(pack, row, version));
+          card.append(this.#marketCardFooter(pack, row, version));
           card.dataset.cardKey = JSON.stringify([
             pack.defaultVersionId ?? null,
             row?.installationRevision ?? null,
@@ -5600,8 +5600,8 @@ export class SkillPanel {
           const mounted =
             prevCard &&
             prevCard.dataset.cardKey === card.dataset.cardKey &&
-            this.cardMarkupWithoutProgress(prevCard) ===
-              this.cardMarkupWithoutProgress(card)
+            this.#cardMarkupWithoutProgress(prevCard) ===
+              this.#cardMarkupWithoutProgress(card)
               ? prevCard
               : card;
           cards.append(mounted);
@@ -5629,7 +5629,7 @@ export class SkillPanel {
             'p',
             this.activeTag ||
               queryLower ||
-              (this.mine && this.mineStatusFilter !== 'all')
+              (this.mine && this.#mineStatusFilter !== 'all')
               ? this.text('没有符合条件的资源。', 'No matching resources.')
               : this.mine
                 ? this.text(
@@ -5650,9 +5650,9 @@ export class SkillPanel {
       }
       // Mine cards also mount plugin progress slots; sync must run there too or
       // idle installed cards keep a visible indeterminate bar forever.
-      if (marketList || this.mine) this.syncPluginProgress();
+      if (marketList || this.mine) this.#syncPluginProgress();
       this.observeTagRows(cards);
-      if (this.mine) void this.readMineVersions();
+      if (this.mine) void this.#readMineVersions();
       cards.scrollTop = scrollTop;
       if (marketList) {
         this.marketPager();
@@ -5661,7 +5661,7 @@ export class SkillPanel {
   }
 }
 
-/*!
+/**
  * Adapted from dshmarket 1.66.14 src/updates.ts (https://github.com/dsh-market/dsh-market).
  * MIT License
  *
