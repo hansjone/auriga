@@ -1,4 +1,11 @@
-import { pickResourceText } from '../../shared/src/locale';
+import { pickResourceText, type BilingualText } from '../../shared/src/locale';
+import {
+  readResourceTagOptions,
+  splitResourceTags,
+  validResourceTags,
+  validResourceUsage,
+  type ResourceTagOptions,
+} from '../../shared/src/resource-metadata';
 import type { NativePluginBundle } from './resources';
 import {
   marketAuthor,
@@ -53,7 +60,7 @@ type MyResource = { name: string } & (
   | { source: 'platform'; row: Installation }
 );
 type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
-type MarketMenu = 'status' | 'sort';
+type MarketMenu = 'tag' | 'status' | 'sort';
 
 /** Native resource channel owns identity, downloads and all filesystem operations. */
 export class SkillPanel {
@@ -96,6 +103,7 @@ export class SkillPanel {
   private hostBusy = false;
   private search = '';
   private activeTag = '';
+  private tagOptions?: ResourceTagOptions;
   private tagRows?: ResizeObserver;
   private kindFilter: 'all' | 'plugin' | 'skill' = 'all';
   private page = 1;
@@ -185,6 +193,8 @@ export class SkillPanel {
     license: string;
     author: string;
     reason: string;
+    tags: BilingualText;
+    usage: BilingualText;
     busy?: boolean;
     error?: string;
   };
@@ -368,6 +378,7 @@ export class SkillPanel {
     }
     this.desktopView = view;
     const page = this.mine ? undefined : desktop.pageFor(this.marketQuery());
+    this.tagOptions = page?.tagOptions;
     if (this.mine) {
       const listing = snapshot?.market[this.kind];
       this.packages = listing?.packages ?? [];
@@ -1256,6 +1267,7 @@ export class SkillPanel {
           throw new Error('invalid');
         this.packages = packages;
         this.total = value.total;
+        this.tagOptions = readResourceTagOptions(value.tagOptions);
         this.cursor = undefined;
         const totalPages = Math.max(1, Math.ceil(this.total / this.pageSize));
         if (this.page > totalPages) {
@@ -1784,7 +1796,7 @@ export class SkillPanel {
       options.find(([value]) => value === current)?.[1] ?? options[0][1];
     trigger.setAttribute(
       'aria-label',
-      key === 'status' && label !== name
+      (key === 'status' || key === 'tag') && label !== name
         ? this.text(`${name}：${label}`, `${name}: ${label}`)
         : name,
     );
@@ -1866,7 +1878,28 @@ export class SkillPanel {
 
   private marketMenus() {
     const status = this.text('安装状态', 'Installation status');
+    const tagFilter = this.text('标签筛选', 'Filter by tag');
+    const locale = this.zh ? 'zh-CN' : 'en';
+    const tags = new Set(
+      this.tagOptions?.[locale] ??
+        this.packages.flatMap((pack) =>
+          this.resourceTags(pack, this.summaries.get(pack.id)),
+        ),
+    );
+    if (this.activeTag) tags.add(this.activeTag);
     return [
+      this.marketDropdown(
+        'tag',
+        tagFilter,
+        [
+          ['', tagFilter],
+          ...[...tags]
+            .sort((a, b) => a.localeCompare(b, locale))
+            .map((tag): [string, string] => [tag, tag]),
+        ],
+        this.activeTag,
+        (tag) => this.changeTag(tag, false),
+      ),
       this.marketDropdown<MarketStatus>(
         'status',
         status,
@@ -1997,6 +2030,7 @@ export class SkillPanel {
       button.onclick = () => {
         if (this.kindFilter === value) return;
         this.kindFilter = value;
+        this.tagOptions = undefined;
         this.page = 1;
         if (value !== 'all') this.kind = value;
         this.onMarketKind?.(value);
@@ -2612,7 +2646,12 @@ export class SkillPanel {
         : manifest?.kind === 'skill'
           ? manifest.skill
           : undefined;
+    const localizedTags =
+      manifest?.kind === 'plugin' || manifest?.kind === 'skill'
+        ? manifest.localizedTags
+        : undefined;
     const source =
+      (pack?.localizedTags ?? localizedTags)?.[this.zh ? 'zh-CN' : 'en'] ??
       pack?.market?.tags ??
       (metadata as { tags?: unknown } | undefined)?.tags ??
       (manifest as { tags?: unknown } | undefined)?.tags;
@@ -2626,7 +2665,7 @@ export class SkillPanel {
     ];
   }
 
-  private changeTag(tag: string) {
+  private changeTag(tag: string, focus = true) {
     this.activeTag = tag;
     this.page = 1;
     if (this.searchTimer) clearTimeout(this.searchTimer);
@@ -2640,6 +2679,7 @@ export class SkillPanel {
         this.syncTagFilter(this.chromeEl.querySelector('.market-summary')!);
       void this.load();
     }
+    if (!focus) return;
     if (tag)
       this.root.querySelector<HTMLElement>('.resource-tag-clear')?.focus();
     else (this.mine ? this.mineSearchInput : this.searchInput)?.focus();
@@ -3672,11 +3712,32 @@ export class SkillPanel {
       }
       main.append(upgradeBox);
     }
-    if (pack.market?.tags?.length) {
+    const labels = this.resourceTags(pack, defaultVersion);
+    if (labels.length) {
       const tags = element('div', undefined, 'resource-detail-tags');
-      for (const tag of pack.market.tags)
+      for (const tag of labels)
         tags.append(element('span', tag, 'resource-tag'));
       main.append(tags);
+    }
+    const manifest = defaultVersion?.manifest;
+    const usage = pickResourceText(
+      pack.usage ??
+        (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
+          ? manifest.usage
+          : undefined),
+      this.zh ? 'zh-CN' : 'en',
+    );
+    if (usage) {
+      const section = element('section', undefined, 'resource-detail-usage');
+      section.append(
+        element(
+          'h3',
+          this.text('使用说明', 'Usage instructions'),
+          'resource-detail-section-title',
+        ),
+        element('p', usage, 'resource-usage-text'),
+      );
+      main.append(section);
     }
     if (defaultVersion) {
       const capabilities = element(
@@ -4366,6 +4427,8 @@ export class SkillPanel {
               license: 'MIT',
               author: '',
               reason: '',
+              tags: { en: '', 'zh-CN': '' },
+              usage: { en: '', 'zh-CN': '' },
             };
             this.render();
           } catch {
@@ -4630,6 +4693,40 @@ export class SkillPanel {
         this.text('简述用途与变更', 'Describe purpose and changes'),
       ),
     );
+    for (const locale of ['zh-CN', 'en'] as const) {
+      box.append(
+        mkInput(
+          locale === 'en'
+            ? this.text('英文标签', 'English tags')
+            : this.text('中文标签', 'Chinese tags'),
+          sub.tags[locale],
+          (value) => {
+            sub.tags[locale] = value;
+          },
+          this.text('用逗号分隔，最多 5 个', 'Comma-separated, up to 5'),
+        ),
+      );
+      const label = element('label', undefined, 'resource-field');
+      label.append(
+        element(
+          'span',
+          locale === 'en'
+            ? this.text('英文使用说明', 'English usage instructions')
+            : this.text('中文使用说明', 'Chinese usage instructions'),
+          'muted',
+        ),
+      );
+      const input = document.createElement('textarea');
+      input.rows = 4;
+      input.maxLength = 4096;
+      input.required = true;
+      input.value = sub.usage[locale];
+      input.oninput = () => {
+        sub.usage[locale] = input.value;
+      };
+      label.append(input);
+      box.append(label);
+    }
     const actions = element('div', undefined, 'resource-actions');
     const submitBtn = this.button(
       sub.busy
@@ -4645,6 +4742,22 @@ export class SkillPanel {
             this.render();
             return;
           }
+          const localizedTags = {
+            en: splitResourceTags(sub.tags.en),
+            'zh-CN': splitResourceTags(sub.tags['zh-CN']),
+          };
+          const usage = {
+            en: sub.usage.en.trim(),
+            'zh-CN': sub.usage['zh-CN'].trim(),
+          };
+          if (!validResourceTags(localizedTags) || !validResourceUsage(usage)) {
+            sub.error = this.text(
+              '请填写中文和英文的标签与使用说明。每种语言填写 1 至 5 个不重复的标签，每个最多 32 字。',
+              'Enter usage instructions and 1–5 distinct tags in each language. Tags can have at most 32 characters.',
+            );
+            this.render();
+            return;
+          }
           sub.busy = true;
           sub.error = undefined;
           this.render();
@@ -4652,6 +4765,8 @@ export class SkillPanel {
             await this.desktop!.submitSnapshot(
               {
                 snapshotId: sub.snapshotId,
+                localizedTags,
+                usage,
                 version: sub.version.trim(),
                 license: sub.license.trim() || 'MIT',
                 author: sub.author.trim(),

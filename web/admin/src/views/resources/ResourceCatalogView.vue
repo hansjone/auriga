@@ -120,6 +120,8 @@ const upgradeTarget = shallowRef<{
   name: string;
   latestVersion?: string;
   expectedPackageName?: string;
+  localizedTags?: CatalogPackage['localizedTags'];
+  usage?: CatalogPackage['usage'];
 }>();
 const pending = shallowRef<{
   label: string;
@@ -392,6 +394,8 @@ async function startUpgrade(p: CatalogPackage) {
     packageId: p.id,
     name: p.name,
     latestVersion: p.latestVersion?.version ?? p.market?.version,
+    localizedTags: p.localizedTags,
+    usage: p.usage,
     ...(expectedPackageName ? { expectedPackageName } : {}),
   };
   uploadOpen.value = true;
@@ -1368,6 +1372,36 @@ onBeforeUnmount(() => {
                 }}
               </dd>
             </div>
+            <template
+              v-if="
+                selected.manifest.kind === 'plugin' ||
+                selected.manifest.kind === 'skill'
+              "
+            >
+              <template
+                v-for="language in ['zh-CN', 'en'] as const"
+                :key="language"
+              >
+                <div v-if="selected.manifest.localizedTags">
+                  <dt>
+                    {{
+                      t(
+                        language === 'zh-CN'
+                          ? 'functionalTagsZh'
+                          : 'functionalTagsEn',
+                      )
+                    }}
+                  </dt>
+                  <dd>
+                    {{ selected.manifest.localizedTags[language].join(' · ') }}
+                  </dd>
+                </div>
+                <div v-if="selected.manifest.usage" class="resource-usage">
+                  <dt>{{ t(language === 'zh-CN' ? 'usageZh' : 'usageEn') }}</dt>
+                  <dd>{{ selected.manifest.usage[language] }}</dd>
+                </div>
+              </template>
+            </template>
             <div>
               <dt>{{ t('risk') }}</dt>
               <dd>{{ selected.risk.level.toUpperCase() }}</dd>
@@ -1805,5 +1839,9 @@ onBeforeUnmount(() => {
   padding: 12px;
   background: var(--admin-soft);
   border-radius: 8px;
+}
+.resource-usage dd {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 </style>

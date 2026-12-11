@@ -791,6 +791,63 @@ it.each([false, true])(
   },
 );
 
+it.each(['plugin', 'skill'] as const)(
+  'filters %s by a tag on another page and displays localized usage',
+  async (kind) => {
+    const f = fixture(kind);
+    const tagOptions = {
+      en: ['Current', 'Another page'],
+      'zh-CN': ['当前', '另一页'],
+    };
+    const first = {
+      ...f.pack,
+      localizedTags: { en: ['Current'], 'zh-CN': ['当前'] },
+    };
+    const other = {
+      ...first,
+      localizedTags: { en: ['Another page'], 'zh-CN': ['另一页'] },
+      usage: {
+        en: 'Open the panel.\nRun the example.',
+        'zh-CN': '打开面板。\n运行示例。',
+      },
+    };
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('catalog/packages?')) {
+        const params = new URLSearchParams(path.split('?')[1]);
+        const tag = params.get('tag');
+        return json({
+          items: [tag ? other : first],
+          tagOptions,
+          total: tag ? 1 : 13,
+        });
+      }
+      return f.fetch(path, init);
+    });
+    const w = await render(kind, fetch);
+    expect(w.get('.resource-tags button').text()).toBe('Current');
+    const trigger = '[data-menu="tag"] > button';
+    await w.get(trigger).trigger('click');
+    const option = w
+      .findAll('[data-menu="tag"] [role="option"]')
+      .find((row) => row.text() === 'Another page');
+    expect(option).toBeDefined();
+    await option!.trigger('click');
+    await flushPromises();
+    expect(
+      fetch.mock.calls.some(([path]) => path.includes('tag=Another+page')),
+    ).toBe(true);
+    expect(w.get('.resource-tags button').text()).toBe('Another page');
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(w.get('.resource-detail-usage').text()).toContain(
+      'Usage instructions',
+    );
+    expect(w.get('.resource-usage-text').element.textContent).toBe(
+      other.usage.en,
+    );
+  },
+);
+
 it('filters by installation status beside sort without changing the market query or count', async () => {
   const f = desktopFixture();
   const other = {
@@ -818,7 +875,7 @@ it('filters by installation status beside sort without changing the market query
         '.market-toolbar-tools > div > button, .market-toolbar-tools > button',
       )
       .map((node) => node.element?.getAttribute('aria-label')),
-  ).toEqual(['Installation status', 'Sort', 'Refresh']);
+  ).toEqual(['Filter by tag', 'Installation status', 'Sort', 'Refresh']);
   expect(w.find('select[aria-label="Status filter"]').exists()).toBe(false);
   const status = '[data-menu="status"] > button';
   const sort = '[data-menu="sort"] > button';

@@ -21,6 +21,8 @@ const metadata = {
   license: 'MIT',
   displayName: { en: 'Hello', 'zh-CN': '你好' },
   description: { en: 'Hello bundle', 'zh-CN': '示例插件' },
+  tags: { en: ['Operations'], 'zh-CN': ['运维'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
   permissions: { tools: [], outboundHosts: [], dataAccess: [] },
 };
 
@@ -76,13 +78,17 @@ test('scoped plugin uses explicit payload, a different catalog slug and frozen b
     metadata: {
       ...metadata,
       name: 'catalog-name',
-      tags: ['operations', 'network'],
+      tags: { en: ['operations', 'network'], 'zh-CN': ['运维', '网络'] },
     },
   });
   const tar = gunzipSync(archive).toString();
   assert.equal(manifest.name, 'catalog-name');
   assert.equal(manifest.plugin.packageName, '@example/hello');
-  assert.deepEqual(manifest.plugin.tags, ['operations', 'network']);
+  assert.deepEqual(manifest.localizedTags, {
+    en: ['operations', 'network'],
+    'zh-CN': ['运维', '网络'],
+  });
+  assert.deepEqual(manifest.usage, metadata.usage);
   assert.equal(
     manifest.artifacts[0].digest,
     'sha256:' + createHash('sha256').update(archive).digest('hex'),

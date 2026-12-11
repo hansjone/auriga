@@ -52,6 +52,38 @@ export function pluginFile(entries: Record<string, string>, type = '0') {
     'plugin.tgz',
   ) as unknown as File;
 }
+const localizedMetadata = {
+  localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+};
+function finalizeWithMetadata(
+  source: Parameters<typeof finalizeResourceUpload>[0],
+  manifest = source.manifest,
+) {
+  return finalizeResourceUpload(source, { ...manifest, ...localizedMetadata });
+}
+it('requires usage instructions and distinct tags in both languages for new uploads', async () => {
+  const source = await parseResourceSource([plugin()], 'plugin', 'Current');
+  await expect(finalizeResourceUpload(source)).rejects.toMatchObject({
+    code: 'tagsInvalid',
+  });
+  await expect(
+    finalizeResourceUpload(source, {
+      ...source.manifest,
+      localizedTags: localizedMetadata.localizedTags,
+    }),
+  ).rejects.toMatchObject({ code: 'usageInvalid' });
+  await expect(
+    finalizeResourceUpload(source, {
+      ...source.manifest,
+      ...localizedMetadata,
+      localizedTags: { en: ['Example'], 'zh-CN': ['示例', '示例'] },
+    }),
+  ).rejects.toMatchObject({ code: 'tagsInvalid' });
+  const ready = await finalizeWithMetadata(source);
+  expect(ready.manifest).toMatchObject(localizedMetadata);
+});
+
 const pkg = {
   name: '@example/sample_plugin',
   version: '2.0.0',
@@ -76,7 +108,7 @@ it('reads plugin npm metadata and generates exact artifact and manifest hashes',
     plugin: { packageName: pkg.name, dshVersionRange: '^0.2.1-rc.3' },
     signature: { mode: 'detached', algorithm: 'Ed25519' },
   });
-  const ready = await finalizeResourceUpload(source);
+  const ready = await finalizeWithMetadata(source);
   expect(ready.manifest.artifacts[0]!.sizeBytes).toBe(source.payload.size);
   expect(ready.metadata.expectedDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
 });
@@ -213,7 +245,7 @@ it('uses skill advanced metadata, synchronizes the editable preview, and keeps o
     'skill',
     'Current',
   );
-  const ready = await finalizeResourceUpload(source, {
+  const ready = await finalizeWithMetadata(source, {
     ...source.manifest,
     name: 'edited',
     version: '4.0.0',
@@ -231,7 +263,7 @@ it('uses skill advanced metadata, synchronizes the editable preview, and keeps o
 it('rejects malformed permissions and archive corruption without executing content', async () => {
   const source = await parseResourceSource([plugin()], 'plugin', 'Current');
   await expect(
-    finalizeResourceUpload(source, {
+    finalizeWithMetadata(source, {
       ...source.manifest,
       permissions: {
         tools: [],
@@ -320,7 +352,7 @@ it('uses engines.dsh ahead of a conflicting DSH peer range', async () => {
   expect(
     source.manifest.kind === 'plugin' && source.manifest.plugin.dshVersionRange,
   ).toBe('^0.2.1-rc.3');
-  await expect(finalizeResourceUpload(source)).resolves.toBeDefined();
+  await expect(finalizeWithMetadata(source)).resolves.toBeDefined();
 });
 it('previews an unsupported derived range with an editable default and validates the edited range on upload', async () => {
   const source = await parseResourceSource(
@@ -334,12 +366,12 @@ it('previews an unsupported derived range with an editable default and validates
   expect(source.warnings).toContain('rangeDefaulted');
   if (source.manifest.kind !== 'plugin') throw new Error('Plugin fixture');
   await expect(
-    finalizeResourceUpload(source, {
+    finalizeWithMetadata(source, {
       ...source.manifest,
       plugin: { ...source.manifest.plugin, dshVersionRange: '0.2.x' },
     }),
   ).rejects.toMatchObject({ code: 'rangeInvalid' });
-  await expect(finalizeResourceUpload(source)).resolves.toBeDefined();
+  await expect(finalizeWithMetadata(source)).resolves.toBeDefined();
 });
 it('keeps invalid engines.dsh editable in the preview while preserving the server equality requirement on upload', async () => {
   const source = await parseResourceSource(
@@ -348,7 +380,7 @@ it('keeps invalid engines.dsh editable in the preview while preserving the serve
     'Current',
   );
   expect(source.warnings).toContain('rangeDefaulted');
-  await expect(finalizeResourceUpload(source)).rejects.toMatchObject({
+  await expect(finalizeWithMetadata(source)).rejects.toMatchObject({
     code: 'rangeMismatch',
   });
 });
@@ -361,7 +393,7 @@ it.each(['', null, 123])(
       'Current',
     );
     expect(source.warnings).toContain('rangeDefaulted');
-    await expect(finalizeResourceUpload(source)).rejects.toMatchObject({
+    await expect(finalizeWithMetadata(source)).rejects.toMatchObject({
       code: 'rangeMismatch',
     });
   },
@@ -391,10 +423,10 @@ it('allows correcting oversized and legacy npm metadata in the preview before st
       'metadataAdjusted',
     ]),
   );
-  await expect(finalizeResourceUpload(source)).rejects.toMatchObject({
+  await expect(finalizeWithMetadata(source)).rejects.toMatchObject({
     code: 'nameInvalid',
   });
-  const ready = await finalizeResourceUpload(source, {
+  const ready = await finalizeWithMetadata(source, {
     ...source.manifest,
     name: 'edited',
     displayName: { en: 'Edited', 'zh-CN': '已编辑' },
@@ -486,11 +518,11 @@ it('previews an invalid skill name and rejects it only when uploading', async ()
     'Current',
   );
   expect(source.warnings).toContain('nameInvalid');
-  await expect(finalizeResourceUpload(source)).rejects.toMatchObject({
+  await expect(finalizeWithMetadata(source)).rejects.toMatchObject({
     code: 'nameInvalid',
   });
   await expect(
-    finalizeResourceUpload(source, {
+    finalizeWithMetadata(source, {
       ...source.manifest,
       name: 'edited-skill',
     }),

@@ -58,6 +58,10 @@ public final class CatalogManifest {
     return m;
   }
 
+  static void requireUploadMetadata(ObjectNode manifest) {
+    if (!manifest.has("localizedTags") || !manifest.has("usage")) throw invalid();
+  }
+
   public static void range(String value) {
     if (value.equals("*")) return;
     for (String branch : value.split("\\|\\|", -1)) {

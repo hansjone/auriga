@@ -222,7 +222,8 @@ function bilingual(value, field, max) {
  *    description:{en:string,'zh-CN':string},
  *    author?:string, license?:string,
  *    permissions:{tools:string[],outboundHosts:string[],dataAccess:string[]},
- *    dshVersionRange?:string, tags?:string[], changeNotes?:string
+ *    dshVersionRange?:string, tags:{en:string[],'zh-CN':string[]},
+ *    usage:{en:string,'zh-CN':string}, changeNotes?:string
  *  }
  * }} input
  */
@@ -243,6 +244,12 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     dshVersionRange;
   displayName = bilingual(metadata.displayName, 'metadata.displayName', 128);
   description = bilingual(metadata.description, 'metadata.description', 1024);
+  const usage = bilingual(metadata.usage, 'metadata.usage', 4096);
+  if (!schemaValid('package', 'BilingualTags', metadata.tags))
+    invalid(
+      'metadata.tags',
+      'expected one to five distinct tags in each language',
+    );
   if (kind === 'plugin') {
     const {
       pkg,
@@ -275,14 +282,11 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
       plugin: {
         packageName: pkg.name,
         dshVersionRange,
-        ...(metadata.tags === undefined ? {} : { tags: metadata.tags }),
       },
     };
     archive = payload;
     files = packedFiles;
   } else {
-    if (metadata.tags !== undefined)
-      invalid('metadata.tags', 'feature tags apply to plugins only');
     const {
       skill,
       archive: payload,
@@ -372,6 +376,8 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
     version,
     displayName,
     description,
+    localizedTags: structuredClone(metadata.tags),
+    usage,
     author: { displayName: authorDisplayName },
     license: license.trim(),
     permissions: {

@@ -1,4 +1,7 @@
-﻿/* global File, TextEncoder, TextDecoder, DecompressionStream */
+import {
+  validResourceTags,
+  validResourceUsage,
+} from '../../../shared/src/resource-metadata'; /* global File, TextEncoder, TextDecoder, DecompressionStream */
 import type { components } from '../../../shared/src/generated/resource';
 import {
   bilingualDraft,
@@ -812,6 +815,8 @@ export function validateManifest(
     'version',
     'displayName',
     'description',
+    'localizedTags',
+    'usage',
     'author',
     'license',
     'permissions',
@@ -839,6 +844,15 @@ export function validateManifest(
     fail('metadataInvalid');
   if (!preview && !bilingualOk(m.description, 1024, false))
     fail('metadataInvalid');
+  if (m.kind === 'plugin' || m.kind === 'skill') {
+    if (
+      (!preview || m.localizedTags !== undefined) &&
+      !validResourceTags(m.localizedTags)
+    )
+      fail('tagsInvalid');
+    if ((!preview || m.usage !== undefined) && !validResourceUsage(m.usage))
+      fail('usageInvalid');
+  }
   for (const [value, max] of [
     [m.author?.displayName, 128],
     [m.license, 128],

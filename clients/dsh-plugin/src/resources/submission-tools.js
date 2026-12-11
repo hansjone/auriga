@@ -15,7 +15,8 @@ const maxHandles = 8;
 const maxReviewReason = 1024;
 const maxChangeNotes = 4096;
 const str = { type: 'string', minLength: 1 };
-const tags = documents.package.$defs.Plugin.properties.tags;
+const tags = documents.package.$defs.BilingualTags;
+const usage = documents.package.$defs.BilingualUsage;
 const permissionsSchema = documents.package.$defs.Permissions;
 const metadataFields = {
   name: {
@@ -159,7 +160,7 @@ function checkPrepare(args) {
     Array.isArray(args.metadata)
   )
     validationFailed();
-  const { permissions, tags: pluginTags, ...fields } = args.metadata;
+  const { permissions, tags, usage, ...fields } = args.metadata;
   /** @param {unknown} value @param {number} max */
   const bilingualOk = (value, max) =>
     !!value &&
@@ -177,17 +178,8 @@ function checkPrepare(args) {
     }) ||
     (args.kind === 'skill' &&
       (!text(fields.version) || !text(fields.license))) ||
-    (pluginTags !== undefined &&
-      (args.kind !== 'plugin' ||
-        !Array.isArray(pluginTags) ||
-        pluginTags.length > 5 ||
-        new Set(pluginTags).size !== pluginTags.length ||
-        pluginTags.some(
-          (tag) =>
-            typeof tag !== 'string' ||
-            tag.length > 32 ||
-            !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(tag),
-        ))) ||
+    !schemaValid('package', 'BilingualTags', tags) ||
+    !schemaValid('package', 'BilingualUsage', usage) ||
     !schemaValid('package', 'Permissions', permissions)
   )
     validationFailed();
@@ -456,6 +448,8 @@ export function installSubmissionTools(
             kind,
             name: manifest.name,
             version: manifest.version,
+            tags: globalThis.structuredClone(manifest.localizedTags),
+            usage: globalThis.structuredClone(manifest.usage),
             displayName: manifest.displayName
               ? globalThis.structuredClone(manifest.displayName)
               : undefined,
@@ -668,9 +662,16 @@ export function installSubmissionTools(
                       properties: {
                         ...metadataFields,
                         tags,
+                        usage,
                         permissions: permissionsSchema,
                       },
-                      required: ['displayName', 'description', 'permissions'],
+                      required: [
+                        'displayName',
+                        'description',
+                        'tags',
+                        'usage',
+                        'permissions',
+                      ],
                       additionalProperties: false,
                     },
                   },

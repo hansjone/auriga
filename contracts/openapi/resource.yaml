@@ -14732,6 +14732,12 @@
             ],
             "format": "uuid"
           },
+          "localizedTags": {
+            "$ref": "../resource/package.schema.json#/$defs/BilingualTags"
+          },
+          "usage": {
+            "$ref": "../resource/package.schema.json#/$defs/BilingualUsage"
+          },
           "latestVersion": {
             "type": "object",
             "properties": {
@@ -14966,6 +14972,24 @@
             "type": "integer",
             "minimum": 0,
             "description": "Total matching packages when page mode is used."
+          },
+          "tagOptions": {
+            "type": "object",
+            "description": "Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag.",
+            "properties": {
+              "en": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "type": "string" }
+              },
+              "zh-CN": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "type": "string" }
+              }
+            },
+            "required": ["en", "zh-CN"],
+            "additionalProperties": false
           }
         },
         "required": [

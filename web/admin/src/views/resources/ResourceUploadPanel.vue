@@ -10,6 +10,9 @@ import {
 } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isApiError } from '@auriga/shared';
+import { splitResourceTags } from '../../../../shared/src/resource-metadata';
+import type { BilingualText } from '../../../../shared/src/locale';
+import type { ResourceTags } from '../../../../shared/src/resource-metadata';
 import {
   resourceCatalogApi as api,
   catalogKey,
@@ -40,6 +43,8 @@ const props = defineProps<{
     name: string;
     latestVersion?: string;
     expectedPackageName?: string;
+    localizedTags?: ResourceTags;
+    usage?: BilingualText;
   };
 }>();
 const emit = defineEmits<{
@@ -62,6 +67,8 @@ const visibility = ref<'tenant' | 'members' | 'groups'>('tenant'),
   groups = ref('');
 const tools = ref(''),
   hosts = ref(''),
+  tags = ref({ en: '', 'zh-CN': '' }),
+  usage = ref({ en: '', 'zh-CN': '' }),
   changeNotes = ref(''),
   submitReason = ref('');
 const folderInput = ref<HTMLInputElement>(),
@@ -101,19 +108,6 @@ const range = computed({
       manifest.value.skill.dshVersionRange = v;
   },
 });
-const functionalTags = computed(() =>
-  manifest.value?.kind === 'plugin'
-    ? (manifest.value.plugin.tags ?? []).join(', ')
-    : '',
-);
-function updateFunctionalTags(event: Event) {
-  if (manifest.value?.kind !== 'plugin') return;
-  manifest.value.plugin.tags = (event.target as HTMLInputElement).value
-    .split(/[,，]/)
-    .map((tag) => tag.trim().toLowerCase())
-    .filter(Boolean);
-  confirmed.value = false;
-}
 watch(locked, (v) => emit('locked', v));
 watch(
   () => props.upgradeTarget,
@@ -128,7 +122,15 @@ watch(
   },
 );
 watch(
-  [tools, hosts, () => JSON.stringify(manifest.value?.permissions.dataAccess)],
+  [
+    tools,
+    hosts,
+    () => JSON.stringify(manifest.value?.permissions.dataAccess),
+    () => tags.value.en,
+    () => tags.value['zh-CN'],
+    () => usage.value.en,
+    () => usage.value['zh-CN'],
+  ],
   () => {
     confirmed.value = false;
   },
@@ -187,6 +189,24 @@ async function choose(files: File[]) {
     }
     source.value = value;
     manifest.value = JSON.parse(JSON.stringify(value.manifest));
+    const parsed = value.manifest;
+    const shareable =
+      parsed.kind === 'plugin' || parsed.kind === 'skill' ? parsed : undefined;
+    const existingTags =
+      shareable?.localizedTags ?? props.upgradeTarget?.localizedTags;
+    tags.value = {
+      en:
+        existingTags?.en.join(', ') ??
+        (value.manifest.kind === 'plugin'
+          ? (value.manifest.plugin.tags?.join(', ') ?? '')
+          : ''),
+      'zh-CN': existingTags?.['zh-CN'].join('，') ?? '',
+    };
+    const existingUsage = shareable?.usage ?? props.upgradeTarget?.usage;
+    usage.value = {
+      en: existingUsage?.en ?? '',
+      'zh-CN': existingUsage?.['zh-CN'] ?? '',
+    };
     if (
       props.upgradeTarget &&
       props.kind === 'plugin' &&
@@ -264,6 +284,17 @@ async function start(submit: boolean) {
         .split(/[,\n]/)
         .map((v) => v.trim())
         .filter(Boolean);
+    if (m.kind !== 'plugin' && m.kind !== 'skill')
+      throw new UploadParseError('manifestInvalid');
+    m.localizedTags = {
+      en: splitResourceTags(tags.value.en),
+      'zh-CN': splitResourceTags(tags.value['zh-CN']),
+    };
+    m.usage = {
+      en: usage.value.en.trim(),
+      'zh-CN': usage.value['zh-CN'].trim(),
+    };
+    if (m.kind === 'plugin') delete m.plugin.tags;
     m.permissions.tools = split(tools.value);
     m.permissions.outboundHosts = split(hosts.value);
     const groupIds = visibility.value === 'groups' ? split(groups.value) : [];
@@ -644,15 +675,31 @@ onBeforeUnmount(() => {
               maxlength="128"
               required
           /></label>
-          <label v-if="manifest.kind === 'plugin'">
-            {{ t('functionalTags') }}
+          <label
+            v-for="locale in ['zh-CN', 'en'] as const"
+            :key="'tags-' + locale"
+          >
+            {{ t(locale === 'en' ? 'functionalTagsEn' : 'functionalTagsZh') }}
             <input
-              :value="functionalTags"
-              data-testid="upload-functional-tags"
-              maxlength="164"
-              @change="updateFunctionalTags"
+              v-model="tags[locale]"
+              :data-testid="'upload-tags-' + locale"
+              maxlength="176"
+              required
             />
             <small>{{ t('functionalTagsHint') }}</small>
+          </label>
+          <label
+            v-for="locale in ['zh-CN', 'en'] as const"
+            :key="'usage-' + locale"
+          >
+            {{ t(locale === 'en' ? 'usageEn' : 'usageZh') }}
+            <textarea
+              v-model="usage[locale]"
+              :data-testid="'upload-usage-' + locale"
+              rows="4"
+              maxlength="4096"
+              required
+            />
           </label>
           <label
             >{{ t('visibility')

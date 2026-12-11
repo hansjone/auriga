@@ -550,6 +550,8 @@ export function catalogRoutes(options) {
         path === 'submissions' &&
         (exact(input, [
           'snapshotId',
+          'localizedTags',
+          'usage',
           'version',
           'license',
           'author',
@@ -559,6 +561,8 @@ export function catalogRoutes(options) {
         ]) ||
           exact(input, [
             'snapshotId',
+            'localizedTags',
+            'usage',
             'version',
             'license',
             'author',

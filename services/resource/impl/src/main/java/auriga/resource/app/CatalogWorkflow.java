@@ -319,8 +319,12 @@ public final class CatalogWorkflow {
       if (data.get("published_version") instanceof String version)
         summary.put("publishedVersion", version);
     }
+    var shown =
+        json(data, data.get("published_version") == null ? "latest_manifest" : "release_manifest");
+    if (shown.has("localizedTags")) result.set("localizedTags", shown.path("localizedTags"));
+    if (shown.has("usage")) result.set("usage", shown.path("usage"));
     if (!hasMarketRelease(pack, data)) return result;
-    var manifest = json(data, "release_manifest");
+    var manifest = shown;
     String range =
         manifest.path("kind").asString().equals("plugin")
             ? manifest.path("plugin").path("dshVersionRange").asString()
@@ -736,10 +740,10 @@ public final class CatalogWorkflow {
            ON p.enabled AND dv.tenant_id=p.tenant_id AND dv.package_id=p.id
              AND dv.id=p.default_version_id AND dv.state='published'
         """;
-    if (!query.isEmpty() || tag != null || "publishedAt".equals(sort)) from += versionJoin;
-    if (!query.isEmpty() || tag != null)
-      from +=
-          """
+    String taggedFrom =
+        from
+            + versionJoin
+            + """
            LEFT JOIN LATERAL (
              SELECT v.manifest FROM resource.catalog_version v
              WHERE dv.id IS NULL AND v.tenant_id=p.tenant_id AND v.package_id=p.id
@@ -757,21 +761,28 @@ public final class CatalogWorkflow {
                WHEN jsonb_typeof(shown.manifest->'tags') = 'array' THEN shown.manifest->'tags'
                ELSE '[]'::jsonb
              END AS tags
+           ) legacy
+           CROSS JOIN LATERAL (
+             SELECT coalesce(shown.manifest#>'{localizedTags,en}', legacy.tags) AS en,
+                    coalesce(shown.manifest#>'{localizedTags,zh-CN}', legacy.tags) AS zh
            ) metadata
           """;
+    if (!query.isEmpty() || tag != null) from = taggedFrom;
+    else if ("publishedAt".equals(sort)) from += versionJoin;
     String where =
         " WHERE p.tenant_id=:tenant"
             + visible(r)
             + discoverable()
             + (includeArchived ? "" : " AND NOT p.archived")
             + (kind == null ? "" : " AND p.kind=:kind");
+    String visibleWhere = where;
     if (!query.isEmpty())
       where +=
           """
            AND (p.name LIKE :q ESCAPE '\\'
              OR EXISTS (SELECT 1 FROM unnest(dv.market_search_fields) AS field
                         WHERE field LIKE :q ESCAPE '\\')
-             OR EXISTS (SELECT 1 FROM jsonb_array_elements(metadata.tags) AS tags(value)
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(metadata.en || metadata.zh) AS tags(value)
                         WHERE jsonb_typeof(value) = 'string'
                           AND lower(value #>> '{}') LIKE :q ESCAPE '\\'))
           """;
@@ -779,7 +790,7 @@ public final class CatalogWorkflow {
       where +=
           """
            AND EXISTS (
-             SELECT 1 FROM jsonb_array_elements(metadata.tags) AS tags(value)
+             SELECT 1 FROM jsonb_array_elements(metadata.en || metadata.zh) AS tags(value)
              WHERE jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') = :tag
            )
           """;
@@ -831,6 +842,27 @@ public final class CatalogWorkflow {
             a);
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
+    var options = result.putObject("tagOptions");
+    var english = options.putArray("en");
+    var chinese = options.putArray("zh-CN");
+    for (var option :
+        db.rows(
+            """
+        SELECT DISTINCT language, btrim(value #>> '{}') AS label FROM
+        """
+                + taggedFrom
+                + """
+        CROSS JOIN LATERAL (VALUES ('en', metadata.en), ('zh-CN', metadata.zh)) AS l(language, labels)
+        CROSS JOIN LATERAL jsonb_array_elements(labels) AS t(value)
+        """
+                + visibleWhere
+                + """
+          AND jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') <> ''
+        ORDER BY language, label
+        """,
+            a)) {
+      ("en".equals(option.get("language")) ? english : chinese).add((String) option.get("label"));
+    }
     if (rows.isEmpty()) {
       // A window count has no carrier row on an out-of-range page. The read transaction
       // keeps this fallback count on the same snapshot as the page query.
@@ -922,6 +954,7 @@ public final class CatalogWorkflow {
           x -> {
             var locked = ownerPackage.apply(x);
             match(etag, number(locked, "revision"));
+            CatalogManifest.requireUploadMetadata(m);
             UUID id = UuidV7.next();
             for (var s : staged) {
               db.lock("object/" + s.object().digest());

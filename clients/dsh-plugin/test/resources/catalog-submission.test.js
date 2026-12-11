@@ -1,10 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogFixture } from './catalog-fixture.js';
+import { catalogFixture as baseCatalogFixture } from './catalog-fixture.js';
 import { catalogService } from './broker-fixture.js';
 import { createPrivateSkills } from '../../src/resources/private-skills.js';
 import { unpackSkill } from '../../src/resources/skill-package.js';
 import { sha } from '../../src/resources/desktop-skills.js';
+const localizedMetadata = {
+  localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+};
+function catalogFixture(...args) {
+  const fixture = baseCatalogFixture(...args);
+  Object.assign(fixture.manifest, localizedMetadata);
+  return fixture;
+}
 test('submission uploads the exact frozen private snapshot and its declarations, independent of later local edits', async (t) => {
   const f = catalogFixture(t),
     privateSkills = createPrivateSkills({ home: f.home });
@@ -56,6 +65,8 @@ test('submission uploads the exact frozen private snapshot and its declarations,
       manifestDigest = sha(bytes);
       uploadedManifest = manifest;
       assert.equal(metadata.expectedDigest, manifestDigest);
+      assert.deepEqual(manifest.localizedTags, localizedMetadata.localizedTags);
+      assert.deepEqual(manifest.usage, localizedMetadata.usage);
       assert.deepEqual(manifest.permissions, {
         tools: ['terminal.run'],
         outboundHosts: ['example.com'],
@@ -112,6 +123,7 @@ test('submission uploads the exact frozen private snapshot and its declarations,
   assert.equal((await s.targets(frozen.snapshotId)).items.length, 1);
   const input = {
     snapshotId: frozen.snapshotId,
+    ...localizedMetadata,
     version: '1.0.0',
     license: 'MIT',
     author: 'Example',

@@ -721,9 +721,32 @@ it.each(['plugin', 'skill'] as const)(
         .value,
     ).toBe(manifest.version);
     if (kind === 'plugin') expect(view.text()).toContain('@example/sample');
+    await view.get('[data-testid="upload-tags-zh-CN"]').setValue('运维，网络');
+    await view
+      .get('[data-testid="upload-tags-en"]')
+      .setValue('Operations, Networking');
+    await view
+      .get('[data-testid="upload-usage-zh-CN"]')
+      .setValue('打开页面并运行检查。');
+    await view
+      .get('[data-testid="upload-usage-en"]')
+      .setValue('Open the page and run the check.');
     await view.get('[data-testid="permissions-confirm"]').setValue(true);
     await view.get('[data-testid="catalog-upload"]').trigger('submit');
     await flushPromises();
+    expect(uploadHelpers.finalizeResourceUpload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        localizedTags: {
+          en: ['Operations', 'Networking'],
+          'zh-CN': ['运维', '网络'],
+        },
+        usage: {
+          en: 'Open the page and run the check.',
+          'zh-CN': '打开页面并运行检查。',
+        },
+      }),
+    );
     expect(create).toHaveBeenCalledWith(
       { name: v.manifest.name, kind, visibility: 'tenant', groupIds: [] },
       expect.any(String),

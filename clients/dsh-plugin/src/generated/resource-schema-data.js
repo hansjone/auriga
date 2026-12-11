@@ -226,6 +226,52 @@ export default {
         required: ['en', 'zh-CN'],
         additionalProperties: false,
       },
+      BilingualTags: {
+        description:
+          'Market tags. Each language has one to five distinct labels.',
+        type: 'object',
+        properties: {
+          en: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 5,
+            uniqueItems: true,
+            items: {
+              type: 'string',
+              maxLength: 32,
+              pattern: '^[^\\s,\\r\\n](?:[^,\\r\\n]*[^\\s,\\r\\n])?$',
+            },
+          },
+          'zh-CN': {
+            type: 'array',
+            minItems: 1,
+            maxItems: 5,
+            uniqueItems: true,
+            items: {
+              type: 'string',
+              maxLength: 32,
+              pattern: '^[^\\s,\\r\\n](?:[^,\\r\\n]*[^\\s,\\r\\n])?$',
+            },
+          },
+        },
+        required: ['en', 'zh-CN'],
+        additionalProperties: false,
+      },
+      BilingualUsage: {
+        description: 'Plain-text usage instructions displayed in the market.',
+        type: 'object',
+        properties: {
+          en: { type: 'string', minLength: 1, maxLength: 4096, pattern: '\\S' },
+          'zh-CN': {
+            type: 'string',
+            minLength: 1,
+            maxLength: 4096,
+            pattern: '\\S',
+          },
+        },
+        required: ['en', 'zh-CN'],
+        additionalProperties: false,
+      },
       ManifestDescription: {
         description:
           'New submissions use bilingual {en, zh-CN}. Plain string remains valid so already-signed historical manifests can still install.',
@@ -522,6 +568,16 @@ export default {
             additionalProperties: false,
           },
           kind: { type: 'string', const: 'plugin' },
+          localizedTags: {
+            description:
+              'Required on upload. Omitted only in historical manifests.',
+            $ref: '#/$defs/BilingualTags',
+          },
+          usage: {
+            description:
+              'Required on upload. Omitted only in historical manifests.',
+            $ref: '#/$defs/BilingualUsage',
+          },
           plugin: { $ref: '#/$defs/Plugin' },
         },
         required: [
@@ -584,6 +640,16 @@ export default {
             additionalProperties: false,
           },
           kind: { type: 'string', const: 'skill' },
+          localizedTags: {
+            description:
+              'Required on upload. Omitted only in historical manifests.',
+            $ref: '#/$defs/BilingualTags',
+          },
+          usage: {
+            description:
+              'Required on upload. Omitted only in historical manifests.',
+            $ref: '#/$defs/BilingualUsage',
+          },
           skill: { $ref: '#/$defs/Skill' },
         },
         required: [

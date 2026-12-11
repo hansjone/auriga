@@ -1308,6 +1308,8 @@ export function catalogService(options) {
       (input.packageId !== undefined && !uuid(input.packageId)) ||
       !(input.archive instanceof Uint8Array) ||
       !['skill', 'plugin'].includes(input.manifest?.kind) ||
+      !input.manifest.localizedTags ||
+      !input.manifest.usage ||
       !schemaValid('package', 'Manifest', input.manifest)
     )
       refuse('common.validation_failed');
@@ -2319,7 +2321,7 @@ export function catalogService(options) {
       refuse('common.validation_failed');
     },
     /** Explicit upload of an immutable snapshot, never of a subsequently edited private bundle.
-     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any}} input */
+     * @param {{snapshotId:string,version:string,license:string,author:string,reason:string,permissions:any,key:string,packageId?:string,displayName?:any,description?:any,localizedTags:any,usage:any}} input */
     submit(input) {
       return serial(async () => {
         api.check();
@@ -2332,6 +2334,8 @@ export function catalogService(options) {
           ...(input.displayName ? { displayName: input.displayName } : {}),
           version: input.version,
           description: input.description ?? frozen.description,
+          localizedTags: input.localizedTags,
+          usage: input.usage,
           author: { displayName: input.author },
           license: input.license,
           permissions: input.permissions,

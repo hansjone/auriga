@@ -13,6 +13,8 @@ const sampleDigest = 'sha256:' + 'a'.repeat(64);
 const bilingual = {
   displayName: { en: 'Example', 'zh-CN': '示例' },
   description: { en: 'Public fixture', 'zh-CN': '公开夹具' },
+  tags: { en: ['Operations'], 'zh-CN': ['运维'] },
+  usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
 };
 const input = {
   kind: 'skill',
@@ -95,6 +97,8 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
                 version: '1.0.0',
                 displayName: bilingual.displayName,
                 description: bilingual.description,
+                localizedTags: bilingual.tags,
+                usage: bilingual.usage,
                 artifacts: [
                   {
                     id: 'payload',
@@ -178,6 +182,8 @@ test('uses the exact native session cwd, advertises three tools, rejects author 
     version: '1.0.0',
     displayName: bilingual.displayName,
     description: bilingual.description,
+    tags: bilingual.tags,
+    usage: bilingual.usage,
     license: '',
     permissions: { tools: [], outboundHosts: [], dataAccess: [] },
     digest: sampleDigest,

@@ -1609,6 +1609,8 @@ export interface components {
       enabled: boolean;
       /** Format: uuid */
       defaultVersionId: string | null;
+      localizedTags?: components['schemas']['BilingualTags'];
+      usage?: components['schemas']['BilingualUsage'];
       latestVersion?: {
         /** Format: uuid */
         versionId: string;
@@ -1692,6 +1694,11 @@ export interface components {
       nextCursor?: string;
       /** @description Total matching packages when page mode is used. */
       total?: number;
+      /** @description Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag. */
+      tagOptions?: {
+        en: string[];
+        'zh-CN': string[];
+      };
     };
     UnifiedVersionPage: {
       items: components['schemas']['UnifiedVersion'][];
@@ -2398,6 +2405,16 @@ export interface components {
       en: string;
       'zh-CN': string;
     };
+    /** @description Market tags. Each language has one to five distinct labels. */
+    BilingualTags: {
+      en: string[];
+      'zh-CN': string[];
+    };
+    /** @description Plain-text usage instructions displayed in the market. */
+    BilingualUsage: {
+      en: string;
+      'zh-CN': string;
+    };
     Name: string;
     '$defs-Version': string;
     '$defs-Statement': {
@@ -2477,6 +2494,10 @@ export interface components {
       };
       /** @constant */
       kind: 'plugin';
+      /** @description Required on upload. Omitted only in historical manifests. */
+      localizedTags?: components['schemas']['BilingualTags'];
+      /** @description Required on upload. Omitted only in historical manifests. */
+      usage?: components['schemas']['BilingualUsage'];
       plugin: components['schemas']['Plugin'];
     };
     SkillArtifact: {
@@ -2522,6 +2543,10 @@ export interface components {
       };
       /** @constant */
       kind: 'skill';
+      /** @description Required on upload. Omitted only in historical manifests. */
+      localizedTags?: components['schemas']['BilingualTags'];
+      /** @description Required on upload. Omitted only in historical manifests. */
+      usage?: components['schemas']['BilingualUsage'];
       skill: components['schemas']['Skill'];
     };
     Artifact: {

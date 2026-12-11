@@ -1,4 +1,10 @@
 import {
+  readResourceTagOptions,
+  type ResourceTagOptions,
+  type ResourceTags,
+} from '../../shared/src/resource-metadata';
+import type { BilingualText } from '../../shared/src/locale';
+import {
   allPluginPackages,
   validateStar,
   type MarketSort,
@@ -370,6 +376,7 @@ export type MarketPage = {
   total: number;
   query: MarketListQuery;
   requestedPage: number;
+  tagOptions?: ResourceTagOptions;
 };
 
 // Inventory arrays are immutable after a read. Index once per snapshot, not
@@ -578,6 +585,7 @@ export class DesktopCatalog {
       const allEntry = this.marketPages.get(allKey);
       if (
         allEntry &&
+        !allEntry.page.tagOptions &&
         (allowExpired || now - allEntry.at < marketCacheMaxAge) &&
         allEntry.page.total <= allEntry.page.packages.length
       ) {
@@ -636,6 +644,7 @@ export class DesktopCatalog {
       query.page === 1 &&
       marketQueryKey({ ...query, kind: undefined }) ===
         marketQueryKey(base.query) &&
+      !base.tagOptions &&
       base.total === base.packages.length
     ) {
       const packages = base.packages.filter((pack) => pack.kind === query.kind);
@@ -1168,6 +1177,8 @@ export class DesktopCatalog {
   async submitSnapshot(
     input: {
       snapshotId: string;
+      localizedTags: ResourceTags;
+      usage: BilingualText;
       version: string;
       license: string;
       author: string;
@@ -1529,6 +1540,7 @@ export class DesktopCatalog {
       total,
       query,
       requestedPage: query.page,
+      tagOptions: readResourceTagOptions(value.tagOptions),
     } satisfies MarketPage;
   }
 

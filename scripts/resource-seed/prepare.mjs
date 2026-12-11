@@ -310,6 +310,20 @@ export async function prepare(sourceArgument, outputArgument) {
       kind === 'plugin'
         ? `Shared memory wiki with ${tools.length} MCP tools, including credential list/get/set/delete. Reads and writes the selected vault and credentials. Executes git, including push to user-configured remotes. Windows secrets use DPAPI; non-Windows secrets are stored as plaintext. Git remote hosts are user-configured and not enumerable.`
         : meta.description,
+    localizedTags:
+      kind === 'plugin'
+        ? { en: ['Memory'], 'zh-CN': ['记忆'] }
+        : { en: ['Summarization'], 'zh-CN': ['摘要'] },
+    usage:
+      kind === 'plugin'
+        ? {
+            en: 'Select the wiki vault, then ask DSH to read or update an entry.',
+            'zh-CN': '选定记忆库后，请 DSH 查阅或更新指定条目。',
+          }
+        : {
+            en: 'Give DSH the task notes and ask for a summary of the results and open questions.',
+            'zh-CN': '把任务记录交给 DSH，请它总结结果和待确认事项。',
+          },
     author: {
       displayName:
         typeof original.author === 'string'

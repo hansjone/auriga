@@ -1555,7 +1555,7 @@ class CatalogWorkflowTest {
                   jdbc.update(
                       """
                       UPDATE resource.catalog_version
-                      SET manifest=jsonb_set(manifest, '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段'))
+                      SET manifest=jsonb_set(manifest - 'localizedTags', '{plugin,tags}', jsonb_build_array(?::text, '字段末尾', '起始字段'))
                       WHERE tenant_id=? AND id IN (?,?)
                       """,
                       search,
@@ -1637,6 +1637,82 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void versionUploadsRequireBothBilingualFields() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          for (String kind : List.of("plugin", "skill")) {
+            var first = upload(false, kind);
+            for (String missing : List.of("localizedTags", "usage")) {
+              var manifest = (ObjectNode) JSON.readTree(first.manifest);
+              manifest.put("version", "1.1.0");
+              manifest.remove(missing);
+              byte[] payload =
+                  kind.equals("skill")
+                      ? first.payload
+                      : pluginArchive(
+                          manifest.path("plugin").path("packageName").asString(),
+                          "1.1.0",
+                          "package/package.json",
+                          false,
+                          false);
+              ((ObjectNode) manifest.path("artifacts").get(0))
+                  .put("digest", CatalogManifest.digest(payload))
+                  .put("sizeBytes", payload.length);
+              byte[] raw = JSON.writeValueAsBytes(manifest);
+              var error =
+                  assertThrows(
+                      AurigaException.class,
+                      () ->
+                          catalog.upload(
+                              actor(AUTHOR),
+                              first.pkg,
+                              JSON.createObjectNode()
+                                  .put("version", "1.1.0")
+                                  .put("expectedDigest", CatalogManifest.digest(raw)),
+                              raw,
+                              List.of(new ByteArrayInputStream(payload)),
+                              key(),
+                              etag(catalog.detail(actor(AUTHOR), first.pkg, null, false))));
+              assertEquals("common.validation_failed", error.errorCode().code());
+            }
+          }
+          return null;
+        });
+  }
+
+  @Test
+  void skillMarketFiltersBilingualTagsAcrossPages() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          String tag = "topic-" + key().substring(0, 10);
+          var matching = upload(false, "skill", tag);
+          var other = upload(false, "skill", tag + "-other");
+          approvePublish(matching);
+          approvePublish(other);
+          var result =
+              catalog.list(
+                  actor(GENERAL),
+                  null,
+                  "skill",
+                  1,
+                  null,
+                  null,
+                  1,
+                  null,
+                  "name",
+                  false,
+                  "中文-" + tag);
+          assertEquals(1, result.path("total").asInt());
+          assertEquals(matching.pkg, uuid(result.path("items").get(0), "id"));
+          assertTrue(result.path("tagOptions").path("en").toString().contains(tag + "-other"));
+          assertEquals("用作示例。", result.path("items").get(0).path("usage").path("zh-CN").asString());
+          return null;
+        });
+  }
+
+  @Test
   void marketTagFiltersBeforePaginationAndRespectsVisibleVersions() throws Exception {
     TenantContext.call(
         TENANT,
@@ -1655,6 +1731,13 @@ class CatalogWorkflowTest {
             var first = tagPage(mvc, 1, "card");
             var second = tagPage(mvc, 2, "card");
             var empty = tagPage(mvc, 3, "card");
+            assertEquals(2, tagPage(mvc, 1, "", "中文-auriga-card-tag").path("total").asInt());
+            var tags = first.path("tagOptions");
+            assertTrue(tags.path("en").toString().contains("auriga-card-tag-similar"));
+            assertTrue(tags.path("zh-CN").toString().contains("中文-auriga-card-tag"));
+            assertFalse(tags.toString().contains("draft-only-tag"));
+            assertEquals(
+                "用作示例。", first.path("items").get(0).path("usage").path("zh-CN").asString());
             assertEquals(2, first.path("total").asInt());
             assertEquals(2, second.path("total").asInt());
             assertEquals(2, empty.path("total").asInt());
@@ -1722,7 +1805,7 @@ class CatalogWorkflowTest {
           var manifest = (ObjectNode) JSON.readTree(release.manifest);
           manifest.put("version", "1.1.0");
           var plugin = (ObjectNode) manifest.path("plugin");
-          plugin.putArray("tags").add("owner-draft-tag");
+          ((ObjectNode) manifest.path("localizedTags")).putArray("en").add("owner-draft-tag");
           var payload =
               pluginArchive(
                   plugin.path("packageName").asString(),
@@ -1976,6 +2059,14 @@ class CatalogWorkflowTest {
       var artifact = (ObjectNode) manifest.path("artifacts").get(0);
       artifact.put("digest", CatalogManifest.digest(bytes)).put("sizeBytes", bytes.length);
     }
+    var localizedTags = manifest.putObject("localizedTags");
+    var english = localizedTags.putArray("en");
+    var chinese = localizedTags.putArray("zh-CN");
+    for (String tag : tags.length == 0 ? new String[] {"Example"} : tags) {
+      english.add(tag);
+      chinese.add("中文-" + tag);
+    }
+    manifest.putObject("usage").put("en", "Use as an example.").put("zh-CN", "用作示例。");
     byte[] raw = (" \n" + manifest + "\n").getBytes(StandardCharsets.UTF_8);
     UUID id = UUID.fromString(p.path("id").asString());
     var value =
