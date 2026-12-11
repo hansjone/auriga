@@ -2089,7 +2089,7 @@ export class SkillPanel {
   }
 
   private marketPager() {
-    if (this.total <= this.pageSize) return;
+    if (this.total <= this.pageSize && this.pageSize === 12) return;
     const totalPages = Math.max(1, Math.ceil(this.total / this.pageSize));
     const start = this.total === 0 ? 0 : (this.page - 1) * this.pageSize + 1;
     const end = Math.min(this.page * this.pageSize, this.total);
@@ -5159,6 +5159,7 @@ export class SkillPanel {
       this.#syncPluginProgress();
     } else {
       const cards = marketCards ?? element('div', undefined, 'cards');
+      if (!this.mine) cards.dataset.pageSize = String(this.pageSize);
       cards.replaceChildren();
       const queryLower = this.search.trim().toLowerCase();
       const rawMyResources = this.mine ? this.myResources() : [];
