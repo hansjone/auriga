@@ -41,6 +41,7 @@ export type ResourceSource = {
   embedded: boolean;
   pluginVersion?: string;
   pluginPackageName?: string;
+  pluginDescription?: string;
   engineRange?: string;
   warnings?: string[];
 };
@@ -602,12 +603,15 @@ export async function parseResourceSource(
   let base: Record<string, unknown>,
     pluginVersion: string | undefined,
     pluginPackageName: string | undefined,
+    pluginDescription: string | undefined,
     engineRange: string | undefined;
   const warnings: string[] = [];
   if (kind === 'plugin') {
     const pkg = validatePlugin(entries);
     pluginVersion = String(pkg.version);
     pluginPackageName = String(pkg.name);
+    pluginDescription =
+      typeof pkg.description === 'string' ? pkg.description : undefined;
     const engines = object(pkg.engines),
       peers = object(pkg.peerDependencies);
     engineRange = Object.hasOwn(engines, 'dsh')
@@ -749,6 +753,12 @@ export async function parseResourceSource(
       fail('pluginMismatch');
     if (
       supplied.kind === 'plugin' &&
+      pluginDescription !== undefined &&
+      supplied.description.en !== pluginDescription
+    )
+      fail('pluginDescriptionMismatch');
+    if (
+      supplied.kind === 'plugin' &&
       engineRange !== undefined &&
       supplied.plugin.dshVersionRange !== engineRange
     )
@@ -780,6 +790,7 @@ export async function parseResourceSource(
       embedded: false,
       pluginVersion,
       pluginPackageName,
+      pluginDescription,
       engineRange,
     };
   }
@@ -1056,6 +1067,12 @@ export async function finalizeResourceUpload(
       m.plugin.packageName !== source.pluginPackageName)
   )
     fail('pluginMismatch');
+  if (
+    m.kind === 'plugin' &&
+    source.pluginDescription !== undefined &&
+    m.description.en !== source.pluginDescription
+  )
+    fail('pluginDescriptionMismatch');
   if (
     m.kind === 'plugin' &&
     source.engineRange !== undefined &&

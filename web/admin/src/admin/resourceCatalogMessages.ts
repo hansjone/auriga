@@ -204,6 +204,9 @@ export const catalogMessages = {
     functionalTagsEn: '英文标签',
     uploadTagsHint: '用逗号分隔，每种语言最多 5 个标签。',
     pluginEngineRangeHint: '兼容范围来自包内的 engines.dsh。',
+    pluginDescriptionHint: '英文简介来自包内 package.json 的 description。',
+    parse_pluginDescriptionMismatch:
+      '英文简介须与包内 package.json 的 description 一致。',
     skillArchiveMetadataHint: '此字段须与压缩包内的 SKILL.md 一致。',
     usageZh: '中文使用说明',
     usageEn: '英文使用说明',
@@ -682,6 +685,10 @@ export const catalogMessages = {
     pluginEngineRangeHint:
       'The compatibility range comes from engines.dsh in the package.',
     skillArchiveMetadataHint: 'This field must match SKILL.md in the archive.',
+    pluginDescriptionHint:
+      'The English description comes from description in package.json.',
+    parse_pluginDescriptionMismatch:
+      'The English description must match description in package.json.',
     usageZh: 'Chinese usage instructions',
     usageEn: 'English usage instructions',
     parse_tagsInvalid:

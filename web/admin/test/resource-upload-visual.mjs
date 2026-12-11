@@ -431,6 +431,16 @@ try {
               await page.getByTestId('upload-usage-en').isEditable(),
               true,
             );
+            if (kind === 'plugin') {
+              assert.equal(
+                await page.getByTestId('upload-description-en').isEditable(),
+                false,
+              );
+              assert.equal(
+                await page.getByTestId('upload-description-zh').isEditable(),
+                true,
+              );
+            }
             if (rework) {
               await page
                 .getByTestId('upload-tags-en')

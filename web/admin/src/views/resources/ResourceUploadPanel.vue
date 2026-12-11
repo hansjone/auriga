@@ -610,12 +610,17 @@ onBeforeUnmount(() => {
             }}<textarea
               v-model="manifest.description.en"
               data-testid="upload-description-en"
-              :readonly="archivedSkill"
+              :readonly="
+                archivedSkill || source?.pluginDescription !== undefined
+              "
               rows="2"
               maxlength="1024"
               required
             /><small v-if="archivedSkill">{{
               t('skillArchiveMetadataHint')
+            }}</small
+            ><small v-else-if="source?.pluginDescription !== undefined">{{
+              t('pluginDescriptionHint')
             }}</small>
           </label>
           <label class="full-width"

@@ -137,6 +137,7 @@ it.each(['plugin', 'skill'] as const)(
     ]);
 
     const edits = {
+      description: { ...input.description, 'zh-CN': '修改后的简介。' },
       localizedTags: { en: ['Updated'], 'zh-CN': ['更新'] },
       usage: { en: 'Open the updated panel.', 'zh-CN': '打开更新后的面板。' },
       permissions: {
@@ -178,6 +179,29 @@ it.each(['plugin', 'skill'] as const)(
     ).rejects.toMatchObject({
       code: kind === 'plugin' ? 'pluginMismatch' : 'skillManifestMismatch',
     });
+
+    if (kind === 'plugin') {
+      const changedDescription = {
+        ...source.manifest,
+        description: { ...source.manifest.description, en: 'Changed' },
+      };
+      await expect(
+        finalizeResourceUpload(source, changedDescription),
+      ).rejects.toMatchObject({
+        code: 'pluginDescriptionMismatch',
+      });
+      const mismatchedDescription = new NodeFile(
+        [JSON.stringify(changedDescription)],
+        'auriga-resource.json',
+      ) as unknown as File;
+      await expect(
+        parseResourceSource(
+          [preview.payload, mismatchedDescription],
+          kind,
+          'Current',
+        ),
+      ).rejects.toMatchObject({ code: 'pluginDescriptionMismatch' });
+    }
 
     const mismatched = new NodeFile(
       [
