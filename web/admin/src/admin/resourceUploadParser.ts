@@ -41,6 +41,7 @@ export type ResourceSource = {
   embedded: boolean;
   pluginVersion?: string;
   pluginPackageName?: string;
+  pluginDescription?: string;
   engineRange?: string;
   warnings?: string[];
 };
@@ -602,12 +603,15 @@ export async function parseResourceSource(
   let base: Record<string, unknown>,
     pluginVersion: string | undefined,
     pluginPackageName: string | undefined,
+    pluginDescription: string | undefined,
     engineRange: string | undefined;
   const warnings: string[] = [];
   if (kind === 'plugin') {
     const pkg = validatePlugin(entries);
     pluginVersion = String(pkg.version);
     pluginPackageName = String(pkg.name);
+    pluginDescription =
+      typeof pkg.description === 'string' ? pkg.description : undefined;
     const engines = object(pkg.engines),
       peers = object(pkg.peerDependencies);
     engineRange = Object.hasOwn(engines, 'dsh')
@@ -749,6 +753,12 @@ export async function parseResourceSource(
       fail('pluginMismatch');
     if (
       supplied.kind === 'plugin' &&
+      pluginDescription !== undefined &&
+      supplied.description.en !== pluginDescription
+    )
+      fail('pluginDescriptionMismatch');
+    if (
+      supplied.kind === 'plugin' &&
       engineRange !== undefined &&
       supplied.plugin.dshVersionRange !== engineRange
     )
@@ -778,6 +788,10 @@ export async function parseResourceSource(
       preparedArchive,
       payload,
       embedded: false,
+      pluginVersion,
+      pluginPackageName,
+      pluginDescription,
+      engineRange,
     };
   }
   const manifest = (supplied ??
@@ -1041,11 +1055,9 @@ export async function finalizeResourceUpload(
   source: ResourceSource,
   manifest = source.manifest,
 ) {
-  if (source.preparedArchive) {
-    return {
-      ...source.preparedArchive,
-      metadata: { ...source.preparedArchive.metadata },
-    };
+  const archive = source.preparedArchive;
+  if (archive && JSON.stringify(manifest) === JSON.stringify(source.manifest)) {
+    return { ...archive, metadata: { ...archive.metadata } };
   }
   const m = JSON.parse(JSON.stringify(manifest)) as Manifest;
   validateManifest(m, source.manifest.kind);
@@ -1057,18 +1069,34 @@ export async function finalizeResourceUpload(
     fail('pluginMismatch');
   if (
     m.kind === 'plugin' &&
+    source.pluginDescription !== undefined &&
+    m.description.en !== source.pluginDescription
+  )
+    fail('pluginDescriptionMismatch');
+  if (
+    m.kind === 'plugin' &&
     source.engineRange !== undefined &&
     m.plugin.dshVersionRange !== source.engineRange
   )
     fail('rangeMismatch');
-  const payload = await snapshotPayload(source, m);
-  m.artifacts = [await payloadArtifact(payload)];
+  if (
+    archive &&
+    m.kind === 'skill' &&
+    (m.name !== source.manifest.name ||
+      m.description.en !== source.manifest.description.en)
+  )
+    fail('skillManifestMismatch');
+
+  const payload = archive ? source.payload : await snapshotPayload(source, m);
+  const artifacts = archive?.manifest.artifacts ?? [
+    await payloadArtifact(payload),
+  ];
   const file = new File(
-    [JSON.stringify(m, null, 2) + '\n'],
+    [JSON.stringify({ ...m, artifacts }, null, 2) + '\n'],
     'auriga-resource.json',
     { type: 'application/json' },
   );
-  return prepareUpload(file, [payload], m.kind, m.artifacts[0]!.digest);
+  return prepareUpload(file, [payload], m.kind, artifacts[0]!.digest);
 }
 async function snapshotPayload(source: ResourceSource, m: Manifest) {
   let payload = source.payload;

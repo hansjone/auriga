@@ -65,9 +65,9 @@ export const catalogMessages = {
     uploadAction: '上传{kind}',
     uploadTitle: '上传{kind}',
     uploadPluginHint:
-      '选中插件 .tgz 和同一版本的 auriga-resource.json，管理台会读取清单中的中英文标签和使用说明。',
+      '选择插件 .tgz 和同一版本的 auriga-resource.json。导入后会自动填写表单，可以在送审前修改。',
     uploadSkillHint:
-      '选择含 SKILL.md 和 auriga-resource.json 的技能文件夹，或同时选择压缩包和清单。',
+      '选择含 SKILL.md 和 auriga-resource.json 的技能文件夹，或同时选择压缩包和清单。导入后可以编辑表单。',
     choosePlugin: '选择插件包和清单',
     chooseArchive: '选择压缩包和清单',
     dropPlugin: '也可以将插件包和清单一起拖到这里',
@@ -202,6 +202,12 @@ export const catalogMessages = {
     dshRange: '兼容的 DSH 版本',
     functionalTagsZh: '中文标签',
     functionalTagsEn: '英文标签',
+    uploadTagsHint: '用逗号分隔，每种语言最多 5 个标签。',
+    pluginEngineRangeHint: '兼容范围来自包内的 engines.dsh。',
+    pluginDescriptionHint: '英文简介来自包内 package.json 的 description。',
+    parse_pluginDescriptionMismatch:
+      '英文简介须与包内 package.json 的 description 一致。',
+    skillArchiveMetadataHint: '此字段须与压缩包内的 SKILL.md 一致。',
     usageZh: '中文使用说明',
     usageEn: '英文使用说明',
     parse_tagsInvalid:
@@ -530,9 +536,9 @@ export const catalogMessages = {
     uploadAction: 'Upload {kind}',
     uploadTitle: 'Upload {kind}',
     uploadPluginHint:
-      'Choose the plugin .tgz and its auriga-resource.json to read the bilingual tags and usage instructions.',
+      'Choose the plugin .tgz and its auriga-resource.json to fill in the form. You can edit it before submitting.',
     uploadSkillHint:
-      'Choose a folder with SKILL.md and auriga-resource.json, or choose an archive and its manifest together.',
+      'Choose a folder with SKILL.md and auriga-resource.json, or choose an archive and its manifest together. You can edit the form after importing.',
     choosePlugin: 'Choose plugin archive and manifest',
     chooseArchive: 'Choose archive and manifest',
     dropPlugin: 'or drop the plugin archive and manifest here',
@@ -675,6 +681,14 @@ export const catalogMessages = {
     dshRange: 'Compatible DSH versions',
     functionalTagsZh: 'Chinese tags',
     functionalTagsEn: 'English tags',
+    uploadTagsHint: 'Separate tags with commas. Use up to 5 tags per language.',
+    pluginEngineRangeHint:
+      'The compatibility range comes from engines.dsh in the package.',
+    skillArchiveMetadataHint: 'This field must match SKILL.md in the archive.',
+    pluginDescriptionHint:
+      'The English description comes from description in package.json.',
+    parse_pluginDescriptionMismatch:
+      'The English description must match description in package.json.',
     usageZh: 'Chinese usage instructions',
     usageEn: 'English usage instructions',
     parse_tagsInvalid:

@@ -700,13 +700,15 @@ it.each(['plugin', 'skill'] as const)(
         'zh-CN': '打开页面并运行检查。',
       },
     } as uploadHelpers.Manifest;
-    vi.spyOn(uploadHelpers, 'parseResourceSource').mockResolvedValue({
-      manifest: editable,
-      hasUploadManifest: true,
-      payload,
-      embedded: false,
-    });
-    vi.spyOn(uploadHelpers, 'finalizeResourceUpload').mockResolvedValue({
+    const updated = {
+      ...editable,
+      localizedTags: {
+        en: ['Edited', 'Networking'],
+        'zh-CN': ['已修改', '网络'],
+      },
+      usage: { en: 'Run the edited check.', 'zh-CN': '运行修改后的检查。' },
+    };
+    const preparedArchive = {
       manifest: editable,
       file,
       artifacts: [payload],
@@ -714,6 +716,17 @@ it.each(['plugin', 'skill'] as const)(
         version: '1.0.0',
         expectedDigest: v.digest,
       },
+    };
+    vi.spyOn(uploadHelpers, 'parseResourceSource').mockResolvedValue({
+      manifest: editable,
+      hasUploadManifest: true,
+      preparedArchive,
+      payload,
+      embedded: false,
+    });
+    vi.spyOn(uploadHelpers, 'finalizeResourceUpload').mockResolvedValue({
+      ...preparedArchive,
+      manifest: updated,
     });
     const view = setup('directory');
     await view.setProps({ kind });
@@ -735,15 +748,16 @@ it.each(['plugin', 'skill'] as const)(
         .value,
     ).toBe(manifest.version);
     if (kind === 'plugin') expect(view.text()).toContain('@example/sample');
-    for (const [field, expected] of [
-      ['tags-zh-CN', '运维，网络'],
-      ['tags-en', 'Operations, Networking'],
-      ['usage-zh-CN', '打开页面并运行检查。'],
-      ['usage-en', 'Open the page and run the check.'],
+    for (const [field, expected, value] of [
+      ['tags-zh-CN', '运维，网络', '已修改，网络'],
+      ['tags-en', 'Operations, Networking', 'Edited, Networking'],
+      ['usage-zh-CN', '打开页面并运行检查。', updated.usage['zh-CN']],
+      ['usage-en', 'Open the page and run the check.', updated.usage.en],
     ]) {
       const input = view.get('[data-testid="upload-' + field + '"]');
-      expect(input.attributes('readonly')).toBeDefined();
+      expect(input.attributes('readonly')).toBeUndefined();
       expect(input.element).toHaveProperty('value', expected);
+      await input.setValue(value);
     }
     await view.get('[data-testid="permissions-confirm"]').setValue(true);
     await view.get('[data-testid="catalog-upload"]').trigger('submit');
@@ -751,8 +765,8 @@ it.each(['plugin', 'skill'] as const)(
     expect(uploadHelpers.finalizeResourceUpload).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        localizedTags: editable.localizedTags,
-        usage: editable.usage,
+        localizedTags: updated.localizedTags,
+        usage: updated.usage,
       }),
     );
     expect(create).toHaveBeenCalledWith(
