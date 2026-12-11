@@ -719,8 +719,25 @@ for (const delayed of ['none', 'asset', 'status']) {
 }
 
 test('local connection state drives the real shell entry and system address settings', async () => {
-  for (const connected of [true, false]) {
+  for (const [connected, legacyConsent] of [
+    [true, false],
+    [false, false],
+    [true, true],
+  ]) {
     let consentReads = 0;
+    const consentWrites = [];
+    let pending = [
+      {
+        request: { layer: 'conversation', requestId: 'old-contact' },
+        source: { realm: '2', node: '63', userId: 'alice' },
+        preview: '旧会话审批',
+      },
+      {
+        request: { layer: 'execution', requestId: 'old-tool' },
+        source: { realm: '2', node: '63', userId: 'alice' },
+        preview: '待批准的工具执行',
+      },
+    ];
     const host = surfaceHost(
       async (url) =>
         String(url).endsWith('/auriga/shell/status')
@@ -737,16 +754,24 @@ test('local connection state drives the real shell entry and system address sett
                 state: connected ? 'ready' : 'idle',
                 ...(connected ? { systemAddress: testSystemAddress } : {}),
               },
-              capabilities: { consent: true },
+              capabilities: { consent: legacyConsent },
               csrf: 'local-csrf',
               account: { subject: 'alice' },
             })
           : response(200, localBoot(connected)),
       {
         url: 'http://127.0.0.1:12345/',
-        async consentFetch() {
+        async consentFetch(_url, init) {
+          if (init.method === 'POST') {
+            const write = JSON.parse(init.body);
+            consentWrites.push(write);
+            pending = pending.filter(
+              (item) => item.request.requestId !== write.requestId,
+            );
+            return response(200, { ok: true });
+          }
           consentReads++;
-          return response(200, defaultConsentSnapshot);
+          return response(200, { ...defaultConsentSnapshot, pending });
         },
         async settingsFetch(url) {
           if (String(url).endsWith('/view.js')) {
@@ -802,12 +827,32 @@ test('local connection state drives the real shell entry and system address sett
       const consent = [...settings.root.querySelectorAll('button')].find(
         (button) => button.textContent === '同意策略',
       );
-      assert.ok(consent);
-      consent.click();
-      await flush();
-      await flush();
-      assert.match(settings.root.textContent, /是否允许自动执行工具/);
-      assert.doesNotMatch(settings.root.textContent, /是否允许对方建立对话/);
+      assert.equal(Boolean(consent), legacyConsent);
+      if (consent) {
+        consent.click();
+        await flush();
+        await flush();
+        assert.match(settings.root.textContent, /是否允许自动执行工具/);
+        assert.match(settings.root.textContent, /待批准的工具执行/);
+        assert.doesNotMatch(
+          settings.root.textContent,
+          /是否允许对方建立对话|旧会话审批/,
+        );
+        const allow = [...settings.root.querySelectorAll('button')].find(
+          (button) => button.textContent === '允许本次',
+        );
+        assert.ok(allow);
+        await allow.onclick();
+        assert.deepEqual(consentWrites, [
+          {
+            layer: 'execution',
+            requestId: 'old-tool',
+            choice: 'allow_once',
+            expectedRevision: 1,
+          },
+        ]);
+        assert.doesNotMatch(settings.root.textContent, /待批准的工具执行/);
+      }
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),

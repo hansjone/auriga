@@ -2933,6 +2933,100 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 ),
               ),
             );
+          const pending =
+            status === 'ready'
+              ? view.pending.filter(
+                  (row) => !receiveAtNode || row.request.layer === 'execution',
+                )
+              : [];
+          const pendingContent =
+            status === 'ready' &&
+            (!settings || (receiveAtNode && pending.length > 0)) &&
+            h(
+              'div',
+              null,
+              h('p', null, t('previewHint')),
+              h('p', null, t('onceHint')),
+              pending.length === 0 && h('p', null, t('empty')),
+              ...pending.map((row) => {
+                const { layer, requestId } = row.request;
+                const key = JSON.stringify([layer, requestId]);
+                const scope = scopes[key] ?? '';
+                return h(
+                  'article',
+                  { key },
+                  h('h4', null, layerName(layer)),
+                  h('p', null, t('verified') + ': ' + sourceName(row.source)),
+                  h('strong', null, t('external')),
+                  // Text child only: no markdown, HTML or automatic link handling.
+                  h(
+                    'pre',
+                    { dir: 'auto' },
+                    String(row.preview ?? '').slice(0, 1000),
+                  ),
+                  h(
+                    'label',
+                    null,
+                    t('scope'),
+                    h(
+                      'select',
+                      {
+                        'aria-label': t('scope') + ' · ' + layerName(layer),
+                        value: scope,
+                        onChange: (event) =>
+                          setScopes((old) => ({
+                            ...old,
+                            [key]: event.target.value,
+                          })),
+                      },
+                      h('option', { value: '' }, t('chooseScope')),
+                      ...['source_node', 'source_user'].map((value) =>
+                        h('option', { key: value, value }, t(value)),
+                      ),
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'auriga-consent-actions' },
+                    ...['allow_once', 'allow_source', 'deny', 'block'].map(
+                      (choice) =>
+                        h(
+                          'button',
+                          {
+                            key: choice,
+                            type: 'button',
+                            disabled:
+                              (choice === 'allow_source' ||
+                                choice === 'block') &&
+                              !scope,
+                            onClick: () => {
+                              if (
+                                (choice === 'allow_source' ||
+                                  choice === 'block') &&
+                                !scope
+                              )
+                                return;
+                              return change(() =>
+                                api.decide({
+                                  layer,
+                                  requestId,
+                                  choice,
+                                  ...(choice === 'allow_source' ||
+                                  choice === 'block'
+                                    ? { sourceScope: scope }
+                                    : {}),
+                                  expectedRevision: view.policyRevision,
+                                }),
+                              );
+                            },
+                          },
+                          t(choice),
+                        ),
+                    ),
+                  ),
+                );
+              }),
+            );
           const content = !api
             ? h('p', { role: 'status' }, t('consentMissing'))
             : status !== 'ready'
@@ -2954,108 +3048,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     ),
                 )
               : settings
-                ? settingsContent
-                : h(
-                    'div',
-                    null,
-                    h('p', null, t('previewHint')),
-                    h('p', null, t('onceHint')),
-                    view.pending.length === 0 && h('p', null, t('empty')),
-                    ...view.pending.map((row) => {
-                      const { layer, requestId } = row.request;
-                      const key = JSON.stringify([layer, requestId]);
-                      const scope = scopes[key] ?? '';
-                      return h(
-                        'article',
-                        { key },
-                        h('h4', null, layerName(layer)),
-                        h(
-                          'p',
-                          null,
-                          t('verified') + ': ' + sourceName(row.source),
-                        ),
-                        h('strong', null, t('external')),
-                        // Text child only: no markdown, HTML or automatic link handling.
-                        h(
-                          'pre',
-                          { dir: 'auto' },
-                          String(row.preview ?? '').slice(0, 1000),
-                        ),
-                        h(
-                          'label',
-                          null,
-                          t('scope'),
-                          h(
-                            'select',
-                            {
-                              'aria-label':
-                                t('scope') + ' · ' + layerName(layer),
-                              value: scope,
-                              onChange: (event) =>
-                                setScopes((old) => ({
-                                  ...old,
-                                  [key]: event.target.value,
-                                })),
-                            },
-                            h('option', { value: '' }, t('chooseScope')),
-                            ...['source_node', 'source_user'].map((value) =>
-                              h('option', { key: value, value }, t(value)),
-                            ),
-                          ),
-                        ),
-                        h(
-                          'div',
-                          { className: 'auriga-consent-actions' },
-                          ...[
-                            'allow_once',
-                            'allow_source',
-                            'deny',
-                            'block',
-                          ].map((choice) =>
-                            h(
-                              'button',
-                              {
-                                key: choice,
-                                type: 'button',
-                                disabled:
-                                  (choice === 'allow_source' ||
-                                    choice === 'block') &&
-                                  !scope,
-                                onClick: () => {
-                                  if (
-                                    (choice === 'allow_source' ||
-                                      choice === 'block') &&
-                                    !scope
-                                  )
-                                    return;
-                                  return change(() =>
-                                    api.decide({
-                                      layer,
-                                      requestId,
-                                      choice,
-                                      ...(choice === 'allow_source' ||
-                                      choice === 'block'
-                                        ? { sourceScope: scope }
-                                        : {}),
-                                      expectedRevision: view.policyRevision,
-                                    }),
-                                  );
-                                },
-                              },
-                              t(choice),
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  );
+                ? h(React.Fragment, null, settingsContent, pendingContent)
+                : pendingContent;
           if (status === 'checking' || status === 'unsupported') return null;
           return h(
             'section',
             {
               className:
                 'auriga-consent' + (settings ? ' auriga-consent-settings' : ''),
-              'aria-label': t(settings ? 'consent' : 'inbox'),
+              'aria-label': t(
+                settings
+                  ? receiveAtNode
+                    ? 'executionLayer'
+                    : 'consent'
+                  : 'inbox',
+              ),
             },
             !settings && h('h3', null, t('inbox')),
             !settings &&
@@ -3127,7 +3134,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   boot,
                   consent: h(ConsentSection, {
                     settings: true,
-                    receiveAtNode: boot?.mode === 'connect' && !dedicatedHost,
+                    receiveAtNode: boot?.mode !== 'managed' && !dedicatedHost,
                   }),
                   gotoOverview,
                 })

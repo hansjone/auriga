@@ -151,7 +151,7 @@ const messages = {
     directoryDescription: '用途描述',
     networkDefaults: '新对话默认设置',
     networkDefaultsHint:
-      '首联自动新建会话时使用这些设置。留空使用客户端默认值。',
+      '首联自动新建会话时使用下方的预设和工作区。留空使用客户端默认值。',
     networkPreset: '预设 ID',
     networkWorkspace: '工作区 ID',
     networkModel: '模型 ID',
@@ -393,7 +393,7 @@ const messages = {
     directoryDescription: 'Description',
     networkDefaults: 'New conversation defaults',
     networkDefaultsHint:
-      'These settings apply when a first contact opens a conversation. Leave them blank to use client defaults.',
+      'New first-contact conversations use the preset and workspace below. Leave them blank to use client defaults.',
     networkPreset: 'Preset ID',
     networkWorkspace: 'Workspace ID',
     networkModel: 'Model ID',
