@@ -35,7 +35,7 @@ import { assertNetworkIsolation } from '../isolation.js';
  * @typedef {{
  *   getSession(id: string): Promise<null|{ id: string, cwd: string, origin?: string }>,
  *   createSession(input: { id: string, cwd: string, preset: string|null }): Promise<{ id: string, cwd: string }>,
- *   prompt(id: string, input: { requestId: string, text: string, mode: 'queue' }): Promise<unknown>,
+ *   prompt(id: string, input: { requestId: string, text: string, mode: 'queue', beforePrompt?:()=>Promise<void> }): Promise<unknown>,
  *   hasPromptRequest(id: string, requestId: string): Promise<boolean>,
  *   flush(id: string): Promise<boolean>,
  *   hasDurableProvider?(id: string): Promise<boolean>,

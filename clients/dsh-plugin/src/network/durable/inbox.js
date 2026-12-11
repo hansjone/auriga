@@ -217,7 +217,10 @@ export function createDurableInbox({
         // disabled or the native session closes. This path never invokes it.
         return commitReceipt(id, accepted.delivery);
       }
-      if (canReceive && !(await canReceive())) throw new Error('receive_none');
+      const previous = accepted;
+      const reconciling = previous?.stage === 'invoking';
+      if (!reconciling && canReceive && !(await canReceive()))
+        throw new Error('receive_none');
       const n = native(wire.local);
       const checkIdentity = () => {
         current();
@@ -229,9 +232,9 @@ export function createDurableInbox({
           throw new Error('recipient fenced or expired');
       };
       checkIdentity();
-      const previous = ledger.peek().durable?.inbound[id];
       const policyVersion = receiveVersion?.();
       if (
+        !reconciling &&
         receiveVersion &&
         (!policyVersion ||
           (previous && previous.receiveVersion !== policyVersion))
@@ -351,26 +354,49 @@ export function createDurableInbox({
             throw new Error(
               'network.outcome_unknown: admission cannot grant a second invocation',
             );
-          if (canReceive && !(await canReceive()))
-            throw new Error('receive_none');
-          await change(id, (v) => {
-            v.stage = 'invoking';
-          });
-          if (canReceive && !(await canReceive())) {
-            // This call has not reached the native prompt boundary.
-            await change(id, (v) => {
-              v.stage = 'admitted';
+          let denied = false;
+          const markInvoking = () =>
+            change(id, (v) => {
+              v.stage = 'invoking';
             });
-            throw new Error('receive_none');
+          const beforePrompt = canReceive
+            ? async () => {
+                const permitted = async () =>
+                  (await canReceive()) &&
+                  (!receiveVersion || receiveVersion() === policyVersion);
+                if (!(await permitted())) {
+                  denied = true;
+                  throw new Error('receive_none');
+                }
+                await markInvoking();
+                if (!(await permitted())) {
+                  // The native scheduling API has not been called.
+                  await change(id, (v) => {
+                    v.stage = 'admitted';
+                  });
+                  denied = true;
+                  throw new Error('receive_none');
+                }
+                check();
+              }
+            : undefined;
+          if (!beforePrompt) {
+            await markInvoking();
+            check();
           }
-          check();
-          await host.prompt(n.b.hostSessionId, {
-            requestId: id,
-            text: canReceive
-              ? `[Auriga DSH external message ${m.message_id}; reply to ${formatAddress(m.from)} in thread ${m.thread_id}]\n${m.body.text}`
-              : `[Auriga DSH external message ${m.message_id}]\n${m.body.text}`,
-            mode: 'queue',
-          });
+          try {
+            await host.prompt(n.b.hostSessionId, {
+              requestId: id,
+              text: canReceive
+                ? `[Auriga DSH external message ${m.message_id}; reply to ${formatAddress(m.from)} in thread ${m.thread_id}]\n${m.body.text}`
+                : `[Auriga DSH external message ${m.message_id}]\n${m.body.text}`,
+              mode: 'queue',
+              ...(beforePrompt ? { beforePrompt } : {}),
+            });
+          } catch (error) {
+            if (denied) throw new Error('receive_none');
+            throw error;
+          }
           check();
         }
         if (

@@ -353,6 +353,8 @@ export async function createHostPortOperations({
           // Resolve can attach a previously cold agent. Recheck pending evidence
           // after that transition before invoking the native scheduling API.
           if (await hasRequest(id, input.requestId)) return { accepted: true };
+          if (uncertain.size >= 1024) throw incompatible();
+          if (input.beforePrompt) await input.beforePrompt();
           const controller = new AbortController();
           /** @type {ReturnType<typeof setTimeout>|undefined} */
           let timeout;
@@ -365,7 +367,6 @@ export async function createHostPortOperations({
           });
           let result;
           try {
-            if (uncertain.size >= 1024) throw incompatible();
             uncertain.add(requestKey);
             result = await Promise.race([
               ctx.sessionController.prompt(

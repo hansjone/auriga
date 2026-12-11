@@ -22,6 +22,12 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
     source: { source_binding: 'binding' },
     body: { subtype: 'text', text: '实际问题' },
   };
+  submissions.expired = {
+    bindingId: 'local',
+    request: { ...request, body: { subtype: 'text', text: '' }, ttl: 30 },
+    expiresAt: 1,
+    result: null,
+  };
   let differentTarget = false;
   let deniedContact;
   const routes = createContactRoutes({
@@ -71,6 +77,7 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
     },
   );
   assert.equal(sent[0].body.text, '');
+  assert.notEqual(sent[0], submissions.expired.request);
   assert.equal(request.body.text, '实际问题');
   assert.equal(
     (await routes.resolve(request, 'local', false, undefined, send)).thread,

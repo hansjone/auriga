@@ -81,7 +81,13 @@ export function createDeviceMessaging(options) {
     );
   };
   const contactRoutes = networkPreferences
-    ? createContactRoutes({ ledger, client, bootId: ready.bootId, current })
+    ? createContactRoutes({
+        ledger,
+        client,
+        bootId: ready.bootId,
+        current,
+        now,
+      })
     : undefined;
   async function syncReceivePolicy() {
     if (!networkPreferences) return;
@@ -203,12 +209,19 @@ export function createDeviceMessaging(options) {
         ensureSession &&
         (async (/** @type {any} */ execution) => {
           const native = registrationSession(ctx, execution);
-          if (
-            Object.values(ledger.peek().bindings).some(
-              (binding) => binding.hostSessionId === native.id,
+          const state = ledger.peek();
+          const existing = Object.values(state.bindings).find(
+            (binding) => binding.hostSessionId === native.id,
+          );
+          if (existing) {
+            if (
+              contactRoutes &&
+              existing.contactId &&
+              !state.sourceControl?.entries[existing.local]?.head
             )
-          )
+              await source.establish(existing.local);
             return;
+          }
           const registration = await ensureSession(execution);
           if (registration?.status !== 'registered')
             throw new Error('network.local_registration_required');
@@ -235,11 +248,6 @@ export function createDeviceMessaging(options) {
           sourceStage('source_native_check');
           n.check();
           sourceStage('source_refresh');
-          if (
-            ledger.peek().bindings[address.local]?.contactId &&
-            !ledger.peek().sourceControl?.entries[address.local]?.head
-          )
-            await source.establish(address.local);
           await source.refresh(address.local);
           sourceEvent('refresh completed');
           sourceStage('source_generation_after_refresh');

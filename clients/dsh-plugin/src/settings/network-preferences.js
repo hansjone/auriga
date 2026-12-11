@@ -77,10 +77,14 @@ export function createNetworkPreferences(directory) {
         throw new Error('networkPreferencesUnavailable');
       // The old preference was enabled even for users who never opted in.
       const preferences = { ...saved.preferences };
+      const legacyAcceptNewConversations =
+        (saved.legacyAcceptNewConversations ??
+          preferences.acceptNewConversations) !== false;
       delete preferences.acceptNewConversations;
       return {
         revision: saved.revision,
         receiveRevision,
+        legacyAcceptNewConversations,
         preferences: validate({
           receiveMessages: false,
           ...preferences,
@@ -92,6 +96,7 @@ export function createNetworkPreferences(directory) {
       return {
         revision: '',
         receiveRevision: initialReceiveRevision,
+        legacyAcceptNewConversations: true,
         preferences: { ...defaults },
       };
     }
@@ -120,7 +125,12 @@ export function createNetworkPreferences(directory) {
           before.preferences.receiveMessages === preferences.receiveMessages
             ? before.receiveRevision
             : revision;
-        const result = { revision, receiveRevision, preferences };
+        const result = {
+          revision,
+          receiveRevision,
+          legacyAcceptNewConversations: before.legacyAcceptNewConversations,
+          preferences,
+        };
         await mkdir(directory, { recursive: true });
         const temp = file + '.' + result.revision;
         try {

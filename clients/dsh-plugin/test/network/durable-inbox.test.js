@@ -515,6 +515,26 @@ test('provider flush 失败无回执；已有调用在恢复时只 flush，不�
   await f.inbox.deliver(f.delivery());
   assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
 });
+test('关闭收件后可以对账先前进入宿主的正文', async (t) => {
+  let enabled = true;
+  let version = '2';
+  const f = await fixture(t, {
+    canReceive: async () => enabled,
+    receiveVersion: () => version,
+  });
+  f.n.state.flush = false;
+  await assert.rejects(f.inbox.deliver(f.delivery()), /durable acceptance/);
+  assert.equal(
+    f.ledger.peek().durable.inbound['recipient-1'].stage,
+    'invoking',
+  );
+  enabled = false;
+  version = '3';
+  f.n.state.flush = true;
+  await f.inbox.deliver(f.delivery());
+  assert.equal(f.requests.filter((v) => v.type === 'receipt').length, 1);
+  assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
+});
 test('回执确认丢失复用原 operation_id，不再次 prompt', async (t) => {
   const f = await fixture(t, { loseReceipt: true });
   await f.inbox.setReceive('1', true);

@@ -120,8 +120,14 @@ export function createContactReceiver({
 }
 
 /** @typedef {import('../../generated/network/SubmitRequest.js').SubmitRequest} SubmitRequest */
-/** @param {{ledger: import('../host/ledger.js').Ledger, client:ReturnType<typeof import('./client.js').createMailboxClient>, bootId:string, current:()=>void}} options */
-export function createContactRoutes({ ledger, client, bootId, current }) {
+/** @param {{ledger: import('../host/ledger.js').Ledger, client:ReturnType<typeof import('./client.js').createMailboxClient>, bootId:string, current:()=>void,now?:()=>number}} options */
+export function createContactRoutes({
+  ledger,
+  client,
+  bootId,
+  current,
+  now = Date.now,
+}) {
   const locks = createKeyedMutex();
   /** @param {SubmitRequest} request @param {any} submitted @param {AbortSignal|undefined} execution */
   async function waitForRoute(request, submitted, execution) {
@@ -183,6 +189,7 @@ export function createContactRoutes({ ledger, client, bootId, current }) {
                 (saved) =>
                   saved.bindingId === bindingId &&
                   !saved.failure &&
+                  (saved.result || now() < saved.expiresAt) &&
                   saved.request.kind === 'first_contact' &&
                   saved.request.to.node === request.to.node &&
                   saved.request.to.realm === request.to.realm,

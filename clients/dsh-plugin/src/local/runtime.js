@@ -470,15 +470,24 @@ export async function createConnectRuntime({
                 }).prepare(scope),
         })
       : undefined;
+  const networkSettings = createNetworkPreferences(
+    join(dirname(directory), 'auriga-settings'),
+  );
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
-    async networkPreferences() {
-      const store = createNetworkPreferences(
-        join(dirname(directory), 'auriga-settings'),
-      );
-      const { preferences, receiveRevision } = await store.load();
-      return { ...preferences, receiveRevision };
-    },
+    ...(desktop
+      ? {
+          async networkPreferences() {
+            const { preferences, receiveRevision } =
+              await networkSettings.load();
+            return { ...preferences, receiveRevision };
+          },
+        }
+      : {
+          async acceptsNewConversations() {
+            return (await networkSettings.load()).legacyAcceptNewConversations;
+          },
+        }),
     ctx,
     installation: config.network,
     offlineControl: controlInstallation,

@@ -90,7 +90,7 @@ export function createDurableOutbox({
       if (!existing) {
         if (
           Object.values(state.submissions).filter(
-            (v) => v.result === null && !v.failure,
+            (v) => v.result === null && !v.failure && now() < v.expiresAt,
           ).length >= 128
         )
           throw new Error('network.overloaded');
