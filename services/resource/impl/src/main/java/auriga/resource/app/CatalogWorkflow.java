@@ -1209,6 +1209,11 @@ public final class CatalogWorkflow {
   }
 
   ObjectNode reviewJson(ResourceAccess.Reader r, UUID id, boolean extended) {
+    return reviewJson(r, id, extended, false);
+  }
+
+  private ObjectNode reviewJson(
+      ResourceAccess.Reader r, UUID id, boolean extended, boolean includeMarketMetadata) {
     var row = review(r, id);
     var v = ver(r, (UUID) row.get("package_id"), (UUID) row.get("version_id"), true);
     var n =
@@ -1237,7 +1242,9 @@ public final class CatalogWorkflow {
         }
       }
     }
-    n.set("version", versionJson(r, v, extended));
+    var version = versionJson(r, v, extended);
+    if (includeMarketMetadata) putMarketMetadata(version, json(v, "market_metadata"));
+    n.set("version", version);
     var decisions = n.putArray("decisions");
     for (var d :
         db.rows(
@@ -1265,7 +1272,7 @@ public final class CatalogWorkflow {
 
   public JsonNode reviewDetail(AurigaPrincipal actor, UUID id) {
     var r = access.administrator(actor, "resource.versions.review");
-    return tx.write(() -> reviewJson(r, id));
+    return tx.write(() -> reviewJson(r, id, true, true));
   }
 
   private boolean qualified(ResourceAccess.Reader r, UUID reviewer, String permission) {

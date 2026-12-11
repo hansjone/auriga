@@ -104,8 +104,8 @@ export function createResourceMarketApi(client: ApiClient) {
           throw new Error('Resource pagination did not advance');
         if (cursor) seen.add(cursor);
       } while (cursor);
-      if (latest && !latest.usage && pack.localizedTags)
-        return client.get<ResourceVersion>(
+      if (latest && !latest.usage) {
+        const detail = await client.get<ResourceVersion>(
           base +
             '/packages/' +
             encodeURIComponent(pack.id) +
@@ -114,6 +114,17 @@ export function createResourceMarketApi(client: ApiClient) {
             '?marketMetadata=true',
           { signal, cache: 'no-store' },
         );
+        if (
+          detail.packageId !== pack.id ||
+          detail.id !== latest.id ||
+          detail.kind !== pack.kind ||
+          detail.digest !== latest.digest ||
+          detail.releaseSequence !== latest.releaseSequence ||
+          detail.state !== 'published'
+        )
+          throw new Error('Resource release changed; refresh');
+        return detail;
+      }
       return latest;
     },
     select: (

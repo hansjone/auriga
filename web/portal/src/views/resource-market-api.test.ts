@@ -74,30 +74,43 @@ it('rejects mixed view revisions across installation pages', async () => {
   ).rejects.toThrow('changed');
 });
 
-it('chooses only the highest published release across all version pages', async () => {
-  const client = createApiClient({
-    fetch: vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          items: [
-            { id: 'draft', state: 'draft', releaseSequence: 99 },
-            { id: 'old', state: 'published', releaseSequence: 1 },
-          ],
-          nextCursor: 'next',
-        }),
-      )
-      .mockResolvedValueOnce(
-        Response.json({
-          items: [{ id: 'new', state: 'published', releaseSequence: 3 }],
-        }),
-      ),
-  });
+it('reads guidance for the latest published release even when the pinned default is older', async () => {
+  const newest = {
+    id: 'new',
+    packageId: 'pack',
+    kind: 'skill',
+    state: 'published',
+    releaseSequence: 3,
+    digest: 'sha256:' + 'a'.repeat(64),
+  };
+  const usage = { en: 'Run the audit.', 'zh-CN': '运行审计。' };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [
+          { id: 'draft', state: 'draft', releaseSequence: 99 },
+          { id: 'old', state: 'published', releaseSequence: 1 },
+        ],
+        nextCursor: 'next',
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        items: [newest],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ ...newest, usage }));
+  const client = createApiClient({ fetch });
   const result = await createResourceMarketApi(client).latest(
-    { id: 'pack' } as ResourcePackage,
+    { id: 'pack', kind: 'skill', defaultVersionId: 'old' } as ResourcePackage,
     new AbortController().signal,
   );
   expect(result?.id).toBe('new');
+  expect(result?.usage).toEqual(usage);
+  expect(fetch.mock.lastCall?.[0]).toContain(
+    '/versions/new?marketMetadata=true',
+  );
 });
 
 it('sets the desired plugin like using the portal session and CSRF token', async () => {

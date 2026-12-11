@@ -1680,7 +1680,12 @@ class CatalogWorkflowTest {
           String tag = "topic-" + key().substring(0, 10);
           var matching = upload(false, "skill", tag);
           var other = upload(false, "skill", tag + "-other");
-          approvePublish(matching);
+          var pending = submit(matching);
+          assertFalse(pending.path("version").has("usage"));
+          var reviewer = catalog.reviewDetail(actor(GENERAL), uuid(pending, "reviewId"));
+          assertEquals("用作示例。", reviewer.path("version").path("usage").path("zh-CN").asString());
+          assertTrue(reviewer.path("version").path("localizedTags").isObject());
+          publish(matching, decide(pending, GENERAL, "general"));
           approvePublish(other);
           var result =
               catalog.list(
