@@ -868,10 +868,7 @@ public final class CatalogWorkflow {
             a);
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
-    var options = result.putObject("tagOptions");
-    var english = options.putArray("en");
-    var chinese = options.putArray("zh-CN");
-    for (var option :
+    var labels =
         db.rows(
             """
           SELECT DISTINCT language, btrim(value #>> '{}') AS label FROM
@@ -886,8 +883,14 @@ public final class CatalogWorkflow {
             AND jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') <> ''
           ORDER BY language, label
           """,
-            a)) {
-      ("en".equals(option.get("language")) ? english : chinese).add((String) option.get("label"));
+            a);
+    if (!labels.isEmpty()) {
+      var options = result.putObject("tagOptions");
+      var english = options.putArray("en");
+      var chinese = options.putArray("zh-CN");
+      for (var label : labels) {
+        ("en".equals(label.get("language")) ? english : chinese).add((String) label.get("label"));
+      }
     }
     if (rows.isEmpty()) {
       // A window count has no carrier row on an out-of-range page. The read transaction
