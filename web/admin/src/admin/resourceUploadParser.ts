@@ -1071,13 +1071,15 @@ export async function finalizeResourceUpload(
     fail('skillManifestMismatch');
 
   const payload = archive ? source.payload : await snapshotPayload(source, m);
-  m.artifacts = archive?.manifest.artifacts ?? [await payloadArtifact(payload)];
+  const artifacts = archive?.manifest.artifacts ?? [
+    await payloadArtifact(payload),
+  ];
   const file = new File(
-    [JSON.stringify(m, null, 2) + '\n'],
+    [JSON.stringify({ ...m, artifacts }, null, 2) + '\n'],
     'auriga-resource.json',
     { type: 'application/json' },
   );
-  return prepareUpload(file, [payload], m.kind, m.artifacts[0]!.digest);
+  return prepareUpload(file, [payload], m.kind, artifacts[0]!.digest);
 }
 async function snapshotPayload(source: ResourceSource, m: Manifest) {
   let payload = source.payload;
