@@ -3,7 +3,6 @@ import {
   type ResourceTagOptions,
   type ResourceTags,
 } from '../../shared/src/resource-metadata';
-import type { BilingualText } from '../../shared/src/locale';
 import {
   allPluginPackages,
   validateStar,
@@ -1179,8 +1178,6 @@ export class DesktopCatalog {
   async submitSnapshot(
     input: {
       snapshotId: string;
-      localizedTags: ResourceTags;
-      usage: BilingualText;
       version: string;
       license: string;
       author: string;
@@ -1497,7 +1494,6 @@ export class DesktopCatalog {
     signal: AbortSignal,
   ): Promise<MarketPage> {
     const params = new URLSearchParams({
-      marketMetadata: 'true',
       limit: String(query.pageSize),
       page: String(query.page),
     });
@@ -1981,9 +1977,7 @@ export class DesktopCatalog {
     cursor?: string,
   ) {
     const path =
-      'packages/' +
-      encodeURIComponent(pack.id) +
-      '/versions?limit=200&marketMetadata=true';
+      'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
     const page = await this.get(
       cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
       signal,

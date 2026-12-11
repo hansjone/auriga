@@ -15,8 +15,6 @@ const maxHandles = 8;
 const maxReviewReason = 1024;
 const maxChangeNotes = 4096;
 const str = { type: 'string', minLength: 1 };
-const tags = documents.package.$defs.BilingualTags;
-const usage = documents.package.$defs.BilingualUsage;
 const permissionsSchema = documents.package.$defs.Permissions;
 const metadataFields = {
   name: {
@@ -160,7 +158,7 @@ function checkPrepare(args) {
     Array.isArray(args.metadata)
   )
     validationFailed();
-  const { permissions, tags, usage, ...fields } = args.metadata;
+  const { permissions, ...fields } = args.metadata;
   /** @param {unknown} value @param {number} max */
   const bilingualOk = (value, max) =>
     !!value &&
@@ -178,8 +176,6 @@ function checkPrepare(args) {
     }) ||
     (args.kind === 'skill' &&
       (!text(fields.version) || !text(fields.license))) ||
-    !schemaValid('package', 'BilingualTags', tags) ||
-    !schemaValid('package', 'BilingualUsage', usage) ||
     !schemaValid('package', 'Permissions', permissions)
   )
     validationFailed();
@@ -195,7 +191,7 @@ function estimateRisk(kind, permissions, hasScripts = false) {
   return hasPermissions ? 'r2' : 'r1';
 }
 
-/** @typedef {{manifest:any,localizedTags:any,usage:any,archive:Buffer,files?:string[],hasScripts?:boolean,changeNotes?:string}} Prepared */
+/** @typedef {{manifest:any,archive:Buffer,files?:string[],hasScripts?:boolean,changeNotes?:string}} Prepared */
 /** @typedef {{cwd:string,directory:string,kind:'plugin'|'skill',metadata:any}} PrepareInput */
 /** @typedef {{packageId:string,versionId:string,state:'pending_review',digest:string}} Receipt */
 /** @typedef {{reason:string,packageId?:string,changeNotes?:string,key:string}} Operation */
@@ -330,20 +326,13 @@ export function installSubmissionTools(
         try {
           const { directory, kind, metadata } = args;
           /** @type {Prepared} */
-          const {
-            manifest,
-            localizedTags,
-            usage,
-            archive,
-            files,
-            hasScripts,
-            changeNotes,
-          } = await prepare({
-            cwd: native.cwd,
-            directory,
-            kind,
-            metadata,
-          });
+          const { manifest, archive, files, hasScripts, changeNotes } =
+            await prepare({
+              cwd: native.cwd,
+              directory,
+              kind,
+              metadata,
+            });
           check();
           if (
             !Buffer.isBuffer(archive) ||
@@ -351,7 +340,9 @@ export function installSubmissionTools(
             archive.length > maxArchiveBytes ||
             manifest?.kind !== kind ||
             !text(manifest.name) ||
-            !text(manifest.version)
+            !text(manifest.version) ||
+            !schemaValid('package', 'BilingualTags', manifest.localizedTags) ||
+            !schemaValid('package', 'BilingualUsage', manifest.usage)
           )
             return validationFailed();
           const retained = [...handles.values()].reduce(
@@ -426,8 +417,6 @@ export function installSubmissionTools(
           handles.set(handle, {
             prepared: {
               manifest: globalThis.structuredClone(manifest),
-              localizedTags: globalThis.structuredClone(localizedTags),
-              usage: globalThis.structuredClone(usage),
               archive: Buffer.from(archive),
               ...(Array.isArray(files) ? { files: [...files] } : {}),
               ...(normalizedChangeNotes
@@ -457,8 +446,8 @@ export function installSubmissionTools(
             kind,
             name: manifest.name,
             version: manifest.version,
-            tags: globalThis.structuredClone(localizedTags),
-            usage: globalThis.structuredClone(usage),
+            tags: globalThis.structuredClone(manifest.localizedTags),
+            usage: globalThis.structuredClone(manifest.usage),
             displayName: manifest.displayName
               ? globalThis.structuredClone(manifest.displayName)
               : undefined,
@@ -555,10 +544,6 @@ export function installSubmissionTools(
           ).submitPrepared(
             {
               manifest: globalThis.structuredClone(row.prepared.manifest),
-              localizedTags: globalThis.structuredClone(
-                row.prepared.localizedTags,
-              ),
-              usage: globalThis.structuredClone(row.prepared.usage),
               archive: Buffer.from(row.prepared.archive),
               ...operation,
             },
@@ -651,7 +636,7 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_prepare',
                 description:
-                  '预检当前会话工作目录内的 DSH 插件或技能，返回短期送审句柄及完整摘要（含是否命中已有资源升级）。提交人身份由平台根据登录认证自动记录，无需也不应填写作者字段。/ Preflight a plugin or skill directory relative to this session and return a short-lived handle and summary. Author identity is resolved automatically by the platform.',
+                  '预检当前会话工作目录内的 DSH 插件或技能，返回短期送审句柄及完整摘要（含是否命中已有资源升级）。从资源根目录 auriga-resource.json 读取双语标签和使用说明。平台自动记录提交人。/ Preflight a plugin or skill directory and read bilingual tags and usage from its root auriga-resource.json. The platform records the author.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -671,17 +656,9 @@ export function installSubmissionTools(
                         '资源元数据。作者身份由平台认证信息自动填充，请勿填写 author。',
                       properties: {
                         ...metadataFields,
-                        tags,
-                        usage,
                         permissions: permissionsSchema,
                       },
-                      required: [
-                        'displayName',
-                        'description',
-                        'tags',
-                        'usage',
-                        'permissions',
-                      ],
+                      required: ['displayName', 'description', 'permissions'],
                       additionalProperties: false,
                     },
                   },

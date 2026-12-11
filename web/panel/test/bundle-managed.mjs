@@ -186,7 +186,7 @@ try {
     calls.map((call) => call.url.pathname + call.url.search),
     [
       // Default market filter is "all" (no kind=).
-      `${base}/packages?marketMetadata=true&limit=12&page=1`,
+      `${base}/packages?limit=12&page=1`,
       `${base}/installations`,
       `${base}/packages/${packageId}/versions/${versionId}`,
     ],

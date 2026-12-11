@@ -78,9 +78,12 @@ function facts(pack: ResourcePackage): [string, string | number][] {
 const names = ref<Record<string, string>>({});
 const selected = ref<ResourcePackage>();
 const latest = ref<ResourceVersion>();
-const usage = computed(() =>
-  pickResourceText(latest.value?.usage, locale.value),
-);
+const usage = computed(() => {
+  const manifest = latest.value?.manifest;
+  return manifest?.kind === 'skill' || manifest?.kind === 'plugin'
+    ? pickResourceText(manifest.usage, locale.value)
+    : '';
+});
 const pluginPermissions = computed(() => {
   const manifest = latest.value?.manifest;
   if (manifest?.kind !== 'plugin') return undefined;

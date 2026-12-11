@@ -47,6 +47,18 @@ test('private lifecycle preserves attachments, stays out of shared roots, and fr
   await mkdir(asset);
   await writeFile(join(asset, 'note.md'), 'private attachment');
   let row = await store.read('example', true);
+  await assert.rejects(
+    store.change({ ...row, action: 'freeze' }),
+    /auriga-resource\.json/,
+  );
+  await writeFile(
+    join(home, 'skills/example/auriga-resource.json'),
+    JSON.stringify({
+      localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
+      usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
+    }),
+  );
+  row = await store.read('example', true);
   const frozen = await store.change({ ...row, action: 'freeze' });
   const snapshotPath = join(
     home,

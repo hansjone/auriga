@@ -87,9 +87,7 @@ export async function resourceRequest(runtime, path, options = {}) {
       key === 'page' &&
       /^[1-9]\d*$/.test(value) &&
       Number.isSafeInteger(Number(value));
-    if (key === 'marketMetadata' && (value === 'true' || value === 'false'))
-      input[key] = value === 'true';
-    else input[key] = key === 'limit' || numericPage ? Number(value) : value;
+    input[key] = key === 'limit' || numericPage ? Number(value) : value;
   }
   const headers = Object.fromEntries(new Headers(options.headers).entries());
   const safe = /** @type {Record<string,string>} */ ({});

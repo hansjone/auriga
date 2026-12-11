@@ -139,6 +139,75 @@ async function render(
 const desktopOwner = { ownerId: id(3), tenantId: id(1) };
 const availableInventory = { plugins: 'available', skills: 'available' };
 
+it.each([false, true])(
+  'publishes a frozen private skill without manual bilingual fields (update: %s)',
+  async (update) => {
+    const f = fixture('skill');
+    const snapshotId = id(10);
+    const writes: unknown[] = [];
+    const native = {
+      localInventory: availableInventory,
+      localResources: [
+        {
+          id: 'skill:example',
+          name: 'example',
+          kind: 'skill',
+          state: 'installed',
+          provider: 'private',
+        },
+      ],
+    };
+    const settings = vi.fn(async (path: string, init?: RequestInit) => {
+      expect(path).toBe('/auriga/settings/skills');
+      const input = JSON.parse(String(init?.body));
+      return input.action === 'read'
+        ? json({ revision: 'current' })
+        : json({ snapshotId, revision: 'current' });
+    });
+    vi.stubGlobal('fetch', settings);
+    const w = await render(
+      'skill',
+      async (path, init) => {
+        if (path === 'catalog/local-inventory') return json(native);
+        if (path === 'catalog/installations')
+          return json({ identity: desktopOwner, items: [], ...native });
+        if (path === 'catalog/submission-targets')
+          return json({
+            items: update ? [{ id: f.pack.id, name: 'example' }] : [],
+          });
+        if (path === 'catalog/submissions') {
+          writes.push(JSON.parse(String(init?.body)));
+          return json({ state: 'pending_review' });
+        }
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Publish');
+    expect(settings).toHaveBeenCalledTimes(2);
+    expect(w.findAll('.resource-private-submit input')).toHaveLength(4);
+    expect(w.find('.resource-private-submit textarea').exists()).toBe(false);
+    await w.get('input[placeholder="Team / Name"]').setValue('Author');
+    await w
+      .get('input[placeholder="Describe purpose and changes"]')
+      .setValue('Review');
+    await click(w, 'Submit for review');
+    expect(writes).toEqual([
+      {
+        snapshotId,
+        version: '1.0.0',
+        license: 'MIT',
+        author: 'Author',
+        reason: 'Review',
+        permissions: { tools: [], outboundHosts: [], dataAccess: [] },
+        key: expect.any(String),
+        ...(update ? { packageId: f.pack.id } : {}),
+      },
+    ]);
+  },
+);
+
 it.each(['card', 'detail'])(
   'opens same-name private skill confirmation from the market %s',
   async (surface) => {
@@ -446,7 +515,7 @@ it('refreshes My resources independently after visiting the market and can retur
   expect(paths.sort()).toEqual([
     'catalog/installations',
     'catalog/local-inventory',
-    `catalog/packages/${f.pack.id}/versions/${f.version.id}?marketMetadata=true`,
+    `catalog/packages/${f.pack.id}/versions/${f.version.id}`,
   ]);
   expect(w.text()).toContain(f.pack.name);
   marketDown = false;
@@ -825,7 +894,9 @@ it.each(['plugin', 'skill'] as const)(
         });
       }
       if (path.includes('/versions?'))
-        return json({ items: [{ ...f.version, usage }] });
+        return json({
+          items: [{ ...f.version, manifest: { ...f.version.manifest, usage } }],
+        });
       return f.fetch(path, init);
     });
     const w = await render(kind, fetch);
