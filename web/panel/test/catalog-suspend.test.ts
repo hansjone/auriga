@@ -96,7 +96,7 @@ it('a scope suspended before panel creation cannot start a late prefetch', async
 
 it('prefetched market stays visible during a single expired-page revalidation', async () => {
   vi.useFakeTimers();
-  const query = { page: 1, pageSize: 12, search: '', sort: '' as const };
+  const query = { page: 1, pageSize: 48, search: '', sort: '' as const };
   let reads = 0;
   let release: (() => void) | undefined;
   const catalog = new DesktopCatalog(

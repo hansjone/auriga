@@ -6,7 +6,8 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "test:phase1": "node --test phase1/*.test.mjs"
+    "test:phase1": "node --test phase1/*.test.mjs",
+    "test:resource-grid": "node --test panel/resource-grid.test.mjs"
   },
   "devDependencies": {
     "playwright": "1.56.1"
