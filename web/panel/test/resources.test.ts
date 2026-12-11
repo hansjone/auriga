@@ -3900,6 +3900,18 @@ for (const kind of ['plugin', 'skill'] as const)
       await click(w, 'Refresh');
       expect(w.text()).toContain('Paged ' + kind + ' 13');
       expect(w.text()).toContain('13–13 of 13');
+
+      const pageSize = 'select[aria-label="Page size"]';
+      w.get(pageSize).element.value = '24';
+      await w.get(pageSize).trigger('change');
+      await flushPromises();
+      expect(w.get('.cards').element.getAttribute('data-page-size')).toBe('24');
+      expect(w.findAll('.resource-card')).toHaveLength(13);
+      w.get(pageSize).element.value = '12';
+      await w.get(pageSize).trigger('change');
+      await flushPromises();
+      expect(w.get('.cards').element.getAttribute('data-page-size')).toBe('12');
+      expect(w.findAll('.resource-card')).toHaveLength(12);
     });
     it('refuses the wrong kind returned by the server', async () => {
       const f = fixture(kind === 'plugin' ? 'skill' : 'plugin');
