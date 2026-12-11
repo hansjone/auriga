@@ -23,7 +23,7 @@ const file = (path: string, text: string) => {
   Object.defineProperty(f, 'webkitRelativePath', { value: path });
   return f;
 };
-const marketMetadata = {
+const marketFields = {
   localizedTags: { en: ['Example'], 'zh-CN': ['示例'] },
   usage: { en: 'Run the check.', 'zh-CN': '执行检查。' },
 };
@@ -38,6 +38,7 @@ const manifest = (
   name: 'sample',
   version: '1.0.0',
   description: 'Sample',
+  ...marketFields,
   author: { displayName: 'Author' },
   license: 'MIT',
   permissions: { tools: [], outboundHosts: [], dataAccess: [] },
@@ -88,7 +89,7 @@ it('freezes a folder snapshot and writes the actual packed digest into a new man
     ),
   ]);
   const template = file('auriga-resource.json', JSON.stringify(manifest()));
-  const prepared = await prepareFolderUpload(template, payload, marketMetadata);
+  const prepared = await prepareFolderUpload(template, payload);
   const actual =
     'sha256:' +
     Buffer.from(
@@ -209,7 +210,7 @@ it('derives exact manifest hash and rejects mismatched artifact bytes and npm ex
     'auriga-resource.json',
     JSON.stringify(manifest('plugin', hash), null, 2),
   );
-  const prepared = await prepareUpload(raw, [bytes], 'plugin', marketMetadata);
+  const prepared = await prepareUpload(raw, [bytes], 'plugin');
   expect(prepared.manifest.kind).toBe('plugin');
   expect(prepared.metadata.expectedDigest).toBe(
     'sha256:' +
@@ -218,12 +219,10 @@ it('derives exact manifest hash and rejects mismatched artifact bytes and npm ex
       ).toString('hex'),
   );
   await expect(
-    prepareUpload(raw, [file('payload.tgz', 'no')], 'plugin', marketMetadata),
+    prepareUpload(raw, [file('payload.tgz', 'no')], 'plugin'),
   ).rejects.toThrow();
   await expect(
-    prepareUpload(raw, [file('payload.gz', 'ok')], 'plugin', marketMetadata),
+    prepareUpload(raw, [file('payload.gz', 'ok')], 'plugin'),
   ).rejects.toThrow();
-  await expect(
-    prepareUpload(raw, [bytes], 'skill', marketMetadata),
-  ).rejects.toThrow();
+  await expect(prepareUpload(raw, [bytes], 'skill')).rejects.toThrow();
 });

@@ -50,13 +50,13 @@ export const resourceCatalogApi = {
     includeArchived = false,
   ) =>
     apiClient.get<S['UnifiedPackagePage']>(
-      `${base}?${query(cursor, kind, limit, includeArchived)}&marketMetadata=true`,
+      `${base}?${query(cursor, kind, limit, includeArchived)}`,
       {
         cache: 'no-store',
       },
     ),
   get: (p: string): ReadResult<CatalogPackage> =>
-    readResource<CatalogPackage>(`${base}/${id(p)}?marketMetadata=true`),
+    readResource<CatalogPackage>(`${base}/${id(p)}`),
   updatePackage: (
     p: string,
     body: CatalogPackagePatch,
@@ -94,7 +94,7 @@ export const resourceCatalogApi = {
       { cache: 'no-store' },
     ),
   version: (p: string, v: string): ReadResult<CatalogVersion> =>
-    readResource<CatalogVersion>(path(p, v) + '?marketMetadata=true'),
+    readResource<CatalogVersion>(path(p, v)),
   reviews: (cursor?: string, kind?: CatalogKind, limit = 50) =>
     apiClient.get<S['UnifiedReviewPage']>(
       `${admin}/review?${query(cursor, kind, limit)}`,

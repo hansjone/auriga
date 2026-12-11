@@ -60,7 +60,7 @@ function finalizeWithMetadata(
   source: Parameters<typeof finalizeResourceUpload>[0],
   manifest = source.manifest,
 ) {
-  return finalizeResourceUpload(source, manifest, localizedMetadata);
+  return finalizeResourceUpload(source, { ...manifest, ...localizedMetadata });
 }
 it('requires usage instructions and distinct tags in both languages for new uploads', async () => {
   const source = await parseResourceSource([plugin()], 'plugin', 'Current');
@@ -68,21 +68,23 @@ it('requires usage instructions and distinct tags in both languages for new uplo
     code: 'tagsInvalid',
   });
   await expect(
-    finalizeResourceUpload(source, source.manifest, {
+    finalizeResourceUpload(source, {
+      ...source.manifest,
       ...localizedMetadata,
       usage: { en: 'Run the check.', 'zh-CN': '' },
     }),
   ).rejects.toMatchObject({ code: 'usageInvalid' });
   await expect(
-    finalizeResourceUpload(source, source.manifest, {
+    finalizeResourceUpload(source, {
+      ...source.manifest,
       ...localizedMetadata,
       localizedTags: { en: ['Example'], 'zh-CN': ['示例', '示例'] },
     }),
   ).rejects.toMatchObject({ code: 'tagsInvalid' });
   const ready = await finalizeWithMetadata(source);
-  expect(ready.metadata).toMatchObject(localizedMetadata);
-  expect(ready.manifest).not.toHaveProperty('usage');
-  expect(ready.manifest).not.toHaveProperty('localizedTags');
+  expect(ready.manifest).toMatchObject(localizedMetadata);
+  expect(ready.metadata).not.toHaveProperty('usage');
+  expect(ready.metadata).not.toHaveProperty('localizedTags');
 });
 
 const pkg = {
@@ -100,6 +102,86 @@ const plugin = (p: Record<string, unknown> = pkg, extra = {}) =>
     'package/index.js': 'export default {}',
     ...extra,
   });
+it.each(['plugin', 'skill'] as const)(
+  'uses the original single %s manifest, including both languages',
+  async (kind) => {
+    const skill = folderFile(
+      'SKILL.md',
+      '---\nname: sample\ndescription: Sample\n---\nBody',
+    );
+    const preview = await parseResourceSource(
+      kind === 'plugin' ? [plugin()] : [skill],
+      kind,
+      'Current',
+    );
+    const input = { ...preview.manifest, ...localizedMetadata };
+    const raw = JSON.stringify(input, null, 4) + '\n';
+    const manifest = new NodeFile(
+      [raw],
+      'auriga-resource.json',
+    ) as unknown as File;
+    const source = await parseResourceSource(
+      [preview.payload, manifest],
+      kind,
+      'Current',
+    );
+    expect(source.hasUploadManifest).toBe(true);
+    const ready = await finalizeResourceUpload(source);
+    expect(ready.manifest).toEqual(input);
+    expect(ready.file).toBe(manifest);
+    expect(await ready.file.text()).toBe(raw);
+    expect(ready.artifacts).toEqual([preview.payload]);
+    expect(Object.keys(ready.metadata).sort()).toEqual([
+      'expectedDigest',
+      'version',
+    ]);
+
+    const mismatched = new NodeFile(
+      [
+        JSON.stringify({
+          ...input,
+          artifacts: [
+            { ...input.artifacts[0], digest: 'sha256:' + 'a'.repeat(64) },
+          ],
+        }),
+      ],
+      'auriga-resource.json',
+    ) as unknown as File;
+    await expect(
+      parseResourceSource([preview.payload, mismatched], kind, 'Current'),
+    ).rejects.toMatchObject({ code: 'artifactMismatch' });
+  },
+);
+
+it('uses the root skill manifest to build the snapshot without packaging the manifest itself', async () => {
+  const skill = folderFile(
+    'SKILL.md',
+    '---\nname: sample\ndescription: Sample\n---\nBody',
+  );
+  const preview = await parseResourceSource([skill], 'skill', 'Current');
+  const source = await parseResourceSource(
+    [
+      skill,
+      folderFile(
+        'auriga-resource.json',
+        JSON.stringify({
+          ...preview.manifest,
+          ...localizedMetadata,
+          artifacts: [],
+        }),
+      ),
+    ],
+    'skill',
+    'Current',
+  );
+  const ready = await finalizeResourceUpload(source);
+  expect(ready.manifest).toMatchObject(localizedMetadata);
+  const entries = tarText(
+    gunzipSync(new Uint8Array(await ready.artifacts[0]!.arrayBuffer())),
+  );
+  expect(entries.map((entry) => entry.path)).toEqual(['SKILL.md']);
+});
+
 it('reads plugin npm metadata and generates exact artifact and manifest hashes', async () => {
   const source = await parseResourceSource([plugin()], 'plugin', 'Current');
   expect(source.manifest).toMatchObject({

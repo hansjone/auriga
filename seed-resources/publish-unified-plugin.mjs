@@ -30,6 +30,13 @@ async function verifySeed(payload, rawManifest) {
   const manifest = parseStrictJson(rawManifest, true);
   if (!schemaValid('package', 'PluginManifest', manifest))
     throw new Error('Invalid plugin manifest');
+  if (
+    !schemaValid('package', 'BilingualTags', manifest.localizedTags) ||
+    !schemaValid('package', 'BilingualUsage', manifest.usage)
+  )
+    throw new Error(
+      'Plugin manifest requires bilingual localizedTags and usage',
+    );
   if (!manifest.permissions.outboundHosts.every(validCatalogHost))
     throw new Error(
       'Plugin manifest outboundHosts must contain lowercase DNS names or valid numeric IP addresses',
@@ -120,25 +127,15 @@ export async function publishPlugin(
   payload,
   rawManifest,
   tokens,
-  marketMetadata,
   send = globalThis.fetch,
 ) {
   const manifest = await verifySeed(payload, rawManifest);
   origin = domainOrigin(origin);
-  if (
-    !schemaValid('package', 'BilingualTags', marketMetadata?.localizedTags) ||
-    !schemaValid('package', 'BilingualUsage', marketMetadata?.usage)
-  )
-    throw new Error(
-      'Publishing requires bilingual localizedTags and usage in the .market.json sidecar',
-    );
   await checkAdminEntry(origin, tokens.publisher, send);
   const manifestDigest = digest(rawManifest);
   const versionMetadata = {
     version: manifest.version,
     expectedDigest: manifestDigest,
-    localizedTags: marketMetadata.localizedTags,
-    usage: marketMetadata.usage,
   };
   async function call(path, token, body, etag, multipart = false) {
     const headers = {
@@ -268,14 +265,8 @@ async function main() {
   );
   if (Object.values(tokens).some((token) => !token))
     throw new Error('All four AURIGA_SEED_*_TOKEN variables are required');
-  const marketMetadata = parseStrictJson(
-    await readFile(manifestPath + '.market.json'),
-    true,
-  );
   console.log(
-    JSON.stringify(
-      await publishPlugin(origin, payload, rawManifest, tokens, marketMetadata),
-    ),
+    JSON.stringify(await publishPlugin(origin, payload, rawManifest, tokens)),
   );
 }
 

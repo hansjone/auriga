@@ -24,6 +24,8 @@ plugin段含packageName、dshVersionRange。skill段含entry=SKILL.md、contentP
 
 JSON Schema草案在 `contracts/resource/package.schema.json`，根引用Manifest，定义PluginManifest、SkillManifest、OnlineManifest、OfflineManifest、GitManifest及Envelope。OpenAPI的UnifiedManifest与UnifiedEnvelope引用这一来源。
 
+首次上传和更新插件或 Skill 时，同一份清单须含中英文标签 `localizedTags` 和使用说明 `usage`。市场从版本清单读取这些内容。
+
 ### 哈希与独立签名
 
 清单放在被引用制品之外，防止自引用哈希。新UnifiedVersion.digest是清单原始UTF-8字节SHA-256，每个artifact.digest是制品全部原始字节SHA-256。signature字段为 `{ "mode": "detached", "algorithm": "Ed25519" }`，实际kid/value存独立发行声明。服务端保留原字节用于下载与重签，JSON键重排、文本换行和重打归档都会改变摘要。
