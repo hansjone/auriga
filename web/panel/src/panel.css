@@ -434,9 +434,10 @@ input:focus-visible {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, min(100%, 310px));
   grid-auto-rows: max-content;
   gap: 14px;
+  justify-content: start;
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
@@ -448,16 +449,6 @@ input:focus-visible {
 }
 .cards > .notice {
   grid-column: 1 / -1;
-}
-@container (width < 730px) {
-  .cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@container (width < 470px) {
-  .cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .card {
   padding: 16px 18px;
