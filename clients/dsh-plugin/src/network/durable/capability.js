@@ -7,10 +7,12 @@ import { registerDirectoryTool } from '../tools/directory.js';
 import { createDurableOutbox } from './outbox.js';
 import { createDurableInbox } from './inbox.js';
 import { createMailboxClient } from './client.js';
-import { formatAddress } from '../host/address.js';
+import { createContactReceiver, createContactRoutes } from './contact.js';
+import { formatAddress, isUint64String } from '../host/address.js';
 import { decodeJson } from '../session/frames.js';
 import { canonicalize } from '../trust/jcs.js';
 import { sourceObservationDeadline } from '../source-control/frames.js';
+import { logEvent } from '../../observability/index.js';
 import {
   observeTool,
   sourceEvent,
@@ -20,13 +22,15 @@ import {
 
 /** Small default-device capability; all identities come from native execution,
  * typed-local bindings and the verified source controller, never tool input.
- * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,prepared:import('../runtime-types.js').PreparedConnection,source:ReturnType<typeof import('../source-control/controller.js').createSourceControl>,ensureSession?:(execution:any)=>Promise<{status:string}|undefined>,transport:import('../session/memory-pipe.js').TransportLike,ready:any,trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,signal:AbortSignal,assertCurrent:()=>void,now:()=>number}} options */
+ * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,prepared:import('../runtime-types.js').PreparedConnection,source:ReturnType<typeof import('../source-control/controller.js').createSourceControl>,networkPreferences?:import('../runtime-types.js').FullRuntimeOptions['networkPreferences'],registerLocal?:Parameters<typeof createContactReceiver>[0]['registerLocal'],ensureSession?:(execution:any)=>Promise<{status:string}|undefined>,transport:import('../session/memory-pipe.js').TransportLike,ready:any,trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,signal:AbortSignal,assertCurrent:()=>void,now:()=>number}} options */
 export function createDeviceMessaging(options) {
   const {
     ctx,
     ledger,
     prepared,
     source,
+    networkPreferences,
+    registerLocal,
     ensureSession,
     transport,
     ready,
@@ -53,8 +57,11 @@ export function createDeviceMessaging(options) {
     work.add(task);
     void task
       .catch((error) => {
-        reason =
+        const failure =
           error instanceof Error ? error.message.split(':')[0] : 'unavailable';
+        if (failure !== reason && !closed)
+          logEvent('WARN', 'Message mailbox operation paused', {}, error);
+        reason = failure;
       })
       .finally(() => work.delete(task));
   }
@@ -63,6 +70,73 @@ export function createDeviceMessaging(options) {
     identity: ledger.identity,
     assertCurrent: current,
   });
+  /** @type {{enabled:boolean|null,state_version:string,preference_revision?:string}|undefined} */
+  let receivePolicy;
+  const canReceive = async () => {
+    const settings = await networkPreferences?.();
+    return (
+      settings?.receiveMessages === true &&
+      receivePolicy?.enabled === true &&
+      receivePolicy.preference_revision === settings.receiveRevision
+    );
+  };
+  const contactRoutes = networkPreferences
+    ? createContactRoutes({
+        ledger,
+        client,
+        bootId: ready.bootId,
+        current,
+        now,
+      })
+    : undefined;
+  async function syncReceivePolicy() {
+    if (!networkPreferences) return;
+    const { receiveMessages: enabled, receiveRevision } =
+      await networkPreferences();
+    current();
+    const matches = (/** @type {any} */ policy) =>
+      policy?.enabled === enabled &&
+      policy.preference_revision === receiveRevision;
+    if (matches(receivePolicy)) return;
+    const frame = { scope: 'node', boot_id: ready.bootId };
+    try {
+      const observed =
+        receivePolicy ??
+        (await client.request(
+          client.frame('receive_set', frame),
+          'receive_set_result',
+        ));
+      if (
+        observed.scope !== 'node' ||
+        !isUint64String(observed.state_version) ||
+        observed.state_version === '0'
+      )
+        throw new Error('invalid node receive policy');
+      const applied = matches(observed)
+        ? observed
+        : await client.request(
+            client.frame('receive_set', {
+              ...frame,
+              enabled,
+              expected_version: observed.state_version,
+              preference_revision: receiveRevision,
+            }),
+            'receive_set_result',
+          );
+      current();
+      if (
+        applied.scope !== 'node' ||
+        !matches(applied) ||
+        !isUint64String(applied.state_version) ||
+        applied.state_version === '0'
+      )
+        throw new Error('invalid node receive policy');
+      receivePolicy = applied;
+    } catch (error) {
+      receivePolicy = undefined;
+      throw error;
+    }
+  }
   const outbox = createDurableOutbox({
     ledger,
     submit: async (request, active, hostSessionId) => {
@@ -78,8 +152,8 @@ export function createDeviceMessaging(options) {
     if (closed || pulling || !inbox) return;
     pulling = true;
     track(
-      inbox
-        .pull()
+      syncReceivePolicy()
+        .then(() => inbox?.pull())
         .then(() => {
           reason = 'ready';
         })
@@ -104,6 +178,24 @@ export function createDeviceMessaging(options) {
         ...options,
         host,
         client,
+        canReceive: networkPreferences ? canReceive : undefined,
+        receiveVersion: networkPreferences
+          ? () => receivePolicy?.state_version
+          : undefined,
+        openContact:
+          networkPreferences && registerLocal
+            ? createContactReceiver({
+                ctx,
+                ledger,
+                host,
+                client,
+                registerLocal,
+                preferences: networkPreferences,
+                canReceive,
+                bootId: ready.bootId,
+                current,
+              })
+            : undefined,
         assertCurrent: current,
       });
       if (prepared.listSystems)
@@ -113,24 +205,32 @@ export function createDeviceMessaging(options) {
           current,
           list: prepared.listSystems,
         });
+      const ensureSource =
+        ensureSession &&
+        (async (/** @type {any} */ execution) => {
+          const native = registrationSession(ctx, execution);
+          const state = ledger.peek();
+          const existing = Object.values(state.bindings).find(
+            (binding) => binding.hostSessionId === native.id,
+          );
+          if (existing) {
+            if (
+              contactRoutes &&
+              existing.contactId &&
+              !state.sourceControl?.entries[existing.local]?.head
+            )
+              await source.establish(existing.local);
+            return;
+          }
+          const registration = await ensureSession(execution);
+          if (registration?.status !== 'registered')
+            throw new Error('network.local_registration_required');
+          current();
+          native.check();
+        });
       const tool = createAgentSendTool({
         ledger,
-        ensureSource:
-          ensureSession &&
-          (async (execution) => {
-            const native = registrationSession(ctx, execution);
-            if (
-              Object.values(ledger.peek().bindings).some(
-                (binding) => binding.hostSessionId === native.id,
-              )
-            )
-              return;
-            const registration = await ensureSession(execution);
-            if (registration?.status !== 'registered')
-              throw new Error('network.local_registration_required');
-            current();
-            native.check();
-          }),
+        ensureSource,
         localAddress: (local) => ({
           version: 1,
           realm: ledger.identity.realm,
@@ -194,14 +294,19 @@ export function createDeviceMessaging(options) {
             address,
             senderKind: 'agent',
             sendAllowed: true,
+            firstContactAllowed: contactRoutes !== undefined,
             expiresAt,
           };
         },
         // The HTTPS server resolves and authorizes the actual registration.
-        // The client accepts only the ordinary-session address form here.
+        // A system address can only request the authorized conversation handshake.
         resolveTarget: (target) =>
-          target.node !== '0' && target.local !== '0'
-            ? { version: 1, ...target, type: 'session' }
+          target.node !== '0' && (target.local !== '0' || contactRoutes)
+            ? {
+                version: 1,
+                ...target,
+                type: target.local === '0' ? 'system' : 'session',
+              }
             : null,
         releaseResult: async () => {},
         rateLimit: { messages: 60, localMessages: 30, windowMs: 60000 },
@@ -210,7 +315,7 @@ export function createDeviceMessaging(options) {
       unregister = ctx.tools.register({
         name: 'auriga_send_message',
         description:
-          'Send text to an online Auriga DSH session that explicitly enabled receiving. A submitted result is not a host delivery receipt.',
+          'Send text to an Auriga system or session address. A system address opens or continues a conversation. Set newConversation only when asked to start a separate conversation. For replies, use the verified reply address and thread from the incoming message.',
         parameters: {
           type: 'object',
           properties: {
@@ -225,6 +330,7 @@ export function createDeviceMessaging(options) {
               additionalProperties: false,
             },
             thread: { type: 'string' },
+            newConversation: { type: 'boolean' },
           },
           required: ['target', 'body'],
           additionalProperties: false,
@@ -248,22 +354,64 @@ export function createDeviceMessaging(options) {
         execute(/** @type {unknown} */ input, /** @type {any} */ execution) {
           return observeTool(async () => {
             let outboxStarted = false;
+            let preparingContact = false;
             try {
               sourceStage('execution_generation');
               current();
               sourceStage('execution_native_registration');
               const n = registrationSession(ctx, execution);
-              const request = await tool.prepare(input, execution);
+              const { newConversation, ...message } = /** @type {any} */ (
+                input ?? {}
+              );
+              if (
+                newConversation !== undefined &&
+                typeof newConversation !== 'boolean'
+              )
+                return { status: 'error', code: 'network.protocol_error' };
+              if (contactRoutes) await ensureSource?.(execution);
+              let request = await tool.prepare(message, execution);
               sourceStage('execution_fence');
               current();
               n.check();
               execution.signal?.throwIfAborted();
-              if (request.kind !== 'message' || request.to.type !== 'session')
-                throw new Error('network.protocol_error');
               const b = Object.values(ledger.peek().bindings).find(
                 (v) => v.hostSessionId === n.id,
               );
               if (!b) throw new Error('network.local_registration_required');
+              const checkSource = () => {
+                current();
+                n.check();
+                const latest = ledger.peek();
+                if (
+                  latest.bindings[b.local]?.bindingId !== b.bindingId ||
+                  latest.sourceControl?.entries[b.local]?.stopped
+                )
+                  throw new Error('network.unauthorized');
+              };
+              if (request.kind === 'first_contact' && contactRoutes) {
+                if (message.thread !== undefined)
+                  return { status: 'error', code: 'network.protocol_error' };
+                preparingContact = true;
+                const route = await contactRoutes.resolve(
+                  request,
+                  b.bindingId,
+                  newConversation === true,
+                  execution.signal,
+                  (contact) =>
+                    outbox.send(
+                      { ...contact, dispatch_mode: 'atomic' },
+                      b.bindingId,
+                      execution.signal,
+                      checkSource,
+                    ),
+                );
+                request = await tool.prepare(
+                  { ...message, ...route },
+                  execution,
+                );
+              }
+              if (request.kind !== 'message' || request.to.type !== 'session')
+                throw new Error('network.protocol_error');
               const semantic = (
                 /** @type {import('../../generated/network/SubmitRequest.js').SubmitRequest} */ value,
               ) =>
@@ -280,26 +428,19 @@ export function createDeviceMessaging(options) {
               ).filter(
                 (value) =>
                   !value.result &&
+                  !value.failure &&
                   value.bindingId === b.bindingId &&
                   semantic(value.request) === semantic(request),
               );
               if (pending.length > 1) throw new Error('network.conflict');
               sourceStage('outbox');
               outboxStarted = true;
+              preparingContact = false;
               const result = await outbox.send(
                 pending[0]?.request ?? { ...request, dispatch_mode: 'atomic' },
                 b.bindingId,
                 execution.signal,
-                () => {
-                  current();
-                  n.check();
-                  const latest = ledger.peek();
-                  if (
-                    latest.bindings[b.local]?.bindingId !== b.bindingId ||
-                    latest.sourceControl?.entries[b.local]?.stopped
-                  )
-                    throw new Error('network.unauthorized');
-                },
+                checkSource,
               );
               current();
               n.check();
@@ -310,10 +451,21 @@ export function createDeviceMessaging(options) {
                 { outbox: outboxStarted ? 'started' : 'not_started' },
                 error,
               );
+              const detail =
+                /** @type {{code?:string,retryable?:boolean}|null} */ (error);
+              const code =
+                detail?.code ??
+                (preparingContact
+                  ? 'network.contact_pending'
+                  : 'network.outcome_unknown');
               return {
                 status: 'error',
-                code:
-                  /** @type {any} */ (error)?.code ?? 'network.outcome_unknown',
+                code,
+                ...(detail?.retryable === true ||
+                (code === 'network.contact_pending' &&
+                  !execution.signal?.aborted)
+                  ? { retryable: true }
+                  : {}),
               };
             }
           });
@@ -345,6 +497,12 @@ export function createDeviceMessaging(options) {
           }),
         })),
         reason,
+        ...(networkPreferences
+          ? {
+              receivePreferenceRevision:
+                receivePolicy?.preference_revision ?? null,
+            }
+          : {}),
         failures: inbox.failures(),
       };
     },
@@ -353,6 +511,7 @@ export function createDeviceMessaging(options) {
     async setReceive(input) {
       current();
       if (
+        networkPreferences ||
         !inbox ||
         !input ||
         Object.keys(input).sort().join(',') !== 'enabled,local' ||

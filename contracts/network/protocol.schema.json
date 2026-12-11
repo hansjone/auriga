@@ -1521,6 +1521,77 @@
         }
       }
     },
+    "ContactRoute": {
+      "type": "object",
+      "properties": {
+        "app_version": { "$ref": "#/$defs/AppVersion" },
+        "type": { "const": "contact_route" },
+        "request_id": { "$ref": "#/$defs/Id" },
+        "epoch": { "$ref": "#/$defs/P64" },
+        "boot_id": { "$ref": "#/$defs/Id" },
+        "contact_id": { "$ref": "#/$defs/Id" },
+        "producer_epoch": { "$ref": "#/$defs/P64" },
+        "producer_key": { "$ref": "#/$defs/Id" },
+        "response_deadline": { "$ref": "#/$defs/Time" },
+        "source_binding": { "$ref": "#/$defs/Id" }
+      },
+      "required": [
+        "app_version",
+        "type",
+        "request_id",
+        "epoch",
+        "boot_id",
+        "source_binding"
+      ],
+      "oneOf": [
+        {
+          "required": ["contact_id"],
+          "properties": {
+            "contact_id": true,
+            "producer_epoch": false,
+            "producer_key": false,
+            "response_deadline": false
+          }
+        },
+        {
+          "required": ["producer_epoch", "producer_key", "response_deadline"],
+          "properties": {
+            "contact_id": false,
+            "producer_epoch": true,
+            "producer_key": true,
+            "response_deadline": true
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "ContactRouteResult": {
+      "type": "object",
+      "properties": {
+        "app_version": { "$ref": "#/$defs/AppVersion" },
+        "type": { "const": "contact_route_result" },
+        "request_id": { "$ref": "#/$defs/Id" },
+        "contact_id": { "$ref": "#/$defs/Id" },
+        "thread_id": { "$ref": "#/$defs/Id" },
+        "assigned_address": {
+          "anyOf": [
+            { "$ref": "address.schema.json#/$defs/SessionAddress" },
+            { "type": "null" }
+          ]
+        },
+        "server_auth": { "$ref": "#/$defs/ServerAuth" }
+      },
+      "required": [
+        "app_version",
+        "type",
+        "request_id",
+        "contact_id",
+        "thread_id",
+        "assigned_address",
+        "server_auth"
+      ],
+      "additionalProperties": false
+    },
     "LocalRegister": {
       "type": "object",
       "properties": {
@@ -1999,6 +2070,9 @@
           "$ref": "#/$defs/ContactAssign"
         },
         {
+          "$ref": "#/$defs/ContactRoute"
+        },
+        {
           "$ref": "#/$defs/LocalRegister"
         },
         {
@@ -2043,6 +2117,9 @@
         },
         {
           "$ref": "#/$defs/AssignResult"
+        },
+        {
+          "$ref": "#/$defs/ContactRouteResult"
         },
         {
           "$ref": "#/$defs/RegisterResult"
@@ -2103,6 +2180,12 @@
         "boot_id": {
           "$ref": "#/$defs/Id"
         },
+        "scope": {
+          "const": "node"
+        },
+        "preference_revision": {
+          "$ref": "#/$defs/Id"
+        },
         "registration": {
           "$ref": "source-control.schema.json#/$defs/Registration"
         },
@@ -2113,15 +2196,27 @@
           "$ref": "#/$defs/P64"
         }
       },
-      "required": [
-        "app_version",
-        "type",
-        "request_id",
-        "epoch",
-        "boot_id",
-        "registration",
-        "enabled",
-        "expected_version"
+      "required": ["app_version", "type", "request_id", "epoch", "boot_id"],
+      "dependentRequired": {
+        "enabled": ["expected_version"],
+        "expected_version": ["enabled"],
+        "preference_revision": ["enabled", "expected_version"]
+      },
+      "oneOf": [
+        {
+          "required": ["registration", "enabled", "expected_version"],
+          "properties": {
+            "scope": false,
+            "preference_revision": false,
+            "registration": true,
+            "enabled": true,
+            "expected_version": true
+          }
+        },
+        {
+          "required": ["scope"],
+          "properties": { "scope": true, "registration": false }
+        }
       ],
       "additionalProperties": false
     },
@@ -2140,8 +2235,14 @@
         "registration_id": {
           "$ref": "#/$defs/Id"
         },
+        "scope": {
+          "const": "node"
+        },
+        "preference_revision": {
+          "$ref": "#/$defs/Id"
+        },
         "enabled": {
-          "type": "boolean"
+          "type": ["boolean", "null"]
         },
         "state_version": {
           "$ref": "#/$defs/P64"
@@ -2154,10 +2255,24 @@
         "app_version",
         "type",
         "request_id",
-        "registration_id",
         "enabled",
         "state_version",
         "server_auth"
+      ],
+      "oneOf": [
+        {
+          "required": ["registration_id"],
+          "properties": {
+            "registration_id": true,
+            "enabled": { "type": "boolean" },
+            "preference_revision": false,
+            "scope": false
+          }
+        },
+        {
+          "required": ["scope"],
+          "properties": { "scope": true, "registration_id": false }
+        }
       ],
       "additionalProperties": false
     }

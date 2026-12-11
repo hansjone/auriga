@@ -252,7 +252,7 @@ export async function createHostPortOperations({
       const record = await inspect(id);
       return record ? validHeader(record.meta, id) : null;
     },
-    async createSession({ id, cwd, preset }) {
+    async createSession({ id, cwd, preset, beforeCreate }) {
       await ready('create');
       validId(id);
       if (
@@ -289,6 +289,7 @@ export async function createHostPortOperations({
           )
             throw incompatible();
           await ready('create');
+          if (beforeCreate) await beforeCreate();
           const result = await ctx.sessionController.create({
             sessionId: id,
             cwd,
@@ -353,6 +354,8 @@ export async function createHostPortOperations({
           // Resolve can attach a previously cold agent. Recheck pending evidence
           // after that transition before invoking the native scheduling API.
           if (await hasRequest(id, input.requestId)) return { accepted: true };
+          if (uncertain.size >= 1024) throw incompatible();
+          if (input.beforePrompt) await input.beforePrompt();
           const controller = new AbortController();
           /** @type {ReturnType<typeof setTimeout>|undefined} */
           let timeout;
@@ -365,7 +368,6 @@ export async function createHostPortOperations({
           });
           let result;
           try {
-            if (uncertain.size >= 1024) throw incompatible();
             uncertain.add(requestKey);
             result = await Promise.race([
               ctx.sessionController.prompt(

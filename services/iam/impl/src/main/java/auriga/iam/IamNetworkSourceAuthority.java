@@ -336,8 +336,18 @@ final class IamNetworkSourceAuthority {
                       && bodyBytes <= limits.get(NetworkAuthority.Limit.BODY_BYTES),
                   FORBIDDEN);
               var from = message.path("from");
-              for (var operation :
-                  List.of(NetworkAuthority.Operation.SEND, NetworkAuthority.Operation.RECEIVE)) {
+              var operations =
+                  IamNetworkDeliveryJson.automaticFirstContact(message)
+                      ? List.of(
+                          NetworkAuthority.Operation.SEND,
+                          NetworkAuthority.Operation.RECEIVE,
+                          NetworkAuthority.Operation.FIRST_CONTACT)
+                      : List.of(
+                          NetworkAuthority.Operation.SEND, NetworkAuthority.Operation.RECEIVE);
+              require(
+                  !sharedTarget || !operations.contains(NetworkAuthority.Operation.FIRST_CONTACT),
+                  FORBIDDEN);
+              for (var operation : operations) {
                 require(
                     sharedTarget
                         || network.permitsDelivery(

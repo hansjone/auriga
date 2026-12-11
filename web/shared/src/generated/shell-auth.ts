@@ -1304,7 +1304,12 @@ export interface components {
         | 'common.internal'
         | 'resource.digest_mismatch'
         | 'resource.signature_invalid'
-        | 'resource.storage_unavailable';
+        | 'resource.storage_unavailable'
+        | 'network.target_unavailable'
+        | 'network.contact_denied'
+        | 'network.quota_exceeded'
+        | 'network.unauthorized'
+        | 'network.protocol_error';
       error?: components['schemas']['ShellAuthBusinessError'];
     } & (unknown & unknown & unknown);
     /** @description 端口绑定控制页命令子集。skip_login只在未认证/认证中取消尝试并返回本地DSH，不调用logout，不撤销已有有效身份；已认证时拒绝冲突。 */
@@ -1336,7 +1341,12 @@ export interface components {
         | 'common.internal'
         | 'resource.digest_mismatch'
         | 'resource.signature_invalid'
-        | 'resource.storage_unavailable';
+        | 'resource.storage_unavailable'
+        | 'network.target_unavailable'
+        | 'network.contact_denied'
+        | 'network.quota_exceeded'
+        | 'network.unauthorized'
+        | 'network.protocol_error';
       upstreamStatus?: number;
       retryable: boolean;
       retryAfterSeconds?: number;

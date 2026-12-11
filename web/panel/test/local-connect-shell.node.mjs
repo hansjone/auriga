@@ -108,6 +108,18 @@ const localBoot = (connected) => ({
   fetchBase: null,
 });
 const testSystemAddress = 'aur1:1.a.0';
+const defaultConsentSnapshot = {
+  policyRevision: 1,
+  defaults: { conversation: 'ask_each', execution: 'ask_each' },
+  organization: {
+    available: true,
+    revision: 'org-1',
+    conversation: 'allow',
+    execution: 'allow',
+  },
+  rules: [],
+  pending: [],
+};
 
 test('desktop login prefetches after idle and replaces the scope on generation change or logout', async () => {
   let loggedIn = false;
@@ -707,26 +719,81 @@ for (const delayed of ['none', 'asset', 'status']) {
 }
 
 test('local connection state drives the real shell entry and system address settings', async () => {
-  for (const connected of [true, false]) {
-    const host = surfaceHost(async (url) =>
-      String(url).endsWith('/auriga/shell/status')
-        ? response(200, {
-            ...localBoot(connected),
-            configured: true,
-            loggedIn: true,
-            connected,
-            communication: connected ? 'ready' : 'idle',
-            platform: 'authenticated',
-            brokerAvailable: true,
-            network: {
+  for (const [connected, legacyConsent] of [
+    [true, false],
+    [false, false],
+    [true, true],
+  ]) {
+    let consentReads = 0;
+    const consentWrites = [];
+    let pending = [
+      {
+        request: { layer: 'conversation', requestId: 'old-contact' },
+        source: { realm: '2', node: '63', userId: 'alice' },
+        preview: '旧会话审批',
+      },
+      {
+        request: { layer: 'execution', requestId: 'old-tool' },
+        source: { realm: '2', node: '63', userId: 'alice' },
+        preview: '待批准的工具执行',
+      },
+    ];
+    const host = surfaceHost(
+      async (url) =>
+        String(url).endsWith('/auriga/shell/status')
+          ? response(200, {
+              ...localBoot(connected),
+              configured: true,
+              loggedIn: true,
               connected,
-              state: connected ? 'ready' : 'idle',
-              ...(connected ? { systemAddress: testSystemAddress } : {}),
-            },
-            csrf: 'local-csrf',
-            account: { subject: 'alice' },
-          })
-        : response(200, localBoot(connected)),
+              communication: connected ? 'ready' : 'idle',
+              platform: 'authenticated',
+              brokerAvailable: true,
+              network: {
+                connected,
+                state: connected ? 'ready' : 'idle',
+                ...(connected ? { systemAddress: testSystemAddress } : {}),
+              },
+              capabilities: { consent: legacyConsent },
+              csrf: 'local-csrf',
+              account: { subject: 'alice' },
+            })
+          : response(200, localBoot(connected)),
+      {
+        url: 'http://127.0.0.1:12345/',
+        async consentFetch(_url, init) {
+          if (init.method === 'POST') {
+            const write = JSON.parse(init.body);
+            consentWrites.push(write);
+            pending = pending.filter(
+              (item) => item.request.requestId !== write.requestId,
+            );
+            return response(200, { ok: true });
+          }
+          consentReads++;
+          return response(200, { ...defaultConsentSnapshot, pending });
+        },
+        async settingsFetch(url) {
+          if (String(url).endsWith('/view.js')) {
+            return {
+              text: async () =>
+                readFileSync(
+                  new URL(
+                    '../../../clients/dsh-plugin/src/settings/view.js',
+                    import.meta.url,
+                  ),
+                  'utf8',
+                ),
+            };
+          }
+          return response(
+            200,
+            String(url).endsWith('/network-preferences')
+              ? { revision: 1, preferences: { receiveMessages: false } }
+              : { platformOrigin: '', activeOrigin: '', deployment: 'cloud' },
+          );
+        },
+      },
     );
     try {
       const main = host.mount('main'),
@@ -751,11 +818,53 @@ test('local connection state drives the real shell entry and system address sett
       assert.doesNotMatch(settings.root.textContent, /本机端点|公有控制包/);
       assert.match(settings.root.textContent, /已收消息3/);
       assert.doesNotMatch(settings.root.textContent, /尚未配置总部连接/);
+      assert.equal(
+        settings.root.querySelectorAll(
+          '[role="switch"][aria-label="接收网络消息"]',
+        ).length,
+        1,
+      );
+      const consent = [...settings.root.querySelectorAll('button')].find(
+        (button) => button.textContent === '同意策略',
+      );
+      assert.equal(Boolean(consent), legacyConsent);
+      if (consent) {
+        consent.click();
+        await flush();
+        await flush();
+        assert.match(settings.root.textContent, /是否允许自动执行工具/);
+        assert.match(settings.root.textContent, /待批准的工具执行/);
+        assert.doesNotMatch(
+          settings.root.textContent,
+          /是否允许对方建立对话|旧会话审批/,
+        );
+        const allow = [...settings.root.querySelectorAll('button')].find(
+          (button) => button.textContent === '允许本次',
+        );
+        assert.ok(allow);
+        await allow.onclick();
+        assert.deepEqual(consentWrites, [
+          {
+            layer: 'execution',
+            requestId: 'old-tool',
+            choice: 'allow_once',
+            expectedRevision: 1,
+          },
+        ]);
+        assert.doesNotMatch(settings.root.textContent, /待批准的工具执行/);
+      }
       const tabs = [...main.root.querySelectorAll('.auriga-nav-item')];
       assert.deepEqual(
         tabs.map((tab) => tab.getAttribute('aria-label')),
         ['首页', '资源市场', '我的资源', 'Team 工具', '邮件', '主题', '设置'],
       );
+      const readsBeforeMail = consentReads;
+      tabs[4].click();
+      await flush();
+      await flush();
+      assert.match(main.root.textContent, /邮件收发待接入消息网络/);
+      assert.equal(main.root.querySelector('.auriga-consent'), null);
+      assert.equal(consentReads, readsBeforeMail);
       tabs[3].click();
       await flush();
       await flush();
@@ -894,17 +1003,9 @@ for (const consent of [false, undefined])
     },
   );
 
-test('consent children use independent hooks and the authenticated HTTP bridge without replacing the main panel', async () => {
+test('managed consent children use independent hooks and the authenticated HTTP bridge without replacing the main panel', async () => {
   let snapshot = {
-    policyRevision: 1,
-    defaults: { conversation: 'ask_each', execution: 'ask_each' },
-    organization: {
-      available: true,
-      revision: 'org-1',
-      conversation: 'allow',
-      execution: 'allow',
-    },
-    rules: [],
+    ...defaultConsentSnapshot,
     pending: [
       {
         request: { layer: 'conversation', requestId: 'contact-1' },
@@ -920,16 +1021,16 @@ test('consent children use independent hooks and the authenticated HTTP bridge w
         200,
         new URL(url).pathname.endsWith('/status')
           ? {
+              mode: 'managed',
               loggedIn: true,
               connected: true,
               account: { subject: 'alice' },
               capabilities: { consent: true },
               csrf: 'native-csrf',
             }
-          : localBoot(true),
+          : managedBoot(),
       ),
     {
-      url: 'http://127.0.0.1:12345/',
       async consentFetch(_url, init) {
         if (init.method === 'POST') {
           writes.push(init);
@@ -947,7 +1048,9 @@ test('consent children use independent hooks and the authenticated HTTP bridge w
     await flush();
     const panel = main.root.querySelector('auriga-team-panel');
     const context = panel.context;
-    main.root.querySelector('#auriga-tab-inbox')?.click();
+    const inboxTab = main.root.querySelector('#auriga-tab-inbox');
+    assert.ok(inboxTab);
+    inboxTab.click();
     await flush();
     const inbox = main.root.querySelector('.auriga-consent');
     assert.match(inbox.textContent, /<script>untrusted<\/script>/);
@@ -993,6 +1096,54 @@ test('consent children use independent hooks and the authenticated HTTP bridge w
     host.dispose();
     assert.equal(host.subscriptions.size, 0);
     assert.equal(host.counts.timers.size, 0);
+  } finally {
+    host.close();
+  }
+});
+
+test('managed settings retain conversation policy when panel bootstrap is unavailable', async () => {
+  const host = surfaceHost(
+    async (url) =>
+      new URL(url).pathname.endsWith('/auriga/shell/status')
+        ? response(200, {
+            mode: 'managed',
+            loggedIn: true,
+            connected: true,
+            account: { subject: 'alice' },
+            capabilities: { consent: true },
+          })
+        : response(502, { code: 'common.unavailable' }),
+    {
+      consentFetch: async () =>
+        response(200, {
+          ...defaultConsentSnapshot,
+          pending: [
+            {
+              request: { layer: 'execution', requestId: 'managed-tool' },
+              source: { realm: '2', node: '63', userId: 'alice' },
+              preview: '托管执行待办',
+            },
+          ],
+        }),
+    },
+  );
+  try {
+    const main = host.mount('main');
+    const settings = await openSettings(main);
+    await flush();
+    await flush();
+    const consent = [...settings.root.querySelectorAll('button')].find(
+      (button) => button.textContent === '同意策略',
+    );
+    assert.ok(consent);
+    consent.click();
+    await flush();
+    await flush();
+    assert.match(settings.root.textContent, /是否允许对方建立对话/);
+    assert.match(settings.root.textContent, /是否允许自动执行工具/);
+    assert.doesNotMatch(settings.root.textContent, /托管执行待办/);
+    main.close();
+    host.dispose();
   } finally {
     host.close();
   }

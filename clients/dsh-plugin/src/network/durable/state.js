@@ -35,6 +35,8 @@ export function checkDurable(state) {
       !saved.bindingId ||
       !Number.isSafeInteger(saved.expiresAt) ||
       !(saved.result === null || typeof saved.result === 'string') ||
+      (saved.failure !== undefined &&
+        (saved.result !== null || !/^network\.[a-z_]+$/.test(saved.failure))) ||
       key !==
         canonicalize([
           saved.request.source.source_binding,
@@ -68,6 +70,8 @@ export function checkDurable(state) {
       state.bindings[r.local].bindingId !== r.bindingId ||
       !isUint64String(r.stateVersion) ||
       r.stateVersion === '0' ||
+      (r.receiveVersion !== undefined &&
+        (!isUint64String(r.receiveVersion) || r.receiveVersion === '0')) ||
       ![
         'received',
         'admit_requested',
@@ -110,7 +114,8 @@ export function fenceDurable(before, draft) {
           canonicalize(next.sourceSnapshot) ||
         value.bindingId !== next.bindingId ||
         value.expiresAt !== next.expiresAt ||
-        (value.result !== null && value.result !== next.result)
+        (value.result !== null && value.result !== next.result) ||
+        (value.failure !== undefined && value.failure !== next.failure)
       )
         invalid();
     }
@@ -120,6 +125,7 @@ export function fenceDurable(before, draft) {
         !next ||
         value.bindingId !== next.bindingId ||
         value.hostSessionId !== next.hostSessionId ||
+        value.receiveVersion !== next.receiveVersion ||
         canonicalize(value.delivery) !== canonicalize(next.delivery) ||
         (value.receipt &&
           canonicalize(value.receipt) !== canonicalize(next.receipt)) ||

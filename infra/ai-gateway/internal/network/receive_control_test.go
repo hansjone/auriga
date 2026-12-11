@@ -23,6 +23,52 @@ func (f *fakeMailboxRPC) ExecutionAdmit(ctx context.Context, q *collab.NetworkMa
 	return &collab.NetworkMailboxServiceExecutionAdmitResponse{FrameJson: b}, e
 }
 
+func TestNodeReceiveRequestShape(t *testing.T) {
+	const envelope = `{"app_version":"1.0","type":"receive_set","request_id":"receive-1","boot_id":"boot-1","epoch":"42","scope":"node"`
+	for _, tc := range []struct {
+		name   string
+		fields string
+		valid  bool
+	}{
+		{"read", "", true},
+		{"enable", `,"enabled":true,"expected_version":"2"`, true},
+		{"disable", `,"enabled":false,"expected_version":"2"`, true},
+		{"revision update", `,"enabled":true,"expected_version":"2","preference_revision":"revision-2"`, true},
+		{"revision without update", `,"preference_revision":"revision-2"`, false},
+		{"missing version", `,"enabled":false`, false},
+		{"missing enabled", `,"expected_version":"2"`, false},
+		{"extra registration", `,"registration":{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeReceiveRequest([]byte(envelope+tc.fields+"}"), "receive_set")
+			if (err == nil) != tc.valid {
+				t.Fatalf("unexpected request validation: %v", err)
+			}
+		})
+	}
+}
+
+func TestContactRouteRequiresExactlyOneSelector(t *testing.T) {
+	const envelope = `{"app_version":"1.0","type":"contact_route","request_id":"route-1","boot_id":"boot-1","epoch":"42","source_binding":"binding-1"`
+	const deadline = `,"response_deadline":"2030-01-01T00:00:00Z"`
+	for _, tc := range []struct {
+		fields string
+		valid  bool
+	}{
+		{`,"contact_id":"contact-1"`, true},
+		{`,"producer_epoch":"1","producer_key":"key-1"` + deadline, true},
+		{`,"contact_id":"contact-1","producer_epoch":"1","producer_key":"key-1"` + deadline, false},
+		{`,"producer_epoch":"1","producer_key":"key-1"`, false},
+		{`,"contact_id":"contact-1"` + deadline, false},
+		{`,"producer_epoch":"1"`, false},
+	} {
+		_, err := decodeReceiveRequest([]byte(envelope+tc.fields+"}"), "contact_route")
+		if (err == nil) != tc.valid {
+			t.Fatalf("unexpected request validation for %s: %v", tc.fields, err)
+		}
+	}
+}
+
 func TestReceiveControlForwarding(t *testing.T) {
 	f := &fakeMailboxRPC{}
 	run, nc, down, b, cfg := sourceFixture(t, f, f)

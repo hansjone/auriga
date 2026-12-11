@@ -1,7 +1,7 @@
 # 普通会话最小耐久单播
 
-本增量只开放同一 tenant、双方在线的 session→session、kind=message、durable、atomic 单播。
-首联、human、group/subagent、离线目标首次提交和模型自动回复不在本轮入口范围。
+本入口支持同一 tenant、双方在线的 session→session 耐久原子单播，以及具备首联来源授权的桌面自动首联。
+human、group/subagent、离线目标首次提交和模型自动回复不在本轮入口范围。
 
 ## 提交与身份
 
@@ -64,6 +64,22 @@ gateway 转 `ReceiveSet`。collab 在当前连接和登记锁内 CAS，返回签
 `receive_set_result(enabled,state_version)`；同版本同值重试不重复增加版本。
 关闭或关闭后重开均改变版本，已在途的旧发送不能越过这个 fence。
 规则以当前同 tenant 接收许可为准，不另建好友/首联关系；不得直接改插件 ledger 或数据库开通。
+
+桌面设备使用 `receive_set` 的 `scope=node` 读取或更新整个已认证节点的收件策略。
+节点策略首次同步后，已有和后来登记的会话使用同一策略。服务端以签名的
+`receive_set_result` 确认版本。客户端在确认前显示等待平台确认。每次改变收件开关都会保存新的偏好版本，
+即使服务器只看到快速关开后的最终值，也会推进策略版本。提交和本地执行均核对已确认版本。
+关闭和重新开启后，旧版本下提交的消息不能取得新的执行准入。
+未同步节点策略的旧客户端仍使用原会话控制路径。
+
+带节点策略的桌面首联先向对方系统地址提交短有效期的空正文 `first_contact`。
+平台核租户、节点互联策略、独立的 `FIRST_CONTACT` 来源授权、首联配额和当前收件策略。
+接收端验签后申请 `contact_assign`，持久创建并登记一个新会话，再确认系统收件。原发起端按
+`contact_route` 得到经签名确认的目标会话地址和线程，随后用原普通消息路径发送正文。
+续聊复用这个线程。首条正文持久化后，会话关联到接收工作区。关闭收件后不为新的首联分配会话。
+首联的建会话许可不授予模型执行权。等待建会话超时返回 `network.contact_pending`，表示正文未提交，可显式重试。
+重连只恢复已经保存的正文请求，不会单独重放首联控制帧。首联提交确认丢失且本地期限已过时，下次发件
+凭原来源及幂等键只读查询已有会话；平台确认原首联未成功或已终止后，才重新开启首联。
 
 `AttemptBegin` 搬运现有 attempt_begin，按 recipient/attempt_id 幂等计数；
 `ExecutionAdmit` 搬运现有 execution_admit，稳定 host_request_id=recipient_id，首次准入获许可，

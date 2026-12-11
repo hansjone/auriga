@@ -111,6 +111,11 @@ const codes = [
   'resource.digest_mismatch',
   'resource.signature_invalid',
   'resource.storage_unavailable',
+  'network.target_unavailable',
+  'network.contact_denied',
+  'network.quota_exceeded',
+  'network.unauthorized',
+  'network.protocol_error',
 ];
 const digest = { type: 'string', pattern: '^[a-f0-9]{64}$' };
 defs.ShellAuthUploadReference = obj({

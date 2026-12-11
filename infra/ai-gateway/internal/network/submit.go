@@ -131,6 +131,10 @@ func (h *submitHandler) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 		switch ae.Code {
 		case "network.unauthorized", "network.revoked", "network.expired":
 			code = 401
+		case "network.target_unavailable", "network.contact_denied":
+			code = 403
+		case "network.quota_exceeded":
+			code = 429
 		case CodeConflict, CodeStaleEpoch:
 			code = 409
 		case CodeProtocolError:

@@ -10,6 +10,7 @@ export interface Submission {
   } | null;
   expiresAt: number;
   result: string | null;
+  failure?: string;
 }
 export interface Intake {
   delivery: any;
@@ -20,6 +21,7 @@ export interface Intake {
   attemptId: string;
   epoch: string;
   stateVersion: string;
+  receiveVersion?: string;
   stage:
     | 'received'
     | 'admit_requested'

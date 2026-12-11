@@ -465,7 +465,7 @@ func validateMailboxResponse(b liveBinding, operation, requestID string, request
 	if json.Unmarshal(response, &frame) != nil || frame.AppVersion != AppVersion {
 		return b, errUnauthorized
 	}
-	expected := map[string]string{"ready": "ready_result", "head": "head", "fetch": "fetch_result", "receipt": "receipt_committed", "receive_set": "receive_set_result", "attempt_begin": "attempt_result", "execution_admit": "admit_result"}[operation]
+	expected := map[string]string{"ready": "ready_result", "head": "head", "fetch": "fetch_result", "receipt": "receipt_committed", "receive_set": "receive_set_result", "contact_assign": "assign_result", "contact_route": "contact_route_result", "attempt_begin": "attempt_result", "execution_admit": "admit_result"}[operation]
 	if frame.Type != expected && frame.Type != "error" {
 		return b, errUnauthorized
 	}

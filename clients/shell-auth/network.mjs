@@ -332,7 +332,22 @@ export class NetworkProxy {
       await this.authority(owner, input.executionContextId);
       if (source.expires <= Date.now() || source.state !== 'active')
         throw fail();
-      if (!response.ok) throw new Error('network submit unavailable');
+      if (!response.ok) {
+        const { code } = core.parseStrictJson(raw);
+        if (
+          [
+            'network.target_unavailable',
+            'network.contact_denied',
+            'network.quota_exceeded',
+            'network.unauthorized',
+            'network.protocol_error',
+          ].includes(code)
+        )
+          throw Object.assign(new Error('network submit rejected'), {
+            businessError: { code, retryable: false },
+          });
+        throw new Error('network submit unavailable');
+      }
       schema('send', 'SendResult', core.parseStrictJson(raw));
       signal.throwIfAborted();
       return {

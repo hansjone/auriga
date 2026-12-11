@@ -151,7 +151,7 @@ const messages = {
     directoryDescription: '用途描述',
     networkDefaults: '新对话默认设置',
     networkDefaultsHint:
-      '留空使用客户端默认值。首联自动建会话接通后读取这些设置。',
+      '首联自动新建会话时使用下方的预设和工作区。留空使用客户端默认值。',
     networkPreset: '预设 ID',
     networkWorkspace: '工作区 ID',
     networkModel: '模型 ID',
@@ -166,8 +166,10 @@ const messages = {
     networkDedicated: '独享客户端',
     networkLocal: '本地客户端',
     networkManaged: '平台托管',
-    networkAcceptNew: '接收新对话',
-    networkAcceptNewHint: '关闭后不为首次联系创建会话，仍保持入网。',
+    networkReceive: '接收网络消息',
+    networkReceiveHint:
+      '开启后自动接收首联和已有对话的新消息，适用于所有会话。',
+    networkReceiveSync: '正在等待平台确认。',
     received: '已收消息',
     reason: '原因',
     networkRetry: '重试',
@@ -391,7 +393,7 @@ const messages = {
     directoryDescription: 'Description',
     networkDefaults: 'New conversation defaults',
     networkDefaultsHint:
-      'Leave blank to use client defaults. First-contact sessions will read these settings once that flow is connected.',
+      'New first-contact conversations use the preset and workspace below. Leave them blank to use client defaults.',
     networkPreset: 'Preset ID',
     networkWorkspace: 'Workspace ID',
     networkModel: 'Model ID',
@@ -407,9 +409,10 @@ const messages = {
     networkDedicated: 'Dedicated client',
     networkLocal: 'Local client',
     networkManaged: 'Platform managed',
-    networkAcceptNew: 'Accept new conversations',
-    networkAcceptNewHint:
-      'Turn off to stop creating sessions for first contacts while staying on the network.',
+    networkReceive: 'Receive network messages',
+    networkReceiveHint:
+      'Automatically receive first contacts and new messages in all conversations.',
+    networkReceiveSync: 'Waiting for platform confirmation.',
     received: 'Received messages',
     reason: 'Reason',
     networkRetry: 'Retry',
@@ -529,12 +532,41 @@ export function createSettingsView(
     typeof React.useRef === 'function'
       ? React.useRef(initial)
       : React.useState({ current: initial })[0];
-  function NetworkPreferencesView(/** @type {{t:typeof messages.zh}} */ { t }) {
+  function NetworkPreferencesView(
+    /** @type {{t:typeof messages.zh,showReceive:boolean}} */ {
+      t,
+      showReceive,
+    },
+  ) {
     const path = 'auriga/settings/network-preferences';
     const [saved, setSaved] = React.useState(null);
     const [draft, setDraft] = React.useState(null);
     const [message, setMessage] = React.useState('');
     const [busy, setBusy] = React.useState(false);
+    const [appliedRevision, setAppliedRevision] = React.useState(null);
+    const receiveRevision = saved?.receiveRevision;
+    React.useEffect(() => {
+      if (!showReceive || !receiveRevision) return;
+      let live = true;
+      /** @type {ReturnType<typeof setTimeout>|undefined} */
+      let timer;
+      async function check() {
+        const state = await call('auriga/shell/messaging/snapshot').catch(
+          () => null,
+        );
+        if (!live) return;
+        if (state?.receivePreferenceRevision === receiveRevision) {
+          setAppliedRevision(receiveRevision);
+          return;
+        }
+        timer = setTimeout(() => void check(), 1200);
+      }
+      void check();
+      return () => {
+        live = false;
+        clearTimeout(timer);
+      };
+    }, [showReceive, receiveRevision]);
     const [retry, reload] = React.useReducer(
       (/** @type {number} */ n) => n + 1,
       0,
@@ -582,16 +614,26 @@ export function createSettingsView(
           },
         }),
       });
-    const save = async () => {
+    const save = async (
+      /** @type {boolean|undefined} */ receiveMessages = undefined,
+    ) => {
       setBusy(true);
       setMessage('');
       try {
+        const preferences =
+          receiveMessages === undefined
+            ? draft
+            : { ...saved.preferences, receiveMessages };
         const value = await call(path, {
           revision: saved.revision,
-          preferences: draft,
+          preferences,
         });
         setSaved(value);
-        setDraft(value.preferences);
+        setDraft(
+          receiveMessages === undefined || draft === saved.preferences
+            ? value.preferences
+            : { ...draft, receiveMessages },
+        );
         setMessage(t.networkSaved);
       } catch (error) {
         setMessage(
@@ -614,6 +656,21 @@ export function createSettingsView(
     return h(
       React.Fragment,
       null,
+      showReceive &&
+        h(SettingsCard, {
+          title: t.networkReceive,
+          description: t.networkReceiveHint,
+          notice:
+            receiveRevision && appliedRevision !== receiveRevision
+              ? h(SettingStatus, null, t.networkReceiveSync)
+              : null,
+          actions: h(SettingSwitch, {
+            'aria-label': t.networkReceive,
+            checked: saved.preferences.receiveMessages === true,
+            disabled: busy,
+            onChange: (/** @type {boolean} */ enabled) => void save(enabled),
+          }),
+        }),
       h(
         SettingsCard,
         {
@@ -654,28 +711,12 @@ export function createSettingsView(
               {
                 primary: true,
                 disabled: busy || draft === saved.preferences,
-                onClick: save,
+                onClick: () => void save(),
               },
               t.networkSave,
             ),
           ),
         },
-        h(SettingRow, {
-          label: t.networkAcceptNew,
-          description: t.networkAcceptNewHint,
-          control: h(SettingSwitch, {
-            'aria-label': t.networkAcceptNew,
-            checked: draft.acceptNewConversations === true,
-            disabled: busy,
-            onChange: (/** @type {boolean} */ enabled) => {
-              setDraft((/** @type {Record<string,unknown>} */ current) => ({
-                ...current,
-                acceptNewConversations: enabled,
-              }));
-              setMessage('');
-            },
-          }),
-        }),
         field('preset', t.networkPreset, 160, 'standard'),
         field('workspace', t.networkWorkspace, 160),
         field('model', t.networkModel, 240, 'auriga'),
@@ -1536,18 +1577,21 @@ export function createSettingsView(
               t.unavailable);
     const isAdmissionDenial = (/** @type {any} */ error) =>
       ['auth', 'forbidden'].includes(error?.message);
-    const managed = state?.mode === 'managed' || boot?.mode === 'managed';
     const [sharedAccount, refreshShell, , sharedError] = useStatus(
       'auriga/shell/status',
       4000,
       true,
     );
+    const account = useLocalStatus ? sharedAccount : fallbackAccount;
+    const managed = [state?.mode, boot?.mode, account?.mode].includes(
+      'managed',
+    );
+    const receiveAtNode = !managed && !dedicatedClient;
     const [sharedUac, refreshUac] = useStatus(
       'auriga/uac/status',
       15000,
       !managed,
     );
-    const account = useLocalStatus ? sharedAccount : fallbackAccount;
     const localUac = managed ? null : useLocalStatus ? sharedUac : fallbackUac;
     const reload = () => {
       reloadSettings();
@@ -2606,7 +2650,12 @@ export function createSettingsView(
             ),
           ),
         ),
-        active === 'network' && loggedIn && h(NetworkPreferencesView, { t }),
+        active === 'network' &&
+          loggedIn &&
+          h(NetworkPreferencesView, {
+            t,
+            showReceive: receiveAtNode,
+          }),
       ),
       h(
         SettingsPanel,
@@ -2636,7 +2685,7 @@ export function createSettingsView(
             active: active === 'consent',
             'aria-label': t.navConsent,
           },
-          consent,
+          typeof consent === 'function' ? consent(receiveAtNode) : consent,
         ),
       h(
         SettingsPanel,

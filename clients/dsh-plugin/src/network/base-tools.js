@@ -230,7 +230,7 @@ export function registerBaseTools({ ctx, getState, readLocal, probe }) {
                 const local = await readLocal();
                 queued = local
                   ? Object.values(local.durable?.submissions ?? {}).filter(
-                      (/** @type {any} */ s) => s.result === null,
+                      (/** @type {any} */ s) => s.result === null && !s.failure,
                     ).length
                   : 0;
               } catch {

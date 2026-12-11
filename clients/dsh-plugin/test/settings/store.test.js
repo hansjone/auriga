@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -17,25 +17,59 @@ test('network profile updates persist separately and reject stale saves or syste
   try {
     const store = createNetworkPreferences(directory);
     const original = await store.load();
+    const { receiveMessages, ...old } = original.preferences;
+    assert.equal(receiveMessages, false);
+    await writeFile(
+      join(directory, 'network-preferences.json'),
+      JSON.stringify({
+        revision: 'old',
+        preferences: { ...old, acceptNewConversations: true },
+      }),
+    );
+    const restored = await store.load();
+    assert.equal(restored.preferences.receiveMessages, false);
     const first = await store.save({
-      ...original,
+      revision: restored.revision,
       preferences: {
-        ...original.preferences,
+        ...restored.preferences,
+        receiveMessages: true,
         displayName: ' 总部 ',
         preset: 'standard',
       },
     });
     assert.equal(first.preferences.displayName, '总部');
     assert.notEqual(first.revision, original.revision);
-    await assert.rejects(store.save(original), /networkPreferencesConflict/);
     await assert.rejects(
       store.save({
-        ...first,
+        revision: original.revision,
+        preferences: original.preferences,
+      }),
+      /networkPreferencesConflict/,
+    );
+    await assert.rejects(
+      store.save({
+        revision: first.revision,
         preferences: { ...first.preferences, systemAddress: 'aur1:1.1.0' },
       }),
       /invalidSettings/,
     );
     assert.deepEqual(await createNetworkPreferences(directory).load(), first);
+    const metadata = await store.save({
+      revision: first.revision,
+      preferences: { ...first.preferences, description: '简介' },
+    });
+    assert.equal(metadata.receiveRevision, first.receiveRevision);
+    const closed = await store.save({
+      revision: metadata.revision,
+      preferences: { ...metadata.preferences, receiveMessages: false },
+    });
+    const reopened = await store.save({
+      revision: closed.revision,
+      preferences: { ...closed.preferences, receiveMessages: true },
+    });
+    assert.notEqual(closed.receiveRevision, first.receiveRevision);
+    assert.notEqual(reopened.receiveRevision, first.receiveRevision);
+    assert.notEqual(reopened.receiveRevision, closed.receiveRevision);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

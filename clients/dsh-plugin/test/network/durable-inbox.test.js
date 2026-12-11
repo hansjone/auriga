@@ -223,6 +223,8 @@ async function fixture(t, options = {}) {
     trust: signer.trust,
     ready,
     assertCurrent() {},
+    canReceive: options.canReceive,
+    receiveVersion: options.receiveVersion,
     now: signer.now,
   });
   function delivery(seq = '1', local = '1') {
@@ -449,6 +451,44 @@ test('默认 receive_none 拒收；正常控制开启后 HostPort 持久接受�
   await f.inbox.setReceive('1', false);
   await assert.rejects(f.inbox.deliver(f.delivery('2')), /receive_none/);
 });
+test('设备收件决定覆盖既有和后建会话，无需逐会话切换', async (t) => {
+  let enabled = false;
+  const f = await fixture(t, { canReceive: async () => enabled });
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  assert.equal(f.ledger.peek().durable.inbound['recipient-1'], undefined);
+  enabled = true;
+  await f.inbox.deliver(f.delivery());
+  await f.join('another-session');
+  await f.inbox.deliver(f.delivery('2', '2'));
+  assert.equal(f.n.calls.filter(([kind]) => kind === 'prompt').length, 2);
+  assert.equal(
+    f.requests.some(({ type }) => type === 'receive_set'),
+    false,
+  );
+  enabled = false;
+  await assert.rejects(f.inbox.deliver(f.delivery('3', '1')), /receive_none/);
+  await assert.rejects(f.inbox.deliver(f.delivery('4', '2')), /receive_none/);
+  assert.equal(f.n.calls.filter(([kind]) => kind === 'prompt').length, 2);
+});
+test('关闭和重开会隔开旧执行许可，关闭前未调用宿主的操作不标为已经调用', async (t) => {
+  let checks = 0;
+  let version = '2';
+  const f = await fixture(t, {
+    canReceive: async () => ++checks !== 4,
+    receiveVersion: () => version,
+  });
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  assert.equal(
+    f.ledger.peek().durable.inbound['recipient-1'].stage,
+    'admitted',
+  );
+  version = '3';
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  assert.equal(
+    f.n.calls.some(([kind]) => kind === 'prompt'),
+    false,
+  );
+});
 test('FETCH continuation 保留原 resume，逐页真实宿主 seam 收件', async (t) => {
   const f = await fixture(t);
   await f.inbox.setReceive('1', true);
@@ -473,6 +513,26 @@ test('provider flush 失败无回执；已有调用在恢复时只 flush，不�
   assert.equal(f.requests.filter((v) => v.type === 'receipt').length, 0);
   f.n.state.flush = true;
   await f.inbox.deliver(f.delivery());
+  assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
+});
+test('关闭收件后可以对账先前进入宿主的正文', async (t) => {
+  let enabled = true;
+  let version = '2';
+  const f = await fixture(t, {
+    canReceive: async () => enabled,
+    receiveVersion: () => version,
+  });
+  f.n.state.flush = false;
+  await assert.rejects(f.inbox.deliver(f.delivery()), /durable acceptance/);
+  assert.equal(
+    f.ledger.peek().durable.inbound['recipient-1'].stage,
+    'invoking',
+  );
+  enabled = false;
+  version = '3';
+  f.n.state.flush = true;
+  await f.inbox.deliver(f.delivery());
+  assert.equal(f.requests.filter((v) => v.type === 'receipt').length, 1);
   assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
 });
 test('回执确认丢失复用原 operation_id，不再次 prompt', async (t) => {

@@ -123,6 +123,12 @@ export interface FullRuntimeOptions {
   getAccess(): Promise<string>;
   authorizeLocal(context: unknown): Promise<boolean>;
   acceptsNewConversations?(): Promise<boolean>;
+  networkPreferences?(): Promise<{
+    receiveMessages: boolean;
+    receiveRevision: string;
+    workspace: string;
+    preset: string;
+  }>;
   now?: () => number;
   onRevoked?: () => void;
   onClosed?: (reason: string) => void;

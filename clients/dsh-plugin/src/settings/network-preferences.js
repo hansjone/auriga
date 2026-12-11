@@ -13,7 +13,7 @@ const limits = {
   model: 240,
 };
 
-/** @typedef {{publicId:string,displayName:string,department:string,clientLabel:string,description:string,preset:string,workspace:string,model:string,acceptNewConversations:boolean}} NetworkPreferences */
+/** @typedef {{publicId:string,displayName:string,department:string,clientLabel:string,description:string,preset:string,workspace:string,model:string,receiveMessages:boolean}} NetworkPreferences */
 const defaults = {
   publicId: '',
   displayName: '',
@@ -23,8 +23,9 @@ const defaults = {
   preset: '',
   workspace: '',
   model: '',
-  acceptNewConversations: true,
+  receiveMessages: false,
 };
+const initialReceiveRevision = 'initial';
 
 /** @param {unknown} input @returns {NetworkPreferences} */
 function validate(input) {
@@ -33,12 +34,12 @@ function validate(input) {
   const value = /** @type {Record<string, unknown>} */ (input);
   if (
     Object.keys(value).length !== Object.keys(defaults).length ||
-    typeof value.acceptNewConversations !== 'boolean'
+    typeof value.receiveMessages !== 'boolean'
   )
     throw new Error('invalidSettings');
   const result = {
     ...defaults,
-    acceptNewConversations: value.acceptNewConversations,
+    receiveMessages: value.receiveMessages,
   };
   for (const [field, maxLength] of Object.entries(limits)) {
     const key = /** @type {keyof typeof limits} */ (field);
@@ -68,17 +69,36 @@ export function createNetworkPreferences(directory) {
       const saved = JSON.parse(await readFile(file, 'utf8'));
       if (typeof saved.revision !== 'string' || !saved.revision)
         throw new Error('networkPreferencesUnavailable');
+      const receiveRevision = saved.receiveRevision ?? initialReceiveRevision;
+      if (
+        typeof receiveRevision !== 'string' ||
+        !/^[a-z0-9-]{1,64}$/.test(receiveRevision)
+      )
+        throw new Error('networkPreferencesUnavailable');
+      // The old preference was enabled even for users who never opted in.
+      const preferences = { ...saved.preferences };
+      const legacyAcceptNewConversations =
+        (saved.legacyAcceptNewConversations ??
+          preferences.acceptNewConversations) !== false;
+      delete preferences.acceptNewConversations;
       return {
         revision: saved.revision,
+        receiveRevision,
+        legacyAcceptNewConversations,
         preferences: validate({
-          acceptNewConversations: true,
-          ...saved.preferences,
+          receiveMessages: false,
+          ...preferences,
         }),
       };
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
         throw error;
-      return { revision: '', preferences: { ...defaults } };
+      return {
+        revision: '',
+        receiveRevision: initialReceiveRevision,
+        legacyAcceptNewConversations: true,
+        preferences: { ...defaults },
+      };
     }
   };
   return {
@@ -97,9 +117,20 @@ export function createNetworkPreferences(directory) {
         )
           throw new Error('invalidSettings');
         const preferences = validate(write.preferences);
-        if (write.revision !== (await load()).revision)
+        const before = await load();
+        if (write.revision !== before.revision)
           throw new Error('networkPreferencesConflict');
-        const result = { revision: randomUUID(), preferences };
+        const revision = randomUUID();
+        const receiveRevision =
+          before.preferences.receiveMessages === preferences.receiveMessages
+            ? before.receiveRevision
+            : revision;
+        const result = {
+          revision,
+          receiveRevision,
+          legacyAcceptNewConversations: before.legacyAcceptNewConversations,
+          preferences,
+        };
         await mkdir(directory, { recursive: true });
         const temp = file + '.' + result.revision;
         try {

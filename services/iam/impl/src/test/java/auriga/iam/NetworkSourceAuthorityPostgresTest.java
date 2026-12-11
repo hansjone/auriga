@@ -2151,6 +2151,46 @@ class NetworkSourceAuthorityPostgresTest {
     }
 
     @Test
+    void automaticFirstContactRequiresItsOwnCurrentSourceGrant() {
+      message
+          .put("kind", "first_contact")
+          .put("contact_scope", "conversation")
+          .put("intent", "request")
+          .put("ttl", 60);
+      message.set("body", Json.object("subtype", "text", "text", ""));
+      Runnable observe =
+          () -> {
+            var view = call(() -> sources.get(getRequest(source)));
+            ((tools.jackson.databind.node.ObjectNode) message.path("authorization_ref"))
+                .put("policy_revision", Long.toUnsignedString(view.getPolicyRevision()));
+          };
+      rpc(
+          stub -> {
+            denied(stub, io.grpc.Status.Code.PERMISSION_DENIED);
+            admin(
+                () ->
+                    authority.grant(
+                        node.node(),
+                        Sender.AGENT,
+                        "1",
+                        Operation.FIRST_CONTACT,
+                        clock.instant().plusSeconds(30)));
+            observe.run();
+            assertTrue(stub.authorizeNetworkDelivery(deliveryRequest()).getAllowed());
+            admin(() -> authority.configure(new Configuration(true, false, true, Map.of())));
+            observe.run();
+            denied(stub, io.grpc.Status.Code.PERMISSION_DENIED);
+            admin(() -> authority.configure(new Configuration(true, true, true, Map.of())));
+            observe.run();
+            assertTrue(stub.authorizeNetworkDelivery(deliveryRequest()).getAllowed());
+            admin(
+                () -> authority.withdraw(node.node(), Sender.AGENT, "1", Operation.FIRST_CONTACT));
+            observe.run();
+            denied(stub, io.grpc.Status.Code.PERMISSION_DENIED);
+          });
+    }
+
+    @Test
     void currentCeilingsAndNodePolicyCannotBeBypassedByAnOldReference() {
       admin(
           () ->

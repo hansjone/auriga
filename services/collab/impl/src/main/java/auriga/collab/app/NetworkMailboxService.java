@@ -1389,6 +1389,25 @@ public class NetworkMailboxService {
         null);
   }
 
+  Decision automaticContactCeilings(String realm, String node) {
+    return iam.check(new Check(realm, node, node, "1", Sender.AGENT, Operation.CONNECT, 0, 0, 0));
+  }
+
+  void reserveAutomaticContact(
+      UUID tenant,
+      NetworkSourceAuthority.Source source,
+      String target,
+      String epoch,
+      String key,
+      String fingerprint,
+      Instant expires,
+      Decision ceilings) {
+    var reservation =
+        budget.reserve(
+            tenant, source, target, epoch, key, fingerprint, clock.instant(), expires, ceilings);
+    if (reservation.error() != null) throw new AurigaException(reservation.error());
+  }
+
   private void preflight(
       StoreRequest request, ObjectNode message, ObjectNode source, String dispatchJson) {
     var factory = new NetworkMailboxEnvelopeFactory(signer);
