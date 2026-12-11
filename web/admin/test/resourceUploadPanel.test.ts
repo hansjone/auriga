@@ -131,6 +131,55 @@ it('previews without resource ID or raw manifest inputs and requires permission 
   );
   expect(w.emitted('completed')).toHaveLength(1);
 });
+it('uploads an edited imported manifest as a new version of the existing resource', async () => {
+  const w = setup();
+  const preparedArchive = {
+    manifest,
+    file,
+    artifacts: [file],
+    metadata: { version: '1.0.0', expectedDigest: 'sha256:' + 'a'.repeat(64) },
+  };
+  vi.mocked(parser.parseResourceSource).mockResolvedValue({
+    manifest,
+    hasUploadManifest: true,
+    preparedArchive,
+    payload: file,
+    embedded: false,
+  });
+  await w.setProps({
+    upgradeTarget: {
+      packageId: pack.id,
+      name: pack.name,
+      latestVersion: '0.9.0',
+    },
+  });
+  await select(w);
+  expect(
+    w.get('[data-testid="upload-name"]').attributes('readonly'),
+  ).toBeDefined();
+  await w.get('[data-testid="upload-tags-en"]').setValue('Updated');
+  await w.get('[data-testid="upload-usage-zh-CN"]').setValue('执行新版本。');
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="catalog-upload"]').trigger('submit');
+  await flushPromises();
+
+  expect(parser.finalizeResourceUpload).toHaveBeenCalledWith(
+    expect.objectContaining({ preparedArchive }),
+    expect.objectContaining({
+      localizedTags: { en: ['Updated'], 'zh-CN': ['示例'] },
+      usage: { en: 'Run the check.', 'zh-CN': '执行新版本。' },
+    }),
+  );
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.upload).toHaveBeenCalledWith(
+    pack.id,
+    preparedArchive.metadata,
+    file,
+    [file],
+    '"3"',
+    expect.any(String),
+  );
+});
 it('matches a package beyond the first page and saves only a draft', async () => {
   const w = setup();
   vi.mocked(api.packages)

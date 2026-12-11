@@ -10,6 +10,7 @@ import {
 } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isApiError } from '@auriga/shared';
+import { splitResourceTags } from '../../../../shared/src/resource-metadata';
 import {
   resourceCatalogApi as api,
   catalogKey,
@@ -60,6 +61,11 @@ const parsing = ref(false),
   stepup = ref(false);
 const visibility = ref<'tenant' | 'members' | 'groups'>('tenant'),
   groups = ref('');
+const tags = ref({ 'zh-CN': '', en: '' });
+const usage = ref({ 'zh-CN': '', en: '' });
+const archivedSkill = computed(
+  () => props.kind === 'skill' && !!source.value?.preparedArchive,
+);
 const tools = ref(''),
   hosts = ref(''),
   changeNotes = ref(''),
@@ -176,6 +182,14 @@ async function choose(files: File[]) {
     }
     source.value = value;
     manifest.value = JSON.parse(JSON.stringify(value.manifest));
+    tags.value = {
+      'zh-CN': value.manifest.localizedTags?.['zh-CN'].join('，') ?? '',
+      en: value.manifest.localizedTags?.en.join(', ') ?? '',
+    };
+    usage.value = {
+      'zh-CN': value.manifest.usage?.['zh-CN'] ?? '',
+      en: value.manifest.usage?.en ?? '',
+    };
     tools.value = value.manifest.permissions.tools.join(', ');
     hosts.value = value.manifest.permissions.outboundHosts.join(', ');
   } catch (e2) {
@@ -244,8 +258,16 @@ async function start(submit: boolean) {
         .split(/[,\n]/)
         .map((v) => v.trim())
         .filter(Boolean);
-    m.permissions.tools = split(tools.value);
-    m.permissions.outboundHosts = split(hosts.value);
+    m.localizedTags = {
+      ...m.localizedTags,
+      'zh-CN': splitResourceTags(tags.value['zh-CN']),
+      en: splitResourceTags(tags.value.en),
+    };
+    m.usage = { ...m.usage, ...usage.value };
+    if (tools.value !== m.permissions.tools.join(', '))
+      m.permissions.tools = split(tools.value);
+    if (hosts.value !== m.permissions.outboundHosts.join(', '))
+      m.permissions.outboundHosts = split(hosts.value);
     const groupIds = visibility.value === 'groups' ? split(groups.value) : [];
     if (
       visibility.value === 'groups' &&
@@ -549,9 +571,12 @@ onBeforeUnmount(() => {
               v-model="manifest.name"
               data-testid="upload-name"
               maxlength="64"
-              :readonly="!!upgradeTarget || !!source?.preparedArchive"
+              :readonly="!!upgradeTarget || archivedSkill"
               required
-          /></label>
+            /><small v-if="archivedSkill && !upgradeTarget">{{
+              t('skillArchiveMetadataHint')
+            }}</small></label
+          >
           <label
             >{{ t('version')
             }}<input
@@ -559,7 +584,7 @@ onBeforeUnmount(() => {
               data-testid="upload-version"
               maxlength="128"
               required
-              :readonly="!!source?.preparedArchive"
+              :readonly="kind === 'plugin'"
             /><small v-if="kind === 'plugin'">{{
               t('pluginVersionHint')
             }}</small></label
@@ -569,7 +594,6 @@ onBeforeUnmount(() => {
             }}<input
               v-model="manifest.displayName.en"
               data-testid="upload-display-name-en"
-              :readonly="!!source?.preparedArchive"
               maxlength="128"
               required
           /></label>
@@ -578,7 +602,6 @@ onBeforeUnmount(() => {
             }}<input
               v-model="manifest.displayName['zh-CN']"
               data-testid="upload-display-name-zh"
-              :readonly="!!source?.preparedArchive"
               maxlength="128"
               required
           /></label>
@@ -587,18 +610,19 @@ onBeforeUnmount(() => {
             }}<textarea
               v-model="manifest.description.en"
               data-testid="upload-description-en"
-              :readonly="!!source?.preparedArchive"
+              :readonly="archivedSkill"
               rows="2"
               maxlength="1024"
               required
-            />
+            /><small v-if="archivedSkill">{{
+              t('skillArchiveMetadataHint')
+            }}</small>
           </label>
           <label class="full-width"
             >{{ t('descriptionZh')
             }}<textarea
               v-model="manifest.description['zh-CN']"
               data-testid="upload-description-zh"
-              :readonly="!!source?.preparedArchive"
               rows="2"
               maxlength="1024"
               required
@@ -609,7 +633,6 @@ onBeforeUnmount(() => {
             }}<input
               v-model="manifest.author.displayName"
               data-testid="upload-author"
-              :readonly="!!source?.preparedArchive"
               maxlength="128"
               required
             /><small>{{ t('submitterAutoHint') }}</small></label
@@ -619,7 +642,6 @@ onBeforeUnmount(() => {
             }}<input
               v-model="manifest.license"
               data-testid="upload-license"
-              :readonly="!!source?.preparedArchive"
               maxlength="128"
               required
           /></label>
@@ -628,24 +650,23 @@ onBeforeUnmount(() => {
             }}<input
               v-model="range"
               data-testid="upload-range"
-              :readonly="!!source?.preparedArchive"
+              :readonly="source?.engineRange !== undefined"
               maxlength="128"
               required
-          /></label>
+            /><small v-if="source?.engineRange !== undefined">{{
+              t('pluginEngineRangeHint')
+            }}</small></label
+          >
           <label
             v-for="locale in ['zh-CN', 'en'] as const"
             :key="'tags-' + locale"
           >
             {{ t(locale === 'en' ? 'functionalTagsEn' : 'functionalTagsZh') }}
             <input
-              :value="
-                manifest.localizedTags?.[locale]?.join(
-                  locale === 'en' ? ', ' : '，',
-                )
-              "
+              v-model="tags[locale]"
               :data-testid="'upload-tags-' + locale"
-              readonly
-            />
+              required
+            /><small>{{ t('uploadTagsHint') }}</small>
           </label>
           <label
             v-for="locale in ['zh-CN', 'en'] as const"
@@ -653,10 +674,10 @@ onBeforeUnmount(() => {
           >
             {{ t(locale === 'en' ? 'usageEn' : 'usageZh') }}
             <textarea
-              :value="manifest.usage?.[locale]"
+              v-model="usage[locale]"
               :data-testid="'upload-usage-' + locale"
               rows="4"
-              readonly
+              required
             />
           </label>
           <label
@@ -700,17 +721,11 @@ onBeforeUnmount(() => {
           <div class="upload-grid">
             <label
               >{{ t('permissionTools')
-              }}<input
-                v-model="tools"
-                :readonly="!!source?.preparedArchive"
-                :placeholder="t('none')"
+              }}<input v-model="tools" :placeholder="t('none')"
             /></label>
             <label
               >{{ t('permissionHosts')
-              }}<input
-                v-model="hosts"
-                :readonly="!!source?.preparedArchive"
-                :placeholder="t('none')"
+              }}<input v-model="hosts" :placeholder="t('none')"
             /></label>
           </div>
           <div class="permission-checks">
@@ -724,7 +739,6 @@ onBeforeUnmount(() => {
               ><input
                 v-model="manifest.permissions.dataAccess"
                 type="checkbox"
-                :disabled="!!source?.preparedArchive"
                 :value="value"
               />{{ t(value) }}</label
             >

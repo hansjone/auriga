@@ -778,6 +778,9 @@ export async function parseResourceSource(
       preparedArchive,
       payload,
       embedded: false,
+      pluginVersion,
+      pluginPackageName,
+      engineRange,
     };
   }
   const manifest = (supplied ??
@@ -1041,11 +1044,9 @@ export async function finalizeResourceUpload(
   source: ResourceSource,
   manifest = source.manifest,
 ) {
-  if (source.preparedArchive) {
-    return {
-      ...source.preparedArchive,
-      metadata: { ...source.preparedArchive.metadata },
-    };
+  const archive = source.preparedArchive;
+  if (archive && JSON.stringify(manifest) === JSON.stringify(source.manifest)) {
+    return { ...archive, metadata: { ...archive.metadata } };
   }
   const m = JSON.parse(JSON.stringify(manifest)) as Manifest;
   validateManifest(m, source.manifest.kind);
@@ -1061,8 +1062,16 @@ export async function finalizeResourceUpload(
     m.plugin.dshVersionRange !== source.engineRange
   )
     fail('rangeMismatch');
-  const payload = await snapshotPayload(source, m);
-  m.artifacts = [await payloadArtifact(payload)];
+  if (
+    archive &&
+    m.kind === 'skill' &&
+    (m.name !== source.manifest.name ||
+      m.description.en !== source.manifest.description.en)
+  )
+    fail('skillManifestMismatch');
+
+  const payload = archive ? source.payload : await snapshotPayload(source, m);
+  m.artifacts = archive?.manifest.artifacts ?? [await payloadArtifact(payload)];
   const file = new File(
     [JSON.stringify(m, null, 2) + '\n'],
     'auriga-resource.json',

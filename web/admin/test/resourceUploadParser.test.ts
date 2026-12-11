@@ -1,5 +1,5 @@
 ﻿import { expect, it, vi } from 'vitest';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { File as NodeFile } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -103,7 +103,7 @@ const plugin = (p: Record<string, unknown> = pkg, extra = {}) =>
     ...extra,
   });
 it.each(['plugin', 'skill'] as const)(
-  'uses the original single %s manifest, including both languages',
+  'preserves an unchanged %s manifest and writes edits into the same manifest when changed',
   async (kind) => {
     const skill = folderFile(
       'SKILL.md',
@@ -135,6 +135,49 @@ it.each(['plugin', 'skill'] as const)(
       'expectedDigest',
       'version',
     ]);
+
+    const edits = {
+      localizedTags: { en: ['Updated'], 'zh-CN': ['更新'] },
+      usage: { en: 'Open the updated panel.', 'zh-CN': '打开更新后的面板。' },
+      permissions: {
+        ...input.permissions,
+        outboundHosts: ['example.com'],
+      },
+    };
+    const edited = await finalizeResourceUpload(source, {
+      ...source.manifest,
+      ...edits,
+    });
+    expect(edited.file.name).toBe('auriga-resource.json');
+    const editedRaw = await edited.file.text();
+    expect(JSON.parse(editedRaw)).toEqual({ ...input, ...edits });
+    expect(edited.metadata.expectedDigest).toBe(
+      'sha256:' + createHash('sha256').update(editedRaw).digest('hex'),
+    );
+    expect(edited.metadata.expectedDigest).not.toBe(
+      ready.metadata.expectedDigest,
+    );
+    expect(edited.artifacts).toEqual([preview.payload]);
+    expect(source.manifest).toEqual(input);
+    await expect(
+      finalizeResourceUpload(source, {
+        ...source.manifest,
+        usage: { ...edits.usage, 'zh-CN': '' },
+      }),
+    ).rejects.toMatchObject({ code: 'usageInvalid' });
+    await expect(
+      finalizeResourceUpload(
+        source,
+        source.manifest.kind === 'plugin'
+          ? { ...source.manifest, version: '8.0.0' }
+          : {
+              ...source.manifest,
+              description: { ...source.manifest.description, en: 'Changed' },
+            },
+      ),
+    ).rejects.toMatchObject({
+      code: kind === 'plugin' ? 'pluginMismatch' : 'skillManifestMismatch',
+    });
 
     const mismatched = new NodeFile(
       [

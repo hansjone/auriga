@@ -72,6 +72,14 @@ const usage = {
   en: 'Select team documents and ask for a summary.',
   'zh-CN': '选择团队文档并请求摘要。',
 };
+const editedTags = {
+  en: ['Briefings', 'Summaries'],
+  'zh-CN': ['简报', '摘要'],
+};
+const editedUsage = {
+  en: 'Select team documents for the weekly briefing.',
+  'zh-CN': '选择团队文档以生成每周简报。',
+};
 function uploadManifest(kind) {
   return {
     schemaVersion: 1,
@@ -157,8 +165,11 @@ async function recordUpload(req, res, next) {
     const raw = await fields.get('manifest').text();
     const metadata = JSON.parse(await fields.get('metadata').text());
     const manifest = JSON.parse(raw);
-    assert.deepEqual(manifest.localizedTags, localizedTags);
-    assert.deepEqual(manifest.usage, usage);
+    assert.deepEqual(
+      manifest.localizedTags,
+      rework ? editedTags : localizedTags,
+    );
+    assert.deepEqual(manifest.usage, rework ? editedUsage : usage);
     assert.deepEqual(Object.keys(metadata).sort(), [
       'expectedDigest',
       'version',
@@ -167,7 +178,10 @@ async function recordUpload(req, res, next) {
       metadata.expectedDigest,
       'sha256:' + createHash('sha256').update(raw).digest('hex'),
     );
-    if (manifest.kind === 'plugin') assert.equal(raw, pluginManifestBytes);
+    if (manifest.kind === 'plugin') {
+      assert.deepEqual(manifest.artifacts, uploadManifest('plugin').artifacts);
+      if (!rework) assert.equal(raw, pluginManifestBytes);
+    }
     uploads.push(manifest.kind);
     res.setHeader('Content-Type', 'application/json');
     res.end(
@@ -415,9 +429,17 @@ try {
             );
             assert.equal(
               await page.getByTestId('upload-usage-en').isEditable(),
-              false,
+              true,
             );
             if (rework) {
+              await page
+                .getByTestId('upload-tags-en')
+                .fill('Briefings, Summaries');
+              await page.getByTestId('upload-tags-zh-CN').fill('简报，摘要');
+              await page.getByTestId('upload-usage-en').fill(editedUsage.en);
+              await page
+                .getByTestId('upload-usage-zh-CN')
+                .fill(editedUsage['zh-CN']);
               assert.equal(
                 await page.locator('[data-testid="upload-range"]').inputValue(),
                 '^0.2.1-rc.3',
