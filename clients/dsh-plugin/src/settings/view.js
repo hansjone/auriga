@@ -151,7 +151,7 @@ const messages = {
     directoryDescription: '用途描述',
     networkDefaults: '新对话默认设置',
     networkDefaultsHint:
-      '留空使用客户端默认值。首联自动建会话接通后读取这些设置。',
+      '首联自动新建会话时使用这些设置。留空使用客户端默认值。',
     networkPreset: '预设 ID',
     networkWorkspace: '工作区 ID',
     networkModel: '模型 ID',
@@ -393,7 +393,7 @@ const messages = {
     directoryDescription: 'Description',
     networkDefaults: 'New conversation defaults',
     networkDefaultsHint:
-      'Leave blank to use client defaults. First-contact sessions will read these settings once that flow is connected.',
+      'These settings apply when a first contact opens a conversation. Leave them blank to use client defaults.',
     networkPreset: 'Preset ID',
     networkWorkspace: 'Workspace ID',
     networkModel: 'Model ID',
@@ -656,6 +656,21 @@ export function createSettingsView(
     return h(
       React.Fragment,
       null,
+      showReceive &&
+        h(SettingsCard, {
+          title: t.networkReceive,
+          description: t.networkReceiveHint,
+          notice:
+            receiveRevision && appliedRevision !== receiveRevision
+              ? h(SettingStatus, null, t.networkReceiveSync)
+              : null,
+          actions: h(SettingSwitch, {
+            'aria-label': t.networkReceive,
+            checked: saved.preferences.receiveMessages === true,
+            disabled: busy,
+            onChange: (/** @type {boolean} */ enabled) => void save(enabled),
+          }),
+        }),
       h(
         SettingsCard,
         {
@@ -702,20 +717,6 @@ export function createSettingsView(
             ),
           ),
         },
-        showReceive &&
-          h(SettingRow, {
-            label: t.networkReceive,
-            description:
-              receiveRevision && appliedRevision !== receiveRevision
-                ? t.networkReceiveHint + ' ' + t.networkReceiveSync
-                : t.networkReceiveHint,
-            control: h(SettingSwitch, {
-              'aria-label': t.networkReceive,
-              checked: saved.preferences.receiveMessages === true,
-              disabled: busy,
-              onChange: (/** @type {boolean} */ enabled) => void save(enabled),
-            }),
-          }),
         field('preset', t.networkPreset, 160, 'standard'),
         field('workspace', t.networkWorkspace, 160),
         field('model', t.networkModel, 240, 'auriga'),

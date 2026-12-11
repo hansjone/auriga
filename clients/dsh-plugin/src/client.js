@@ -88,6 +88,7 @@ window.__ModuleLoader__.load({
       verification: '界面清单验证未通过，请检查受信发行配置。',
       unavailable: '暂时无法加载，请稍后重试。',
       inbox: '邮件',
+      mailPending: '邮件收发待接入消息网络。',
       consent: '首联授权',
       consentMissing: '首联授权尚未接入当前宿主。',
       external: '外部消息',
@@ -360,6 +361,7 @@ window.__ModuleLoader__.load({
         'UI manifest verification failed. Check the trusted release configuration.',
       unavailable: 'Temporarily unavailable. Try again later.',
       inbox: 'Mail',
+      mailPending: 'Mail sending and receiving will use the messaging network.',
       consent: 'First-contact authorization',
       consentMissing:
         'First-contact authorization is not connected to this host.',
@@ -2388,7 +2390,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             consentRequest('default', { layer, mode }),
           revoke: (input) => consentRequest('revoke', input),
         };
-        function ConsentSection({ settings = false }) {
+        function ConsentSection({ settings = false, receiveAtNode = false }) {
           useHostState();
           const api = consentBridge;
           const readSnapshot = async () => {
@@ -2496,6 +2498,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             t(
               layer === 'conversation' ? 'conversationLayer' : 'executionLayer',
             );
+          const layers = receiveAtNode
+            ? ['execution']
+            : ['conversation', 'execution'];
           const sourceName = (source) =>
             `${source.realm}.${source.node} / ${source.userId}`;
           const memberPrimary = (source) => {
@@ -2587,7 +2592,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 h(
                   'div',
                   { className: 'auriga-settings-card-body' },
-                  ...['conversation', 'execution'].map((layer) => {
+                  ...layers.map((layer) => {
                     const locked = view.organization[layer] !== 'allow';
                     const value = locked
                       ? view.organization[layer]
@@ -2782,7 +2787,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   { className: 'auriga-settings-card-body' },
                   ...['allow_source', 'block'].map((choice) => {
                     const rules = view.rules.filter(
-                      (rule) => rule.choice === choice,
+                      (rule) =>
+                        rule.choice === choice &&
+                        (!receiveAtNode || rule.layer === 'execution'),
                     );
                     const query = (listQuery[choice] || '')
                       .trim()
@@ -3118,7 +3125,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ? h(View, {
                   locale: host.locale,
                   boot,
-                  consent: h(ConsentSection, { settings: true }),
+                  consent: h(ConsentSection, {
+                    settings: true,
+                    receiveAtNode: boot?.mode === 'connect' && !dedicatedHost,
+                  }),
                   gotoOverview,
                 })
               : h(
@@ -4301,12 +4311,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           expanded,
           onToggle,
           badges = {},
-          showInbox = true,
         }) {
           const top = aurigaNavRegistry.list('top');
-          const bottom = aurigaNavRegistry
-            .list('bottom')
-            .filter((entry) => showInbox || entry.id !== 'inbox');
+          const bottom = aurigaNavRegistry.list('bottom');
           const items = [...top, ...bottom];
           const focusNav = (event, index) => {
             const next = {
@@ -4393,7 +4400,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           onToggleExpanded,
           badges,
           banners,
-          showInbox,
           children,
         }) {
           return h(
@@ -4408,7 +4414,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               expanded,
               onToggle: onToggleExpanded,
               badges,
-              showInbox,
             }),
             h(
               'div',
@@ -6495,7 +6500,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           ]);
           React.useEffect(() => {
             if (local) {
-              if (tab === 'inbox') setTab('overview');
+              setInboxBadge(0);
               return;
             }
             let cancelled = false;
@@ -6643,7 +6648,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               expanded: navExpanded,
               onToggleExpanded: toggleNavExpanded,
               badges: { inbox: inboxBadge || undefined },
-              showInbox: !local,
               banners,
             },
             panel(
@@ -6759,11 +6763,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     })
                   : platformBlocked(),
             ),
-            !local &&
-              panel(
-                'inbox',
-                DedicatedInbox ? h(DedicatedInbox) : h(ConsentSection),
-              ),
+            panel(
+              'inbox',
+              local
+                ? h(Blocked, { title: t('inbox'), detail: t('mailPending') })
+                : DedicatedInbox
+                  ? h(DedicatedInbox)
+                  : h(ConsentSection),
+            ),
             panel(
               'appearance',
               tab === 'appearance' && h(ThemePage, { renderSlot }),
