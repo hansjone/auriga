@@ -495,6 +495,9 @@ try {
                 fullPage: true,
               });
               await page.locator('[data-testid="upload-open-draft"]').click();
+              await page
+                .getByRole('button', { name: '送审', exact: true })
+                .click();
               await page.locator('[data-testid="catalog-reason"]').waitFor();
               await page
                 .locator('[data-testid="catalog-reason"]')
@@ -503,7 +506,7 @@ try {
                 );
               assert.equal(
                 await page
-                  .locator('.catalog-detail')
+                  .getByRole('dialog')
                   .getByRole('button', { name: '送审', exact: true })
                   .isEnabled(),
                 true,

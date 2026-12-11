@@ -70,7 +70,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
   skills/example/assets/template.json  # 可选：文本模板与数据文件
 ```
 
-`SKILL.md` 需要 YAML front matter，包含 `name` 和单行 `description`（与 `metadata.description.en` 一致）。风险下限以实际打入归档的文件为准：只要归档内包含 `scripts/` 下的文件或根目录依赖清单，服务端将自动定级至少 `R2`（需安全审核）。
+`SKILL.md` 需要 YAML front matter，包含 `name` 和单行 `description`（与 `metadata.description.en` 一致）。如实说明脚本、依赖和权限，风险与审核要求以平台给出的结果为准。
 
 ```json
 {
@@ -110,7 +110,7 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
    python -m pip check
    ```
 3. 默认未配置索引时，按包名联网安装会快速失败；可用本地 wheel，或请管理员按 `MAINTAIN.md`「现场个人 Python 加包」配置现场索引后再装。
-4. 在技能根目录用 `requirements.txt` / `pyproject.toml` 等声明依赖；归档含脚本或依赖清单时风险至少 `R2`。
+4. 在技能根目录用 `requirements.txt` / `pyproject.toml` 等声明依赖。
 5. 个人环境坏了：托盘「设置 → 重置个人 Python 环境」（会清空已装个人包，索引设置保留）。内置运行时损坏则重装同版本客户端，不要手改 `runtime/python`。
 
 向用户解释时说清：内置包给技能脚本直接用；`pip` 只作用于个人环境，不影响客户端签名运行时。
