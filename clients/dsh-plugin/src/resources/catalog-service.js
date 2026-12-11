@@ -2333,6 +2333,7 @@ export function catalogService(options) {
         const { [submissionManifestName]: source, ...files } = frozen.files;
         const market = readSubmissionMarket(
           source === undefined ? undefined : Buffer.from(source),
+          { kind: 'skill', name: frozen.name },
         );
         const archive = packSkill(files, frozen);
         const manifest = {
