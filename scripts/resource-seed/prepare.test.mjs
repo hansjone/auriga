@@ -65,7 +65,24 @@ test(
       'utf8',
     );
     assert.ok(gunzipSync(secondBytes).includes(Buffer.from(embedded)));
-    assert.deepEqual(JSON.parse(embedded), { ...manifest, artifacts: [] });
+    const marketMetadata = JSON.parse(
+      await readFile(
+        join(output, 'dsh-memwiki.auriga-resource.json.market.json'),
+        'utf8',
+      ),
+    );
+    assert.deepEqual(JSON.parse(embedded), {
+      ...manifest,
+      artifacts: [],
+      marketMetadata,
+    });
+    assert.deepEqual(marketMetadata.localizedTags, {
+      en: ['Memory'],
+      'zh-CN': ['记忆'],
+    });
+    assert.ok(marketMetadata.usage.en && marketMetadata.usage['zh-CN']);
+    assert.equal(manifest.localizedTags, undefined);
+    assert.equal(manifest.usage, undefined);
     assert.deepEqual(manifest.runtimes, [
       { kind: 'node', versionRange: '>=22.0.0' },
     ]);
