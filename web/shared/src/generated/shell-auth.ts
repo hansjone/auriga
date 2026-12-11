@@ -1953,8 +1953,6 @@ export interface components {
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_MemberInstallationReport'];
     };
     ShellAuthInput_UnifiedListResourcePackages: {
-      /** @default false */
-      marketMetadata: boolean;
       /** @default 50 */
       limit: number;
       cursor?: string;
@@ -1987,8 +1985,6 @@ export interface components {
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackageInput'];
     };
     ShellAuthInput_UnifiedGetResourcePackage: {
-      /** @default false */
-      marketMetadata: boolean;
       /** Format: uuid */
       packageId: string;
     };
@@ -2011,29 +2007,15 @@ export interface components {
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch'];
     };
     ShellAuthInput_UnifiedListResourceVersions: {
-      /** @default false */
-      marketMetadata: boolean;
       /** Format: uuid */
       packageId: string;
       /** @default 50 */
       limit: number;
       cursor?: string;
     };
-    /** @description Market tags. Each language has one to five distinct labels. */
-    ShellAuthresource_package_schema_json__defs_BilingualTags: {
-      en: string[];
-      'zh-CN': string[];
-    };
-    /** @description Plain-text usage instructions displayed in the market. */
-    ShellAuthresource_package_schema_json__defs_BilingualUsage: {
-      en: string;
-      'zh-CN': string;
-    };
     ShellAuthresource_package_schema_json__defs_Version: string;
-    /** @description Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Plugin and skill uploads require bilingual localizedTags and usage on each new version. These fields are catalog metadata and do not change the signed manifest bytes. Validate all hashes before committing the immutable version. */
+    /** @description Draft multipart upload. expectedDigest is exact manifest bytes SHA-256. Include manifest as a binary part, plus one binary artifacts part per manifest artifact in array order. Online tools use no artifacts. Each new plugin and skill version requires bilingual localizedTags and usage in the signed manifest. Validate all hashes before committing the immutable version. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedUploadMetadata: {
-      localizedTags: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualTags'];
-      usage: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualUsage'];
       version: components['schemas']['ShellAuthresource_package_schema_json__defs_Version'];
       expectedDigest: components['schemas']['ShellAuthresource_signatures_schema_json__defs_Digest'];
       changeNotes?: string;
@@ -2052,8 +2034,6 @@ export interface components {
       };
     };
     ShellAuthInput_UnifiedGetResourceVersion: {
-      /** @default false */
-      marketMetadata: boolean;
       /** Format: uuid */
       packageId: string;
       /** Format: uuid */
@@ -2857,6 +2837,16 @@ export interface components {
       en: string;
       'zh-CN': string;
     };
+    /** @description Market tags. Each language has one to five distinct labels. */
+    ShellAuthresource_package_schema_json__defs_BilingualTags: {
+      en: string[];
+      'zh-CN': string[];
+    };
+    /** @description Plain-text usage instructions displayed in the market. */
+    ShellAuthresource_package_schema_json__defs_BilingualUsage: {
+      en: string;
+      'zh-CN': string;
+    };
     /** @description Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage: {
       market?: {
@@ -3046,6 +3036,8 @@ export interface components {
       version: components['schemas']['ShellAuthresource_package_schema_json__defs_Version'];
       displayName?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
       description: components['schemas']['ShellAuthresource_package_schema_json__defs_ManifestDescription'];
+      localizedTags?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualTags'];
+      usage?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualUsage'];
       author: {
         displayName: string;
       };
@@ -3090,6 +3082,8 @@ export interface components {
       version: components['schemas']['ShellAuthresource_package_schema_json__defs_Version'];
       displayName?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
       description: components['schemas']['ShellAuthresource_package_schema_json__defs_ManifestDescription'];
+      localizedTags?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualTags'];
+      usage?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualUsage'];
       author: {
         displayName: string;
       };
@@ -3255,8 +3249,6 @@ export interface components {
     } & (unknown & unknown & unknown);
     /** @description Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion: {
-      localizedTags?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualTags'];
-      usage?: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualUsage'];
       /**
        * Format: uuid
        * @description Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.

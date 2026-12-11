@@ -5,7 +5,7 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 
 # 桌面 DSH 资源发布与升级
 
-用户说「把这个技能发布到 Auriga」「帮我把 plugins/example 提交送审」「帮我升级这个插件到新版本」时，按以下流程执行。提交成功后平台状态为「待审核」。
+用户说「把这个技能发布到 Auriga」「帮我把 plugins/example 提交送审」「帮我升级这个插件到新版本」时，按以下流程执行。提交成功后平台状态为「待审核」。审核通过并正式发布时，平台自动签发一份覆盖清单和制品摘要的发行签名。
 
 > **身份说明**：提交人姓名与部门由 Auriga 平台根据当前登录认证信息自动记录，Agent **不需要也不允许**填写作者（`author`）字段。
 
@@ -26,10 +26,12 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
      - 确认新版本号严格不同于且高于现有版本（插件修改 `package.json` 的 `version`，技能更新 `metadata.version`）；
      - **保持原 `name` 与插件 `packageName` 不变**；若只改展示文案，更新中英别名/简介并在 `changeNotes` 说明；
      - 整理本次升级的**变更说明（`changeNotes`）**，说明新增功能、修复内容、别名/简介或权限变化，方便审核员审查。
-2. **核对必填信息与中英展示字段**：
+2. **准备同一份资源清单并核对必填信息**：
    - 填写完整的 `metadata.displayName.en` / `metadata.displayName.zh-CN` 与 `metadata.description.en` / `metadata.description.zh-CN`（见上一节），缺任一语言不得送审。
    - 技能同步 `SKILL.md` frontmatter 的 `description` 为英文简介；插件同步 `package.json` 的 `description` 为英文简介。
-   - 从资源已有内容整理中英文标签和使用说明，写入根目录 `auriga-resource.json`。工具用这份清单里的字段生成送审清单，归档只包含运行制品。
+   - 读取资源的 `README`、`SKILL.md`、`package.json` 或现有用法说明，由 Agent 整理中英文标签和使用说明，并直接写入资源根目录的 `auriga-resource.json`。已有清单时原地更新，保留其他有效字段。升级时按当前版本的实际用法核对两种语言。
+   - 用户已经提供资料或能从资源中确认用法时，直接准备清单，无需请用户在管理台重填。只有必要用法确实无法从已有资料确认时，才确认缺失的事实。
+   - 预检会从这份清单读取双语内容，并将它们与实际制品摘要一起放入送审的 `auriga-resource.json`。归档只包含运行制品。
    - 如实声明实际所需权限 `permissions`（`tools`、`outboundHosts`、`dataAccess`），插件如 `package.json` 已有 `license` 可省略 `metadata.license`。
    - **不要把 npm 带 `@scope/` 的包名填进 `metadata.name`**；留空 `metadata.name` 即可自动派生合法的目录名（小写字母、数字和短横线）。
 3. **预检（`auriga_resource_prepare`）**：
@@ -40,11 +42,11 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 4. **提交送审（`auriga_resource_submit`）**：
    - 用户明确要求提交/升级且资料齐全时，用同一会话的句柄调用 `auriga_resource_submit`，填写清晰的 `reason`（送审理由）与 `changeNotes`（变更说明，升级强烈建议提供）。
    - 升级已有资源时，可显式传入 `packageId`（预检命中同名已有资源时也会自动关联该 `packageId`）。
-   - 平台校验归档通过后返回 `state: "pending_review"` 与平台确认的 `digest`（与预检 `digest` 一致），告知用户已进入审核队列，并提供 `packageId`、`versionId` 与 `digest` 供跟踪。
+   - 平台校验归档通过后返回 `state: "pending_review"` 与平台确认的 `digest`（与预检 `digest` 一致）。告知用户已进入审核队列，并提供 `packageId`、`versionId` 与 `digest` 供跟踪。
 
 ## 双语发布字段
 
-资源根目录 `auriga-resource.json` 中的字段示例。
+插件和 Skill 的首次上传及版本更新均使用资源根目录的 `auriga-resource.json`。以下字段写在同一个 JSON 对象中。
 
 ```json
 {
@@ -150,7 +152,7 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
 
 `auriga_resource_submit` 接受 `handle`、1 至 1024 字符的非空 `reason`，以及可选的 `packageId` 与 `changeNotes`。句柄在同一登录、设备和会话中有效 15 分钟。
 
-- `common.validation_failed` 时，按错误中指明的具体字段检查相对目录、种类、清单字段、版本、中英别名/简介、权限和归档内容，修正后重新预检。
+- `common.validation_failed` 时，按错误中指明的具体字段检查相对目录、种类、版本、清单中的双语标签和使用说明、别名、简介、权限和归档内容，修正后重新预检。
 - `common.unauthenticated` 时，请用户确认 Auriga 已登录，再重新预检。遇到 `common.forbidden` 时，检查当前是否为有效桌面主会话、当前身份是否仍是租户内部成员以及目标资源是否属于当前用户。
 - `common.not_found` 时，在当前会话重新预检。遇到 `common.conflict`（例如版本已存在或送审参数变化）时，递增版本号或重新预检后再提交。
 - `common.unavailable` 时，待连接恢复后使用同一组提交参数重试。遇到 `common.rate_limited` 时，等待当前预检完成或旧句柄到期。
