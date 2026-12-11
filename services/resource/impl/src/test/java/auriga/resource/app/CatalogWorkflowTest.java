@@ -1490,8 +1490,12 @@ class CatalogWorkflowTest {
   }
 
   JsonNode create() {
+    return create(actor(AUTHOR));
+  }
+
+  private JsonNode create(AurigaPrincipal author) {
     return catalog.create(
-        actor(AUTHOR),
+        author,
         JSON.createObjectNode()
             .put("kind", "skill")
             .put("name", "skill-" + key())
@@ -1732,6 +1736,45 @@ class CatalogWorkflowTest {
                   "中文-" + tag,
                   "en");
           assertEquals(0, wrongLanguage.path("total").asInt());
+          return null;
+        });
+  }
+
+  @Test
+  void catalogWithoutVisibleLabelsOmitsTagOptions() throws Exception {
+    UUID tenant = UUID.randomUUID();
+    TenantContext.call(
+        tenant,
+        () -> {
+          var author = actor(AUTHOR, tenant);
+          var empty = catalog.list(author, null, "plugin", 1, null, null, 1, null, null);
+          assertTrue(empty.path("items").isEmpty());
+          assertEquals(0, empty.path("total").asInt());
+          assertFalse(empty.has("tagOptions"));
+
+          var fixture = upload(author, false, "plugin");
+          var manifest = (ObjectNode) JSON.readTree(fixture.manifest);
+          manifest.remove(List.of("localizedTags", "usage"));
+          byte[] raw = JSON.writeValueAsBytes(manifest);
+          tx.write(
+              () ->
+                  jdbc.update(
+                      """
+                      UPDATE resource.catalog_version
+                      SET manifest=CAST(? AS jsonb), manifest_bytes=?, digest=?
+                      WHERE tenant_id=? AND id=?
+                      """,
+                      manifest.toString(),
+                      raw,
+                      CatalogManifest.digest(raw),
+                      tenant,
+                      fixture.version));
+
+          var historical = catalog.list(author, null, "plugin", 1, null, null, 1, null, null);
+          assertEquals(1, historical.path("total").asInt());
+          assertEquals(fixture.pkg, uuid(historical.path("items").get(0), "id"));
+          assertFalse(historical.path("items").get(0).has("localizedTags"));
+          assertFalse(historical.has("tagOptions"));
           return null;
         });
   }
@@ -2020,11 +2063,16 @@ class CatalogWorkflowTest {
   }
 
   Upload upload(boolean command, String kind, String... tags) throws Exception {
+    return upload(actor(AUTHOR), command, kind, tags);
+  }
+
+  private Upload upload(AurigaPrincipal author, boolean command, String kind, String... tags)
+      throws Exception {
     JsonNode p =
         kind.equals("skill")
-            ? create()
+            ? create(author)
             : catalog.create(
-                actor(AUTHOR),
+                author,
                 JSON.createObjectNode()
                     .put("kind", "plugin")
                     .put("name", "plugin-" + key())
@@ -2102,7 +2150,7 @@ class CatalogWorkflowTest {
     UUID id = UUID.fromString(p.path("id").asString());
     var value =
         catalog.upload(
-            actor(AUTHOR),
+            author,
             id,
             uploadMetadata(raw, "1.0.0"),
             raw,
