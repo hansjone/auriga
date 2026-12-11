@@ -1577,18 +1577,21 @@ export function createSettingsView(
               t.unavailable);
     const isAdmissionDenial = (/** @type {any} */ error) =>
       ['auth', 'forbidden'].includes(error?.message);
-    const managed = state?.mode === 'managed' || boot?.mode === 'managed';
     const [sharedAccount, refreshShell, , sharedError] = useStatus(
       'auriga/shell/status',
       4000,
       true,
     );
+    const account = useLocalStatus ? sharedAccount : fallbackAccount;
+    const managed = [state?.mode, boot?.mode, account?.mode].includes(
+      'managed',
+    );
+    const receiveAtNode = !managed && !dedicatedClient;
     const [sharedUac, refreshUac] = useStatus(
       'auriga/uac/status',
       15000,
       !managed,
     );
-    const account = useLocalStatus ? sharedAccount : fallbackAccount;
     const localUac = managed ? null : useLocalStatus ? sharedUac : fallbackUac;
     const reload = () => {
       reloadSettings();
@@ -2651,7 +2654,7 @@ export function createSettingsView(
           loggedIn &&
           h(NetworkPreferencesView, {
             t,
-            showReceive: !managed && !dedicatedClient,
+            showReceive: receiveAtNode,
           }),
       ),
       h(
@@ -2682,7 +2685,7 @@ export function createSettingsView(
             active: active === 'consent',
             'aria-label': t.navConsent,
           },
-          consent,
+          typeof consent === 'function' ? consent(receiveAtNode) : consent,
         ),
       h(
         SettingsPanel,

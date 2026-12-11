@@ -3132,10 +3132,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ? h(View, {
                   locale: host.locale,
                   boot,
-                  consent: h(ConsentSection, {
-                    settings: true,
-                    receiveAtNode: boot?.mode !== 'managed' && !dedicatedHost,
-                  }),
+                  consent: (receiveAtNode) =>
+                    h(ConsentSection, { settings: true, receiveAtNode }),
                   gotoOverview,
                 })
               : h(

@@ -1101,6 +1101,54 @@ test('managed consent children use independent hooks and the authenticated HTTP 
   }
 });
 
+test('managed settings retain conversation policy when panel bootstrap is unavailable', async () => {
+  const host = surfaceHost(
+    async (url) =>
+      new URL(url).pathname.endsWith('/auriga/shell/status')
+        ? response(200, {
+            mode: 'managed',
+            loggedIn: true,
+            connected: true,
+            account: { subject: 'alice' },
+            capabilities: { consent: true },
+          })
+        : response(502, { code: 'common.unavailable' }),
+    {
+      consentFetch: async () =>
+        response(200, {
+          ...defaultConsentSnapshot,
+          pending: [
+            {
+              request: { layer: 'execution', requestId: 'managed-tool' },
+              source: { realm: '2', node: '63', userId: 'alice' },
+              preview: '托管执行待办',
+            },
+          ],
+        }),
+    },
+  );
+  try {
+    const main = host.mount('main');
+    const settings = await openSettings(main);
+    await flush();
+    await flush();
+    const consent = [...settings.root.querySelectorAll('button')].find(
+      (button) => button.textContent === '同意策略',
+    );
+    assert.ok(consent);
+    consent.click();
+    await flush();
+    await flush();
+    assert.match(settings.root.textContent, /是否允许对方建立对话/);
+    assert.match(settings.root.textContent, /是否允许自动执行工具/);
+    assert.doesNotMatch(settings.root.textContent, /托管执行待办/);
+    main.close();
+    host.dispose();
+  } finally {
+    host.close();
+  }
+});
+
 test('connect resource context mounts the authenticated Node catalogue proxy', async () => {
   const calls = [];
   const host = surfaceHost(async (url, init) => {
