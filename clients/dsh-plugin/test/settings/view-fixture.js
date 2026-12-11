@@ -1,6 +1,12 @@
 import { createSettingsView } from '../../src/settings/view.js';
 
-export function harness(fetcher, locale = 'zh', gotoOverview, openLogin) {
+export function harness(
+  fetcher,
+  locale = 'zh',
+  gotoOverview,
+  openLogin,
+  options = {},
+) {
   const values = [],
     effects = [];
   let cursor = 0,
@@ -53,6 +59,7 @@ export function harness(fetcher, locale = 'zh', gotoOverview, openLogin) {
     localURL: (p) => 'https://example.com/' + p,
     fetcher,
     openLogin,
+    ...options,
     navigate: (to) => {
       navigated = to;
     },

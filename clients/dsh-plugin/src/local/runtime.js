@@ -476,7 +476,8 @@ export async function createConnectRuntime({
       const store = createNetworkPreferences(
         join(dirname(directory), 'auriga-settings'),
       );
-      return (await store.load()).preferences;
+      const { preferences, receiveRevision } = await store.load();
+      return { ...preferences, receiveRevision };
     },
     ctx,
     installation: config.network,

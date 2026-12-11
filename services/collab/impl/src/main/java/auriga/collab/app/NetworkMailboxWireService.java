@@ -246,28 +246,32 @@ public class NetworkMailboxWireService {
   private String nodeReceiveSet(NetworkAuthorityConnection c, JsonNode request, Target target) {
     var row = locked(c);
     Boolean enabled = (Boolean) row.get("receive_policy_enabled");
+    String revision = (String) row.get("receive_preference_revision");
     long version = number(row, "receive_policy_version");
     if (request.has("enabled")) {
       boolean desired = request.path("enabled").asBoolean();
       long expected = decimal(request, "expected_version");
-      if (version == expected && !Boolean.valueOf(desired).equals(enabled)) {
+      String desiredRevision = request.path("preference_revision").asString(revision);
+      boolean same =
+          Boolean.valueOf(desired).equals(enabled) && Objects.equals(revision, desiredRevision);
+      if (version == expected && !same) {
         jdbc.update(
             """
             UPDATE collab.network_node
-            SET receive_policy_enabled=?,receive_policy_version=receive_policy_version+1
+            SET receive_policy_enabled=?,receive_preference_revision=?,
+                receive_policy_version=receive_policy_version+1
             WHERE tenant_id=? AND realm=? AND node_id=?
             """,
             desired,
+            desiredRevision,
             TenantContext.require(),
             c.getRealm(),
             c.getNode());
         enabled = desired;
+        revision = desiredRevision;
         version++;
       } else {
-        require(
-            Boolean.valueOf(desired).equals(enabled)
-                && (version == expected || version - 1 == expected),
-            NetworkErrors.CONFLICT);
+        require(same && (version == expected || version - 1 == expected), NetworkErrors.CONFLICT);
       }
     }
     var result =
@@ -277,6 +281,7 @@ public class NetworkMailboxWireService {
             .put("state_version", Long.toString(version));
     if (enabled == null) result.putNull("enabled");
     else result.put("enabled", enabled);
+    if (revision != null) result.put("preference_revision", revision);
     return signed(result, "ReceiveSetResult", target);
   }
 

@@ -12,7 +12,7 @@ import { logEvent } from '../../observability/index.js';
 
 /** Explicit, same-tenant ordinary-session intake. HostPort is the public native
  * adapter; it proves provider acceptance before any host_accepted receipt.
- * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,ready:{epoch:string,channelNonce:string,bootId:string},trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,assertCurrent:()=>void,canReceive?:()=>Promise<boolean>,openContact?:ReturnType<typeof import('./contact.js').createContactReceiver>,now?:()=>number}} options */
+ * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,ready:{epoch:string,channelNonce:string,bootId:string},trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,assertCurrent:()=>void,canReceive?:()=>Promise<boolean>,receiveVersion?:()=>string|undefined,openContact?:ReturnType<typeof import('./contact.js').createContactReceiver>,now?:()=>number}} options */
 export function createDurableInbox({
   ctx,
   ledger,
@@ -22,6 +22,7 @@ export function createDurableInbox({
   trust,
   assertCurrent,
   canReceive,
+  receiveVersion,
   openContact,
   now = Date.now,
 }) {
@@ -216,6 +217,7 @@ export function createDurableInbox({
         // disabled or the native session closes. This path never invokes it.
         return commitReceipt(id, accepted.delivery);
       }
+      if (canReceive && !(await canReceive())) throw new Error('receive_none');
       const n = native(wire.local);
       const checkIdentity = () => {
         current();
@@ -228,6 +230,13 @@ export function createDurableInbox({
       };
       checkIdentity();
       const previous = ledger.peek().durable?.inbound[id];
+      const policyVersion = receiveVersion?.();
+      if (
+        receiveVersion &&
+        (!policyVersion ||
+          (previous && previous.receiveVersion !== policyVersion))
+      )
+        throw new Error('receive_none');
       if (
         previous &&
         (previous.delivery.delivery_id !== item.delivery_id ||
@@ -248,6 +257,7 @@ export function createDurableInbox({
             attemptId: randomUUID(),
             epoch: ready.epoch,
             stateVersion: wire.state_version,
+            ...(policyVersion ? { receiveVersion: policyVersion } : {}),
             stage: 'received',
             admission: null,
             receipt: null,
@@ -341,11 +351,18 @@ export function createDurableInbox({
             throw new Error(
               'network.outcome_unknown: admission cannot grant a second invocation',
             );
+          if (canReceive && !(await canReceive()))
+            throw new Error('receive_none');
           await change(id, (v) => {
             v.stage = 'invoking';
           });
-          if (canReceive && !(await canReceive()))
+          if (canReceive && !(await canReceive())) {
+            // This call has not reached the native prompt boundary.
+            await change(id, (v) => {
+              v.stage = 'admitted';
+            });
             throw new Error('receive_none');
+          }
           check();
           await host.prompt(n.b.hostSessionId, {
             requestId: id,
@@ -362,6 +379,14 @@ export function createDurableInbox({
         )
           throw new Error('host durable acceptance unavailable');
         check();
+        if (openContact && n.b.contactId) {
+          const workspace = await ctx.workspaceRegistry.resolveByPath(n.b.cwd);
+          if (!workspace) throw new Error('contact workspace unavailable');
+          check();
+          if (!workspace.sessionIds.includes(n.b.hostSessionId))
+            await workspace.attachSession(n.b.hostSessionId);
+          check();
+        }
         // Evidence is durable before the receipt can leave the plugin.
         await change(id, (v) => {
           v.stage = 'accepted';

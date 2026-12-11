@@ -879,7 +879,7 @@ class NetworkSourceControlPostgresTest {
     var from = fresh();
     var to = fresh();
     var ordinary = sendRequest(from, to); // The old session preference is enabled.
-    var policy = receive(to, false, "1").put("scope", "node");
+    var policy = receive(to, false, "1").put("scope", "node").put("preference_revision", "off-1");
     policy.remove("registration");
     var applied = NetworkJson.parse(call(() -> wire.receiveSet(to.c(), bytes(policy))));
     assertEquals("node", applied.path("scope").asString());
@@ -889,17 +889,30 @@ class NetworkSourceControlPostgresTest {
     NetworkAuthorityGrpcTest.denied(
         () -> call(() -> wire.submit(from.c(), bytes(ordinary))), "network.target_unavailable");
 
-    var first = ordinary.deepCopy()
-        .put("kind", "first_contact")
-        .put("intent", "request")
-        .put("contact_scope", "conversation")
-        .put("ttl", 120);
+    var first =
+        ordinary
+            .deepCopy()
+            .put("kind", "first_contact")
+            .put("intent", "request")
+            .put("contact_scope", "conversation")
+            .put("ttl", 120);
     ((ObjectNode) first.path("to")).put("local", "0").put("type", "system");
     ((ObjectNode) first.path("body")).put("text", "");
     ((ObjectNode) first.path("idempotency")).put("key", "contact-" + UuidV7.next());
     NetworkAuthorityGrpcTest.denied(
         () -> call(() -> wire.submit(from.c(), bytes(first))), "network.target_unavailable");
     assertEquals(0, sentCount(from, "network_message"));
+
+    policy.put("enabled", true).put("expected_version", "2").put("preference_revision", "on-1");
+    applied = NetworkJson.parse(call(() -> wire.receiveSet(to.c(), bytes(policy))));
+    assertEquals("3", applied.path("state_version").asString());
+    assertEquals("on-1", applied.path("preference_revision").asString());
+    policy.put("expected_version", "3").put("preference_revision", "on-2");
+    applied = NetworkJson.parse(call(() -> wire.receiveSet(to.c(), bytes(policy))));
+    assertEquals("4", applied.path("state_version").asString());
+    assertEquals("on-2", applied.path("preference_revision").asString());
+    var retry = NetworkJson.parse(call(() -> wire.receiveSet(to.c(), bytes(policy))));
+    assertEquals("4", retry.path("state_version").asString());
   }
 
   @Test

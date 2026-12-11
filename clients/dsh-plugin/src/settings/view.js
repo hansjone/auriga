@@ -169,6 +169,7 @@ const messages = {
     networkReceive: '接收网络消息',
     networkReceiveHint:
       '开启后自动接收首联和已有对话的新消息，适用于所有会话。',
+    networkReceiveSync: '正在等待平台确认。',
     received: '已收消息',
     reason: '原因',
     networkRetry: '重试',
@@ -411,6 +412,7 @@ const messages = {
     networkReceive: 'Receive network messages',
     networkReceiveHint:
       'Automatically receive first contacts and new messages in all conversations.',
+    networkReceiveSync: 'Waiting for platform confirmation.',
     received: 'Received messages',
     reason: 'Reason',
     networkRetry: 'Retry',
@@ -530,12 +532,41 @@ export function createSettingsView(
     typeof React.useRef === 'function'
       ? React.useRef(initial)
       : React.useState({ current: initial })[0];
-  function NetworkPreferencesView(/** @type {{t:typeof messages.zh}} */ { t }) {
+  function NetworkPreferencesView(
+    /** @type {{t:typeof messages.zh,showReceive:boolean}} */ {
+      t,
+      showReceive,
+    },
+  ) {
     const path = 'auriga/settings/network-preferences';
     const [saved, setSaved] = React.useState(null);
     const [draft, setDraft] = React.useState(null);
     const [message, setMessage] = React.useState('');
     const [busy, setBusy] = React.useState(false);
+    const [appliedRevision, setAppliedRevision] = React.useState(null);
+    const receiveRevision = saved?.receiveRevision;
+    React.useEffect(() => {
+      if (!showReceive || !receiveRevision) return;
+      let live = true;
+      /** @type {ReturnType<typeof setTimeout>|undefined} */
+      let timer;
+      async function check() {
+        const state = await call('auriga/shell/messaging/snapshot').catch(
+          () => null,
+        );
+        if (!live) return;
+        if (state?.receivePreferenceRevision === receiveRevision) {
+          setAppliedRevision(receiveRevision);
+          return;
+        }
+        timer = setTimeout(() => void check(), 1200);
+      }
+      void check();
+      return () => {
+        live = false;
+        clearTimeout(timer);
+      };
+    }, [showReceive, receiveRevision]);
     const [retry, reload] = React.useReducer(
       (/** @type {number} */ n) => n + 1,
       0,
@@ -583,13 +614,16 @@ export function createSettingsView(
           },
         }),
       });
-    const save = async (/** @type {boolean|undefined} */ receiveMessages = undefined) => {
+    const save = async (
+      /** @type {boolean|undefined} */ receiveMessages = undefined,
+    ) => {
       setBusy(true);
       setMessage('');
       try {
-        const preferences = receiveMessages === undefined
-          ? draft
-          : { ...saved.preferences, receiveMessages };
+        const preferences =
+          receiveMessages === undefined
+            ? draft
+            : { ...saved.preferences, receiveMessages };
         const value = await call(path, {
           revision: saved.revision,
           preferences,
@@ -668,16 +702,20 @@ export function createSettingsView(
             ),
           ),
         },
-        h(SettingRow, {
-          label: t.networkReceive,
-          description: t.networkReceiveHint,
-          control: h(SettingSwitch, {
-            'aria-label': t.networkReceive,
-            checked: saved.preferences.receiveMessages === true,
-            disabled: busy,
-            onChange: (/** @type {boolean} */ enabled) => void save(enabled),
+        showReceive &&
+          h(SettingRow, {
+            label: t.networkReceive,
+            description:
+              receiveRevision && appliedRevision !== receiveRevision
+                ? t.networkReceiveHint + ' ' + t.networkReceiveSync
+                : t.networkReceiveHint,
+            control: h(SettingSwitch, {
+              'aria-label': t.networkReceive,
+              checked: saved.preferences.receiveMessages === true,
+              disabled: busy,
+              onChange: (/** @type {boolean} */ enabled) => void save(enabled),
+            }),
           }),
-        }),
         field('preset', t.networkPreset, 160, 'standard'),
         field('workspace', t.networkWorkspace, 160),
         field('model', t.networkModel, 240, 'auriga'),
@@ -2608,7 +2646,12 @@ export function createSettingsView(
             ),
           ),
         ),
-        active === 'network' && loggedIn && h(NetworkPreferencesView, { t }),
+        active === 'network' &&
+          loggedIn &&
+          h(NetworkPreferencesView, {
+            t,
+            showReceive: !managed && !dedicatedClient,
+          }),
       ),
       h(
         SettingsPanel,

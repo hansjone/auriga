@@ -29,7 +29,7 @@ test('network profile updates persist separately and reject stale saves or syste
     const restored = await store.load();
     assert.equal(restored.preferences.receiveMessages, false);
     const first = await store.save({
-      ...restored,
+      revision: restored.revision,
       preferences: {
         ...restored.preferences,
         receiveMessages: true,
@@ -39,15 +39,37 @@ test('network profile updates persist separately and reject stale saves or syste
     });
     assert.equal(first.preferences.displayName, '总部');
     assert.notEqual(first.revision, original.revision);
-    await assert.rejects(store.save(original), /networkPreferencesConflict/);
     await assert.rejects(
       store.save({
-        ...first,
+        revision: original.revision,
+        preferences: original.preferences,
+      }),
+      /networkPreferencesConflict/,
+    );
+    await assert.rejects(
+      store.save({
+        revision: first.revision,
         preferences: { ...first.preferences, systemAddress: 'aur1:1.1.0' },
       }),
       /invalidSettings/,
     );
     assert.deepEqual(await createNetworkPreferences(directory).load(), first);
+    const metadata = await store.save({
+      revision: first.revision,
+      preferences: { ...first.preferences, description: '简介' },
+    });
+    assert.equal(metadata.receiveRevision, first.receiveRevision);
+    const closed = await store.save({
+      revision: metadata.revision,
+      preferences: { ...metadata.preferences, receiveMessages: false },
+    });
+    const reopened = await store.save({
+      revision: closed.revision,
+      preferences: { ...closed.preferences, receiveMessages: true },
+    });
+    assert.notEqual(closed.receiveRevision, first.receiveRevision);
+    assert.notEqual(reopened.receiveRevision, first.receiveRevision);
+    assert.notEqual(reopened.receiveRevision, closed.receiveRevision);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

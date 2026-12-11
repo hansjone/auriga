@@ -33,6 +33,8 @@ func TestNodeReceiveRequestShape(t *testing.T) {
 		{"read", "", true},
 		{"enable", `,"enabled":true,"expected_version":"2"`, true},
 		{"disable", `,"enabled":false,"expected_version":"2"`, true},
+		{"revision update", `,"enabled":true,"expected_version":"2","preference_revision":"revision-2"`, true},
+		{"revision without update", `,"preference_revision":"revision-2"`, false},
 		{"missing version", `,"enabled":false`, false},
 		{"missing enabled", `,"expected_version":"2"`, false},
 		{"extra registration", `,"registration":{}`, false},

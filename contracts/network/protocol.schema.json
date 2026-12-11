@@ -2161,6 +2161,9 @@
         "scope": {
           "const": "node"
         },
+        "preference_revision": {
+          "$ref": "#/$defs/Id"
+        },
         "registration": {
           "$ref": "source-control.schema.json#/$defs/Registration"
         },
@@ -2174,16 +2177,23 @@
       "required": ["app_version", "type", "request_id", "epoch", "boot_id"],
       "dependentRequired": {
         "enabled": ["expected_version"],
-        "expected_version": ["enabled"]
+        "expected_version": ["enabled"],
+        "preference_revision": ["enabled", "expected_version"]
       },
       "oneOf": [
         {
           "required": ["registration", "enabled", "expected_version"],
-          "not": { "required": ["scope"] }
+          "properties": {
+            "scope": false,
+            "preference_revision": false,
+            "registration": true,
+            "enabled": true,
+            "expected_version": true
+          }
         },
         {
           "required": ["scope"],
-          "not": { "required": ["registration"] }
+          "properties": { "scope": true, "registration": false }
         }
       ],
       "additionalProperties": false
@@ -2206,6 +2216,9 @@
         "scope": {
           "const": "node"
         },
+        "preference_revision": {
+          "$ref": "#/$defs/Id"
+        },
         "enabled": {
           "type": ["boolean", "null"]
         },
@@ -2227,12 +2240,16 @@
       "oneOf": [
         {
           "required": ["registration_id"],
-          "properties": { "enabled": { "type": "boolean" } },
-          "not": { "required": ["scope"] }
+          "properties": {
+            "registration_id": true,
+            "enabled": { "type": "boolean" },
+            "preference_revision": false,
+            "scope": false
+          }
         },
         {
           "required": ["scope"],
-          "not": { "required": ["registration_id"] }
+          "properties": { "scope": true, "registration_id": false }
         }
       ],
       "additionalProperties": false

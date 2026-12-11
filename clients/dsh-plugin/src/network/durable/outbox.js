@@ -64,7 +64,9 @@ export function createDurableOutbox({
       if (existing?.result)
         return parseStrictJson(Buffer.from(existing.result));
       if (existing?.failure)
-        throw Object.assign(new Error(existing.failure), { code: existing.failure });
+        throw Object.assign(new Error(existing.failure), {
+          code: existing.failure,
+        });
       const binding = Object.values(ledger.peek().bindings).find(
         (value) => value.bindingId === bindingId,
       );
@@ -87,8 +89,9 @@ export function createDurableOutbox({
       };
       if (!existing) {
         if (
-          Object.values(state.submissions).filter((v) => v.result === null && !v.failure)
-            .length >= 128
+          Object.values(state.submissions).filter(
+            (v) => v.result === null && !v.failure,
+          ).length >= 128
         )
           throw new Error('network.overloaded');
         await ledger.update((draft) => {
@@ -135,10 +138,15 @@ export function createDurableOutbox({
         return result;
       } catch (error) {
         const code = /** @type {{code?:string}|null} */ (error)?.code;
-        if (code && [
-          'network.target_unavailable', 'network.contact_denied',
-          'network.quota_exceeded', 'network.protocol_error',
-        ].includes(code)) {
+        if (
+          code &&
+          [
+            'network.target_unavailable',
+            'network.contact_denied',
+            'network.quota_exceeded',
+            'network.protocol_error',
+          ].includes(code)
+        ) {
           await ledger.update((draft) => {
             if (!draft.durable) throw new Error('producer epoch unavailable');
             draft.durable.submissions[key].failure = code;
@@ -159,7 +167,12 @@ export function createDurableOutbox({
         ledger.peek().durable?.submissions ?? {},
       )) {
         current();
-        if (!saved.result && !saved.failure && now() < saved.expiresAt)
+        if (
+          saved.request.kind !== 'first_contact' &&
+          !saved.result &&
+          !saved.failure &&
+          now() < saved.expiresAt
+        )
           await send(saved.request, saved.bindingId).catch(() => current());
       }
     },

@@ -3,6 +3,7 @@ import { createHostAdapter } from '../host/adapter.js';
 import { createKeyedMutex } from '../host/keyed-mutex.js';
 import { formatAddress, parseAddress } from '../host/address.js';
 import { parseStrictJson } from '../trust/jcs.js';
+import { MailboxError } from './client.js';
 
 /** @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,registerLocal:Parameters<typeof createHostAdapter>[0]['network']['registerLocal'],preferences:NonNullable<import('../runtime-types.js').FullRuntimeOptions['networkPreferences']>,canReceive:()=>Promise<boolean>,bootId:string,current:()=>void}} options */
 export function createContactReceiver({
@@ -110,11 +111,8 @@ export function createContactReceiver({
       });
       if (opened.state !== 'session_ready' || !opened.local)
         throw new Error('contact session not ready');
-      const binding = ledger.peek().bindings[opened.local];
-      if (!workspace.sessionIds.includes(binding.hostSessionId))
-        await workspace.attachSession(binding.hostSessionId);
       current();
-      return binding;
+      return ledger.peek().bindings[opened.local];
     } finally {
       version.delete(id);
     }
@@ -125,6 +123,52 @@ export function createContactReceiver({
 /** @param {{ledger: import('../host/ledger.js').Ledger, client:ReturnType<typeof import('./client.js').createMailboxClient>, bootId:string, current:()=>void}} options */
 export function createContactRoutes({ ledger, client, bootId, current }) {
   const locks = createKeyedMutex();
+  /** @param {SubmitRequest} request @param {any} submitted @param {AbortSignal|undefined} execution */
+  async function waitForRoute(request, submitted, execution) {
+    if (submitted.status !== 'contact_pending')
+      throw new Error('invalid contact submission');
+    const deadline = AbortSignal.timeout(12000);
+    const signal = execution
+      ? AbortSignal.any([deadline, execution])
+      : deadline;
+    try {
+      for (;;) {
+        const reply = await client.request(
+          client.frame('contact_route', {
+            boot_id: bootId,
+            contact_id: submitted.message_id,
+            source_binding: request.source.source_binding,
+          }),
+          'contact_route_result',
+          signal,
+        );
+        current();
+        signal.throwIfAborted();
+        if (
+          reply.contact_id !== submitted.message_id ||
+          reply.thread_id !== submitted.thread_id
+        )
+          throw new Error('contact result differs from submission');
+        if (reply.assigned_address !== null) {
+          const address = parseAddress(reply.assigned_address, {
+            realm: request.to.realm,
+          });
+          if (address.type !== 'session' || address.node !== request.to.node)
+            throw new Error('contact result has an invalid address');
+          return { target: formatAddress(address), thread: reply.thread_id };
+        }
+        await delay(1000, undefined, { signal });
+      }
+    } catch (error) {
+      if (!deadline.aborted || execution?.aborted) throw error;
+      // Only the control frame was submitted. The caller can explicitly retry
+      // its text; background recovery must not turn this error into delivery.
+      throw Object.assign(new Error('network.contact_pending'), {
+        code: 'network.contact_pending',
+        retryable: true,
+      });
+    }
+  }
   return {
     /** @param {SubmitRequest} request @param {string} bindingId @param {boolean} newConversation @param {AbortSignal|undefined} signal @param {(request:SubmitRequest)=>Promise<any>} send */
     resolve(request, bindingId, newConversation, signal, send) {
@@ -133,55 +177,41 @@ export function createContactRoutes({ ledger, client, bootId, current }) {
         signal?.throwIfAborted();
         const previous = newConversation
           ? undefined
-          : Object.values(ledger.peek().durable?.submissions ?? {}).reverse().find(
-              (saved) =>
-                saved.bindingId === bindingId &&
-                !saved.failure &&
-                saved.request.kind === 'first_contact' &&
-                saved.request.to.node === request.to.node &&
-                saved.request.to.realm === request.to.realm,
-            );
+          : Object.values(ledger.peek().durable?.submissions ?? {})
+              .reverse()
+              .find(
+                (saved) =>
+                  saved.bindingId === bindingId &&
+                  !saved.failure &&
+                  saved.request.kind === 'first_contact' &&
+                  saved.request.to.node === request.to.node &&
+                  saved.request.to.realm === request.to.realm,
+              );
+        if (previous) {
+          const submitted = previous.result
+            ? parseStrictJson(Buffer.from(previous.result))
+            : await send(previous.request);
+          try {
+            return await waitForRoute(previous.request, submitted, signal);
+          } catch (error) {
+            // A signed terminal rejection proves this control cannot create
+            // a session. Only the current explicit send may open a new one.
+            if (
+              !(error instanceof MailboxError) ||
+              error.code !== 'network.contact_denied'
+            )
+              throw error;
+          }
+        }
         /** @type {SubmitRequest} */
-        const contact = previous?.request ?? {
+        const contact = {
           ...request,
           body: { subtype: 'text', text: '' },
-          ttl: 120,
+          ttl: 30,
         };
-        const submitted = previous?.result
-          ? parseStrictJson(Buffer.from(previous.result))
-          : await send(contact);
-        if (submitted.status !== 'contact_pending')
-          throw new Error('invalid contact submission');
-        for (let attempt = 0; attempt < 12; attempt++) {
-          const reply = await client.request(
-            client.frame('contact_route', {
-              boot_id: bootId,
-              contact_id: submitted.message_id,
-              source_binding: contact.source.source_binding,
-            }),
-            'contact_route_result',
-            signal,
-          );
-          current();
-          signal?.throwIfAborted();
-          if (
-            reply.contact_id !== submitted.message_id ||
-            reply.thread_id !== submitted.thread_id
-          )
-            throw new Error('contact result differs from submission');
-          if (reply.assigned_address !== null) {
-            const address = parseAddress(reply.assigned_address, {
-              realm: request.to.realm,
-            });
-            if (address.type !== 'session' || address.node !== request.to.node)
-              throw new Error('contact result has an invalid address');
-            return { target: formatAddress(address), thread: reply.thread_id };
-          }
-          await delay(1000, undefined, { signal });
-        }
-        throw Object.assign(new Error('network.contact_pending'), {
-          code: 'network.contact_pending',
-        });
+        current();
+        signal?.throwIfAborted();
+        return waitForRoute(contact, await send(contact), signal);
       });
     },
   };

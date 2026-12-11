@@ -224,6 +224,7 @@ async function fixture(t, options = {}) {
     ready,
     assertCurrent() {},
     canReceive: options.canReceive,
+    receiveVersion: options.receiveVersion,
     now: signer.now,
   });
   function delivery(seq = '1', local = '1') {
@@ -454,16 +455,39 @@ test('设备收件决定覆盖既有和后建会话，无需逐会话切换', as
   let enabled = false;
   const f = await fixture(t, { canReceive: async () => enabled });
   await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  assert.equal(f.ledger.peek().durable.inbound['recipient-1'], undefined);
   enabled = true;
   await f.inbox.deliver(f.delivery());
   await f.join('another-session');
   await f.inbox.deliver(f.delivery('2', '2'));
   assert.equal(f.n.calls.filter(([kind]) => kind === 'prompt').length, 2);
-  assert.equal(f.requests.some(({ type }) => type === 'receive_set'), false);
+  assert.equal(
+    f.requests.some(({ type }) => type === 'receive_set'),
+    false,
+  );
   enabled = false;
   await assert.rejects(f.inbox.deliver(f.delivery('3', '1')), /receive_none/);
   await assert.rejects(f.inbox.deliver(f.delivery('4', '2')), /receive_none/);
   assert.equal(f.n.calls.filter(([kind]) => kind === 'prompt').length, 2);
+});
+test('关闭和重开会隔开旧执行许可，关闭前未调用宿主的操作不标为已经调用', async (t) => {
+  let checks = 0;
+  let version = '2';
+  const f = await fixture(t, {
+    canReceive: async () => ++checks !== 4,
+    receiveVersion: () => version,
+  });
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  assert.equal(
+    f.ledger.peek().durable.inbound['recipient-1'].stage,
+    'admitted',
+  );
+  version = '3';
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receive_none/);
+  assert.equal(
+    f.n.calls.some(([kind]) => kind === 'prompt'),
+    false,
+  );
 });
 test('FETCH continuation 保留原 resume，逐页真实宿主 seam 收件', async (t) => {
   const f = await fixture(t);

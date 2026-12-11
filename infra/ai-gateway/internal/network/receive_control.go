@@ -39,8 +39,12 @@ func decodeReceiveRequest(raw []byte, op string) (map[string]json.RawMessage, *A
 			if m["enabled"] != nil || m["expected_version"] != nil {
 				valid = valid && validReceiveUpdate(m)
 			}
+			if m["preference_revision"] != nil {
+				valid = valid && validReceiveUpdate(m) && sourceIDs(m, "preference_revision")
+			}
 		case m["scope"] == nil:
-			valid = valid && sourceRegistration(m["registration"]) && validReceiveUpdate(m)
+			valid = valid && m["preference_revision"] == nil &&
+				sourceRegistration(m["registration"]) && validReceiveUpdate(m)
 		default:
 			valid = false
 		}

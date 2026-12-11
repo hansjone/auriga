@@ -49,6 +49,7 @@ test('message network settings show the system address and one receive switch fo
     if (url.endsWith('/network-preferences'))
       return Response.json({
         revision: '',
+        receiveRevision: 'pref-1',
         preferences: {
           displayName: '',
           publicId: '',
@@ -66,6 +67,8 @@ test('message network settings show the system address and one receive switch fo
         ...signedIn,
         network: { ...signedIn.network, systemAddress: 'aur1:1.4.0' },
       });
+    if (url.endsWith('/messaging/snapshot'))
+      return Response.json({ receivePreferenceRevision: 'pref-1' });
     return Response.json(settings);
   });
   t.after(() => f.dispose());
@@ -86,7 +89,34 @@ test('message network settings show the system address and one receive switch fo
     ['接收网络消息'],
   );
   assert.doesNotMatch(text(tree), /暂无已登记会话|此会话可接收成员消息/);
-  assert.ok(paths.every((path) => !path.endsWith('/messaging/snapshot')));
+  assert.ok(paths.some((path) => path.endsWith('/messaging/snapshot')));
+});
+
+test('专享客户端不会显示桌面节点收件开关', async (t) => {
+  const f = harness(
+    async (url) => {
+      if (url.endsWith('/network-preferences'))
+        return Response.json({ revision: '', preferences: {} });
+      if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
+      return Response.json(settings);
+    },
+    'zh',
+    undefined,
+    undefined,
+    { dedicatedClient: true },
+  );
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  nodes(f.render())
+    .find((n) => n.type === 'button' && n.props.key === 'network')
+    .props.onClick();
+  f.render();
+  await setImmediate();
+  assert.equal(
+    nodes(f.render()).some((n) => n.props['aria-label'] === '接收网络消息'),
+    false,
+  );
 });
 
 test('diagnostics shows paths, recent failures and export loading, success and error', async (t) => {

@@ -25,6 +25,7 @@ const defaults = {
   model: '',
   receiveMessages: false,
 };
+const initialReceiveRevision = 'initial';
 
 /** @param {unknown} input @returns {NetworkPreferences} */
 function validate(input) {
@@ -68,11 +69,18 @@ export function createNetworkPreferences(directory) {
       const saved = JSON.parse(await readFile(file, 'utf8'));
       if (typeof saved.revision !== 'string' || !saved.revision)
         throw new Error('networkPreferencesUnavailable');
+      const receiveRevision = saved.receiveRevision ?? initialReceiveRevision;
+      if (
+        typeof receiveRevision !== 'string' ||
+        !/^[a-z0-9-]{1,64}$/.test(receiveRevision)
+      )
+        throw new Error('networkPreferencesUnavailable');
       // The old preference was enabled even for users who never opted in.
       const preferences = { ...saved.preferences };
       delete preferences.acceptNewConversations;
       return {
         revision: saved.revision,
+        receiveRevision,
         preferences: validate({
           receiveMessages: false,
           ...preferences,
@@ -81,7 +89,11 @@ export function createNetworkPreferences(directory) {
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
         throw error;
-      return { revision: '', preferences: { ...defaults } };
+      return {
+        revision: '',
+        receiveRevision: initialReceiveRevision,
+        preferences: { ...defaults },
+      };
     }
   };
   return {
@@ -100,9 +112,15 @@ export function createNetworkPreferences(directory) {
         )
           throw new Error('invalidSettings');
         const preferences = validate(write.preferences);
-        if (write.revision !== (await load()).revision)
+        const before = await load();
+        if (write.revision !== before.revision)
           throw new Error('networkPreferencesConflict');
-        const result = { revision: randomUUID(), preferences };
+        const revision = randomUUID();
+        const receiveRevision =
+          before.preferences.receiveMessages === preferences.receiveMessages
+            ? before.receiveRevision
+            : revision;
+        const result = { revision, receiveRevision, preferences };
         await mkdir(directory, { recursive: true });
         const temp = file + '.' + result.revision;
         try {

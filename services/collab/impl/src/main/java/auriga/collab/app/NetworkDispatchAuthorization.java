@@ -47,12 +47,7 @@ final class NetworkDispatchAuthorization {
       try {
         var row =
             jdbc.queryForMap(
-                """
-                SELECT m.message_json,m.source_context_json,m.dispatch_context_json,q.receive_policy_version
-                FROM collab.network_message m
-                LEFT JOIN collab.network_contact q ON q.tenant_id=m.tenant_id AND q.message_id=m.id
-                WHERE m.tenant_id=? AND m.id=?
-                """,
+                "SELECT message_json,source_context_json,dispatch_context_json FROM collab.network_message WHERE tenant_id=? AND id=?",
                 tenant,
                 item.messageId());
         var message = (ObjectNode) NetworkJson.parse((String) row.get("message_json"));
@@ -83,7 +78,7 @@ final class NetworkDispatchAuthorization {
                 target,
                 message.path("from").path("local").asString(),
                 "human".equals(sender) ? Sender.HUMAN : Sender.AGENT,
-                "first_contact".equals(item.kind()) && row.get("receive_policy_version") == null
+                "first_contact".equals(item.kind())
                     ? Operation.FIRST_CONTACT
                     : broadcast ? Operation.BROADCAST : Operation.SEND,
                 NetworkJson.canonical(message.path("body")).getBytes(StandardCharsets.UTF_8).length,

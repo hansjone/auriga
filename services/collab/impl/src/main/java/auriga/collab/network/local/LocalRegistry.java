@@ -175,7 +175,7 @@ public final class LocalRegistry {
         observed.get("source_node").toString(),
         target.node(),
         observed.get("source_local").toString(),
-        observed.get("receive_policy_version") == null ? Operation.FIRST_CONTACT : Operation.SEND,
+        Operation.FIRST_CONTACT,
         sourceAuthorization.sender());
     return run(
         tenant,

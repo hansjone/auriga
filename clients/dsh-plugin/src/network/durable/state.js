@@ -70,6 +70,8 @@ export function checkDurable(state) {
       state.bindings[r.local].bindingId !== r.bindingId ||
       !isUint64String(r.stateVersion) ||
       r.stateVersion === '0' ||
+      (r.receiveVersion !== undefined &&
+        (!isUint64String(r.receiveVersion) || r.receiveVersion === '0')) ||
       ![
         'received',
         'admit_requested',
@@ -123,6 +125,7 @@ export function fenceDurable(before, draft) {
         !next ||
         value.bindingId !== next.bindingId ||
         value.hostSessionId !== next.hostSessionId ||
+        value.receiveVersion !== next.receiveVersion ||
         canonicalize(value.delivery) !== canonicalize(next.delivery) ||
         (value.receipt &&
           canonicalize(value.receipt) !== canonicalize(next.receipt)) ||

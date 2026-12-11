@@ -125,6 +125,7 @@ export interface FullRuntimeOptions {
   acceptsNewConversations?(): Promise<boolean>;
   networkPreferences?(): Promise<{
     receiveMessages: boolean;
+    receiveRevision: string;
     workspace: string;
     preset: string;
   }>;

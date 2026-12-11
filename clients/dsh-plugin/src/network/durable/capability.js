@@ -70,19 +70,28 @@ export function createDeviceMessaging(options) {
     identity: ledger.identity,
     assertCurrent: current,
   });
-  /** @type {{enabled:boolean|null,state_version:string}|undefined} */
+  /** @type {{enabled:boolean|null,state_version:string,preference_revision?:string}|undefined} */
   let receivePolicy;
-  const canReceive = async () =>
-    receivePolicy?.enabled === true &&
-    (await networkPreferences?.())?.receiveMessages === true;
+  const canReceive = async () => {
+    const settings = await networkPreferences?.();
+    return (
+      settings?.receiveMessages === true &&
+      receivePolicy?.enabled === true &&
+      receivePolicy.preference_revision === settings.receiveRevision
+    );
+  };
   const contactRoutes = networkPreferences
     ? createContactRoutes({ ledger, client, bootId: ready.bootId, current })
     : undefined;
   async function syncReceivePolicy() {
     if (!networkPreferences) return;
-    const { receiveMessages: enabled } = await networkPreferences();
+    const { receiveMessages: enabled, receiveRevision } =
+      await networkPreferences();
     current();
-    if (receivePolicy?.enabled === enabled) return;
+    const matches = (/** @type {any} */ policy) =>
+      policy?.enabled === enabled &&
+      policy.preference_revision === receiveRevision;
+    if (matches(receivePolicy)) return;
     const frame = { scope: 'node', boot_id: ready.bootId };
     try {
       const observed =
@@ -97,21 +106,21 @@ export function createDeviceMessaging(options) {
         observed.state_version === '0'
       )
         throw new Error('invalid node receive policy');
-      const applied =
-        observed.enabled === enabled
-          ? observed
-          : await client.request(
-              client.frame('receive_set', {
-                ...frame,
-                enabled,
-                expected_version: observed.state_version,
-              }),
-              'receive_set_result',
-            );
+      const applied = matches(observed)
+        ? observed
+        : await client.request(
+            client.frame('receive_set', {
+              ...frame,
+              enabled,
+              expected_version: observed.state_version,
+              preference_revision: receiveRevision,
+            }),
+            'receive_set_result',
+          );
       current();
       if (
         applied.scope !== 'node' ||
-        applied.enabled !== enabled ||
+        !matches(applied) ||
         !isUint64String(applied.state_version) ||
         applied.state_version === '0'
       )
@@ -164,6 +173,9 @@ export function createDeviceMessaging(options) {
         host,
         client,
         canReceive: networkPreferences ? canReceive : undefined,
+        receiveVersion: networkPreferences
+          ? () => receivePolicy?.state_version
+          : undefined,
         openContact:
           networkPreferences && registerLocal
             ? createContactReceiver({
@@ -190,18 +202,18 @@ export function createDeviceMessaging(options) {
       const ensureSource =
         ensureSession &&
         (async (/** @type {any} */ execution) => {
-            const native = registrationSession(ctx, execution);
-            if (
-              Object.values(ledger.peek().bindings).some(
-                (binding) => binding.hostSessionId === native.id,
-              )
+          const native = registrationSession(ctx, execution);
+          if (
+            Object.values(ledger.peek().bindings).some(
+              (binding) => binding.hostSessionId === native.id,
             )
-              return;
-            const registration = await ensureSession(execution);
-            if (registration?.status !== 'registered')
-              throw new Error('network.local_registration_required');
-            current();
-            native.check();
+          )
+            return;
+          const registration = await ensureSession(execution);
+          if (registration?.status !== 'registered')
+            throw new Error('network.local_registration_required');
+          current();
+          native.check();
         });
       const tool = createAgentSendTool({
         ledger,
@@ -334,6 +346,7 @@ export function createDeviceMessaging(options) {
         execute(/** @type {unknown} */ input, /** @type {any} */ execution) {
           return observeTool(async () => {
             let outboxStarted = false;
+            let preparingContact = false;
             try {
               sourceStage('execution_generation');
               current();
@@ -370,6 +383,7 @@ export function createDeviceMessaging(options) {
               if (request.kind === 'first_contact' && contactRoutes) {
                 if (message.thread !== undefined)
                   return { status: 'error', code: 'network.protocol_error' };
+                preparingContact = true;
                 const route = await contactRoutes.resolve(
                   request,
                   b.bindingId,
@@ -413,6 +427,7 @@ export function createDeviceMessaging(options) {
               if (pending.length > 1) throw new Error('network.conflict');
               sourceStage('outbox');
               outboxStarted = true;
+              preparingContact = false;
               const result = await outbox.send(
                 pending[0]?.request ?? { ...request, dispatch_mode: 'atomic' },
                 b.bindingId,
@@ -428,10 +443,21 @@ export function createDeviceMessaging(options) {
                 { outbox: outboxStarted ? 'started' : 'not_started' },
                 error,
               );
+              const detail =
+                /** @type {{code?:string,retryable?:boolean}|null} */ (error);
+              const code =
+                detail?.code ??
+                (preparingContact
+                  ? 'network.contact_pending'
+                  : 'network.outcome_unknown');
               return {
                 status: 'error',
-                code:
-                  /** @type {any} */ (error)?.code ?? 'network.outcome_unknown',
+                code,
+                ...(detail?.retryable === true ||
+                (code === 'network.contact_pending' &&
+                  !execution.signal?.aborted)
+                  ? { retryable: true }
+                  : {}),
               };
             }
           });
@@ -463,6 +489,12 @@ export function createDeviceMessaging(options) {
           }),
         })),
         reason,
+        ...(networkPreferences
+          ? {
+              receivePreferenceRevision:
+                receivePolicy?.preference_revision ?? null,
+            }
+          : {}),
         failures: inbox.failures(),
       };
     },

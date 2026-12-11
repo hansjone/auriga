@@ -21,6 +21,7 @@ export interface Intake {
   attemptId: string;
   epoch: string;
   stateVersion: string;
+  receiveVersion?: string;
   stage:
     | 'received'
     | 'admit_requested'
