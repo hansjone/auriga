@@ -181,36 +181,23 @@ public class NetworkMailboxWireService {
     return source.sourceRequest(
         () -> {
           var gate = sourceGate(c, request);
+          UUID contactId =
+              request.has("contact_id")
+                  ? uuid(request.path("contact_id").asString())
+                  : tx.execute(
+                      status -> {
+                        lockSourceGate(gate, true);
+                        return contactIdByProducerKey(c, request);
+                      });
+          String binding = request.path("source_binding").asString();
           return tx.execute(
               status -> {
+                var row = contactRouteRow(c, contactId, binding);
+                // A receipt can commit just after its deadline. Wait for the receiver's
+                // node lock before deciding whether the original route is terminal.
+                submissions.lockNodes(c.getRealm(), c.getNode(), row.get("target_node").toString());
                 lockSourceGate(gate, true);
-                UUID contactId =
-                    request.has("contact_id")
-                        ? uuid(request.path("contact_id").asString())
-                        : contactIdByProducerKey(c, request);
-                var rows =
-                    jdbc.queryForList(
-                        """
-                        SELECT a.local_id, q.target_node,
-                          COALESCE(r.transport_status='host_accepted', false) AS accepted,
-                          COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version, false) AS enabled,
-                          q.expires_at,m.thread_id
-                        FROM collab.network_contact q
-                        JOIN collab.network_message m ON m.tenant_id=q.tenant_id AND m.id=q.message_id
-                        JOIN collab.network_submit s ON s.tenant_id=q.tenant_id AND s.message_id=q.message_id
-                        JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
-                        LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
-                        LEFT JOIN collab.network_recipient r ON r.tenant_id=q.tenant_id AND r.id=s.recipient_id
-                        WHERE q.tenant_id=? AND q.id=? AND q.source_realm=? AND q.source_node=?
-                          AND s.source_binding=? AND q.receive_policy_version IS NOT NULL
-                        """,
-                        TenantContext.require(),
-                        contactId,
-                        c.getRealm(),
-                        c.getNode(),
-                        request.path("source_binding").asString());
-                require(rows.size() == 1, NetworkErrors.UNAUTHORIZED);
-                var row = rows.getFirst();
+                row = contactRouteRow(c, contactId, binding);
                 boolean opened =
                     row.get("local_id") != null && Boolean.TRUE.equals(row.get("accepted"));
                 require(
@@ -238,12 +225,39 @@ public class NetworkMailboxWireService {
         });
   }
 
+  private Map<String, Object> contactRouteRow(
+      NetworkAuthorityConnection c, UUID contactId, String binding) {
+    var rows =
+        jdbc.queryForList(
+            """
+            SELECT a.local_id, q.target_node,
+              COALESCE(r.transport_status='host_accepted', false) AS accepted,
+              COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version, false) AS enabled,
+              q.expires_at,m.thread_id
+            FROM collab.network_contact q
+            JOIN collab.network_message m ON m.tenant_id=q.tenant_id AND m.id=q.message_id
+            JOIN collab.network_submit s ON s.tenant_id=q.tenant_id AND s.message_id=q.message_id
+            JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
+            LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
+            LEFT JOIN collab.network_recipient r ON r.tenant_id=q.tenant_id AND r.id=s.recipient_id
+            WHERE q.tenant_id=? AND q.id=? AND q.source_realm=? AND q.source_node=?
+              AND s.source_binding=? AND q.receive_policy_version IS NOT NULL
+            """,
+            TenantContext.require(),
+            contactId,
+            c.getRealm(),
+            c.getNode(),
+            binding);
+    require(rows.size() == 1, NetworkErrors.UNAUTHORIZED);
+    return rows.getFirst();
+  }
+
   private UUID contactIdByProducerKey(NetworkAuthorityConnection c, JsonNode request) {
     var rows =
         jdbc.queryForList(
             """
-            SELECT s.message_id,s.result_json IS NOT NULL AS committed,
-              COALESCE(s.reservation_until>now(),false) AS pending
+            SELECT s.message_id,s.result_json IS NOT NULL AS committed,s.reservation_until,
+              s.request_json::jsonb->>'response_deadline' AS response_deadline
             FROM collab.network_submit s
             JOIN collab.network_source_binding b ON b.tenant_id=s.tenant_id AND b.source_binding=s.source_binding
             JOIN collab.network_source_lineage l ON l.tenant_id=b.tenant_id AND l.id=b.lineage_id
@@ -257,10 +271,19 @@ public class NetworkMailboxWireService {
             request.path("source_binding").asString(),
             request.path("producer_epoch").asString(),
             request.path("producer_key").asString());
-    require(!rows.isEmpty(), NetworkErrors.CONTACT_DENIED);
+    String deadline = request.path("response_deadline").asString();
+    if (rows.isEmpty()) {
+      // The source lock also fences freeze(). After the original deadline, a
+      // delayed submission with this key and deadline cannot create a new row.
+      require(!Instant.parse(deadline).isAfter(clock.instant()), NetworkErrors.CONFLICT);
+      throw new AurigaException(NetworkErrors.CONTACT_DENIED);
+    }
     var row = rows.getFirst();
+    require(deadline.equals(row.get("response_deadline")), NetworkErrors.CONFLICT);
     require(
-        !Boolean.TRUE.equals(row.get("pending")) || Boolean.TRUE.equals(row.get("committed")),
+        Boolean.TRUE.equals(row.get("committed"))
+            || !(row.get("reservation_until") instanceof java.sql.Timestamp until)
+            || !until.toInstant().isAfter(clock.instant()),
         NetworkErrors.CONFLICT);
     require(Boolean.TRUE.equals(row.get("committed")), NetworkErrors.CONTACT_DENIED);
     return (UUID) row.get("message_id");
@@ -1315,12 +1338,13 @@ public class NetworkMailboxWireService {
             """
             SELECT q.receive_policy_version,
               COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version
-                AND a.registration_id IS NOT NULL AND q.expires_at>now(), false) AS assigned
+                AND a.registration_id IS NOT NULL AND q.expires_at>?, false) AS assigned
             FROM collab.network_contact q
             JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
             LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
             WHERE q.tenant_id=? AND q.message_id=? AND q.target_realm=? AND q.target_node=?
             """,
+            java.sql.Timestamp.from(clock.instant()),
             TenantContext.require(),
             message,
             c.getRealm(),

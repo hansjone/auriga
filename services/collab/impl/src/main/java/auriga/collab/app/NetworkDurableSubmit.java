@@ -66,6 +66,7 @@ final class NetworkDurableSubmit {
                 ? "system".equals(request.path("to").path("type").asString())
                     && "conversation".equals(request.path("contact_scope").asString())
                     && !request.has("thread_id")
+                    && request.hasNonNull("response_deadline")
                     && request.path("ttl").asInt() > 0
                     && request.path("ttl").asInt() <= 120
                     && request.path("body").path("text").asString().isEmpty()
@@ -205,6 +206,15 @@ final class NetworkDurableSubmit {
             ((Timestamp) source.get("valid_until")).toInstant());
     var fields = ((ObjectNode) request).deepCopy();
     fields.remove(List.of("kind", "source", "idempotency", "thread_id"));
+    Instant issued = clock.instant();
+    if (contactCeilings != null) {
+      // Retries retain the original submission deadline even if HTTP arrives late.
+      Instant deadline = Instant.parse(request.path("response_deadline").asString());
+      if (!deadline.isAfter(issued)) throw new AurigaException(NetworkErrors.CONTACT_DENIED);
+      long seconds = deadline.getEpochSecond() - issued.getEpochSecond();
+      check(seconds <= request.path("ttl").asInt());
+      fields.put("ttl", seconds);
+    }
     UUID messageId = UuidV7.next();
     var store =
         new NetworkMailboxService.StoreRequest(
@@ -227,7 +237,7 @@ final class NetworkDurableSubmit {
             store,
             verified,
             messageId,
-            clock.instant(),
+            issued,
             NetworkJson.canonical(fields),
             null,
             request.path("to").path("type").asString());
@@ -597,7 +607,7 @@ final class NetworkDurableSubmit {
     return row;
   }
 
-  private void lockNodes(String realm, String source, String target) {
+  void lockNodes(String realm, String source, String target) {
     var rows =
         jdbc.queryForList(
             "SELECT node_id FROM collab.network_node WHERE tenant_id=? AND realm=? AND node_id IN (?,?) ORDER BY node_id FOR UPDATE",

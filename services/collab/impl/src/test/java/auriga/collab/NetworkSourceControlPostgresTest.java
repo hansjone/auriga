@@ -875,7 +875,7 @@ class NetworkSourceControlPostgresTest {
   }
 
   @Test
-  void nodeReceiveOffRejectsExistingSessionAndFirstContact() {
+  void nodeReceiveOffRejectsExistingSessionAndFirstContact() throws Exception {
     var from = fresh();
     var to = fresh();
     var ordinary = sendRequest(from, to); // The old session preference is enabled.
@@ -895,7 +895,8 @@ class NetworkSourceControlPostgresTest {
             .put("kind", "first_contact")
             .put("intent", "request")
             .put("contact_scope", "conversation")
-            .put("ttl", 120);
+            .put("ttl", 120)
+            .put("response_deadline", now().plusSeconds(100).toString());
     ((ObjectNode) first.path("to")).put("local", "0").put("type", "system");
     ((ObjectNode) first.path("body")).put("text", "");
     ((ObjectNode) first.path("idempotency")).put("key", "contact-" + UuidV7.next());
@@ -918,14 +919,95 @@ class NetworkSourceControlPostgresTest {
     lookup.put("source_binding", first.path("source").path("source_binding").asString());
     lookup.put("producer_epoch", first.path("idempotency").path("producer_epoch").asString());
     lookup.put("producer_key", first.path("idempotency").path("key").asString());
+    lookup.put("response_deadline", first.path("response_deadline").asString());
     NetworkAuthorityGrpcTest.denied(
-        () -> call(() -> wire.receiveSet(from.c(), bytes(lookup))), "network.contact_denied");
+        () -> call(() -> wire.receiveSet(from.c(), bytes(lookup))), "network.conflict");
+    var absent =
+        lookup
+            .deepCopy()
+            .put("producer_key", "expired-" + UuidV7.next())
+            .put("response_deadline", now().minusSeconds(1).toString());
+    var late =
+        first.deepCopy().put("response_deadline", absent.path("response_deadline").asString());
+    ((ObjectNode) late.path("idempotency")).put("key", absent.path("producer_key").asString());
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.receiveSet(from.c(), bytes(absent))), "network.contact_denied");
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(late))), "network.contact_denied");
     assertEquals(0, sentCount(from, "network_message"));
     var submitted = NetworkJson.parse(call(() -> wire.submit(from.c(), bytes(first))));
     var found = NetworkJson.parse(call(() -> wire.receiveSet(from.c(), bytes(lookup))));
     assertEquals(submitted.path("message_id").asString(), found.path("contact_id").asString());
     assertEquals(submitted.path("thread_id").asString(), found.path("thread_id").asString());
     assertEquals(1, sentCount(from, "network_message"));
+    assertTrue(found.path("assigned_address").isNull());
+
+    UUID contact = UUID.fromString(submitted.path("message_id").asString());
+    Instant expires = CLOCK.instant().plusSeconds(2);
+    db(
+        () ->
+            jdbc.update(
+                "UPDATE collab.network_contact SET expires_at=? WHERE tenant_id=? AND id=?",
+                java.sql.Timestamp.from(expires),
+                TENANT,
+                contact));
+    var written = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      // Stage the final receipt writes behind the same recipient node lock as the live path.
+      var receipt =
+          executor.submit(
+              () ->
+                  db(
+                      () -> {
+                        jdbc.queryForList(
+                            "SELECT node_id FROM collab.network_node WHERE tenant_id=? AND realm=? AND node_id=? FOR UPDATE",
+                            TENANT,
+                            to.c().getRealm(),
+                            to.c().getNode());
+                        assertTrue(CLOCK.instant().isBefore(expires));
+                        jdbc.update(
+                            """
+                            INSERT INTO collab.network_contact_assignment
+                              (id,tenant_id,contact_id,realm,node_id,local_id,registration_id,
+                               creation_attempt_id,decision_version,granted_epoch,granted_boot_id)
+                            SELECT ?,tenant_id,?,realm,node_id,local_id,id,'receipt-race',1,1,?
+                            FROM collab.network_local_registration WHERE tenant_id=? AND id=?
+                            """,
+                            UuidV7.next(),
+                            contact,
+                            "boot-" + to.c().getNode(),
+                            TENANT,
+                            UUID.fromString(to.registration().path("registration_id").asString()));
+                        jdbc.update(
+                            """
+                            UPDATE collab.network_recipient SET transport_status='host_accepted'
+                            WHERE tenant_id=? AND id=(
+                              SELECT recipient_id FROM collab.network_submit WHERE tenant_id=? AND message_id=?
+                            )
+                            """,
+                            TENANT,
+                            TENANT,
+                            contact);
+                        written.countDown();
+                        await(release);
+                        return null;
+                      }));
+      try {
+        assertTrue(written.await(5, TimeUnit.SECONDS));
+        Thread.sleep(
+            Math.max(0, Duration.between(CLOCK.instant(), expires.plusMillis(25)).toMillis()));
+        var route = executor.submit(() -> call(() -> wire.receiveSet(from.c(), bytes(lookup))));
+        assertThrows(TimeoutException.class, () -> route.get(300, TimeUnit.MILLISECONDS));
+        release.countDown();
+        var opened = NetworkJson.parse(route.get(5, TimeUnit.SECONDS));
+        assertEquals(contact.toString(), opened.path("contact_id").asString());
+        assertEquals("1", opened.path("assigned_address").path("local").asString());
+        receipt.get(5, TimeUnit.SECONDS);
+      } finally {
+        release.countDown();
+      }
+    }
   }
 
   @Test

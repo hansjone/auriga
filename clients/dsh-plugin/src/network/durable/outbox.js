@@ -84,7 +84,10 @@ export function createDurableOutbox({
                   ?.bindingRevision ?? null,
             }
           : null,
-        expiresAt: now() + (original.ttl ?? 86400) * 1000,
+        expiresAt:
+          original.kind === 'first_contact' && original.response_deadline
+            ? Date.parse(original.response_deadline)
+            : now() + (original.ttl ?? 86400) * 1000,
         result: null,
       };
       if (!existing) {

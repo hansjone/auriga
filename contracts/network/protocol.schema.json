@@ -1532,6 +1532,7 @@
         "contact_id": { "$ref": "#/$defs/Id" },
         "producer_epoch": { "$ref": "#/$defs/P64" },
         "producer_key": { "$ref": "#/$defs/Id" },
+        "response_deadline": { "$ref": "#/$defs/Time" },
         "source_binding": { "$ref": "#/$defs/Id" }
       },
       "required": [
@@ -1545,11 +1546,21 @@
       "oneOf": [
         {
           "required": ["contact_id"],
-          "properties": { "contact_id": true, "producer_epoch": false, "producer_key": false }
+          "properties": {
+            "contact_id": true,
+            "producer_epoch": false,
+            "producer_key": false,
+            "response_deadline": false
+          }
         },
         {
-          "required": ["producer_epoch", "producer_key"],
-          "properties": { "contact_id": false, "producer_epoch": true, "producer_key": true }
+          "required": ["producer_epoch", "producer_key", "response_deadline"],
+          "properties": {
+            "contact_id": false,
+            "producer_epoch": true,
+            "producer_key": true,
+            "response_deadline": true
+          }
         }
       ],
       "additionalProperties": false

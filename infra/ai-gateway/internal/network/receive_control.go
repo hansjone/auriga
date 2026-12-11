@@ -33,9 +33,11 @@ func decodeReceiveRequest(raw []byte, op string) (map[string]json.RawMessage, *A
 	case "contact_route":
 		valid = valid && sourceIDs(m, "source_binding")
 		if m["contact_id"] != nil {
-			valid = valid && sourceIDs(m, "contact_id") && m["producer_epoch"] == nil && m["producer_key"] == nil
+			valid = valid && sourceIDs(m, "contact_id") && m["producer_epoch"] == nil &&
+				m["producer_key"] == nil && m["response_deadline"] == nil
 		} else {
-			valid = valid && registrationNumber(m["producer_epoch"], true) && sourceIDs(m, "producer_key")
+			valid = valid && registrationNumber(m["producer_epoch"], true) &&
+				sourceIDs(m, "producer_key") && sourceTimes(m, "response_deadline")
 		}
 	case "receive_set":
 		switch {

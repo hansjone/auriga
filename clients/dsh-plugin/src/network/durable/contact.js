@@ -142,6 +142,7 @@ export function createContactRoutes({
       : {
           producer_epoch: request.idempotency.producer_epoch,
           producer_key: request.idempotency.key,
+          response_deadline: request.response_deadline,
         };
     const deadline = AbortSignal.timeout(12000);
     const signal = execution
@@ -226,7 +227,12 @@ export function createContactRoutes({
         const contact = {
           ...request,
           body: { subtype: 'text', text: '' },
-          ttl: 30,
+          // The absolute deadline is 30 seconds. Allow slight clock skew when
+          // the platform compares it to the maximum relative TTL.
+          ttl: 35,
+          response_deadline: new Date(Math.floor(now() / 1000) * 1000 + 30000)
+            .toISOString()
+            .replace('.000Z', 'Z'),
         };
         current();
         signal?.throwIfAborted();

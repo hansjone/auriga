@@ -8,6 +8,7 @@ import { createDurableOutbox } from '../../src/network/durable/outbox.js';
 test('首联不提交问题正文，续聊复用已核验的接收会话', async () => {
   const submissions = {};
   const sent = [];
+  const now = Date.parse('2026-12-11T08:00:00.500Z');
   const address = {
     version: 1,
     realm: '1',
@@ -30,23 +31,35 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
       idempotency: { producer_epoch: '1', key: 'no-commit' },
       body: { subtype: 'text', text: '' },
       ttl: 30,
+      response_deadline: '2026-12-11T07:59:59Z',
     },
     expiresAt: 1,
     result: null,
   };
   let differentTarget = false;
+  let originalPending = true;
   let deniedContact;
   const routes = createContactRoutes({
     ledger: { peek: () => ({ durable: { submissions } }) },
     bootId: 'boot',
     current() {},
+    now: () => now,
     client: {
       frame: (type, fields) => ({ type, ...fields }),
       async request(frame) {
         assert.equal(frame.type, 'contact_route');
         assert.equal(frame.source_binding, 'binding');
-        if (frame.producer_key === 'no-commit')
-          throw new MailboxError({ code: 'network.contact_denied' }, 1);
+        if (frame.producer_key === 'no-commit') {
+          assert.equal(frame.response_deadline, '2026-12-11T07:59:59Z');
+          throw new MailboxError(
+            {
+              code: originalPending
+                ? 'network.conflict'
+                : 'network.contact_denied',
+            },
+            1,
+          );
+        }
         if (frame.producer_key === 'lost-response')
           return {
             contact_id: 'committed-contact',
@@ -83,6 +96,14 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
     };
     return result;
   };
+  await assert.rejects(
+    routes.resolve(request, 'local', false, undefined, send),
+    {
+      code: 'network.conflict',
+    },
+  );
+  assert.equal(sent.length, 0);
+  originalPending = false;
   assert.deepEqual(
     await routes.resolve(request, 'local', false, undefined, send),
     {
@@ -91,6 +112,7 @@ test('首联不提交问题正文，续聊复用已核验的接收会话', async
     },
   );
   assert.equal(sent[0].body.text, '');
+  assert.equal(sent[0].response_deadline, '2026-12-11T08:00:30Z');
   assert.notEqual(sent[0], submissions.expired.request);
   assert.equal(request.body.text, '实际问题');
   assert.equal(

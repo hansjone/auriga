@@ -50,13 +50,16 @@ func TestNodeReceiveRequestShape(t *testing.T) {
 
 func TestContactRouteRequiresExactlyOneSelector(t *testing.T) {
 	const envelope = `{"app_version":"1.0","type":"contact_route","request_id":"route-1","boot_id":"boot-1","epoch":"42","source_binding":"binding-1"`
+	const deadline = `,"response_deadline":"2030-01-01T00:00:00Z"`
 	for _, tc := range []struct {
 		fields string
 		valid  bool
 	}{
 		{`,"contact_id":"contact-1"`, true},
-		{`,"producer_epoch":"1","producer_key":"key-1"`, true},
-		{`,"contact_id":"contact-1","producer_epoch":"1","producer_key":"key-1"`, false},
+		{`,"producer_epoch":"1","producer_key":"key-1"` + deadline, true},
+		{`,"contact_id":"contact-1","producer_epoch":"1","producer_key":"key-1"` + deadline, false},
+		{`,"producer_epoch":"1","producer_key":"key-1"`, false},
+		{`,"contact_id":"contact-1"` + deadline, false},
 		{`,"producer_epoch":"1"`, false},
 	} {
 		_, err := decodeReceiveRequest([]byte(envelope+tc.fields+"}"), "contact_route")
