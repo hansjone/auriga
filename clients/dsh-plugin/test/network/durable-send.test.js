@@ -1,4 +1,7 @@
-import { createBrokerNetworkPort } from '../../src/network/broker-port.js';
+import {
+  BeforeNetworkDispatch,
+  createBrokerNetworkPort,
+} from '../../src/network/broker-port.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openLedger } from '../../src/network/host/ledger.js';
@@ -331,3 +334,40 @@ for (const phase of ['session', 'authentication', 'dispatched'])
       assert.equal(dispatched, 1);
     }
   });
+
+test('reconnect queued during manual transition never re-admits the operation', async (t) => {
+  let queued,
+    box,
+    attempts = 0;
+  const store = createMemoryLedgerStore({
+    beforeCommit(state) {
+      if (
+        Object.values(state.durable?.submissions ?? {})[0]?.recovery ===
+        'manual'
+      )
+        queued = box.recover();
+    },
+  });
+  const ledger = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  t.after(() => ledger.close());
+  await saveProducerEpoch(ledger, '42');
+  box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      if (++attempts === 1) throw new BeforeNetworkDispatch();
+      return Buffer.from('{"status":"platform_stored","message_id":"sent"}');
+    },
+  });
+  const signal = new AbortController().signal;
+  await assert.rejects(box.send(request(), 'b', signal), BeforeNetworkDispatch);
+  assert.ok(queued);
+  await queued;
+  assert.equal(attempts, 1);
+  assert.equal((await box.send(request(), 'b', signal)).message_id, 'sent');
+  assert.equal(attempts, 2);
+});

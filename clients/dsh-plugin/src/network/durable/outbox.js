@@ -47,13 +47,14 @@ export function createDurableOutbox({
     assertCurrent();
     ledger.assertAvailable();
   };
-  /** @param {import('../../generated/network/SubmitRequest.js').SubmitRequest} request @param {string} bindingId @param {AbortSignal} [execution] @param {()=>void} [beforeSend] @param {{operation:string,inputDigest:string}} [intent] */
+  /** @param {import('../../generated/network/SubmitRequest.js').SubmitRequest} request @param {string} bindingId @param {AbortSignal} [execution] @param {()=>void} [beforeSend] @param {{operation:string,inputDigest:string}} [intent] @param {boolean} [background] */
   async function send(
     request,
     bindingId,
     execution,
     beforeSend = () => {},
     intent,
+    background = false,
   ) {
     // Snapshot before the first await: a caller cannot mutate a saved request.
     const original = structuredClone(request);
@@ -72,6 +73,10 @@ export function createDurableOutbox({
       if (!state || original.idempotency.producer_epoch !== state.producerEpoch)
         throw new Error('producer epoch unavailable');
       const existing = state.submissions[key];
+      // A queued recovery may have observed an earlier, in-flight snapshot.
+      // Re-admission of a manual retry must only happen on an explicit call.
+      if (background && (!existing || !activeSubmission(existing, now())))
+        return;
       if (
         existing &&
         (canonicalize(existing.request) !== canonicalize(original) ||
@@ -268,7 +273,14 @@ export function createDurableOutbox({
           saved.request.kind !== 'first_contact' &&
           activeSubmission(saved, now())
         )
-          await send(saved.request, saved.bindingId).catch(() => current());
+          await send(
+            saved.request,
+            saved.bindingId,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          ).catch(() => current());
       }
     },
   };
