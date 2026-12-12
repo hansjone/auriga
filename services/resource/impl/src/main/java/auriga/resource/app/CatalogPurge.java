@@ -11,7 +11,6 @@ import auriga.resource.persistence.ResourceStore;
 import auriga.resource.persistence.ResourceWorkflowStore;
 import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.*;
 import java.util.function.Supplier;
 import tools.jackson.databind.JsonNode;
@@ -138,10 +137,7 @@ record CatalogPurge(
                 key,
                 etag,
                 body,
-                r -> {
-                  if (!actor.steppedUpWithin(Duration.ofMinutes(10), clock.instant()))
-                    throw AurigaException.of(CommonErrors.STEP_UP_REQUIRED, "maxAgeSeconds", 600L);
-                },
+                r -> {},
                 r -> {
                   // Replays must work after deletion. Acquire the package only for the first
                   // execution.
