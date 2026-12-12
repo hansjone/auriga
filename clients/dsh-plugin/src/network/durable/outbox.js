@@ -1,4 +1,5 @@
 /* global structuredClone */
+import { BeforeNetworkDispatch } from '../broker-port.js';
 import { canonicalize, parseStrictJson } from '../trust/jcs.js';
 import { isUint64String } from '../host/address.js';
 import { createKeyedMutex } from '../host/keyed-mutex.js';
@@ -28,6 +29,7 @@ export const activeSubmission = (saved, time) =>
   saved.result === null &&
   !saved.failure &&
   saved.recovery !== 'cancelled' &&
+  saved.recovery !== 'manual' &&
   time < saved.expiresAt;
 
 /** Same immutable request is the recovery query. No automatic replacement key.
@@ -114,13 +116,17 @@ export function createDurableOutbox({
             : now() + (original.ttl ?? 86400) * 1000,
         result: null,
       };
-      if (!existing) {
+      const manual = existing?.recovery === 'manual';
+      if (manual && now() >= saved.expiresAt)
+        throw new Error('network.expired');
+      if (!existing || manual) {
         await ledger.update((draft) => {
           if (!draft.durable) throw new Error('producer epoch unavailable');
           execution?.throwIfAborted();
           beforeSend();
           const records = draft.durable.submissions;
-          if (records[key]) throw new Error('network.conflict');
+          if (manual ? records[key]?.recovery !== 'manual' : records[key])
+            throw new Error('network.conflict');
           const time = now();
           if (
             Object.values(records).filter((v) => activeSubmission(v, time))
@@ -130,7 +136,7 @@ export function createDurableOutbox({
               code: 'network.overloaded',
               retryable: true,
             });
-          records[key] = saved;
+          records[key] = manual ? { ...saved, recovery: 'lookup' } : saved;
           if (intent && draft.durable.routes)
             delete draft.durable.routes[intent.operation];
         }, current);
@@ -142,7 +148,7 @@ export function createDurableOutbox({
       } catch (error) {
         // Only a never-dispatched original can be cancelled with certainty.
         // Even a crash before this commit leaves a lookup-only record.
-        if (!existing)
+        if (!existing || manual)
           await ledger.update((draft) => {
             if (draft.durable)
               draft.durable.submissions[key].recovery = 'cancelled';
@@ -214,6 +220,28 @@ export function createDurableOutbox({
             if (!draft.durable) throw new Error('producer epoch unavailable');
             draft.durable.submissions[key].failure = code;
           }, current);
+        } else if (
+          error instanceof BeforeNetworkDispatch &&
+          (!existing || manual) &&
+          !signal?.aborted
+        ) {
+          // No IPC was attempted. Only a fresh, explicit retry can re-admit this
+          // operation. It consumes no pending slot and reconnect never dispatches it.
+          await ledger.update((draft) => {
+            if (draft.durable)
+              draft.durable.submissions[key].recovery = execution?.aborted
+                ? 'cancelled'
+                : 'manual';
+          }, current);
+          if (
+            execution?.aborted &&
+            ledger.peek().durable?.submissions[key].recovery === 'manual'
+          ) {
+            await ledger.update((draft) => {
+              if (draft.durable)
+                draft.durable.submissions[key].recovery = 'cancelled';
+            }, current);
+          }
         } else if (!execution && !signal?.aborted) {
           // An interrupted invocation may only look up an outcome. Transport
           // failures keep the original key for the bounded retry window.

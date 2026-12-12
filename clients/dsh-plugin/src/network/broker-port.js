@@ -1,5 +1,14 @@
 import { parseStrictJson } from './trust/jcs.js';
 
+// Only the local broker boundary can attest that IPC has never been entered.
+export class BeforeNetworkDispatch extends Error {
+  code = 'common.unavailable';
+  retryable = true;
+  constructor() {
+    super('common.unavailable');
+  }
+}
+
 /** Secret-free network transport. The shell owns the node connection;
  * source observations and submissions are bound to their native conversation.
  * This port does not invent first-install or durable READY authority.
@@ -200,28 +209,45 @@ export function createBrokerNetworkPort({ broker, contexts }) {
       signal?.throwIfAborted();
       if (closed || request.byteLength > 65536) return fail();
       parseStrictJson(Buffer.from(request));
-      const check = broker.state.fence(),
-        context = await contexts.session(hostSessionId);
-      const current = () => {
+      let dispatched = false;
+      try {
+        const check = broker.state.fence(),
+          context = await contexts.session(hostSessionId);
+        const current = () => {
+          signal?.throwIfAborted();
+          check();
+          if (
+            closed ||
+            !contexts.validSession(hostSessionId, context.executionContextId)
+          )
+            fail();
+        };
+        current();
+        const result = await broker.call(
+          'network_submit',
+          {
+            executionContextId: context.executionContextId,
+            requestWire: Buffer.from(request).toString('base64'),
+          },
+          {
+            onDispatch: () => {
+              current();
+              dispatched = true;
+            },
+          },
+        );
+        current();
+        return result.body;
+      } catch (error) {
         signal?.throwIfAborted();
-        check();
         if (
-          closed ||
-          !contexts.validSession(hostSessionId, context.executionContextId)
+          !dispatched &&
+          /** @type {{code?:string}|null} */ (error)?.code ===
+            'common.unavailable'
         )
-          fail();
-      };
-      current();
-      const result = await broker.call(
-        'network_submit',
-        {
-          executionContextId: context.executionContextId,
-          requestWire: Buffer.from(request).toString('base64'),
-        },
-        { onDispatch: current },
-      );
-      current();
-      return result.body;
+          throw new BeforeNetworkDispatch();
+        throw error;
+      }
     },
     close() {
       closed = true;

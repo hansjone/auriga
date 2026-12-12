@@ -1,3 +1,4 @@
+import { createBrokerNetworkPort } from '../../src/network/broker-port.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openLedger } from '../../src/network/host/ledger.js';
@@ -354,3 +355,65 @@ test('orphan blocks after a failed manifest commit do not replace the previous s
   assert.equal(Object.keys(restored.read().durable.submissions).length, 127);
   await restored.close();
 });
+
+for (const phase of ['session', 'authentication', 'dispatched'])
+  test('temporary broker failure during ' + phase, async (t) => {
+    const { ledger } = await fixture(t);
+    let transient = true,
+      dispatched = 0;
+    const check = (where) => {
+      if (transient && phase === where)
+        throw Object.assign(new Error('common.unavailable'), {
+          code: 'common.unavailable',
+        });
+    };
+    const port = createBrokerNetworkPort({
+      contexts: {
+        session() {
+          check('session');
+          return { executionContextId: 'id' };
+        },
+        validSession: () => true,
+      },
+      broker: {
+        state: { subscribeInvalidation: () => () => {}, fence: () => () => {} },
+        async call(_op, _request, { onDispatch }) {
+          check('authentication');
+          onDispatch();
+          dispatched++;
+          check('dispatched');
+          return {
+            body: Buffer.from(
+              '{"status":"platform_stored","message_id":"sent"}',
+            ),
+          };
+        },
+      },
+    });
+    t.after(() => port.close());
+    const submitted = [];
+    const box = createDurableOutbox({
+      ledger,
+      assertCurrent() {},
+      async submit(r, signal) {
+        submitted.push(r);
+        return port.submit('native', Buffer.from(JSON.stringify(r)), signal);
+      },
+    });
+    const signal = new AbortController().signal;
+    await assert.rejects(
+      box.send(request(), 'b', signal),
+      /common.unavailable/,
+    );
+    transient = false;
+    if (phase === 'dispatched') {
+      await box.recover();
+      assert.equal(submitted[1].lookup_only, true);
+    } else {
+      await box.recover();
+      assert.equal(submitted.length, 1);
+      assert.equal((await box.send(request(), 'b', signal)).message_id, 'sent');
+      assert.deepEqual(submitted, [request(), request()]);
+      assert.equal(dispatched, 1);
+    }
+  });

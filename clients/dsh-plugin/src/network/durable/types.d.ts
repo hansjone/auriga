@@ -12,7 +12,7 @@ export interface Submission {
   result: string | null;
   failure?: string;
   /** Before the transport boundary, recovery may only query the original key. */
-  recovery?: 'lookup' | 'retry' | 'cancelled';
+  recovery?: 'lookup' | 'retry' | 'cancelled' | 'manual';
   operation?: string;
   inputDigest?: string;
 }

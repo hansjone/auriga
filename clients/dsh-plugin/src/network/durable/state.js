@@ -36,7 +36,7 @@ export function checkDurable(state) {
       !saved.bindingId ||
       !Number.isSafeInteger(saved.expiresAt) ||
       (saved.recovery !== undefined &&
-        !['lookup', 'retry', 'cancelled'].includes(saved.recovery)) ||
+        !['lookup', 'retry', 'cancelled', 'manual'].includes(saved.recovery)) ||
       (saved.recovery === 'cancelled' &&
         (saved.result !== null || saved.failure !== undefined)) ||
       ((saved.operation !== undefined || saved.inputDigest !== undefined) &&

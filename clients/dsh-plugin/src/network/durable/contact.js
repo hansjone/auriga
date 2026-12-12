@@ -256,6 +256,7 @@ export function createContactRoutes({
                     saved.bindingId === bindingId &&
                     !saved.failure &&
                     saved.recovery !== 'cancelled' &&
+                    saved.recovery !== 'manual' &&
                     saved.request.kind === 'first_contact' &&
                     saved.request.to.node === request.to.node &&
                     saved.request.to.realm === request.to.realm,
