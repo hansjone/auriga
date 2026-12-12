@@ -437,6 +437,7 @@ export const catalogMessages = {
     archiveConfirmNote:
       '归档后将从默认市场和目录列表中隐藏，但保留历史发布高水位、审计和撤销记录，包名不会被释放。',
     packageArchived: '资源包已归档。',
+    cleanupFiles: '版本文件',
     deleteVersion: '删除版本',
     deleteVersionConfirm:
       '将永久删除草稿/驳回版本 v{version}，释放该版本号并回收未引用制品。',
@@ -938,6 +939,7 @@ export const catalogMessages = {
     archiveConfirmNote:
       'Archived packages are hidden from default market listings while preserving high-water marks, audit trail, and revocations.',
     packageArchived: 'Package archived.',
+    cleanupFiles: 'Version files',
     deleteVersion: 'Delete version',
     deleteVersionConfirm:
       'Permanently delete draft/rejected version v{version} and release its version string.',

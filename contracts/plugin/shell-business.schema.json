@@ -3172,6 +3172,11 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion": {
       "type": "object",
       "properties": {
+        "filesRetired": {
+          "type": "boolean",
+          "readOnly": true,
+          "description": "Set once file cleanup has been accepted. The signed release metadata remains available for audit, but downloads are disabled."
+        },
         "reviewId": {
           "type": "string",
           "format": "uuid",

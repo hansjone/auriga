@@ -13,7 +13,10 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../admin/api', () => ({ adminApi: { membership: api.membership } }));
 vi.mock('../api', () => ({ apiClient: api }));
-vi.mock('../admin/stepUp', () => ({ requestStepUp: api.verify }));
+vi.mock('../admin/stepUp', async (load) => ({
+  ...(await load<typeof import('../admin/stepUp')>()),
+  requestStepUp: api.verify,
+}));
 const base = '/api/resource/v1/admin/desktop/releases';
 const spki = generateKeyPairSync('ed25519').publicKey.export({
   type: 'spki',
@@ -592,5 +595,97 @@ it('已装 Windows 稳定版切换公测，安装版本未变时不取同版 Lin
   expect(wrapper.get('[data-test=updated]').text()).toContain('0');
   expect(wrapper.get('[data-test=pending]').text()).toContain('1');
   expect(wrapper.get('[data-test=unknown]').text()).toContain('1');
+  wrapper.unmount();
+});
+
+function cleanupHistory() {
+  const preview = {
+    token: 'desktop-v2',
+    totalBytes: 6,
+    reclaimableBytes: 3,
+    items: ['2', '1'].map((id) => ({
+      id,
+      status: id === '2' ? 'blocked' : 'available',
+      reasons: id === '2' ? ['current'] : [],
+      installationCount: 0,
+      sizeBytes: 3,
+      files: [{ digest: id, sizeBytes: 3, references: 1 }],
+    })),
+  };
+  api.get.mockImplementation(async (path: string) =>
+    path.startsWith('/api/iam')
+      ? {
+          items: [
+            { status: 'active', platform: 'win32/x64', clientVersion: '1.0.0' },
+            { status: 'active', platform: 'linux/x64', clientVersion: '1.0.0' },
+          ],
+        }
+      : path.endsWith('/cleanup')
+        ? preview
+        : {
+            ...ledger,
+            items: [
+              { manifest: body, withdrawn: false },
+              {
+                manifest: { ...body, version: '1.0.0', sequence: 1 },
+                withdrawn: false,
+              },
+            ],
+            channels: { beta: body },
+          },
+  );
+  return preview;
+}
+
+it('客户端只允许选择历史包，精确保留验证前选择，冲突后必须重新预览', async () => {
+  cleanupHistory();
+  api.verify.mockResolvedValue(undefined);
+  api.request
+    .mockRejectedValueOnce(denied('iam.step_up_required'))
+    .mockRejectedValueOnce(denied('common.conflict', 409));
+  const wrapper = view();
+  await flushPromises();
+  expect(wrapper.findAll('[data-testid="cleanup-delete"]')).toHaveLength(1);
+  expect(wrapper.text()).toContain('当前发布版本');
+  await wrapper.get('[data-testid="cleanup-delete"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('上报设备约 1 台');
+  expect(wrapper.text()).toContain('建议每个平台');
+  await wrapper.get('[data-testid="cleanup-accept"]').setValue(true);
+  await wrapper.get('[data-testid="cleanup-confirm"]').trigger('click');
+  await flushPromises();
+  expect(api.verify).toHaveBeenCalledTimes(1);
+  expect(api.request).toHaveBeenCalledTimes(2);
+  for (const [path, init] of api.request.mock.calls) {
+    expect(path).toBe(base + '/cleanup');
+    expect(JSON.parse(init.body)).toEqual({ ids: ['1'], token: 'desktop-v2' });
+  }
+  expect(wrapper.text()).toContain('版本或引用已变更');
+  expect(wrapper.find('[data-testid="cleanup-delete"]').exists()).toBe(false);
+  await wrapper.get('[data-testid="cleanup-refresh"]').trigger('click');
+  await flushPromises();
+  expect(
+    wrapper.get('[data-testid="cleanup-batch"]').attributes('disabled'),
+  ).toBeDefined();
+  wrapper.unmount();
+});
+
+it('hides cleaned files by default and offers retry for failed cleanup', async () => {
+  const preview = cleanupHistory();
+  const old = preview.items[1]!;
+  old.status = 'cleaned';
+  const wrapper = view('en');
+  await flushPromises();
+  expect(wrapper.findAll('article.release')).toHaveLength(1);
+  await wrapper.findAll('.cleanup-bar input')[1]!.setValue(true);
+  expect(wrapper.text()).toContain('Cleaned');
+  expect(wrapper.findAll('article.release')).toHaveLength(2);
+  old.status = 'failed';
+  await wrapper.get('[data-testid="cleanup-refresh"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('[data-testid="cleanup-delete"]').text()).toBe(
+    'Retry cleanup',
+  );
+  expect(wrapper.text()).not.toMatch(/[\u4e00-\u9fff]/);
   wrapper.unmount();
 });
