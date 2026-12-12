@@ -271,12 +271,33 @@ export function resourceIcon(
   return icon;
 }
 
+// Keep the original plain text, including line endings, when aligning steps.
+export function resourceUsage(text: string) {
+  const body = element('div', undefined, 'resource-usage-text');
+  for (const line of text.split(/(?<=\n)/)) {
+    const prefix = line.match(
+      /^(?:\d{1,3}(?:[.)][ \t]+|[、）])|[-*•][ \t]+)(?=\S)/,
+    )?.[0];
+    if (!prefix) body.append(line);
+    else {
+      const step = element('div');
+      step.append(
+        element('span', prefix),
+        element('span', line.slice(prefix.length)),
+      );
+      body.append(step);
+    }
+  }
+  return body;
+}
+
 export function resourceHeading(
   name: string,
   kind: 'plugin' | 'skill',
   label: string,
   options?: ResourceIconOptions,
   version?: string,
+  badges: HTMLElement[] = [],
 ) {
   const header = element(
     'header',
@@ -284,9 +305,15 @@ export function resourceHeading(
     'resource-card-top resource-heading',
   );
   const meta = element('div', undefined, 'resource-kind-version');
-  meta.append(element('span', version ? label + ' ·' : label, 'resource-kind'));
-  if (version)
-    meta.append(' ', element('span', version, 'resource-card-version'));
+  const labels = element('div', undefined, 'resource-card-labels');
+  labels.append(element('span', label, 'resource-kind'));
+  if (badges.length) {
+    const status = element('div', undefined, 'resource-card-status');
+    status.append(...badges);
+    labels.append(status);
+  }
+  meta.append(labels);
+  if (version) meta.append(element('span', version, 'resource-card-version'));
   header.append(
     resourceIcon(kind, 'resource-icon', { ...options, name }),
     element('h3', name),
@@ -302,17 +329,18 @@ export function fieldList(fields: [string, string][]) {
   return list;
 }
 
-/** Prefer the leaf department label; keep the full path in title for hover. */
+/** Omit the last level of a nested path, keeping the original for hover. */
 export function departmentDisplay(path: string | undefined) {
   const full = path?.trim();
   if (!full) return undefined;
-  const leaf = full
+  const parts = full
     .split(/[/\\|>]+/)
     .map((part) => part.trim())
-    .filter(Boolean)
-    .at(-1);
-  if (!leaf || leaf === full) return { text: full };
-  return { text: leaf, title: full };
+    .filter(Boolean);
+  if (!parts.length) return undefined;
+  if (parts.length === 1 && parts[0] === full) return { text: full };
+  if (parts.length > 1) parts.pop();
+  return { text: parts.join(' / '), title: full };
 }
 
 export function formatResourceTime(

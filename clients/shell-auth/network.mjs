@@ -110,7 +110,12 @@ export class NetworkProxy {
   check(record) {
     this.broker.assert(record.context);
     this.host.checkPeer(this.host.peers.get(record.owner));
-    if (record.closed) throw fail();
+    if (
+      record.closed ||
+      Date.now() >= record.until ||
+      performance.now() >= record.deadline
+    )
+      throw fail();
   }
   async execute(definition, input, context, owner, signal) {
     const core = this.core ?? (await loadCore());
@@ -180,6 +185,7 @@ export class NetworkProxy {
           sequence: 0,
           queuedBytes: 0,
           queuedFrames: 0,
+          submitting: 0,
         };
         this.links.set(owner, record);
         record.opening = this.open(record, signal);
@@ -207,6 +213,18 @@ export class NetworkProxy {
         record.streams.delete(stream.id);
         if (!record.streams.size) this.closeLink(record);
       });
+      stream.networkAlive = () => {
+        try {
+          this.check(record);
+          return (
+            this.links.get(owner) === record &&
+            !!record.epoch &&
+            record.streams.has(stream.id)
+          );
+        } catch {
+          return false;
+        }
+      };
       record.streams.add(stream.id);
       return {
         statusCode: 200,
@@ -240,13 +258,19 @@ export class NetworkProxy {
       checkSource();
       for (const [key, value] of record.pending)
         if (value.until <= performance.now()) record.pending.delete(key);
+      const previous = record.pending.get(frame.value.request_id);
+      const digest = createHash('sha256').update(frame.bytes).digest('hex');
       if (
-        record.pending.size >= 128 ||
-        record.pending.has(frame.value.request_id)
+        previous
+          ? !previous.retryable ||
+            previous.attempt >= 5 ||
+            previous.digest !== digest ||
+            previous.executionId !== input.executionContextId
+          : record.pending.size >= 128
       )
         throw fail();
       if (frame.value.type === 'ready') {
-        if (record.ready) throw fail();
+        if (record.ready && (!previous || record.epoch)) throw fail();
         record.ready = {
           requestId: frame.value.request_id,
           channelNonce: frame.value.channel_nonce,
@@ -276,7 +300,9 @@ export class NetworkProxy {
         if (source) source.state = 'stopped';
       }
       record.pending.set(frame.value.request_id, {
-        until: performance.now() + 30000,
+        until: previous?.until ?? performance.now() + 30000,
+        digest,
+        attempt: (previous?.attempt ?? 0) + 1,
         executionId: input.executionContextId,
         frame: frame.value,
       });
@@ -293,67 +319,72 @@ export class NetworkProxy {
         record = this.links.get(owner);
       if (!record) throw fail();
       this.check(record);
-      const request = wire(input.requestWire, core.parseStrictJson);
-      schema('send', 'SubmitRequest', request.value);
-      const source = record.sources.get(request.value.source.source_binding);
-      if (
-        !source ||
-        source.hostSessionId !== execution.hostSessionId ||
-        source.expires <= Date.now() ||
-        source.state !== 'active'
-      )
-        throw fail();
-      const token = await this.broker.tokenFor(definition.audience, context);
-      this.check(record);
-      await this.authority(owner, input.executionContextId);
-      if (source.expires <= Date.now() || source.state !== 'active')
-        throw fail();
-      signal.throwIfAborted();
-      const response = await this.fetcher(
-        new URL(
-          '/api/ai/v1/network/submit',
-          this.broker.platform.config.platformOrigin,
-        ),
-        {
-          method: 'POST',
-          redirect: 'error',
-          credentials: 'omit',
-          signal,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: request.bytes,
-        },
-        context,
-      );
-      const raw = await boundedBody(response, 65536);
-      this.check(record);
-      await this.authority(owner, input.executionContextId);
-      if (source.expires <= Date.now() || source.state !== 'active')
-        throw fail();
-      if (!response.ok) {
-        const { code } = core.parseStrictJson(raw);
+      record.submitting++;
+      try {
+        const request = wire(input.requestWire, core.parseStrictJson);
+        schema('send', 'SubmitRequest', request.value);
+        const source = record.sources.get(request.value.source.source_binding);
         if (
-          [
-            'network.target_unavailable',
-            'network.contact_denied',
-            'network.quota_exceeded',
-            'network.unauthorized',
-            'network.protocol_error',
-          ].includes(code)
+          !source ||
+          source.hostSessionId !== execution.hostSessionId ||
+          source.expires <= Date.now() ||
+          source.state !== 'active'
         )
-          throw Object.assign(new Error('network submit rejected'), {
-            businessError: { code, retryable: false },
-          });
-        throw new Error('network submit unavailable');
+          throw fail();
+        const token = await this.broker.tokenFor(definition.audience, context);
+        this.check(record);
+        await this.authority(owner, input.executionContextId);
+        if (source.expires <= Date.now() || source.state !== 'active')
+          throw fail();
+        signal.throwIfAborted();
+        const response = await this.fetcher(
+          new URL(
+            '/api/ai/v1/network/submit',
+            this.broker.platform.config.platformOrigin,
+          ),
+          {
+            method: 'POST',
+            redirect: 'error',
+            credentials: 'omit',
+            signal,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: request.bytes,
+          },
+          context,
+        );
+        const raw = await boundedBody(response, 65536);
+        this.check(record);
+        await this.authority(owner, input.executionContextId);
+        if (source.expires <= Date.now() || source.state !== 'active')
+          throw fail();
+        if (!response.ok) {
+          const { code } = core.parseStrictJson(raw);
+          if (
+            [
+              'network.target_unavailable',
+              'network.contact_denied',
+              'network.quota_exceeded',
+              'network.unauthorized',
+              'network.protocol_error',
+            ].includes(code)
+          )
+            throw Object.assign(new Error('network submit rejected'), {
+              businessError: { code, retryable: false },
+            });
+          throw new Error('network submit unavailable');
+        }
+        schema('send', 'SendResult', core.parseStrictJson(raw));
+        signal.throwIfAborted();
+        return {
+          statusCode: response.status,
+          body: { resultWire: raw.toString('base64') },
+        };
+      } finally {
+        record.submitting--;
       }
-      schema('send', 'SendResult', core.parseStrictJson(raw));
-      signal.throwIfAborted();
-      return {
-        statusCode: response.status,
-        body: { resultWire: raw.toString('base64') },
-      };
     }
     if (
       ['getNetworkKeys', 'getNetworkKeyAnnouncement'].includes(
@@ -585,15 +616,45 @@ export class NetworkProxy {
       });
       await record.link.open();
       this.check(record);
-      record.expiry = setTimeout(
-        () => this.closeLink(record),
-        Math.max(0, record.until - Date.now()),
-      );
-      record.expiry.unref();
+      this.scheduleRenewal(record);
     } catch (error) {
       this.closeLink(record);
       throw error;
     }
+  }
+  scheduleRenewal(record) {
+    // Single owner: never admit two READY epochs in parallel. For a long
+    // lease retire at an idle point near expiry, spread across the fleet.
+    // Short leases (e.g. the remaining device lifetime) keep their deadline.
+    const lifetime = Math.max(0, record.until - Date.now());
+    const deadline = performance.now() + lifetime;
+    record.deadline = deadline;
+    const lead =
+      lifetime > 120_000
+        ? Math.min(30_000, lifetime * 0.05) * (0.5 + Math.random() / 2)
+        : 0;
+    const retire = () => {
+      if (record.closed) return;
+      const remaining = Math.min(
+        record.until - Date.now(),
+        deadline - performance.now(),
+      );
+      if (
+        remaining > 0 &&
+        (record.submitting ||
+          record.queuedFrames ||
+          [...record.pending.values()].some(
+            (item) => !item.settled && item.until > performance.now(),
+          ))
+      ) {
+        record.expiry = setTimeout(retire, Math.min(1000, remaining));
+        record.expiry.unref();
+        return;
+      }
+      this.closeLink(record);
+    };
+    record.expiry = setTimeout(retire, lifetime - lead);
+    record.expiry.unref();
   }
   async readFixed(
     route,
@@ -657,10 +718,10 @@ export class NetworkProxy {
       frame.type === 'fetch_result'
         ? frame.page.request_id
         : (frame.request_id ?? null);
+    const pending = requestId && record.pending.get(requestId);
     if (
       requestId &&
-      (!record.pending.has(requestId) ||
-        record.pending.get(requestId).until <= performance.now())
+      (!pending || pending.settled || pending.until <= performance.now())
     )
       throw fail();
     if (frame.type === 'ready_result') {
@@ -673,15 +734,36 @@ export class NetworkProxy {
         )
       )
         throw fail();
-      record.epoch = frame.epoch;
-      record.incarnation = frame.node_identity.incarnation;
+      if (record.epoch) throw fail();
     }
-    if (!record.ready || !record.epoch || !record.incarnation) throw fail();
+    // Before READY only an authenticated overload refusal for this request
+    // may be relayed. It cannot assign an epoch or grant any authority.
+    const overload =
+      frame.type === 'error' &&
+      frame.scope === 'request' &&
+      frame.code === 'network.overloaded' &&
+      frame.retryable === true;
+    const waiting = !record.epoch && frame.type !== 'ready_result';
+    if (
+      !record.ready ||
+      (waiting && (!overload || requestId !== record.ready.requestId))
+    )
+      throw fail();
     const context = {
       realm: record.registration.realm,
       node: record.registration.node,
-      nodeIncarnation: record.incarnation,
-      epoch: record.epoch,
+      nodeIncarnation:
+        frame.type === 'ready_result'
+          ? frame.node_identity.incarnation
+          : waiting
+            ? 'unbound'
+            : record.incarnation,
+      epoch:
+        frame.type === 'ready_result'
+          ? frame.epoch
+          : waiting
+            ? '0'
+            : record.epoch,
       channelNonce: record.ready.channelNonce,
       requestId,
     };
@@ -691,7 +773,7 @@ export class NetworkProxy {
         items: frame.items,
         trust: record.trust,
         context,
-        maxBytes: record.pending.get(requestId)?.frame.max_bytes,
+        maxBytes: pending?.frame.max_bytes,
       });
       if (page.rejections.length) throw fail();
     } else
@@ -700,6 +782,18 @@ export class NetworkProxy {
         context,
       });
     this.check(record);
+    // Key refresh during verification can outlive the original request.
+    if (
+      requestId &&
+      (pending !== record.pending.get(requestId) ||
+        pending.settled ||
+        pending.until <= performance.now())
+    )
+      throw fail();
+    if (frame.type === 'ready_result') {
+      record.epoch = frame.epoch;
+      record.incarnation = frame.node_identity.incarnation;
+    }
     if (frame.type === 'head' && frame.keyset_announcement) {
       await record.trust.announce(frame.keyset_announcement);
       await record.prepared.refresh(record.trust, record.controller.signal);
@@ -774,6 +868,12 @@ export class NetworkProxy {
     if (frame.type === 'source_revoke_result') {
       const source = record.sources.get(frame.source_binding);
       if (source) source.state = 'stopped';
+    }
+    if (requestId) {
+      pending.settled = true;
+      // Only a verified request-scoped overload allows immediate same-key
+      // retries. Keep the ordinary duplicate fence for all other replies.
+      pending.retryable = overload;
     }
     for (const id of [...record.streams]) {
       const stream = this.streams.streams.get(id);

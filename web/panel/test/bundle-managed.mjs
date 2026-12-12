@@ -222,7 +222,10 @@ try {
   );
   assert.equal(root.querySelectorAll('.card').length, 1);
   assert.ok(root.textContent.includes(item.name));
-  assert.ok(root.textContent.includes('Installed'));
+  assert.equal(root.querySelector('.resource-card-status'), null);
+  assert.ok(
+    !root.querySelector('.resource-card').textContent.includes('Installed'),
+  );
   assert.equal(
     root.querySelector('.resource-kind-version .resource-card-version')
       .textContent,
