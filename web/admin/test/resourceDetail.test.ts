@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { createAurigaI18n } from '@auriga/shared';
+import { bindStepUp } from '../src/admin/stepUp';
+import { ApiError, createAurigaI18n } from '@auriga/shared';
 import { apiClient } from '../src/api';
 import { adminApi } from '../src/admin/api';
 import {
@@ -91,7 +92,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setup(publisher = false, versions = [version]) {
+async function setup(publisher = false, versions = [version], resource = pack) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id: 'reviewer' },
     tenant: { id: 'tenant' },
@@ -101,7 +102,7 @@ async function setup(publisher = false, versions = [version]) {
       ...(publisher ? ['resource.versions.publish'] : []),
     ],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
-  vi.spyOn(api, 'get').mockResolvedValue({ data: pack, etag: '"1"' });
+  vi.spyOn(api, 'get').mockResolvedValue({ data: resource, etag: '"1"' });
   vi.spyOn(api, 'versions').mockResolvedValue({ items: versions });
   const router = createRouter({
     history: createMemoryHistory(),
@@ -117,8 +118,9 @@ async function setup(publisher = false, versions = [version]) {
     ],
   });
   await router.push('/resources/skills/packages/p1?version=v1');
+  if (resource.kind === 'tool') throw new Error('Expected a plugin or Skill');
   const view = mount(ResourceDetailView, {
-    props: { kind: 'skill', packageId: 'p1' },
+    props: { kind: resource.kind, packageId: resource.id },
     global: {
       plugins: [router, createAurigaI18n('zh-CN')],
       stubs: { RouterLink: true },
@@ -262,6 +264,9 @@ it('allows author to delete unpublished draft package', async () => {
   views.push(view);
   await flushPromises();
 
+  expect(view.find('[data-testid="detail-purge-package"]').exists()).toBe(
+    false,
+  );
   await view.get('[data-testid="detail-delete-package"]').trigger('click');
   await flushPromises();
   await view.get('[data-testid="delete-pkg-confirm"]').trigger('click');
@@ -355,4 +360,152 @@ it('checks publication references, counts shared files once and submits the conf
     '"2"',
     expect.any(String),
   );
+});
+const purgeSnapshot = {
+  name: pack.name,
+  token: 'b'.repeat(64),
+  versionCount: 3,
+  totalBytes: 2048,
+  reclaimableBytes: 1024,
+  installationCount: 0,
+  assignmentCount: 0,
+  reasons: [] as string[],
+};
+const snapshot = { data: purgeSnapshot, etag: '"' + purgeSnapshot.token + '"' };
+const entry = '[data-testid="detail-purge-package"]';
+const confirmPurge = '[data-testid="purge-confirm"]';
+const input = 'input[data-testid="purge-name"]';
+const refresh = '[data-testid="purge-refresh"]';
+
+it('requires an exact name and replays the archived Skill purge with the same preconditions after step-up', async () => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [] });
+  vi.spyOn(api, 'purgePreview').mockResolvedValue(snapshot);
+  const view = await setup(true, [{ ...version, state: 'withdrawn' }], {
+    ...pack,
+    defaultVersionId: null,
+    archived: true,
+  });
+  expect(view.findAll(entry)).toHaveLength(1);
+  expect(view.find('[data-testid="detail-delete-package"]').exists()).toBe(
+    false,
+  );
+  await view.get(entry).trigger('click');
+  await flushPromises();
+  expect(view.text()).toContain('独立审计记录仍会保留');
+  expect(view.text()).toContain('预计释放 1 KiB');
+  const execute = vi
+    .spyOn(apiClient, 'request')
+    .mockRejectedValueOnce(
+      new ApiError({
+        status: 403,
+        code: 'iam.step_up_required',
+        title: 'Verify',
+      }),
+    )
+    .mockResolvedValue({ packageId: pack.id, pendingFiles: 2 });
+  for (const value of [pack.name + ' ', pack.name.toUpperCase()]) {
+    await view.get(input).setValue(value);
+    expect(view.get(confirmPurge).attributes('disabled')).toBeDefined();
+  }
+  expect(execute).not.toHaveBeenCalled();
+  const verify = vi.fn().mockResolvedValue(undefined);
+  const unbind = bindStepUp(verify);
+  try {
+    await view.get(input).setValue(pack.name);
+    await view.get(confirmPurge).trigger('click');
+    await flushPromises();
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(2);
+    const [path, init] = execute.mock.calls[0]!;
+    expect(path).toBe('/api/resource/v1/admin/catalog/packages/p1/purge');
+    expect(init!.method).toBe('POST');
+    expect(JSON.parse(String(init!.body))).toEqual({
+      name: pack.name,
+      token: purgeSnapshot.token,
+    });
+    const headers = new Headers(init!.headers);
+    expect(headers.get('If-Match')).toBe(snapshot.etag);
+    expect(headers.get('Idempotency-Key')).toMatch(/^[a-f0-9-]{36}$/);
+    expect(execute.mock.calls[1]![1]).toBe(init);
+    expect(view.vm.$route.path).toBe('/resources/skills');
+  } finally {
+    unbind();
+  }
+});
+
+it.each([409, 412])(
+  'blocks unknown and active references and invalidates confirmation on %s',
+  async (status) => {
+    const preview = vi
+      .spyOn(api, 'purgePreview')
+      .mockResolvedValueOnce({
+        ...snapshot,
+        data: {
+          ...purgeSnapshot,
+          reasons: ['assignment', 'installation', 'future'],
+        },
+      })
+      .mockResolvedValue(snapshot);
+    const view = await setup(true, [], {
+      ...pack,
+      kind: 'plugin',
+      defaultVersionId: null,
+    });
+    expect(view.find('[data-testid="detail-delete-package"]').exists()).toBe(
+      false,
+    );
+    await view.get(entry).trigger('click');
+    await flushPromises();
+    expect(view.text()).toContain('取消有效分配');
+    expect(view.text()).toContain('future');
+    expect(view.find(confirmPurge).exists()).toBe(false);
+    await view.get(refresh).trigger('click');
+    await flushPromises();
+    const execute = vi
+      .spyOn(api, 'purge')
+      .mockRejectedValueOnce(
+        new ApiError({ status, code: 'resource.conflict', title: 'Conflict' }),
+      )
+      .mockResolvedValue({ packageId: pack.id, pendingFiles: 0 });
+    await view.get(input).setValue(pack.name);
+    await view.get(confirmPurge).trigger('click');
+    await flushPromises();
+    expect(view.find(confirmPurge).exists()).toBe(false);
+    await view.get(refresh).trigger('click');
+    await flushPromises();
+    expect(preview).toHaveBeenCalledTimes(3);
+    expect(view.get(confirmPurge).attributes('disabled')).toBeDefined();
+    expect(execute).toHaveBeenCalledTimes(1);
+    await view.get(input).setValue(pack.name);
+    await view.get(confirmPurge).trigger('click');
+    await flushPromises();
+    expect(view.vm.$route.path).toBe('/resources/plugins');
+  },
+);
+
+it('requires matching preview name and ETag before allowing a publisher to purge a draft', async () => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [] });
+  const view = await setup(true, [version], {
+    ...pack,
+    defaultVersionId: null,
+  });
+  expect(view.find('[data-testid="detail-delete-package"]').exists()).toBe(
+    false,
+  );
+  vi.spyOn(api, 'purgePreview')
+    .mockResolvedValueOnce({ ...snapshot, etag: null })
+    .mockResolvedValueOnce({
+      ...snapshot,
+      data: { ...purgeSnapshot, name: 'other' },
+    })
+    .mockResolvedValue(snapshot);
+  await view.get(entry).trigger('click');
+  await flushPromises();
+  expect(view.find(input).exists()).toBe(false);
+  await view.get(refresh).trigger('click');
+  await flushPromises();
+  expect(view.find(input).exists()).toBe(false);
+  await view.get(refresh).trigger('click');
+  await flushPromises();
+  expect(view.get(confirmPurge).attributes('disabled')).toBeDefined();
 });

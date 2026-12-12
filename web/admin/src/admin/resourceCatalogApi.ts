@@ -1,4 +1,5 @@
 import type { components } from '../../../shared/src/generated/resource';
+import { requestStepUp, withStepUp } from './stepUp';
 import { ApiError } from '@auriga/shared';
 import { apiClient, readResource } from '../api';
 import type { CatalogKind } from './resourceCatalogUpload';
@@ -70,6 +71,25 @@ export const resourceCatalogApi = {
     apiClient.delete<void>(`${base}/${id(p)}`, {
       headers: headers(etag, key),
     }),
+  purgePreview: (
+    p: string,
+    signal: AbortSignal,
+  ): ReadResult<S['ResourcePurgePreview']> =>
+    readResource<S['ResourcePurgePreview']>(
+      `${admin}/packages/${id(p)}/purge`,
+      signal,
+    ),
+  purge: (
+    p: string,
+    body: S['ResourcePurgeRequest'],
+    key: string,
+    signal: AbortSignal,
+  ) =>
+    withStepUp(apiClient, requestStepUp).post<S['ResourcePurgeResult']>(
+      `${admin}/packages/${id(p)}/purge`,
+      body,
+      { headers: headers(`"${body.token}"`, key), signal },
+    ),
   archivePackage: (
     p: string,
     body: S['UnifiedArchiveInput'],
