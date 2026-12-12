@@ -342,7 +342,14 @@ class NetworkMailboxWirePostgresTest {
                   .setNode("30")
                   .setIngress("ingress-receipt")
                   .build();
-          wire.ready(c, ready("boot-r", "nonce-r", "ready-r"));
+          var request = (ObjectNode) NetworkJson.parse(ready("boot-r", "nonce-r", "ready-r"));
+          for (String key : List.of("features", "adapter_capabilities"))
+            ((tools.jackson.databind.node.ArrayNode) request.path(key))
+                .add("mailbox_head_repair_v1");
+          var result = NetworkJson.parse(wire.ready(c, bytes(request.toString()), true));
+          assertEquals(
+              "mailbox_head_repair_v1", result.path("required_features").get(3).asString());
+          assertEquals(List.of(), wire.pendingHeads(List.of(c)));
           UUID message = UUID.randomUUID(),
               delivery = UUID.randomUUID(),
               recipient = UUID.randomUUID();
@@ -371,6 +378,16 @@ class NetworkMailboxWirePostgresTest {
                     return null;
                   });
           String proof = "sha256:" + "a".repeat(64);
+          var stale = c.toBuilder().setIngress("stale").build();
+          assertEquals(List.of(1), wire.pendingHeads(List.of(stale, c)));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> wire.pendingHeads(Collections.nCopies(257, c)));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  wire.pendingHeads(
+                      List.of(c.toBuilder().setTenantId(UUID.randomUUID().toString()).build())));
           String frame = NetworkMailboxWireFrames.receipt("30", delivery, recipient, data);
           NetworkAuthorityGrpcTest.denied(
               () ->
@@ -382,6 +399,7 @@ class NetworkMailboxWirePostgresTest {
                               "\"expected_state_version\":\"0\""))),
               "network.conflict");
           var committed = NetworkJson.parse(wire.receipt(c, bytes(frame)));
+          assertEquals(List.of(), wire.pendingHeads(List.of(c)));
           assertEquals("1", committed.path("committed_cursor").asString());
           assertTrue(committed.path("mail_item_closed").asBoolean());
           assertEquals(
