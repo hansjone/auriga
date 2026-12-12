@@ -329,7 +329,21 @@ class CatalogWorkflowTest {
           assertEquals(kind.equals("skill") ? 2 : 1, preview.path("versionCount").asInt());
           assertEquals(u.payload.length, preview.path("reclaimableBytes").asLong());
           assertTrue(preview.path("reasons").isEmpty());
-          assertError(CommonErrors.FORBIDDEN, () -> purge(actor(GENERAL), u.pkg, preview, key()));
+          var withoutPublish =
+              new AurigaPrincipal(
+                  GENERAL.toString(),
+                  TENANT,
+                  PrincipalType.USER,
+                  TokenContext.ADMIN,
+                  "test",
+                  null,
+                  "member",
+                  List.of(),
+                  Set.of(ResourceAccess.READ),
+                  clock.instant(),
+                  null,
+                  "test");
+          assertError(CommonErrors.FORBIDDEN, () -> purge(withoutPublish, u.pkg, preview, key()));
           assertError(
               CommonErrors.PRECONDITION_FAILED, () -> purge(actor(AUTHOR), u.pkg, preview, key()));
           var wrong = (ObjectNode) preview.deepCopy();
