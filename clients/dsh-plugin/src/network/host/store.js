@@ -1,5 +1,5 @@
 import * as nodeFs from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CODES, HostSeamError } from './errors.js';
@@ -106,15 +106,36 @@ export function createFileLedgerStore({
         (isAlive(holder.pid) && !abandoned.has(holder.token))
       )
         throw locked();
-      // Multiple processes may have seen the same stale owner. Revalidate
-      // under an exclusive reclamation guard before removing its record.
-      const guard = lockPath + '.reclaim';
-      try {
-        await fs.link(candidate, guard);
-      } catch (error) {
-        if (errno(error) === 'EEXIST') throw locked();
-        throw error;
+      // Claim a slot specific to this exact stale owner. A crashed reclaimer
+      // leaves its slot in place. Contenders skip only dead slots and compete
+      // atomically for the next one. Never unlink a guard to take ownership.
+      const prefix =
+        lockPath +
+        '.reclaim.' +
+        createHash('sha256').update(raw).digest('hex') +
+        '.';
+      let index = 0;
+      for (; ; index++) {
+        try {
+          await fs.link(candidate, prefix + index);
+          break;
+        } catch (error) {
+          if (errno(error) !== 'EEXIST') throw error;
+        }
+        let previous;
+        try {
+          previous = JSON.parse(await fs.readFile(prefix + index, 'utf8'));
+        } catch {
+          throw locked();
+        }
+        if (
+          !Number.isSafeInteger(previous?.pid) ||
+          previous.pid <= 0 ||
+          isAlive(previous.pid)
+        )
+          throw locked();
       }
+      let removed = false;
       try {
         if (
           (await fs.readFile(lockPath, 'utf8')) !== raw ||
@@ -122,6 +143,7 @@ export function createFileLedgerStore({
         )
           throw locked();
         await fs.rm(lockPath);
+        removed = true;
         abandoned.delete(holder.token);
         try {
           await fs.link(candidate, lockPath);
@@ -130,7 +152,10 @@ export function createFileLedgerStore({
           throw error;
         }
       } finally {
-        await fs.rm(guard, { force: true });
+        // Only after unlinking this generation may we retire its dead slots.
+        await fs.rm(prefix + index, { force: true });
+        if (removed)
+          while (index > 0) await fs.rm(prefix + --index, { force: true });
       }
     } finally {
       await fs.rm(candidate, { force: true });
