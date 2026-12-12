@@ -130,13 +130,6 @@ final class CatalogTaxonomy {
     var categories = body.path("categoryIds");
     vocabulary.validateCategories(categories);
     var args = catalog.args(reader, "ids", ids, "categories", categories.toString());
-    // Lock reviews before packages just like decide(). An old dialog cannot overwrite a bulk edit.
-    db.update(
-        """
-        UPDATE resource.catalog_review SET revision=revision+1, proposed_categories=NULL
-        WHERE tenant_id=:tenant AND status='pending' AND package_id IN (:ids)
-        """,
-        args);
     if (db.rows(
                 "SELECT p.id FROM resource.catalog_package p "
                     + GOVERNED
@@ -152,35 +145,49 @@ final class CatalogTaxonomy {
         """,
             args)
         != ids.size()) throw conflict();
+    invalidateReviews(ids, null);
     for (var item : ids)
       operations.recorded(reader, "resource.taxonomy.assign", item, categories.toString());
+  }
+
+  // Both pending and approved-but-unpublished versions still accept decisions.
+  // Package locks always precede review locks, including in review() and cancelSubmission().
+  private void invalidateReviews(Collection<UUID> packages, UUID completing) {
+    db.update(
+        """
+        UPDATE resource.catalog_review r SET revision=r.revision+1, proposed_categories=NULL
+        FROM resource.catalog_version v
+        WHERE r.tenant_id=:tenant AND r.package_id IN (:ids)
+          AND r.id IS DISTINCT FROM CAST(:completing AS uuid)
+          AND v.tenant_id=r.tenant_id AND v.package_id=r.package_id
+          AND v.id=r.version_id AND v.review_id=r.id AND v.state IN ('pending_review','approved')
+        """,
+        db.args("ids", packages, "completing", completing));
   }
 
   private void mergeCategories(String source, String target) {
     var args = db.args("source", source, "target", target);
     // Keep the primary position when both source and destination are already on the same package.
-    db.update(
-        """
-        UPDATE resource.catalog_review r SET revision=r.revision+1,
-          proposed_categories=CASE WHEN r.proposed_categories IS NULL THEN NULL ELSE (
-            SELECT jsonb_agg(mapped ORDER BY first_pos) FROM (
-              SELECT CASE WHEN val=:source THEN :target ELSE val END mapped,min(pos) first_pos
-              FROM jsonb_array_elements_text(r.proposed_categories) WITH ORDINALITY AS t(val,pos) GROUP BY 1
-            ) merged) END
-        FROM resource.catalog_package p
-        WHERE r.tenant_id=:tenant AND r.status='pending' AND p.tenant_id=r.tenant_id AND p.id=r.package_id
-        AND (r.proposed_categories @> jsonb_build_array(CAST(:source AS text))
-          OR p.category_ids @> jsonb_build_array(CAST(:source AS text)))
-        """,
-        args);
-    db.update(
-        """
+    var changed =
+        db.rows(
+            """
         UPDATE resource.catalog_package p SET category_ids=(
           SELECT jsonb_agg(mapped ORDER BY first_pos) FROM (
             SELECT CASE WHEN val=:source THEN :target ELSE val END mapped,min(pos) first_pos
             FROM jsonb_array_elements_text(p.category_ids) WITH ORDINALITY AS t(val,pos) GROUP BY 1
           ) merged)
         WHERE p.tenant_id=:tenant AND p.category_ids @> jsonb_build_array(CAST(:source AS text))
+        RETURNING p.id
+        """,
+            args);
+    if (!changed.isEmpty())
+      invalidateReviews(changed.stream().map(row -> (UUID) row.get("id")).toList(), null);
+    // A proposed category can also be merged before it has ever been applied to a package.
+    db.update(
+        """
+        UPDATE resource.catalog_review SET revision=revision+1, proposed_categories=NULL
+        WHERE tenant_id=:tenant AND status='pending'
+          AND proposed_categories @> jsonb_build_array(CAST(:source AS text))
         """,
         args);
   }
@@ -207,6 +214,7 @@ final class CatalogTaxonomy {
         """,
             args)
         > 0) {
+      invalidateReviews(List.of(pkg), (UUID) review.get("id"));
       advance();
       operations.recorded(reader, "resource.taxonomy.assign", pkg, proposed.toString());
     }

@@ -1306,11 +1306,16 @@ public final class CatalogWorkflow {
   }
 
   private Map<String, Object> review(ResourceAccess.Reader r, UUID id) {
+    var args = db.args("id", id);
+    var pointer =
+        db.row(
+            "SELECT package_id FROM resource.catalog_review WHERE tenant_id=:tenant AND id=:id",
+            args);
+    var pack = pkg(r, (UUID) pointer.get("package_id"), false);
     var row =
         db.row(
             "SELECT * FROM resource.catalog_review WHERE tenant_id=:tenant AND id=:id FOR UPDATE",
-            db.args("id", id));
-    var pack = pkg(r, (UUID) row.get("package_id"), false);
+            args);
     row.put("category_ids", pack.get("category_ids"));
     return row;
   }
@@ -1490,7 +1495,14 @@ public final class CatalogWorkflow {
               return reviewJson(r, id);
             }
           }
-          if (number(review, "revision") >= 200) throw conflict();
+          // Classification edits invalidate stale forms without consuming the decision budget.
+          if (number(review, "revision") >= 200
+              && number(
+                      db.row(
+                          "SELECT count(*) AS decisions FROM resource.catalog_decision WHERE tenant_id=:tenant AND review_id=:id",
+                          db.args("id", id)),
+                      "decisions")
+                  >= 199) throw conflict();
           var reviewer = access.authorSnapshot(actor, r);
           db.update(
               "INSERT INTO resource.catalog_decision(id,tenant_id,review_id,reviewer_id,reviewer_name,reviewer_department,role,decision,reason,version_revision,digest,created_at) VALUES(:id,:tenant,:review,:reviewer,:reviewerName,:reviewerDepartment,:role,:decision,:reason,:rev,:digest,:now)",
@@ -1520,7 +1532,7 @@ public final class CatalogWorkflow {
           String status =
               decision.equals("reject") ? "rejected" : quorum(r, v, id) ? "approved" : "pending";
           db.update(
-              "UPDATE resource.catalog_review SET status=:status,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              "UPDATE resource.catalog_review SET status=:status,revision=revision+1,proposed_categories=NULL WHERE tenant_id=:tenant AND id=:id",
               db.args("id", id, "status", status));
           db.update(
               "UPDATE resource.catalog_version SET state=:state WHERE tenant_id=:tenant AND id=:id",
@@ -1991,7 +2003,7 @@ public final class CatalogWorkflow {
           var rev = review(r, reviewId);
           if (!"pending".equals(rev.get("status"))) throw conflict();
           db.update(
-              "UPDATE resource.catalog_review SET status='cancelled',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              "UPDATE resource.catalog_review SET status='cancelled',revision=revision+1,proposed_categories=NULL WHERE tenant_id=:tenant AND id=:id",
               db.args("id", reviewId));
           db.update(
               "UPDATE resource.catalog_version SET state='draft',review_id=NULL,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
