@@ -2704,9 +2704,12 @@ export class SkillPanel {
   }
 
   private packLabel(pack: Package) {
-    return this.resourceKind(pack) === 'plugin'
-      ? this.text('插件', 'Plugin')
-      : this.text('技能', 'Skill');
+    if (this.resourceKind(pack) === 'skill') return this.text('技能', 'Skill');
+    const label = this.text('插件', 'Plugin');
+    const os = pack.market?.os;
+    if (os === 'windows') return label + ' · Windows';
+    if (os === 'linux') return label + ' · Linux';
+    return label;
   }
 
   private marketIcon(
@@ -2880,18 +2883,6 @@ export class SkillPanel {
       );
       meta.append(installs, this.starButton(pack));
     }
-    const os =
-      version?.manifest.kind === 'plugin'
-        ? version.manifest.artifacts?.[0]?.os
-        : pack.market?.os;
-    if (os === 'windows' || os === 'linux')
-      meta.append(
-        element(
-          'span',
-          os === 'windows' ? 'Windows' : 'Linux',
-          'resource-stat',
-        ),
-      );
     footer.append(meta);
     const actions = element('div', undefined, 'resource-card-actions');
     const details = document.createElement('button');
@@ -3921,15 +3912,6 @@ export class SkillPanel {
           ? defaultVersion.manifest.skill?.dshVersionRange
           : undefined);
     add(this.text('DSH 兼容范围', 'DSH compatibility'), range);
-    const os =
-      defaultVersion?.manifest.kind === 'plugin'
-        ? defaultVersion.manifest.artifacts?.[0]?.os
-        : pack.market?.os;
-    if (os === 'windows' || os === 'linux')
-      add(
-        this.text('适用系统', 'Operating system'),
-        os === 'windows' ? 'Windows' : 'Linux',
-      );
     add(this.text('许可证', 'License'), defaultVersion?.manifest.license);
     if (defaultVersion?.manifest.kind === 'plugin')
       add(
@@ -4096,16 +4078,6 @@ export class SkillPanel {
     if (version.manifest.license)
       fields.push([this.text('许可证', 'License'), version.manifest.license]);
     if (version.manifest.kind === 'plugin') {
-      const os = version.manifest.artifacts?.[0]?.os;
-      if (os)
-        fields.push([
-          this.text('适用系统', 'Operating system'),
-          os === 'any'
-            ? this.text('通用', 'Any')
-            : os === 'windows'
-              ? 'Windows'
-              : 'Linux',
-        ]);
       fields.push([
         this.text('npm 包名', 'npm package'),
         version.manifest.plugin?.packageName ?? '—',

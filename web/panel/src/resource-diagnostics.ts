@@ -117,8 +117,8 @@ const hints: Record<string, [string, string]> = {
     'Incompatible DSH version.',
   ],
   plugin_platform_incompatible: [
-    '该插件版本不支持目标系统。请查看对应平台的资源包。',
-    'This plugin version does not support the target operating system. Check for a package for your system.',
+    '此插件不支持目标系统。',
+    'This plugin does not support the target operating system.',
   ],
   plugin_schema_invalid: [
     '插件自身配置 Schema 不兼容（如 additionalProperties 格式错误），包已写入但 DSH 激活失败。这不是平台故障，请联系插件作者修复后发布新版本。',
