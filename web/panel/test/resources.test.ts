@@ -4659,7 +4659,7 @@ it('shares search and type controls while filtering my resources locally', async
   await w.get('[data-menu="kind"] > button').trigger('click');
   expect(
     w.findAll('[data-menu="kind"] [role="option"]').map((n) => n.text()),
-  ).toEqual(['全部类型', '插件', '技能']);
+  ).toEqual(['所有', '插件', '技能']);
   expect(w.find('.resource-doctor-btn').exists()).toBe(false);
 });
 
@@ -4856,7 +4856,11 @@ it.each([false, true])(
     await w.get('.market-clear').trigger('click');
     await flushPromises();
     expect(w.get('.market-clear').element.hidden).toBe(true);
-    expect(w.get('[data-menu="kind"] > button').text()).toBe('资源类型');
+    const typeButton = w.get('[data-menu="kind"] > button');
+    expect(typeButton.text()).toBe('所有');
+    expect(typeButton.element.getAttribute('aria-label')).toBe(
+      '资源类型：所有',
+    );
     expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
       '全部',
     );

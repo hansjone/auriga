@@ -1829,9 +1829,8 @@ export class SkillPanel {
     trigger.setAttribute('aria-expanded', String(open));
     trigger.disabled = disabled;
     const label =
-      key === 'kind' && current === 'all'
-        ? name
-        : (options.find(([value]) => value === current)?.[1] ?? options[0][1]);
+      options.find(([value]) => value === current)?.[1] ?? options[0][1];
+    if (key === 'kind') trigger.title = name;
     trigger.setAttribute(
       'aria-label',
       key !== 'sort' && label !== name
@@ -1950,7 +1949,7 @@ export class SkillPanel {
         'kind',
         this.#text('资源类型', 'Resource kind'),
         [
-          ['all', this.#text('全部类型', 'All types')],
+          ['all', this.#text('所有', 'All types')],
           ['plugin', this.#text('插件', 'Plugins')],
           ['skill', this.#text('技能', 'Skills')],
         ],
