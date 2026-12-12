@@ -131,6 +131,56 @@ it('previews without resource ID or raw manifest inputs and requires permission 
   );
   expect(w.emitted('completed')).toHaveLength(1);
 });
+it('loads the plugin platform from the manifest and submits the selection', async () => {
+  const w = setup();
+  await w.setProps({ kind: 'plugin' });
+  const pluginManifest = {
+    ...manifest,
+    kind: 'plugin',
+    plugin: { packageName: 'sample', dshVersionRange: '*' },
+    artifacts: [
+      {
+        id: 'payload',
+        role: 'payload',
+        digest: 'sha256:' + 'a'.repeat(64),
+        sizeBytes: 1,
+        mediaType: 'application/gzip',
+        os: 'windows',
+        arch: 'any',
+      },
+    ],
+  } as const;
+  vi.mocked(parser.parseResourceSource).mockResolvedValue({
+    manifest: { ...pluginManifest, artifacts: [...pluginManifest.artifacts] },
+    hasUploadManifest: true,
+    payload: file,
+    embedded: false,
+  });
+  const input = w.get('[data-testid="catalog-artifacts"]');
+  Object.defineProperty(input.element, 'files', {
+    value: [file],
+    configurable: true,
+  });
+  await input.trigger('change');
+  await flushPromises();
+  const platform = w.get<HTMLSelectElement>('[data-testid="upload-platform"]');
+  expect(platform.element.value).toBe('windows');
+  await platform.setValue('linux');
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="catalog-upload"]').trigger('submit');
+  await flushPromises();
+  expect(parser.finalizeResourceUpload).toHaveBeenCalledWith(
+    expect.objectContaining({
+      manifest: expect.objectContaining({
+        artifacts: [expect.objectContaining({ os: 'windows' })],
+      }),
+    }),
+    expect.objectContaining({
+      artifacts: [expect.objectContaining({ os: 'linux' })],
+    }),
+  );
+});
+
 it('uploads an edited imported manifest as a new version of the existing resource', async () => {
   const w = setup();
   const preparedArchive = {

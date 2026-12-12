@@ -116,6 +116,10 @@ const hints: Record<string, [string, string]> = {
     '插件不兼容此 DSH 版本。',
     'Incompatible DSH version.',
   ],
+  plugin_platform_incompatible: [
+    '该插件版本不支持目标系统。请选择兼容的版本。',
+    'This plugin version does not support the target operating system. Choose a compatible version.',
+  ],
   plugin_schema_invalid: [
     '插件自身配置 Schema 不兼容（如 additionalProperties 格式错误），包已写入但 DSH 激活失败。这不是平台故障，请联系插件作者修复后发布新版本。',
     'The plugin JSON schema is incompatible. The package was written, but DSH failed to activate it. Contact the plugin author to fix it.',
@@ -207,6 +211,7 @@ export async function resourceResponseError(response: Response) {
     'resource.signature_invalid': 'signature_invalid',
     'resource.digest_mismatch': 'signature_invalid',
     'resource.apply_failed': 'apply_failed',
+    'resource.platform_incompatible': 'plugin_platform_incompatible',
   };
   return new ResourceDiagnosticError(
     Object.hasOwn(hints, body?.reason)

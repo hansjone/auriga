@@ -1356,6 +1356,15 @@ onBeforeUnmount(() => {
               <dt>{{ t('license') }}</dt>
               <dd>{{ selected.manifest.license || '—' }}</dd>
             </div>
+            <div
+              v-if="
+                selected.manifest.kind === 'plugin' &&
+                selected.manifest.artifacts[0]
+              "
+            >
+              <dt>{{ t('pluginPlatform') }}</dt>
+              <dd>{{ t('platform_' + selected.manifest.artifacts[0].os) }}</dd>
+            </div>
             <div>
               <dt>{{ t('dshRange') }}</dt>
               <dd>

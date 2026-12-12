@@ -3612,7 +3612,11 @@
         },
         "os": {
           "type": "string",
-          "const": "any"
+          "enum": [
+            "any",
+            "linux",
+            "windows"
+          ]
         },
         "arch": {
           "type": "string",

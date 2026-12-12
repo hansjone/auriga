@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -366,8 +367,11 @@ func (m *UnifiedManager) validate(root string, ref *resourcev1.UnifiedResourceRe
 	}
 	a := um(ua(manifest["artifacts"])[0])
 	download := ref.GetArtifacts()[0]
-	if a["role"] != "payload" || a["os"] != "any" || a["arch"] != "any" || a["id"] != download.GetArtifactId() || a["digest"] != download.GetDigest() || un(a["sizeBytes"]) != int64(download.GetSizeBytes()) {
-		return nil, fmt.Errorf("skill payload locator mismatch")
+	if a["role"] != "payload" || a["arch"] != "any" || a["id"] != download.GetArtifactId() || a["digest"] != download.GetDigest() || un(a["sizeBytes"]) != int64(download.GetSizeBytes()) {
+		return nil, fmt.Errorf("resource payload locator mismatch")
+	}
+	if a["os"] != "any" && (id.GetKind() != "plugin" || a["os"] != goruntime.GOOS || (goruntime.GOOS != "linux" && goruntime.GOOS != "windows")) {
+		return nil, fmt.Errorf("resource payload does not support %s", goruntime.GOOS)
 	}
 	end, e1 := time.Parse(time.RFC3339Nano, envelope.GetNotAfter())
 	revEnd, e2 := time.Parse(time.RFC3339Nano, list.GetExpiresAt())

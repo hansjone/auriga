@@ -3110,8 +3110,8 @@ export interface components {
       sizeBytes: number;
       /** @constant */
       mediaType: 'application/gzip';
-      /** @constant */
-      os: 'any';
+      /** @enum {string} */
+      os: 'any' | 'linux' | 'windows';
       /** @constant */
       arch: 'any';
     };

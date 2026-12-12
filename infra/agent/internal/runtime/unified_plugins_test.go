@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,11 @@ import (
 
 func newUnifiedPluginFixture(t *testing.T) *unifiedFixture {
 	t.Helper()
+	return newUnifiedPluginFixtureForOS(t, "any")
+}
+
+func newUnifiedPluginFixtureForOS(t *testing.T, platform string) *unifiedFixture {
+	t.Helper()
 	f := newUnifiedFixture(t)
 	manifest, err := DecodeUnifiedJSON(f.manifest)
 	if err != nil {
@@ -34,6 +40,7 @@ func newUnifiedPluginFixture(t *testing.T) *unifiedFixture {
 	manifest["plugin"] = map[string]any{"packageName": "@example/catalog-probe", "dshVersionRange": ">=0.2.0"}
 	f.payload = skillArchive(t, map[string]string{"package/package.json": `{"name":"@example/catalog-probe","version":"1.0.0","dsh":{"bundle":{"patch":"cordis.patch.yml"}}}`, "package/cordis.patch.yml": "[]"})
 	artifact := um(ua(manifest["artifacts"])[0])
+	artifact["os"] = platform
 	artifact["digest"], artifact["sizeBytes"] = udigest(f.payload), len(f.payload)
 	f.manifest, err = json.Marshal(manifest)
 	if err != nil {
@@ -68,6 +75,24 @@ func NewUnifiedRequiredPluginFixture(t *testing.T) (*UnifiedManager, *nodev1.Ins
 	return f.manager, f.source.spec, func(spec *nodev1.InstanceSpec) {
 		renewFixtureResource(t, f, spec.UnifiedResources[0], spec.ResourceRevocations[0])
 		spec.Generation++
+	}
+}
+
+func TestUnifiedPluginTargetPlatform(t *testing.T) {
+	for _, platform := range []string{"any", "linux", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			f := newUnifiedPluginFixtureForOS(t, platform)
+			_, err := f.manager.Prepare(t.Context(), f.source.spec)
+			if platform == "any" || platform == goruntime.GOOS {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "payload does not support") {
+				t.Fatalf("incompatible platform was not rejected: %v", err)
+			}
+		})
 	}
 }
 

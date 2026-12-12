@@ -12,6 +12,8 @@ import {
 import {
   packSkillFolder,
   prepareUpload,
+  validPluginPlatform,
+  type PluginPlatform,
   type CatalogKind,
   type PreparedUpload,
 } from './resourceCatalogUpload';
@@ -769,7 +771,7 @@ export async function parseResourceSource(
         supplied.description.en !== englishDescription(base.description))
     )
       fail('skillManifestMismatch');
-    const expected = await payloadArtifact(payload);
+    const expected = await payloadArtifact(payload, 'any');
     if (
       supplied.artifacts?.length !== 1 ||
       supplied.artifacts[0]?.digest !== expected.digest ||
@@ -882,7 +884,13 @@ export async function parseResourceSource(
     warnings: [...new Set(warnings)],
   };
   const snapshot = await snapshotPayload(source, manifest);
-  manifest.artifacts = [await payloadArtifact(snapshot)];
+  if (manifest.kind === 'plugin') {
+    const os = manifest.artifacts?.[0]?.os ?? 'any';
+    if (!validPluginPlatform(os)) fail('manifestInvalid');
+    manifest.artifacts = [await payloadArtifact(snapshot, os)];
+  } else {
+    manifest.artifacts = [await payloadArtifact(snapshot, 'any')];
+  }
   return { ...source, payload: snapshot };
 }
 export function validateManifest(
@@ -1088,9 +1096,14 @@ export async function finalizeResourceUpload(
     fail('skillManifestMismatch');
 
   const payload = archive ? source.payload : await snapshotPayload(source, m);
-  const artifacts = archive?.manifest.artifacts ?? [
-    await payloadArtifact(payload),
-  ];
+  const original = archive?.manifest.artifacts[0];
+  const os = m.artifacts?.[0]?.os;
+  const artifact = { ...(original ?? (await payloadArtifact(payload, 'any'))) };
+  if (m.kind === 'plugin') {
+    if (!validPluginPlatform(os)) fail('manifestInvalid');
+    artifact.os = os;
+  }
+  const artifacts = [artifact];
   const file = new File(
     [JSON.stringify({ ...m, artifacts }, null, 2) + '\n'],
     'auriga-resource.json',
@@ -1119,16 +1132,17 @@ async function snapshotPayload(source: ResourceSource, m: Manifest) {
   }
   return payload;
 }
-async function payloadArtifact(
+async function payloadArtifact<OS extends PluginPlatform>(
   payload: File,
-): Promise<Manifest['artifacts'][number]> {
+  os: OS,
+) {
   return {
     id: 'payload',
     role: 'payload',
     digest: 'sha256:' + (await sha256(payload)),
     sizeBytes: payload.size,
     mediaType: 'application/gzip',
-    os: 'any',
+    os,
     arch: 'any',
-  };
+  } as const;
 }

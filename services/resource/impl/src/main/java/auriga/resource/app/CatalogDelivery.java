@@ -203,12 +203,13 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
 
   Map<UUID, CatalogAssignments.Effective> sharedSelections(
       ResourceAccess.Reader reader, UUID pool) {
-    return assignments.effective(reader, pool, pool != null);
+    return assignments.effective(reader, pool, pool != null, true);
   }
 
   Map<String, Object> placementVersion(
       ResourceAccess.Reader reader, JsonNode identity, boolean active, boolean latest) {
     var version = admit(reader, identity, active);
+    if (active) CatalogManifest.requireLinux(json(version, "manifest"));
     if (latest) fresh(reader, version);
     return version;
   }
@@ -766,7 +767,9 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
           db.lock("catalog-assignments");
           db.lock("catalog-distribution/" + instance);
           var snapshot = marketSnapshot(actor, r, instance);
-          var version = admit(r, identity, Set.of("install", "enable").contains(action));
+          boolean active = Set.of("install", "enable").contains(action);
+          var version = admit(r, identity, active);
+          if (active) CatalogManifest.requireLinux(json(version, "manifest"));
           CatalogAssignments.check(
               assignments.effective(r, snapshot.instance(), true).get(pkg),
               identity,
@@ -1723,6 +1726,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
         if (userSelection
             && (policy == null || policy.mode().equals("optional"))
             && !enableInstalled(retained.get(p), s)) fresh(owner, v);
+        CatalogManifest.requireLinux(json(v, "manifest"));
         resource = ref(owner, v);
         var installed = retained.get(p);
         if (installed != null

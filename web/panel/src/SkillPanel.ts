@@ -4075,6 +4075,16 @@ export class SkillPanel {
     if (version.manifest.license)
       fields.push([this.text('许可证', 'License'), version.manifest.license]);
     if (version.manifest.kind === 'plugin') {
+      const os = version.manifest.artifacts?.[0]?.os;
+      if (os)
+        fields.push([
+          this.text('适用系统', 'Operating system'),
+          os === 'any'
+            ? this.text('通用', 'Any')
+            : os === 'windows'
+              ? 'Windows'
+              : 'Linux',
+        ]);
       fields.push([
         this.text('npm 包名', 'npm package'),
         version.manifest.plugin?.packageName ?? '—',

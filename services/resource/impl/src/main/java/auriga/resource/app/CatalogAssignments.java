@@ -141,7 +141,8 @@ final class CatalogAssignments {
         var service = workspace.get();
         if (service == null) throw new AurigaException(CommonErrors.UNAVAILABLE);
         var snapshot = service.snapshot(r.tenant(), target);
-        version(access.target(r.tenant(), snapshot.owner()), id);
+        var version = version(access.target(r.tenant(), snapshot.owner()), id);
+        CatalogManifest.requireLinux(json(version, "manifest"));
       }
       default -> throw invalid();
     }
@@ -214,6 +215,11 @@ final class CatalogAssignments {
   }
 
   Map<UUID, Effective> effective(ResourceAccess.Reader r, UUID instance, boolean cloud) {
+    return effective(r, instance, cloud, cloud);
+  }
+
+  Map<UUID, Effective> effective(
+      ResourceAccess.Reader r, UUID instance, boolean includeInstance, boolean linuxTarget) {
     var result = new LinkedHashMap<UUID, Effective>();
     var rows =
         db.rows(
@@ -229,11 +235,12 @@ final class CatalogAssignments {
                 "instance",
                 instance,
                 "cloud",
-                cloud));
+                includeInstance));
     for (var row : rows) {
       UUID p = (UUID) row.get("package_id");
       var v = row;
-      if (catalog.revoked(v)) continue;
+      if (catalog.revoked(v)
+          || (linuxTarget && !CatalogManifest.supportsLinux(json(v, "manifest")))) continue;
       var next =
           new Effective(
               identity(r, v),
