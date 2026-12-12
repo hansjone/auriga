@@ -11,6 +11,10 @@ export interface Submission {
   expiresAt: number;
   result: string | null;
   failure?: string;
+  /** Before the transport boundary, recovery may only query the original key. */
+  recovery?: 'lookup' | 'retry' | 'cancelled';
+  operation?: string;
+  inputDigest?: string;
 }
 export interface Intake {
   delivery: any;

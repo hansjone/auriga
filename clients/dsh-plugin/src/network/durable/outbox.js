@@ -23,6 +23,13 @@ export async function saveProducerEpoch(ledger, epoch) {
   });
 }
 
+/** @param {import('./types.js').Submission} saved @param {number} time */
+export const activeSubmission = (saved, time) =>
+  saved.result === null &&
+  !saved.failure &&
+  saved.recovery !== 'cancelled' &&
+  time < saved.expiresAt;
+
 /** Same immutable request is the recovery query. No automatic replacement key.
  * @param {{ledger:import('../host/ledger.js').Ledger,submit:(request:import('../../generated/network/SubmitRequest.js').SubmitRequest,signal:AbortSignal,hostSessionId?:string)=>Promise<Uint8Array>,assertCurrent:()=>void,signal?:AbortSignal,now?:()=>number}} options */
 export function createDurableOutbox({
@@ -38,10 +45,18 @@ export function createDurableOutbox({
     assertCurrent();
     ledger.assertAvailable();
   };
-  /** @param {import('../../generated/network/SubmitRequest.js').SubmitRequest} request @param {string} bindingId @param {AbortSignal} [execution] @param {()=>void} [beforeSend] */
-  async function send(request, bindingId, execution, beforeSend = () => {}) {
+  /** @param {import('../../generated/network/SubmitRequest.js').SubmitRequest} request @param {string} bindingId @param {AbortSignal} [execution] @param {()=>void} [beforeSend] @param {{operation:string,inputDigest:string}} [intent] */
+  async function send(
+    request,
+    bindingId,
+    execution,
+    beforeSend = () => {},
+    intent,
+  ) {
     // Snapshot before the first await: a caller cannot mutate a saved request.
     const original = structuredClone(request);
+    if (original.lookup_only !== undefined)
+      throw new Error('network.protocol_error');
     const key = canonicalize([
       original.source.source_binding,
       original.idempotency.producer_epoch,
@@ -58,9 +73,14 @@ export function createDurableOutbox({
       if (
         existing &&
         (canonicalize(existing.request) !== canonicalize(original) ||
-          existing.bindingId !== bindingId)
+          existing.bindingId !== bindingId ||
+          (intent &&
+            (existing.operation !== intent.operation ||
+              existing.inputDigest !== intent.inputDigest)))
       )
         throw new Error('network.conflict');
+      if (existing?.recovery === 'cancelled')
+        throw new Error('network.expired');
       if (existing?.result)
         return parseStrictJson(Buffer.from(existing.result));
       if (existing?.failure)
@@ -70,7 +90,10 @@ export function createDurableOutbox({
       const binding = Object.values(ledger.peek().bindings).find(
         (value) => value.bindingId === bindingId,
       );
+      /** @type {import('./types.js').Submission} */
       const saved = existing ?? {
+        ...intent,
+        recovery: 'lookup',
         request: original,
         bindingId,
         sourceSnapshot: binding
@@ -91,26 +114,49 @@ export function createDurableOutbox({
         result: null,
       };
       if (!existing) {
-        if (
-          Object.values(state.submissions).filter(
-            (v) => v.result === null && !v.failure && now() < v.expiresAt,
-          ).length >= 128
-        )
-          throw new Error('network.overloaded');
         await ledger.update((draft) => {
           if (!draft.durable) throw new Error('producer epoch unavailable');
-          draft.durable.submissions[key] = saved;
+          execution?.throwIfAborted();
+          beforeSend();
+          const records = draft.durable.submissions;
+          if (records[key]) throw new Error('network.conflict');
+          const time = now();
+          if (
+            Object.values(records).filter((v) => activeSubmission(v, time))
+              .length >= 128
+          )
+            throw Object.assign(new Error('network.overloaded'), {
+              code: 'network.overloaded',
+              retryable: true,
+            });
+          records[key] = saved;
         }, current);
       }
-      current();
-      execution?.throwIfAborted();
-      beforeSend();
-      if (!saved || now() >= saved.expiresAt)
+      try {
+        current();
+        execution?.throwIfAborted();
+        beforeSend();
+      } catch (error) {
+        // Only a never-dispatched original can be cancelled with certainty.
+        // Even a crash before this commit leaves a lookup-only record.
+        if (!existing)
+          await ledger.update((draft) => {
+            if (draft.durable)
+              draft.durable.submissions[key].recovery = 'cancelled';
+          });
+        throw error;
+      }
+      const remaining = saved.expiresAt - now();
+      const lookup =
+        !!existing &&
+        (remaining <= 0 || saved.recovery === 'lookup') &&
+        original.kind === 'message';
+      if (!lookup && remaining <= 0)
         throw new Error('network.outcome_unknown: original submission expired');
       const abort = new AbortController();
       const timer = setTimeout(
         () => abort.abort(),
-        Math.min(15000, saved.expiresAt - now()),
+        lookup ? 15000 : Math.min(15000, remaining),
       );
       const stop = () => abort.abort();
       signal?.addEventListener('abort', stop, { once: true });
@@ -119,7 +165,9 @@ export function createDurableOutbox({
         current();
         execution?.throwIfAborted();
         const bytes = await submit(
-          structuredClone(saved.request),
+          structuredClone(
+            lookup ? { ...saved.request, lookup_only: true } : saved.request,
+          ),
           abort.signal,
           binding?.hostSessionId,
         );
@@ -140,6 +188,8 @@ export function createDurableOutbox({
         }, current);
         return result;
       } catch (error) {
+        if (lookup)
+          throw new Error('network.outcome_unknown: no confirmed result');
         const code = /** @type {{code?:string}|null} */ (error)?.code;
         if (
           code &&
@@ -153,6 +203,15 @@ export function createDurableOutbox({
           await ledger.update((draft) => {
             if (!draft.durable) throw new Error('producer epoch unavailable');
             draft.durable.submissions[key].failure = code;
+          }, current);
+        } else if (!signal?.aborted) {
+          // An interrupted invocation may only look up an outcome. Transport
+          // failures keep the original key for the bounded retry window.
+          await ledger.update((draft) => {
+            if (draft.durable)
+              draft.durable.submissions[key].recovery = execution?.aborted
+                ? 'lookup'
+                : 'retry';
           }, current);
         }
         throw error;
@@ -172,9 +231,7 @@ export function createDurableOutbox({
         current();
         if (
           saved.request.kind !== 'first_contact' &&
-          !saved.result &&
-          !saved.failure &&
-          now() < saved.expiresAt
+          activeSubmission(saved, now())
         )
           await send(saved.request, saved.bindingId).catch(() => current());
       }

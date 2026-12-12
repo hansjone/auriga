@@ -123,3 +123,117 @@ test('持久保存失败禁止联网，不能称已提交', async (t) => {
   await assert.rejects(outbox.send(request(), 'binding-1'));
   assert.equal(called, false);
 });
+
+test('cancellation during persistence never replays the unsent text', async (t) => {
+  const execution = new AbortController();
+  const store = createMemoryLedgerStore({
+    beforeCommit(state) {
+      if (Object.keys(state.durable?.submissions ?? {}).length)
+        execution.abort();
+    },
+  });
+  const ledger = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  await saveProducerEpoch(ledger, '42');
+  const options = {
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      assert.fail('cancelled submission');
+    },
+  };
+  await assert.rejects(
+    createDurableOutbox(options).send(request(), 'b', execution.signal),
+    { name: 'AbortError' },
+  );
+  await ledger.close();
+  const restarted = await openLedger({ store, identity: IDENTITY });
+  t.after(() => restarted.close());
+  let calls = 0;
+  await createDurableOutbox({
+    ...options,
+    ledger: restarted,
+    async submit() {
+      calls++;
+    },
+  }).recover();
+  assert.equal(calls, 0);
+  assert.equal(
+    Object.values(restarted.peek().durable.submissions)[0].recovery,
+    'cancelled',
+  );
+});
+
+test('concurrent producers share the last available slot', async (t) => {
+  const { ledger } = await fixture(t);
+  await ledger.update((d) => {
+    for (let i = 0; i < 127; i++) {
+      const r = request();
+      r.idempotency.key = 'old' + i;
+      d.durable.submissions[
+        canonicalize(['source-1', '42', r.idempotency.key])
+      ] = {
+        request: r,
+        bindingId: 'b',
+        sourceSnapshot: null,
+        result: null,
+        expiresAt: Date.now() + 60000,
+      };
+    }
+  });
+  let attempts = 0;
+  const box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      attempts++;
+      throw new Error('lost');
+    },
+  });
+  const results = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, i) => {
+      const r = request();
+      r.idempotency.key = 'new' + i;
+      return box.send(r, 'b');
+    }),
+  );
+  assert.equal(attempts, 1);
+  assert.equal(
+    results.filter((v) => v.reason?.code === 'network.overloaded').length,
+    7,
+  );
+  assert.equal(Object.keys(ledger.peek().durable.submissions).length, 128);
+});
+test('expired and interrupted requests only query their original result', async (t) => {
+  const { ledger } = await fixture(t);
+  let time = 0;
+  const seen = [];
+  const execution = new AbortController();
+  const box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    now: () => time,
+    async submit(r) {
+      seen.push(r);
+      if (r.idempotency.key === 'cancel' && !r.lookup_only) execution.abort();
+      if (!r.lookup_only) throw new Error('lost');
+      return Buffer.from('{"status":"platform_stored","message_id":"saved"}');
+    },
+  });
+  await assert.rejects(box.send(request(), 'b'), /lost/);
+  time = 60001;
+  assert.equal((await box.send(request(), 'b')).message_id, 'saved');
+  const cancelled = request();
+  cancelled.idempotency.key = 'cancel';
+  await assert.rejects(box.send(cancelled, 'b', execution.signal));
+  await box.recover();
+  assert.deepEqual(seen, [
+    request(),
+    { ...request(), lookup_only: true },
+    cancelled,
+    { ...cancelled, lookup_only: true },
+  ]);
+});

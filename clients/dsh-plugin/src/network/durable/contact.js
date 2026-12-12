@@ -6,7 +6,7 @@ import { formatAddress, parseAddress } from '../host/address.js';
 import { parseStrictJson } from '../trust/jcs.js';
 import { MailboxError } from './client.js';
 
-/** @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,registerLocal:Parameters<typeof createHostAdapter>[0]['network']['registerLocal'],preferences:NonNullable<import('../runtime-types.js').FullRuntimeOptions['networkPreferences']>,canReceive:()=>Promise<boolean>,bootId:string,current:()=>void}} options */
+/** @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,registerLocal:Parameters<typeof createHostAdapter>[0]['network']['registerLocal'],preferences:NonNullable<import('../runtime-types.js').FullRuntimeOptions['networkPreferences']>,canReceive:()=>Promise<boolean>,bootId:string,current:()=>void,now?:()=>number}} options */
 export function createContactReceiver({
   ctx,
   ledger,
@@ -17,9 +17,14 @@ export function createContactReceiver({
   canReceive,
   bootId,
   current,
+  now = Date.now,
 }) {
   /** @type {Map<string,string>} */
   const version = new Map();
+  /** @type {Map<string,number>} */
+  const permits = new Map();
+  /** @type {Map<string,number>} */
+  const deadlines = new Map();
   const adapter = createHostAdapter({
     ledger: {
       ...ledger,
@@ -33,6 +38,9 @@ export function createContactReceiver({
           async beforeCreate() {
             if (!(await canReceive())) throw new Error('receive_none');
             current();
+            const deadline = permits.get(input.id);
+            if (!deadline || !(now() < deadline))
+              throw new Error('network.contact_expired');
           },
         });
       },
@@ -73,6 +81,16 @@ export function createContactReceiver({
             result.creation_attempt_id !== input.creationAttemptId)
         )
           throw new Error('invalid contact assignment');
+        const contact = ledger.peek().contacts[input.contactId];
+        if (result.creation_permit === true && contact?.hostSessionId) {
+          permits.set(
+            contact.hostSessionId,
+            Math.min(
+              Date.parse(result.server_auth?.not_after),
+              deadlines.get(input.contactId) ?? 0,
+            ),
+          );
+        }
         return {
           status: 'assigned',
           creationPermit: result.creation_permit === true,
@@ -108,6 +126,7 @@ export function createContactReceiver({
       };
     }, current);
     version.set(id, item.contact.request_version);
+    deadlines.set(id, Date.parse(message.expires_at));
     try {
       const opened = await adapter.openContactSession({
         contactId: id,
@@ -120,6 +139,9 @@ export function createContactReceiver({
       return ledger.peek().bindings[opened.local];
     } finally {
       version.delete(id);
+      deadlines.delete(id);
+      const session = ledger.peek().contacts[id]?.hostSessionId;
+      if (session) permits.delete(session);
     }
   };
 }
@@ -189,23 +211,35 @@ export function createContactRoutes({
     }
   }
   return {
-    /** @param {SubmitRequest} request @param {string} bindingId @param {boolean} newConversation @param {AbortSignal|undefined} signal @param {(request:SubmitRequest)=>Promise<any>} send */
-    resolve(request, bindingId, newConversation, signal, send) {
+    /** @param {SubmitRequest} request @param {string} bindingId @param {boolean} newConversation @param {AbortSignal|undefined} signal @param {(request:SubmitRequest)=>Promise<any>} send @param {string} [operation] */
+    resolve(request, bindingId, newConversation, signal, send, operation) {
       return locks.run(bindingId + '/' + request.to.node, async () => {
         current();
         signal?.throwIfAborted();
-        const previous = newConversation
-          ? undefined
-          : Object.values(ledger.peek().durable?.submissions ?? {})
-              .reverse()
-              .find(
-                (saved) =>
-                  saved.bindingId === bindingId &&
-                  !saved.failure &&
-                  saved.request.kind === 'first_contact' &&
-                  saved.request.to.node === request.to.node &&
-                  saved.request.to.realm === request.to.realm,
-              );
+        const records = Object.values(ledger.peek().durable?.submissions ?? {});
+        const own =
+          operation &&
+          records.find(
+            (saved) =>
+              saved.bindingId === bindingId &&
+              saved.operation === operation &&
+              saved.request.kind === 'first_contact',
+          );
+        const previous =
+          own ||
+          (newConversation
+            ? undefined
+            : records
+                .reverse()
+                .find(
+                  (saved) =>
+                    saved.bindingId === bindingId &&
+                    !saved.failure &&
+                    saved.recovery !== 'cancelled' &&
+                    saved.request.kind === 'first_contact' &&
+                    saved.request.to.node === request.to.node &&
+                    saved.request.to.realm === request.to.realm,
+                ));
         if (previous) {
           const submitted = previous.result
             ? parseStrictJson(Buffer.from(previous.result))
@@ -218,6 +252,7 @@ export function createContactRoutes({
             // A signed terminal rejection proves this control cannot create
             // a session. Only the current explicit send may open a new one.
             if (
+              own ||
               !(error instanceof MailboxError) ||
               error.code !== 'network.contact_denied'
             )

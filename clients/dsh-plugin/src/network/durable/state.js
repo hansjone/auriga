@@ -34,6 +34,14 @@ export function checkDurable(state) {
       typeof saved.bindingId !== 'string' ||
       !saved.bindingId ||
       !Number.isSafeInteger(saved.expiresAt) ||
+      (saved.recovery !== undefined &&
+        !['lookup', 'retry', 'cancelled'].includes(saved.recovery)) ||
+      (saved.recovery === 'cancelled' &&
+        (saved.result !== null || saved.failure !== undefined)) ||
+      ((saved.operation !== undefined || saved.inputDigest !== undefined) &&
+        ![saved.operation, saved.inputDigest].every(
+          (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v),
+        )) ||
       !(saved.result === null || typeof saved.result === 'string') ||
       (saved.failure !== undefined &&
         (saved.result !== null || !/^network\.[a-z_]+$/.test(saved.failure))) ||
@@ -113,6 +121,9 @@ export function fenceDurable(before, draft) {
         canonicalize(value.sourceSnapshot) !==
           canonicalize(next.sourceSnapshot) ||
         value.bindingId !== next.bindingId ||
+        value.operation !== next.operation ||
+        value.inputDigest !== next.inputDigest ||
+        (value.recovery === 'cancelled' && next.recovery !== 'cancelled') ||
         value.expiresAt !== next.expiresAt ||
         (value.result !== null && value.result !== next.result) ||
         (value.failure !== undefined && value.failure !== next.failure)
