@@ -26,6 +26,14 @@ export function resourceOperationError(
     params?.rule,
     params?.field,
     params?.path,
+    params?.archiveFormat,
+    ...(Array.isArray(params?.unsupportedExtensions)
+      ? [
+          params.unsupportedExtensions
+            .filter((value) => typeof value === 'string')
+            .join(', '),
+        ]
+      : []),
     ...fields,
   ].filter((value): value is string => typeof value === 'string' && !!value);
   const diagnostic = [`HTTP ${error.status}`, code, traceId].filter(Boolean);

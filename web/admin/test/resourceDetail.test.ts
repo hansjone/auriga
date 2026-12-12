@@ -152,6 +152,40 @@ it('loads independent resource detail with structured permissions and version se
   expect(view.text()).toContain('不等于平台已授予权限');
 });
 
+it('shows artifact request failures inside the version comparison dialog', async () => {
+  const artifact = vi.spyOn(api, 'artifact').mockRejectedValue(
+    new ApiError({
+      status: 503,
+      code: 'resource.storage_unavailable',
+      title: 'Service Unavailable',
+      detail: '制品存储暂不可用',
+    }),
+  );
+  const view = await setup(false, [
+    version,
+    { ...version, id: 'v2', version: '0.9.0' },
+  ]);
+  await view
+    .findAll('[role="tab"]')
+    .find((button) => button.text() === '版本管理')!
+    .trigger('click');
+  await view
+    .findAll('button')
+    .find((button) => button.text() === '版本对比')!
+    .trigger('click');
+  const dialog = view.get('[role="dialog"]');
+  await dialog
+    .findAll('button')
+    .find((button) => button.text() === '版本对比')!
+    .trigger('click');
+  await flushPromises();
+  expect(artifact).toHaveBeenCalledWith('p1', 'v1', 'payload');
+  const alert = dialog.get('[role="alert"]').text();
+  expect(alert).toContain('制品存储暂不可用');
+  expect(alert).toContain('HTTP 503');
+  expect(alert).toContain('resource.storage_unavailable');
+});
+
 it('archives a published package after loading lifecycle impact', async () => {
   const publishedVersion: CatalogVersion = { ...version, state: 'published' };
   const publishedPack: CatalogPackage = { ...pack, archived: false };

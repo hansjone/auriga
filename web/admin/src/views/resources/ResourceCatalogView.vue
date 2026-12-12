@@ -754,8 +754,9 @@ async function preview(compare = false, targetVersionId?: string) {
         currentTruncated.value = truncated;
       }
     }
-  } catch {
-    if (isCurrent()) previewError.value = t('previewFailed');
+  } catch (err) {
+    if (isCurrent())
+      previewError.value = resourceOperationError(err, t, t('previewFailed'));
   }
 }
 async function verify() {

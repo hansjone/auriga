@@ -102,6 +102,7 @@ const next = ref<string>();
 const cursor = ref<string>();
 const history = ref<(string | undefined)[]>([]);
 const compareOpen = ref(false);
+const compareError = ref('');
 const compareBaseId = ref('');
 const compareTargetId = ref('');
 const advancedCompare = ref(false);
@@ -114,7 +115,7 @@ const lifecycleBusy = ref(false);
 const pendingLifecycle = ref<(() => Promise<void>) | undefined>(undefined);
 const impactData = shallowRef<CatalogLifecycleImpact>();
 const impactLoading = ref(false);
-const impactFailed = ref(false);
+const impactError = ref('');
 
 const editPkgOpen = ref(false);
 const editVisibility = ref<'tenant' | 'members' | 'groups'>('tenant');
@@ -497,11 +498,12 @@ async function loadImpact(versionId?: string) {
   if (!pack.value) return;
   impactData.value = undefined;
   impactLoading.value = true;
-  impactFailed.value = false;
+  impactError.value = '';
   try {
     impactData.value = await api.impact(pack.value.id, versionId);
-  } catch {
-    impactFailed.value = true;
+  } catch (e) {
+    if (alive)
+      impactError.value = resourceOperationError(e, t, t('impactUnavailable'));
   } finally {
     if (alive) impactLoading.value = false;
   }
@@ -823,9 +825,9 @@ async function loadFiles() {
     files.value = meta.files;
     selectedFilePath.value = meta.files[0]?.path ?? '';
     fileState.value = meta.files.length ? 'ready' : 'empty';
-  } catch {
+  } catch (err) {
     if (alive && e === previewEpoch) {
-      previewError.value = t('filesFailed');
+      previewError.value = resourceOperationError(err, t, t('filesFailed'));
       fileState.value = 'failed';
     }
   } finally {
@@ -834,6 +836,7 @@ async function loadFiles() {
 }
 
 function openCompare() {
+  compareError.value = '';
   compareTargetId.value = selected.value?.id ?? '';
   if (!compareBaseId.value && comparableVersions.value[0]) {
     compareBaseId.value = comparableVersions.value[0].id;
@@ -854,7 +857,7 @@ async function runCompare() {
     return;
   const e = ++previewEpoch;
   previewLoading.value = true;
-  previewError.value = '';
+  compareError.value = '';
   try {
     if (!files.value.length) {
       const payload = v.manifest.artifacts.find((a) => a.role === 'payload');
@@ -885,8 +888,9 @@ async function runCompare() {
     previousVersion.value = base;
     compareOpen.value = false;
     tab.value = 'files';
-  } catch {
-    if (alive && e === previewEpoch) previewError.value = t('filesFailed');
+  } catch (err) {
+    if (alive && e === previewEpoch)
+      compareError.value = resourceOperationError(err, t, t('filesFailed'));
   } finally {
     if (alive && e === previewEpoch) previewLoading.value = false;
   }
@@ -1828,8 +1832,8 @@ onBeforeUnmount(() => {
             })
           }}
         </p>
-        <p v-else-if="impactFailed" class="resource-attr">
-          {{ t('impactUnavailable') }}
+        <p v-else-if="impactError" class="resource-attr" role="alert">
+          {{ impactError }}
         </p>
         <label>
           {{ t('reason') }}
@@ -1914,8 +1918,8 @@ onBeforeUnmount(() => {
                 })
               }}
             </p>
-            <p v-else-if="impactFailed" class="resource-attr">
-              {{ t('impactUnavailable') }}
+            <p v-else-if="impactError" class="resource-attr" role="alert">
+              {{ impactError }}
             </p>
             <label>
               {{ t('mode') }}
@@ -1991,6 +1995,9 @@ onBeforeUnmount(() => {
       @close="compareOpen = false"
     >
       <div class="resource-decision-form">
+        <p v-if="compareError" class="org-error" role="alert">
+          {{ compareError }}
+        </p>
         <p v-if="!comparableVersions.length" class="resource-blocker">
           {{ t('noCompareVersions') }}
         </p>

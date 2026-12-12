@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
 import AdminDialog from './AdminDialog.vue';
+import { resourceOperationError } from './resourceOperationError';
 import { fileSize, type VersionCleanup } from './versionCleanup';
 
 const props = defineProps<{ model: VersionCleanup; desktop?: boolean }>();
@@ -112,7 +113,7 @@ const { t } = useI18n({
     <span
       v-if="model.message"
       :role="model.message === 'submitted' ? 'status' : 'alert'"
-      >{{ t(model.message) }}</span
+      >{{ resourceOperationError(model.failure, t, t(model.message)) }}</span
     >
     <span
       v-if="

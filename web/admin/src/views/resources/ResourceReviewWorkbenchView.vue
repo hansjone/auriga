@@ -367,9 +367,9 @@ async function preview(compare = false, baseId?: string) {
       return;
     previous.value = meta.files;
     previousVersion.value = base;
-  } catch {
+  } catch (err) {
     if (alive && e === epoch && props.reviewId === reviewId)
-      previewError.value = t('filesFailed');
+      previewError.value = resourceOperationError(err, t, t('filesFailed'));
   }
 }
 

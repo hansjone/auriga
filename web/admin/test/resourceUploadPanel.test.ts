@@ -390,6 +390,29 @@ it('shows the server path and limit when plugin archive validation rejects the d
   expect(w.text()).toContain(path);
   expect(w.text()).toContain('plugin_archive_path_depth');
 });
+it('shows the archive format diagnostics returned by the server', async () => {
+  const w = setup();
+  vi.mocked(api.upload).mockRejectedValueOnce(
+    new ApiError({
+      status: 400,
+      code: 'common.validation_failed',
+      title: 'Bad Request',
+      detail: '请求无效。',
+      params: {
+        archiveFormat: 'POSIX ustar',
+        unsupportedExtensions: ['PAX', 'GNU', 'sparse'],
+      },
+    }),
+  );
+  await select(w);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="catalog-upload"]').trigger('submit');
+  await flushPromises();
+  const alert = w.get('[role="alert"]').text();
+  expect(alert).toContain('POSIX ustar');
+  expect(alert).toContain('PAX, GNU, sparse');
+  expect(alert).toContain('HTTP 400');
+});
 it.each([400, 403, 409, 412])(
   'opens the saved draft after definite submission rejection %s instead of uploading the version again',
   async (status) => {

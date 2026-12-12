@@ -158,6 +158,11 @@ function message(e: unknown) {
       return resourceOperationError(e, t, t('uploadConflict'));
     if (e.problem.code === 'resource.digest_mismatch')
       return resourceOperationError(e, t, t('parse_artifactMismatch'));
+    if (
+      e.problem.code === 'common.validation_failed' &&
+      params?.archiveFormat === 'POSIX ustar'
+    )
+      return resourceOperationError(e, t, t('parse_archiveFormat'));
     if (e.problem.code === 'common.validation_failed' && !e.problem.detail)
       return resourceOperationError(e, t, t('uploadInvalid'));
   }

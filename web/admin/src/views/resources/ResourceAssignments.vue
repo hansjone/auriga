@@ -311,9 +311,13 @@ async function loadTargetOptions(s: Scope) {
         name: i.name || i.id,
       }));
     }
-  } catch {
+  } catch (err) {
     if (alive && e === optionsEpoch) {
-      optionsError.value = t('pickerLoadFailed');
+      optionsError.value = resourceOperationError(
+        err,
+        t,
+        t('pickerLoadFailed'),
+      );
       advancedOpen.value = true;
     }
   } finally {
