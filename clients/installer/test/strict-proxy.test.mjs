@@ -11,9 +11,12 @@ import {
   createProxyConfigStore,
   createProxyRuntime,
   resolveProxy,
+  resolveWsProxyAgent,
   sessionProxyConfig,
   startLocalProxyServer,
   stripSystemProxyEnv,
+  testProxyTarget,
+  validateBundledProxyConfig,
   validateProxyConfig,
 } from '../runtime/network-proxy.mjs';
 import {
@@ -63,6 +66,66 @@ test('strict routes require an IP upstream and never forward to loopback or unsp
     assert.throws(() => resolveProxy(host, 443, cfg, { selfPort: 8123 }));
 });
 
+test('bundled defaults remain readable by launchers that predate enforcement', (t) => {
+  const { dataHome } = fixture(t);
+  const defaultsFile = join(dataHome, 'defaults.json');
+  const config = { mode: 'strict', globalProxy: 'http://127.0.0.1:7890' };
+  assert.throws(() => validateBundledProxyConfig(config), {
+    code: 'invalidSettings',
+  });
+  writeFileSync(defaultsFile, JSON.stringify({ networkProxy: config }));
+  assert.throws(
+    () => createProxyConfigStore({ dataHome, defaultsFile }).get(),
+    { code: 'desktop.strict_proxy_invalid' },
+  );
+  for (const mode of ['direct', 'proxy', 'system'])
+    assert.equal(validateBundledProxyConfig({ ...config, mode }).mode, mode);
+});
+
+test('strict rejects unsupported protocols before routing and preserves bare host ports and websocket agents', async () => {
+  const config = validateProxyConfig({
+    ...strict,
+    noProxy: ['files.example.test'],
+  });
+  const get = () => config;
+  const bad = 'ftp://files.example.test';
+  const seen = [];
+  const fetchImpl = async (url) => {
+    seen.push(url);
+    return new Response(null, { status: 200 });
+  };
+  const invalid = { code: 'invalidTarget' };
+  assert.throws(
+    () => resolveProxy('files.example.test', 21, config, { protocol: 'ftp:' }),
+    invalid,
+  );
+  assert.throws(() => resolveWsProxyAgent(bad, get), invalid);
+  await assert.rejects(createControlledFetch(get)(bad), invalid);
+  for (const value of [
+    bad,
+    'file:///tmp',
+    'mailto:x',
+    'ws://files.example.test',
+  ])
+    await assert.rejects(testProxyTarget(value, get, { fetchImpl }), invalid);
+  for (const value of [
+    'files.example.test',
+    'files.example.test:9443/path',
+    'http://files.example.test/path',
+  ])
+    await testProxyTarget(value, get, { fetchImpl });
+  assert.deepEqual(seen, [
+    'https://files.example.test/',
+    'https://files.example.test:9443/path',
+    'http://files.example.test/path',
+  ]);
+  for (const protocol of ['ws:', 'wss:']) {
+    const agent = resolveWsProxyAgent(protocol + '//files.example.test', get);
+    assert.ok(agent);
+    agent.destroy();
+  }
+});
+
 test('missing, damaged and partially replaced strict policy cannot downgrade on restart', (t) => {
   const { store, dataHome } = fixture(t);
   const saved = store.save(strict);
@@ -98,6 +161,10 @@ test('a strict session never switches to a new exit in-place or trusts inherited
     { PATH: 'bin' },
   );
   const runtime = createProxyRuntime({ dataHome });
+  assert.equal(
+    runtime.snapshot().strictPlatformSupported,
+    process.platform === 'linux',
+  );
   assert.equal(runtime.snapshot().restartRequired, true);
   assert.throws(() => runtime.test('https://example.test'), {
     code: 'strictProxyRestart',

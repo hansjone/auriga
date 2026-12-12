@@ -32,6 +32,17 @@ const home = resolve(process.env.DSH_HOME);
 const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
 const [mode, ...args] = process.argv.slice(2);
 if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
+  const proxy = createProxyConfigStore({
+    dataHome: home,
+    defaultsFile: bundledDefaultsPath(dir),
+  });
+  if (
+    proxy.get().config.mode === 'strict' &&
+    process.env.AURIGA_DESKTOP_STRICT_PROXY === undefined
+  )
+    throw Object.assign(new Error('系统级强制执行需要受管启动器'), {
+      code: 'desktop.strict_proxy_unavailable',
+    });
   // Capture the launcher's relay before loading any profile plugins.
   if (process.env.AURIGA_DESKTOP_STRICT_PROXY !== undefined)
     await import(
@@ -39,10 +50,6 @@ if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
     );
   const trust = boundSiteTrust(desktopRoot, dir);
   if (trust) {
-    const proxy = createProxyConfigStore({
-      dataHome: home,
-      defaultsFile: bundledDefaultsPath(dir),
-    });
     globalThis.fetch = createDesktopSiteFetch({
       trust,
       getProxyConfig: sessionProxyConfig(

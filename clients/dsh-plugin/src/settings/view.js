@@ -202,6 +202,8 @@ const messages = {
     proxyModeDirect: '直连（不使用系统代理）',
     proxyModeCustom: '自定义代理',
     proxyEnforce: '系统级强制执行',
+    proxyEnforceUnavailable:
+      '当前版本尚未在此系统开放强制执行。自定义代理和分流规则仍可使用。',
     proxyEnforceOff: '关闭时，只有支持代理的工具会遵守分流规则。',
     proxyStrictHint:
       '全局代理必填。所有代理地址都须使用 HTTP 或 HTTPS 和 IP 地址。',
@@ -462,6 +464,8 @@ const messages = {
     proxyModeDirect: 'Direct (ignore system proxy)',
     proxyModeCustom: 'Custom proxy',
     proxyEnforce: 'Enforce at the OS level',
+    proxyEnforceUnavailable:
+      'OS enforcement is unavailable on this platform in this version. Custom proxy and routing rules are still available.',
     proxyEnforceOff: 'When off, only proxy-aware tools follow these rules.',
     proxyStrictHint:
       'A global proxy is required. Use HTTP or HTTPS and an IP address for each proxy.',
@@ -1060,11 +1064,17 @@ export function createSettingsView(
             null,
             h(SettingRow, {
               label: t.proxyEnforce,
-              description: strict ? t.proxyStrictScope : t.proxyEnforceOff,
+              description:
+                proxy.strictPlatformSupported === false
+                  ? t.proxyEnforceUnavailable
+                  : strict
+                    ? t.proxyStrictScope
+                    : t.proxyEnforceOff,
               control: h(SettingSwitch, {
                 'aria-label': t.proxyEnforce,
                 checked: strict,
-                disabled: busy,
+                disabled:
+                  busy || (!strict && proxy.strictPlatformSupported === false),
                 onChange: (/** @type {boolean} */ enabled) => {
                   setDirty(true);
                   setTestResult(null);

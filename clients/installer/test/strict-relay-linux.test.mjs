@@ -19,6 +19,7 @@ import {
 } from '../runtime/strict-guard.mjs';
 import {
   createProxyConfigStore,
+  createProxyRuntime,
   sessionProxyConfig,
   startLocalProxyServer,
 } from '../runtime/network-proxy.mjs';
@@ -99,11 +100,24 @@ test(
       directPort = await listen(direct, address);
     }
     const lookups = [];
-    store.save({
-      mode: 'strict',
+    const custom = store.save({
+      mode: 'proxy',
       globalProxy: 'http://127.0.0.1:' + port,
       rules: [{ pattern: '*.intranet.test', action: 'direct' }],
       noProxy: [address],
+    });
+    const settings = createProxyRuntime({
+      root: dir,
+      dataHome: dir,
+      defaultsFile: join(dir, 'auriga/defaults.json'),
+    });
+    assert.equal(settings.snapshot().strictActive, false);
+    const pending = await settings.save({ ...custom, mode: 'strict' });
+    assert.equal(pending.restartRequired, true);
+    assert.deepEqual(pending.rules, custom.rules);
+    assert.deepEqual(pending.noProxy, custom.noProxy);
+    assert.throws(() => settings.test('https://example.test'), {
+      code: 'strictProxyRestart',
     });
     const localProxy = await startLocalProxyServer({
       getConfig: sessionProxyConfig(store),

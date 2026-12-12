@@ -551,6 +551,21 @@ function syncBundledUacConfig(profileDirectory, target) {
   }
 }
 
+// An old launcher silently interprets an unknown user proxy mode as direct.
+// Require the guard in the verified release file list before switching the
+// active version, including signed downgrades and pre-staged updates.
+function assertProxyCompatible(manifest, dataHome) {
+  if (manifest.files.some((f) => f.path === 'auriga/runtime/strict-guard.mjs'))
+    return;
+  if (createProxyConfigStore({ dataHome }).get().config.mode === 'strict')
+    throw Object.assign(
+      new Error(
+        '目标版本不支持系统级强制执行。请先在网络代理设置中关闭该功能，再切换版本。',
+      ),
+      { code: 'desktop.strict_proxy_unavailable' },
+    );
+}
+
 function assertGuardianCompatible(target, dataHome) {
   const stateFile = join(dataHome, 'auriga', 'guardian', 'state.json');
   if (
@@ -1603,6 +1618,7 @@ function installStopped({
   } else {
     manifest = verifyPackage(payload, { trees: false });
   }
+  assertProxyCompatible(manifest, dataHome);
   const currentDir = existing && versionDir(root, existing.current);
   const currentTrust = currentDir && boundSiteTrust(root, currentDir);
   const siteTrust = loadSiteTrust(payload, { version: manifest.bundleVersion });
@@ -1817,7 +1833,8 @@ function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
   const dir = versionDir(root, state.previous);
   if (!existsSync(dir))
     throw new Error(`previous version missing: ${state.previous}`);
-  verifyPackage(dir);
+  const rollbackManifest = verifyPackage(dir);
+  assertProxyCompatible(rollbackManifest, state.dataHome);
   const currentTrust = boundSiteTrust(root, versionDir(root, state.current));
   if (currentTrust && boundSiteTrust(root, dir)?.origin !== currentTrust.origin)
     throw new Error(

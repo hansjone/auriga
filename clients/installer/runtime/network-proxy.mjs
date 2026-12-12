@@ -960,6 +960,8 @@ export function resolveProxy(
 
   const strict = config?.mode === 'strict';
   if (strict) {
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(protocol))
+      throw proxyError('invalidTarget', '不支持的代理协议');
     // A request sent *through* the router must never use it as a bridge to
     // arbitrary host services. Local UI traffic stays in its own namespace.
     if (isLoopbackHost(host)) {
@@ -1087,15 +1089,25 @@ function fileStamp(path) {
   }
 }
 
+// A previous generation of the launcher can apply a package and start its
+// worker before the launcher itself is replaced. Those launchers only
+// understand the original modes. Enforcement is explicitly user-enabled.
+export function validateBundledProxyConfig(input) {
+  if (input?.mode === 'strict')
+    throw proxyError(
+      'invalidSettings',
+      '系统级强制执行需要用户在客户端启用，不能作为安装包默认值',
+    );
+  return validateProxyConfig(input, null, { allowCredentials: false });
+}
+
 function readBundledProxyDefault(defaultsFile) {
   if (!defaultsFile || !existsSync(defaultsFile)) return null;
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(defaultsFile, 'utf8'));
     if (!parsed?.networkProxy) return null;
-    return validateProxyConfig(parsed.networkProxy, null, {
-      allowCredentials: false,
-    });
+    return validateBundledProxyConfig(parsed.networkProxy);
   } catch {
     if (parsed?.networkProxy?.mode === 'strict') throw strictProxyFailure();
     return null;
@@ -1483,6 +1495,8 @@ export async function startLocalProxyServer({
       const rawUrl = clientReq.url ?? '';
       let target;
       try {
+        if (!rawUrl.startsWith('/') && !/^https?:\/\//i.test(rawUrl))
+          throw proxyError('invalidTarget', '仅支持 HTTP 和 HTTPS 目标');
         target = new URL(
           /^https?:\/\//i.test(rawUrl)
             ? rawUrl
@@ -1845,6 +1859,8 @@ export function createProxyTunnelAgent(
  */
 export function resolveWsProxyAgent(urlStr, getConfig, tlsOpts = {}) {
   const parsed = new URL(urlStr);
+  if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol))
+    throw proxyError('invalidTarget', '无效的 WebSocket 协议');
   const isTls = parsed.protocol === 'wss:' || parsed.protocol === 'https:';
   const port = parsed.port ? Number(parsed.port) : isTls ? 443 : 80;
   const config = getConfig();
@@ -1986,6 +2002,8 @@ export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
           ? input.href
           : input.url;
     const url = new URL(urlStr);
+    if (!['http:', 'https:'].includes(url.protocol))
+      throw proxyError('invalidTarget', '仅支持 HTTP 和 HTTPS 目标');
     const siteCa = siteCaFor(url, siteTrust);
     const targetHost = bareHost(url.hostname);
     const isHttps = url.protocol === 'https:';
@@ -2208,6 +2226,13 @@ export async function testProxyTarget(
     throw proxyError('invalidTarget', '请输入有效的测试域名或 URL');
   }
   const trimmed = targetInput.trim();
+  // Preserve bare host:port, but never reinterpret a URL scheme as a host.
+  if (
+    !/^https?:\/\//i.test(trimmed) &&
+    (/^[a-z][a-z0-9+.-]*:(?![0-9]+(?:[/?#]|$))/i.test(trimmed) ||
+      trimmed.startsWith('/'))
+  )
+    throw proxyError('invalidTarget', '仅支持测试 HTTP/HTTPS 目标');
   let url;
   try {
     url = new URL(
@@ -2341,6 +2366,7 @@ export function createProxyRuntime({ dataHome, defaultsFile = null, root }) {
     const state = store.snapshot();
     return {
       ...state,
+      strictPlatformSupported: process.platform === 'linux',
       strictActive: active,
       restartRequired:
         (state.mode === 'strict') !== active ||

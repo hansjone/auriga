@@ -10,7 +10,7 @@ import {
 } from '../runtime/platform-site-trust.mjs';
 import {
   readBoundedJsonFile,
-  validateProxyConfig,
+  validateBundledProxyConfig,
 } from '../runtime/network-proxy.mjs';
 /**
  * Build the Desktop installer package.
@@ -700,10 +700,8 @@ export async function build(args, expectedTools) {
   }
   if (args['default-proxy-file']) {
     const proxyFile = resolve(String(args['default-proxy-file']));
-    defaultsPayload.networkProxy = validateProxyConfig(
+    defaultsPayload.networkProxy = validateBundledProxyConfig(
       readBoundedJsonFile(proxyFile),
-      null,
-      { allowCredentials: false },
     );
   }
   if (Object.keys(defaultsPayload).length > 0) {
@@ -802,11 +800,6 @@ export async function build(args, expectedTools) {
       resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
     );
     compileHelper(join(payload, 'auriga', 'runtime', 'auriga-win-helper.exe'));
-    const { compileWindowsGuard } =
-      await import('../windows/strict-proxy/build.mjs');
-    compileWindowsGuard(
-      join(payload, 'auriga/runtime/auriga-strict-guard.exe'),
-    );
     for (const f of ['install.ps1', 'install.cmd', 'README.txt'])
       cpSync(join(installerDir, 'windows', f), join(stage, f));
   } else {
