@@ -18,9 +18,9 @@ import (
 func TestNetworkMailboxLocalRegisterDescriptor(t *testing.T) {
 	file := collabv1.File_auriga_collab_v1_network_mailbox_proto
 	service := file.Services().ByName("NetworkMailboxService")
-	names := []protoreflect.Name{"Submit", "ReceiveSet", "AttemptBegin", "ExecutionAdmit", "Ready", "Head", "Fetch", "Receipt", "LocalRegister", "SourceRegister", "SourceGet", "SourceRevoke"}
-	if file.Services().Len() != 1 || file.Messages().Len() != 25 || service == nil || service.Methods().Len() != len(names) || len(collabv1.NetworkMailboxService_ServiceDesc.Methods) != len(names) || len(collabv1.NetworkMailboxService_ServiceDesc.Streams) != 0 {
-		t.Fatal("expected twelve unary mailbox methods and twenty-five messages")
+	names := []protoreflect.Name{"Submit", "ReceiveSet", "AttemptBegin", "ExecutionAdmit", "Ready", "Head", "PendingHeads", "Fetch", "Receipt", "LocalRegister", "SourceRegister", "SourceGet", "SourceRevoke"}
+	if file.Services().Len() != 1 || file.Messages().Len() != 27 || service == nil || service.Methods().Len() != len(names) || len(collabv1.NetworkMailboxService_ServiceDesc.Methods) != len(names) || len(collabv1.NetworkMailboxService_ServiceDesc.Streams) != 0 {
+		t.Fatal("expected thirteen unary mailbox methods and twenty-seven messages")
 	}
 	for i, name := range names {
 		method := service.Methods().Get(i)
@@ -28,14 +28,29 @@ func TestNetworkMailboxLocalRegisterDescriptor(t *testing.T) {
 			t.Fatalf("unexpected method shape: %s", name)
 		}
 		input := method.Input().Fields()
+		if name == "PendingHeads" {
+			batch, indices := input.ByNumber(1), method.Output().Fields().ByNumber(1)
+			if input.Len() != 1 || batch == nil || batch.Name() != "connections" || !batch.IsList() || batch.Kind() != protoreflect.MessageKind || batch.Message().FullName() != "auriga.collab.v1.NetworkMailboxConnection" ||
+				method.Output().Fields().Len() != 1 || indices == nil || indices.Name() != "pending_indices" || !indices.IsList() || indices.Kind() != protoreflect.Uint32Kind {
+				t.Fatal("repair only accepts a batch of bindings and returns indices")
+			}
+			continue
+		}
 		count := 2
+		if name == "Ready" {
+			count = 3
+			repair := input.ByNumber(3)
+			if repair == nil || repair.Name() != "head_repair" || repair.Kind() != protoreflect.BoolKind || repair.Cardinality() != protoreflect.Optional || repair.ContainingOneof() != nil || repair.Default().Bool() {
+				t.Fatal("gateway repair must default to disabled")
+			}
+		}
 		if name == "Head" {
 			count = 1
 		}
 		if input.Len() != count || input.ByNumber(1).Name() != "connection" || input.ByNumber(1).Kind() != protoreflect.MessageKind || input.ByNumber(1).Cardinality() != protoreflect.Optional || input.ByNumber(1).ContainingOneof() != nil || input.ByNumber(1).Message().FullName() != "auriga.collab.v1.NetworkMailboxConnection" {
 			t.Fatalf("unexpected connection shape: %s", name)
 		}
-		if count == 2 {
+		if count >= 2 {
 			if name == "Submit" {
 				assertSubmitBytes(t, input.ByNumber(2), "submit_json")
 			} else {

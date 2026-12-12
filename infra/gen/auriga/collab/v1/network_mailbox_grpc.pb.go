@@ -25,6 +25,7 @@ const (
 	NetworkMailboxService_ExecutionAdmit_FullMethodName = "/auriga.collab.v1.NetworkMailboxService/ExecutionAdmit"
 	NetworkMailboxService_Ready_FullMethodName          = "/auriga.collab.v1.NetworkMailboxService/Ready"
 	NetworkMailboxService_Head_FullMethodName           = "/auriga.collab.v1.NetworkMailboxService/Head"
+	NetworkMailboxService_PendingHeads_FullMethodName   = "/auriga.collab.v1.NetworkMailboxService/PendingHeads"
 	NetworkMailboxService_Fetch_FullMethodName          = "/auriga.collab.v1.NetworkMailboxService/Fetch"
 	NetworkMailboxService_Receipt_FullMethodName        = "/auriga.collab.v1.NetworkMailboxService/Receipt"
 	NetworkMailboxService_LocalRegister_FullMethodName  = "/auriga.collab.v1.NetworkMailboxService/LocalRegister"
@@ -51,6 +52,10 @@ type NetworkMailboxServiceClient interface {
 	Ready(ctx context.Context, in *NetworkMailboxServiceReadyRequest, opts ...grpc.CallOption) (*NetworkMailboxServiceReadyResponse, error)
 	// Gateway/internal hint, not a new upstream application frame type.
 	Head(ctx context.Context, in *NetworkMailboxServiceHeadRequest, opts ...grpc.CallOption) (*NetworkMailboxServiceHeadResponse, error)
+	// Internal repair scan, delegated to one tenant. Only exact persisted READY
+	// bindings may be returned. Indices are scheduling hints only. Head must
+	// independently authorize the current connection and sign every notification.
+	PendingHeads(ctx context.Context, in *NetworkMailboxServicePendingHeadsRequest, opts ...grpc.CallOption) (*NetworkMailboxServicePendingHeadsResponse, error)
 	Fetch(ctx context.Context, in *NetworkMailboxServiceFetchRequest, opts ...grpc.CallOption) (*NetworkMailboxServiceFetchResponse, error)
 	Receipt(ctx context.Context, in *NetworkMailboxServiceReceiptRequest, opts ...grpc.CallOption) (*NetworkMailboxServiceReceiptResponse, error)
 	// Transport the existing NATS up/down local_register/register_result frames.
@@ -127,6 +132,16 @@ func (c *networkMailboxServiceClient) Head(ctx context.Context, in *NetworkMailb
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(NetworkMailboxServiceHeadResponse)
 	err := c.cc.Invoke(ctx, NetworkMailboxService_Head_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *networkMailboxServiceClient) PendingHeads(ctx context.Context, in *NetworkMailboxServicePendingHeadsRequest, opts ...grpc.CallOption) (*NetworkMailboxServicePendingHeadsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NetworkMailboxServicePendingHeadsResponse)
+	err := c.cc.Invoke(ctx, NetworkMailboxService_PendingHeads_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +226,10 @@ type NetworkMailboxServiceServer interface {
 	Ready(context.Context, *NetworkMailboxServiceReadyRequest) (*NetworkMailboxServiceReadyResponse, error)
 	// Gateway/internal hint, not a new upstream application frame type.
 	Head(context.Context, *NetworkMailboxServiceHeadRequest) (*NetworkMailboxServiceHeadResponse, error)
+	// Internal repair scan, delegated to one tenant. Only exact persisted READY
+	// bindings may be returned. Indices are scheduling hints only. Head must
+	// independently authorize the current connection and sign every notification.
+	PendingHeads(context.Context, *NetworkMailboxServicePendingHeadsRequest) (*NetworkMailboxServicePendingHeadsResponse, error)
 	Fetch(context.Context, *NetworkMailboxServiceFetchRequest) (*NetworkMailboxServiceFetchResponse, error)
 	Receipt(context.Context, *NetworkMailboxServiceReceiptRequest) (*NetworkMailboxServiceReceiptResponse, error)
 	// Transport the existing NATS up/down local_register/register_result frames.
@@ -250,6 +269,9 @@ func (UnimplementedNetworkMailboxServiceServer) Ready(context.Context, *NetworkM
 }
 func (UnimplementedNetworkMailboxServiceServer) Head(context.Context, *NetworkMailboxServiceHeadRequest) (*NetworkMailboxServiceHeadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Head not implemented")
+}
+func (UnimplementedNetworkMailboxServiceServer) PendingHeads(context.Context, *NetworkMailboxServicePendingHeadsRequest) (*NetworkMailboxServicePendingHeadsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PendingHeads not implemented")
 }
 func (UnimplementedNetworkMailboxServiceServer) Fetch(context.Context, *NetworkMailboxServiceFetchRequest) (*NetworkMailboxServiceFetchResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Fetch not implemented")
@@ -398,6 +420,24 @@ func _NetworkMailboxService_Head_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NetworkMailboxService_PendingHeads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NetworkMailboxServicePendingHeadsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NetworkMailboxServiceServer).PendingHeads(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NetworkMailboxService_PendingHeads_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NetworkMailboxServiceServer).PendingHeads(ctx, req.(*NetworkMailboxServicePendingHeadsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NetworkMailboxService_Fetch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(NetworkMailboxServiceFetchRequest)
 	if err := dec(in); err != nil {
@@ -536,6 +576,10 @@ var NetworkMailboxService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Head",
 			Handler:    _NetworkMailboxService_Head_Handler,
+		},
+		{
+			MethodName: "PendingHeads",
+			Handler:    _NetworkMailboxService_PendingHeads_Handler,
 		},
 		{
 			MethodName: "Fetch",

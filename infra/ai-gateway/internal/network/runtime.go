@@ -331,6 +331,7 @@ func StartRuntime(parent context.Context, cfg RuntimeConfig) (runtime *Runtime, 
 	if err = r.startSubmitHTTP(ctx, cfg.SubmitHTTP); err != nil {
 		return nil, err
 	}
+	r.done.Go(func() { r.mailbox.repairHeads(ctx) })
 	r.done.Go(func() {
 		_ = r.redeemer.Reconcile(ctx, ReconcileConfig{Interval: time.Duration(cfg.ActiveIntervalMillis) * time.Millisecond, RequestTimeout: time.Duration(cfg.RequestTimeoutMillis) * time.Millisecond, MaxKickAttempts: cfg.MaxKickAttempts, FailureGrace: budget.Grace, Snapshot: func(ctx context.Context) (map[uint64]*ConnInfo, error) {
 			return LookupConns(ctx, r.ops, r.auth.ConnectedServerId(), cfg.ClientAccount, cfg.MaxConnections)

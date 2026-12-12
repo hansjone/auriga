@@ -519,7 +519,28 @@ export function createDurableInbox({
       });
     }
     r = ledger.peek().durable?.inbound[id];
-    const receipt = { ...r?.receipt, epoch: ready.epoch };
+    const original = r?.receipt;
+    if (!original) throw new Error('receipt not persisted');
+    // The server compares a complete request per operation, including epoch.
+    // Retain the immutable host proof. Derive stable IDs from its durable
+    // operation and the new epoch so retries never create an extra proof.
+    const receipt =
+      original.epoch === ready.epoch
+        ? original
+        : {
+            ...original,
+            epoch: ready.epoch,
+            operation_id: digest([
+              'receipt-operation',
+              original.operation_id,
+              ready.epoch,
+            ]),
+            request_id: digest([
+              'receipt-request',
+              original.request_id,
+              ready.epoch,
+            ]),
+          };
     const committed = await client.request(receipt, 'receipt_committed');
     current();
     const result = committed.results?.find(

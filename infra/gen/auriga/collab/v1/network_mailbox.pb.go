@@ -504,9 +504,11 @@ func (x *NetworkMailboxConnection) GetClientAccount() string {
 // Preserve continuation/evidence/receipt proofs and future optional fields.
 // Collab validates the schema and binds READY nonce/incarnation/epoch atomically.
 type NetworkMailboxServiceReadyRequest struct {
-	state         protoimpl.MessageState    `protogen:"open.v1"`
-	Connection    *NetworkMailboxConnection `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
-	FrameJson     []byte                    `protobuf:"bytes,2,opt,name=frame_json,json=frameJson,proto3" json:"frame_json,omitempty"`
+	state      protoimpl.MessageState    `protogen:"open.v1"`
+	Connection *NetworkMailboxConnection `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	FrameJson  []byte                    `protobuf:"bytes,2,opt,name=frame_json,json=frameJson,proto3" json:"frame_json,omitempty"`
+	// Gateway can wake committed destinations and repair a missing hint.
+	HeadRepair    bool `protobuf:"varint,3,opt,name=head_repair,json=headRepair,proto3" json:"head_repair,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -555,6 +557,102 @@ func (x *NetworkMailboxServiceReadyRequest) GetFrameJson() []byte {
 	return nil
 }
 
+func (x *NetworkMailboxServiceReadyRequest) GetHeadRepair() bool {
+	if x != nil {
+		return x.HeadRepair
+	}
+	return false
+}
+
+type NetworkMailboxServicePendingHeadsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most 256 currently active connections, all from the same tenant.
+	Connections   []*NetworkMailboxConnection `protobuf:"bytes,1,rep,name=connections,proto3" json:"connections,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NetworkMailboxServicePendingHeadsRequest) Reset() {
+	*x = NetworkMailboxServicePendingHeadsRequest{}
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NetworkMailboxServicePendingHeadsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NetworkMailboxServicePendingHeadsRequest) ProtoMessage() {}
+
+func (x *NetworkMailboxServicePendingHeadsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NetworkMailboxServicePendingHeadsRequest.ProtoReflect.Descriptor instead.
+func (*NetworkMailboxServicePendingHeadsRequest) Descriptor() ([]byte, []int) {
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *NetworkMailboxServicePendingHeadsRequest) GetConnections() []*NetworkMailboxConnection {
+	if x != nil {
+		return x.Connections
+	}
+	return nil
+}
+
+type NetworkMailboxServicePendingHeadsResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	PendingIndices []uint32               `protobuf:"varint,1,rep,packed,name=pending_indices,json=pendingIndices,proto3" json:"pending_indices,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *NetworkMailboxServicePendingHeadsResponse) Reset() {
+	*x = NetworkMailboxServicePendingHeadsResponse{}
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NetworkMailboxServicePendingHeadsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NetworkMailboxServicePendingHeadsResponse) ProtoMessage() {}
+
+func (x *NetworkMailboxServicePendingHeadsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NetworkMailboxServicePendingHeadsResponse.ProtoReflect.Descriptor instead.
+func (*NetworkMailboxServicePendingHeadsResponse) Descriptor() ([]byte, []int) {
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *NetworkMailboxServicePendingHeadsResponse) GetPendingIndices() []uint32 {
+	if x != nil {
+		return x.PendingIndices
+	}
+	return nil
+}
+
 type NetworkMailboxServiceReadyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Complete signed ready_result or error; never an unsigned success.
@@ -565,7 +663,7 @@ type NetworkMailboxServiceReadyResponse struct {
 
 func (x *NetworkMailboxServiceReadyResponse) Reset() {
 	*x = NetworkMailboxServiceReadyResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[10]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +675,7 @@ func (x *NetworkMailboxServiceReadyResponse) String() string {
 func (*NetworkMailboxServiceReadyResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceReadyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[10]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +688,7 @@ func (x *NetworkMailboxServiceReadyResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use NetworkMailboxServiceReadyResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceReadyResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{10}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *NetworkMailboxServiceReadyResponse) GetFrameJson() []byte {
@@ -609,7 +707,7 @@ type NetworkMailboxServiceHeadRequest struct {
 
 func (x *NetworkMailboxServiceHeadRequest) Reset() {
 	*x = NetworkMailboxServiceHeadRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[11]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -621,7 +719,7 @@ func (x *NetworkMailboxServiceHeadRequest) String() string {
 func (*NetworkMailboxServiceHeadRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceHeadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[11]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -634,7 +732,7 @@ func (x *NetworkMailboxServiceHeadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkMailboxServiceHeadRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceHeadRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{11}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *NetworkMailboxServiceHeadRequest) GetConnection() *NetworkMailboxConnection {
@@ -654,7 +752,7 @@ type NetworkMailboxServiceHeadResponse struct {
 
 func (x *NetworkMailboxServiceHeadResponse) Reset() {
 	*x = NetworkMailboxServiceHeadResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[12]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +764,7 @@ func (x *NetworkMailboxServiceHeadResponse) String() string {
 func (*NetworkMailboxServiceHeadResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceHeadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[12]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +777,7 @@ func (x *NetworkMailboxServiceHeadResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use NetworkMailboxServiceHeadResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceHeadResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{12}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *NetworkMailboxServiceHeadResponse) GetFrameJson() []byte {
@@ -699,7 +797,7 @@ type NetworkMailboxServiceFetchRequest struct {
 
 func (x *NetworkMailboxServiceFetchRequest) Reset() {
 	*x = NetworkMailboxServiceFetchRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[13]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -711,7 +809,7 @@ func (x *NetworkMailboxServiceFetchRequest) String() string {
 func (*NetworkMailboxServiceFetchRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceFetchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[13]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -724,7 +822,7 @@ func (x *NetworkMailboxServiceFetchRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use NetworkMailboxServiceFetchRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceFetchRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{13}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *NetworkMailboxServiceFetchRequest) GetConnection() *NetworkMailboxConnection {
@@ -752,7 +850,7 @@ type NetworkMailboxServiceFetchResponse struct {
 
 func (x *NetworkMailboxServiceFetchResponse) Reset() {
 	*x = NetworkMailboxServiceFetchResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[14]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -764,7 +862,7 @@ func (x *NetworkMailboxServiceFetchResponse) String() string {
 func (*NetworkMailboxServiceFetchResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceFetchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[14]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -777,7 +875,7 @@ func (x *NetworkMailboxServiceFetchResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use NetworkMailboxServiceFetchResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceFetchResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{14}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *NetworkMailboxServiceFetchResponse) GetFrameJson() []byte {
@@ -797,7 +895,7 @@ type NetworkMailboxServiceReceiptRequest struct {
 
 func (x *NetworkMailboxServiceReceiptRequest) Reset() {
 	*x = NetworkMailboxServiceReceiptRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[15]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -809,7 +907,7 @@ func (x *NetworkMailboxServiceReceiptRequest) String() string {
 func (*NetworkMailboxServiceReceiptRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceReceiptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[15]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -822,7 +920,7 @@ func (x *NetworkMailboxServiceReceiptRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use NetworkMailboxServiceReceiptRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceReceiptRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{15}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *NetworkMailboxServiceReceiptRequest) GetConnection() *NetworkMailboxConnection {
@@ -849,7 +947,7 @@ type NetworkMailboxServiceReceiptResponse struct {
 
 func (x *NetworkMailboxServiceReceiptResponse) Reset() {
 	*x = NetworkMailboxServiceReceiptResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[16]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -861,7 +959,7 @@ func (x *NetworkMailboxServiceReceiptResponse) String() string {
 func (*NetworkMailboxServiceReceiptResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceReceiptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[16]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -874,7 +972,7 @@ func (x *NetworkMailboxServiceReceiptResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use NetworkMailboxServiceReceiptResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceReceiptResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{16}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *NetworkMailboxServiceReceiptResponse) GetFrameJson() []byte {
@@ -907,7 +1005,7 @@ type NetworkMailboxServiceLocalRegisterRequest struct {
 
 func (x *NetworkMailboxServiceLocalRegisterRequest) Reset() {
 	*x = NetworkMailboxServiceLocalRegisterRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[17]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -919,7 +1017,7 @@ func (x *NetworkMailboxServiceLocalRegisterRequest) String() string {
 func (*NetworkMailboxServiceLocalRegisterRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceLocalRegisterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[17]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -932,7 +1030,7 @@ func (x *NetworkMailboxServiceLocalRegisterRequest) ProtoReflect() protoreflect.
 
 // Deprecated: Use NetworkMailboxServiceLocalRegisterRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceLocalRegisterRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{17}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *NetworkMailboxServiceLocalRegisterRequest) GetConnection() *NetworkMailboxConnection {
@@ -964,7 +1062,7 @@ type NetworkMailboxServiceLocalRegisterResponse struct {
 
 func (x *NetworkMailboxServiceLocalRegisterResponse) Reset() {
 	*x = NetworkMailboxServiceLocalRegisterResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[18]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -976,7 +1074,7 @@ func (x *NetworkMailboxServiceLocalRegisterResponse) String() string {
 func (*NetworkMailboxServiceLocalRegisterResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceLocalRegisterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[18]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -989,7 +1087,7 @@ func (x *NetworkMailboxServiceLocalRegisterResponse) ProtoReflect() protoreflect
 
 // Deprecated: Use NetworkMailboxServiceLocalRegisterResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceLocalRegisterResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{18}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *NetworkMailboxServiceLocalRegisterResponse) GetFrameJson() []byte {
@@ -1035,7 +1133,7 @@ type NetworkMailboxServiceSourceRegisterRequest struct {
 
 func (x *NetworkMailboxServiceSourceRegisterRequest) Reset() {
 	*x = NetworkMailboxServiceSourceRegisterRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[19]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1047,7 +1145,7 @@ func (x *NetworkMailboxServiceSourceRegisterRequest) String() string {
 func (*NetworkMailboxServiceSourceRegisterRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceSourceRegisterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[19]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1060,7 +1158,7 @@ func (x *NetworkMailboxServiceSourceRegisterRequest) ProtoReflect() protoreflect
 
 // Deprecated: Use NetworkMailboxServiceSourceRegisterRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceSourceRegisterRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{19}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *NetworkMailboxServiceSourceRegisterRequest) GetConnection() *NetworkMailboxConnection {
@@ -1097,7 +1195,7 @@ type NetworkMailboxServiceSourceRegisterResponse struct {
 
 func (x *NetworkMailboxServiceSourceRegisterResponse) Reset() {
 	*x = NetworkMailboxServiceSourceRegisterResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[20]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1109,7 +1207,7 @@ func (x *NetworkMailboxServiceSourceRegisterResponse) String() string {
 func (*NetworkMailboxServiceSourceRegisterResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceSourceRegisterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[20]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1122,7 +1220,7 @@ func (x *NetworkMailboxServiceSourceRegisterResponse) ProtoReflect() protoreflec
 
 // Deprecated: Use NetworkMailboxServiceSourceRegisterResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceSourceRegisterResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{20}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *NetworkMailboxServiceSourceRegisterResponse) GetFrameJson() []byte {
@@ -1155,7 +1253,7 @@ type NetworkMailboxServiceSourceGetRequest struct {
 
 func (x *NetworkMailboxServiceSourceGetRequest) Reset() {
 	*x = NetworkMailboxServiceSourceGetRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[21]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1167,7 +1265,7 @@ func (x *NetworkMailboxServiceSourceGetRequest) String() string {
 func (*NetworkMailboxServiceSourceGetRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceSourceGetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[21]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1180,7 +1278,7 @@ func (x *NetworkMailboxServiceSourceGetRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use NetworkMailboxServiceSourceGetRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceSourceGetRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{21}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *NetworkMailboxServiceSourceGetRequest) GetConnection() *NetworkMailboxConnection {
@@ -1215,7 +1313,7 @@ type NetworkMailboxServiceSourceGetResponse struct {
 
 func (x *NetworkMailboxServiceSourceGetResponse) Reset() {
 	*x = NetworkMailboxServiceSourceGetResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[22]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1325,7 @@ func (x *NetworkMailboxServiceSourceGetResponse) String() string {
 func (*NetworkMailboxServiceSourceGetResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceSourceGetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[22]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1338,7 @@ func (x *NetworkMailboxServiceSourceGetResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use NetworkMailboxServiceSourceGetResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceSourceGetResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{22}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *NetworkMailboxServiceSourceGetResponse) GetFrameJson() []byte {
@@ -1270,7 +1368,7 @@ type NetworkMailboxServiceSourceRevokeRequest struct {
 
 func (x *NetworkMailboxServiceSourceRevokeRequest) Reset() {
 	*x = NetworkMailboxServiceSourceRevokeRequest{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[23]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1282,7 +1380,7 @@ func (x *NetworkMailboxServiceSourceRevokeRequest) String() string {
 func (*NetworkMailboxServiceSourceRevokeRequest) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceSourceRevokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[23]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1295,7 +1393,7 @@ func (x *NetworkMailboxServiceSourceRevokeRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use NetworkMailboxServiceSourceRevokeRequest.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceSourceRevokeRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{23}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *NetworkMailboxServiceSourceRevokeRequest) GetConnection() *NetworkMailboxConnection {
@@ -1327,7 +1425,7 @@ type NetworkMailboxServiceSourceRevokeResponse struct {
 
 func (x *NetworkMailboxServiceSourceRevokeResponse) Reset() {
 	*x = NetworkMailboxServiceSourceRevokeResponse{}
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[24]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1339,7 +1437,7 @@ func (x *NetworkMailboxServiceSourceRevokeResponse) String() string {
 func (*NetworkMailboxServiceSourceRevokeResponse) ProtoMessage() {}
 
 func (x *NetworkMailboxServiceSourceRevokeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[24]
+	mi := &file_auriga_collab_v1_network_mailbox_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1352,7 +1450,7 @@ func (x *NetworkMailboxServiceSourceRevokeResponse) ProtoReflect() protoreflect.
 
 // Deprecated: Use NetworkMailboxServiceSourceRevokeResponse.ProtoReflect.Descriptor instead.
 func (*NetworkMailboxServiceSourceRevokeResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{24}
+	return file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *NetworkMailboxServiceSourceRevokeResponse) GetFrameJson() []byte {
@@ -1410,13 +1508,19 @@ const file_auriga_collab_v1_network_mailbox_proto_rawDesc = "" +
 	"\aingress\x18\x04 \x01(\tR\aingress\x12\x1b\n" +
 	"\tserver_id\x18\x05 \x01(\tR\bserverId\x12\x1b\n" +
 	"\tclient_id\x18\x06 \x01(\tR\bclientId\x12%\n" +
-	"\x0eclient_account\x18\a \x01(\tR\rclientAccount\"\x8e\x01\n" +
+	"\x0eclient_account\x18\a \x01(\tR\rclientAccount\"\xaf\x01\n" +
 	"!NetworkMailboxServiceReadyRequest\x12J\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2*.auriga.collab.v1.NetworkMailboxConnectionR\n" +
 	"connection\x12\x1d\n" +
 	"\n" +
-	"frame_json\x18\x02 \x01(\fR\tframeJson\"C\n" +
+	"frame_json\x18\x02 \x01(\fR\tframeJson\x12\x1f\n" +
+	"\vhead_repair\x18\x03 \x01(\bR\n" +
+	"headRepair\"x\n" +
+	"(NetworkMailboxServicePendingHeadsRequest\x12L\n" +
+	"\vconnections\x18\x01 \x03(\v2*.auriga.collab.v1.NetworkMailboxConnectionR\vconnections\"T\n" +
+	")NetworkMailboxServicePendingHeadsResponse\x12'\n" +
+	"\x0fpending_indices\x18\x01 \x03(\rR\x0ependingIndices\"C\n" +
 	"\"NetworkMailboxServiceReadyResponse\x12\x1d\n" +
 	"\n" +
 	"frame_json\x18\x01 \x01(\fR\tframeJson\"n\n" +
@@ -1480,7 +1584,7 @@ const file_auriga_collab_v1_network_mailbox_proto_rawDesc = "" +
 	"frame_json\x18\x02 \x01(\fR\tframeJson\"J\n" +
 	")NetworkMailboxServiceSourceRevokeResponse\x12\x1d\n" +
 	"\n" +
-	"frame_json\x18\x01 \x01(\fR\tframeJson2\xa6\f\n" +
+	"frame_json\x18\x01 \x01(\fR\tframeJson2\xb0\r\n" +
 	"\x15NetworkMailboxService\x12u\n" +
 	"\x06Submit\x124.auriga.collab.v1.NetworkMailboxServiceSubmitRequest\x1a5.auriga.collab.v1.NetworkMailboxServiceSubmitResponse\x12\x81\x01\n" +
 	"\n" +
@@ -1488,7 +1592,8 @@ const file_auriga_collab_v1_network_mailbox_proto_rawDesc = "" +
 	"\fAttemptBegin\x12:.auriga.collab.v1.NetworkMailboxServiceAttemptBeginRequest\x1a;.auriga.collab.v1.NetworkMailboxServiceAttemptBeginResponse\x12\x8d\x01\n" +
 	"\x0eExecutionAdmit\x12<.auriga.collab.v1.NetworkMailboxServiceExecutionAdmitRequest\x1a=.auriga.collab.v1.NetworkMailboxServiceExecutionAdmitResponse\x12r\n" +
 	"\x05Ready\x123.auriga.collab.v1.NetworkMailboxServiceReadyRequest\x1a4.auriga.collab.v1.NetworkMailboxServiceReadyResponse\x12o\n" +
-	"\x04Head\x122.auriga.collab.v1.NetworkMailboxServiceHeadRequest\x1a3.auriga.collab.v1.NetworkMailboxServiceHeadResponse\x12r\n" +
+	"\x04Head\x122.auriga.collab.v1.NetworkMailboxServiceHeadRequest\x1a3.auriga.collab.v1.NetworkMailboxServiceHeadResponse\x12\x87\x01\n" +
+	"\fPendingHeads\x12:.auriga.collab.v1.NetworkMailboxServicePendingHeadsRequest\x1a;.auriga.collab.v1.NetworkMailboxServicePendingHeadsResponse\x12r\n" +
 	"\x05Fetch\x123.auriga.collab.v1.NetworkMailboxServiceFetchRequest\x1a4.auriga.collab.v1.NetworkMailboxServiceFetchResponse\x12x\n" +
 	"\aReceipt\x125.auriga.collab.v1.NetworkMailboxServiceReceiptRequest\x1a6.auriga.collab.v1.NetworkMailboxServiceReceiptResponse\x12\x8a\x01\n" +
 	"\rLocalRegister\x12;.auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest\x1a<.auriga.collab.v1.NetworkMailboxServiceLocalRegisterResponse\x12\x8d\x01\n" +
@@ -1509,7 +1614,7 @@ func file_auriga_collab_v1_network_mailbox_proto_rawDescGZIP() []byte {
 	return file_auriga_collab_v1_network_mailbox_proto_rawDescData
 }
 
-var file_auriga_collab_v1_network_mailbox_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_auriga_collab_v1_network_mailbox_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_auriga_collab_v1_network_mailbox_proto_goTypes = []any{
 	(*NetworkMailboxServiceSubmitRequest)(nil),          // 0: auriga.collab.v1.NetworkMailboxServiceSubmitRequest
 	(*NetworkMailboxServiceSubmitResponse)(nil),         // 1: auriga.collab.v1.NetworkMailboxServiceSubmitResponse
@@ -1521,21 +1626,23 @@ var file_auriga_collab_v1_network_mailbox_proto_goTypes = []any{
 	(*NetworkMailboxServiceExecutionAdmitResponse)(nil), // 7: auriga.collab.v1.NetworkMailboxServiceExecutionAdmitResponse
 	(*NetworkMailboxConnection)(nil),                    // 8: auriga.collab.v1.NetworkMailboxConnection
 	(*NetworkMailboxServiceReadyRequest)(nil),           // 9: auriga.collab.v1.NetworkMailboxServiceReadyRequest
-	(*NetworkMailboxServiceReadyResponse)(nil),          // 10: auriga.collab.v1.NetworkMailboxServiceReadyResponse
-	(*NetworkMailboxServiceHeadRequest)(nil),            // 11: auriga.collab.v1.NetworkMailboxServiceHeadRequest
-	(*NetworkMailboxServiceHeadResponse)(nil),           // 12: auriga.collab.v1.NetworkMailboxServiceHeadResponse
-	(*NetworkMailboxServiceFetchRequest)(nil),           // 13: auriga.collab.v1.NetworkMailboxServiceFetchRequest
-	(*NetworkMailboxServiceFetchResponse)(nil),          // 14: auriga.collab.v1.NetworkMailboxServiceFetchResponse
-	(*NetworkMailboxServiceReceiptRequest)(nil),         // 15: auriga.collab.v1.NetworkMailboxServiceReceiptRequest
-	(*NetworkMailboxServiceReceiptResponse)(nil),        // 16: auriga.collab.v1.NetworkMailboxServiceReceiptResponse
-	(*NetworkMailboxServiceLocalRegisterRequest)(nil),   // 17: auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest
-	(*NetworkMailboxServiceLocalRegisterResponse)(nil),  // 18: auriga.collab.v1.NetworkMailboxServiceLocalRegisterResponse
-	(*NetworkMailboxServiceSourceRegisterRequest)(nil),  // 19: auriga.collab.v1.NetworkMailboxServiceSourceRegisterRequest
-	(*NetworkMailboxServiceSourceRegisterResponse)(nil), // 20: auriga.collab.v1.NetworkMailboxServiceSourceRegisterResponse
-	(*NetworkMailboxServiceSourceGetRequest)(nil),       // 21: auriga.collab.v1.NetworkMailboxServiceSourceGetRequest
-	(*NetworkMailboxServiceSourceGetResponse)(nil),      // 22: auriga.collab.v1.NetworkMailboxServiceSourceGetResponse
-	(*NetworkMailboxServiceSourceRevokeRequest)(nil),    // 23: auriga.collab.v1.NetworkMailboxServiceSourceRevokeRequest
-	(*NetworkMailboxServiceSourceRevokeResponse)(nil),   // 24: auriga.collab.v1.NetworkMailboxServiceSourceRevokeResponse
+	(*NetworkMailboxServicePendingHeadsRequest)(nil),    // 10: auriga.collab.v1.NetworkMailboxServicePendingHeadsRequest
+	(*NetworkMailboxServicePendingHeadsResponse)(nil),   // 11: auriga.collab.v1.NetworkMailboxServicePendingHeadsResponse
+	(*NetworkMailboxServiceReadyResponse)(nil),          // 12: auriga.collab.v1.NetworkMailboxServiceReadyResponse
+	(*NetworkMailboxServiceHeadRequest)(nil),            // 13: auriga.collab.v1.NetworkMailboxServiceHeadRequest
+	(*NetworkMailboxServiceHeadResponse)(nil),           // 14: auriga.collab.v1.NetworkMailboxServiceHeadResponse
+	(*NetworkMailboxServiceFetchRequest)(nil),           // 15: auriga.collab.v1.NetworkMailboxServiceFetchRequest
+	(*NetworkMailboxServiceFetchResponse)(nil),          // 16: auriga.collab.v1.NetworkMailboxServiceFetchResponse
+	(*NetworkMailboxServiceReceiptRequest)(nil),         // 17: auriga.collab.v1.NetworkMailboxServiceReceiptRequest
+	(*NetworkMailboxServiceReceiptResponse)(nil),        // 18: auriga.collab.v1.NetworkMailboxServiceReceiptResponse
+	(*NetworkMailboxServiceLocalRegisterRequest)(nil),   // 19: auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest
+	(*NetworkMailboxServiceLocalRegisterResponse)(nil),  // 20: auriga.collab.v1.NetworkMailboxServiceLocalRegisterResponse
+	(*NetworkMailboxServiceSourceRegisterRequest)(nil),  // 21: auriga.collab.v1.NetworkMailboxServiceSourceRegisterRequest
+	(*NetworkMailboxServiceSourceRegisterResponse)(nil), // 22: auriga.collab.v1.NetworkMailboxServiceSourceRegisterResponse
+	(*NetworkMailboxServiceSourceGetRequest)(nil),       // 23: auriga.collab.v1.NetworkMailboxServiceSourceGetRequest
+	(*NetworkMailboxServiceSourceGetResponse)(nil),      // 24: auriga.collab.v1.NetworkMailboxServiceSourceGetResponse
+	(*NetworkMailboxServiceSourceRevokeRequest)(nil),    // 25: auriga.collab.v1.NetworkMailboxServiceSourceRevokeRequest
+	(*NetworkMailboxServiceSourceRevokeResponse)(nil),   // 26: auriga.collab.v1.NetworkMailboxServiceSourceRevokeResponse
 }
 var file_auriga_collab_v1_network_mailbox_proto_depIdxs = []int32{
 	8,  // 0: auriga.collab.v1.NetworkMailboxServiceSubmitRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
@@ -1543,42 +1650,45 @@ var file_auriga_collab_v1_network_mailbox_proto_depIdxs = []int32{
 	8,  // 2: auriga.collab.v1.NetworkMailboxServiceAttemptBeginRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
 	8,  // 3: auriga.collab.v1.NetworkMailboxServiceExecutionAdmitRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
 	8,  // 4: auriga.collab.v1.NetworkMailboxServiceReadyRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 5: auriga.collab.v1.NetworkMailboxServiceHeadRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 6: auriga.collab.v1.NetworkMailboxServiceFetchRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 7: auriga.collab.v1.NetworkMailboxServiceReceiptRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 8: auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 9: auriga.collab.v1.NetworkMailboxServiceSourceRegisterRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 10: auriga.collab.v1.NetworkMailboxServiceSourceGetRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	8,  // 11: auriga.collab.v1.NetworkMailboxServiceSourceRevokeRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
-	0,  // 12: auriga.collab.v1.NetworkMailboxService.Submit:input_type -> auriga.collab.v1.NetworkMailboxServiceSubmitRequest
-	2,  // 13: auriga.collab.v1.NetworkMailboxService.ReceiveSet:input_type -> auriga.collab.v1.NetworkMailboxServiceReceiveSetRequest
-	4,  // 14: auriga.collab.v1.NetworkMailboxService.AttemptBegin:input_type -> auriga.collab.v1.NetworkMailboxServiceAttemptBeginRequest
-	6,  // 15: auriga.collab.v1.NetworkMailboxService.ExecutionAdmit:input_type -> auriga.collab.v1.NetworkMailboxServiceExecutionAdmitRequest
-	9,  // 16: auriga.collab.v1.NetworkMailboxService.Ready:input_type -> auriga.collab.v1.NetworkMailboxServiceReadyRequest
-	11, // 17: auriga.collab.v1.NetworkMailboxService.Head:input_type -> auriga.collab.v1.NetworkMailboxServiceHeadRequest
-	13, // 18: auriga.collab.v1.NetworkMailboxService.Fetch:input_type -> auriga.collab.v1.NetworkMailboxServiceFetchRequest
-	15, // 19: auriga.collab.v1.NetworkMailboxService.Receipt:input_type -> auriga.collab.v1.NetworkMailboxServiceReceiptRequest
-	17, // 20: auriga.collab.v1.NetworkMailboxService.LocalRegister:input_type -> auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest
-	19, // 21: auriga.collab.v1.NetworkMailboxService.SourceRegister:input_type -> auriga.collab.v1.NetworkMailboxServiceSourceRegisterRequest
-	21, // 22: auriga.collab.v1.NetworkMailboxService.SourceGet:input_type -> auriga.collab.v1.NetworkMailboxServiceSourceGetRequest
-	23, // 23: auriga.collab.v1.NetworkMailboxService.SourceRevoke:input_type -> auriga.collab.v1.NetworkMailboxServiceSourceRevokeRequest
-	1,  // 24: auriga.collab.v1.NetworkMailboxService.Submit:output_type -> auriga.collab.v1.NetworkMailboxServiceSubmitResponse
-	3,  // 25: auriga.collab.v1.NetworkMailboxService.ReceiveSet:output_type -> auriga.collab.v1.NetworkMailboxServiceReceiveSetResponse
-	5,  // 26: auriga.collab.v1.NetworkMailboxService.AttemptBegin:output_type -> auriga.collab.v1.NetworkMailboxServiceAttemptBeginResponse
-	7,  // 27: auriga.collab.v1.NetworkMailboxService.ExecutionAdmit:output_type -> auriga.collab.v1.NetworkMailboxServiceExecutionAdmitResponse
-	10, // 28: auriga.collab.v1.NetworkMailboxService.Ready:output_type -> auriga.collab.v1.NetworkMailboxServiceReadyResponse
-	12, // 29: auriga.collab.v1.NetworkMailboxService.Head:output_type -> auriga.collab.v1.NetworkMailboxServiceHeadResponse
-	14, // 30: auriga.collab.v1.NetworkMailboxService.Fetch:output_type -> auriga.collab.v1.NetworkMailboxServiceFetchResponse
-	16, // 31: auriga.collab.v1.NetworkMailboxService.Receipt:output_type -> auriga.collab.v1.NetworkMailboxServiceReceiptResponse
-	18, // 32: auriga.collab.v1.NetworkMailboxService.LocalRegister:output_type -> auriga.collab.v1.NetworkMailboxServiceLocalRegisterResponse
-	20, // 33: auriga.collab.v1.NetworkMailboxService.SourceRegister:output_type -> auriga.collab.v1.NetworkMailboxServiceSourceRegisterResponse
-	22, // 34: auriga.collab.v1.NetworkMailboxService.SourceGet:output_type -> auriga.collab.v1.NetworkMailboxServiceSourceGetResponse
-	24, // 35: auriga.collab.v1.NetworkMailboxService.SourceRevoke:output_type -> auriga.collab.v1.NetworkMailboxServiceSourceRevokeResponse
-	24, // [24:36] is the sub-list for method output_type
-	12, // [12:24] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	8,  // 5: auriga.collab.v1.NetworkMailboxServicePendingHeadsRequest.connections:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 6: auriga.collab.v1.NetworkMailboxServiceHeadRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 7: auriga.collab.v1.NetworkMailboxServiceFetchRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 8: auriga.collab.v1.NetworkMailboxServiceReceiptRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 9: auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 10: auriga.collab.v1.NetworkMailboxServiceSourceRegisterRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 11: auriga.collab.v1.NetworkMailboxServiceSourceGetRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	8,  // 12: auriga.collab.v1.NetworkMailboxServiceSourceRevokeRequest.connection:type_name -> auriga.collab.v1.NetworkMailboxConnection
+	0,  // 13: auriga.collab.v1.NetworkMailboxService.Submit:input_type -> auriga.collab.v1.NetworkMailboxServiceSubmitRequest
+	2,  // 14: auriga.collab.v1.NetworkMailboxService.ReceiveSet:input_type -> auriga.collab.v1.NetworkMailboxServiceReceiveSetRequest
+	4,  // 15: auriga.collab.v1.NetworkMailboxService.AttemptBegin:input_type -> auriga.collab.v1.NetworkMailboxServiceAttemptBeginRequest
+	6,  // 16: auriga.collab.v1.NetworkMailboxService.ExecutionAdmit:input_type -> auriga.collab.v1.NetworkMailboxServiceExecutionAdmitRequest
+	9,  // 17: auriga.collab.v1.NetworkMailboxService.Ready:input_type -> auriga.collab.v1.NetworkMailboxServiceReadyRequest
+	13, // 18: auriga.collab.v1.NetworkMailboxService.Head:input_type -> auriga.collab.v1.NetworkMailboxServiceHeadRequest
+	10, // 19: auriga.collab.v1.NetworkMailboxService.PendingHeads:input_type -> auriga.collab.v1.NetworkMailboxServicePendingHeadsRequest
+	15, // 20: auriga.collab.v1.NetworkMailboxService.Fetch:input_type -> auriga.collab.v1.NetworkMailboxServiceFetchRequest
+	17, // 21: auriga.collab.v1.NetworkMailboxService.Receipt:input_type -> auriga.collab.v1.NetworkMailboxServiceReceiptRequest
+	19, // 22: auriga.collab.v1.NetworkMailboxService.LocalRegister:input_type -> auriga.collab.v1.NetworkMailboxServiceLocalRegisterRequest
+	21, // 23: auriga.collab.v1.NetworkMailboxService.SourceRegister:input_type -> auriga.collab.v1.NetworkMailboxServiceSourceRegisterRequest
+	23, // 24: auriga.collab.v1.NetworkMailboxService.SourceGet:input_type -> auriga.collab.v1.NetworkMailboxServiceSourceGetRequest
+	25, // 25: auriga.collab.v1.NetworkMailboxService.SourceRevoke:input_type -> auriga.collab.v1.NetworkMailboxServiceSourceRevokeRequest
+	1,  // 26: auriga.collab.v1.NetworkMailboxService.Submit:output_type -> auriga.collab.v1.NetworkMailboxServiceSubmitResponse
+	3,  // 27: auriga.collab.v1.NetworkMailboxService.ReceiveSet:output_type -> auriga.collab.v1.NetworkMailboxServiceReceiveSetResponse
+	5,  // 28: auriga.collab.v1.NetworkMailboxService.AttemptBegin:output_type -> auriga.collab.v1.NetworkMailboxServiceAttemptBeginResponse
+	7,  // 29: auriga.collab.v1.NetworkMailboxService.ExecutionAdmit:output_type -> auriga.collab.v1.NetworkMailboxServiceExecutionAdmitResponse
+	12, // 30: auriga.collab.v1.NetworkMailboxService.Ready:output_type -> auriga.collab.v1.NetworkMailboxServiceReadyResponse
+	14, // 31: auriga.collab.v1.NetworkMailboxService.Head:output_type -> auriga.collab.v1.NetworkMailboxServiceHeadResponse
+	11, // 32: auriga.collab.v1.NetworkMailboxService.PendingHeads:output_type -> auriga.collab.v1.NetworkMailboxServicePendingHeadsResponse
+	16, // 33: auriga.collab.v1.NetworkMailboxService.Fetch:output_type -> auriga.collab.v1.NetworkMailboxServiceFetchResponse
+	18, // 34: auriga.collab.v1.NetworkMailboxService.Receipt:output_type -> auriga.collab.v1.NetworkMailboxServiceReceiptResponse
+	20, // 35: auriga.collab.v1.NetworkMailboxService.LocalRegister:output_type -> auriga.collab.v1.NetworkMailboxServiceLocalRegisterResponse
+	22, // 36: auriga.collab.v1.NetworkMailboxService.SourceRegister:output_type -> auriga.collab.v1.NetworkMailboxServiceSourceRegisterResponse
+	24, // 37: auriga.collab.v1.NetworkMailboxService.SourceGet:output_type -> auriga.collab.v1.NetworkMailboxServiceSourceGetResponse
+	26, // 38: auriga.collab.v1.NetworkMailboxService.SourceRevoke:output_type -> auriga.collab.v1.NetworkMailboxServiceSourceRevokeResponse
+	26, // [26:39] is the sub-list for method output_type
+	13, // [13:26] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_auriga_collab_v1_network_mailbox_proto_init() }
@@ -1592,7 +1702,7 @@ func file_auriga_collab_v1_network_mailbox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auriga_collab_v1_network_mailbox_proto_rawDesc), len(file_auriga_collab_v1_network_mailbox_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

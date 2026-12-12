@@ -255,6 +255,14 @@ func (r *relay) Ready(c context.Context, q *collab.NetworkMailboxServiceReadyReq
 	e := r.forward(c, "Ready", q, p, q.Connection)
 	return p, e
 }
+func (r *relay) PendingHeads(c context.Context, q *collab.NetworkMailboxServicePendingHeadsRequest) (*collab.NetworkMailboxServicePendingHeadsResponse, error) {
+	if len(q.Connections) == 0 || q.Connections[0] == nil {
+		return nil, status.Error(codes.InvalidArgument, "missing mailbox connections")
+	}
+	p := new(collab.NetworkMailboxServicePendingHeadsResponse)
+	e := r.forward(c, "PendingHeads", q, p, q.Connections[0])
+	return p, e
+}
 func (r *relay) Head(c context.Context, q *collab.NetworkMailboxServiceHeadRequest) (*collab.NetworkMailboxServiceHeadResponse, error) {
 	p := new(collab.NetworkMailboxServiceHeadResponse)
 	e := r.forward(c, "Head", q, p, q.Connection)
