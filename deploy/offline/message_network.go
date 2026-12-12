@@ -353,8 +353,8 @@ func restoreMessageNetwork(s state, intent messageNetworkIntent) messageNetworkO
 			return messageNetworkOutcome{Status: st}
 		}
 		if collabSourcePresent(s.Data) && !collabSourceIsV2(s.Data) {
-			st.Reason = "v2_installation_staged_pending_gateway_projection"
-			st.Recovery = "先完成同一 v2 代际的网关签名材料投影与验证；已有 v1 数据须按原流程迁移"
+			st.Reason = "v2_installation_staged_pending_legacy_migration"
+			st.Recovery = "先用原根批准的计划完成 v1 迁移并核实数据库回执，再提供原根与投影器密钥执行 " + messageNetworkActivateV2Command(s.Data, s.Package) + " --after-migration"
 			return messageNetworkOutcome{Status: st}
 		}
 	}
@@ -520,6 +520,11 @@ func messageNetworkActivateV2Command(data, packageDir string) string {
 }
 
 func activateMsgnetV2Materials(s state, intent messageNetworkIntent) error {
+	if intent.MaterialsDir != "" {
+		if rel, err := filepath.Rel(intent.MaterialsDir, intent.RootPublicFile); err == nil && filepath.IsLocal(rel) {
+			return errors.New("msgnet v2 root must come from an independent trusted file outside materialsDir")
+		}
+	}
 	for field, path := range map[string]string{
 		"server.install.messageNetwork.rootPublicFile":           intent.RootPublicFile,
 		"server.install.messageNetwork.projectorIdentityKeyFile": intent.ProjectorIdentityKeyFile,

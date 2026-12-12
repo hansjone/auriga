@@ -105,7 +105,7 @@ case "${1:-}" in
       -projector-identity-key "${NAS_MSGNET_PROJECTOR_IDENTITY_KEY:?}" \
       -projector-sealing-key "${NAS_MSGNET_PROJECTOR_SEALING_KEY:?}" \
       -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" \
-      -verify-input ;;
+      -expected-input "${NAS_MSGNET_PREFLIGHT:-}" -verify-input ;;
   activate-collab-v2)
     "$(bootstrap_binary)" collab-v2 \
       -base "$AURIGA_DATA_ROOT/config/materials" \
@@ -115,7 +115,7 @@ case "${1:-}" in
       -projector-identity-key "${NAS_MSGNET_PROJECTOR_IDENTITY_KEY:?}" \
       -projector-sealing-key "${NAS_MSGNET_PROJECTOR_SEALING_KEY:?}" \
       -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" \
-      -stopped-confirmed
+      -expected-input "${NAS_MSGNET_PREFLIGHT:?}" -stopped-confirmed
     exec sh "$NAS_ROOT/scripts/render-collab.sh" --stopped ;;
   collab-tls-init)
     _tls_dir="$AURIGA_DATA_ROOT/config/collab-tls"

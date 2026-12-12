@@ -327,6 +327,12 @@ public final class IamNetworkAuthority implements NetworkAuthority {
       result.put(key, false);
     }
     if (result.isEmpty()) return result;
+    // The join already checks the ordinary desktop's live node, device, session and account.
+    // Never carry its result across calls. Other identities still need the online check after
+    // releasing the transaction (including any identities supplied outside the device join).
+    var verifiedInBatch = new HashSet<NodeReference>();
+    record BatchDevice(
+        NodeReference key, String account, String device, boolean managed, boolean standard) {}
     var checked =
         store.tx(
             () -> {
@@ -349,9 +355,11 @@ public final class IamNetworkAuthority implements NetworkAuthority {
               for (var id : ids) args.add(number(id));
               String sql =
                   """
-          SELECT r.realm::text,n.node::text FROM iam.network_node n
+          SELECT r.realm::text,n.node::text,n.account_id::text,n.device_id::text,
+                 d.data->>'deviceType',d.data->>'authorizationMode'
+          FROM iam.network_node n
           JOIN iam.network_realm r USING(tenant_id)
-          JOIN iam.device d ON d.tenant_id=n.tenant_id AND d.id=n.device_id
+          JOIN iam.device d ON d.tenant_id=n.tenant_id AND d.id=n.device_id AND d.lookup_key=n.device_id::text
           JOIN iam.session s ON s.tenant_id=n.tenant_id AND s.id=(d.data->>'sessionId')::uuid
           JOIN iam.account a ON a.tenant_id=n.tenant_id AND a.id=n.account_id
           WHERE n.tenant_id=? AND NOT n.revoked
@@ -368,27 +376,34 @@ public final class IamNetworkAuthority implements NetworkAuthority {
           """
                       + String.join(",", Collections.nCopies(ids.size(), "?"))
                       + ")";
-              for (var key :
+              for (var candidate :
                   jdbc.query(
                       sql,
-                      (rs, i) -> new NodeReference(rs.getString(1), rs.getString(2)),
-                      args.toArray())) if (result.containsKey(key)) result.put(key, true);
-              for (var entry : result.entrySet()) {
-                if (!entry.getValue()) continue;
-                Node n = node(entry.getKey().node());
-                var device = store.get("device", n.device(), false);
-                if (device != null
-                    && "managed".equals(device.path("deviceType").asString())
+                      (rs, i) ->
+                          new BatchDevice(
+                              new NodeReference(rs.getString(1), rs.getString(2)),
+                              rs.getString(3),
+                              rs.getString(4),
+                              "managed".equals(rs.getString(5)),
+                              StandardDevices.MODE.equals(rs.getString(6))),
+                      args.toArray())) {
+                if (!result.containsKey(candidate.key())) continue;
+                if (candidate.managed()
                     && devices.credential(
-                            TenantContext.require().toString(), n.account(), n.device())
-                        == null) entry.setValue(false);
+                            TenantContext.require().toString(),
+                            candidate.account(),
+                            candidate.device())
+                        == null) continue;
+                result.put(candidate.key(), true);
+                if (!candidate.standard()) verifiedInBatch.add(candidate.key());
               }
               return result;
             });
     store.requireTransactionReleased();
     for (var entry : checked.entrySet()) {
-      if (entry.getValue() && !online(store.tx(() -> node(entry.getKey().node()))))
-        entry.setValue(false);
+      if (entry.getValue()
+          && !verifiedInBatch.contains(entry.getKey())
+          && !online(store.tx(() -> node(entry.getKey().node())))) entry.setValue(false);
     }
     return checked;
   }

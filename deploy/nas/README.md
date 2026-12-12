@@ -249,7 +249,9 @@ sh deploy-nas/scripts/start-collab-network.sh
 sh deploy-nas/scripts/status.sh
 ```
 
-正式 `auriga install`/`deploy` 在站点配置 `materialsDir`、`rootPublicFile`、`projectorIdentityKeyFile`、`projectorSealingKeyFile` 时会自动校验材料闭包、暂存并完成 v2 激活。
+新站点的 `auriga install`/`deploy` 在配置 `materialsDir`、`rootPublicFile`、`projectorIdentityKeyFile`、`projectorSealingKeyFile` 时会自动校验材料闭包、暂存并完成 v2 激活。先经独立可信渠道登记原根公钥和指纹，根公钥文件放在 finalize 目录之外。重复激活相同材料时校验原封存，核心无需停机。
+
+**旧站点显式交接**。已有 v1 封存时自动安装仅暂存，须先按[迁移计划](../../docs/dev/msgnet-installation-v2.zh.md)完成原根许可、队列与历史材料归档及 `MsgnetMigrationOperator migrate`。确认已提交数据库屏障后，在同一站点沿用上面的三个密钥路径，执行 `sh deploy-nas/scripts/activate-collab-v2.sh --after-migration`，再执行 `start-collab-network.sh` 与 `status.sh`。原根私钥始终留在离线设施。没有完成授权用户的公告验证时，状态仍为 `SERVICES_READY`。
 勿把 v2 目录交给 `activate-collab.sh`，也勿重命名叶子或重置原根。
 
 **legacy `input.json` 激活**（仅旧材料）：
