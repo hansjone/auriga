@@ -87,7 +87,7 @@ func TestSourceRPCDeadlinePolicy(t *testing.T) {
 		}
 		done := make(chan *AppError, 1)
 		go func() {
-			_, ae := client.Call(ctx, liveBinding{}, "source_get", sourceRequest("source_get"))
+			_, ae := client.Call(ctx, liveBinding{Tenant: testTenant}, "source_get", sourceRequest("source_get"))
 			done <- ae
 		}()
 		serverCtx := sourceEntered(t, p)
@@ -120,7 +120,7 @@ func TestSourceRPCDeadlinePolicy(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		t.Cleanup(cancel)
 		return ctx
-	}(), liveBinding{}, "head", nil)
+	}(), liveBinding{Tenant: testTenant}, "head", nil)
 	if ae == nil || ae.Code != "network.overloaded" || time.Since(start) > time.Second {
 		t.Fatal("HEAD escaped the earlier parent deadline")
 	}

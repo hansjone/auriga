@@ -149,7 +149,11 @@ READY/FETCH/RECEIPT 经生成的 NetworkMailboxService 转发完整原始 JSON�
 收执证据和未来扩展），由 collab 负责完整 schema/业务校验。成功签名帧原字节转发，不走内存骨架编码器。
 只有 collab 返回的 READY 结果建立 incarnation/epoch/nonce，不能由 FETCH 自报建立。
 内部提示 `auriga.internal.network.head.<ingress>` 的 payload 不参与寻址；网关调用 Head 得到权威签名提示。
-没有私造客户端 HEAD 请求，也没有用逐连接短 poll 取邮箱；collab 的批量修复扫描/提示合并由后续任务接线。
+Collab 确认 HTTPS 提交后，网关按返回的 platform_stored 或 contact_pending 目标唤醒同租户、同域、当前已就绪的收件节点。仅使用服务端返回的地址。
+网关每轮结束后随机等待 4～6 秒，按租户分组、每批至多 256 个就绪连接，通过内部 PendingHeads 查漏。最多 4 个并发请求，每批最长 2 秒。
+Collab 匹配完整 READY 绑定，只返回存在未提交邮件的批内序号。跨网关发送、提示丢失和临时查询失败由后续轮次补偿。唤醒仍须单独通过原有 Head 授权和签名。
+先升级 Collab 和网关，再升级桌面端。桌面端首次连接和重连均拉取一次，仅在签名 READY 确认 mailbox_head_repair_v1 后停止周期空拉。旧服务端回退到随机 3～5 秒后检查，受本地 1 秒定时器精度影响。
+回滚服务端时让已协商该能力的连接重连并重新协商。
 
 客户端 READY/FETCH/RECEIPT 按 tenant/realm/node 最多 1 个 RPC 在途（续接 ingress 共享），
 每租户最多 16 个、全局 128 个；READY 单独使用 1s 硬上限以完成多次在线核权，其他普通控制方法

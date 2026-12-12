@@ -36,7 +36,7 @@ func (c *MailboxClient) Call(ctx context.Context, b liveBinding, operation strin
 	}
 	ctx, cancel := context.WithTimeout(team.WithActor(ctx, &collab.Actor{TenantId: b.Tenant}), timeout)
 	defer cancel()
-	id := &collab.NetworkMailboxConnection{TenantId: b.Tenant, Realm: b.Realm, Node: b.Node, Ingress: b.Ingress, ServerId: b.ServerID, ClientId: u64str(b.ClientID), ClientAccount: b.Account}
+	id := mailboxConnection(b)
 	options := []grpc.CallOption{grpc.MaxCallRecvMsgSize(EncodingMaxPayloadBytes + 16), grpc.MaxCallSendMsgSize(EncodingMaxPayloadBytes + 2048)}
 	var data []byte
 	var err error
@@ -59,7 +59,7 @@ func (c *MailboxClient) Call(ctx context.Context, b liveBinding, operation strin
 		data = resp.GetFrameJson()
 	case "ready":
 		var resp *collab.NetworkMailboxServiceReadyResponse
-		resp, err = c.rpc.Ready(ctx, &collab.NetworkMailboxServiceReadyRequest{Connection: id, FrameJson: raw}, options...)
+		resp, err = c.rpc.Ready(ctx, &collab.NetworkMailboxServiceReadyRequest{Connection: id, FrameJson: raw, HeadRepair: true}, options...)
 		data = resp.GetFrameJson()
 	case "head":
 		var resp *collab.NetworkMailboxServiceHeadResponse
