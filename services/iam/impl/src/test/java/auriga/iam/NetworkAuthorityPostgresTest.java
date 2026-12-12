@@ -9,6 +9,7 @@ import auriga.common.error.AurigaException;
 import auriga.common.persistence.*;
 import auriga.common.security.*;
 import auriga.iam.api.NetworkAuthority.Node;
+import auriga.iam.api.NetworkAuthority.NodeReference;
 import auriga.testsupport.PostgresExtension;
 import java.time.*;
 import java.util.*;
@@ -17,6 +18,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Real FORCE RLS, migrations, rollback reservations and concurrent redemption. */
@@ -267,6 +269,89 @@ class NetworkAuthorityPostgresTest {
                       binding(duplicate.ticket())));
           assertNull(
               store.tx(() -> store.get("network_ticket", Secrets.hash(duplicate.ticket()), false)));
+        });
+  }
+
+  @Test
+  void desktopBatchUsesConstantQueriesAndStillChecksManagedCredentials() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          Node first = network.register("access");
+          store.tx(
+              () -> {
+                var d = store.get("device", device.toString(), true);
+                String sid = d.path("sessionId").asString();
+                var session = store.get("session", sid, true);
+                session.put("audience", "portal");
+                session.put("expiresAt", clock.instant().plusSeconds(3600).toString());
+                session.put("idleExpiresAt", clock.instant().plusSeconds(1800).toString());
+                store.save("session", session);
+                d.put("scope", "auriga.connect");
+                d.put("authorizationMode", "native_tx");
+                store.save("device", d);
+                // Distinct devices sharing the fixture's live account and backing session.
+                jdbc.update(
+                    """
+                    WITH ids AS (SELECT gen_random_uuid() id FROM generate_series(2,1000)),
+                    inserted AS (
+                      INSERT INTO iam.device(id,tenant_id,lookup_key,data)
+                      SELECT id,?,id::text,jsonb_set(?::jsonb,'{id}',to_jsonb(id::text)) FROM ids
+                      RETURNING id
+                    )
+                    INSERT INTO iam.network_node(tenant_id,node,account_id,device_id)
+                    SELECT ?,1+row_number() OVER (),?,id FROM inserted
+                    """,
+                    tenant,
+                    d.toString(),
+                    tenant,
+                    account);
+                return null;
+              });
+          gateway();
+          var counted =
+              new JdbcTemplate(jdbc.getDataSource()) {
+                int reads;
+
+                @Override
+                public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
+                  reads++;
+                  return super.query(sql, mapper, args);
+                }
+              };
+          var measuredStore =
+              new IamStore(counted, new TenantTransactionManager(jdbc.getDataSource()));
+          var measured =
+              new IamNetworkAuthority(
+                  measuredStore,
+                  new DeviceAccessAuthority(measuredStore, null, null),
+                  mock(AuditLogger.class),
+                  clock,
+                  Set.of("server-a"));
+          var refs =
+              java.util.stream.IntStream.rangeClosed(1, 1000)
+                  .mapToObj(i -> new NodeReference(first.realm(), Integer.toString(i)))
+                  .toList();
+          for (int n : List.of(100, 250, 500, 1000)) {
+            counted.reads = 0;
+            var result = measured.activeBatch(refs.subList(0, n));
+            assertEquals(n, result.size());
+            assertFalse(result.containsValue(false));
+            assertEquals(2, counted.reads, "config and active nodes only for batch of " + n);
+          }
+          store.tx(
+              () -> {
+                var d = store.get("device", device.toString(), true);
+                d.put("deviceType", "managed");
+                store.save("device", d);
+                return null;
+              });
+          assertTrue(network.activeBatch(List.of(refs.getFirst())).get(refs.getFirst()));
+          when(devices.credential(tenant.toString(), account.toString(), device.toString()))
+              .thenReturn(null);
+          assertEquals(
+              Map.of(refs.get(0), false, refs.get(1), true),
+              network.activeBatch(List.of(refs.get(0), refs.get(1), refs.get(0))));
         });
   }
 

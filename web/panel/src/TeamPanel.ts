@@ -55,9 +55,6 @@ export class AurigaTeamPanel extends HTMLElement {
   private content = document.createElement('section');
   private header = element('div', undefined, 'resource-header');
   private tabs = element('nav');
-  private kindsBar = element('div', undefined, 'resource-kinds-bar');
-  private kinds = element('nav', undefined, 'resource-kinds');
-  private actions = element('div', undefined, 'resource-header-actions');
   private root: HTMLElement;
   constructor() {
     super();
@@ -67,7 +64,6 @@ export class AurigaTeamPanel extends HTMLElement {
     this.root = element('aside', undefined, 'resources');
     this.tabs.setAttribute('role', 'tablist');
     this.header.append(this.tabs);
-    this.kindsBar.append(this.kinds, this.actions);
     shadow.append(css, this.root);
   }
   get context() {
@@ -177,40 +173,10 @@ export class AurigaTeamPanel extends HTMLElement {
       this.tabs.append(button);
     }
     this.root.append(this.header);
-    if (this.tab === 'mine') {
-      this.kinds.replaceChildren();
-      for (const kind of ['plugin', 'skill'] as const) {
-        const button = element(
-          'button',
-          kind === 'plugin'
-            ? this.value?.locale?.startsWith('en')
-              ? 'Plugins'
-              : '插件'
-            : this.value?.locale?.startsWith('en')
-              ? 'Skills'
-              : '技能',
-        );
-        button.type = 'button';
-        button.className = 'resource-kind-tab';
-        button.setAttribute('aria-pressed', String(kind === this.kind));
-        button.onclick = () => {
-          if (this.kind === kind) return;
-          this.kind = kind;
-          this.render();
-        };
-        this.kinds.append(button);
-      }
-      this.kinds.setAttribute(
-        'aria-label',
-        this.value?.locale?.startsWith('en') ? 'Resource kind' : '资源类型',
-      );
-      this.root.append(this.kindsBar);
-    } else this.actions.replaceChildren();
     if (!canReadResources(this.value)) {
       this.view?.dispose();
       this.view = undefined;
       this.viewKey = undefined;
-      this.actions.replaceChildren();
       const notice = element(
         'p',
         this.value?.protocol !== undefined && this.value.protocol !== 1
@@ -241,9 +207,17 @@ export class AurigaTeamPanel extends HTMLElement {
         this.tab === 'mine',
         this.tab === 'mine' ? this.kind : 'plugin',
         AurigaTeamPanel.desktopCatalog(this.value!),
-        this.tab === 'mine' ? this.actions : undefined,
         (filter) => {
-          if (filter === 'plugin' || filter === 'skill') this.kind = filter;
+          if (filter === 'all' || filter === this.kind) return;
+          this.kind = filter;
+          if (this.tab === 'mine') {
+            this.render();
+            this.content
+              .querySelector<HTMLButtonElement>(
+                '.market-kind-filter[aria-pressed="true"]',
+              )
+              ?.focus({ preventScroll: true });
+          }
         },
       );
     }

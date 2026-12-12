@@ -20,6 +20,12 @@ fail_msg() { printf 'FAIL %s: %s\n' "$1" "$2"; fail=1; }
 # shellcheck disable=SC1091
 . "$ROOT/scripts/lib.sh"
 
+if sh "$ROOT/test/msgnet-v2.sh"; then
+  pass 'message network v2 migration and projector restart'
+else
+  fail_msg 'message network v2' 'migration or projector restart regression'
+fi
+
 if python3 - "$ROOT" <<'PY'
 import ipaddress, pathlib, sys
 root = pathlib.Path(sys.argv[1])

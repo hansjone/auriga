@@ -694,6 +694,9 @@ run_compose() (
   _collab_available=1
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" = 1 ]; then
     _collab_available=0
+  elif [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
+    # A migrated site's v1 operations remain immutable historical evidence.
+    _rotation=
   elif [ -e "$AURIGA_DATA_ROOT/config/collab-operations" ] || [ -L "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
     if ! _rotation=$("$(bootstrap_binary)" collab-rotation path -data "$AURIGA_DATA_ROOT" -recipe "$NAS_ROOT"); then
       _collab_available=0
@@ -715,7 +718,7 @@ run_compose() (
       set -- -f "$NAS_ROOT/collab-compose.yml" "$@"
     fi
     case "${AURIGA_COLLAB_RENEW_ENABLED:-false}" in
-      true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ]; then set -- --profile collab-renew "$@"; fi ;;
+      true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ] && [ ! -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then set -- --profile collab-renew "$@"; fi ;;
       false) ;;
       *) printf '%s\n' 'message_network=degraded invalid collab renewal flag' >&2
          if collab_snapshot_required "$@"; then return 1; fi ;;
@@ -833,7 +836,7 @@ EOF
   esac
   if [ "$_collab" = 1 ]; then
     case "${AURIGA_COLLAB_RENEW_ENABLED:-false}" in
-      true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ]; then set -- --profile collab-renew "$@"; fi ;;
+      true) if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" != 1 ] && [ "$_collab_v2" = 0 ]; then set -- --profile collab-renew "$@"; fi ;;
       false) ;;
       *) printf '%s\n' 'message_network=degraded invalid collab renewal flag' >&2
          if collab_snapshot_required "$@"; then return 1; fi ;;

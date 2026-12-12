@@ -52,6 +52,7 @@ import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import VersionCleanupBar from '../../admin/VersionCleanupBar.vue';
 import VersionCleanupCell from '../../admin/VersionCleanupCell.vue';
 import { useVersionCleanup } from '../../admin/versionCleanup';
+import ResourcePurge from './ResourcePurge.vue';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import '../../admin/org-module.css';
 import '../../admin/resource-module.css';
@@ -459,6 +460,8 @@ const canDeletePackage = computed(
   () =>
     !!pack.value &&
     !pack.value.archived &&
+    !isPublisher.value &&
+    pack.value.id === props.packageId &&
     !pack.value.defaultVersionId &&
     !versions.value.some((v) =>
       [
@@ -469,7 +472,8 @@ const canDeletePackage = computed(
         'withdrawn',
       ].includes(v.state),
     ) &&
-    (isPublisher.value || (isOwner.value && can('resource.packages.upload'))),
+    isOwner.value &&
+    can('resource.packages.upload'),
 );
 const canArchivePackage = computed(
   () => !!pack.value && !pack.value.archived && isPublisher.value,
@@ -598,6 +602,7 @@ async function confirmDeletePackage() {
   if (!p || !etag || lifecycleBusy.value) return;
   const key = catalogKey();
   await runLifecycle(async () => {
+    if (!canDeletePackage.value || pack.value?.id !== p.id) return;
     await api.deletePackage(p.id, etag, key);
     if (!alive) return;
     deletePkgOpen.value = false;
@@ -916,6 +921,7 @@ function dshRange(v: CatalogVersion) {
 watch(
   () => [props.packageId, props.kind] as const,
   async () => {
+    deletePkgOpen.value = false;
     selected.value = undefined;
     versions.value = [];
     history.value = [];
@@ -991,8 +997,15 @@ onBeforeUnmount(() => {
             >
               {{ t('editPackage') }}
             </ElButton>
+            <ResourcePurge
+              v-if="isPublisher && pack.id === packageId && pack.kind === kind"
+              :key="packageId"
+              :pack="pack"
+              :disabled="cleanup.locked"
+              @deleted="router.replace(catalogPath)"
+            />
             <ElButton
-              v-if="canDeletePackage"
+              v-else-if="canDeletePackage"
               type="danger"
               plain
               data-testid="detail-delete-package"
@@ -1114,8 +1127,15 @@ onBeforeUnmount(() => {
             >
               {{ t('editPackage') }}
             </ElButton>
+            <ResourcePurge
+              v-if="isPublisher && pack.id === packageId && pack.kind === kind"
+              :key="packageId"
+              :pack="pack"
+              :disabled="cleanup.locked"
+              @deleted="router.replace(catalogPath)"
+            />
             <ElButton
-              v-if="canDeletePackage"
+              v-else-if="canDeletePackage"
               type="danger"
               plain
               data-testid="detail-delete-package"
