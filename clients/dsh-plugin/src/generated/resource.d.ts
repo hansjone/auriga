@@ -726,6 +726,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/resource/v1/admin/catalog/taxonomy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Read tenant categories, tag aliases and visible market packages. Review or publish permission required. */
+    get: operations['UnifiedGetTaxonomy'];
+    put?: never;
+    /** @description Maintain tenant categories and tags or assign categories to packages atomically. Does not edit signed manifests. */
+    post: operations['UnifiedUpdateTaxonomy'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/resource/v1/admin/catalog/published': {
     parameters: {
       query?: never;
@@ -1694,8 +1712,75 @@ export interface components {
       visibility: 'tenant' | 'members' | 'groups';
       groupIds?: string[];
     };
+    CatalogCategory: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+    };
+    CatalogCategoryOption: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+      /** Format: int64 */
+      count: number;
+    };
+    CatalogManagedCategory: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+      sort: number;
+      enabled: boolean;
+    };
+    CatalogManagedTag: {
+      id: string;
+      zh: string;
+      en: string;
+      aliases: string[];
+    };
+    CatalogManagedPackage: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** @enum {string} */
+      kind: 'plugin' | 'skill';
+      categoryIds: string[];
+      localizedTags: {
+        en: string[];
+        'zh-CN': string[];
+      };
+    };
+    UnifiedTaxonomy: {
+      /** Format: int64 */
+      revision: number;
+      categories: components['schemas']['CatalogManagedCategory'][];
+      tags: components['schemas']['CatalogManagedTag'][];
+      packages: components['schemas']['CatalogManagedPackage'][];
+    };
+    /** @description saveCategory requires zh, en, icon, sort, enabled. saveTag requires zh, en, aliases. Omit id to create. mergeCategory and mergeTag require id and targetId. assign replaces categories for every selected package with one primary and optionally one distinct secondary category. */
+    UnifiedTaxonomyInput: {
+      /** @enum {string} */
+      action:
+        'saveCategory' | 'mergeCategory' | 'saveTag' | 'mergeTag' | 'assign';
+      id?: string;
+      zh?: string;
+      en?: string;
+      icon?: string;
+      sort?: number;
+      enabled?: boolean;
+      aliases?: string[];
+      targetId?: string;
+      categoryIds?: string[];
+      packageIds?: string[];
+    };
     /** @description Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level. */
     UnifiedPackage: {
+      /** @description Search-only aliases of the package's visible tags for cursor clients opting in to categories. */
+      tagAliases?: string[];
+      /** @description Primary category first. Catalog metadata independent of signed versions. */
+      categories?: components['schemas']['CatalogCategory'][];
       market?: {
         /** Format: uuid */
         authorId: string;
@@ -1822,11 +1907,13 @@ export interface components {
       changeNotes?: string;
     };
     UnifiedPackagePage: {
+      /** @description Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID. */
+      categoryOptions?: components['schemas']['CatalogCategoryOption'][];
       items: components['schemas']['UnifiedPackage'][];
       nextCursor?: string;
       /** @description Total matching packages when page mode is used. */
       total?: number;
-      /** @description Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag. */
+      /** @description Distinct selectable tags across all visible pages of the selected kind and category in page mode, independent of search and the active tag. */
       tagOptions?: {
         en: string[];
         'zh-CN': string[];
@@ -1855,6 +1942,8 @@ export interface components {
     } & (unknown & unknown & unknown);
     /** @description Decision binds exact versionRevision and raw manifest digest. Author cannot review/publish. Required role is server-authorized; publication counts distinct qualified non-author identities. */
     UnifiedReviewDecision: {
+      /** @description On approval only. Omission keeps existing assignments. */
+      categoryIds?: string[];
       /** @enum {string} */
       decision: 'approve' | 'reject';
       reason: string;
@@ -1890,6 +1979,7 @@ export interface components {
     };
     /** @description Review identity and immutable decision history for the exact version revision. Version contains kind and server risk/quorum. Failed author/qualification/quorum checks cannot approve/publish. */
     UnifiedReview: {
+      categoryIds?: string[];
       /** Format: uuid */
       reviewId: string;
       /** Format: uuid */
@@ -7614,17 +7704,21 @@ export interface operations {
         page?: number;
         /** @description Case-insensitive substring match on name, description, author, department, or tags. Only with page. */
         search?: string;
+        /** @description Filter by primary or secondary category before pagination. */
+        category?: string;
         /** @description Match a complete resource tag before pagination. Only with page. */
         tag?: string;
         /** @description Language of an exact tag filter. With no language, either translation may match. Legacy tags match in both languages. */
         tagLocale?: 'en' | 'zh-CN';
-        /** @description Market sort in page mode. By default, more stars rank first, then more downloads, then descending package ID. */
+        /** @description Market sort in page mode. By default, more downloads rank first, then more stars, then descending package ID. */
         sort?:
           | 'publishedAt'
           | 'installationCount'
           | 'downloadCount'
           | 'starCount'
           | 'name';
+        /** @description Opt in to package categories and visible category counts. Filtering by category also opts in. Omit for clients that validate the older response shape. */
+        includeCategories?: boolean;
         /** @description Opt in to downloadCount in market summaries. Omit for clients that validate the older response shape. */
         includeDownloadCount?: boolean;
         /** @description When true, include archived packages in catalog results. Defaults to false. */
@@ -8891,6 +8985,239 @@ export interface operations {
         };
       };
       /** @description common.conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.rate_limited */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.internal */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 未知失败使用脱敏common.internal；具体错误与HTTP/gRPC映射见catalog/m3.json。 */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  UnifiedGetTaxonomy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Tenant market taxonomy snapshot */
+      200: {
+        headers: {
+          /** @description Current revision ETag for the next conditional request. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UnifiedTaxonomy'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.rate_limited */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.internal */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 未知失败使用脱敏common.internal；具体错误与HTTP/gRPC映射见catalog/m3.json。 */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  UnifiedUpdateTaxonomy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Required idempotency key bound to the complete request fingerprint. */
+        'Idempotency-Key': string;
+        /** @description Current resource ETag; initial creation uses "0". Stale or absent preconditions reject the mutation. */
+        'If-Match': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UnifiedTaxonomyInput'];
+      };
+    };
+    responses: {
+      /** @description Tenant market taxonomy snapshot */
+      200: {
+        headers: {
+          /** @description Current revision ETag for the next conditional request. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UnifiedTaxonomy'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description resource.state_conflict */
       409: {
         headers: {
           [name: string]: unknown;

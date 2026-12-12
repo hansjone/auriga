@@ -2012,6 +2012,7 @@ export interface components {
       kind?: 'plugin' | 'skill' | 'tool';
       page?: number;
       search?: string;
+      category?: string;
       tag?: string;
       /** @enum {string} */
       tagLocale?: 'en' | 'zh-CN';
@@ -2022,6 +2023,8 @@ export interface components {
         | 'downloadCount'
         | 'starCount'
         | 'name';
+      /** @default false */
+      includeCategories: boolean;
       /** @default false */
       includeDownloadCount: boolean;
       /** @default false */
@@ -2927,6 +2930,20 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_MemberInstallation'];
     };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+      /** Format: int64 */
+      count: number;
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+    };
     /** @enum {string} */
     ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os:
       'any' | 'linux' | 'windows';
@@ -2952,6 +2969,10 @@ export interface components {
     };
     /** @description Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage: {
+      /** @description Search-only aliases of the package's visible tags for cursor clients opting in to categories. */
+      tagAliases?: string[];
+      /** @description Primary category first. Catalog metadata independent of signed versions. */
+      categories?: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory'][];
       market?: {
         /** Format: uuid */
         authorId: string;
@@ -3027,11 +3048,13 @@ export interface components {
       archivedAt?: string | null;
     };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePage: {
+      /** @description Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID. */
+      categoryOptions?: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption'][];
       items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'][];
       nextCursor?: string;
       /** @description Total matching packages when page mode is used. */
       total?: number;
-      /** @description Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag. */
+      /** @description Distinct selectable tags across all visible pages of the selected kind and category in page mode, independent of search and the active tag. */
       tagOptions?: {
         en: string[];
         'zh-CN': string[];
@@ -3454,6 +3477,7 @@ export interface components {
     };
     /** @description Review identity and immutable decision history for the exact version revision. Version contains kind and server risk/quorum. Failed author/qualification/quorum checks cannot approve/publish. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview: {
+      categoryIds?: string[];
       /** Format: uuid */
       reviewId: string;
       /** Format: uuid */

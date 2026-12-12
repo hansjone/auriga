@@ -50,35 +50,81 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 
 插件和 Skill 的首次上传及版本更新均使用资源根目录的 `auriga-resource.json`。以下字段写在同一个 JSON 对象中。
 
-### 市场标签词表
+### 市场标签词库
 
-先按资源实际解决的问题选 **1 个主分类**，放在两种语言的首位。只有另一个用途确实独立时才加第二分类。可再加能帮助检索的具体能力或工具，通常总共 2–3 个，每种语言最多 5 个。中英标签逐项对应且顺序一致。英文使用小写，以短横线连接多词，中文复用下表的简短称呼。
+只根据资源实际提供的功能，从下表直接复制中英词对。通常选 2–3 个，单一功能选 1 个即可，每种语言最多 5 个。两种语言逐项对应、顺序一致。无需查询市场或向用户索取标签。
 
-| 中文        | English         | 适用资源                           |
-| ----------- | --------------- | ---------------------------------- |
-| 研发        | `development`   | 编码、架构、测试、代码审查、构建   |
-| 运维        | `operations`    | 部署、监控、日志、排障             |
-| 网络        | `networking`    | 网络设备、流量分析、连通性         |
-| 安全        | `security`      | 权限、合规检查、风险分析           |
-| 数据分析    | `data-analysis` | 查询、指标、表格计算、报表分析     |
-| 文档办公    | `documentation` | 文档、知识库、写作、会议材料       |
-| 设计可视化  | `visualization` | 图表、绘图、界面设计、视觉表达     |
-| 协作        | `collaboration` | 消息、任务、通讯录、团队沟通       |
-| 自动化      | `automation`    | 定时任务、批处理、跨系统工作流     |
-| 检索        | `search`        | 搜索、资料收集、信息聚合           |
-| AI 与智能体 | `ai-agents`     | 模型、提示词、Agent 编排与运行支撑 |
+- 先选用户会搜索的具体功能。制作 PPT 用“演示文稿”，不要再重复写 PPT、PPTX 或 PowerPoint。换肤用“主题”，联网搜索用“联网”和“搜索”。
+- 同义词只保留一个。勿填作者、部门、版本、运行平台、资源类型或“必装”等宣传词。升级时保留仍准确的词对，删除已失效的词。
+- 确实没有适用词时，补一个简短的中文功能名与小写英文标识，多词用短横线连接，每项不超过 32 字符。只写入原有的 `localizedTags`，无需额外文件或调用。
 
-能查看市场时，先参考同类资源的标签。已有同义标签时复用规范写法，例如统一用 `architecture`／架构、`diagram`／图示、`troubleshooting`／排障。确需增加细分标签时，给出简短、准确的中英文对应词。资源类型已有独立筛选，勿填 `agent-skill`、`skill`、`plugin`。勿将作者、部门、版本号、同义词或“效率”“必装”等描述当成标签。版本升级重新核对旧标签，按本词表统一整理。
+| 中文       | English               |
+| ---------- | --------------------- |
+| 演示文稿   | `presentation`        |
+| 电子表格   | `spreadsheet`         |
+| 主题       | `theme`               |
+| 搜索       | `search`              |
+| 图示       | `diagram`             |
+| 排障       | `troubleshooting`     |
+| 架构       | `architecture`        |
+| 自动化     | `automation`          |
+| 上下文     | `context`             |
+| 验收       | `verification`        |
+| 壁纸       | `wallpaper`           |
+| 绘图       | `drawing`             |
+| 画布       | `canvas`              |
+| 视频       | `video`               |
+| 重试       | `retry`               |
+| 电脑操控   | `computer-use`        |
+| 自动继续   | `auto-continue`       |
+| 代码审查   | `code-review`         |
+| 测试       | `testing`             |
+| 构建       | `build`               |
+| 调试       | `debugging`           |
+| 部署       | `deployment`          |
+| 监控       | `monitoring`          |
+| 日志分析   | `log-analysis`        |
+| 网络诊断   | `network-diagnostics` |
+| 权限管理   | `permissions`         |
+| 合规检查   | `compliance`          |
+| 数据查询   | `query`               |
+| 数据清洗   | `data-cleaning`       |
+| 报表       | `reporting`           |
+| 图表       | `chart`               |
+| 文档转换   | `document-conversion` |
+| 文字识别   | `ocr`                 |
+| 写作       | `writing`             |
+| 翻译       | `translation`         |
+| 摘要       | `summary`             |
+| 笔记       | `notes`               |
+| 知识库     | `knowledge-base`      |
+| 记忆       | `memory`              |
+| 联网       | `web`                 |
+| 资料调研   | `research`            |
+| 消息       | `messaging`           |
+| 邮件       | `email`               |
+| 会议纪要   | `meeting-notes`       |
+| 任务管理   | `task-management`     |
+| 定时任务   | `scheduling`          |
+| 批处理     | `batch`               |
+| 工作流     | `workflow`            |
+| 提示词     | `prompts`             |
+| 模型管理   | `models`              |
+| 智能体编排 | `agent-orchestration` |
+| 图片处理   | `image-processing`    |
+| PDF        | `pdf`                 |
+
+例如，分析日志并定位故障的资源可以这样写：
 
 ```json
 {
   "localizedTags": {
-    "en": ["operations", "troubleshooting"],
-    "zh-CN": ["运维", "排障"]
+    "en": ["log-analysis", "troubleshooting"],
+    "zh-CN": ["日志分析", "排障"]
   },
   "usage": {
-    "en": "Ask the assistant to run the operations check.",
-    "zh-CN": "请助手执行运维检查。"
+    "en": "Attach a log file and ask the assistant to locate the first error.",
+    "zh-CN": "附上日志文件，请助手定位首个错误。"
   }
 }
 ```

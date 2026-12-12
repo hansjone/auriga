@@ -22,6 +22,7 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedRevi
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview Review identity and immutable decision history for the exact version revision. Version contains kind and server risk/quorum. Failed author/qualification/quorum checks cannot approve/publish.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview struct {
+	CategoryIds                []string                                                           `json:"categoryIds,omitempty"`
 	ReviewId                   string                                                             `json:"reviewId"`
 	AuthorId                   string                                                             `json:"authorId"`
 	AuthorName                 *string                                                            `json:"authorName,omitempty"`
@@ -59,6 +60,38 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview(reviewId stri
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedReviewWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview{}
 	return &this
+}
+
+// GetCategoryIds returns the CategoryIds field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview) GetCategoryIds() []string {
+	if o == nil || IsNil(o.CategoryIds) {
+		var ret []string
+		return ret
+	}
+	return o.CategoryIds
+}
+
+// GetCategoryIdsOk returns a tuple with the CategoryIds field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview) GetCategoryIdsOk() ([]string, bool) {
+	if o == nil || IsNil(o.CategoryIds) {
+		return nil, false
+	}
+	return o.CategoryIds, true
+}
+
+// HasCategoryIds returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview) HasCategoryIds() bool {
+	if o != nil && !IsNil(o.CategoryIds) {
+		return true
+	}
+
+	return false
+}
+
+// SetCategoryIds gets a reference to the given []string and assigns it to the CategoryIds field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview) SetCategoryIds(v []string) {
+	o.CategoryIds = v
 }
 
 // GetReviewId returns the ReviewId field value
@@ -407,6 +440,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview) MarshalJSON(
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedReview) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.CategoryIds) {
+		toSerialize["categoryIds"] = o.CategoryIds
+	}
 	toSerialize["reviewId"] = o.ReviewId
 	toSerialize["authorId"] = o.AuthorId
 	if !IsNil(o.AuthorName) {

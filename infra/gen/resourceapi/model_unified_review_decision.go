@@ -21,10 +21,12 @@ var _ MappedNullable = &UnifiedReviewDecision{}
 
 // UnifiedReviewDecision Decision binds exact versionRevision and raw manifest digest. Author cannot review/publish. Required role is server-authorized; publication counts distinct qualified non-author identities.
 type UnifiedReviewDecision struct {
-	Decision        string `json:"decision"`
-	Reason          string `json:"reason"`
-	VersionRevision int64  `json:"versionRevision"`
-	Digest          string `json:"digest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
+	// On approval only. Omission keeps existing assignments.
+	CategoryIds     []string `json:"categoryIds,omitempty"`
+	Decision        string   `json:"decision"`
+	Reason          string   `json:"reason"`
+	VersionRevision int64    `json:"versionRevision"`
+	Digest          string   `json:"digest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
 	// Claimed review duty; server must verify the authenticated reviewer qualification. Identity is never supplied by this body.
 	Role string `json:"role"`
 	// Optional raise-only risk proposal. Server rejects lower than current/floor; an accepted change invalidates prior decisions and requires review of the new revision.
@@ -53,6 +55,38 @@ func NewUnifiedReviewDecision(decision string, reason string, versionRevision in
 func NewUnifiedReviewDecisionWithDefaults() *UnifiedReviewDecision {
 	this := UnifiedReviewDecision{}
 	return &this
+}
+
+// GetCategoryIds returns the CategoryIds field value if set, zero value otherwise.
+func (o *UnifiedReviewDecision) GetCategoryIds() []string {
+	if o == nil || IsNil(o.CategoryIds) {
+		var ret []string
+		return ret
+	}
+	return o.CategoryIds
+}
+
+// GetCategoryIdsOk returns a tuple with the CategoryIds field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedReviewDecision) GetCategoryIdsOk() ([]string, bool) {
+	if o == nil || IsNil(o.CategoryIds) {
+		return nil, false
+	}
+	return o.CategoryIds, true
+}
+
+// HasCategoryIds returns a boolean if a field has been set.
+func (o *UnifiedReviewDecision) HasCategoryIds() bool {
+	if o != nil && !IsNil(o.CategoryIds) {
+		return true
+	}
+
+	return false
+}
+
+// SetCategoryIds gets a reference to the given []string and assigns it to the CategoryIds field.
+func (o *UnifiedReviewDecision) SetCategoryIds(v []string) {
+	o.CategoryIds = v
 }
 
 // GetDecision returns the Decision field value
@@ -217,6 +251,9 @@ func (o UnifiedReviewDecision) MarshalJSON() ([]byte, error) {
 
 func (o UnifiedReviewDecision) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.CategoryIds) {
+		toSerialize["categoryIds"] = o.CategoryIds
+	}
 	toSerialize["decision"] = o.Decision
 	toSerialize["reason"] = o.Reason
 	toSerialize["versionRevision"] = o.VersionRevision

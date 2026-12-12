@@ -21,6 +21,10 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage struct {
+	// Search-only aliases of the package's visible tags for cursor clients opting in to categories.
+	TagAliases []string `json:"tagAliases,omitempty"`
+	// Primary category first. Catalog metadata independent of signed versions.
+	Categories       []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory            `json:"categories,omitempty"`
 	Market           *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket        `json:"market,omitempty"`
 	Id               string                                                                    `json:"id"`
 	TenantId         string                                                                    `json:"tenantId"`
@@ -71,6 +75,70 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage(id string, t
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage{}
 	return &this
+}
+
+// GetTagAliases returns the TagAliases field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetTagAliases() []string {
+	if o == nil || IsNil(o.TagAliases) {
+		var ret []string
+		return ret
+	}
+	return o.TagAliases
+}
+
+// GetTagAliasesOk returns a tuple with the TagAliases field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetTagAliasesOk() ([]string, bool) {
+	if o == nil || IsNil(o.TagAliases) {
+		return nil, false
+	}
+	return o.TagAliases, true
+}
+
+// HasTagAliases returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasTagAliases() bool {
+	if o != nil && !IsNil(o.TagAliases) {
+		return true
+	}
+
+	return false
+}
+
+// SetTagAliases gets a reference to the given []string and assigns it to the TagAliases field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetTagAliases(v []string) {
+	o.TagAliases = v
+}
+
+// GetCategories returns the Categories field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetCategories() []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory {
+	if o == nil || IsNil(o.Categories) {
+		var ret []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory
+		return ret
+	}
+	return o.Categories
+}
+
+// GetCategoriesOk returns a tuple with the Categories field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetCategoriesOk() ([]ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory, bool) {
+	if o == nil || IsNil(o.Categories) {
+		return nil, false
+	}
+	return o.Categories, true
+}
+
+// HasCategories returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasCategories() bool {
+	if o != nil && !IsNil(o.Categories) {
+		return true
+	}
+
+	return false
+}
+
+// SetCategories gets a reference to the given []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory and assigns it to the Categories field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetCategories(v []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory) {
+	o.Categories = v
 }
 
 // GetMarket returns the Market field value if set, zero value otherwise.
@@ -552,6 +620,12 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) MarshalJSON
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.TagAliases) {
+		toSerialize["tagAliases"] = o.TagAliases
+	}
+	if !IsNil(o.Categories) {
+		toSerialize["categories"] = o.Categories
+	}
 	if !IsNil(o.Market) {
 		toSerialize["market"] = o.Market
 	}
@@ -634,6 +708,8 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) UnmarshalJ
 	additionalProperties := make(map[string]interface{})
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "tagAliases")
+		delete(additionalProperties, "categories")
 		delete(additionalProperties, "market")
 		delete(additionalProperties, "id")
 		delete(additionalProperties, "tenantId")
