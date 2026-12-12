@@ -98,9 +98,11 @@ export function createUacRoutes({
       return json(res, 400, { code: 'common.validation_failed' });
     }
     const keys = Object.keys(input ?? {}).join(',');
-    const needsId = action === 'poll' || action === 'cancel';
     const automatic =
-      action === 'start' && keys === 'automatic' && input.automatic === true;
+      (action === 'start' || action === 'cancel') &&
+      keys === 'automatic' &&
+      input.automatic === true;
+    const needsId = action === 'poll' || (action === 'cancel' && !automatic);
     if (
       !input ||
       typeof input !== 'object' ||
@@ -114,6 +116,7 @@ export function createUacRoutes({
     try {
       if (action === 'start') await current.start(automatic);
       else if (action === 'poll') await current.poll(input.id);
+      else if (action === 'cancel' && automatic) current.cancelStartup();
       else if (action === 'cancel') await current.cancel(input.id);
       else await current.logout();
       return json(res, 200, view(current.status()));

@@ -1560,6 +1560,37 @@ test('local UAC routes: native auth, same-origin, CSRF and platform association'
     ).status,
     400,
   );
+  const ownerHeaders = { ...write, 'x-auriga-csrf': first.csrf };
+  const { payload: pending } = await call(
+    'POST',
+    '/auriga/uac/start',
+    { automatic: true },
+    ownerHeaders,
+  );
+  assert.equal(pending.challenge.state, 'waiting');
+  for (const bad of [
+    {},
+    { automatic: false },
+    { automatic: true, id: pending.challenge.id },
+  ]) {
+    assert.equal(
+      (await call('POST', '/auriga/uac/cancel', bad, ownerHeaders)).status,
+      400,
+    );
+  }
+  assert.equal(
+    (await call('POST', '/auriga/uac/cancel', { automatic: true }, write))
+      .status,
+    403,
+  );
+  const suppression = await call(
+    'POST',
+    '/auriga/uac/cancel',
+    { automatic: true },
+    ownerHeaders,
+  );
+  assert.equal(suppression.status, 200);
+  assert.equal(suppression.payload.challenge.id, pending.challenge.id);
   await loginFlow(env);
   platform = 'a1001';
   assert.equal(

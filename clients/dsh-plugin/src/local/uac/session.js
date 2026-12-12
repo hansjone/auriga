@@ -943,13 +943,20 @@ export function createLocalUacIdentity(options) {
     return status();
   }
 
+  // Used when the user skips or switches methods before a QR response.
+  // No challenge ID means no authority to discard an existing challenge.
+  function cancelStartup() {
+    if (closed || session) return;
+    stopStartupRetries();
+    startupSsoObsolete = true;
+  }
+
   /** @param {string} id */
   async function cancel(id) {
     await ready;
     return mutate(() => {
       if (closed || challenge?.id !== id) throw failure('not_found');
-      stopStartupRetries();
-      startupSsoObsolete = true;
+      cancelStartup();
       if (!terminal(challenge.state)) settle(challenge, 'cancelled');
       challenge = undefined;
       return status();
@@ -1009,6 +1016,7 @@ export function createLocalUacIdentity(options) {
     start,
     poll,
     cancel,
+    cancelStartup,
     logout,
     async close() {
       closed = true;
