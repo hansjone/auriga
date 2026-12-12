@@ -32,11 +32,18 @@ func submitDeviceVerifier(client iam.DeviceAccessServiceClient) verifySubmitDevi
 		tenant, _ := claims["tid"].(string)
 		device, _ := claims["did"].(string)
 		account, _ := claims["sub"].(string)
+		_, system := claims["systemEndpoint"]
+		if system {
+			if _, mixed := claims["did"]; mixed || claims["ptyp"] != "service_account" || claims["ctx"] != "service" || claims["scope"] != "auriga.system.network" {
+				return nil, errUnauthorized
+			}
+			device, _ = claims["systemEndpoint"].(string)
+		}
 		if !uuidID.MatchString(tenant) || !uuidID.MatchString(device) || !uuidID.MatchString(account) {
 			return nil, errUnauthorized
 		}
 		ctx = team.WithActor(ctx, &collab.Actor{TenantId: tenant})
-		v, err := client.VerifyDeviceAccess(ctx, &iam.VerifyDeviceAccessRequest{AccessToken: raw})
+		v, err := client.VerifyDeviceAccess(ctx, &iam.VerifyDeviceAccessRequest{AccessToken: raw, NetworkSubmit: system})
 		if err != nil {
 			return nil, err
 		}

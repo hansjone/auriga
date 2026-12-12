@@ -135,6 +135,33 @@ public final class NodeSessions implements AutoCloseable {
         try {
           if (!request.hasBinding() || !request.getUnknownFields().asMap().isEmpty())
             throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+          if (request.getAcquireLease()) {
+            var lease =
+                currentTaskCall(
+                        null,
+                        null,
+                        session ->
+                            sharedRuntime.acquireSystemNetworkLease(
+                                session.node,
+                                request.getBinding(),
+                                request.getDirectoryProfileMap(),
+                                request.getConfirmBootstrap()))
+                    .get();
+            output.onNext(
+                ReserveSystemNetworkAddressResponse.newBuilder()
+                    .setRealm(lease.address().realm())
+                    .setNode(lease.address().node())
+                    .setRole(lease.address().role())
+                    .setAccessToken(lease.token())
+                    .setEndpointId(lease.endpoint().toString())
+                    .setRuntimeSession(lease.session().toString())
+                    .setPlatformOrigin(lease.origin())
+                    .setExpiresAt(lease.expiresAt())
+                    .setBootstrapId(lease.bootstrapId())
+                    .build());
+            output.onCompleted();
+            return;
+          }
           var address =
               currentTaskCall(
                   null,

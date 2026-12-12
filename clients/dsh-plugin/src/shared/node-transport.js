@@ -11,6 +11,7 @@ const operations = new Set([
   'lookup',
   'resourceSnapshot',
   'reserveSystemNetworkAddress',
+  'acquireSystemNetworkLease',
   'beginTask',
   'issueCapability',
   'finishTask',

@@ -77,6 +77,51 @@ test('directory page, cursor and display fields have hard bounds', () => {
   );
 });
 
+test('directory grants longer names and system profile fields only to headquarters', () => {
+  const shellSchema = JSON.parse(
+    readFileSync(
+      new URL('../plugin/shell-business.schema.json', import.meta.url),
+      'utf8',
+    ),
+  ).$defs.ShellAuthnetwork_system_directory_schema_json;
+  for (const check of [validate, ajv.compile(shellSchema)]) {
+    const accepts = (item) => check({ items: [item] });
+    const ordinary = { ...entry(), displayName: '总'.repeat(64) };
+    const system = {
+      ...entry(),
+      role: 'headquarters',
+      displayName: '总'.repeat(120),
+    };
+    assert.equal(accepts(ordinary), true);
+    assert.equal(
+      accepts({ ...ordinary, displayName: ordinary.displayName + '部' }),
+      false,
+    );
+    assert.equal(accepts(system), true);
+    assert.equal(
+      accepts({ ...system, displayName: system.displayName + '部' }),
+      false,
+    );
+    for (const role of ['user', 'Headquarters', 'device', '', null])
+      assert.equal(accepts({ ...ordinary, role }), false);
+    const fields = {
+      publicId: 80,
+      department: 120,
+      clientLabel: 80,
+      description: 480,
+    };
+    const card = { ...system, profileVersion: '1' };
+    for (const [key, limit] of Object.entries(fields)) {
+      card[key] = 'x'.repeat(limit);
+      assert.equal(accepts({ ...card, [key]: card[key] + 'x' }), false);
+      assert.equal(accepts({ ...ordinary, [key]: 'x' }), false);
+    }
+    assert.equal(accepts(card), true);
+    assert.equal(accepts({ ...card, profileVersion: '0' }), false);
+    assert.equal(accepts({ ...ordinary, profileVersion: '1' }), false);
+  }
+});
+
 test('directory explicitly distinguishes unknown from observed presence', () => {
   assert.equal(
     validate({

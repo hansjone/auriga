@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/hansjone/auriga/infra/agent/internal/renderer"
@@ -53,6 +55,38 @@ type dedicatedLaunchState struct {
 	Candidate                                                              agentstate.ReleaseCandidate
 	AttemptID, IntentDigest, RestartedIntentDigest, PreviousHost, Phase    string
 	ContainerID, Meta, Output, Cache, ProfileDigest, ConfigDigest, ImageID string
+}
+
+// The public proxy cannot route to installation-private platform names. Mirror
+// only the aliases actually attached to the trusted Edge on this Docker network.
+// In particular Network.Allow and Profile.Env are not authority for this list.
+func (d *Docker) dedicatedProxyEnv(full *nodev1.InstanceSpec) map[string]string {
+	proxy := full.GetNetwork().GetEgressProxy()
+	if d.EgressContainer == "" || proxy != "http://"+egressHost+":3128" {
+		return nil
+	}
+	aliases := append([]string{"localhost", "127.0.0.1", "::1"}, d.edgeAliases()...)
+	return map[string]string{"HTTP_PROXY": proxy, "HTTPS_PROXY": proxy, "NO_PROXY": strings.Join(aliases, ",")}
+}
+
+// Docker environment is immutable for a container. Older hosts had loopback
+// exclusions only, so their verified process must drain and relaunch once.
+func dedicatedProxyCurrent(actual map[string]any, expected map[string]string) bool {
+	config, _ := actual["Config"].(map[string]any)
+	entries, _ := config["Env"].([]any)
+	seen := map[string]string{}
+	for _, raw := range entries {
+		line, _ := raw.(string)
+		key, value, ok := strings.Cut(line, "=")
+		switch key {
+		case "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+			if _, exists := seen[key]; !ok || exists {
+				return false
+			}
+			seen[key] = value
+		}
+	}
+	return maps.Equal(seen, expected)
 }
 
 const pendingDedicatedHostTrust = "dedicated-host.next.json"
@@ -138,6 +172,7 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 			return fmt.Errorf("dedicated Host message trust base changed")
 		}
 	}
+	proxyEnv := m.Driver.dedicatedProxyEnv(full)
 	if previous.Binding != nil {
 		if !proto.Equal(previous.Binding, b) || previous.Phase != "running" || record == nil || record.ContainerID != previous.ContainerID {
 			return fmt.Errorf("dedicated previous execution/preparation unconfirmed")
@@ -155,7 +190,11 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 		if err = unifiedRead(file, &saved); err != nil || saved.Container != record.ContainerID || saved.PID != process.pid || !saved.StartedAt.Equal(process.startedAt) {
 			return fmt.Errorf("dedicated process lifetime changed")
 		}
-		if restart == nil && trust == nil && !newRelease {
+		_, caCurrent, err := renderer.DedicatedCA(previous.Meta)
+		if err != nil {
+			return err
+		}
+		if restart == nil && trust == nil && !newRelease && caCurrent && dedicatedProxyCurrent(actual, proxyEnv) {
 			if err = m.writeDedicatedPolicy(previous.Meta, views[0]); err != nil {
 				return err
 			}
@@ -320,11 +359,14 @@ func (m *PersistentPools) ensureDedicated(ctx context.Context, b *nodev1.SharedD
 		}
 		spec := &Spec{Full: full, InstanceID: b.PhysicalInstanceId, Generation: full.Generation, Image: full.Dsh.Image, CPUMillis: full.GetResources().GetCpuMillis(), MemoryMB: full.GetResources().GetMemoryMb(), PIDs: full.GetResources().GetPids(), HostUID: uid, HomeBind: members, MetaBind: meta, ListenPort: port, Pool: container,
 			Env: map[string]string{"AURIGA_MODE": "dedicated", "AURIGA_INSTANCE_ID": b.PhysicalInstanceId, "AURIGA_TENANT_ID": b.TenantId, "HOME": "/home/dsh/.host", "DSH_HOME": "/home/dsh/.host/.dsh", "DSH_TELEMETRY_DISABLED": "1", "DSH_TELEMETRY_MODE": "DISABLED", "COREPACK_ENABLE_NETWORK": "0"}}
-		if proxy := full.GetNetwork().GetEgressProxy(); m.Driver.EgressContainer != "" && proxy == "http://"+egressHost+":3128" {
-			spec.Env["HTTP_PROXY"] = proxy
-			spec.Env["HTTPS_PROXY"] = proxy
-			spec.Env["NO_PROXY"] = "localhost,127.0.0.1,::1"
+		ca, caCurrent, err := renderer.DedicatedCA(meta)
+		if err != nil || !caCurrent {
+			return fmt.Errorf("dedicated TLS CA projection unavailable or changed")
 		}
+		if ca != "" {
+			spec.Env["NODE_EXTRA_CA_CERTS"] = ca
+		}
+		maps.Copy(spec.Env, proxyEnv)
 		if err = m.Driver.prepareDedicated(active, spec, attempt, output, cache, fence); err != nil {
 			return err
 		}

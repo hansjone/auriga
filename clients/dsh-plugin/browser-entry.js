@@ -14049,6 +14049,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           }
           if ((options?.method ?? 'GET') !== 'GET')
             return fetch(input, options);
+          if (url === localURL('auriga/shell/messaging/snapshot').href) {
+            const state = await dedicatedHost.readStatus(options?.signal);
+            return Response.json({
+              receivePreferenceRevision: state.receivePreferenceRevision,
+            });
+          }
           const shell = url === localURL('auriga/shell/status').href;
           if (!shell && url !== localURL('auriga/settings/state').href)
             return fetch(input, options);
@@ -14063,7 +14069,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 subject: status.subject,
                 displayName: 'Auriga 托管身份',
               },
-              network: { connected: status.messagingReady === true },
+              network: {
+                connected: status.messagingReady === true,
+                role: status.role,
+                systemAddress: status.systemAddress,
+              },
               capabilities: { consent: false },
             });
           return Response.json({
@@ -16685,9 +16695,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           expanded,
           onToggle,
           badges = {},
+          showInbox = true,
         }) {
           const top = aurigaNavRegistry.list('top');
-          const bottom = aurigaNavRegistry.list('bottom');
+          const bottom = aurigaNavRegistry
+            .list('bottom')
+            .filter((item) => showInbox || item.id !== 'inbox');
           const items = [...top, ...bottom];
           const focusNav = (event, index) => {
             const next = {
@@ -16772,6 +16785,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           onTabChange,
           expanded,
           onToggleExpanded,
+          showInbox,
           badges,
           banners,
           children,
@@ -16787,6 +16801,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               onChange: onTabChange,
               expanded,
               onToggle: onToggleExpanded,
+              showInbox,
               badges,
             }),
             h(
@@ -18838,6 +18853,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             local || phase.boot?.mode === 'managed',
           );
           const [uac] = useLocalStatus('auriga/uac/status', 15000, local);
+          // The dedicated per-session panel requires the legacy messaging capability.
+          // A headquarters operator controls node receipt in Network settings instead.
+          const showInbox =
+            !dedicatedHost || boot?.messagingConfigured === true;
+          React.useEffect(() => {
+            if (boot && !showInbox && tab === 'inbox') setTab('settings');
+          }, [boot, showInbox, tab]);
           const nativeDesktop =
             !!dedicatedHost ||
             (phase.boot ? phase.boot.mode !== 'managed' : !!desktop);
@@ -19127,6 +19149,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               expanded: navExpanded,
               onToggleExpanded: toggleNavExpanded,
               badges: { inbox: inboxBadge || undefined },
+              showInbox,
               banners,
             },
             panel(
@@ -19242,47 +19265,48 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     })
                   : platformBlocked(),
             ),
-            panel(
-              'inbox',
-              local
-                ? shell?.loggedIn &&
-                  shell.csrf &&
-                  !shellSignOutFence &&
-                  !desktop?.required &&
-                  catalogGenerationOf(shell.account)
-                  ? h(
-                      'div',
-                      { className: 'auriga-mail-host' },
-                      (shell.statusStale ||
-                        shell.recovering ||
-                        shell.platform !== 'authenticated') &&
-                        platformBlocked(),
-                      h(
+            showInbox &&
+              panel(
+                'inbox',
+                local
+                  ? shell?.loggedIn &&
+                    shell.csrf &&
+                    !shellSignOutFence &&
+                    !desktop?.required &&
+                    catalogGenerationOf(shell.account)
+                    ? h(
                         'div',
-                        {
-                          hidden:
-                            !!shell.statusStale ||
-                            !!shell.recovering ||
-                            shell.platform !== 'authenticated',
-                        },
-                        h(MailHome, {
-                          key: catalogGenerationOf(shell.account),
-                          generation: catalogGenerationOf(shell.account),
-                          shell,
-                          active:
-                            tab === 'inbox' &&
-                            !shell.statusStale &&
-                            !shell.recovering &&
-                            shell.platform === 'authenticated',
-                          onBadge: setInboxBadge,
-                        }),
-                      ),
-                    )
-                  : platformBlocked()
-                : DedicatedInbox
-                  ? h(DedicatedInbox)
-                  : h(ConsentSection),
-            ),
+                        { className: 'auriga-mail-host' },
+                        (shell.statusStale ||
+                          shell.recovering ||
+                          shell.platform !== 'authenticated') &&
+                          platformBlocked(),
+                        h(
+                          'div',
+                          {
+                            hidden:
+                              !!shell.statusStale ||
+                              !!shell.recovering ||
+                              shell.platform !== 'authenticated',
+                          },
+                          h(MailHome, {
+                            key: catalogGenerationOf(shell.account),
+                            generation: catalogGenerationOf(shell.account),
+                            shell,
+                            active:
+                              tab === 'inbox' &&
+                              !shell.statusStale &&
+                              !shell.recovering &&
+                              shell.platform === 'authenticated',
+                            onBadge: setInboxBadge,
+                          }),
+                        ),
+                      )
+                    : platformBlocked()
+                  : DedicatedInbox
+                    ? h(DedicatedInbox)
+                    : h(ConsentSection),
+              ),
             panel(
               'appearance',
               tab === 'appearance' && h(ThemePage, { renderSlot }),

@@ -3872,10 +3872,17 @@ export interface components {
         ownerUserId: string;
         ownerDisplayName: string;
         /** @enum {string} */
+        role?: 'headquarters';
+        /** @enum {string} */
         onlineState?: 'unknown' | 'online' | 'offline';
         /** Format: date-time */
         statusObservedAt?: string | null;
-      } & unknown)[];
+        publicId?: string;
+        department?: string;
+        clientLabel?: string;
+        description?: string;
+        profileVersion?: string;
+      } & (unknown & unknown))[];
       nextCursor?: string;
     };
     ShellAuthOutput_listNetworkSystems: {

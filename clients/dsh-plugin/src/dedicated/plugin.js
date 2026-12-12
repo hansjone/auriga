@@ -33,6 +33,7 @@ import {
   createDedicatedProfileHandler,
 } from './profile.js';
 import { installDedicatedEnvironment } from './task-environment.js';
+import { systemNetwork } from './system-network.js';
 import { createDedicatedHost } from './host.js';
 import { createDedicatedBrowser, dedicatedBrowserAssets } from './browser.js';
 import { createDedicatedNodeBridge } from './node-bridge.js';
@@ -157,10 +158,18 @@ export async function apply(ctx, config) {
     browser,
     downstream,
     messaging,
+    system,
+    startMemberMessaging,
     closed = false,
     networkAddressPending = false,
     reserveNetworkAddress,
     timer;
+  const preferences =
+    typeof ctx.profileContext?.dir === 'string'
+      ? createNetworkPreferences(
+          join(ctx.profileContext.dir, 'auriga-settings'),
+        )
+      : undefined;
   const close = async () => {
     if (closed) return;
     closed = true;
@@ -169,6 +178,7 @@ export async function apply(ctx, config) {
     for (const detach of disposers.reverse()) detach?.();
     await host?.close();
     await messaging?.close();
+    await system?.close();
     await environment?.close();
     downstream?.close();
     runtime?.close();
@@ -194,14 +204,34 @@ export async function apply(ctx, config) {
           const address = await bridge.call('reserveSystemNetworkAddress', {
             binding,
           });
+          if (closed || address?.role !== 'headquarters') return;
           reserveNetworkAddress = undefined;
-          ctx.logger?.info?.(
-            'Auriga dedicated system network address reserved',
+          if (
+            !healthy.operations.includes('acquireSystemNetworkLease') ||
+            !initial.messageTrust ||
+            !preferences
+          ) {
+            ctx.logger?.warn?.(
+              'Auriga dedicated system network installation unavailable',
+            );
+            return;
+          }
+          system = systemNetwork(ctx, {
+            binding,
             address,
-          );
+            bridge,
+            trust: initial.messageTrust,
+            preferences,
+            ports,
+            runtime,
+            resources,
+          });
+          void system.tick();
         } catch (error) {
-          if (error?.code === 'common.not_found')
+          if (!closed && error?.code === 'common.not_found') {
             reserveNetworkAddress = undefined;
+            startMemberMessaging();
+          }
         } finally {
           networkAddressPending = false;
         }
@@ -345,7 +375,9 @@ export async function apply(ctx, config) {
       ports: ports.downstream,
       sdk,
     });
-    if (options.capabilityKeys[messageAudience]) {
+    startMemberMessaging = () => {
+      if (!options.capabilityKeys[messageAudience] || messaging || closed)
+        return;
       messaging = createSharedMessageManager(ctx, { runtime, ports });
       disposers.push(
         installSharedMessageTool(ctx, { settings, send: downstream.send }),
@@ -359,19 +391,20 @@ export async function apply(ctx, config) {
             'Auriga dedicated message receiving is unavailable',
           ),
         );
-    }
+    };
+    if (!reserveNetworkAddress) startMemberMessaging();
     host = createDedicatedHost(ctx, {
       runtime,
       ports,
       binding,
       resources,
-      messaging,
-      networkPreferences:
-        typeof ctx.profileContext?.dir === 'string'
-          ? createNetworkPreferences(
-              join(ctx.profileContext.dir, 'auriga-settings'),
-            )
-          : undefined,
+      get messaging() {
+        return messaging;
+      },
+      get system() {
+        return system;
+      },
+      networkPreferences: preferences,
     });
     browser = createDedicatedBrowser(ctx, {
       host,
@@ -422,6 +455,7 @@ export async function apply(ctx, config) {
     if (reserveNetworkAddress) {
       const retry = setInterval(() => {
         if (reserveNetworkAddress) void reserveNetworkAddress();
+        else if (system) void system.tick();
         else clearInterval(retry);
       }, 5000);
       retry.unref?.();

@@ -61,6 +61,8 @@ message VerifyStandardDeviceAiAccessResponse {
 }
 
 message VerifyDeviceAccessRequest {
+  // Only the network submit handler may accept an independent system endpoint.
+  bool network_submit = 2;
   // Raw external access JWT. Secret: never log, persist or include in errors.
   string access_token = 1;
 }

@@ -185,8 +185,15 @@ type NetworkSystemEntry struct {
 	OnlineState string `protobuf:"bytes,5,opt,name=online_state,json=onlineState,proto3" json:"online_state,omitempty"`
 	// RFC 3339 UTC observation time. Absent for unknown; HTTP serializes null.
 	StatusObservedAt *string `protobuf:"bytes,6,opt,name=status_observed_at,json=statusObservedAt,proto3,oneof" json:"status_observed_at,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Immutable platform projection. Never inferred from device metadata.
+	Role           *string `protobuf:"bytes,7,opt,name=role,proto3,oneof" json:"role,omitempty"`
+	PublicId       *string `protobuf:"bytes,8,opt,name=public_id,json=publicId,proto3,oneof" json:"public_id,omitempty"`
+	Department     *string `protobuf:"bytes,9,opt,name=department,proto3,oneof" json:"department,omitempty"`
+	ClientLabel    *string `protobuf:"bytes,10,opt,name=client_label,json=clientLabel,proto3,oneof" json:"client_label,omitempty"`
+	Description    *string `protobuf:"bytes,11,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	ProfileVersion *string `protobuf:"bytes,12,opt,name=profile_version,json=profileVersion,proto3,oneof" json:"profile_version,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *NetworkSystemEntry) Reset() {
@@ -261,6 +268,48 @@ func (x *NetworkSystemEntry) GetStatusObservedAt() string {
 	return ""
 }
 
+func (x *NetworkSystemEntry) GetRole() string {
+	if x != nil && x.Role != nil {
+		return *x.Role
+	}
+	return ""
+}
+
+func (x *NetworkSystemEntry) GetPublicId() string {
+	if x != nil && x.PublicId != nil {
+		return *x.PublicId
+	}
+	return ""
+}
+
+func (x *NetworkSystemEntry) GetDepartment() string {
+	if x != nil && x.Department != nil {
+		return *x.Department
+	}
+	return ""
+}
+
+func (x *NetworkSystemEntry) GetClientLabel() string {
+	if x != nil && x.ClientLabel != nil {
+		return *x.ClientLabel
+	}
+	return ""
+}
+
+func (x *NetworkSystemEntry) GetDescription() string {
+	if x != nil && x.Description != nil {
+		return *x.Description
+	}
+	return ""
+}
+
+func (x *NetworkSystemEntry) GetProfileVersion() string {
+	if x != nil && x.ProfileVersion != nil {
+		return *x.ProfileVersion
+	}
+	return ""
+}
+
 type ListNetworkSystemsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*NetworkSystemEntry  `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
@@ -324,15 +373,31 @@ const file_auriga_iam_v1_network_directory_proto_rawDesc = "" +
 	"\x04node\x18\x02 \x01(\tR\x04node\"q\n" +
 	"\x1aResolveNetworkNodeResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\x12;\n" +
-	"\x04type\x18\x02 \x01(\x0e2'.auriga.iam.v1.NetworkDirectoryNodeTypeR\x04type\"\x9d\x02\n" +
+	"\x04type\x18\x02 \x01(\x0e2'.auriga.iam.v1.NetworkDirectoryNodeTypeR\x04type\"\xd5\x04\n" +
 	"\x12NetworkSystemEntry\x12%\n" +
 	"\x0esystem_address\x18\x01 \x01(\tR\rsystemAddress\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\"\n" +
 	"\rowner_user_id\x18\x03 \x01(\tR\vownerUserId\x12,\n" +
 	"\x12owner_display_name\x18\x04 \x01(\tR\x10ownerDisplayName\x12!\n" +
 	"\fonline_state\x18\x05 \x01(\tR\vonlineState\x121\n" +
-	"\x12status_observed_at\x18\x06 \x01(\tH\x00R\x10statusObservedAt\x88\x01\x01B\x15\n" +
-	"\x13_status_observed_at\"v\n" +
+	"\x12status_observed_at\x18\x06 \x01(\tH\x00R\x10statusObservedAt\x88\x01\x01\x12\x17\n" +
+	"\x04role\x18\a \x01(\tH\x01R\x04role\x88\x01\x01\x12 \n" +
+	"\tpublic_id\x18\b \x01(\tH\x02R\bpublicId\x88\x01\x01\x12#\n" +
+	"\n" +
+	"department\x18\t \x01(\tH\x03R\n" +
+	"department\x88\x01\x01\x12&\n" +
+	"\fclient_label\x18\n" +
+	" \x01(\tH\x04R\vclientLabel\x88\x01\x01\x12%\n" +
+	"\vdescription\x18\v \x01(\tH\x05R\vdescription\x88\x01\x01\x12,\n" +
+	"\x0fprofile_version\x18\f \x01(\tH\x06R\x0eprofileVersion\x88\x01\x01B\x15\n" +
+	"\x13_status_observed_atB\a\n" +
+	"\x05_roleB\f\n" +
+	"\n" +
+	"_public_idB\r\n" +
+	"\v_departmentB\x0f\n" +
+	"\r_client_labelB\x0e\n" +
+	"\f_descriptionB\x12\n" +
+	"\x10_profile_version\"v\n" +
 	"\x1aListNetworkSystemsResponse\x127\n" +
 	"\x05items\x18\x01 \x03(\v2!.auriga.iam.v1.NetworkSystemEntryR\x05items\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +

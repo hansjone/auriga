@@ -231,6 +231,38 @@ class SharedDshPostgresTest {
           assertThrows(
               auriga.common.error.AurigaException.class,
               () -> headquarters.resolve(subject, state.get().placement(), handle));
+          var placement = state.get().placement();
+          assertEquals(
+              binding, headquarters.resolveNetwork(subject, placement, runtime, node).binding());
+          assertNull(headquarters.resolveNetwork(subject, placement, runtime, UUID.randomUUID()));
+          // Force revoke without changing the placement epoch or revision.
+          store.tx(
+              () ->
+                  store.jdbc.update(
+                      "UPDATE node SET revoked=true WHERE tenant_id=? AND id=?", tenant, node));
+          assertNull(headquarters.resolveNetwork(subject, placement, runtime, node));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  store.tx(
+                      () -> nodeRuntime.acquireSystemNetworkLease(node, binding, Map.of(), "")));
+          // Restore node validity but withdraw pool ownership. Neither condition alone is enough.
+          store.tx(
+              () -> {
+                store.jdbc.update(
+                    "UPDATE node SET revoked=false WHERE tenant_id=? AND id=?", tenant, node);
+                store.jdbc.update(
+                    "DELETE FROM shared_dsh_pool_node WHERE tenant_id=? AND node_id=?",
+                    tenant,
+                    node);
+                return null;
+              });
+          assertNull(headquarters.resolveNetwork(subject, placement, runtime, node));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  store.tx(
+                      () -> nodeRuntime.acquireSystemNetworkLease(node, binding, Map.of(), "")));
         });
   }
 

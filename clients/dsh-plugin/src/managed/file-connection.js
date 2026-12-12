@@ -46,7 +46,7 @@ function readPrivate(file) {
 /** Load the identical fixed executor used by the private broker. No helper or
  * IPC process is started. The source path is for an unpackaged developer tree.
  * @returns {Promise<any>} */
-async function implementation() {
+export async function implementation() {
   const packaged = fileURLToPath(new URL('../../shell-auth/', import.meta.url));
   let base;
   let coreFile;

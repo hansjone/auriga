@@ -1084,10 +1084,16 @@ func (x *ReleaseSharedDshTaskResponse) GetTaskId() string {
 }
 
 type ReserveSystemNetworkAddressRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Binding       *v1.SharedDshBinding   `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only via authenticated NodeControl. Explicit to keep read-only reservations secret-free.
+	Binding      *v1.SharedDshBinding `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
+	AcquireLease bool                 `protobuf:"varint,2,opt,name=acquire_lease,json=acquireLease,proto3" json:"acquire_lease,omitempty"`
+	// Display fields only, validated by IAM. No routing or identity input.
+	DirectoryProfile map[string]string `protobuf:"bytes,3,rep,name=directory_profile,json=directoryProfile,proto3" json:"directory_profile,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Acknowledge only after verified READY and durable first ledger. Single-use, host-bound.
+	ConfirmBootstrap string `protobuf:"bytes,4,opt,name=confirm_bootstrap,json=confirmBootstrap,proto3" json:"confirm_bootstrap,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ReserveSystemNetworkAddressRequest) Reset() {
@@ -1127,11 +1133,40 @@ func (x *ReserveSystemNetworkAddressRequest) GetBinding() *v1.SharedDshBinding {
 	return nil
 }
 
+func (x *ReserveSystemNetworkAddressRequest) GetAcquireLease() bool {
+	if x != nil {
+		return x.AcquireLease
+	}
+	return false
+}
+
+func (x *ReserveSystemNetworkAddressRequest) GetDirectoryProfile() map[string]string {
+	if x != nil {
+		return x.DirectoryProfile
+	}
+	return nil
+}
+
+func (x *ReserveSystemNetworkAddressRequest) GetConfirmBootstrap() string {
+	if x != nil {
+		return x.ConfirmBootstrap
+	}
+	return ""
+}
+
 type ReserveSystemNetworkAddressResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Realm         string                 `protobuf:"bytes,1,opt,name=realm,proto3" json:"realm,omitempty"`
-	Node          string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	Role          string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Realm string                 `protobuf:"bytes,1,opt,name=realm,proto3" json:"realm,omitempty"`
+	Node  string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
+	Role  string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`
+	// Secret short-lived service credential for this placement only. Never log.
+	AccessToken    string `protobuf:"bytes,4,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
+	EndpointId     string `protobuf:"bytes,5,opt,name=endpoint_id,json=endpointId,proto3" json:"endpoint_id,omitempty"`
+	RuntimeSession string `protobuf:"bytes,6,opt,name=runtime_session,json=runtimeSession,proto3" json:"runtime_session,omitempty"`
+	PlatformOrigin string `protobuf:"bytes,7,opt,name=platform_origin,json=platformOrigin,proto3" json:"platform_origin,omitempty"`
+	ExpiresAt      int64  `protobuf:"varint,8,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Present until the host confirms its first durable ledger. Never log.
+	BootstrapId   string `protobuf:"bytes,9,opt,name=bootstrap_id,json=bootstrapId,proto3" json:"bootstrap_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1183,6 +1218,48 @@ func (x *ReserveSystemNetworkAddressResponse) GetNode() string {
 func (x *ReserveSystemNetworkAddressResponse) GetRole() string {
 	if x != nil {
 		return x.Role
+	}
+	return ""
+}
+
+func (x *ReserveSystemNetworkAddressResponse) GetAccessToken() string {
+	if x != nil {
+		return x.AccessToken
+	}
+	return ""
+}
+
+func (x *ReserveSystemNetworkAddressResponse) GetEndpointId() string {
+	if x != nil {
+		return x.EndpointId
+	}
+	return ""
+}
+
+func (x *ReserveSystemNetworkAddressResponse) GetRuntimeSession() string {
+	if x != nil {
+		return x.RuntimeSession
+	}
+	return ""
+}
+
+func (x *ReserveSystemNetworkAddressResponse) GetPlatformOrigin() string {
+	if x != nil {
+		return x.PlatformOrigin
+	}
+	return ""
+}
+
+func (x *ReserveSystemNetworkAddressResponse) GetExpiresAt() int64 {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return 0
+}
+
+func (x *ReserveSystemNetworkAddressResponse) GetBootstrapId() string {
+	if x != nil {
+		return x.BootstrapId
 	}
 	return ""
 }
@@ -1258,13 +1335,27 @@ const file_auriga_workspace_v1_shared_dsh_proto_rawDesc = "" +
 	"\x1cReleaseSharedDshTaskResponse\x12\x16\n" +
 	"\x06fenced\x18\x01 \x01(\bR\x06fenced\x12A\n" +
 	"\abinding\x18\x02 \x01(\v2'.auriga.node.v1.SharedDshSessionBindingR\abinding\x12\x17\n" +
-	"\atask_id\x18\x03 \x01(\tR\x06taskId\"`\n" +
+	"\atask_id\x18\x03 \x01(\tR\x06taskId\"\xf3\x02\n" +
 	"\"ReserveSystemNetworkAddressRequest\x12:\n" +
-	"\abinding\x18\x01 \x01(\v2 .auriga.node.v1.SharedDshBindingR\abinding\"c\n" +
+	"\abinding\x18\x01 \x01(\v2 .auriga.node.v1.SharedDshBindingR\abinding\x12#\n" +
+	"\racquire_lease\x18\x02 \x01(\bR\facquireLease\x12z\n" +
+	"\x11directory_profile\x18\x03 \x03(\v2M.auriga.workspace.v1.ReserveSystemNetworkAddressRequest.DirectoryProfileEntryR\x10directoryProfile\x12+\n" +
+	"\x11confirm_bootstrap\x18\x04 \x01(\tR\x10confirmBootstrap\x1aC\n" +
+	"\x15DirectoryProfileEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbb\x02\n" +
 	"#ReserveSystemNetworkAddressResponse\x12\x14\n" +
 	"\x05realm\x18\x01 \x01(\tR\x05realm\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x12\n" +
-	"\x04role\x18\x03 \x01(\tR\x04role2\x9e\v\n" +
+	"\x04role\x18\x03 \x01(\tR\x04role\x12!\n" +
+	"\faccess_token\x18\x04 \x01(\tR\vaccessToken\x12\x1f\n" +
+	"\vendpoint_id\x18\x05 \x01(\tR\n" +
+	"endpointId\x12'\n" +
+	"\x0fruntime_session\x18\x06 \x01(\tR\x0eruntimeSession\x12'\n" +
+	"\x0fplatform_origin\x18\a \x01(\tR\x0eplatformOrigin\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\b \x01(\x03R\texpiresAt\x12!\n" +
+	"\fbootstrap_id\x18\t \x01(\tR\vbootstrapId2\x9e\v\n" +
 	"\x10SharedDshService\x12o\n" +
 	"\x10GetSharedDshPool\x12,.auriga.workspace.v1.GetSharedDshPoolRequest\x1a-.auriga.workspace.v1.GetSharedDshPoolResponse\x12\x81\x01\n" +
 	"\x16LookupSharedDshSession\x122.auriga.workspace.v1.LookupSharedDshSessionRequest\x1a3.auriga.workspace.v1.LookupSharedDshSessionResponse\x12o\n" +
@@ -1291,7 +1382,7 @@ func file_auriga_workspace_v1_shared_dsh_proto_rawDescGZIP() []byte {
 	return file_auriga_workspace_v1_shared_dsh_proto_rawDescData
 }
 
-var file_auriga_workspace_v1_shared_dsh_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_auriga_workspace_v1_shared_dsh_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_auriga_workspace_v1_shared_dsh_proto_goTypes = []any{
 	(*GetSharedDshPoolRequest)(nil),              // 0: auriga.workspace.v1.GetSharedDshPoolRequest
 	(*GetSharedDshPoolResponse)(nil),             // 1: auriga.workspace.v1.GetSharedDshPoolResponse
@@ -1315,59 +1406,61 @@ var file_auriga_workspace_v1_shared_dsh_proto_goTypes = []any{
 	(*ReleaseSharedDshTaskResponse)(nil),         // 19: auriga.workspace.v1.ReleaseSharedDshTaskResponse
 	(*ReserveSystemNetworkAddressRequest)(nil),   // 20: auriga.workspace.v1.ReserveSystemNetworkAddressRequest
 	(*ReserveSystemNetworkAddressResponse)(nil),  // 21: auriga.workspace.v1.ReserveSystemNetworkAddressResponse
-	(*v1.SharedDshSessionBinding)(nil),           // 22: auriga.node.v1.SharedDshSessionBinding
-	(*v1.SharedDshBinding)(nil),                  // 23: auriga.node.v1.SharedDshBinding
-	(*v1.SharedDshRevocation)(nil),               // 24: auriga.node.v1.SharedDshRevocation
-	(*v1.SharedDshResourceView)(nil),             // 25: auriga.node.v1.SharedDshResourceView
-	(*v11.UnifiedResourceRef)(nil),               // 26: auriga.resource.v1.UnifiedResourceRef
-	(*v11.ResourceRevocationList)(nil),           // 27: auriga.resource.v1.ResourceRevocationList
-	(*v1.SharedDshResourceReport)(nil),           // 28: auriga.node.v1.SharedDshResourceReport
+	nil,                                // 22: auriga.workspace.v1.ReserveSystemNetworkAddressRequest.DirectoryProfileEntry
+	(*v1.SharedDshSessionBinding)(nil), // 23: auriga.node.v1.SharedDshSessionBinding
+	(*v1.SharedDshBinding)(nil),        // 24: auriga.node.v1.SharedDshBinding
+	(*v1.SharedDshRevocation)(nil),     // 25: auriga.node.v1.SharedDshRevocation
+	(*v1.SharedDshResourceView)(nil),   // 26: auriga.node.v1.SharedDshResourceView
+	(*v11.UnifiedResourceRef)(nil),     // 27: auriga.resource.v1.UnifiedResourceRef
+	(*v11.ResourceRevocationList)(nil), // 28: auriga.resource.v1.ResourceRevocationList
+	(*v1.SharedDshResourceReport)(nil), // 29: auriga.node.v1.SharedDshResourceReport
 }
 var file_auriga_workspace_v1_shared_dsh_proto_depIdxs = []int32{
-	22, // 0: auriga.workspace.v1.LookupSharedDshSessionResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	23, // 1: auriga.workspace.v1.ResolveSharedDshResponse.binding:type_name -> auriga.node.v1.SharedDshBinding
-	22, // 2: auriga.workspace.v1.RegisterSharedDshSessionRequest.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	22, // 3: auriga.workspace.v1.RegisterSharedDshSessionResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	24, // 4: auriga.workspace.v1.RevokeSharedDshRequest.revocation:type_name -> auriga.node.v1.SharedDshRevocation
-	23, // 5: auriga.workspace.v1.GetSharedDshResourceViewRequest.binding:type_name -> auriga.node.v1.SharedDshBinding
-	25, // 6: auriga.workspace.v1.GetSharedDshResourceViewResponse.view:type_name -> auriga.node.v1.SharedDshResourceView
-	23, // 7: auriga.workspace.v1.GetSharedDshResourceSnapshotRequest.binding:type_name -> auriga.node.v1.SharedDshBinding
-	25, // 8: auriga.workspace.v1.GetSharedDshResourceSnapshotResponse.view:type_name -> auriga.node.v1.SharedDshResourceView
-	26, // 9: auriga.workspace.v1.GetSharedDshResourceSnapshotResponse.resources:type_name -> auriga.resource.v1.UnifiedResourceRef
-	27, // 10: auriga.workspace.v1.GetSharedDshResourceSnapshotResponse.revocations:type_name -> auriga.resource.v1.ResourceRevocationList
-	28, // 11: auriga.workspace.v1.ReportSharedDshResourceRequest.report:type_name -> auriga.node.v1.SharedDshResourceReport
-	22, // 12: auriga.workspace.v1.AdmitSharedDshTaskRequest.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	22, // 13: auriga.workspace.v1.AdmitSharedDshTaskResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	22, // 14: auriga.workspace.v1.ReleaseSharedDshTaskRequest.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	22, // 15: auriga.workspace.v1.ReleaseSharedDshTaskResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
-	23, // 16: auriga.workspace.v1.ReserveSystemNetworkAddressRequest.binding:type_name -> auriga.node.v1.SharedDshBinding
-	0,  // 17: auriga.workspace.v1.SharedDshService.GetSharedDshPool:input_type -> auriga.workspace.v1.GetSharedDshPoolRequest
-	2,  // 18: auriga.workspace.v1.SharedDshService.LookupSharedDshSession:input_type -> auriga.workspace.v1.LookupSharedDshSessionRequest
-	4,  // 19: auriga.workspace.v1.SharedDshService.ResolveSharedDsh:input_type -> auriga.workspace.v1.ResolveSharedDshRequest
-	6,  // 20: auriga.workspace.v1.SharedDshService.RegisterSharedDshSession:input_type -> auriga.workspace.v1.RegisterSharedDshSessionRequest
-	8,  // 21: auriga.workspace.v1.SharedDshService.RevokeSharedDsh:input_type -> auriga.workspace.v1.RevokeSharedDshRequest
-	10, // 22: auriga.workspace.v1.SharedDshService.GetSharedDshResourceView:input_type -> auriga.workspace.v1.GetSharedDshResourceViewRequest
-	12, // 23: auriga.workspace.v1.SharedDshService.GetSharedDshResourceSnapshot:input_type -> auriga.workspace.v1.GetSharedDshResourceSnapshotRequest
-	14, // 24: auriga.workspace.v1.SharedDshService.ReportSharedDshResource:input_type -> auriga.workspace.v1.ReportSharedDshResourceRequest
-	16, // 25: auriga.workspace.v1.SharedDshService.AdmitSharedDshTask:input_type -> auriga.workspace.v1.AdmitSharedDshTaskRequest
-	18, // 26: auriga.workspace.v1.SharedDshService.ReleaseSharedDshTask:input_type -> auriga.workspace.v1.ReleaseSharedDshTaskRequest
-	20, // 27: auriga.workspace.v1.SharedDshService.ReserveSystemNetworkAddress:input_type -> auriga.workspace.v1.ReserveSystemNetworkAddressRequest
-	1,  // 28: auriga.workspace.v1.SharedDshService.GetSharedDshPool:output_type -> auriga.workspace.v1.GetSharedDshPoolResponse
-	3,  // 29: auriga.workspace.v1.SharedDshService.LookupSharedDshSession:output_type -> auriga.workspace.v1.LookupSharedDshSessionResponse
-	5,  // 30: auriga.workspace.v1.SharedDshService.ResolveSharedDsh:output_type -> auriga.workspace.v1.ResolveSharedDshResponse
-	7,  // 31: auriga.workspace.v1.SharedDshService.RegisterSharedDshSession:output_type -> auriga.workspace.v1.RegisterSharedDshSessionResponse
-	9,  // 32: auriga.workspace.v1.SharedDshService.RevokeSharedDsh:output_type -> auriga.workspace.v1.RevokeSharedDshResponse
-	11, // 33: auriga.workspace.v1.SharedDshService.GetSharedDshResourceView:output_type -> auriga.workspace.v1.GetSharedDshResourceViewResponse
-	13, // 34: auriga.workspace.v1.SharedDshService.GetSharedDshResourceSnapshot:output_type -> auriga.workspace.v1.GetSharedDshResourceSnapshotResponse
-	15, // 35: auriga.workspace.v1.SharedDshService.ReportSharedDshResource:output_type -> auriga.workspace.v1.ReportSharedDshResourceResponse
-	17, // 36: auriga.workspace.v1.SharedDshService.AdmitSharedDshTask:output_type -> auriga.workspace.v1.AdmitSharedDshTaskResponse
-	19, // 37: auriga.workspace.v1.SharedDshService.ReleaseSharedDshTask:output_type -> auriga.workspace.v1.ReleaseSharedDshTaskResponse
-	21, // 38: auriga.workspace.v1.SharedDshService.ReserveSystemNetworkAddress:output_type -> auriga.workspace.v1.ReserveSystemNetworkAddressResponse
-	28, // [28:39] is the sub-list for method output_type
-	17, // [17:28] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	23, // 0: auriga.workspace.v1.LookupSharedDshSessionResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	24, // 1: auriga.workspace.v1.ResolveSharedDshResponse.binding:type_name -> auriga.node.v1.SharedDshBinding
+	23, // 2: auriga.workspace.v1.RegisterSharedDshSessionRequest.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	23, // 3: auriga.workspace.v1.RegisterSharedDshSessionResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	25, // 4: auriga.workspace.v1.RevokeSharedDshRequest.revocation:type_name -> auriga.node.v1.SharedDshRevocation
+	24, // 5: auriga.workspace.v1.GetSharedDshResourceViewRequest.binding:type_name -> auriga.node.v1.SharedDshBinding
+	26, // 6: auriga.workspace.v1.GetSharedDshResourceViewResponse.view:type_name -> auriga.node.v1.SharedDshResourceView
+	24, // 7: auriga.workspace.v1.GetSharedDshResourceSnapshotRequest.binding:type_name -> auriga.node.v1.SharedDshBinding
+	26, // 8: auriga.workspace.v1.GetSharedDshResourceSnapshotResponse.view:type_name -> auriga.node.v1.SharedDshResourceView
+	27, // 9: auriga.workspace.v1.GetSharedDshResourceSnapshotResponse.resources:type_name -> auriga.resource.v1.UnifiedResourceRef
+	28, // 10: auriga.workspace.v1.GetSharedDshResourceSnapshotResponse.revocations:type_name -> auriga.resource.v1.ResourceRevocationList
+	29, // 11: auriga.workspace.v1.ReportSharedDshResourceRequest.report:type_name -> auriga.node.v1.SharedDshResourceReport
+	23, // 12: auriga.workspace.v1.AdmitSharedDshTaskRequest.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	23, // 13: auriga.workspace.v1.AdmitSharedDshTaskResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	23, // 14: auriga.workspace.v1.ReleaseSharedDshTaskRequest.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	23, // 15: auriga.workspace.v1.ReleaseSharedDshTaskResponse.binding:type_name -> auriga.node.v1.SharedDshSessionBinding
+	24, // 16: auriga.workspace.v1.ReserveSystemNetworkAddressRequest.binding:type_name -> auriga.node.v1.SharedDshBinding
+	22, // 17: auriga.workspace.v1.ReserveSystemNetworkAddressRequest.directory_profile:type_name -> auriga.workspace.v1.ReserveSystemNetworkAddressRequest.DirectoryProfileEntry
+	0,  // 18: auriga.workspace.v1.SharedDshService.GetSharedDshPool:input_type -> auriga.workspace.v1.GetSharedDshPoolRequest
+	2,  // 19: auriga.workspace.v1.SharedDshService.LookupSharedDshSession:input_type -> auriga.workspace.v1.LookupSharedDshSessionRequest
+	4,  // 20: auriga.workspace.v1.SharedDshService.ResolveSharedDsh:input_type -> auriga.workspace.v1.ResolveSharedDshRequest
+	6,  // 21: auriga.workspace.v1.SharedDshService.RegisterSharedDshSession:input_type -> auriga.workspace.v1.RegisterSharedDshSessionRequest
+	8,  // 22: auriga.workspace.v1.SharedDshService.RevokeSharedDsh:input_type -> auriga.workspace.v1.RevokeSharedDshRequest
+	10, // 23: auriga.workspace.v1.SharedDshService.GetSharedDshResourceView:input_type -> auriga.workspace.v1.GetSharedDshResourceViewRequest
+	12, // 24: auriga.workspace.v1.SharedDshService.GetSharedDshResourceSnapshot:input_type -> auriga.workspace.v1.GetSharedDshResourceSnapshotRequest
+	14, // 25: auriga.workspace.v1.SharedDshService.ReportSharedDshResource:input_type -> auriga.workspace.v1.ReportSharedDshResourceRequest
+	16, // 26: auriga.workspace.v1.SharedDshService.AdmitSharedDshTask:input_type -> auriga.workspace.v1.AdmitSharedDshTaskRequest
+	18, // 27: auriga.workspace.v1.SharedDshService.ReleaseSharedDshTask:input_type -> auriga.workspace.v1.ReleaseSharedDshTaskRequest
+	20, // 28: auriga.workspace.v1.SharedDshService.ReserveSystemNetworkAddress:input_type -> auriga.workspace.v1.ReserveSystemNetworkAddressRequest
+	1,  // 29: auriga.workspace.v1.SharedDshService.GetSharedDshPool:output_type -> auriga.workspace.v1.GetSharedDshPoolResponse
+	3,  // 30: auriga.workspace.v1.SharedDshService.LookupSharedDshSession:output_type -> auriga.workspace.v1.LookupSharedDshSessionResponse
+	5,  // 31: auriga.workspace.v1.SharedDshService.ResolveSharedDsh:output_type -> auriga.workspace.v1.ResolveSharedDshResponse
+	7,  // 32: auriga.workspace.v1.SharedDshService.RegisterSharedDshSession:output_type -> auriga.workspace.v1.RegisterSharedDshSessionResponse
+	9,  // 33: auriga.workspace.v1.SharedDshService.RevokeSharedDsh:output_type -> auriga.workspace.v1.RevokeSharedDshResponse
+	11, // 34: auriga.workspace.v1.SharedDshService.GetSharedDshResourceView:output_type -> auriga.workspace.v1.GetSharedDshResourceViewResponse
+	13, // 35: auriga.workspace.v1.SharedDshService.GetSharedDshResourceSnapshot:output_type -> auriga.workspace.v1.GetSharedDshResourceSnapshotResponse
+	15, // 36: auriga.workspace.v1.SharedDshService.ReportSharedDshResource:output_type -> auriga.workspace.v1.ReportSharedDshResourceResponse
+	17, // 37: auriga.workspace.v1.SharedDshService.AdmitSharedDshTask:output_type -> auriga.workspace.v1.AdmitSharedDshTaskResponse
+	19, // 38: auriga.workspace.v1.SharedDshService.ReleaseSharedDshTask:output_type -> auriga.workspace.v1.ReleaseSharedDshTaskResponse
+	21, // 39: auriga.workspace.v1.SharedDshService.ReserveSystemNetworkAddress:output_type -> auriga.workspace.v1.ReserveSystemNetworkAddressResponse
+	29, // [29:40] is the sub-list for method output_type
+	18, // [18:29] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_auriga_workspace_v1_shared_dsh_proto_init() }
@@ -1381,7 +1474,7 @@ func file_auriga_workspace_v1_shared_dsh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auriga_workspace_v1_shared_dsh_proto_rawDesc), len(file_auriga_workspace_v1_shared_dsh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

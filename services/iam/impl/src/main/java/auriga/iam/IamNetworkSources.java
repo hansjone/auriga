@@ -427,6 +427,13 @@ final class IamNetworkSources {
 
   /** Association checks only: expiry, revoked flags and policy do NOT gate a historical receipt. */
   private void ownership(Anchor a) {
+    if (SystemNetwork.owns(
+        jdbc,
+        a.connection().getRealm(),
+        a.connection().getNode(),
+        a.owner(),
+        a.device(),
+        a.session())) return;
     check(a != null, FORBIDDEN);
     var s = store.byId("session", a.session().toString(), true);
     var d = store.byId("device", a.device().toString(), true);

@@ -65,8 +65,11 @@ public class IamRuntimeConfiguration {
       PermissionResolver permissions,
       PlacementAuthorization admin,
       auriga.iam.api.CredentialInstallationScope installation,
-      Clock clock) {
-    return new IamPlatformSystemAgents(store, sessions, permissions, admin, installation, clock);
+      Clock clock,
+      TokenService tokens,
+      Environment environment) {
+    return new IamPlatformSystemAgents(store, sessions, permissions, admin, installation, clock)
+        .withNetwork(tokens, new IamDeviceNetworkInstallation(environment));
   }
 
   @Bean
@@ -579,6 +582,16 @@ public class IamRuntimeConfiguration {
   @Bean
   NetworkIngressCleanup networkIngressCleanup(IamStore store, Clock clock) {
     return new NetworkIngressCleanup(store, clock);
+  }
+
+  @Bean
+  SystemNetwork systemNetwork(
+      IamStore store,
+      TokenService tokens,
+      org.springframework.beans.factory.ObjectProvider<auriga.workspace.api.SharedDshAuthority>
+          workspace,
+      Clock clock) {
+    return new SystemNetwork(store, tokens, workspace, clock);
   }
 
   @Bean

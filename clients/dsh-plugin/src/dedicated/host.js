@@ -26,13 +26,26 @@ const forbidden = new Set([
   'credentialVersion',
 ]);
 
+/** Dedicated session creation is confined to memberWorkspace and the host model.
+ * Suppress obsolete local values on read; never acknowledge an unsupported write. */
+export async function dedicatedNetworkPreferences(store, args) {
+  if (Object.keys(args).length) {
+    if (args.preferences?.workspace !== '' || args.preferences?.model !== '')
+      fail('common.validation_failed');
+    return store.save(args);
+  }
+  const saved = await store.load();
+  return {
+    ...saved,
+    preferences: { ...saved.preferences, workspace: '', model: '' },
+  };
+}
+
 /** The ONLY owner mapping is a fresh-E/W-admitted unique dedicated binding.
  * It mints no owner cookie or reusable owner ticket. The retained native Peer
  * exists solely so rc.3 matches interaction answers to their real event stream. */
-export function createDedicatedHost(
-  ctx,
-  { runtime, ports, binding, resources, messaging, networkPreferences },
-) {
+export function createDedicatedHost(ctx, options) {
+  const { runtime, ports, binding, resources, networkPreferences } = options;
   sameBinding(binding, binding);
   const workspacePath = memberWorkspace(binding);
   const records = new Map();
@@ -260,7 +273,7 @@ export function createDedicatedHost(
       return;
     }
     if (endpoint === messageSettingsEndpoint) {
-      if (stream || !messaging) fail('common.unavailable');
+      if (stream || !options.messaging) fail('common.unavailable');
       const args = input.payload.args;
       if (
         !args ||
@@ -325,6 +338,7 @@ export function createDedicatedHost(
   async function call(row, input, signal) {
     await prepare(row, input, false);
     signal.throwIfAborted();
+    const { messaging, system } = options;
     let result;
     if (input.endpoint === 'session/create') {
       const { workspaceId, agentPreset } = input.payload.args.request;
@@ -357,15 +371,25 @@ export function createDedicatedHost(
         value: {
           subject: binding.memberId,
           messagingConfigured: !!messaging,
-          messagingReady: messaging?.isReceiveReady() ?? false,
+          messagingReady:
+            system?.isReceiveReady() ?? messaging?.isReceiveReady() ?? false,
+          ...(system
+            ? {
+                role: system.role,
+                systemAddress: system.systemAddress,
+                receivePreferenceRevision: await system.appliedRevision(),
+              }
+            : {}),
         },
       };
     } else if (input.endpoint === messagePreferencesEndpoint) {
       const args = input.payload.args;
       try {
-        const value = Object.keys(args).length
-          ? await networkPreferences.save(args)
-          : await networkPreferences.load();
+        const value = await dedicatedNetworkPreferences(
+          networkPreferences,
+          args,
+        );
+        if (Object.keys(args).length) system?.settingsChanged();
         result = { ok: true, value };
       } catch (error) {
         if (error.message === 'invalidSettings')

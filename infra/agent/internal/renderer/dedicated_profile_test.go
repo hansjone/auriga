@@ -2,8 +2,11 @@ package renderer
 
 import (
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +90,79 @@ func TestDedicatedFrozenProfileSealAndTrustedSlots(t *testing.T) {
 	}
 	if err = ValidateProductionPoolProfile(raw); err == nil {
 		t.Fatal("dedicated closure widened shared admission")
+	}
+}
+
+func TestDedicatedCAProjectionAndRotation(t *testing.T) {
+	profile, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "nas", "dedicated-runtime-profile.example.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	bundle := filepath.Join(root, "ca.pem")
+	pool := "00000000-0000-4000-8000-000000000002"
+	render := func(name string) (string, error) {
+		return RenderDedicatedPool(profile, pool, filepath.Join(root, name), 7860, DedicatedPreparation{}, []byte("{}"))
+	}
+	t.Setenv("AURIGA_AGENT_MANAGED_CA_FILE", "")
+	plain, err := render("plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	if err = os.WriteFile(bundle, ca, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AURIGA_AGENT_MANAGED_CA_FILE", bundle)
+	if _, current, err := DedicatedCA(filepath.Join(root, "plain")); current || err != nil {
+		t.Fatal("missing projection did not trigger restart", err)
+	}
+	digest, err := render("secure")
+	if err != nil || digest == plain {
+		t.Fatal("CA missing from digest", err)
+	}
+	meta := filepath.Join(root, "secure")
+	if path, current, err := DedicatedCA(meta); err != nil || !current || path != "/run/auriga/managed-ca.pem" {
+		t.Fatal(path, current, err)
+	}
+	data, err := os.ReadFile(filepath.Join(meta, dedicatedCAFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	opt := x509.VerifyOptions{DNSName: "127.0.0.1", Roots: roots}
+	if _, err = server.Certificate().Verify(opt); err == nil {
+		t.Fatal("wrong CA accepted")
+	}
+	if !roots.AppendCertsFromPEM(data) {
+		t.Fatal("invalid projected certificate")
+	}
+	if _, err = server.Certificate().Verify(opt); err != nil {
+		t.Fatal(err)
+	}
+	opt.DNSName = "wrong.invalid"
+	if _, err = server.Certificate().Verify(opt); err == nil {
+		t.Fatal("wrong hostname accepted")
+	}
+	if err = os.WriteFile(bundle, append(ca, ca...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, current, err := DedicatedCA(meta); current || err != nil {
+		t.Fatal("CA rotation not detected", err)
+	}
+	if after, err := render("changed"); err != nil || after == digest {
+		t.Fatal("rotation did not change profile", err)
+	}
+	if err = os.WriteFile(bundle, []byte("bad certificate"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = render("invalid"); err == nil {
+		t.Fatal("bad CA accepted")
+	}
+	t.Setenv("AURIGA_AGENT_MANAGED_CA_FILE", "")
+	if _, current, err := DedicatedCA(meta); current || err != nil {
+		t.Fatal("removed CA still trusted", err)
 	}
 }

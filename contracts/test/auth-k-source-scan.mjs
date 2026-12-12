@@ -82,6 +82,7 @@ function checkSharedNodeRelay(files, dedicatedBrowser = false) {
     'lookup',
     'resourceSnapshot',
     'reserveSystemNetworkAddress',
+    'acquireSystemNetworkLease',
     'beginTask',
     'issueCapability',
     'finishTask',
@@ -424,7 +425,7 @@ function checkDedicatedBrowserCarrier(files) {
     'sameBinding(result.binding,binding);',
     "runtime=createSharedRuntime({...options,ports,expectedMode:'dedicated',});",
     'resources=createDedicatedResources(ctx,{binding,',
-    'host=createDedicatedHost(ctx,{runtime,ports,binding,resources,messaging,networkPreferences:',
+    'host=createDedicatedHost(ctx,{runtime,ports,binding,resources,getmessaging(){returnmessaging;},getsystem(){returnsystem;},networkPreferences:preferences,',
     'installSharedMessageTool(ctx,{settings,send:downstream.send})',
     "ctx.on('connection/request',(_req,res)=>{res.writeHead(403,{'cache-control':'no-store'});res.end();})",
   ])
@@ -466,7 +467,7 @@ function checkDedicatedBrowserCarrier(files) {
     createHash('sha256').update(browser).digest('hex') !==
       '32dfe5b75152384b6851048f7a9ae92004c6147fa297226896c0efdee94a4185' ||
     createHash('sha256').update(host).digest('hex') !==
-      '99a7d5ba762b7345b38e55eb3f336bdefdf21f89875460c65b757068f3e2dd35'
+      'cae0ffc724b649deaab532e544bee747752efdec9ef5798f8a92baf597f0490b'
   )
     reject();
   return true;

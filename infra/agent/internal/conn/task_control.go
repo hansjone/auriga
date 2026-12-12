@@ -14,29 +14,47 @@ import (
 )
 
 func (s *Session) ReserveSystemNetworkAddress(ctx context.Context, b *nodev1.SharedDshBinding) (string, string, error) {
-	conn, live, epoch, err := s.taskConnection()
+	out, err := s.systemNetwork(ctx, b, false, nil, "")
 	if err != nil {
 		return "", "", err
+	}
+	realm, _ := strconv.ParseUint(out.Realm, 10, 64)
+	node, _ := strconv.ParseUint(out.Node, 10, 64)
+	return fmt.Sprintf("aur1:%x.%x.0", realm, node), out.Role, nil
+}
+
+func (s *Session) AcquireSystemNetworkLease(ctx context.Context, b *nodev1.SharedDshBinding, profile map[string]string, confirm string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+	return s.systemNetwork(ctx, b, true, profile, confirm)
+}
+
+func (s *Session) systemNetwork(ctx context.Context, b *nodev1.SharedDshBinding, acquire bool, profile map[string]string, confirm string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+	conn, live, epoch, err := s.taskConnection()
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(live, cancel)
 	defer stop()
 	out, err := workspacev1.NewSharedDshServiceClient(conn).ReserveSystemNetworkAddress(
-		metadata.NewOutgoingContext(ctx, nil), &workspacev1.ReserveSystemNetworkAddressRequest{Binding: b})
+		metadata.NewOutgoingContext(ctx, nil), &workspacev1.ReserveSystemNetworkAddressRequest{Binding: b, AcquireLease: acquire, DirectoryProfile: profile, ConfirmBootstrap: confirm})
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	if out == nil || out.Role == "" || ctx.Err() != nil || !s.sameTaskConnection(conn, epoch) {
-		return "", "", fmt.Errorf("unconfirmed system network address")
+		return nil, fmt.Errorf("unconfirmed system network address")
 	}
 	realm, realmErr := strconv.ParseUint(out.Realm, 10, 64)
 	node, nodeErr := strconv.ParseUint(out.Node, 10, 64)
 	if realmErr != nil || nodeErr != nil || realm == 0 || node == 0 ||
 		strconv.FormatUint(realm, 10) != out.Realm || strconv.FormatUint(node, 10) != out.Node {
-		return "", "", fmt.Errorf("invalid system network address")
+		return nil, fmt.Errorf("invalid system network address")
 	}
-	return fmt.Sprintf("aur1:%x.%x.0", realm, node), out.Role, nil
+
+	if acquire && (out.Role != "headquarters" || out.EndpointId == "" || out.RuntimeSession == "" || out.AccessToken == "" || out.ExpiresAt <= time.Now().Unix() || out.PlatformOrigin == "") {
+		return nil, fmt.Errorf("unconfirmed system network lease")
+	}
+	return out, nil
 }
 
 type controlTask struct {

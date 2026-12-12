@@ -379,6 +379,8 @@ func (x *VerifyStandardDeviceAiAccessResponse) GetExpiresAt() *timestamppb.Times
 
 type VerifyDeviceAccessRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only the network submit handler may accept an independent system endpoint.
+	NetworkSubmit bool `protobuf:"varint,2,opt,name=network_submit,json=networkSubmit,proto3" json:"network_submit,omitempty"`
 	// Raw external access JWT. Secret: never log, persist or include in errors.
 	AccessToken   string `protobuf:"bytes,1,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -413,6 +415,13 @@ func (x *VerifyDeviceAccessRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use VerifyDeviceAccessRequest.ProtoReflect.Descriptor instead.
 func (*VerifyDeviceAccessRequest) Descriptor() ([]byte, []int) {
 	return file_auriga_iam_v1_iam_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *VerifyDeviceAccessRequest) GetNetworkSubmit() bool {
+	if x != nil {
+		return x.NetworkSubmit
+	}
+	return false
 }
 
 func (x *VerifyDeviceAccessRequest) GetAccessToken() string {
@@ -2311,8 +2320,9 @@ const file_auriga_iam_v1_iam_proto_rawDesc = "" +
 	"account_id\x18\x03 \x01(\tR\taccountId\x12\x1b\n" +
 	"\tdevice_id\x18\x04 \x01(\tR\bdeviceId\x129\n" +
 	"\n" +
-	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\">\n" +
-	"\x19VerifyDeviceAccessRequest\x12!\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"e\n" +
+	"\x19VerifyDeviceAccessRequest\x12%\n" +
+	"\x0enetwork_submit\x18\x02 \x01(\bR\rnetworkSubmit\x12!\n" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\"\xc8\x01\n" +
 	"\x1aVerifyDeviceAccessResponse\x12\x16\n" +
 	"\x06active\x18\x01 \x01(\bR\x06active\x12\x1b\n" +

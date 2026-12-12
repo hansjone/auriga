@@ -96,6 +96,10 @@ test('contact session: durable ID + explicit cwd, create once, bind, session-sta
   assert.equal(out.local, '1');
   const c = world.ledger.read().contacts['contact-1'];
   assert.equal(world.host.counts.create, 1);
+  assert.match(
+    c.hostSessionId,
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
+  );
   assert.equal(world.host.sessions.get(c.hostSessionId).cwd, 'F:/team/new');
   assert.equal(world.ledger.read().bindings['1'].state, 'bound');
   // Repeating is idempotent.

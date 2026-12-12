@@ -92,6 +92,59 @@ test('message network settings show the system address and one receive switch fo
   assert.ok(paths.some((path) => path.endsWith('/messaging/snapshot')));
 });
 
+test('总部专享客户端在消息网络设置收件，并明确工作区和模型只读', async (t) => {
+  const f = harness(
+    async (url) => {
+      if (url.endsWith('/network-preferences'))
+        return Response.json({
+          revision: '',
+          receiveRevision: 'pref-1',
+          preferences: { workspace: '', model: '', receiveMessages: true },
+        });
+      if (url.endsWith('/auriga/shell/status'))
+        return Response.json({
+          ...signedIn,
+          mode: 'managed',
+          network: {
+            ...signedIn.network,
+            role: 'headquarters',
+            systemAddress: 'aur1:1.4.0',
+          },
+        });
+      if (url.endsWith('/messaging/snapshot'))
+        return Response.json({ receivePreferenceRevision: 'pref-1' });
+      return Response.json({
+        ...settings,
+        mode: 'managed',
+        messagingConfigured: false,
+      });
+    },
+    'zh',
+    undefined,
+    undefined,
+    { dedicatedClient: true },
+  );
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  nodes(f.render())
+    .find((n) => n.type === 'button' && n.props.key === 'network')
+    .props.onClick();
+  f.render();
+  await setImmediate();
+  const tree = f.render();
+  assert.ok(nodes(tree).some((n) => n.props['aria-label'] === '接收网络消息'));
+  assert.match(text(tree), /当前独享工作区/);
+  assert.match(text(tree), /宿主默认模型/);
+  assert.ok(
+    !nodes(tree).some(
+      (n) =>
+        n.type === 'input' &&
+        ['工作区 ID', '模型 ID'].includes(n.props['aria-label']),
+    ),
+  );
+});
+
 for (const [messagingState, expected] of [
   ['starting', '已连接，正在准备收发'],
   ['recovering', '已连接，正在恢复收发'],

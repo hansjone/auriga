@@ -14,6 +14,7 @@ import { openV2TrustStore as openTrustStore } from './trust/v2-store.js';
 import { startTrustRefresh } from './trust/refresh-loop.js';
 import { canonicalize } from './trust/jcs.js';
 import { verifyEnvelopeWithRefresh } from './trust/verifier.js';
+import { confirmSystemInitialization } from './system-initialization.js';
 import { bootstrapReady } from './session/bootstrap-ready.js';
 import { createReadyRetry, readyRetryError } from './session/ready-retry.js';
 import {
@@ -988,7 +989,7 @@ export async function openConnectionRuntime(options) {
               'bootstrap_ready',
               () =>
                 bootstrapReady({
-                  registration: { ...registration, created: true },
+                  registration,
                   transport: currentFirst.facade,
                   trust,
                   signal: bootstrapSignal,
@@ -1057,6 +1058,8 @@ export async function openConnectionRuntime(options) {
         active();
         connections.delete(first.entry);
       }
+      await confirmSystemInitialization(registration);
+      active();
       sessionLedger = ledger.adopt();
       // Optional public services do not gate the base connection. Cordis owns
       // this child scope and immediately retires tools when a service unloads.

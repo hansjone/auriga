@@ -47,6 +47,7 @@ type Relay struct {
 	// Set only for a real installed broker transport, never advertised otherwise.
 	Message func(context.Context, string, json.RawMessage) (any, error)
 	// Uses only the current mutually authenticated NodeControl connection.
+	AcquireSystemNetworkLease   func(context.Context, *nodev1.SharedDshBinding, map[string]string, string) (*workspacev1.ReserveSystemNetworkAddressResponse, error)
 	ReserveSystemNetworkAddress func(context.Context, *nodev1.SharedDshBinding) (string, string, error)
 	// Production joins SO_PEERCRED to the signed Engine execution on every call.
 	VerifyPeer func(context.Context, int, string) (string, error)
@@ -221,22 +222,40 @@ func (r *Relay) invoke(ctx context.Context, op string, raw []byte) (any, error) 
 		if r.Message != nil {
 			ops = append(ops, "messageContext", "send", "receive")
 		}
+		if r.AcquireSystemNetworkLease != nil {
+			ops = append(ops, "acquireSystemNetworkLease")
+		}
 		if r.ReserveSystemNetworkAddress != nil {
 			ops = append(ops, "reserveSystemNetworkAddress")
 		}
 		return map[string]any{"protocol": "auriga.shared.node.v1", "tenantId": r.Client.Settings.TenantID, "physicalInstanceId": r.Pool, "operations": ops}, nil
-	case "reserveSystemNetworkAddress":
-		if r.ReserveSystemNetworkAddress == nil {
+	case "reserveSystemNetworkAddress", "acquireSystemNetworkLease":
+		acquire := op == "acquireSystemNetworkLease"
+		if (!acquire && r.ReserveSystemNetworkAddress == nil) || (acquire && r.AcquireSystemNetworkLease == nil) {
 			return nil, errors.New("common.not_found")
 		}
-		var in struct{ Binding json.RawMessage }
+		var in struct {
+			Binding          json.RawMessage
+			DirectoryProfile map[string]string
+			ConfirmBootstrap string
+		}
 		b := new(nodev1.SharedDshBinding)
-		if json.Unmarshal(raw, &in) != nil || decode(in.Binding, b) != nil || r.binding(b) != nil {
+		if json.Unmarshal(raw, &in) != nil || decode(in.Binding, b) != nil || r.binding(b) != nil || len(in.DirectoryProfile) > 5 {
 			return nil, errors.New("shared.binding_mismatch")
 		}
 		fence, ok := ctx.Value(executionFenceKey{}).(func() error)
 		if !ok || fence() != nil {
 			return nil, errors.New("shared.revoked")
+		}
+		if acquire {
+			lease, err := r.AcquireSystemNetworkLease(ctx, b, in.DirectoryProfile, in.ConfirmBootstrap)
+			if err != nil || lease == nil {
+				return nil, errors.New("common.unavailable")
+			}
+			if err = fence(); err != nil {
+				return nil, err
+			}
+			return map[string]any{"realm": lease.Realm, "node": lease.Node, "role": lease.Role, "endpointId": lease.EndpointId, "runtimeSession": lease.RuntimeSession, "platformOrigin": lease.PlatformOrigin, "accessToken": lease.AccessToken, "expiresAt": lease.ExpiresAt, "bootstrapId": lease.BootstrapId}, nil
 		}
 		address, role, err := r.ReserveSystemNetworkAddress(ctx, b)
 		if status.Code(err) == codes.PermissionDenied {

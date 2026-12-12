@@ -140,6 +140,58 @@ const token = {
   credentialVersion: 1,
   perms: ['ai.models.invoke', 'ai.usage.read'],
 };
+test('总部网络租约绑定系统端点、宿主和放置，拒绝设备、用户、AI 与管理凭据混用', () => {
+  const check = validate('auth/access-token.schema.json');
+  const lease = {
+    iss: token.iss,
+    sub: uuid,
+    aud: 'auriga',
+    exp: 300,
+    iat: 0,
+    jti: 'test',
+    tid: uuid,
+    ptyp: 'service_account',
+    ctx: 'service',
+    perms: ['collab.msgnet.read'],
+    scope: 'auriga.system.network',
+    systemEndpoint: uuid,
+    systemHost: uuid,
+    placementEpoch: 1,
+    placementRevision: 2,
+  };
+  assert.equal(check(lease), true, JSON.stringify(check.errors));
+  assert.equal(
+    check({ ...lease, systemBootstrap: uuid }),
+    true,
+    JSON.stringify(check.errors),
+  );
+  for (const key of [
+    'systemHost',
+    'systemEndpoint',
+    'placementEpoch',
+    'placementRevision',
+    'scope',
+    'perms',
+  ]) {
+    const candidate = clone(lease);
+    delete candidate[key];
+    assert.equal(check(candidate), false, key);
+  }
+  for (const mixed of [
+    { ptyp: 'device' },
+    { ctx: 'portal' },
+    { roles: ['admin'] },
+    { perms: ['collab.msgnet.read', 'admin'] },
+    { did: uuid },
+    { sid: uuid },
+    { instanceId: uuid },
+    { systemBootstrap: 'invalid' },
+    { placementEpoch: 0 },
+    { scope: 'other' },
+  ])
+    assert.equal(check({ ...lease, ...mixed }), false, JSON.stringify(mixed));
+  assert.equal(check({ ...token, systemBootstrap: uuid }), false);
+});
 test('实例AI token：允许内网IP issuer，但身份/权限/绑定严格拒绝越权', () => {
   const check = validate('auth/access-token.schema.json');
   assert.equal(check(token), true, JSON.stringify(check.errors));

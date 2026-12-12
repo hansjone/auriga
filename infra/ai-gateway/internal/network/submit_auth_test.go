@@ -41,6 +41,12 @@ func TestSubmitDeviceVerifierRequiresAuthorityEcho(t *testing.T) {
 		if v := md.Get("authorization"); len(v) != 1 || v[0] != "Bearer service-token" {
 			t.Error("device token replaced service identity")
 		}
+		request := q.(*iam.VerifyDeviceAccessRequest)
+		c := jwt.MapClaims{}
+		_, _, _ = jwt.NewParser().ParseUnverified(request.AccessToken, c)
+		if _, service := c["systemEndpoint"]; service != request.NetworkSubmit {
+			t.Error("system verification must be requested only for network endpoint tokens")
+		}
 		return next(ctx, q)
 	}))
 	iam.RegisterDeviceAccessServiceServer(srv, f)
@@ -57,6 +63,26 @@ func TestSubmitDeviceVerifierRequiresAuthorityEcho(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	verify := submitDeviceVerifier(iam.NewDeviceAccessServiceClient(conn))
+	system := jwt.MapClaims{"ptyp": "service_account", "ctx": "service", "scope": "auriga.system.network", "systemEndpoint": testDevice, "tid": testTenant, "sub": testTenant}
+	testSystem := func(accept bool) {
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, system).SignedString([]byte("fixture-token-signing-material"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, e := verify(t.Context(), raw)
+		if (e == nil) != accept || accept && !v.GetActive() {
+			t.Fatal("unexpected system endpoint verification result")
+		}
+	}
+	testSystem(true)
+	system["did"] = testDevice
+	testSystem(false)
+	delete(system, "did")
+	system["systemEndpoint"] = testTenant
+	testSystem(false)
+	system["systemEndpoint"] = testDevice
+	system["scope"] = "other"
+	testSystem(false)
 	for _, tc := range []struct {
 		name, sub, device, tenant string
 		want                      bool

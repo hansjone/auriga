@@ -432,6 +432,27 @@ public final class TokenService
     return new IssuedToken(signAccess(claims), Instant.ofEpochSecond(claims.path("exp").asLong()));
   }
 
+  String systemNetwork(
+      UUID tenant,
+      UUID subject,
+      UUID endpoint,
+      UUID host,
+      String bootstrap,
+      long epoch,
+      long revision,
+      Instant until) {
+    var claims = base(tenant, subject.toString(), "auriga", "service_account", "service");
+    claims.put("scope", "auriga.system.network");
+    claims.put("systemEndpoint", endpoint.toString());
+    claims.put("systemHost", host.toString());
+    if (!bootstrap.isEmpty()) claims.put("systemBootstrap", bootstrap);
+    claims.put("placementEpoch", epoch);
+    claims.put("placementRevision", revision);
+    claims.put("exp", until.getEpochSecond());
+    claims.putArray("perms").add("collab.msgnet.read");
+    return signAccess(claims);
+  }
+
   private ObjectNode base(UUID tenant, String sub, String aud, String type, String context) {
     long now = clock.instant().getEpochSecond();
     return Json.object(

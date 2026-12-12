@@ -83,7 +83,23 @@ func (a *transportTaskAuthority) ReserveSystemNetworkAddress(ctx context.Context
 	if in.GetBinding().GetMode() != nodev1.DshInstanceMode_DSH_INSTANCE_MODE_DEDICATED {
 		return nil, status.Error(codes.PermissionDenied, "system placement required")
 	}
-	return &workspacev1.ReserveSystemNetworkAddressResponse{Realm: "1", Node: "42", Role: "headquarters"}, nil
+	out := &workspacev1.ReserveSystemNetworkAddressResponse{Realm: "1", Node: "42", Role: "headquarters"}
+	if in.AcquireLease {
+		if in.DirectoryProfile["displayName"] != "HQ" {
+			return nil, status.Error(codes.InvalidArgument, "profile missing")
+		}
+		if in.ConfirmBootstrap == "" {
+			out.BootstrapId = "challenge"
+		} else if in.ConfirmBootstrap != "challenge" {
+			return nil, status.Error(codes.PermissionDenied, "stale")
+		}
+		out.EndpointId = "endpoint"
+		out.AccessToken = "test-credential"
+		out.ExpiresAt = time.Now().Add(time.Minute * 5).Unix()
+		out.RuntimeSession = "session"
+		out.PlatformOrigin = "https://platform.test"
+	}
+	return out, nil
 }
 
 func taskTransportFixture(t *testing.T) (*Session, *transportTaskAuthority) {
@@ -195,7 +211,26 @@ func TestSystemNetworkAddressUsesCurrentNodeControl(t *testing.T) {
 	if err != nil || address != "aur1:1.2a.0" || role != "headquarters" {
 		t.Fatalf("reservation: %q, %q, %v", address, role, err)
 	}
+	lease, err := s.AcquireSystemNetworkLease(t.Context(), binding, map[string]string{"displayName": "HQ"}, "")
+	if err != nil || lease.AccessToken != "test-credential" || lease.Role != role {
+		t.Fatal("dedicated lease unavailable")
+	}
+	if lease.BootstrapId != "challenge" {
+		t.Fatal("missing bootstrap capability")
+	}
+	if _, e := s.AcquireSystemNetworkLease(t.Context(), binding, map[string]string{"displayName": "HQ"}, "replay"); e == nil {
+		t.Fatal("invalid confirmation accepted")
+	}
+	if next, e := s.AcquireSystemNetworkLease(t.Context(), binding, map[string]string{"displayName": "HQ"}, lease.BootstrapId); e != nil || next.BootstrapId != "" {
+		t.Fatal("confirmation failed")
+	}
+	if _, err = s.AcquireSystemNetworkLease(t.Context(), &nodev1.SharedDshBinding{}, nil, ""); err == nil {
+		t.Fatal("non-dedicated binding acquired a lease")
+	}
 	stop()
+	if _, err = s.AcquireSystemNetworkLease(t.Context(), binding, nil, ""); err == nil {
+		t.Fatal("offline control returned a lease")
+	}
 	if _, _, err = s.ReserveSystemNetworkAddress(t.Context(), binding); err == nil {
 		t.Fatal("offline NodeControl returned a reservation")
 	}

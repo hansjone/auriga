@@ -407,16 +407,20 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * @description 只接受 aud=auriga、ptyp=device、ctx=device、scope=auriga.connect，且有 auriga.connect.collab.use 的 Bearer 访问令牌。
-     *     不接受 cookie、刷新令牌、portal/admin、服务账号或 instance。租户/账号/设备只取已验证凭据。
+     * @description 设备接受 aud=auriga、ptyp=device、ctx=device、scope=auriga.connect 且有 auriga.connect.collab.use 的 Bearer 访问令牌。
+     *     专享总部接受 NodeControl 经当前池宿主签租的 aud=auriga、ptyp=service_account、ctx=service、scope=auriga.system.network 短期令牌。
+     *     系统令牌禁止 sid/did，IAM 按租户、系统主体、systemEndpoint、systemHost、placementEpoch、placementRevision、systemBootstrap 和当前放置在线复核。
+     *     系统令牌只用于网络注册、发票、读取签名材料及初始化完成后的网络提交。配置接口仍只接受设备。
+     *     不接受 cookie、刷新令牌、portal/admin、普通服务账号或 instance。租户与端点只取已验证凭据，系统端点 UUID 复用响应的 device 字段。
      *     同一设备重复注册返回同一 node；已吊销设备/节点、失效会话、停用账号、组织关闭网络均 common.forbidden。
      *     重新安装/克隆必须取得新设备凭据；客户端不能指定 node、系统地址或 audience。请求体省略时等同空对象。
      *     register/tickets 共用数据库固定五分钟窗口，单设备 30、单账号 120、单组织 3000 次；超限 common.rate_limited。
      *     所有响应禁止缓存；公网经 HTTPS，内部 edge→IAM 传输沿现有可信 hop 规则。
-     *     created 仅表示本次调用最终提交事务实际 INSERT 新 node；已有 node、幂等重试或并发落败为 false，不重放历史 true。
+     *     created 表示本次提交事务实际 INSERT 新设备 node 或将预留的系统端点首次 UPDATE 为已注册。幂等重试或并发落败均为 false，不重放历史 true。
      *     true 仅供认证 HTTPS 当前 device/node、当前真实请求 generation 一次初始化；完整验签 READY 确认 incarnation 并原子落完整 ledger 后才开放业务。
-     *     false 或旧后端缺 created 且无完整 ledger 必须拒绝初始化；已有完整 ledger 按原身份恢复。前后端须联动升级。
-     *     响应不确定、提交后回包丢失或落盘未知不能无损自动恢复；沿现有真实重登获取新 device/node，不刷新同设备冒首次。
+     *     普通设备在 false 或缺 created 且无完整 ledger 时必须拒绝初始化。注册回包丢失或落盘未知时需重新登录取得新 device/node。
+     *     仅系统端点可凭当前 NodeControl 租约签发的首账本挑战恢复未完成的初始化。每次重租使上次未确认的挑战失效。
+     *     完整验签 READY 和原子落盘后经同一受信通道一次确认，确认前不开放业务。确认后永久停止签发挑战，已有完整账本按原身份恢复，损坏或丢失仍须拒绝。
      *     created 不是授权令牌，不存为永久配置，不从缺目录/空 vault/零高水位/keyset 推断；不重置 local 或补造 operation 回执。
      */
     post: operations['registerNetworkClient'];
@@ -436,7 +440,7 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * @description 与 register 相同的设备准入、限流和无缓存要求。node 必须属于当前设备；拒绝任何未知字段（含 serverAudience）。
+     * @description 与 register 相同的设备或系统租约准入、限流和无缓存要求。node 必须属于当前已登记端点，拒绝未知字段（含 serverAudience）。系统票据同时绑定宿主、放置代次与初始化挑战，兑换时重新验证。
      *     serverAudience 仅取服务端 auriga.iam.network.client-server-audience，且必须在 server-audiences 白名单中；
      *     仅一个白名单值时可自动选取，其他未配置情形 common.unavailable，绝不从请求/Host/查询参数取 audience。
      *     expiresAt 是最多 30 秒的一次性兑换窗口，connectionExpiresAt 是允许连接的绝对最晚截止，最长一小时且不超过当前设备背后的会话期限和组织限制。

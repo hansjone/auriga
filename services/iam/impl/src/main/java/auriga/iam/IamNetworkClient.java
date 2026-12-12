@@ -9,7 +9,7 @@ import java.time.Clock;
 import java.util.Set;
 
 /**
- * Device-only HTTPS use cases. Neither request fields nor HTTP headers select a Broker audience.
+ * Network-only HTTPS use cases. Neither request fields nor HTTP headers select a Broker audience.
  */
 public final class IamNetworkClient {
   private final NetworkAuthority authority;
@@ -55,19 +55,29 @@ public final class IamNetworkClient {
     var principal =
         AuthorizationRules.currentPrincipal()
             .orElseThrow(() -> new AurigaException(CommonErrors.UNAUTHENTICATED));
-    if (principal.type() != PrincipalType.DEVICE
-        || principal.context() != TokenContext.DEVICE
-        || !principal.tenantId().equals(TenantContext.require())
+    boolean system =
+        principal.type() == PrincipalType.SERVICE_ACCOUNT
+            && principal.context() == TokenContext.SERVICE
+            && principal.hasPermission("collab.msgnet.read");
+    if (!principal.tenantId().equals(TenantContext.require())
         || TenantContext.PLATFORM_TENANT.equals(principal.tenantId())
-        || principal.deviceId() == null
-        || principal.deviceId().isBlank()
-        || !principal.hasPermission("auriga.connect.collab.use"))
+        || !system
+            && (principal.type() != PrincipalType.DEVICE
+                || principal.context() != TokenContext.DEVICE
+                || principal.deviceId() == null
+                || principal.deviceId().isBlank()
+                || !principal.hasPermission("auriga.connect.collab.use")))
       throw new AurigaException(CommonErrors.FORBIDDEN);
     store.requireTransactionReleased();
     var now = clock.instant();
     // Fixed bounded identities, no attacker-selected keys. Counters commit before any denial.
     store.limit("network-client:tenant", now, 3000);
     store.limit("network-client:account:" + principal.subject(), now, 120);
-    store.limit("network-client:device:" + principal.deviceId(), now, 30);
+    store.limit(
+        system
+            ? "network-client:system:" + principal.subject()
+            : "network-client:device:" + principal.deviceId(),
+        now,
+        30);
   }
 }

@@ -13,6 +13,11 @@ public interface SharedDshAuthority {
 
   Placement resolve(UUID member, UUID placement, UUID platformSession);
 
+  /** Resolve the exact host of a system network lease, including current pool ownership. */
+  default Placement resolveNetwork(UUID member, UUID placement, UUID session, UUID host) {
+    return null;
+  }
+
   default Entry resolveEntry(UUID member, UUID placement, UUID browserSession) {
     return new Entry(resolve(member, placement, browserSession), browserSession);
   }

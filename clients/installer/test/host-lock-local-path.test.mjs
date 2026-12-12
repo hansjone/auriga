@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import fs, { mkdirSync, rmdirSync, symlinkSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { assertLocalPath } from '../runtime/host-lock.mjs';
 import { assertNTFS } from '../runtime/process-tree.mjs';
@@ -88,3 +90,55 @@ test(
     );
   },
 );
+
+for (const name of ['alias', 'alias [b]']) {
+  test(
+    'Windows alias probe rechecks an absent lock and rejects replacements: ' +
+      name,
+    { skip: process.platform !== 'win32' },
+    (t) => {
+      const base = tempBase(t);
+      const real = join(base, 'locks');
+      const alias = join(base, name);
+      mkdirSync(real);
+      symlinkSync(real, alias, 'junction');
+      const path = join(alias, 'worker.lock');
+      mkdirSync(path);
+      assert.doesNotThrow(() => assertLocalPath(path));
+      // Force the PowerShell fallback even when the native helper is bundled.
+      const exists = fs.existsSync;
+      const helper = t.mock.method(fs, 'existsSync', (file) =>
+        String(file).endsWith('auriga-win-helper.exe') ? false : exists(file),
+      );
+      const exec = childProcess.execFileSync;
+      let mode = 'release';
+      const probe = t.mock.method(
+        childProcess,
+        'execFileSync',
+        (cmd, args, options) => {
+          if (options?.env?.AURIGA_GUARDIAN_PATH !== path)
+            return exec(cmd, args, options);
+          if (mode === 'denied') throw new Error('access denied');
+          rmdirSync(path);
+          const result = exec(cmd, args, options);
+          if (mode === 'replace') mkdirSync(path);
+          return result;
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        assert.doesNotThrow(() => assertLocalPath(path));
+        assert.equal(exists(path), false);
+        mkdirSync(path);
+        mode = 'replace';
+        assert.throws(() => assertLocalPath(path), /path changed/);
+        mode = 'denied';
+        assert.throws(() => assertLocalPath(path), /access denied/);
+      } finally {
+        probe.mock.restore();
+        helper.mock.restore();
+        syncBuiltinESMExports();
+      }
+    },
+  );
+}

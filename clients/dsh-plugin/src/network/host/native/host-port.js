@@ -1,3 +1,4 @@
+import { createHostSession } from './dedicated-create.js';
 import { CODES, HostSeamError } from '../errors.js';
 import { createKeyedMutex } from '../keyed-mutex.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -290,11 +291,13 @@ export async function createHostPortOperations({
             throw incompatible();
           await ready('create');
           if (beforeCreate) await beforeCreate();
-          const result = await ctx.sessionController.create({
-            sessionId: id,
-            cwd,
-            agentPreset: resolvedPreset.id,
-          });
+          const controller = ctx.sessionController;
+          const input = { sessionId: id, cwd, agentPreset: resolvedPreset.id };
+          const result = await createHostSession(
+            controller,
+            input,
+            beforeCreate,
+          );
           if (
             result?.sessionId !== id ||
             result.agentPreset !== resolvedPreset.id
