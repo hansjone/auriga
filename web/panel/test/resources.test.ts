@@ -4705,6 +4705,6 @@ it('distinguishes installed plugin builds with equal version precedence', async 
   expect(rows).toHaveLength(2);
   const current = rows.filter((row) => row.text().includes('Current version'));
   expect(current).toHaveLength(1);
-  expect(current[0].element.querySelector('strong')?.textContent).toBe(local);
+  expect(current[0]?.element?.querySelector('strong')?.textContent).toBe(local);
   expect(w.find('.resource-version-install').exists()).toBe(false);
 });
