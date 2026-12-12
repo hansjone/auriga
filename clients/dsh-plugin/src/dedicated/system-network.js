@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bindDedicatedCreate } from '../network/host/native/dedicated-create.js';
 import { bindSystemInitialization } from '../network/system-initialization.js';
 import { join } from 'node:path';
 import { implementation } from '../managed/file-connection.js';
@@ -14,34 +15,41 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export function systemHost(ctx, { binding, ports, runtime, check, resources }) {
   function inject(names, attach) {
     return ctx.inject(names, (child) => {
-      const controller = new Proxy(child.sessionController, {
+      const native = child.sessionController;
+      const create = async (input, beforeCreate) => {
+        if (
+          input.cwd !== memberWorkspace(binding) ||
+          !uuid.test(input.sessionId)
+        )
+          fail('shared.binding_mismatch');
+        const platformSessionId = check().runtimeSession;
+        await resources.verify();
+        const { authGeneration } = await ports.resolve(
+          binding,
+          platformSessionId,
+        );
+        check();
+        await ports.register(
+          {
+            ...binding,
+            sessionId: input.sessionId,
+            platformSessionId,
+            authGeneration,
+          },
+          null,
+        );
+        await owns(input.sessionId);
+
+        // The registration ACK and ownership lookup may outlive a signed
+        // permit, an enabled receive preference or the current connection.
+        if (beforeCreate) await beforeCreate();
+        if (check().runtimeSession !== platformSessionId)
+          fail('shared.revoked');
+        return native.create(input);
+      };
+      const controller = new Proxy(native, {
         get(target, key) {
-          if (key === 'create')
-            return async (input) => {
-              if (
-                input.cwd !== memberWorkspace(binding) ||
-                !uuid.test(input.sessionId)
-              )
-                fail('shared.binding_mismatch');
-              const platformSessionId = check().runtimeSession;
-              await resources.verify();
-              const { authGeneration } = await ports.resolve(
-                binding,
-                platformSessionId,
-              );
-              check();
-              await ports.register(
-                {
-                  ...binding,
-                  sessionId: input.sessionId,
-                  platformSessionId,
-                  authGeneration,
-                },
-                null,
-              );
-              await owns(input.sessionId);
-              return target.create(input);
-            };
+          if (key === 'create') return (input) => create(input);
           if (key === 'prompt')
             return async (input, signal) => {
               await owns(input.sessionId);
@@ -51,6 +59,7 @@ export function systemHost(ctx, { binding, ports, runtime, check, resources }) {
           return typeof value === 'function' ? value.bind(target) : value;
         },
       });
+      bindDedicatedCreate(controller, create);
       async function owns(id) {
         const current = await runtime.session(id);
         if (current.platformSessionId !== check().runtimeSession)

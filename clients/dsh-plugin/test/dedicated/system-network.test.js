@@ -1,3 +1,7 @@
+import { createNativeHostPort } from '../../src/network/host/native/index.js';
+import { createContactReceiver } from '../../src/network/durable/contact.js';
+import { createWorld, peer } from '../network/host/fixtures.js';
+import { fixture as nativeFixture } from '../network/host/native/fixtures.js';
 import { dedicatedNetworkPreferences } from '../../src/dedicated/host.js';
 import { registerDirectoryTool } from '../../src/network/tools/directory.js';
 import { createSystemProvider } from '../../../shell-auth/device-provider.mjs';
@@ -96,6 +100,97 @@ test('dedicated first contact requires the pinned workspace, registration ACK an
   await assert.rejects(tool.execute({}, { agent }));
   assert.deepEqual(calls.slice(3), [['prompt', sessionId], ['tool']]);
 });
+for (const change of ['message', 'signature', 'receive', 'retired', 'none'])
+  test(
+    'dedicated first contact checks ' +
+      change +
+      ' again after delayed Workspace registration',
+    async (t) => {
+      const world = await createWorld();
+      t.after(() => world.ledger.close());
+      const f = nativeFixture();
+      let time = 1000,
+        enabled = true,
+        retired = false,
+        owner;
+      f.ctx.inject = (_names, attach) => attach(f.ctx);
+      f.ctx.workspaceRegistry.list = () => [{ path: memberWorkspace(binding) }];
+      const ctx = systemHost(f.ctx, {
+        binding,
+        resources: { verify: async () => {} },
+        check: () => ({ runtimeSession }),
+        ports: {
+          resolve: async () => ({ authGeneration: '1' }),
+          register: async (value) => {
+            await Promise.resolve();
+            owner = value;
+            time = 4000;
+            enabled = change !== 'receive';
+            retired = change === 'retired';
+          },
+        },
+        runtime: { session: async () => owner },
+      }).inject([], (child) => child);
+      const nativeCreate = f.ctx.sessionController.create;
+      f.ctx.sessionController.create = async (...args) => {
+        assert.equal(args.length, 1);
+        assert.deepEqual(Reflect.ownKeys(args[0]).sort(), [
+          'agentPreset',
+          'cwd',
+          'sessionId',
+        ]);
+        return nativeCreate(...args);
+      };
+      const host = await createNativeHostPort({ ctx });
+      const receive = createContactReceiver({
+        ctx,
+        ledger: world.ledger,
+        host,
+        preferences: async () => ({}),
+        canReceive: async () => enabled,
+        current() {
+          if (retired) throw Error('retired');
+        },
+        now: () => time,
+        bootId: 'b',
+        registerLocal: (r) => world.platform.network.registerLocal(r),
+        client: {
+          frame: (_type, f) => f,
+          async request(frame) {
+            return {
+              ...frame,
+              result: 'assigned',
+              creation_permit: true,
+              server_auth: {
+                not_after: new Date(
+                  change === 'signature' ? 3000 : 6000,
+                ).toISOString(),
+              },
+            };
+          },
+        },
+      });
+      const result = receive({
+        message: {
+          message_id: 'contact-1',
+          from: peer('1'),
+          thread_id: 't',
+          expires_at: new Date(
+            change === 'message' ? 3000 : 6000,
+          ).toISOString(),
+        },
+        contact: { request_version: '1' },
+        recipients: [{ recipient_id: 'r' }],
+      });
+      if (change === 'none') await result;
+      else await assert.rejects(result);
+      assert.ok(owner);
+      assert.equal(
+        f.calls.filter(([op]) => op === 'create').length,
+        change === 'none' ? 1 : 0,
+      );
+    },
+  );
 test('system network refuses a changed endpoint address or role, does not log credential, and stops polling on close', async () => {
   let calls = 0;
   const warnings = [];
