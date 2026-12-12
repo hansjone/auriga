@@ -15809,6 +15809,9 @@
               "dshVersionRange": {
                 "type": "string"
               },
+              "os": {
+                "$ref": "../resource/package.schema.json#/$defs/PluginArtifact/properties/os"
+              },
               "displayName": {
                 "$ref": "../resource/package.schema.json#/$defs/BilingualName"
               },

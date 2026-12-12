@@ -2880,6 +2880,18 @@ export class SkillPanel {
       );
       meta.append(installs, this.starButton(pack));
     }
+    const os =
+      version?.manifest.kind === 'plugin'
+        ? version.manifest.artifacts?.[0]?.os
+        : pack.market?.os;
+    if (os === 'windows' || os === 'linux')
+      meta.append(
+        element(
+          'span',
+          os === 'windows' ? 'Windows' : 'Linux',
+          'resource-stat',
+        ),
+      );
     footer.append(meta);
     const actions = element('div', undefined, 'resource-card-actions');
     const details = document.createElement('button');
@@ -3909,6 +3921,15 @@ export class SkillPanel {
           ? defaultVersion.manifest.skill?.dshVersionRange
           : undefined);
     add(this.text('DSH 兼容范围', 'DSH compatibility'), range);
+    const os =
+      defaultVersion?.manifest.kind === 'plugin'
+        ? defaultVersion.manifest.artifacts?.[0]?.os
+        : pack.market?.os;
+    if (os === 'windows' || os === 'linux')
+      add(
+        this.text('适用系统', 'Operating system'),
+        os === 'windows' ? 'Windows' : 'Linux',
+      );
     add(this.text('许可证', 'License'), defaultVersion?.manifest.license);
     if (defaultVersion?.manifest.kind === 'plugin')
       add(

@@ -178,8 +178,17 @@ function setup(t, opts = {}) {
 test('refuses an upgrade for another operating system before selection or native writes', async (t) => {
   const os = process.platform === 'win32' ? 'linux' : 'windows';
   const f = setup(t, { os });
-  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  Object.assign(f.pack, {
+    market: {
+      version: f.manifest.version,
+      packageName: f.manifest.plugin.packageName,
+      os,
+    },
+  });
+  await f.service.annotatePluginUpgrades({ items: [f.pack] }, 'packages');
   assert.equal(f.pack.localObservation.installed, true);
+  assert.equal(f.pack.upgradeAvailable, undefined);
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
   assert.equal(f.pack.upgradeAvailable, undefined);
   await assert.rejects(f.service.apply(f.input), {
     reason: 'plugin_platform_incompatible',

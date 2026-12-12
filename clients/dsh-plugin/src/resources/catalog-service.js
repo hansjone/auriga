@@ -58,9 +58,8 @@ import { validateArchive } from './archive.js';
 const localPluginPlatform =
   process.platform === 'win32' ? 'windows' : process.platform;
 
-/** @param {any} manifest @param {string} platform */
-function requirePluginPlatform(manifest, platform) {
-  const os = manifest?.artifacts?.[0]?.os;
+/** @param {unknown} os @param {string} platform */
+function requirePluginPlatform(os, platform) {
   if (os === 'any' || ((os === 'windows' || os === 'linux') && os === platform))
     return;
   throw resourceFailure(
@@ -1142,7 +1141,7 @@ export function catalogService(options) {
       if (row.pluginFailure || !downloads?.length) return;
       const download = downloads[0];
       const manifest = parseStrictJson(download.manifest);
-      requirePluginPlatform(manifest, localPluginPlatform);
+      requirePluginPlatform(manifest.artifacts[0]?.os, localPluginPlatform);
       const name = manifest.plugin.packageName;
       if (!marketPluginName(name)) refuse('resource.state_conflict');
       if (
@@ -1608,8 +1607,12 @@ export function catalogService(options) {
               active,
             };
           }
-          if (detail)
-            requirePluginPlatform(detail.manifest, localPluginPlatform);
+          requirePluginPlatform(
+            detail
+              ? detail.manifest.artifacts?.[0]?.os
+              : (row.market?.os ?? 'any'),
+            localPluginPlatform,
+          );
           const version =
             detail?.version ??
             (marketPluginName(declaredName) ? row.market?.version : undefined);
@@ -1964,7 +1967,7 @@ export function catalogService(options) {
           targetVersion = version;
           if (version.kind === 'plugin')
             requirePluginPlatform(
-              version.manifest,
+              version.manifest?.artifacts?.[0]?.os,
               cloud ? 'linux' : localPluginPlatform,
             );
           const name = version.manifest?.name;

@@ -2918,6 +2918,9 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_MemberInstallation'];
     };
+    /** @enum {string} */
+    ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os:
+      'any' | 'linux' | 'windows';
     /** @description Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required. */
     ShellAuthresource_package_schema_json__defs_BilingualName: {
       en: string;
@@ -2949,6 +2952,7 @@ export interface components {
         publishedAt?: string;
         version: string;
         dshVersionRange: string;
+        os?: components['schemas']['ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os'];
         displayName: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualName'];
         description: components['schemas']['ShellAuthresource_package_schema_json__defs_BilingualDescription'];
         tags: string[];

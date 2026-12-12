@@ -203,7 +203,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
 
   Map<UUID, CatalogAssignments.Effective> sharedSelections(
       ResourceAccess.Reader reader, UUID pool) {
-    return assignments.effective(reader, pool, pool != null, true);
+    return assignments.effective(reader, pool, pool != null);
   }
 
   Map<String, Object> placementVersion(
