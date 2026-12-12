@@ -7459,6 +7459,31 @@
               {
                 "if": {
                   "required": [
+                    "role"
+                  ],
+                  "properties": {
+                    "role": {
+                      "const": "headquarters"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "displayName": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "publicId": false,
+                    "department": false,
+                    "clientLabel": false,
+                    "description": false,
+                    "profileVersion": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
                     "onlineState"
                   ],
                   "properties": {

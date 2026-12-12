@@ -3787,7 +3787,7 @@ export interface components {
         clientLabel?: string;
         description?: string;
         profileVersion?: string;
-      } & unknown)[];
+      } & (unknown & unknown))[];
       nextCursor?: string;
     };
     ShellAuthOutput_listNetworkSystems: {
