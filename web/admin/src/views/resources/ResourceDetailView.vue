@@ -49,6 +49,9 @@ import AdminPagination from '../../admin/ui/AdminPagination.vue';
 import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
 import AdminEmptyState from '../../admin/ui/AdminEmptyState.vue';
 import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
+import VersionCleanupBar from '../../admin/VersionCleanupBar.vue';
+import VersionCleanupCell from '../../admin/VersionCleanupCell.vue';
+import { useVersionCleanup } from '../../admin/versionCleanup';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import '../../admin/org-module.css';
 import '../../admin/resource-module.css';
@@ -146,7 +149,10 @@ const selectedFile = computed(
 );
 
 const comparableVersions = computed(() =>
-  versions.value.filter((v) => v.id !== selected.value?.id),
+  versions.value.filter(
+    (v) =>
+      v.id !== selected.value?.id && !v.filesRetired && !cleanup.removed(v.id),
+  ),
 );
 
 const permissionChanges = computed(() => {
@@ -409,6 +415,34 @@ const canSubmitSelected = computed(
 );
 
 const isPublisher = computed(() => can('resource.versions.publish'));
+const cleanup = useVersionCleanup(
+  () =>
+    isPublisher.value &&
+    pack.value?.id === props.packageId &&
+    versions.value.length
+      ? `/api/resource/v1/admin/catalog/packages/${encodeURIComponent(props.packageId)}/cleanup`
+      : '',
+  () => versions.value,
+  () =>
+    versions.value.map((v) => ({
+      id: v.id,
+      label: `${pack.value?.name} · v${v.version}`,
+    })),
+  () =>
+    loading.value ||
+    versionsLoading.value ||
+    lifecycleBusy.value ||
+    submitBusy.value ||
+    previewLoading.value ||
+    !!downloadingVersionId.value,
+  () => {
+    compareBaseId.value = '';
+    refreshDetail();
+  },
+);
+const visibleVersions = computed(() =>
+  versions.value.filter((v) => cleanup.visible(v.id)),
+);
 const isOwner = computed(
   () =>
     !!pack.value &&
@@ -769,6 +803,11 @@ async function changePageSize(size: number) {
 async function loadFiles() {
   const v = selected.value;
   if (!v || !['skill', 'plugin'].includes(v.kind)) return;
+  if (v.filesRetired || cleanup.removed(v.id)) {
+    fileState.value = 'unavailable';
+    previewError.value = t('filesUnavailable');
+    return;
+  }
   const e = ++previewEpoch;
   previewLoading.value = true;
   previewError.value = '';
@@ -810,7 +849,14 @@ function openCompare() {
 async function runCompare() {
   const v = selected.value;
   const baseId = compareBaseId.value.trim();
-  if (!v || !baseId) return;
+  if (
+    !v ||
+    !baseId ||
+    v.filesRetired ||
+    cleanup.removed(v.id) ||
+    cleanup.removed(baseId)
+  )
+    return;
   const e = ++previewEpoch;
   previewLoading.value = true;
   previewError.value = '';
@@ -1033,7 +1079,11 @@ onBeforeUnmount(() => {
               </ElSelect>
             </div>
             <ElButton
-              v-if="selected.manifest.artifacts.length > 0"
+              v-if="
+                !selected.filesRetired &&
+                selected.manifest.artifacts.length > 0 &&
+                !cleanup.removed(selected.id)
+              "
               data-testid="detail-download-archive"
               :disabled="!!downloadingVersionId"
               :loading="downloadingVersionId === selected.id"
@@ -1263,7 +1313,11 @@ onBeforeUnmount(() => {
       <section v-show="tab === 'versions'" class="resource-detail-panel">
         <div class="resource-versions-toolbar">
           <ElButton
-            :disabled="comparableVersions.length < 1"
+            :disabled="
+              comparableVersions.length < 1 ||
+              selected.filesRetired ||
+              cleanup.removed(selected.id)
+            "
             :title="
               comparableVersions.length < 1 ? t('noCompareVersions') : undefined
             "
@@ -1275,9 +1329,14 @@ onBeforeUnmount(() => {
             t('noCompareVersions')
           }}</span>
         </div>
+        <VersionCleanupBar v-if="isPublisher" :model="cleanup" />
         <div class="resource-table-shell">
-          <ElTable :data="versions" class="org-data-table" table-layout="fixed">
-            <ElTableColumn :label="t('version')" min-width="160" width="200">
+          <ElTable
+            :data="visibleVersions"
+            class="org-data-table"
+            table-layout="fixed"
+          >
+            <ElTableColumn :label="t('version')" min-width="150">
               <template #default="{ row }">
                 <span>v{{ row.version }}</span>
                 <span
@@ -1287,7 +1346,7 @@ onBeforeUnmount(() => {
                 >
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('status')" width="140">
+            <ElTableColumn :label="t('status')" width="110">
               <template #default="{ row }">
                 <AdminStatus
                   :label="t(row.state)"
@@ -1295,12 +1354,21 @@ onBeforeUnmount(() => {
                 />
               </template>
             </ElTableColumn>
-            <ElTableColumn :label="t('createdAt')" min-width="180">
+            <ElTableColumn
+              v-if="cleanup.preview"
+              :label="t('cleanupFiles')"
+              min-width="240"
+            >
+              <template #default="{ row }"
+                ><VersionCleanupCell :id="row.id" :model="cleanup"
+              /></template>
+            </ElTableColumn>
+            <ElTableColumn :label="t('createdAt')" min-width="155">
               <template #default="{ row }">{{
                 formatTime(row.createdAt)
               }}</template>
             </ElTableColumn>
-            <ElTableColumn :label="t('actionsCol')" width="380" align="right">
+            <ElTableColumn :label="t('actionsCol')" width="340" align="right">
               <template #default="{ row }">
                 <ElButton
                   size="small"
@@ -1311,7 +1379,11 @@ onBeforeUnmount(() => {
                   {{ t('select') }}
                 </ElButton>
                 <ElButton
-                  v-if="(row as CatalogVersion).manifest.artifacts.length > 0"
+                  v-if="
+                    !row.filesRetired &&
+                    (row as CatalogVersion).manifest.artifacts.length > 0 &&
+                    !cleanup.removed(row.id)
+                  "
                   size="small"
                   text
                   data-testid="detail-version-download-archive"

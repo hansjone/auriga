@@ -33,6 +33,22 @@ public class DesktopController {
     return response(releases.list(actor()), 200);
   }
 
+  @GetMapping("/admin/desktop/releases/cleanup")
+  @AdminOnly
+  @RequiresPermission(DesktopReleases.MANAGE)
+  public ResponseEntity<JsonNode> cleanupPreview() {
+    return response(releases.cleanupPreview(actor()), 200);
+  }
+
+  @PostMapping(value = "/admin/desktop/releases/cleanup", consumes = "application/json")
+  @AdminOnly
+  @RequiresPermission(DesktopReleases.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> cleanup(HttpServletRequest request) {
+    var fields = Set.of("ids", "token");
+    return response(releases.cleanup(actor(), read(request, fields, fields)), 200);
+  }
+
   @PostMapping(value = "/admin/desktop/releases/preflight", consumes = "application/json")
   @AdminOnly
   @RequiresPermission(DesktopReleases.MANAGE)

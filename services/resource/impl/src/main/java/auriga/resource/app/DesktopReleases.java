@@ -23,7 +23,7 @@ public final class DesktopReleases {
   /**
    * Content-addressed blob suffix; historically ".exe" for Windows, reused for any platform bytes.
    */
-  private static final String BLOB_SUFFIX = ".exe";
+  static final String BLOB_SUFFIX = ".exe";
 
   private static final Set<String> PLATFORMS = Set.of("win-x64", "linux-x64");
   private final Path root;
@@ -153,6 +153,7 @@ public final class DesktopReleases {
     var actor = access.administrator(principal, MANAGE);
     publisher(actor.tenant());
     var result = store(publisherTenant).read();
+    for (var item : result.withArray("items")) ((ObjectNode) item).remove("cleanup");
     // channels.<channel> stays the Windows latest for existing admin UI.
     var channels = result.putObject("channels");
     for (String channel : List.of("stable", "beta")) {
@@ -266,10 +267,14 @@ public final class DesktopReleases {
     String platform = body.path("platform").asString();
     for (var item : state.withArray("items")) {
       var candidate = item.path("manifest");
-      if (candidate.path("channel").equals(body.path("channel"))
-          && platform.equals(candidate.path("platform").asString())
-          && (previous == null
-              || candidate.path("sequence").asLong() > previous.path("sequence").asLong()))
+      if (!candidate.path("channel").equals(body.path("channel"))
+          || !platform.equals(candidate.path("platform").asString())) continue;
+      // An explicit rollback must not replace a historical version's bytes, even after cleanup.
+      if (candidate.path("version").equals(body.path("version"))
+          && !candidate.path("sha256").equals(body.path("sha256")))
+        throw new AurigaException(CONFLICT);
+      if (previous == null
+          || candidate.path("sequence").asLong() > previous.path("sequence").asLong())
         previous = candidate;
     }
     boolean rollback = body.hasNonNull("rollbackFrom");
@@ -288,6 +293,58 @@ public final class DesktopReleases {
     }
   }
 
+  private ObjectNode cleanupSnapshot(DesktopStore store, ObjectNode state) {
+    Set<Long> current = new HashSet<>();
+    for (var platform : PLATFORMS) {
+      for (String channel : List.of("stable", "beta")) {
+        try {
+          current.add(latest(channel, platform, state).path("sequence").asLong());
+        } catch (AurigaException e) {
+          if (!NOT_FOUND.equals(e.errorCode())) throw e;
+        }
+      }
+    }
+    return DesktopCleanup.preview(store.root(), state, current);
+  }
+
+  public ObjectNode cleanupPreview(AurigaPrincipal principal) {
+    publisher(access.administrator(principal, MANAGE).tenant());
+    var store = store(publisherTenant);
+    return store.change(state -> cleanupSnapshot(store, state));
+  }
+
+  public ObjectNode cleanup(AurigaPrincipal principal, ObjectNode request) {
+    publisher(access.administrator(principal, MANAGE).tenant());
+    var ids = DesktopCleanup.ids(request);
+    var store = store(publisherTenant);
+    // Persist the withdrawal, retry intent and audit event together BEFORE unlinking any bytes.
+    store.change(
+        state -> {
+          publisher(access.administrator(principal, MANAGE).tenant());
+          DesktopCleanup.check(cleanupSnapshot(store, state), request, ids);
+          for (var item : state.withArray("items")) {
+            long seq = item.path("manifest").path("sequence").asLong();
+            if (!ids.contains(Long.toString(seq))) continue;
+            ((ObjectNode) item).put("withdrawn", true).put("cleanup", "pending");
+            audit(state, principal, seq, "cleanup");
+          }
+          return true;
+        });
+    retryCleanup();
+    flushAudit();
+    return cleanupPreview(principal);
+  }
+
+  @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
+  public void retryCleanup() {
+    var store = store(publisherTenant);
+    store.change(
+        state -> {
+          DesktopCleanup.collect(store.root(), state);
+          return true;
+        });
+  }
+
   public void withdraw(AurigaPrincipal principal, long sequence) {
     var actor = access.administrator(principal, MANAGE);
     publisher(actor.tenant());
@@ -296,6 +353,7 @@ public final class DesktopReleases {
             state -> {
               for (var item : state.withArray("items"))
                 if (item.path("manifest").path("sequence").asLong() == sequence) {
+                  if (item.has("cleanup")) throw new AurigaException(CONFLICT);
                   ((ObjectNode) item).put("withdrawn", true);
                   audit(state, principal, sequence, "withdraw");
                   return true;

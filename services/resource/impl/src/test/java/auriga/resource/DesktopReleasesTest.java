@@ -10,6 +10,7 @@ import auriga.resource.web.DesktopController;
 import auriga.resource.web.ResourceBody;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.*;
 import java.time.*;
@@ -276,19 +277,250 @@ class DesktopReleasesTest {
     rejects(() -> releases.preflight(actor, valid), CommonErrors.FORBIDDEN);
     rejects(() -> releases.publish(actor, valid, zip()), CommonErrors.FORBIDDEN);
     rejects(() -> releases.withdraw(actor, 2), CommonErrors.FORBIDDEN);
+    rejects(() -> releases.cleanupPreview(actor), CommonErrors.FORBIDDEN);
+    rejects(() -> releases.cleanup(actor, valid), CommonErrors.FORBIDDEN);
     var other = mock(AurigaPrincipal.class);
     when(access.administrator(other, DesktopReleases.MANAGE))
         .thenReturn(new ResourceAccess.Reader(UUID.randomUUID(), account, false, Set.of(), false));
     rejects(() -> releases.list(other), CommonErrors.FORBIDDEN);
     rejects(() -> releases.preflight(other, valid), CommonErrors.FORBIDDEN);
+    rejects(() -> releases.cleanupPreview(other), CommonErrors.FORBIDDEN);
+    rejects(() -> releases.cleanup(other, valid), CommonErrors.FORBIDDEN);
     for (var method : DesktopController.class.getDeclaredMethods()) {
       assertTrue(
           method.isAnnotationPresent(RequiresPermission.class)
               || method.isAnnotationPresent(PublicEndpoint.class));
-      if (Set.of("publish", "withdraw").contains(method.getName()))
+      if (Set.of("publish", "withdraw", "cleanup").contains(method.getName()))
         assertNotNull(method.getAnnotation(RequiresRecentStepUp.class));
       else assertNull(method.getAnnotation(RequiresRecentStepUp.class));
     }
+  }
+
+  ObjectNode cleanupRequest(String... sequences) {
+    var request = ResourceBody.JSON.createObjectNode();
+    request.set("token", releases.cleanupPreview(actor).path("token"));
+    var ids = request.putArray("ids");
+    for (String sequence : sequences) ids.add(sequence);
+    return request;
+  }
+
+  ObjectNode build(int sequence, String content) throws Exception {
+    byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+    return sign(
+        envelope()
+            .put("sequence", sequence)
+            .put("version", sequence + ".0.0")
+            .put("sizeBytes", bytes.length)
+            .put(
+                "sha256",
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))));
+  }
+
+  Path blob(ObjectNode manifest) {
+    return root.resolve(tenant.toString()).resolve(manifest.path("sha256").asString() + ".exe");
+  }
+
+  @Test
+  void cleanupIsAtomicAndRetainsSignedHistoryAndAudit() throws Exception {
+    var first = envelope();
+    releases.publish(actor, first, zip());
+    var renewed = sign(first.deepCopy().put("sequence", 3));
+    releases.publish(actor, renewed, zip());
+    var newest = build(4, "next");
+    releases.publish(
+        actor, newest, new ByteArrayInputStream("next".getBytes(StandardCharsets.UTF_8)));
+    var preview = releases.cleanupPreview(actor);
+    assertEquals(7, preview.path("totalBytes").asInt());
+    assertEquals(3, preview.path("reclaimableBytes").asInt());
+    assertEquals(2, preview.at("/items/0/files/0/references").asInt());
+    assertEquals("available", preview.at("/items/0/status").asString());
+    assertEquals("current", preview.at("/items/2/reasons/0").asString());
+    rejects(() -> releases.cleanup(actor, cleanupRequest("2", "4")), CommonErrors.CONFLICT);
+    rejects(() -> releases.cleanup(actor, cleanupRequest("2", "8")), CommonErrors.NOT_FOUND);
+    assertFalse(releases.list(actor).at("/items/0/withdrawn").asBoolean());
+    var request = cleanupRequest("2", "3");
+    var result = releases.cleanup(actor, request);
+    assertEquals("cleaned", result.at("/items/0/status").asString());
+    assertEquals(0, result.at("/items/1/sizeBytes").asInt());
+    assertEquals(4, result.path("totalBytes").asInt());
+    assertEquals(0, result.path("reclaimableBytes").asInt());
+    assertFalse(Files.exists(blob(first)));
+    assertTrue(Files.isRegularFile(blob(newest)));
+    rejects(() -> releases.download(2), CommonErrors.NOT_FOUND);
+    rejects(() -> releases.download(3), CommonErrors.NOT_FOUND);
+    rejects(() -> releases.cleanup(actor, request), CommonErrors.CONFLICT);
+    rejects(() -> releases.cleanup(actor, cleanupRequest("2")), CommonErrors.CONFLICT);
+    var list = releases.list(actor);
+    assertEquals(4, list.path("highestSequence").asLong());
+    assertEquals(first, list.at("/items/0/manifest"));
+    assertTrue(list.at("/items/0/withdrawn").asBoolean());
+    assertFalse(list.at("/items/0").has("cleanup"));
+    assertEquals(5, exported.size());
+    assertEquals("cleanup", exported.get(3).path("action").asString());
+    assertEquals(3, exported.get(4).path("sequence").asInt());
+    var replacement =
+        sign(
+            build(5, "fake")
+                .put("schema", 2)
+                .put("version", "2.0.0")
+                .put("rolloutPercentage", 100)
+                .put("rollbackFrom", "4.0.0"));
+    rejects(() -> releases.preflight(actor, replacement), CommonErrors.CONFLICT);
+    releases.withdraw(actor, 4);
+    rejects(releases::latest, CommonErrors.NOT_FOUND);
+  }
+
+  @Test
+  void cleanupRespectsOtherPlatformsChannelsWithdrawalsAndSnapshotChanges() throws Exception {
+    var first = envelope();
+    releases.publish(actor, first, zip());
+    releases.publish(actor, sign(build(3, "zip").put("platform", "linux-x64")), zip());
+    releases.publish(
+        actor,
+        sign(
+            build(4, "zip")
+                .put("channel", "beta")
+                .put("schema", 2)
+                .put("rolloutPercentage", 100)
+                .putNull("rollbackFrom")),
+        zip());
+    releases.publish(actor, build(5, "zip"), zip());
+    var old = cleanupRequest("2");
+    for (String sequence : List.of("3", "4", "5"))
+      rejects(() -> releases.cleanup(actor, cleanupRequest(sequence)), CommonErrors.CONFLICT);
+    releases.withdraw(actor, 3);
+    rejects(() -> releases.cleanup(actor, old), CommonErrors.CONFLICT);
+    releases.withdraw(actor, 4);
+    var after = releases.cleanup(actor, cleanupRequest("2", "4"));
+    assertEquals(0, after.path("reclaimableBytes").asInt());
+    assertEquals(2, after.at("/items/1/files/0/references").asInt());
+    try (var stream = releases.download(5).stream()) {
+      assertEquals("zip", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+    }
+    releases.withdraw(actor, 5);
+    releases.cleanup(actor, cleanupRequest("5"));
+    assertTrue(Files.exists(blob(first)), "A withdrawn release still owns its bytes");
+    releases.cleanup(actor, cleanupRequest("3"));
+    assertFalse(Files.exists(blob(first)));
+  }
+
+  @Test
+  void cleanupRetriesAfterRestartAndRechecksNewReferences() throws Exception {
+    var first = envelope();
+    releases.publish(actor, first, zip());
+    releases.withdraw(actor, 2);
+    Path path = blob(first);
+    Files.delete(path);
+    Files.createDirectory(path);
+    var failed = releases.cleanup(actor, cleanupRequest("2"));
+    assertEquals("failed", failed.at("/items/0/status").asString());
+    rejects(() -> releases.download(2), CommonErrors.NOT_FOUND);
+    assertTrue(Files.isDirectory(path));
+    Files.delete(path);
+    var restarted =
+        new DesktopReleases(
+            root,
+            Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()),
+            Clock.fixed(now, ZoneOffset.UTC),
+            access,
+            tenant,
+            event -> exported.add(event.deepCopy()));
+    restarted.publish(actor, build(3, "zip"), zip());
+    restarted.retryCleanup();
+    assertEquals("cleaned", restarted.cleanupPreview(actor).at("/items/0/status").asString());
+    assertTrue(Files.isRegularFile(path));
+    assertEquals(3, restarted.latest().path("sequence").asInt());
+  }
+
+  @Test
+  void cleanupLocksOutConcurrentReplay() throws Exception {
+    releases.publish(actor, envelope(), zip());
+    releases.withdraw(actor, 2);
+    var request = cleanupRequest("2");
+    var barrier = new java.util.concurrent.CyclicBarrier(2);
+    java.util.concurrent.Callable<String> attempt =
+        () -> {
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          try {
+            return releases.cleanup(actor, request).at("/items/0/status").asString();
+          } catch (AurigaException e) {
+            assertEquals(CommonErrors.CONFLICT, e.errorCode());
+            return "conflict";
+          }
+        };
+    try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var outcomes = workers.invokeAll(List.of(attempt, attempt));
+      assertEquals(
+          Set.of("conflict", "cleaned"), Set.of(outcomes.get(0).get(), outcomes.get(1).get()));
+    }
+    assertEquals(3, exported.size());
+  }
+
+  @Test
+  void cleanupHttpPreviewAndManualRetry() throws Exception {
+    var first = envelope();
+    releases.publish(actor, first, zip());
+    releases.withdraw(actor, 2);
+    var file = blob(first);
+    Files.delete(file);
+    Files.createDirectory(file);
+    assertEquals(
+        "failed", releases.cleanup(actor, cleanupRequest("2")).at("/items/0/status").asString());
+    Files.delete(file);
+    Files.writeString(file, "zip");
+    var mvc =
+        org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                new DesktopController(releases))
+            .build();
+    String path = "/api/resource/v1/admin/desktop/releases/cleanup";
+    org.springframework.security.core.context.SecurityContextHolder.getContext()
+        .setAuthentication(new AurigaAuthentication(actor));
+    try {
+      var preview =
+          mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+              .andReturn()
+              .getResponse();
+      assertEquals(200, preview.getStatus());
+      var request = ResourceBody.JSON.createObjectNode();
+      request.set(
+          "token", ResourceBody.JSON.readTree(preview.getContentAsByteArray()).path("token"));
+      request.putArray("ids").add("2");
+      var response =
+          mvc.perform(
+                  org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+                      .contentType("application/json")
+                      .content(ResourceBody.JSON.writeValueAsBytes(request)))
+              .andReturn()
+              .getResponse();
+      assertEquals(200, response.getStatus());
+      assertEquals(
+          "cleaned",
+          ResourceBody.JSON
+              .readTree(response.getContentAsByteArray())
+              .at("/items/0/status")
+              .asString());
+      assertFalse(Files.exists(file));
+    } finally {
+      org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+  }
+
+  @Test
+  void cleanupRejectsInvalidRequests() throws Exception {
+    releases.publish(actor, envelope(), zip());
+    releases.withdraw(actor, 2);
+    for (var id : List.of("0", "-1", "02", "9007199254740992", "2.0", " 2", ""))
+      rejects(() -> releases.cleanup(actor, cleanupRequest(id)), CommonErrors.VALIDATION_FAILED);
+    rejects(
+        () -> releases.cleanup(actor, cleanupRequest("2", "2")), CommonErrors.VALIDATION_FAILED);
+    rejects(() -> releases.cleanup(actor, cleanupRequest()), CommonErrors.VALIDATION_FAILED);
+    rejects(
+        () -> releases.cleanup(actor, cleanupRequest("2").put("token", "x")),
+        CommonErrors.VALIDATION_FAILED);
+    var oversized = cleanupRequest();
+    for (int i = 1; i <= 101; i++) oversized.withArray("ids").add(String.valueOf(i));
+    rejects(() -> releases.cleanup(actor, oversized), CommonErrors.VALIDATION_FAILED);
+    assertTrue(Files.exists(blob(envelope())));
   }
 
   @Test

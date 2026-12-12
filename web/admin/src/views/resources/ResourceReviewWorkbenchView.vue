@@ -633,7 +633,9 @@ onBeforeUnmount(() => {
               {{ t(selected.kind === 'skill' ? 'preview' : 'previewArchive') }}
             </ElButton>
             <ElButton
-              v-if="selected.manifest.artifacts.length > 0"
+              v-if="
+                !selected.filesRetired && selected.manifest.artifacts.length > 0
+              "
               data-testid="catalog-download-archive"
               :disabled="busy || downloading"
               :loading="downloading"

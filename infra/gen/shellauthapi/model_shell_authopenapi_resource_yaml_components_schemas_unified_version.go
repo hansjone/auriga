@@ -22,6 +22,8 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVers
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion struct {
+	// Set once file cleanup has been accepted. The signed release metadata remains available for audit, but downloads are disabled.
+	FilesRetired *bool `json:"filesRetired,omitempty"`
 	// Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.
 	ReviewId         *string                                                            `json:"reviewId,omitempty"`
 	Id               string                                                             `json:"id"`
@@ -72,6 +74,38 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion(id string, p
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersionWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion{}
 	return &this
+}
+
+// GetFilesRetired returns the FilesRetired field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetFilesRetired() bool {
+	if o == nil || IsNil(o.FilesRetired) {
+		var ret bool
+		return ret
+	}
+	return *o.FilesRetired
+}
+
+// GetFilesRetiredOk returns a tuple with the FilesRetired field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetFilesRetiredOk() (*bool, bool) {
+	if o == nil || IsNil(o.FilesRetired) {
+		return nil, false
+	}
+	return o.FilesRetired, true
+}
+
+// HasFilesRetired returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) HasFilesRetired() bool {
+	if o != nil && !IsNil(o.FilesRetired) {
+		return true
+	}
+
+	return false
+}
+
+// SetFilesRetired gets a reference to the given bool and assigns it to the FilesRetired field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) SetFilesRetired(v bool) {
+	o.FilesRetired = &v
 }
 
 // GetReviewId returns the ReviewId field value if set, zero value otherwise.
@@ -572,6 +606,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) MarshalJSON
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.FilesRetired) {
+		toSerialize["filesRetired"] = o.FilesRetired
+	}
 	if !IsNil(o.ReviewId) {
 		toSerialize["reviewId"] = o.ReviewId
 	}
