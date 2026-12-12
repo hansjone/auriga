@@ -109,26 +109,6 @@
               }
             }
           },
-          "409": {
-            "description": "resource.state_conflict",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "./common.yaml#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "common.precondition_failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "./common.yaml#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "429": {
             "description": "common.rate_limited",
             "content": {
