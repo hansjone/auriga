@@ -197,9 +197,12 @@ function sensitiveAdminOperations(specs) {
     return (
       permission?.adminOnly &&
       permission.sensitive &&
-      !['listDesktopReleases', 'preflightDesktopRelease'].includes(
-        operation.operationId,
-      )
+      ![
+        'listDesktopReleases',
+        'preflightDesktopRelease',
+        'previewDesktopCleanup',
+        'UnifiedPreviewCatalogCleanup',
+      ].includes(operation.operationId)
     );
   });
 }
@@ -222,6 +225,32 @@ test('Desktop 台账及清单预检免续验，发布和下架保留近期身份
     assert.equal(operation['x-step-up-max-age-seconds'], 600);
     assert(operation['x-error-codes'].includes('iam.step_up_required'));
   }
+});
+test('历史文件清理仅允许发布管理员预览，执行必须续验并提交版本和快照', () => {
+  const spec = apiSpecs.resource;
+  for (const base of ['desktop/releases', 'catalog/packages/{packageId}']) {
+    const { get, post } =
+      spec.paths['/api/resource/v1/admin/' + base + '/cleanup'];
+    for (const operation of [get, post]) {
+      assert.equal(operation['x-permission'], 'resource.versions.publish');
+      assert.equal(operation['x-admin-only'], true);
+      assert.equal(
+        operation.responses[200].content['application/json'].schema.$ref,
+        '#/components/schemas/ResourceCleanupPreview',
+      );
+    }
+    assert.equal(get['x-step-up-max-age-seconds'], undefined);
+    assert.equal(post['x-step-up-max-age-seconds'], 600);
+    assert(post.responses[409]);
+    assert.equal(
+      post.requestBody.content['application/json'].schema.$ref,
+      '#/components/schemas/ResourceCleanupRequest',
+    );
+  }
+  const request = spec.components.schemas.ResourceCleanupRequest;
+  assert.deepEqual(request.required, ['ids', 'token']);
+  assert.equal(request.properties.ids.maxItems, 100);
+  assert.equal(request.properties.ids.uniqueItems, true);
 });
 function assertSensitiveAdminStepup(specs) {
   const sensitive = sensitiveAdminOperations(specs);
@@ -282,10 +311,10 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
       }
     }
   }
-  assert.equal(count, 108);
+  assert.equal(count, 112);
   assert(ids.has('UnifiedGetAssignment'));
   assert(ids.has('listRelayProviderModels'));
-  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 37);
+  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 39);
   for (const [key, p] of Object.entries(catalog.permissions)) {
     assert(p.description.en && p.description['zh-CN'], key);
     assert.equal(typeof p.adminOnly, 'boolean');
@@ -846,7 +875,7 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
   const paths = Object.entries(spec.paths).filter(([p]) =>
     p.includes('/catalog/'),
   );
-  assert.equal(paths.length, 30);
+  assert.equal(paths.length, 31);
   assert.equal(
     spec.paths['/api/resource/v1/catalog/packages/{packageId}/star'].post
       .operationId,

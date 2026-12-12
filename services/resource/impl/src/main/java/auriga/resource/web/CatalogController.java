@@ -152,6 +152,33 @@ public class CatalogController {
         200);
   }
 
+  @GetMapping("/admin/catalog/packages/{p}/cleanup")
+  @RequiresPermission("resource.versions.publish")
+  public ResponseEntity<JsonNode> cleanupPreview(@PathVariable UUID p) {
+    return cleanupResponse(workflow.cleanupPreview(actor(), p));
+  }
+
+  @PostMapping("/admin/catalog/packages/{p}/cleanup")
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> cleanup(@PathVariable UUID p, HttpServletRequest request) {
+    var fields = Set.of("ids", "token");
+    return cleanupResponse(
+        workflow.cleanup(
+            actor(),
+            p,
+            read(request, fields, fields),
+            header(request, "Idempotency-Key"),
+            header(request, "If-Match")));
+  }
+
+  private static ResponseEntity<JsonNode> cleanupResponse(JsonNode result) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag(result.path("token").asString())
+        .body(result);
+  }
+
   @GetMapping("/admin/catalog/packages/{p}/impact")
   @RequiresPermission(ResourceAccess.READ)
   public ResponseEntity<JsonNode> impact(

@@ -6,6 +6,9 @@ import { useAdminI18n } from '../admin/messages';
 import { adminApi } from '../admin/api';
 import { sha256 } from '../admin/resourceHash';
 import { devicesApi, type AdminDevice } from '../admin/devicesApi';
+import VersionCleanupBar from '../admin/VersionCleanupBar.vue';
+import VersionCleanupCell from '../admin/VersionCleanupCell.vue';
+import { useVersionCleanup } from '../admin/versionCleanup';
 import { apiClient } from '../api';
 import type { components } from '../../../shared/src/generated/resource';
 
@@ -104,6 +107,56 @@ const releaseTargets = computed(() => {
   for (const { release } of channelList.value) if (release) remember(release);
   return index;
 });
+const cleanup = useVersionCleanup(
+  () => (allowed.value && items.value.length ? base + '/cleanup' : ''),
+  () => ledger.value,
+  (lookup) => {
+    const counts = new Map<string, number>();
+    const unknown = new Set<string>();
+    for (const device of devices.value ?? []) {
+      if (device.status !== 'active') continue;
+      const version =
+        device.desktopReport?.clientVersion || device.clientVersion?.trim();
+      if (!version) continue;
+      const target = registeredTarget(device.platform ?? '');
+      if (!target) {
+        unknown.add(version);
+        continue;
+      }
+      const key = target + '/' + version;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const recent = new Map<string, number>();
+    return items.value.map(({ manifest: m }) => {
+      const id = String(m.sequence);
+      const group = m.platform + '/' + m.channel;
+      const status = lookup.get(id)?.status;
+      if (status === 'available' || status === 'blocked')
+        recent.set(group, (recent.get(group) ?? 0) + 1);
+      return {
+        id,
+        label: [
+          platforms[m.platform],
+          t(m.channel === 'beta' ? 'desktopBeta' : 'desktopStable'),
+          m.version,
+          '#' + id,
+        ].join(' · '),
+        keep: (recent.get(group) ?? 0) <= 2,
+        devices:
+          devices.value && !unknown.has(m.version)
+            ? (counts.get(m.platform + '/' + m.version) ?? 0)
+            : undefined,
+      };
+    });
+  },
+  () => busy.value || loading.value || checking.value,
+  () => {
+    void refresh();
+  },
+);
+const visibleItems = computed(() =>
+  items.value.filter((item) => cleanup.visible(String(item.manifest.sequence))),
+);
 function updateStatus(report: Report, platform?: string) {
   function compare(target: Platform) {
     const release = currentRelease(target, report.channel);
@@ -608,8 +661,9 @@ onMounted(async () => {
       <section v-if="ledger" aria-labelledby="ledger-title">
         <h2 id="ledger-title">{{ t('desktopLedger') }}</h2>
         <p v-if="!items.length">{{ t('desktopEmpty') }}</p>
+        <VersionCleanupBar v-if="items.length" :model="cleanup" desktop />
         <article
-          v-for="item in items"
+          v-for="item in visibleItems"
           :key="item.manifest.sequence"
           class="release"
         >
@@ -619,7 +673,12 @@ onMounted(async () => {
               {{ item.manifest.version }}
               <small>#{{ item.manifest.sequence }}</small>
             </h3>
-            <span v-if="item.withdrawn">{{ t('desktopWithdrawn') }}</span
+            <span
+              v-if="
+                item.withdrawn ||
+                cleanup.removed(String(item.manifest.sequence))
+              "
+              >{{ t('desktopWithdrawn') }}</span
             ><button
               v-else
               type="button"
@@ -653,6 +712,11 @@ onMounted(async () => {
             {{ (item.manifest.sizeBytes / 1048576).toFixed(1) }} MiB ·
             {{ item.manifest.publishedAt }}
           </p>
+          <VersionCleanupCell
+            :id="String(item.manifest.sequence)"
+            :model="cleanup"
+            desktop
+          />
           <p v-if="item.manifest.notes">{{ item.manifest.notes }}</p>
           <code>{{ item.manifest.sha256 }}</code>
         </article>
