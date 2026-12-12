@@ -2459,16 +2459,18 @@ export class SkillPanel {
     return button;
   }
 
+  #pluginObservation(pack: Package, row?: Installation, version?: Version) {
+    const nativeObserved = this.#nativeObservation(pack, version);
+    return nativeObserved && nativeObserved.state !== 'unknown'
+      ? nativeObserved
+      : (row?.pluginObservation ?? nativeObserved);
+  }
   #pluginMarketStatus(
     pack: Package,
     row?: Installation,
     version?: Version,
   ): { label: string; help?: true; current?: true } | undefined {
-    const nativeObserved = this.#nativeObservation(pack, version);
-    const observed =
-      nativeObserved && nativeObserved.state !== 'unknown'
-        ? nativeObserved
-        : (row?.pluginObservation ?? nativeObserved);
+    const observed = this.#pluginObservation(pack, row, version);
     if (row?.state === 'pending_restart') {
       const enabled =
         observed?.state === 'installed' ||
@@ -3173,7 +3175,8 @@ export class SkillPanel {
         lucideIcon('download', 14),
         document.createTextNode(String(pack.market.installationCount)),
       );
-      meta.append(installs, this.starButton(pack));
+      meta.append(installs);
+      if (this.detailTab !== 'versions') meta.append(this.starButton(pack));
     }
     main.append(
       resourceIcon(kind, 'resource-icon resource-detail-icon', {
@@ -3186,13 +3189,14 @@ export class SkillPanel {
       }),
       copy,
     );
+    hero.append(main);
+    if (this.detailTab === 'versions') return hero;
     const primary = this.#marketPrimaryButton(
       pack,
       installed,
       defaultVersion ?? this.summaries.get(pack.id),
       { emphasize: true },
     );
-    hero.append(main);
     if (primary) {
       const actions = element('div', undefined, 'resource-detail-actions');
       actions.append(primary);
@@ -3967,7 +3971,6 @@ export class SkillPanel {
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
       const selected = installed?.resource.identity.versionId === version.id;
-      const actions = element('div', undefined, 'resource-version-row-actions');
       const toggle = this.button(
         expanded ? this.text('收起', 'Hide') : this.text('详情', 'Details'),
         () => {
@@ -3978,24 +3981,15 @@ export class SkillPanel {
       );
       toggle.className = 'resource-version-toggle';
       toggle.setAttribute('aria-expanded', String(expanded));
-      // Plugin lifecycle follows native observation: not_installed can reinstall
-      // even if a stale selection row still points at this versionId.
-      const retry =
-        kind === 'plugin' &&
-        this.#retryPluginInstall(installed, version.id, kind);
-      const blocked =
-        !retry &&
-        kind === 'plugin' &&
-        this.#pluginMarketStatus(pack, installed, version);
-      const upgrade =
-        kind === 'plugin' &&
-        this.pluginUpgrade(pack, installed, version.id, version);
+      const observation =
+        kind === 'plugin'
+          ? this.#pluginObservation(pack, installed, version)
+          : undefined;
       const current =
-        this.mine &&
-        !upgrade &&
-        (kind === 'plugin'
-          ? blocked && blocked.current
-          : selected && installed?.state === 'applied');
+        kind === 'plugin'
+          ? observation?.state === 'installed' &&
+            observation.version === version.version
+          : selected && installed?.state === 'applied';
       if (current)
         identity.append(this.badge(this.text('当前版本', 'Current version')));
       if (
@@ -4008,52 +4002,7 @@ export class SkillPanel {
         identity.append(this.badge(this.#installationStatus(installed)));
       const time = this.formatTime(version.createdAt);
       if (time) identity.append(element('span', time, 'resource-version-time'));
-      if (current) actions.append(toggle);
-      else if (upgrade) {
-        actions.append(
-          this.#pluginUpdateButton(
-            pack,
-            installed,
-            version.id,
-            upgrade,
-            'primary resource-version-install',
-          ),
-          toggle,
-        );
-      } else if (blocked) {
-        actions.append(
-          blocked.help
-            ? this.#pluginUpdateHelp(blocked.label)
-            : this.badge(blocked.label),
-          toggle,
-        );
-      } else {
-        const currentVersion = kind !== 'plugin' && selected;
-        const install = this.button(
-          retry
-            ? this.text('重试', 'Retry')
-            : currentVersion && installed
-              ? this.#installationStatus(installed)
-              : this.text('安装此精确版本', 'Install this exact version'),
-          () =>
-            this.action(
-              pack.id,
-              version.id,
-              'install',
-              undefined,
-              undefined,
-              kind,
-            ),
-          this.actionsBlocked ||
-            version.state !== 'published' ||
-            !this.sharedAvailable ||
-            this.#pluginInProgress(pack.id, installed, version.id, kind) ||
-            !!currentVersion,
-        );
-        install.className = 'secondary resource-version-install';
-        actions.append(install, toggle);
-      }
-      head.append(identity, actions);
+      head.append(identity, toggle);
       row.append(head);
       if (
         installed?.resource.identity.versionId === version.id ||
@@ -5199,7 +5148,10 @@ export class SkillPanel {
       this.root.append(this.#renderDoctorPanel());
     }
     this.syncReadNotice();
-    if (this.confirmation) {
+    if (
+      this.confirmation &&
+      !(this.selected && this.detailTab === 'versions')
+    ) {
       const pending = this.confirmation;
       const confirmBar = element('div', undefined, 'card resource-confirm-bar');
       confirmBar.append(

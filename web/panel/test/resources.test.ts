@@ -1709,14 +1709,10 @@ it.each([
       w.find('.resource-detail-actions .resource-update-help').exists(),
     ).toBe(newer);
     await click(w, 'Versions');
-    expect(w.find('.resource-version-install').exists()).toBe(
-      label === 'Install',
-    );
-    const versionActions = w.get('.resource-version-row-actions');
-    expect(versionActions.text()).toContain(label);
+    expect(w.find('.resource-detail-actions').exists()).toBe(false);
     expect(
-      w.find('.resource-version-row-actions .resource-update-help').exists(),
-    ).toBe(newer);
+      w.findAll('.resource-version-row button').map((b) => b.text()),
+    ).toEqual(['Details']);
     expect(
       fetch.mock.calls.every(
         ([path, init]) =>
@@ -2312,9 +2308,10 @@ it('keeps the managed detail open when refreshing its versions fails', async () 
     { mode: 'managed' },
   );
   await click(w, 'Details');
-  await click(w, 'Versions');
   fail = true;
   await click(w, 'Like');
+  await click(w, 'Versions');
+  expect(w.find('.resource-detail-hero button').exists()).toBe(false);
   expect(w.find('.resource-detail').exists()).toBe(true);
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(w.get('.resource-version-read-error [role="alert"]').text()).toBe(
@@ -2995,7 +2992,7 @@ function pluginUpgradeFixture() {
   return { pack, version, previous, row };
 }
 
-it.each(['list', 'detail', 'history'] as const)(
+it.each(['list', 'detail', 'after viewing history'] as const)(
   'uses a single native upgrade transaction and progress from %s',
   async (surface) => {
     const { pack, version, previous, row } = pluginUpgradeFixture();
@@ -3026,13 +3023,19 @@ it.each(['list', 'detail', 'history'] as const)(
       await w.get('.resource-card').trigger('click');
       await flushPromises();
     }
-    if (surface === 'history') await click(w, 'Versions');
+    if (surface === 'after viewing history') {
+      await click(w, 'Versions');
+      expect(w.find('.resource-detail-actions').exists()).toBe(false);
+      expect(
+        w.findAll('.resource-version-row button').map((b) => b.text()),
+      ).toEqual(['Details', 'Details']);
+      await w.get('.resource-version-toggle').trigger('click');
+      expect(w.find('.resource-version-row-body').exists()).toBe(true);
+      expect(select).not.toHaveBeenCalled();
+      await click(w, 'Overview');
+    }
     const selector =
-      surface === 'list'
-        ? '.resource-card-action'
-        : surface === 'detail'
-          ? '.resource-detail-action'
-          : '.resource-version-install';
+      surface === 'list' ? '.resource-card-action' : '.resource-detail-action';
     const button = w.get(selector);
     expect(button.text()).toBe('Update');
     expect(button.element.title).toBe('1.0.0 → 2.0.0');
@@ -3052,9 +3055,11 @@ it.each(['list', 'detail', 'history'] as const)(
     expect(w.get('.resource-install-progress:not([hidden])').text()).toContain(
       'Confirming installation result',
     );
-    if (surface === 'history') {
-      expect(w.get('.resource-detail-action').element.disabled).toBe(true);
-      expect(w.findAll('.resource-version-install')).toHaveLength(1);
+    if (surface === 'after viewing history') {
+      await click(w, 'Versions');
+      expect(w.find('.resource-detail-actions').exists()).toBe(false);
+      expect(w.find('.resource-version-install').exists()).toBe(false);
+      await click(w, 'Overview');
     }
     installation = {
       ...row,
@@ -4177,7 +4182,8 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
       w
         .findAll('button')
         .some((b) => b.text() === 'Install this exact version'),
-    ).toBe(state !== 'installed');
+    ).toBe(false);
+    expect(w.find('.resource-detail-actions').exists()).toBe(false);
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
     await click(w, 'My resources');
     if (state === 'installed') {

@@ -806,6 +806,11 @@ test('narrow resource panels keep menus readable and private skill actions reach
     }
     await resize(300, 740);
     await page.getByRole('tab', { name: 'Versions' }).click();
+    assert.equal(await detail.locator('.resource-detail-actions').count(), 0);
+    assert.deepEqual(
+      await detail.locator('.resource-version-row button').allTextContents(),
+      ['Details'],
+    );
     await page.locator('.resource-version-toggle').first().click();
     assert.ok(
       await detail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
