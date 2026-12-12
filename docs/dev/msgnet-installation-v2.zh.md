@@ -168,6 +168,8 @@ Linux 网关可以通过 `protocolSigning.v2` 消费 network 组件获授权的 
 
 已有 v1 站点按下节完成迁移后，显式执行 `activate-collab-v2.sh --after-migration`。控制脚本在停机前后分别通过本站 Compose 的 PostgreSQL 做只读核验，要求存在旧发布记录、已提交的迁移回执、禁用旧发布屏障、首版发布和对应的运行密钥记录，并核对租户、realm、授权、控制及 KEK 编号。两次均由安装器通过标准输入接收加密记录，用已验签授权重建 AAD，核对 SPKI，以候选 KEK 解密并逐字节核对运行私钥。同号异钥会被拒绝。安装器复核输入和原封存，继承旧数据库角色口令与服务种子，在轮换锁下将原运行目录和原封存留在 `config/collab-runtime.v1`、`config/collab-source.v1`。文件系统须支持 Linux `renameat2` 原子交换。遇到中断、残留 `.pending` 或归档冲突须保留现场，复核数据库及新旧封存后继续向前恢复，禁止用归档回切已禁用的旧发布。
 
+NAS 对身份主题采用 Java 25 `X500Principal.getName(RFC2253)` 的规范文本子集。投影器使用单个不含斜杠的 CN，签发证书前会还原属性值。其他身份可使用多属性和多值名称，例如 `CN=Edge,O=Acme\, Inc.`。属性值里的 `#`、`=` 等保留字符须按规范转义，例如 `CN=foo\#bar`。支持 CN、OU、O、C、ST、L、DC、UID、STREET 的非空文本，DC 使用 ASCII。二进制属性、数字 OID、控制字符及字面反斜杠紧邻逗号或加号的歧义形式会在停机前被拒绝。
+
 ## 已有 v1：显式迁移计划包装
 
 ```sh

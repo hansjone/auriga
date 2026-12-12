@@ -220,13 +220,14 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 	if pin.SigningSpki != idPubB64 || pin.SealingSpki != sealPubB64 {
 		return nil, fmt.Errorf("msgnet v2 projector keys do not match identities.json")
 	}
-	gatewayID, targetID, projectorCN := pin.GatewayId, pin.TargetId, strings.TrimPrefix(pin.Subject, "CN=")
+	// selectV2Projector checked that this is a single canonical CN.
+	projectorCN, _ := pinAttributeValue(strings.TrimPrefix(pin.Subject, "CN="))
 
 	return &collabV2Input{
 		Spec:            spec,
 		InstallationID:  spec.ProjectorIdentityID,
-		GatewayID:       gatewayID,
-		ControlTargetID: targetID,
+		GatewayID:       pin.GatewayId,
+		ControlTargetID: pin.TargetId,
 		ProjectorCN:     projectorCN,
 		RootPublicDER:   rootPub,
 		IdentityKeyDER:  idKeyRaw,

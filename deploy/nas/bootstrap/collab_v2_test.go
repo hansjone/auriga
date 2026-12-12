@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,35 @@ import (
 
 	networkdeploy "github.com/hansjone/auriga/deploy/bootstrap/network"
 )
+
+func TestNASCollabV2PinSubjects(t *testing.T) {
+	// Compared against Java 25 X500Principal.getName(RFC2253).
+	for _, tc := range []struct {
+		subject          string
+		projector, other bool
+	}{
+		{"CN=network-projector", true, true},
+		{"CN=foo#bar", false, false},
+		{"CN=foo=bar", false, false},
+		{"CN=foo\\#bar", true, true},
+		{"CN=foo\\=bar", true, true},
+		{"CN=Edge,O=Acme\\, Inc.", false, true},
+		{"CN=Edge+OU=Ops,DC=example,DC=org", false, true},
+		{"CN=Edge\\+Ops,O=Acme\\#1", false, true},
+		{"CN=\\ A\\ ", true, true},
+		{"CN=a\\ b", false, false},
+		{"CN=a\\", false, false},
+		{"CN=foo\\, O=bar", false, false},
+		{"CN=a\\\\+CN=Test", false, false},
+		{"CN=Edge,DC=研发", false, false},
+		{"CN=Edge, O=Acme", false, false},
+		{"CN=Edge,O=Acme, Inc.", false, false},
+	} {
+		if validPinSubject(tc.subject, true) != tc.projector || validPinSubject(tc.subject, false) != tc.other {
+			t.Errorf("incorrect RFC2253 pin decision for %q", tc.subject)
+		}
+	}
+}
 
 func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	raw, cfg, err := loadNASAccess("../access-domain.example.json", "192.0.2.138", "192.0.2.128/26", 15000)
@@ -127,9 +157,12 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		"tenant_id": cfg.TenantID(), "realm": "1", "schema_version": 2, "authority_id": "auth-1", "authority_revision": "1",
 		"runtime_kid": "rt-1", "public_key_spki": base64.RawURLEncoding.EncodeToString(runtimeSPKI), "not_before": timestamp,
 		"expiry_policy": "no_hard_expiry", "review_period_days": 365,
-		"capabilities":    []string{"keyset", "announcement", "business_rotation", "restart_recovery", "history_archive", "network_transport"},
-		"limits":          map[string]int{"keyset_seconds": 86400, "business_key_seconds": 691200, "restart_key_seconds": 604800, "next_maturity_seconds": 86400, "overlap_seconds": 360, "archive_grace_seconds": 360},
-		"transport_scope": []any{map[string]any{"identity_id": "proj-nas-1", "component": "network", "sans": []string{"network"}, "ekus": []string{"serverAuth", "clientAuth"}}},
+		"capabilities": []string{"keyset", "announcement", "business_rotation", "restart_recovery", "history_archive", "network_transport"},
+		"limits":       map[string]int{"keyset_seconds": 86400, "business_key_seconds": 691200, "restart_key_seconds": 604800, "next_maturity_seconds": 86400, "overlap_seconds": 360, "archive_grace_seconds": 360},
+		"transport_scope": []any{
+			map[string]any{"identity_id": "proj-nas-1", "component": "network", "sans": []string{"network"}, "ekus": []string{"serverAuth", "clientAuth"}},
+			map[string]any{"identity_id": "edge-nas-1", "component": "edge", "sans": []string{"edge"}, "ekus": []string{"serverAuth", "clientAuth"}},
+		},
 	}))
 	control := map[string]any{"tenant_id": cfg.TenantID(), "realm": "1", "schema_version": 2, "control_revision": "1", "issued_at": timestamp,
 		"allowed_authorities":   []any{map[string]string{"authority_id": "auth-1", "authority_digest": "sha256:" + authRef.SHA256}},
@@ -144,7 +177,15 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 			"component":    "network",
 			"gateway_id":   "gw-nas-1",
 			"target_id":    "target-nas-1",
-			"subject":      "CN=network-projector",
+			"subject":      "CN=network-projector\\#1\\=nas",
+			"signing_spki": base64.RawURLEncoding.EncodeToString(idPubSPKI),
+			"sealing_spki": base64.RawURLEncoding.EncodeToString(sealPubSPKI),
+		}, {
+			"identity_id":  "edge-nas-1",
+			"component":    "edge",
+			"gateway_id":   "gw-nas-1",
+			"target_id":    "edge-target",
+			"subject":      "CN=Edge,O=Acme\\, Inc.",
 			"signing_spki": base64.RawURLEncoding.EncodeToString(idPubSPKI),
 			"sealing_spki": base64.RawURLEncoding.EncodeToString(sealPubSPKI),
 		}},
@@ -195,7 +236,7 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	}
 	defer v2.Clear()
 	testMigrationProof(t, v2, base64.RawURLEncoding.EncodeToString(runtimeSPKI))
-	for _, tc := range []string{"missing-version", "wrong-tenant", "wrong-realm", "duplicate-target", "duplicate-identity", "bad-node", "node-identity-conflict", "node-target-conflict", "node-revision", "node-spki", "node-tenant"} {
+	for _, tc := range []string{"projector-subject", "edge-subject", "missing-version", "wrong-tenant", "wrong-realm", "duplicate-target", "duplicate-identity", "bad-node", "node-identity-conflict", "node-target-conflict", "node-revision", "node-spki", "node-tenant"} {
 		t.Run(tc, func(t *testing.T) {
 			var ids, nd map[string]any
 			if json.Unmarshal(identitiesBody, &ids) != nil || json.Unmarshal(nodes, &nd) != nil {
@@ -205,6 +246,10 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 			pin := pins[0].(map[string]any)
 			node := nd["pins"].([]any)[0].(map[string]any)
 			switch tc {
+			case "projector-subject":
+				pin["subject"] = "CN=foo#bar"
+			case "edge-subject":
+				pins[1].(map[string]any)["subject"] = "CN=foo=bar"
 			case "missing-version":
 				delete(ids, "schema_version")
 			case "wrong-tenant":
@@ -299,6 +344,19 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 
 	if err := writeCollabV2From(out, base, v2, cfg, cfg.PortalURL()); err != nil {
 		t.Fatalf("writeCollabV2From failed: %v", err)
+	}
+
+	projectorCert, err := os.ReadFile(filepath.Join(out, "projector", "projector.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(projectorCert)
+	if block == nil {
+		t.Fatal("missing projector certificate")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || cert.Subject.CommonName != "network-projector#1=nas" {
+		t.Fatal("projector CN must contain the unescaped attribute value")
 	}
 
 	collabTokenSeed, err := os.ReadFile(filepath.Join(out, "network-platform", "collab.secret"))

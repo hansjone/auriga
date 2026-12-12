@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/hansjone/auriga/infra/gen/msgnetapi"
@@ -35,24 +36,69 @@ func canonicalPinKey(encoded string, signing bool) bool {
 	return err == nil && bytes.Equal(data, der)
 }
 
-// NAS generates a single canonical CN for the projector. Other transport
-// identities may carry ordinary multi-attribute distinguished names.
+// Read a textual X500Principal RFC2253 attribute up to the first unescaped
+// separator. The decoded value is also the CN to put in the projector cert.
+func pinAttributeValue(s string) (string, int) {
+	var value strings.Builder
+	i := 0
+	for i < len(s) && s[i] != ',' && s[i] != '+' {
+		if s[i] == '\\' {
+			i++
+			if i == len(s) {
+				return "", -1
+			}
+		}
+		value.WriteByte(s[i])
+		i++
+	}
+	return value.String(), i
+}
+
+// Match the Java 25 RFC2253 spelling used by MsgnetControlLedger.pins.
+// Only named textual attributes are supported. Reject binary/OID forms,
+// control characters and non-canonical escapes before stopping services.
 func validPinSubject(s string, projector bool) bool {
-	if utf8.RuneCountInString(s) > 1024 || (projector && (!strings.HasPrefix(s, "CN=") || strings.ContainsAny(s, ",/"))) {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > 1024 || strings.IndexFunc(s, unicode.IsControl) >= 0 {
 		return false
 	}
-	for _, part := range strings.Split(s, ",") {
-		key, value, ok := strings.Cut(part, "=")
+	for {
+		key, rest, ok := strings.Cut(s, "=")
 		switch key {
 		case "CN", "OU", "O", "C", "ST", "L", "DC", "UID", "STREET":
 		default:
 			return false
 		}
-		if !ok || value == "" || strings.TrimSpace(value) != value || strings.HasPrefix(value, "#") || strings.ContainsAny(value, "\x00\r\n\\\"+;<>") {
+		value, n := pinAttributeValue(rest)
+		if !ok || value == "" || (projector && (key != "CN" || n != len(rest) || strings.Contains(value, "/"))) {
 			return false
 		}
+		// Java uses IA5String for domain components and escapes every
+		// leading/trailing space, plus '#' and '=' even inside values.
+		left := len(value) - len(strings.TrimLeft(value, " "))
+		right := len(strings.TrimRight(value, " "))
+		var canonical strings.Builder
+		for i, r := range value {
+			if key == "DC" && r > unicode.MaxASCII {
+				return false
+			}
+			if i < left || i >= right || strings.ContainsRune(",=+<>#;\"\\", r) {
+				canonical.WriteByte('\\')
+			}
+			canonical.WriteRune(r)
+		}
+		if canonical.String() != rest[:n] || strings.Contains(value, "\\,") || strings.Contains(value, "\\+") {
+			return false
+		}
+		if n == len(rest) {
+			return true
+		}
+		// X500Principal's treatment of a backslash immediately before an
+		// RDN separator depends on earlier escapes. Refuse ambiguous forms.
+		if strings.HasSuffix(value, "\\") {
+			return false
+		}
+		s = rest[n+1:]
 	}
-	return true
 }
 
 // Match the closure checked by MsgnetInstallationOperator.validatePins and
