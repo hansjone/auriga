@@ -870,6 +870,21 @@ function restoreLaunchers(root) {
   }
 }
 
+// A busy Windows version directory can also make rollback fail. Report the
+// cleanup stage without losing the error that initiated rollback. Preserve
+// the cleanup code and keep its failure fatal (including after cancellation).
+function cleanupAfterFailure(original, stage, cleanup) {
+  try {
+    cleanup();
+  } catch (failure) {
+    const error = new Error(stage + ' failed: ' + failure.message, {
+      cause: original,
+    });
+    if (failure.code) error.code = failure.code;
+    throw error;
+  }
+}
+
 /** Put everything back as it was before the transaction started. */
 function abort(root, dataHome, txn) {
   restoreLaunchers(root);
@@ -1023,7 +1038,10 @@ function transition({
     writeAtomic(join(root, 'current.txt'), toId + '\n');
     fault('after-current-txt');
   } catch (error) {
-    if (!(error instanceof CrashError)) abort(root, dataHome, txn);
+    if (!(error instanceof CrashError))
+      cleanupAfterFailure(error, 'installation rollback', () =>
+        abort(root, dataHome, txn),
+      );
     throw error;
   }
   finish(root);
@@ -1727,15 +1745,21 @@ function installStopped({
         checkpoint();
         renameWithRetry(staging, target);
       } catch (error) {
-        if (moved === 'whole' && existsSync(staging) && !existsSync(payload)) {
-          try {
-            renameWithRetry(staging, payload, { retries: 2 });
-          } catch {
+        cleanupAfterFailure(error, 'staged version cleanup', () => {
+          if (
+            moved === 'whole' &&
+            existsSync(staging) &&
+            !existsSync(payload)
+          ) {
+            try {
+              renameWithRetry(staging, payload, { retries: 2 });
+            } catch {
+              rmWithRetry(staging, { recursive: true, force: true });
+            }
+          } else {
             rmWithRetry(staging, { recursive: true, force: true });
           }
-        } else {
-          rmWithRetry(staging, { recursive: true, force: true });
-        }
+        });
         throw error;
       }
     }
@@ -1776,7 +1800,9 @@ function installStopped({
     });
   } catch (error) {
     if (firstInstall && !(error instanceof CrashError))
-      cleanupFreshInstall(root, dataHome, created);
+      cleanupAfterFailure(error, 'first installation cleanup', () =>
+        cleanupFreshInstall(root, dataHome, created),
+      );
     throw error;
   }
   progress('done', 1);
