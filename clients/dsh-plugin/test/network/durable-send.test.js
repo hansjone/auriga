@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openLedger } from '../../src/network/host/ledger.js';
-import { createMemoryLedgerStore } from '../../src/network/host/store.js';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  createFileLedgerStore,
+  createMemoryLedgerStore,
+} from '../../src/network/host/store.js';
 import { IDENTITY } from './host/fixtures.js';
 import { canonicalize } from '../../src/network/trust/jcs.js';
 import {
@@ -268,3 +274,83 @@ for (const denial of [false, true])
       );
     },
   );
+
+const populate = (ledger, n) =>
+  ledger.update((d) => {
+    for (let i = 0; i < n; i++) {
+      const r = request();
+      r.idempotency.key = 'history' + i;
+      d.durable.submissions[
+        canonicalize(['source-1', '42', r.idempotency.key])
+      ] = {
+        request: r,
+        bindingId: 'b',
+        sourceSnapshot: null,
+        expiresAt: 1000,
+        operation: i.toString(16).padStart(64, '0'),
+        inputDigest: 'e'.repeat(64),
+        result: JSON.stringify({
+          status: 'platform_stored',
+          message_id: String(i),
+        }),
+      };
+    }
+  });
+test('immutable history responds to old native calls and original keys after restart', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'outbox-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = createFileLedgerStore({ dir });
+  const first = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  await saveProducerEpoch(first, '42');
+  await populate(first, 260);
+  assert.equal(Object.keys(first.peek().durable.submissions).length, 4);
+  await first.close();
+  const manifest = JSON.parse(await readFile(join(dir, 'ledger.json'), 'utf8'));
+  assert.equal(manifest.version, 4);
+  assert.equal(manifest.refs.length, 2);
+  const ledger = await openLedger({ store, identity: IDENTITY });
+  assert.equal(Object.keys(ledger.read().durable.submissions).length, 260);
+  const saved = ledger.archivedOperation('0'.repeat(64));
+  const box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      assert.fail('resubmitted');
+    },
+  });
+  assert.equal((await box.send(saved.request, 'b')).message_id, '0');
+  saved.request.body.text = 'changed';
+  await assert.rejects(box.send(saved.request, 'b'), /conflict/);
+  await ledger.update(() => {});
+  await ledger.close();
+  const block = join(dir, 'history-' + manifest.refs[0] + '.json');
+  await writeFile(block, '{}');
+  await assert.rejects(openLedger({ store, identity: IDENTITY }));
+  await rm(block);
+  await assert.rejects(openLedger({ store, identity: IDENTITY }));
+});
+test('orphan blocks after a failed manifest commit do not replace the previous snapshot', async () => {
+  let fail = false;
+  const store = createMemoryLedgerStore({
+    beforeCommit() {
+      if (fail) throw new Error('failed write');
+    },
+  });
+  const ledger = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  await saveProducerEpoch(ledger, '42');
+  await populate(ledger, 127);
+  fail = true;
+  await assert.rejects(populate(ledger, 128), /failed write/);
+  await ledger.close();
+  const restored = await openLedger({ store, identity: IDENTITY });
+  assert.equal(Object.keys(restored.read().durable.submissions).length, 127);
+  await restored.close();
+});
