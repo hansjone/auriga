@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -45,7 +46,7 @@ type collabV2InstallationSpec struct {
 }
 
 type collabV2Input struct {
-	legacyApp, legacyOwner, legacySeed string
+	legacyApp, legacyOwner, legacySeed []byte
 	Spec                               collabV2InstallationSpec
 	InstallationID                     string
 	GatewayID                          string
@@ -65,6 +66,10 @@ func (v *collabV2Input) Clear() {
 		return
 	}
 	clear(v.IdentityKeyDER)
+	clear(v.legacyApp)
+	clear(v.legacyOwner)
+	clear(v.legacySeed)
+	v.legacyApp, v.legacyOwner, v.legacySeed = nil, nil, nil
 	clear(v.SealingKeyDER)
 	for _, k := range []string{"runtime-private.der", "kek.bin"} {
 		if b, ok := v.Files[k]; ok {
@@ -208,60 +213,14 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 	}
 	sealPubB64 := base64.RawURLEncoding.EncodeToString(sealPubSPKI)
 
-	var identitiesDoc struct {
-		Pins []struct {
-			IdentityID  string `json:"identity_id"`
-			Component   string `json:"component"`
-			GatewayID   string `json:"gateway_id"`
-			TargetID    string `json:"target_id"`
-			Subject     string `json:"subject"`
-			SigningSPKI string `json:"signing_spki"`
-			SealingSPKI string `json:"sealing_spki"`
-		} `json:"pins"`
+	pin, err := selectV2Projector(spec, files)
+	if err != nil {
+		return nil, err
 	}
-	if sharedUniqueJSON(files["identities.json"]) != nil || json.Unmarshal(files["identities.json"], &identitiesDoc) != nil {
-		return nil, fmt.Errorf("msgnet v2 identities.json invalid")
+	if pin.SigningSpki != idPubB64 || pin.SealingSpki != sealPubB64 {
+		return nil, fmt.Errorf("msgnet v2 projector keys do not match identities.json")
 	}
-	var gatewayID, targetID, projectorCN string
-	matchedPin := false
-	for _, pin := range identitiesDoc.Pins {
-		if pin.IdentityID != spec.ProjectorIdentityID {
-			continue
-		}
-		if matchedPin {
-			return nil, fmt.Errorf("msgnet v2 multiple projector registrations")
-		}
-		if pin.Component != "network" {
-			return nil, fmt.Errorf("msgnet v2 projector pin component must be network")
-		}
-		if pin.SigningSPKI == "" || pin.SigningSPKI != idPubB64 {
-			return nil, fmt.Errorf("msgnet v2 projector identity key does not match identities.json signing_spki")
-		}
-		if pin.SealingSPKI == "" || pin.SealingSPKI != sealPubB64 {
-			return nil, fmt.Errorf("msgnet v2 projector sealing key does not match identities.json sealing_spki")
-		}
-		if !v2TokenIDRe.MatchString(pin.GatewayID) {
-			return nil, fmt.Errorf("msgnet v2 projector pin missing valid gateway_id")
-		}
-		gatewayID = pin.GatewayID
-		if pin.TargetID != "" {
-			if !v2TokenIDRe.MatchString(pin.TargetID) {
-				return nil, fmt.Errorf("msgnet v2 projector pin invalid target_id")
-			}
-			targetID = pin.TargetID
-		}
-		projectorCN = "network-projector"
-		if pin.Subject != "" {
-			if !strings.HasPrefix(pin.Subject, "CN=") || strings.ContainsAny(pin.Subject[3:], ",/\\\r\n") || strings.TrimSpace(pin.Subject[3:]) == "" {
-				return nil, fmt.Errorf("msgnet v2 projector pin subject must be canonical CN=<name>")
-			}
-			projectorCN = pin.Subject[3:]
-		}
-		matchedPin = true
-	}
-	if !matchedPin {
-		return nil, fmt.Errorf("msgnet v2 projectorIdentityId %q not found in identities.json", spec.ProjectorIdentityID)
-	}
+	gatewayID, targetID, projectorCN := pin.GatewayId, pin.TargetId, strings.TrimPrefix(pin.Subject, "CN=")
 
 	return &collabV2Input{
 		Spec:            spec,
@@ -333,26 +292,30 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 	writeFile(filepath.Join(out, "pki", "edge-collab.crt"), edgeCRT, 0600)
 	writeFile(filepath.Join(out, "pki", "edge-collab.key"), edgeKEY, 0600)
 
-	secret := func() (string, error) {
-		b := make([]byte, 24)
-		if _, err := rand.Read(b); err != nil {
-			return "", err
+	secret := func(previous []byte, size int) ([]byte, error) {
+		if len(previous) != 0 {
+			return previous, nil
 		}
-		return base64.RawURLEncoding.EncodeToString(b), nil
+		b := make([]byte, size)
+		defer clear(b)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		return base64.RawURLEncoding.AppendEncode(nil, b), nil
 	}
-	ownerPass, err := secret()
+	ownerPass, err := secret(v.legacyOwner, 24)
 	if err != nil {
 		return err
 	}
-	appPass, err := secret()
+	defer clear(ownerPass)
+	appPass, err := secret(v.legacyApp, 24)
 	if err != nil {
 		return err
 	}
-	if v.legacyOwner != "" {
-		ownerPass, appPass = v.legacyOwner, v.legacyApp
-	}
+	defer clear(appPass)
 
-	var p strings.Builder
+	var p bytes.Buffer
+	defer func() { clear(p.Bytes()) }()
 	p.WriteString("auriga.platform.combined=false\nauriga.service.name=collab\nauriga.service.schema=collab\n")
 	for _, service := range []string{"iam", "org", "workspace", "resource", "knowledge", "audit", "ops"} {
 		fmt.Fprintf(&p, "auriga.services.%s.enabled=false\n", service)
@@ -393,7 +356,7 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 
 	// browser.crt is the JWKS TLS trust leaf; NAS platform uses the internal CA.
 	collabFiles := map[string][]byte{
-		"collab.properties":   []byte(p.String()),
+		"collab.properties":   p.Bytes(),
 		"ca.crt":              caPEM,
 		"server.crt":          serverCRT,
 		"server.key":          serverKEY,
@@ -416,7 +379,7 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 		writeFile(filepath.Join(out, "collab-installation", name), data, 0600)
 	}
 
-	sql := fmt.Sprintf(`DO $$ BEGIN
+	sql := fmt.Appendf(nil, `DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='auriga_collab_owner') THEN
   CREATE ROLE auriga_collab_owner LOGIN PASSWORD '%s' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
  END IF;
@@ -440,7 +403,8 @@ ALTER ROLE auriga_collab_app SET search_path TO collab;
 ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO auriga_collab_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USAGE,SELECT ON SEQUENCES TO auriga_collab_app;
 `, ownerPass, appPass)
-	writeFile(filepath.Join(out, "roles.sql"), []byte(sql), 0600)
+	writeFile(filepath.Join(out, "roles.sql"), sql, 0600)
+	clear(sql)
 
 	gateway, err := os.ReadFile(filepath.Join(base, "network-platform", "gateway.secret"))
 	if err != nil {
@@ -449,17 +413,13 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 	defer clear(gateway)
 	// ServiceTokenFilePublisher requires an unpadded base64url encoding of
 	// 32 bytes. Database passwords above have a separate format.
-	collabSecretRaw := make([]byte, 32)
-	if _, err := rand.Read(collabSecretRaw); err != nil {
+	collabSecret, err := secret(v.legacySeed, 32)
+	if err != nil {
 		return err
 	}
-	defer clear(collabSecretRaw)
-	collabSecret := base64.RawURLEncoding.EncodeToString(collabSecretRaw)
-	if v.legacySeed != "" {
-		collabSecret = v.legacySeed
-	}
+	defer clear(collabSecret)
 	writeFile(filepath.Join(out, "network-platform", "gateway.secret"), gateway, 0600)
-	writeFile(filepath.Join(out, "network-platform", "collab.secret"), []byte(collabSecret), 0600)
+	writeFile(filepath.Join(out, "network-platform", "collab.secret"), collabSecret, 0600)
 	platform, err := os.ReadFile(filepath.Join(base, "network-platform", "platform.properties"))
 	if err != nil {
 		return err
@@ -470,7 +430,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 	for _, svc := range []string{"ai-gateway", "collab"} {
 		s, leaf, token, gid := gateway, "gateway.secret", "/run/auriga-network-token/gateway/service.jwt", 65533
 		if svc == "collab" {
-			s, leaf, token, gid = []byte(collabSecret), "collab.secret", "/run/auriga-collab-token/collab/service.jwt", 65534
+			s, leaf, token, gid = collabSecret, "collab.secret", "/run/auriga-collab-token/collab/service.jwt", 65534
 		}
 		hash := sha256.Sum256(s)
 		fmt.Fprintf(&team, "auriga.iam.internal-secret-hashes.%s=%x\nauriga.platform.team-token-export.%s.installation-secret-file=/etc/auriga/network/%s\nauriga.platform.team-token-export.%s.token-file=%s\nauriga.platform.team-token-export.%s.reader-group=%d\nauriga.platform.team-token-export.%s.installation-owner=10001\n", svc, hash, svc, leaf, svc, token, svc, gid, svc)

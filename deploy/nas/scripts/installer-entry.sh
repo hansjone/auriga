@@ -105,7 +105,7 @@ case "${1:-}" in
       -projector-identity-key "${NAS_MSGNET_PROJECTOR_IDENTITY_KEY:?}" \
       -projector-sealing-key "${NAS_MSGNET_PROJECTOR_SEALING_KEY:?}" \
       -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" \
-      -verify-input ;;
+      -expected-input "${NAS_MSGNET_PREFLIGHT:-}" -verify-input ;;
   activate-collab-v2)
     "$(bootstrap_binary)" collab-v2 \
       -base "$AURIGA_DATA_ROOT/config/materials" \

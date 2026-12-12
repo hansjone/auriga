@@ -80,6 +80,14 @@ func nasCollabV2Command(args []string) error {
 		if err != nil {
 			return err
 		}
+		if *expected != "" {
+			if fingerprint != *expected || !strings.HasPrefix(fingerprint, "migration:") {
+				return fmt.Errorf("msgnet v2 migration changed after preflight")
+			}
+			if err := v.verifyMigrationProof(os.Stdin); err != nil {
+				return err
+			}
+		}
 		fmt.Println(fingerprint)
 		return nil
 	}
@@ -168,6 +176,11 @@ func nasCollabV2Command(args []string) error {
 		}
 		if fingerprint != *expected {
 			return fmt.Errorf("msgnet v2 activation changed after preflight")
+		}
+	}
+	if prior != nil {
+		if err := v.verifyMigrationProof(os.Stdin); err != nil {
+			return err
 		}
 	}
 	stage := *out + ".pending"

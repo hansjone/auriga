@@ -144,6 +144,8 @@ if [ -n "$stage_msgnet_input" ]; then
   set -- "$@" --mount "type=bind,src=$stage_msgnet_input,dst=$stage_msgnet_input,readonly"
 fi
 if [ "$operation" = activate-collab-v2-verify ] || [ "$operation" = activate-collab-v2 ]; then
+  # Pass only the encrypted migration proof on stdin, never in container metadata.
+  case "${NAS_MSGNET_PREFLIGHT:-}" in migration:*) set -- "$@" --interactive ;; esac
   msgnet_inst=${AURIGA_MSGNET_INSTALLATION_DIR:-$AURIGA_DATA_ROOT/config/message-network/installation}
   msgnet_root_pub=${AURIGA_MSGNET_ROOT_PUBLIC_FILE:-}
   msgnet_id_key=${AURIGA_MSGNET_PROJECTOR_IDENTITY_KEY:-}

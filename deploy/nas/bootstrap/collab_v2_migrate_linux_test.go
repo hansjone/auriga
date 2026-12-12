@@ -65,6 +65,49 @@ func TestNASCollabV2Migration(t *testing.T) {
 	must(os.Mkdir(filepath.Join(parent, "collab-operations"), 0700))
 	prior, err := checkNASCollabSource(source, base)
 	must(err)
+	ops := filepath.Join(parent, "collab-operations")
+	for _, tc := range []string{"missing-runtime", "runtime-mode", "ops-mode", "pending-rotation", "bad-lock", "archived-runtime"} {
+		t.Run(tc, func(t *testing.T) {
+			candidate := *v
+			defer candidate.Clear()
+			switch tc {
+			case "missing-runtime":
+				must(os.Rename(runtime, runtime+".missing"))
+				defer func() { must(os.Rename(runtime+".missing", runtime)) }()
+			case "runtime-mode", "ops-mode":
+				dir := runtime
+				if tc == "ops-mode" {
+					dir = ops
+				}
+				must(os.Chmod(dir, 0755))
+				defer func() { must(os.Chmod(dir, 0700)) }()
+			default:
+				leaf := filepath.Join(ops, ".pending")
+				if tc == "bad-lock" {
+					leaf = filepath.Join(ops, ".lock")
+				}
+				if tc == "archived-runtime" {
+					leaf = runtime + ".v1"
+				}
+				must(os.Mkdir(leaf, 0700))
+				defer func() { must(os.Remove(leaf)) }()
+			}
+			if _, err := candidate.preflight(source, base, origin); err == nil {
+				t.Fatal("unpromotable source passed preflight")
+			}
+			if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+				t.Fatal("preflight created pending source")
+			}
+			if sealed, err := checkNASCollabSource(source, base); err != nil || *sealed != *prior {
+				t.Fatal("preflight changed prior source")
+			}
+			if tc != "bad-lock" {
+				if _, err := os.Lstat(filepath.Join(ops, ".lock")); !os.IsNotExist(err) {
+					t.Fatal("preflight created lock")
+				}
+			}
+		})
+	}
 	for _, mutate := range []func(*collabV2Input){
 		func(w *collabV2Input) { w.Spec.Realm = "456" },
 		func(w *collabV2Input) { w.Spec.RootFingerprint = "sha256:" + strings.Repeat("f", 64) },
@@ -78,7 +121,7 @@ func TestNASCollabV2Migration(t *testing.T) {
 	}
 	result, err := v.preflight(source, base, origin)
 	must(err)
-	if !strings.HasPrefix(result, "migration:") || !strings.HasSuffix(result, ":"+v.migrationBinding()) || v.legacyApp != app || v.legacyOwner != owner || v.legacySeed != seed {
+	if !strings.HasPrefix(result, "migration:") || !strings.HasSuffix(result, ":"+v.migrationBinding()) || string(v.legacyApp) != app || string(v.legacyOwner) != owner || string(v.legacySeed) != seed {
 		t.Fatal("legacy credentials or binding not carried forward")
 	}
 	seal(stage, nasCollabV2Files(false), 2, func(path string) (string, error) { return nasCollabV2SourceDigest(path, false) })
@@ -90,6 +133,11 @@ func TestNASCollabV2Migration(t *testing.T) {
 	if err := promoteMigratedV2(stage, source, base, &wrong); err == nil {
 		t.Fatal("changed prior accepted")
 	}
+	write(filepath.Join(ops, ".pending"), []byte("interrupted rotation"))
+	if err := promoteMigratedV2(stage, source, base, prior); err == nil {
+		t.Fatal("pending rotation not rechecked inside lock")
+	}
+	must(os.Remove(filepath.Join(ops, ".pending")))
 	must(promoteMigratedV2(stage, source, base, prior))
 	_, err = checkNASCollabSource(source+".v1", base)
 	must(err)
@@ -104,5 +152,12 @@ func TestNASCollabV2Migration(t *testing.T) {
 	v.IdentityKeyDER = []byte("changed")
 	if _, err := v.preflight(source, base, origin); err == nil {
 		t.Fatal("changed projector accepted")
+	}
+	tokens := [][]byte{v.legacyApp, v.legacyOwner, v.legacySeed}
+	v.Clear()
+	for _, token := range tokens {
+		if len(token) != 43 || !bytes.Equal(token, make([]byte, len(token))) {
+			t.Fatal("legacy credentials not cleared")
+		}
 	}
 }

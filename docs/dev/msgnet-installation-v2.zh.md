@@ -164,9 +164,9 @@ Linux 网关可以通过 `protocolSigning.v2` 消费 network 组件获授权的 
 
 签名材料投影器使用同一 `auriga-ai-gateway` 二进制独立运行，入口为 `--network-projector-config`。首次装配可加 `--project-once` 等待投影完成，随后运行常驻投影器更新控制与材料。受保护的 JSON 配置包含安装绑定的 `collabOrigin`、`caFile`、`clientCertFile`、`clientKeyFile`、`identityKeyFile`、`sealingKeyFile`、`gatewayId`，以及与网关相同字段的 `projection`。投影器用批准的安装签名身份请求 Collab 密封材料，用登记的 X25519 私钥解封。该私钥须为 PKCS#8 DER；网关进程不挂载这份私钥。输出卷使用模式 `0700`，输出固定为 `protocol.json`、`control.json`、`projector-state.json`。网关只读挂载投影卷，在自己的可写状态卷使用独立 `stateFile`。
 
-[标准 NAS 激活入口](../../deploy/nas/README.md)会先用独立登记的根公钥核验运行授权与控制签名、租户和 realm、投影身份及运行密钥。安装目录中的 `runtime-private.der` 属于运行授权签发者，网关只消费 `protocol_response` 用途的 `ProtocolMaterial`。仅投影签名材料不会发布 TLS 叶子或确认交接，标准部署的暂存状态仍为待激活。重复启动时先停止常驻投影器以释放单写锁，单次刷新后恢复常驻投影器，保留各自的持久高水位。
+[标准 NAS 激活入口](../../deploy/nas/README.md)会先用独立登记的根公钥核验运行授权与控制签名、租户和 realm、投影身份及运行密钥。安装目录中的 `runtime-private.der` 属于运行授权签发者，网关只消费 `protocol_response` 用途的 `ProtocolMaterial`。仅投影签名材料不会发布 TLS 叶子或确认交接，标准部署的暂存状态仍为待激活。暂存前要求源目录中的 `runtime-private.der` 和 `kek.bin` 是 root 所有的 0600 单链接普通文件。激活前校验完整安装身份和可选节点控制身份，拒绝跨站、身份或目标重复及授权范围不符。重复启动时先停止常驻投影器以释放单写锁，单次刷新后恢复常驻投影器，保留各自的持久高水位。
 
-已有 v1 站点按下节完成迁移后，显式执行 `activate-collab-v2.sh --after-migration`。控制脚本在停机前后分别通过本站 Compose 的 PostgreSQL 做只读核验，要求存在旧发布记录、已提交的迁移回执、禁用旧发布屏障、首版发布和对应的运行密钥记录，并核对租户、realm、授权、控制及 KEK 编号。安装器复核输入和原封存，继承旧数据库角色口令与服务种子，在轮换锁下将原运行目录和原封存留在 `config/collab-runtime.v1`、`config/collab-source.v1`。文件系统须支持 Linux `renameat2` 原子交换。遇到中断、残留 `.pending` 或归档冲突须保留现场，复核数据库及新旧封存后继续向前恢复，禁止用归档回切已禁用的旧发布。
+已有 v1 站点按下节完成迁移后，显式执行 `activate-collab-v2.sh --after-migration`。控制脚本在停机前后分别通过本站 Compose 的 PostgreSQL 做只读核验，要求存在旧发布记录、已提交的迁移回执、禁用旧发布屏障、首版发布和对应的运行密钥记录，并核对租户、realm、授权、控制及 KEK 编号。两次均由安装器通过标准输入接收加密记录，用已验签授权重建 AAD，核对 SPKI，以候选 KEK 解密并逐字节核对运行私钥。同号异钥会被拒绝。安装器复核输入和原封存，继承旧数据库角色口令与服务种子，在轮换锁下将原运行目录和原封存留在 `config/collab-runtime.v1`、`config/collab-source.v1`。文件系统须支持 Linux `renameat2` 原子交换。遇到中断、残留 `.pending` 或归档冲突须保留现场，复核数据库及新旧封存后继续向前恢复，禁止用归档回切已禁用的旧发布。
 
 ## 已有 v1：显式迁移计划包装
 

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -135,6 +138,7 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	rtRef := writeLeaf("runtime-private.der", runtimeDER)
 	kekRef := writeLeaf("kek.bin", make([]byte, 32))
 	identitiesBody, err := json.Marshal(map[string]any{
+		"schema_version": 2, "tenant_id": cfg.TenantID(), "realm": "1",
 		"pins": []map[string]any{{
 			"identity_id":  "proj-nas-1",
 			"component":    "network",
@@ -149,6 +153,14 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	idRef := writeLeaf("identities.json", identitiesBody)
+	nodes, err := json.Marshal(map[string]any{
+		"schema_version": 2, "tenant_id": cfg.TenantID(), "realm": "1",
+		"pins": []map[string]string{{"identity_id": "node-key", "node_id": "node1", "target_id": "node-target", "identity_revision": "1", "signing_spki": base64.RawURLEncoding.EncodeToString(idPubSPKI)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeRef := writeLeaf("node-control-pins.json", nodes)
 
 	spec := collabV2InstallationSpec{
 		Version:             1,
@@ -163,6 +175,7 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		RuntimePrivate:      rtRef,
 		Kek:                 kekRef,
 		Identities:          idRef,
+		NodeControlPins:     &nodeRef,
 	}
 	specRaw, err := json.Marshal(spec)
 	if err != nil {
@@ -181,6 +194,55 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		t.Fatalf("readCollabV2Input failed: %v", err)
 	}
 	defer v2.Clear()
+	testMigrationProof(t, v2, base64.RawURLEncoding.EncodeToString(runtimeSPKI))
+	for _, tc := range []string{"missing-version", "wrong-tenant", "wrong-realm", "duplicate-target", "duplicate-identity", "bad-node", "node-identity-conflict", "node-target-conflict", "node-revision", "node-spki", "node-tenant"} {
+		t.Run(tc, func(t *testing.T) {
+			var ids, nd map[string]any
+			if json.Unmarshal(identitiesBody, &ids) != nil || json.Unmarshal(nodes, &nd) != nil {
+				t.Fatal("fixture")
+			}
+			pins := ids["pins"].([]any)
+			pin := pins[0].(map[string]any)
+			node := nd["pins"].([]any)[0].(map[string]any)
+			switch tc {
+			case "missing-version":
+				delete(ids, "schema_version")
+			case "wrong-tenant":
+				ids["tenant_id"] = "different"
+			case "wrong-realm":
+				ids["realm"] = "2"
+			case "duplicate-target", "duplicate-identity":
+				dup := map[string]any{}
+				for k, v := range pin {
+					dup[k] = v
+				}
+				if tc == "duplicate-target" {
+					dup["identity_id"] = "duplicate"
+				} else {
+					dup["target_id"] = "duplicate"
+				}
+				ids["pins"] = append(pins, dup)
+			case "bad-node":
+				delete(nd, "pins")
+			case "node-identity-conflict":
+				node["identity_id"] = pin["identity_id"]
+			case "node-target-conflict":
+				node["target_id"] = pin["target_id"]
+			case "node-revision":
+				node["identity_revision"] = "18446744073709551616"
+			case "node-spki":
+				node["signing_spki"] = pin["sealing_spki"]
+			case "node-tenant":
+				nd["tenant_id"] = "different"
+			}
+			files := map[string][]byte{"authority.json": v2.Files["authority.json"]}
+			files["identities.json"], _ = json.Marshal(ids)
+			files["node-control-pins.json"], _ = json.Marshal(nd)
+			if _, err := selectV2Projector(spec, files); err == nil {
+				t.Fatal("invalid installation pins accepted")
+			}
+		})
+	}
 	for _, tc := range []string{"wrong-scope", "runtime-mismatch", "invalid-kek", "future", "revoked", "changed-signature", "wrong-control-digest"} {
 		t.Run(tc, func(t *testing.T) {
 			files := map[string][]byte{}
@@ -306,5 +368,70 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	marker, err := os.ReadFile(filepath.Join(out, "msgnet-v2.marker"))
 	if err != nil || strings.TrimSpace(string(marker)) != "2" {
 		t.Fatalf("invalid msgnet-v2.marker: %q %v", string(marker), err)
+	}
+}
+
+func testMigrationProof(t *testing.T, v *collabV2Input, spki string) {
+	t.Helper()
+	// Deliberately build the Java wire form independently of the verifier.
+	aad := `{"alg":"Ed25519","component":"collab","kid":"rt-1","purpose":"runtime_authority","realm":"1","tenant_id":"` + v.Spec.TenantID + `"}`
+	for _, tc := range []string{"valid-ciphertext", "same-id-wrong-kek", "different-key", "wrong-aad", "wrong-embedded-aad", "wrong-spki", "bad-tag", "multiple-rows"} {
+		t.Run(tc, func(t *testing.T) {
+			key := bytes.Clone(v.Files["kek.bin"])
+			defer clear(key)
+			if tc == "same-id-wrong-kek" {
+				key[0] ^= 1
+			}
+			block, err := aes.NewCipher(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gcm, err := cipher.NewGCM(block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nonce := make([]byte, gcm.NonceSize())
+			if _, err := rand.Read(nonce); err != nil {
+				t.Fatal(err)
+			}
+			private := bytes.Clone(v.Files["runtime-private.der"])
+			defer clear(private)
+			if tc == "different-key" {
+				private[0] ^= 1
+			}
+			ciphertext := gcm.Seal(nil, nonce, private, []byte(aad))
+			if tc == "bad-tag" {
+				ciphertext[0] ^= 1
+			}
+			embedded := aad
+			if tc == "wrong-embedded-aad" {
+				embedded = strings.Replace(aad, "collab", "network", 1)
+			}
+			blob, err := json.Marshal(map[string]any{
+				"aad": json.RawMessage(embedded), "alg": "AES-256-GCM", "kek_id": v.Spec.KekID,
+				"nonce": base64.RawURLEncoding.EncodeToString(nonce), "ciphertext": base64.RawURLEncoding.EncodeToString(ciphertext),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := migrationProof{Binding: v.migrationBinding(), AAD: aad, SPKI: spki, Encrypted: string(blob)}
+			if tc == "wrong-aad" {
+				row.AAD = strings.Replace(aad, "collab", "network", 1)
+			}
+			if tc == "wrong-spki" {
+				row.SPKI = "different"
+			}
+			raw, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc == "multiple-rows" {
+				raw = append(raw, raw...)
+			}
+			err = v.verifyMigrationProof(bytes.NewReader(raw))
+			if (tc == "valid-ciphertext") != (err == nil) {
+				t.Fatalf("unexpected proof result: %v", err)
+			}
+		})
 	}
 }

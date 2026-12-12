@@ -8,18 +8,38 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/hansjone/auriga/deploy/bootstrap/collab"
 	"golang.org/x/sys/unix"
 )
 
-// The operator checks the live PG barrier before stopping and again before
-// promotion. This digest binds that check to the root-verified finalize bytes.
-// No API key, database password or member private key is returned.
-func (v *collabV2Input) migrationBinding() string {
-	return nasRotationHash([]byte(strings.Join([]string{v.Spec.TenantID, v.Spec.Realm, v.Spec.Authority.SHA256, v.Spec.Control.SHA256, v.Spec.KekID}, "|")))
+// Preflight must not create a lock or touch the seal. Recheck under
+// nasRotationLocked when promoting to catch intervening rotations.
+func checkMigrationDirectories(parent string) error {
+	if err := nasRotationDirectory(filepath.Join(parent, "collab-runtime"), 0); err != nil {
+		return err
+	}
+	for _, leaf := range []string{"collab-source.v1", "collab-runtime.v1"} {
+		if _, err := os.Lstat(filepath.Join(parent, leaf)); !os.IsNotExist(err) {
+			return fmt.Errorf("msgnet v2 previous archive exists, inspect before continuing")
+		}
+	}
+	ops := filepath.Join(parent, "collab-operations")
+	if _, err := os.Lstat(ops); os.IsNotExist(err) {
+		return nil
+	}
+	if err := nasRotationDirectory(ops, 0); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(ops, ".pending")); !os.IsNotExist(err) {
+		return fmt.Errorf("msgnet v2 interrupted rotation")
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(filepath.Join(ops, ".lock"), &st); err != unix.ENOENT && (err != nil || st.Uid != 0 || st.Gid != 0 || st.Mode&07777 != 0600 || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG) {
+		return fmt.Errorf("msgnet v2 rotation lock metadata refused")
+	}
+	return nil
 }
 
 // A sealed v1 deployment already has database roles. Read the credentials from
@@ -51,16 +71,20 @@ func (v *collabV2Input) importLegacySource(source, baseHash, presentation string
 		}
 		switch string(k) {
 		case "spring.datasource.password":
-			v.legacyApp = string(value)
+			v.legacyApp = bytes.Clone(value)
 		case "spring.flyway.password":
-			v.legacyOwner = string(value)
+			v.legacyOwner = bytes.Clone(value)
 		}
 	}
-	v.legacySeed = string(seed)
-	for _, token := range []string{v.legacyApp, v.legacyOwner, v.legacySeed} {
-		raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
-		defer clear(raw)
-		if err != nil || len(token) != 43 || len(raw) != 32 {
+	v.legacySeed = bytes.Clone(seed)
+	for _, token := range [][]byte{v.legacyApp, v.legacyOwner, v.legacySeed} {
+		if len(token) != 43 {
+			return "", fmt.Errorf("msgnet v2 legacy credential format refused")
+		}
+		var raw [32]byte
+		n, err := base64.RawURLEncoding.Strict().Decode(raw[:], token)
+		clear(raw[:])
+		if err != nil || n != len(raw) {
 			return "", fmt.Errorf("msgnet v2 legacy credential format refused")
 		}
 	}
@@ -96,10 +120,8 @@ func (v *collabV2Input) preflight(source, baseHash, presentation string) (string
 	if err != nil {
 		return "", err
 	}
-	for _, leaf := range []string{"collab-source.v1", "collab-runtime.v1"} {
-		if _, err := os.Lstat(filepath.Join(filepath.Dir(source), leaf)); !os.IsNotExist(err) {
-			return "", fmt.Errorf("msgnet v2 previous archive exists, inspect before continuing")
-		}
+	if err := checkMigrationDirectories(filepath.Dir(source)); err != nil {
+		return "", err
 	}
 	return "migration:" + fingerprint(prior) + ":" + v.migrationBinding(), nil
 }
@@ -119,7 +141,7 @@ func promoteMigratedV2(stage, source, baseHash string, prior *nasCollabReceipt) 
 		if _, err := checkNASCollabV2Source(stage, baseHash); err != nil {
 			return err
 		}
-		if err := nasRotationDirectory(runtime, 0); err != nil {
+		if err := checkMigrationDirectories(parent); err != nil {
 			return err
 		}
 		if err := unix.Renameat2(unix.AT_FDCWD, runtime, unix.AT_FDCWD, runtime+".v1", unix.RENAME_NOREPLACE); err != nil {

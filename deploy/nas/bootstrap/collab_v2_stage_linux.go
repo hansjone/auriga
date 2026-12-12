@@ -270,7 +270,7 @@ func readStageFile(path string, limit int64, protected bool, requiredUID uint32)
 	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
 		return nil, fmt.Errorf("not a regular file")
 	}
-	if protected && (st.Uid != requiredUID || st.Nlink != 1 || st.Mode&0o777 != 0o600) {
+	if protected && (st.Uid != requiredUID || st.Nlink != 1 || st.Mode&0o7777 != 0o600) {
 		return nil, fmt.Errorf("invalid protected file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))

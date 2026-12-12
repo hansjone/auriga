@@ -29,7 +29,12 @@ run_compose() {
     *' psql '*)
       echo query >> "$TRACE"
       if [ "$PG" = changed ] && grep -q '^stop$' "$TRACE"; then return 1; fi
-      [ "$PG" = missing ] || echo "$BINDING" ;;
+      case "$*" in *"k.encrypted_key"*"binding='$BINDING'"*) ;; *) return 1 ;; esac
+      if [ "$PG" = wrong-key ] || { [ "$PG" = changed-key ] && grep -q '^stop$' "$TRACE"; }; then
+        echo invalid-ciphertext
+      elif [ "$PG" != missing ]; then
+        echo test-ciphertext
+      fi ;;
     *' stop network-projector '*) echo transfer >> "$TRACE" ;;
     *' stop '*) echo stop >> "$TRACE" ;;
     *' ps -q edge '*) echo existing-edge ;;
@@ -41,7 +46,13 @@ SH
 cat > "$NAS_ROOT/bootstrap" <<'SH'
 #!/bin/sh
 case " $* " in
-  *' -verify-input '*) echo "$CHECKED" ;;
+  *'ciphertext'*) exit 1 ;;
+  *' -expected-input migration:'*)
+    echo decrypt >> "$TRACE"
+    IFS= read -r proof && [ "$proof" = test-ciphertext ] || exit 1 ;;
+esac
+case " $* " in
+  *' -verify-input '*) [ "$PG" != interrupted ] || exit 1; echo "$CHECKED" ;;
   *" -expected-input $CHECKED -stopped-confirmed "*) echo seal >> "$TRACE" ;;
   *) exit 1 ;;
 esac
@@ -64,15 +75,24 @@ expect() {
 }
 if activate; then exit 1; fi
 expect ''
+PG=interrupted
+if activate --after-migration; then exit 1; fi
+expect ''
 PG=missing
 if activate --after-migration; then exit 1; fi
 expect 'query '
+PG=wrong-key
+if activate --after-migration; then exit 1; fi
+expect 'query decrypt '
+PG=changed-key
+if activate --after-migration; then exit 1; fi
+expect 'query decrypt stop query decrypt restore '
 PG=changed
 if activate --after-migration; then exit 1; fi
-expect 'query stop query restore '
+expect 'query decrypt stop query restore '
 PG=ok
 activate --after-migration || { cat "$NAS_ROOT/log"; exit 1; }
-expect 'query stop query seal restore '
+expect 'query decrypt stop query decrypt seal restore '
 CHECKED=installed:$BINDING
 activate
 expect ''
