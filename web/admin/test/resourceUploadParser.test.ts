@@ -102,6 +102,36 @@ const plugin = (p: Record<string, unknown> = pkg, extra = {}) =>
     'package/index.js': 'export default {}',
     ...extra,
   });
+it.each(['windows', 'linux'] as const)(
+  'preserves an imported %s platform and writes a platform edit without changing the tarball',
+  async (os) => {
+    const initial = await parseResourceSource([plugin()], 'plugin', 'Current');
+    const original = await finalizeWithMetadata(initial);
+    if (original.manifest.kind !== 'plugin') throw new Error('expected plugin');
+    const imported = { ...original.manifest.artifacts[0]!, os };
+    const file = new File(
+      [JSON.stringify({ ...original.manifest, artifacts: [imported] })],
+      'auriga-resource.json',
+    );
+    const source = await parseResourceSource(
+      [initial.payload, file],
+      'plugin',
+      'Current',
+    );
+    expect((await finalizeResourceUpload(source)).file).toBe(file);
+    if (source.manifest.kind !== 'plugin') throw new Error('expected plugin');
+    const edited = await finalizeResourceUpload(source, {
+      ...source.manifest,
+      artifacts: [{ ...imported, os: 'any' }],
+    });
+    expect(edited.manifest.artifacts[0]).toEqual({ ...imported, os: 'any' });
+    expect(edited.artifacts).toEqual([initial.payload]);
+    expect(edited.metadata.expectedDigest).not.toBe(
+      source.preparedArchive?.metadata.expectedDigest,
+    );
+  },
+);
+
 it.each(['plugin', 'skill'] as const)(
   'preserves an unchanged %s manifest and writes edits into the same manifest when changed',
   async (kind) => {

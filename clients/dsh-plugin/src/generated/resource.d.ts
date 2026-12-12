@@ -1705,6 +1705,7 @@ export interface components {
         publishedAt?: string;
         version: string;
         dshVersionRange: string;
+        os?: components['schemas']['os'];
         displayName: components['schemas']['BilingualName'];
         description: components['schemas']['BilingualDescription'];
         tags: string[];
@@ -2521,6 +2522,8 @@ export interface components {
       versionId: components['schemas']['Uuid'];
       digest: components['schemas']['Digest'];
     };
+    /** @enum {string} */
+    os: 'any' | 'linux' | 'windows';
     /** @description Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required. */
     BilingualName: {
       en: string;
@@ -2587,8 +2590,8 @@ export interface components {
       sizeBytes: number;
       /** @constant */
       mediaType: 'application/gzip';
-      /** @constant */
-      os: 'any';
+      /** @enum {string} */
+      os: 'any' | 'linux' | 'windows';
       /** @constant */
       arch: 'any';
     };

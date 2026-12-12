@@ -115,7 +115,14 @@ final class CatalogAssignments {
     strength(mode);
     UUID target = uuid(body, "targetId");
     var id = body.path("identity");
-    version(r, id);
+    var release = version(r, id);
+    var manifest = json(release, "manifest");
+    if (!mode.equals("optional")
+        && manifest.path("kind").asString().equals("plugin")
+        && !manifest.path("artifacts").path(0).path("os").asString().equals("any"))
+      throw new AurigaException(
+          ErrorCode.of(
+              "resource.platform_assignment_unsupported", 400, Status.Code.INVALID_ARGUMENT));
     switch (scope) {
       case "tenant" -> {
         if (!target.equals(r.tenant())) throw new AurigaException(CommonErrors.NOT_FOUND);

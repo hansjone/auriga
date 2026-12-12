@@ -662,6 +662,20 @@ onBeforeUnmount(() => {
               t('pluginEngineRangeHint')
             }}</small></label
           >
+          <label v-if="manifest.kind === 'plugin' && manifest.artifacts[0]">
+            {{ t('pluginPlatform') }}
+            <select
+              v-model="manifest.artifacts[0].os"
+              data-testid="upload-platform"
+            >
+              <option value="any">{{ t('platform_any') }}</option>
+              <option value="windows">{{ t('platform_windows') }}</option>
+              <option value="linux">{{ t('platform_linux') }}</option>
+            </select>
+            <small v-if="manifest.artifacts[0].os !== 'any'">
+              {{ t('pluginPlatformSeparatePackages') }}
+            </small>
+          </label>
           <label
             v-for="locale in ['zh-CN', 'en'] as const"
             :key="'tags-' + locale"

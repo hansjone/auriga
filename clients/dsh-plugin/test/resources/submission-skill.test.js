@@ -24,6 +24,8 @@ const assertSkill = (skill) => {
     'zh-CN',
     '只改别名',
     'metadata.description.zh-CN',
+    'metadata.os',
+    '"os": "windows"',
     'python -m pip',
     '个人环境',
   ])

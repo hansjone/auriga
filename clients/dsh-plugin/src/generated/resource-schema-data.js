@@ -928,7 +928,7 @@ export default {
           digest: { $ref: './signatures.schema.json#/$defs/Digest' },
           sizeBytes: { type: 'integer', minimum: 1, maximum: 536870912 },
           mediaType: { type: 'string', const: 'application/gzip' },
-          os: { type: 'string', const: 'any' },
+          os: { type: 'string', enum: ['any', 'linux', 'windows'] },
           arch: { type: 'string', const: 'any' },
         },
         required: [

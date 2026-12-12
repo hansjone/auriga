@@ -28,6 +28,7 @@ type UnifiedPackageMarket struct {
 	PublishedAt       *time.Time           `json:"publishedAt,omitempty"`
 	Version           string               `json:"version"`
 	DshVersionRange   string               `json:"dshVersionRange"`
+	Os                *Os                  `json:"os,omitempty"`
 	DisplayName       BilingualName        `json:"displayName"`
 	Description       BilingualDescription `json:"description"`
 	Tags              []string             `json:"tags"`
@@ -232,6 +233,38 @@ func (o *UnifiedPackageMarket) SetDshVersionRange(v string) {
 	o.DshVersionRange = v
 }
 
+// GetOs returns the Os field value if set, zero value otherwise.
+func (o *UnifiedPackageMarket) GetOs() Os {
+	if o == nil || IsNil(o.Os) {
+		var ret Os
+		return ret
+	}
+	return *o.Os
+}
+
+// GetOsOk returns a tuple with the Os field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedPackageMarket) GetOsOk() (*Os, bool) {
+	if o == nil || IsNil(o.Os) {
+		return nil, false
+	}
+	return o.Os, true
+}
+
+// HasOs returns a boolean if a field has been set.
+func (o *UnifiedPackageMarket) HasOs() bool {
+	if o != nil && !IsNil(o.Os) {
+		return true
+	}
+
+	return false
+}
+
+// SetOs gets a reference to the given Os and assigns it to the Os field.
+func (o *UnifiedPackageMarket) SetOs(v Os) {
+	o.Os = &v
+}
+
 // GetDisplayName returns the DisplayName field value
 func (o *UnifiedPackageMarket) GetDisplayName() BilingualName {
 	if o == nil {
@@ -398,6 +431,9 @@ func (o UnifiedPackageMarket) ToMap() (map[string]interface{}, error) {
 	}
 	toSerialize["version"] = o.Version
 	toSerialize["dshVersionRange"] = o.DshVersionRange
+	if !IsNil(o.Os) {
+		toSerialize["os"] = o.Os
+	}
 	toSerialize["displayName"] = o.DisplayName
 	toSerialize["description"] = o.Description
 	toSerialize["tags"] = o.Tags
