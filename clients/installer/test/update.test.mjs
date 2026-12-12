@@ -23,6 +23,7 @@ import {
 } from '../runtime/update-state.mjs';
 import { downloadPackage } from '../runtime/update.mjs';
 import { updateCommand } from '../runtime/desktop-control.mjs';
+import { createProxyConfigStore } from '../runtime/network-proxy.mjs';
 import {
   canonical,
   verifyRelease,
@@ -251,13 +252,17 @@ function fixture(
     badId = false,
     interrupted = false,
     smokeFails = false,
+    legacyRollback = false,
   } = {},
 ) {
   const base = tempBase(t),
     root = join(base, 'install'),
     dataHome = join(base, 'data');
-  const old = buildPayload(base, { name: 'old' }),
-    next = buildPayload(base, { name: 'new', pluginVersion: '2.0.0' });
+  const old = buildPayload(base, { name: 'old', strictGuard: legacyRollback }),
+    next = buildPayload(base, {
+      name: 'new',
+      pluginVersion: legacyRollback ? '0.9.0' : '2.0.0',
+    });
   install({
     root,
     dataHome,
@@ -267,6 +272,16 @@ function fixture(
   });
   writeFileSync(join(profileDir(dataHome), 'user-data.txt'), 'keep');
   const manifest = signed({
+    ...(legacyRollback
+      ? {
+          schema: 2,
+          rolloutPercentage: 100,
+          rollbackFrom: '1.0.0',
+          version: '0.9.0',
+          minimumVersion: '0.8.0',
+          components: { ...signed().components, pluginVersion: '0.9.0' },
+        }
+      : {}),
     packageId: badId ? 'wrong-id' : next.id,
     sha256: badSha ? '0'.repeat(64) : signed().sha256,
   });
@@ -325,6 +340,19 @@ test('独立安装失败目标包后，下次检查清除当前错误但保留�
   assert.equal(status.downloadedBytes, 0);
   assert.equal(status.totalBytes, 0);
   assert.deepEqual(readUpdateState(f.root).lastAttempt, lastAttempt);
+});
+
+test('签名回滚许可不撤销本机系统级代理策略', async (t) => {
+  const f = fixture(t, { legacyRollback: true });
+  const store = createProxyConfigStore({ dataHome: f.dataHome });
+  store.save({ mode: 'strict', globalProxy: 'http://127.0.0.1:7890' });
+  await f.updater.check();
+  assert.equal(f.updater.status().available.version, '0.9.0');
+  await assert.rejects(f.updater.update(), {
+    code: 'desktop.strict_proxy_unavailable',
+  });
+  assert.equal(readState(f.root).current, f.old.id);
+  assert.equal(store.snapshot().mode, 'strict');
 });
 
 test('成功更新保留数据并提示重启', async (t) => {

@@ -50,7 +50,7 @@ let settingsState = {
   deviceName: '周同学的电脑',
   networkControl: { available: true, enabled: true },
   proxy: {
-    mode: 'custom',
+    mode: 'proxy',
     globalProxy: 'http://127.0.0.1:7890',
     noProxy: ['localhost', '127.0.0.1', '*.corp.local'],
     rules: [
@@ -400,7 +400,12 @@ async function mockFetch(url, init = {}) {
                 rules: [],
                 source: 'default',
               }
-            : { ...settingsState.proxy, ...body, source: 'user' }),
+            : {
+                ...settingsState.proxy,
+                ...body,
+                source: 'user',
+                restartRequired: body.mode === 'strict',
+              }),
         },
       };
       return Response.json(settingsState);

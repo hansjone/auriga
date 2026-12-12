@@ -85,6 +85,37 @@ function installation(t) {
   };
 }
 
+test(
+  'Linux tray reports enforced proxy startup failures without silently retrying',
+  { skip: process.platform !== 'linux', timeout: 15000 },
+  (t) => {
+    const { base, runtime, bin, fallbackHome } = installation(t);
+    writeFileSync(
+      join(runtime, 'cli.mjs'),
+      `
+    console.error('Auriga DSH 启动失败。[desktop.strict_proxy_unavailable]');
+    process.exitCode = 1;
+  `,
+    );
+    const result = spawnSync(process.execPath, [trayJs, '--root', base], {
+      encoding: 'utf8',
+      timeout: 10000,
+      env: {
+        ...process.env,
+        PATH: bin,
+        HOME: fallbackHome,
+        XDG_RUNTIME_DIR: base,
+      },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /系统网络隔离不可用，已阻止启动/);
+    assert.equal(
+      result.stderr.match(/desktop\.strict_proxy_unavailable/g)?.length,
+      1,
+    );
+  },
+);
+
 function packageUninstaller(base) {
   const trayDir = join(base, 'versions', 'test', 'auriga', 'tray');
   const installBin = join(base, 'bin');

@@ -4,7 +4,7 @@
  *
  * Design invariants:
  * - Default mode is `direct` (ignores OS / inherited environment proxies).
- * - Loopback targets (localhost, localhost., 127.0.0.0/8, ::1, ::ffff:127.0.0.0/104) are ALWAYS direct.
+ * - Loopback is local to the caller. Strict relays refuse host loopback.
  * - Layered config resolution:
  *     1) User override: <dataHome>/auriga/network-proxy.json (mode 0600)
  *     2) Bundled site defaults: <versionDir>/auriga/defaults.json -> networkProxy (no credentials)
@@ -66,6 +66,7 @@ const STRIPPED_PROXY_ENV_KEYS = new Set([
   'npm_config_https_proxy',
   'npm_config_http_proxy',
   'node_use_env_proxy',
+  'auriga_desktop_strict_proxy',
 ]);
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -86,6 +87,23 @@ const LOOPBACK_BLOCKLIST = new BlockList();
 LOOPBACK_BLOCKLIST.addSubnet('127.0.0.0', 8, 'ipv4');
 LOOPBACK_BLOCKLIST.addAddress('::1', 'ipv6');
 LOOPBACK_BLOCKLIST.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
+const UNSPECIFIED = new BlockList();
+UNSPECIFIED.addAddress('0.0.0.0', 'ipv4');
+UNSPECIFIED.addAddress('::', 'ipv6');
+
+function unspecified(host) {
+  const family = isIP(host);
+  return !!family && UNSPECIFIED.check(host, family === 6 ? 'ipv6' : 'ipv4');
+}
+
+function strictEndpoint(raw) {
+  const host = raw && bareHost(new URL(raw).hostname);
+  if (!host || !isIP(host) || unspecified(host))
+    throw proxyError(
+      'strictProxyAddress',
+      '系统级强制执行要求代理使用有效 IP 地址',
+    );
+}
 
 function proxyError(code, message) {
   return Object.assign(new Error(message ?? code), { code });
@@ -514,10 +532,10 @@ export function validateProxyConfig(
   if (schemaVersion !== PROXY_SCHEMA_VERSION) {
     throw proxyError('invalidSettings', '不支持的代理配置版本');
   }
-  if (obj.mode !== 'direct' && obj.mode !== 'proxy' && obj.mode !== 'system') {
+  if (!['direct', 'proxy', 'system', 'strict'].includes(obj.mode)) {
     throw proxyError(
       'invalidSettings',
-      '代理模式必须为 direct、proxy 或 system',
+      '代理模式必须为 direct、proxy、system 或 strict',
     );
   }
 
@@ -578,6 +596,21 @@ export function validateProxyConfig(
       });
     }
     rules.push({ id, enabled, pattern, action: item.action, proxy });
+  }
+
+  if (obj.mode === 'strict') {
+    // Only the host resolves explicit direct destinations. Proxy endpoints
+    // never need a bootstrap DNS lookup and a default route is mandatory.
+    strictEndpoint(globalProxy);
+    const validateException = (pattern) => {
+      if (/\/0+$/.test(pattern))
+        throw proxyError('invalidPattern', '系统级强制执行不允许全网直连');
+    };
+    for (const entry of noProxySet) validateException(entry);
+    for (const rule of rules) {
+      if (rule.action === 'direct') validateException(rule.pattern);
+      else strictEndpoint(rule.proxy);
+    }
   }
 
   return {
@@ -899,7 +932,8 @@ function getCachedSystemProxy() {
 
 /**
  * Deterministic proxy resolution:
- *  1) Built-in loopback -> direct (cannot be overridden)
+ *  1) Strict sessions reject relay-to-host traffic and require a default proxy.
+ *     Other modes keep built-in loopback direct.
  *  2) mode === 'direct' -> direct
  *  3) rules (ordered, enabled only, first match wins)
  *  4) noProxy -> direct
@@ -924,14 +958,30 @@ export function resolveProxy(
     throw proxyError('proxy_loop', '目标地址不能指向客户端本地分流端口');
   }
 
+  const strict = config?.mode === 'strict';
+  if (strict) {
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(protocol))
+      throw proxyError('invalidTarget', '不支持的代理协议');
+    // A request sent *through* the router must never use it as a bridge to
+    // arbitrary host services. Local UI traffic stays in its own namespace.
+    if (isLoopbackHost(host)) {
+      if (selfPort || (!isIP(host) && host !== 'localhost'))
+        throw proxyError('strictProxyBlocked', '禁止代理转发到本机');
+      return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
+    }
+    if (unspecified(host) || (!isIP(host) && !isValidHostname(host)))
+      throw proxyError('strictProxyBlocked', '目标地址无效');
+    strictEndpoint(config.globalProxy);
+  }
   if (isLoopbackHost(host)) {
     return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
   }
-  if (!config || (config.mode !== 'proxy' && config.mode !== 'system')) {
+  if (!strict && config?.mode !== 'proxy' && config?.mode !== 'system') {
     return { action: 'direct', proxy: '', matchedBy: 'mode_direct' };
   }
 
   const checkLoop = (proxyStr) => {
+    if (strict) strictEndpoint(proxyStr);
     if (!selfPort || !proxyStr) return;
     try {
       const u = new URL(proxyStr);
@@ -1039,17 +1089,36 @@ function fileStamp(path) {
   }
 }
 
+// A previous generation of the launcher can apply a package and start its
+// worker before the launcher itself is replaced. Those launchers only
+// understand the original modes. Enforcement is explicitly user-enabled.
+export function validateBundledProxyConfig(input) {
+  if (input?.mode === 'strict')
+    throw proxyError(
+      'invalidSettings',
+      '系统级强制执行需要用户在客户端启用，不能作为安装包默认值',
+    );
+  return validateProxyConfig(input, null, { allowCredentials: false });
+}
+
 function readBundledProxyDefault(defaultsFile) {
   if (!defaultsFile || !existsSync(defaultsFile)) return null;
+  let parsed;
   try {
-    const parsed = JSON.parse(readFileSync(defaultsFile, 'utf8'));
+    parsed = JSON.parse(readFileSync(defaultsFile, 'utf8'));
     if (!parsed?.networkProxy) return null;
-    return validateProxyConfig(parsed.networkProxy, null, {
-      allowCredentials: false,
-    });
+    return validateBundledProxyConfig(parsed.networkProxy);
   } catch {
+    if (parsed?.networkProxy?.mode === 'strict') throw strictProxyFailure();
     return null;
   }
+}
+
+function strictProxyFailure() {
+  return proxyError(
+    'desktop.strict_proxy_invalid',
+    '强制代理配置缺失或无效，已停止联网',
+  );
 }
 
 function writeJsonAtomic(file, data) {
@@ -1078,12 +1147,27 @@ export function createProxyConfigStore({
   onChange,
 } = {}) {
   const userFile = userProxyConfigPath(dataHome);
+  // Write this intent before enabling strict mode and remove it last when
+  // explicitly disabling. Interrupted writes and corrupt JSON fail closed.
+  const intentFile = userFile + '.strict';
   let cache = null;
 
   function loadFresh() {
+    let required = false;
+    try {
+      lstatSync(intentFile);
+      required = true;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw strictProxyFailure();
+    }
     const userStamp = fileStamp(userFile);
     const defStamp = fileStamp(defaultsFile);
-    if (cache && cache.userStamp === userStamp && cache.defStamp === defStamp) {
+    if (
+      !required &&
+      cache &&
+      cache.userStamp === userStamp &&
+      cache.defStamp === defStamp
+    ) {
       return cache.value;
     }
 
@@ -1102,12 +1186,13 @@ export function createProxyConfigStore({
     let degraded = false;
 
     if (userStamp !== 'missing') {
+      let input;
       try {
-        config = validateProxyConfig(
-          JSON.parse(readFileSync(userFile, 'utf8')),
-        );
+        input = JSON.parse(readFileSync(userFile, 'utf8'));
+        config = validateProxyConfig(input);
         source = 'user';
       } catch {
+        if (required || input?.mode === 'strict') throw strictProxyFailure();
         // Corrupt user override safely falls back without blocking launch or reverting to OS proxy.
         config = fallbackConfig;
         source = fallbackSource;
@@ -1115,13 +1200,15 @@ export function createProxyConfigStore({
       }
     }
 
+    if (required && (source !== 'user' || config.mode !== 'strict'))
+      throw strictProxyFailure();
     const value = {
       config,
       source,
       hasBundledDefault: Boolean(bundled),
       degraded,
     };
-    cache = { userStamp, defStamp, value };
+    cache = required ? null : { userStamp, defStamp, value };
     return value;
   }
 
@@ -1144,7 +1231,10 @@ export function createProxyConfigStore({
     save(input) {
       const previous = loadFresh().config;
       const validated = validateProxyConfig(input, previous);
+      if (validated.mode === 'strict')
+        writeJsonAtomic(intentFile, { required: true });
       writeJsonAtomic(userFile, validated);
+      if (validated.mode !== 'strict') rmSync(intentFile, { force: true });
       cache = null;
       const next = loadFresh();
       onChange?.(next);
@@ -1152,6 +1242,7 @@ export function createProxyConfigStore({
     },
     reset() {
       rmSync(userFile, { force: true });
+      rmSync(intentFile, { force: true });
       cache = null;
       const next = loadFresh();
       onChange?.(next);
@@ -1347,6 +1438,7 @@ function createLoopGuardLookup(
   targetPort,
   getSelfPort,
   baseLookup = dns.lookup,
+  strict = false,
 ) {
   return (hostname, options, callback) => {
     const cb = typeof options === 'function' ? options : callback;
@@ -1357,11 +1449,17 @@ function createLoopGuardLookup(
         return;
       }
       const selfPort = getSelfPort();
-      if (selfPort && Number(targetPort) === selfPort) {
+      if (strict || (selfPort && Number(targetPort) === selfPort)) {
         const list = Array.isArray(address)
           ? address.map((item) => item.address)
           : [address];
-        if (list.some((addr) => isLoopbackHost(addr))) {
+        if (
+          list.some(
+            (addr) =>
+              isLoopbackHost(addr) ||
+              (strict && (!isIP(addr) || unspecified(addr))),
+          )
+        ) {
           cb(proxyError('proxy_loop', '目标地址解析到客户端本地分流端口'));
           return;
         }
@@ -1376,7 +1474,7 @@ function createLoopGuardLookup(
  * All DSH & child processes point HTTP_PROXY/HTTPS_PROXY here so:
  * - System/OS proxy is completely bypassed.
  * - Per-domain routing works transparently for Python, pip, curl, git, Node, etc.
- * - Config updates apply live without restarting DSH.
+ * - Ordinary config updates apply live. Enforcement changes need a restart.
  * - Upstream proxy credentials never enter child process environments.
  *
  * @param {{ getConfig: () => ReturnType<typeof validateProxyConfig>, connectTimeoutMs?: number, idleTimeoutMs?: number, lookup?: typeof dns.lookup }} options
@@ -1397,6 +1495,8 @@ export async function startLocalProxyServer({
       const rawUrl = clientReq.url ?? '';
       let target;
       try {
+        if (!rawUrl.startsWith('/') && !/^https?:\/\//i.test(rawUrl))
+          throw proxyError('invalidTarget', '仅支持 HTTP 和 HTTPS 目标');
         target = new URL(
           /^https?:\/\//i.test(rawUrl)
             ? rawUrl
@@ -1415,9 +1515,11 @@ export async function startLocalProxyServer({
           ? 443
           : 80;
 
-      let decision;
+      let decision, strict;
       try {
-        decision = resolveProxy(targetHost, targetPort, getConfig(), {
+        const config = getConfig();
+        strict = config.mode === 'strict';
+        decision = resolveProxy(targetHost, targetPort, config, {
           selfPort,
           protocol: target.protocol,
         });
@@ -1440,7 +1542,12 @@ export async function startLocalProxyServer({
           method: clientReq.method,
           path: `${target.pathname}${target.search}`,
           headers: { ...headers, host: target.host },
-          lookup: createLoopGuardLookup(targetPort, () => selfPort, lookup),
+          lookup: createLoopGuardLookup(
+            targetPort,
+            () => selfPort,
+            lookup,
+            strict,
+          ),
           agent:
             target.protocol === 'https:' ? directHttpsAgent : directHttpAgent,
           timeout: idleTimeoutMs,
@@ -1514,9 +1621,11 @@ export async function startLocalProxyServer({
     }
   });
 
+  server.on('connection', (socket) => {
+    activeSockets.add(socket);
+    socket.once('close', () => activeSockets.delete(socket));
+  });
   server.on('connect', (req, clientSocket, head) => {
-    activeSockets.add(clientSocket);
-    clientSocket.once('close', () => activeSockets.delete(clientSocket));
     clientSocket.setTimeout(idleTimeoutMs, () => clientSocket.destroy());
 
     try {
@@ -1545,9 +1654,11 @@ export async function startLocalProxyServer({
         return;
       }
 
-      let decision;
+      let decision, strict;
       try {
-        decision = resolveProxy(targetHost, targetPort, getConfig(), {
+        const config = getConfig();
+        strict = config.mode === 'strict';
+        decision = resolveProxy(targetHost, targetPort, config, {
           selfPort,
           protocol: 'https:',
         });
@@ -1590,7 +1701,12 @@ export async function startLocalProxyServer({
         const upstream = net.connect({
           host: targetHost,
           port: targetPort,
-          lookup: createLoopGuardLookup(targetPort, () => selfPort, lookup),
+          lookup: createLoopGuardLookup(
+            targetPort,
+            () => selfPort,
+            lookup,
+            strict,
+          ),
         });
         const timer = setTimeout(() => {
           upstream.destroy(proxyError('timeout', 'connect timeout'));
@@ -1660,6 +1776,10 @@ export async function startLocalProxyServer({
   return {
     port: selfPort,
     url,
+    acceptSocket(socket) {
+      if (!server.listening) socket.destroy();
+      else server.emit('connection', socket);
+    },
     env() {
       const noProxy = BUILTIN_LOOPBACK_NO_PROXY.join(',');
       return {
@@ -1739,21 +1859,29 @@ export function createProxyTunnelAgent(
  */
 export function resolveWsProxyAgent(urlStr, getConfig, tlsOpts = {}) {
   const parsed = new URL(urlStr);
+  if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol))
+    throw proxyError('invalidTarget', '无效的 WebSocket 协议');
   const isTls = parsed.protocol === 'wss:' || parsed.protocol === 'https:';
   const port = parsed.port ? Number(parsed.port) : isTls ? 443 : 80;
-  const decision = resolveProxy(bareHost(parsed.hostname), port, getConfig(), {
+  const config = getConfig();
+  const decision = resolveProxy(bareHost(parsed.hostname), port, config, {
     protocol: parsed.protocol,
   });
   if (decision.action === 'direct') {
+    const lookup =
+      config.mode === 'strict'
+        ? createLoopGuardLookup(port, () => 0, dns.lookup, true)
+        : undefined;
     return isTls
       ? createDirectHttpsAgent({
+          lookup,
           keepAlive: false,
           ...(tlsOpts.ca !== undefined ? { ca: tlsOpts.ca } : {}),
           ...(tlsOpts.rejectUnauthorized !== undefined
             ? { rejectUnauthorized: tlsOpts.rejectUnauthorized }
             : {}),
         })
-      : createDirectHttpAgent({ keepAlive: false });
+      : createDirectHttpAgent({ keepAlive: false, lookup });
   }
   return createProxyTunnelAgent(decision.proxy, {
     isTls,
@@ -1874,6 +2002,8 @@ export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
           ? input.href
           : input.url;
     const url = new URL(urlStr);
+    if (!['http:', 'https:'].includes(url.protocol))
+      throw proxyError('invalidTarget', '仅支持 HTTP 和 HTTPS 目标');
     const siteCa = siteCaFor(url, siteTrust);
     const targetHost = bareHost(url.hostname);
     const isHttps = url.protocol === 'https:';
@@ -1898,7 +2028,8 @@ export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
       headers['content-length'] = String(bodyBuf.length);
     }
 
-    const decision = resolveProxy(targetHost, port, getConfig(), {
+    const config = getConfig();
+    const decision = resolveProxy(targetHost, port, config, {
       protocol: url.protocol,
     });
 
@@ -1923,6 +2054,16 @@ export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
             method,
             path: `${url.pathname}${url.search}`,
             headers,
+            ...(config.mode === 'strict'
+              ? {
+                  lookup: createLoopGuardLookup(
+                    port,
+                    () => 0,
+                    dns.lookup,
+                    true,
+                  ),
+                }
+              : {}),
             agent: isHttps
               ? siteCa
                 ? siteHttpsAgent
@@ -2085,6 +2226,13 @@ export async function testProxyTarget(
     throw proxyError('invalidTarget', '请输入有效的测试域名或 URL');
   }
   const trimmed = targetInput.trim();
+  // Preserve bare host:port, but never reinterpret a URL scheme as a host.
+  if (
+    !/^https?:\/\//i.test(trimmed) &&
+    (/^[a-z][a-z0-9+.-]*:(?![0-9]+(?:[/?#]|$))/i.test(trimmed) ||
+      trimmed.startsWith('/'))
+  )
+    throw proxyError('invalidTarget', '仅支持测试 HTTP/HTTPS 目标');
   let url;
   try {
     url = new URL(
@@ -2128,15 +2276,21 @@ export async function testProxyTarget(
       signal: controller.signal,
     });
     await response.body?.cancel().catch(() => {});
-    if (decision.action === 'proxy' && response.status === 407) {
+    const authRequired = decision.action === 'proxy' && response.status === 407;
+    // An isolated HTTP probe reaches the local router even when its upstream
+    // connection fails. A gateway error is not a successful destination probe.
+    if (
+      authRequired ||
+      (config.mode === 'strict' && [502, 504].includes(response.status))
+    ) {
       return {
         url: url.href,
         action: decision.action,
         proxy: redactedProxy,
         matchedBy: decision.matchedBy,
         reachable: false,
-        status: 407,
-        reason: 'proxy_auth_required',
+        status: response.status,
+        reason: authRequired ? 'proxy_auth_required' : 'network',
         latencyMs: Date.now() - startedAt,
       };
     }
@@ -2166,6 +2320,34 @@ export async function testProxyTarget(
   }
 }
 
+// Both values come from the same canonicalizing validator. Include every
+// ordered rule and its unredacted upstream, not just the default proxy.
+function samePolicy(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Pin a strict session's egress until the isolated worker and its tunnels
+ * have exited. An edited configuration can never turn this relay into a
+ * direct connector. Ordinary proxy edits continue to apply immediately. */
+export function sessionProxyConfig(store, relay) {
+  const initial = store.get().config;
+  if (relay !== undefined) {
+    if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(relay))
+      throw strictProxyFailure();
+    const viaRelay = validateProxyConfig({
+      mode: 'strict',
+      globalProxy: relay,
+    });
+    return () => viaRelay;
+  }
+  if (initial.mode !== 'strict') return () => store.get().config;
+  return () => {
+    const current = store.get().config;
+    if (!samePolicy(current, initial)) throw strictProxyFailure();
+    return initial;
+  };
+}
+
 /**
  * Shell-owned proxy runtime factory loaded by DSH plugin (analogous to update.mjs).
  * @param {{ dataHome: string, defaultsFile?: string | null }} options
@@ -2176,14 +2358,51 @@ export function createProxyRuntime({ dataHome, defaultsFile = null, root }) {
     root && defaultsFile
       ? boundSiteTrust(root, dirname(dirname(defaultsFile)))
       : undefined;
-  const getConfig = () => store.get().config;
+  const relay = root ? process.env.AURIGA_DESKTOP_STRICT_PROXY : undefined;
+  const active = relay !== undefined;
+  const getConfig = sessionProxyConfig(store, relay);
+  const initial = store.get().config;
+  const snapshot = () => {
+    const state = store.snapshot();
+    return {
+      ...state,
+      strictPlatformSupported: process.platform === 'linux',
+      strictActive: active,
+      restartRequired:
+        (state.mode === 'strict') !== active ||
+        (active && !samePolicy(store.get().config, initial)),
+    };
+  };
   const createFetch = () => createControlledFetch(getConfig, {}, siteTrust);
   return {
-    snapshot: () => store.snapshot(),
-    save: (input) => store.save(input),
-    reset: () => store.reset(),
-    test: (targetUrl) =>
-      testProxyTarget(targetUrl, getConfig, { fetchImpl: createFetch() }),
+    snapshot,
+    save(input) {
+      if (input?.mode === 'strict' && !active) {
+        validateProxyConfig(input, store.get().config);
+        if (!root || !defaultsFile)
+          throw proxyError('strictProxyUnavailable', '系统隔离不可用');
+        return import('./strict-guard.mjs').then(
+          async ({ checkStrictSupport }) => {
+            await checkStrictSupport(dirname(dirname(defaultsFile)));
+            store.save(input);
+            return snapshot();
+          },
+        );
+      }
+      store.save(input);
+      return snapshot();
+    },
+    reset() {
+      store.reset();
+      return snapshot();
+    },
+    test(targetUrl) {
+      if (snapshot().restartRequired)
+        throw proxyError('strictProxyRestart', '请重启后测试');
+      return testProxyTarget(targetUrl, () => store.get().config, {
+        fetchImpl: createFetch(),
+      });
+    },
     getConfig,
     createFetch,
   };

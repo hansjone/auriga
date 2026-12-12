@@ -34,6 +34,7 @@ static class Desktop
         "desktop.archive_invalid", "desktop.package_invalid", "desktop.extract_failed", "desktop.release_withdrawn",
         "desktop.release_replaced", "desktop.update_unconfigured", "desktop.smoke_failed",
         "desktop.https_migration_failed", "desktop.https_identity_mismatch",
+        "desktop.strict_proxy_invalid", "desktop.strict_proxy_unavailable", "desktop.strict_proxy_port", "desktop.strict_proxy_restart",
         "instance_running", "lock_busy", "permission_denied", "python_runtime_modified", "file_busy", "file_missing",
         "invalid_path", "unsafe_path", "disk_full", "read_only_filesystem", "port_in_use", "address_unavailable",
         "network_unavailable", "connection_refused", "connection_reset", "connection_closed", "timeout",
@@ -44,7 +45,23 @@ static class Desktop
         "broker_start_failed", "vault_acl_failed", "dsh_supervision_failed", "unexpected_failure", "lock_access_denied",
         "dsh_start_timeout", "dsh_stop_timeout", "dsh_nonzero_exit", "dsh_signaled",
         "https_migration_failed", "https_identity_mismatch",
+        "strict_proxy_invalid", "strict_proxy_unavailable", "strict_proxy_port", "strict_proxy_restart",
     };
+
+    public static string ProxyFailureHint(string code)
+    {
+        switch (code) {
+            case "desktop.strict_proxy_invalid": case "strict_proxy_invalid":
+                return "代理设置缺失或已更改，已阻止启动。请检查代理配置并完全退出后重新打开。";
+            case "desktop.strict_proxy_unavailable": case "strict_proxy_unavailable":
+                return "系统网络隔离不可用，已阻止启动。请检查 Windows 网络隔离组件和权限。";
+            case "desktop.strict_proxy_port": case "strict_proxy_port":
+                return "本机端口配置无效，已阻止启动。请检查桌面服务端口。";
+            case "desktop.strict_proxy_restart": case "strict_proxy_restart":
+                return "代理设置已更改。请完全退出后重新打开客户端。";
+            default: return null;
+        }
+    }
 
     public static string LaunchFailureCode(string line)
     {
@@ -1078,6 +1095,8 @@ sealed class TrayApp : ApplicationContext
                 MessageBox.Show(Desktop.Brand + " 已在运行（可能是旧版窗口），请先关闭它后再从开始菜单打开。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             else if (lastError == "desktop.python_runtime_modified")
                 icon.ShowBalloonTip(12000, Desktop.Brand, "Python 运行时校验失败。请退出客户端，重新运行同版本安装包修复。详情见日志目录。", ToolTipIcon.Error);
+            else if (Desktop.ProxyFailureHint(lastError) != null)
+                icon.ShowBalloonTip(12000, Desktop.Brand, Desktop.ProxyFailureHint(lastError), ToolTipIcon.Error);
             else if (lastError == "desktop.https_migration_failed")
                 icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。", ToolTipIcon.Error);
             else if (lastError == "desktop.https_identity_mismatch")
