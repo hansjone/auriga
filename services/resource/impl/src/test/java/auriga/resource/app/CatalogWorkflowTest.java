@@ -2422,16 +2422,19 @@ class CatalogWorkflowTest {
               var request =
                   get("/api/resource/v1/catalog/packages")
                       .param("kind", "plugin")
+                      .param("limit", "200")
                       .param("includeDownloadCount", "true");
-              if (!pageMode.isEmpty()) request.param("page", pageMode);
+              if (!pageMode.isEmpty()) request.param("page", pageMode).param("search", search);
               var counted = mvc.perform(request).andReturn().getResponse();
               assertEquals(200, counted.getStatus());
               assertTrue(
                   JSON.readTree(counted.getContentAsByteArray())
                       .path("items")
-                      .get(0)
-                      .path("market")
-                      .has("downloadCount"));
+                      .valueStream()
+                      .anyMatch(
+                          item ->
+                              item.path("id").asString().equals(u.pkg.toString())
+                                  && item.path("market").path("downloadCount").asLong(-1) == 0));
             }
             var countedDetail =
                 mvc.perform(
