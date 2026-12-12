@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf40{}
 
 // ShellAuthBusinessCallCallOneOf40 struct for ShellAuthBusinessCallCallOneOf40
 type ShellAuthBusinessCallCallOneOf40 struct {
-	Operation string                       `json:"operation"`
-	Input     ShellAuthInputTeamInitialize `json:"input"`
+	Operation string                 `json:"operation"`
+	Input     ShellAuthInputListMail `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf40 ShellAuthBusinessCallCallOneOf40
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf40 ShellAuthBusinessCallCallOneOf40
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf40(operation string, input ShellAuthInputTeamInitialize) *ShellAuthBusinessCallCallOneOf40 {
+func NewShellAuthBusinessCallCallOneOf40(operation string, input ShellAuthInputListMail) *ShellAuthBusinessCallCallOneOf40 {
 	this := ShellAuthBusinessCallCallOneOf40{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf40) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf40) GetInput() ShellAuthInputTeamInitialize {
+func (o *ShellAuthBusinessCallCallOneOf40) GetInput() ShellAuthInputListMail {
 	if o == nil {
-		var ret ShellAuthInputTeamInitialize
+		var ret ShellAuthInputListMail
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf40) GetInput() ShellAuthInputTeamInitiali
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf40) GetInputOk() (*ShellAuthInputTeamInitialize, bool) {
+func (o *ShellAuthBusinessCallCallOneOf40) GetInputOk() (*ShellAuthInputListMail, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf40) GetInputOk() (*ShellAuthInputTeamInit
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf40) SetInput(v ShellAuthInputTeamInitialize) {
+func (o *ShellAuthBusinessCallCallOneOf40) SetInput(v ShellAuthInputListMail) {
 	o.Input = v
 }
 
