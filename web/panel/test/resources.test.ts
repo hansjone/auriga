@@ -4515,3 +4515,113 @@ it('falls back to Install for skills when local skill inventory is unknown', asy
   expect(action.text()).toBe('Install');
   expect((action.element as HTMLButtonElement).disabled).toBe(false);
 });
+
+it('shares search and type controls while filtering my resources locally', async () => {
+  const f = fixture('plugin');
+  const inventory = {
+    localInventory: availableInventory,
+    localResources: [
+      {
+        id: 'plugin:alpha',
+        kind: 'plugin',
+        name: 'alpha',
+        state: 'installed',
+        enabled: true,
+      },
+      {
+        id: 'plugin:beta',
+        kind: 'plugin',
+        name: 'beta',
+        state: 'installed',
+        enabled: false,
+      },
+      {
+        id: 'skill:gamma',
+        kind: 'skill',
+        name: 'gamma',
+        state: 'installed',
+        enabled: true,
+        provider: 'private',
+      },
+      {
+        id: 'skill:delta',
+        kind: 'skill',
+        name: 'delta',
+        state: 'installed',
+        enabled: true,
+      },
+    ],
+  };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/local-inventory') return json(inventory);
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [],
+        sharedAvailable: true,
+        ...inventory,
+      });
+    return f.fetch(path, init);
+  });
+  const w = mountPanel();
+  wrappers.push(w);
+  w.element.setAttribute('tabs', 'host');
+  w.element.context = {
+    mode: 'connect',
+    protocol: 1,
+    locale: 'zh-CN',
+    fetch,
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  };
+  w.element.showTab('mine');
+  const titles = () => w.findAll('.resource-card h3').map((n) => n.text());
+  await vi.waitFor(() => expect(titles()).toEqual(['alpha', 'beta']));
+  expect(w.find('.resource-kind-tab').exists()).toBe(false);
+  expect(
+    w.findAll('.market-toolbar .market-kind-filter').map((n) => n.text()),
+  ).toEqual(['插件', '技能']);
+  const search = w.get('.market-search input');
+  expect(search.element.getAttribute('aria-label')).toBe('搜索我的资源…');
+  search.element.focus();
+  search.element.value = 'beta';
+  search.element.dispatchEvent(new InputEvent('input', { isComposing: true }));
+  expect(titles()).toHaveLength(2);
+  await search.trigger('compositionend');
+  expect(titles()).toEqual(['beta']);
+  expect(w.element.shadowRoot!.activeElement).toBe(search.element);
+  search.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(titles()).toHaveLength(2);
+  const status = '[data-menu="status"] > button';
+  const filter = async (label: string) => {
+    await w.get(status).trigger('click');
+    await w
+      .findAll('[role="option"]')
+      .find((option) => option.text() === label)!
+      .trigger('click');
+    expect(w.get(status).text()).toBe(label);
+  };
+  await filter('已停用');
+  expect(titles()).toEqual(['beta']);
+  expect(w.get('.market-count').text()).toBe('共 1 个资源');
+  await filter('已启用');
+  expect(titles()).toEqual(['alpha']);
+  await w.get('[data-kind="skill"].market-kind-filter').trigger('click');
+  await vi.waitFor(() => expect(titles()).toEqual(['delta', 'gamma']));
+  expect(w.get('.resource-create').text()).toBe('新建私有技能');
+  expect(w.find('.resource-doctor-btn').exists()).toBe(true);
+  await filter('本地自建');
+  expect(titles()).toEqual(['gamma']);
+  expect(
+    fetch.mock.calls.some(([path]) => path.startsWith('catalog/packages?')),
+  ).toBe(false);
+  w.element.showTab('market');
+  await vi.waitFor(() =>
+    expect(w.find('.market-chrome .market-search input').exists()).toBe(true),
+  );
+  expect(w.findAll('.market-kind-filter').map((n) => n.text())).toEqual([
+    '全部',
+    '插件',
+    '技能',
+  ]);
+  expect(w.find('.resource-create').exists()).toBe(false);
+});

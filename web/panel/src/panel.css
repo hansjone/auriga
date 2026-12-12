@@ -19,6 +19,33 @@
   overflow: hidden;
   background: var(--dsw-alias-bg-layer-1, transparent);
   color: var(--dsw-alias-label-primary, inherit);
+  --resource-accent: var(
+    --dsw-alias-brand-primary,
+    var(
+      --dsw-alias-state-business-primary,
+      var(
+        --dsw-alias-button-primary-fill,
+        var(--dsw-alias-label-primary, CanvasText)
+      )
+    )
+  );
+  --resource-ink: var(--dsw-alias-label-primary, CanvasText);
+  --resource-accent-ink: color-mix(
+    in srgb,
+    var(--resource-accent) 35%,
+    var(--resource-ink)
+  );
+  --resource-tint: color-mix(in srgb, var(--resource-accent) 12%, transparent);
+  --resource-tint-hover: color-mix(
+    in srgb,
+    var(--resource-accent) 19%,
+    transparent
+  );
+  --resource-divider: color-mix(
+    in srgb,
+    var(--dsw-alias-border-l2, var(--resource-line)) 50%,
+    transparent
+  );
   --resource-line: var(
     --auriga-line,
     color-mix(
@@ -38,9 +65,6 @@
 }
 .resources > .resource-header {
   display: none;
-}
-.resources > .resource-kinds-bar {
-  flex: none;
 }
 .resources > .notice {
   flex: none;
@@ -69,65 +93,9 @@ nav {
   gap: 8px 12px;
   margin-bottom: 12px;
 }
-.resource-kinds-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px 12px;
-  border-bottom: 1px solid var(--resource-line, currentColor);
-  margin-bottom: 16px;
-}
-.resource-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-  min-width: 0;
-  padding-bottom: 8px;
-}
-.resource-kinds {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.resource-kinds .resource-kind-tab {
-  position: relative;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary, inherit);
-  padding: 9px 18px 11px;
-  margin-bottom: -1px;
-}
-.resource-kinds .resource-kind-tab:hover {
-  background: var(--dsw-alias-interactive-bg-hover, transparent);
-  color: var(--dsw-alias-label-primary, inherit);
-}
-.resource-kinds .resource-kind-tab[aria-pressed='true'] {
-  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
-  border-color: var(--resource-line, currentColor);
-  border-bottom-color: var(
-    --dsw-alias-bg-layer-2,
-    var(--dsw-alias-bg-layer-1, Canvas)
-  );
-  color: var(--dsw-alias-label-primary, inherit);
-  font-weight: 600;
-}
-.resource-kinds .resource-kind-tab[aria-pressed='true']::after {
-  content: '';
-  position: absolute;
-  inset-inline: 10px;
-  top: 0;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: var(--dsw-alias-state-business-primary, currentColor);
-}
+.mine-chrome,
 .market-chrome {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 12px;
   flex: none;
@@ -159,6 +127,10 @@ nav {
 .market-search input[type='search']::-webkit-search-cancel-button {
   -webkit-appearance: none;
 }
+.market-toolbar,
+.market-search {
+  font-size: 14px;
+}
 .market-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -171,6 +143,7 @@ nav {
   gap: 6px;
 }
 .market-kind-filter {
+  min-height: 34px;
   border-radius: 999px;
   padding: 6px 14px;
   border-color: transparent;
@@ -180,10 +153,16 @@ nav {
 .market-kind-filter:hover {
   background: var(--dsw-alias-interactive-bg-hover, transparent);
 }
-.market-kind-filter[aria-pressed='true'] {
-  background: var(--dsw-alias-label-primary, currentColor);
-  color: var(--dsw-alias-bg-layer-1, Canvas);
+.market-kind-filter[aria-pressed='true'],
+.market-dropdown-option[aria-selected='true'] {
+  background: var(--resource-tint);
+  color: var(--resource-accent-ink);
+  font-weight: 600;
   border-color: transparent;
+}
+.market-kind-filter[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--resource-accent) 24%, transparent);
 }
 .market-toolbar-tools {
   display: flex;
@@ -194,9 +173,12 @@ nav {
   margin-inline-start: auto;
 }
 .market-dropdown {
+  min-width: 0;
+  max-width: 100%;
   position: relative;
 }
 .market-dropdown-trigger {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -211,6 +193,11 @@ nav {
 .market-dropdown-trigger:hover:not(:disabled),
 .market-dropdown-trigger[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-hover, transparent);
+}
+.market-dropdown-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .market-dropdown-trigger svg {
   flex: none;
@@ -228,13 +215,15 @@ nav {
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
 }
+.market-chrome .market-dropdown[data-menu='status'] .market-dropdown-menu {
+  inset-inline: 0 auto;
+}
 .market-dropdown[data-menu='tag'] .market-dropdown-menu {
+  inset-inline: 0 auto;
   max-height: min(45vh, 24rem);
   overflow-y: auto;
 }
-.market-dropdown[data-menu='status'] .market-dropdown-menu {
-  inset-inline: 0 auto;
-}
+
 .market-dropdown-option {
   display: flex;
   align-items: center;
@@ -251,10 +240,6 @@ nav {
 }
 .market-dropdown-option:hover {
   background: var(--dsw-alias-interactive-bg-hover, transparent);
-}
-.market-dropdown-option[aria-selected='true'] {
-  background: var(--dsw-alias-label-primary, currentColor);
-  color: var(--dsw-alias-bg-layer-1, Canvas);
 }
 .market-dropdown-option svg {
   flex: none;
@@ -695,7 +680,12 @@ dd {
   margin: 0;
 }
 .resource-card > .resource-description {
-  font-size: max(12px, calc(13 * var(--resource-card-unit, 1px)));
+  font-size: max(13px, calc(13 * var(--resource-card-unit, 1px)));
+  color: color-mix(
+    in srgb,
+    var(--resource-ink) 32%,
+    var(--dsw-alias-label-secondary, var(--resource-ink))
+  );
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -785,7 +775,7 @@ button.resource-tag[aria-pressed='true'] {
 .resource-card > .resource-card-footer {
   gap: 5px 8px;
   padding-top: 7px;
-  border-color: var(--dsw-alias-border-l2, var(--resource-line));
+  border-color: var(--resource-divider);
 }
 .resource-card > .resource-card-footer > .resource-attribution {
   flex-basis: 100%;
@@ -1342,8 +1332,7 @@ button.resource-version-toggle:hover {
   border-radius: var(--auriga-radius-md, 8px);
 }
 
-/* Theme-adaptive Liquid Glass resource cards & 3-layer Plugin/Skill icon system
-   (100% driven by host --dsw-alias-* theme tokens, zero hardcoded light/dark glare) */
+/* Resource grid and cards use the host theme, including custom accent overrides. */
 .cards {
   position: relative;
   padding: 6px 4px 16px;
@@ -1351,7 +1340,7 @@ button.resource-version-toggle:hover {
 
 .card.resource-card {
   position: relative;
-  border-radius: 16px;
+  border-radius: var(--auriga-radius-lg, 12px);
   padding: calc(12 * var(--resource-card-unit, 1px))
     calc(14 * var(--resource-card-unit, 1px));
   background: var(
@@ -1363,80 +1352,19 @@ button.resource-version-toggle:hover {
       transparent
     )
   );
-  border: 1px solid
-    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
-  backdrop-filter: var(--dsw-menu-backdrop-filter, blur(14px) saturate(145%));
-  -webkit-backdrop-filter: var(
-    --dsw-menu-backdrop-filter,
-    blur(14px) saturate(145%)
-  );
-  box-shadow:
-    inset 0 1px 0.5px
-      color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 45%, transparent),
-    inset 0 -1px 0
-      color-mix(
-        in srgb,
-        var(--dsw-alias-label-primary, CanvasText) 6%,
-        transparent
-      ),
-    0 8px 24px -10px
-      color-mix(
-        in srgb,
-        var(--dsw-alias-label-primary, CanvasText) 12%,
-        transparent
-      );
-  transition:
-    box-shadow 200ms ease,
-    border-color 200ms ease,
-    background 200ms ease;
+  border: 1px solid var(--resource-divider);
+  backdrop-filter: var(--dsw-menu-backdrop-filter, none);
+  -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, none);
+  box-shadow: none;
 }
-
-.card.resource-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border-radius: inherit;
-  background: radial-gradient(
-    240px 110px at 14% 0%,
-    color-mix(
-      in srgb,
-      var(--dsw-alias-brand-primary-soft, var(--dsw-alias-bg-layer-1, Canvas))
-        36%,
-      transparent
-    ),
-    transparent 70%
-  );
-  opacity: 0.65;
-  transition: opacity 200ms ease;
-}
-
 .card.resource-card[data-package-id][tabindex='0']:not(
     [aria-disabled='true']
   ):hover {
-  border-color: var(
-    --dsw-alias-border-l3,
-    var(--resource-line-strong, currentColor)
+  border-color: color-mix(
+    in srgb,
+    var(--resource-accent) 46%,
+    var(--resource-divider)
   );
-  box-shadow:
-    inset 0 1px 1px
-      color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 60%, transparent),
-    inset 0 -1px 0
-      color-mix(
-        in srgb,
-        var(--dsw-alias-label-primary, CanvasText) 8%,
-        transparent
-      ),
-    0 14px 32px -12px
-      color-mix(
-        in srgb,
-        var(--dsw-alias-label-primary, CanvasText) 18%,
-        transparent
-      );
-}
-
-.card.resource-card:hover::before {
-  opacity: 1;
 }
 
 /* Plugin (rounded square) vs Skill (soft liquid orb) icon container */
@@ -1799,28 +1727,32 @@ button.resource-version-toggle:hover {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.resource-card-detail-btn {
-  padding: 5px 10px;
-  border-radius: var(--auriga-radius-md, 8px);
-  border: 1px solid
-    var(--dsw-alias-border-l2, var(--resource-line, currentColor));
-  background: transparent;
+.resource-card-actions > button,
+.market-toolbar-tools > button:not(.resource-refresh) {
+  padding: 6px 10px;
+  min-height: 32px;
+  border-color: var(--resource-divider);
+  font-size: 13px;
+}
+.resource-card-actions > .resource-card-detail-btn,
+.market-toolbar-tools > button.resource-doctor-btn {
+  border-color: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease,
-    border-color 150ms ease;
 }
 .resource-card-detail-btn:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover, transparent);
-  color: var(--dsw-alias-label-primary, inherit);
-  border-color: var(
-    --dsw-alias-border-l3,
-    var(--resource-line-strong, currentColor)
-  );
+  color: var(--resource-ink);
+}
+.resource-card-actions > button:is(.resource-accent, .primary):enabled,
+.market-toolbar-tools > button.resource-create:enabled {
+  color: var(--resource-accent-ink);
+  background: var(--resource-tint);
+  border-color: transparent;
+  font-weight: 600;
+  padding-inline: 14px;
+}
+.resource-card-actions > button:is(.resource-accent, .primary):enabled:hover,
+.market-toolbar-tools > button.resource-create:enabled:hover {
+  background: var(--resource-tint-hover);
 }
 .resource-card-detail-btn:disabled {
   opacity: 0.45;

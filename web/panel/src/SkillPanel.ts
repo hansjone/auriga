@@ -58,6 +58,7 @@ type MyResource = { name: string } & (
   | { source: 'platform'; row: Installation }
 );
 type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
+type MineStatus = 'all' | 'enabled' | 'disabled' | 'private';
 type MarketMenu = 'tag' | 'status' | 'sort';
 const marketPageSizes: readonly number[] = [24, defaultMarketPageSize, 100];
 
@@ -183,7 +184,7 @@ export class SkillPanel {
   };
   private doctorError = '';
   private repairNotice = '';
-  #mineStatusFilter: 'all' | 'enabled' | 'disabled' | 'private' = 'all';
+  #mineStatusFilter: MineStatus = 'all';
   private batchUpdate?: {
     total: number;
     done: number;
@@ -193,7 +194,6 @@ export class SkillPanel {
     running: boolean;
   };
   private mineNativeBusy = new Set<string>();
-  private mineSearchInput?: HTMLInputElement;
   #confirmDeletePrivateSkill?: string;
   #confirmUninstallPlugin?: string;
   private privateEditor?: {
@@ -248,8 +248,7 @@ export class SkillPanel {
     private mine: boolean,
     private kind: 'plugin' | 'skill' = 'skill',
     private desktop?: DesktopCatalog,
-    private actionsHost?: HTMLElement,
-    private onMarketKind?: (kind: 'all' | 'plugin' | 'skill') => void,
+    private onKind?: (kind: 'all' | 'plugin' | 'skill') => void,
   ) {
     this.root.addEventListener('scroll', this.trackScroll, true);
     if (desktop) {
@@ -385,10 +384,6 @@ export class SkillPanel {
         'button.resource-refresh',
       );
       if (refresh) this.#syncRefreshButton(refresh);
-      const headerRefresh = this.actionsHost?.querySelector<HTMLButtonElement>(
-        'button.resource-refresh',
-      );
-      if (headerRefresh) this.#syncRefreshButton(headerRefresh);
       this.syncBusyState();
       if (
         !this.mine &&
@@ -476,6 +471,11 @@ export class SkillPanel {
     );
   }
   present(context: PanelContext, render = true) {
+    if (this.context.locale !== context.locale) {
+      this.chromeEl = undefined;
+      this.searchWrap = undefined;
+      this.searchInput = undefined;
+    }
     this.context = context;
     if (render) this.render();
   }
@@ -1734,10 +1734,13 @@ export class SkillPanel {
     const search = element('input');
     search.type = 'search';
     search.value = this.search;
-    const placeholder = this.text(
-      '搜索资源名称、简介、作者或标签…',
-      'Search names, descriptions, authors or tags…',
-    );
+    search.className = 'market-search-input';
+    const placeholder = this.mine
+      ? this.text('搜索我的资源…', 'Search my resources…')
+      : this.text(
+          '搜索资源名称、简介、作者或标签…',
+          'Search names, descriptions, authors or tags…',
+        );
     search.setAttribute('aria-label', placeholder);
     search.placeholder = placeholder;
     const searchChanged = () => {
@@ -1759,7 +1762,7 @@ export class SkillPanel {
     };
     search.addEventListener('compositionend', searchChanged);
     search.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && search.value) {
+      if (event.key === 'Escape' && !event.isComposing && search.value) {
         event.preventDefault();
         search.value = '';
         searchChanged();
@@ -1900,7 +1903,28 @@ export class SkillPanel {
     return root;
   }
 
-  private marketMenus() {
+  private resourceMenus() {
+    if (this.mine) {
+      const options: [MineStatus, string][] = [
+        ['all', this.text('全部状态', 'All statuses')],
+        ['enabled', this.text('已启用', 'Active')],
+        ['disabled', this.text('已停用', 'Inactive')],
+      ];
+      if (this.kind === 'skill')
+        options.push(['private', this.text('本地自建', 'Private')]);
+      return [
+        this.marketDropdown(
+          'status',
+          this.text('启用状态', 'Status'),
+          options,
+          this.#mineStatusFilter,
+          (value) => {
+            this.#mineStatusFilter = value;
+            this.render();
+          },
+        ),
+      ];
+    }
     const status = this.text('安装状态', 'Installation status');
     const tagFilter = this.text('标签筛选', 'Filter by tag');
     const locale = this.zh ? 'zh-CN' : 'en';
@@ -1963,7 +1987,7 @@ export class SkillPanel {
       tree.activeElement?.closest<HTMLElement>('.market-dropdown');
     for (const menu of tools.querySelectorAll('.market-dropdown'))
       menu.remove();
-    refresh.before(...this.marketMenus());
+    refresh.before(...this.resourceMenus());
     if (focused && !focused.isConnected)
       tools
         .querySelector<HTMLButtonElement>(
@@ -1991,35 +2015,58 @@ export class SkillPanel {
     button.classList.toggle('is-loading', this.desktop?.loading ?? this.busy);
   }
 
-  private headerActions() {
-    const host = this.actionsHost;
-    if (!host) return;
-    const buttons: HTMLElement[] = [this.refreshButton()];
-    if (this.desktop) {
-      const doctorBtn = this.button(this.text('诊断', 'Diagnostics'), () => {
-        this.doctorOpen = !this.doctorOpen;
-        if (this.doctorOpen) void this.loadDoctor();
-        else this.render();
-      });
-      doctorBtn.className = 'secondary resource-doctor-btn';
-      doctorBtn.setAttribute('aria-expanded', String(this.doctorOpen));
-      buttons.unshift(doctorBtn);
+  private mineActions(tools: HTMLElement) {
+    if (!this.desktop) return;
+    if (!this.selected && this.kind === 'skill') {
+      const createBtn = this.button(
+        this.text('新建私有技能', 'New private skill'),
+        () => {
+          this.privateSubmit = undefined;
+          this.privateEditor = {
+            mode: 'create',
+            name: '',
+            enabled: true,
+            source:
+              '---\nname: my-skill\ndescription: 简短描述该技能用途\n---\n\n# 技能说明\n',
+          };
+          this.render();
+        },
+      );
+      createBtn.className = 'resource-create';
+      tools.append(createBtn);
     }
-    host.replaceChildren(...buttons);
+
+    const doctor = this.button(this.text('诊断', 'Diagnostics'), () => {
+      this.doctorOpen = !this.doctorOpen;
+      if (this.doctorOpen) void this.loadDoctor();
+      else this.render();
+    });
+    doctor.className = 'secondary resource-doctor-btn';
+    doctor.setAttribute('aria-expanded', String(this.doctorOpen));
+    tools.append(doctor);
   }
 
-  #syncMarketChrome() {
+  #syncResourceChrome() {
     if (!this.chromeEl) return;
     for (const button of this.chromeEl.querySelectorAll<HTMLButtonElement>(
       '.market-kind-filter',
     )) {
       button.setAttribute(
         'aria-pressed',
-        String(this.kindFilter === button.dataset.kind),
+        String(
+          (this.mine ? this.kind : this.kindFilter) === button.dataset.kind,
+        ),
       );
-      button.disabled = this.#kindNavigationBlocked;
+      button.disabled = !this.mine && this.#kindNavigationBlocked;
     }
-    if (this.marketCountEl)
+    for (const action of this.chromeEl.querySelectorAll<HTMLButtonElement>(
+      '.resource-create, .resource-doctor-btn',
+    ))
+      action.disabled = this.pending;
+    this.chromeEl
+      .querySelector('.resource-doctor-btn')
+      ?.setAttribute('aria-expanded', String(this.doctorOpen));
+    if (!this.mine && this.marketCountEl)
       this.marketCountEl.textContent = this.text(
         '共 ' + this.total + ' 个资源',
         this.total + ' resources',
@@ -2033,11 +2080,22 @@ export class SkillPanel {
     if (refresh) this.#syncRefreshButton(refresh);
   }
 
-  private marketChrome() {
-    const chrome = element('div', undefined, 'market-chrome');
+  private resourceChrome() {
+    const chrome = element(
+      'div',
+      undefined,
+      this.mine ? 'mine-chrome' : 'market-chrome',
+    );
     const toolbar = element('div', undefined, 'market-toolbar');
-    const kinds = element('div', undefined, 'market-kind-filters');
+    const kinds = element(
+      this.mine ? 'nav' : 'div',
+      undefined,
+      'market-kind-filters',
+    );
+    if (!this.mine) kinds.setAttribute('role', 'group');
+    kinds.setAttribute('aria-label', this.text('资源类型', 'Resource kind'));
     for (const value of ['all', 'plugin', 'skill'] as const) {
+      if (this.mine && (value === 'all' || !this.onKind)) continue;
       const button = element(
         'button',
         value === 'all'
@@ -2049,15 +2107,22 @@ export class SkillPanel {
       button.type = 'button';
       button.className = 'market-kind-filter';
       button.dataset.kind = value;
-      button.disabled = this.#kindNavigationBlocked;
-      button.setAttribute('aria-pressed', String(this.kindFilter === value));
+      button.disabled = !this.mine && this.#kindNavigationBlocked;
+      button.setAttribute(
+        'aria-pressed',
+        String((this.mine ? this.kind : this.kindFilter) === value),
+      );
       button.onclick = () => {
+        if (this.mine) {
+          this.onKind?.(value);
+          return;
+        }
         if (this.kindFilter === value) return;
         this.kindFilter = value;
         this.tagOptions = undefined;
         this.page = 1;
         if (value !== 'all') this.kind = value;
-        this.onMarketKind?.(value);
+        this.onKind?.(value);
         if (this.searchTimer) clearTimeout(this.searchTimer);
         this.searchTimer = undefined;
         void this.load();
@@ -2071,8 +2136,14 @@ export class SkillPanel {
       kinds.append(button);
     }
     const tools = element('div', undefined, 'market-toolbar-tools');
-    tools.append(...this.marketMenus(), this.refreshButton());
+    if (this.mine) this.mineActions(tools);
+    if (!this.selected) tools.append(...this.resourceMenus());
+    tools.append(this.refreshButton());
     toolbar.append(kinds, tools);
+    if (this.selected) {
+      this.root.append(toolbar);
+      return;
+    }
     const count = element(
       'p',
       this.text('共 ' + this.total + ' 个资源', this.total + ' resources'),
@@ -2711,7 +2782,7 @@ export class SkillPanel {
     if (!focus) return;
     if (tag)
       this.root.querySelector<HTMLElement>('.resource-tag-clear')?.focus();
-    else (this.mine ? this.mineSearchInput : this.searchInput)?.focus();
+    else this.searchInput?.focus();
   }
 
   private syncTagFilter(host: HTMLElement) {
@@ -2836,7 +2907,11 @@ export class SkillPanel {
     };
     actions.append(details);
     const primary = this.#marketPrimaryButton(pack, row, version);
-    if (primary) actions.append(primary);
+    if (primary) {
+      if (primary.matches('button.resource-card-action'))
+        primary.classList.add('resource-accent');
+      actions.append(primary);
+    }
     footer.append(actions);
     return footer;
   }
@@ -4284,6 +4359,7 @@ export class SkillPanel {
       [this.myResourceBadge(entry)],
       {
         id: row?.resource.identity.packageId ?? local?.id ?? entry.name,
+        tags,
         category: pack?.market
           ? (pack.market as { category?: string }).category
           : undefined,
@@ -4548,6 +4624,7 @@ export class SkillPanel {
       },
     );
     toggleBtn.className = 'secondary resource-card-action';
+    if (!enabled) toggleBtn.classList.add('resource-accent');
 
     const confirmKey = `${enabled ? 'on' : 'off'}:${item.name}`;
     const confirmingDelete = this.#confirmDeletePrivateSkill === confirmKey;
@@ -4898,6 +4975,7 @@ export class SkillPanel {
       busy,
     );
     toggleBundle.className = 'secondary resource-card-action';
+    if (!enabled) toggleBundle.classList.add('resource-accent');
     const confirmingUninstall = this.#confirmUninstallPlugin === pkgName;
     const uninstallBundle = this.button(
       confirmingUninstall
@@ -4972,6 +5050,11 @@ export class SkillPanel {
             ['disable', 'remove'].includes(action)),
       );
       button.className = 'secondary resource-card-action';
+      if (
+        action === 'enable' &&
+        (row.state === 'disabled' || !row.resource.enabled)
+      )
+        button.classList.add('resource-accent');
       actions.append(button);
     }
   }
@@ -4990,7 +5073,7 @@ export class SkillPanel {
         ? rootNode.activeElement
         : document.activeElement;
     const searchFocused = !!this.searchInput && active === this.searchInput;
-    // Keep list chrome mounted across result updates; syncMarketChrome refreshes
+    // Keep list chrome mounted across result updates; syncResourceChrome refreshes
     // kind/count and toolbar menus without remounting search.
     const marketKey = marketList
       ? marketQueryKey(this.marketQuery())
@@ -5015,13 +5098,14 @@ export class SkillPanel {
     if (marketKey) this.#pendingListScroll = undefined;
     this.#renderedMarketKey = marketKey;
     const keepChrome =
-      marketList &&
+      !this.selected &&
       !!this.chromeEl &&
       this.chromeEl.parentElement === this.root;
     let preservedCards: Map<string, HTMLElement> | undefined;
     let marketCards: HTMLElement | null = null;
     if (keepChrome) {
-      marketCards = this.root.querySelector<HTMLElement>('.cards');
+      if (marketList)
+        marketCards = this.root.querySelector<HTMLElement>('.cards');
       if (marketCards) {
         preservedCards = new Map();
         for (const child of Array.from(marketCards.children)) {
@@ -5030,18 +5114,17 @@ export class SkillPanel {
         }
       }
       while (this.chromeEl!.nextSibling) this.chromeEl!.nextSibling.remove();
-      this.#syncMarketChrome();
+      this.#syncResourceChrome();
     } else {
       this.root.replaceChildren();
       this.chromeEl = undefined;
       this.marketCountEl = undefined;
-      if (!marketList) {
+      if (this.selected) {
+        this.closeMarketMenu(false);
         this.searchWrap = undefined;
         this.searchInput = undefined;
       }
-      if (marketList) this.marketChrome();
-      else if (this.mine && !this.actionsHost)
-        this.root.append(this.refreshButton());
+      if (marketList || this.mine) this.resourceChrome();
       if (searchFocused && this.searchInput) {
         this.searchInput.focus();
         const start = this.searchInput.selectionStart;
@@ -5051,7 +5134,6 @@ export class SkillPanel {
       }
     }
     this.syncBusyState();
-    this.headerActions();
     const displayed = marketList ? this.packages : [];
     this.#renderOperationNotice();
     if (
@@ -5214,87 +5296,11 @@ export class SkillPanel {
             })
           : statusFilteredMine;
       if (this.mine) {
-        const mineBar = element('div', undefined, 'market-toolbar');
-        const wasMineFocused =
-          !!this.mineSearchInput && active === this.mineSearchInput;
-        const selStart = wasMineFocused
-          ? this.mineSearchInput!.selectionStart
-          : null;
-        const selEnd = wasMineFocused
-          ? this.mineSearchInput!.selectionEnd
-          : null;
-        if (!this.mineSearchInput) {
-          const input = document.createElement('input');
-          input.type = 'search';
-          input.className = 'market-search-input';
-          input.oninput = (event) => {
-            this.search = input.value;
-            if ((event as InputEvent).isComposing) return;
-            this.render();
-          };
-          input.addEventListener('compositionend', () => {
-            this.search = input.value;
-            this.render();
-          });
-          this.mineSearchInput = input;
-        }
-        const input = this.mineSearchInput;
-        if (input.value !== this.search) input.value = this.search;
-        input.placeholder = this.text('搜索我的资源…', 'Search my resources…');
-        if (wasMineFocused) {
-          queueMicrotask(() => {
-            input.focus();
-            if (selStart != null && selEnd != null)
-              input.setSelectionRange(selStart, selEnd);
-          });
-        }
-        const statusFilters = element('div', undefined, 'market-kind-filters');
-        const filterOptions = [
-          ['all', '全部', 'All'],
-          ['enabled', '已启用', 'Active'],
-          ['disabled', '已停用', 'Inactive'],
-          ...(this.kind === 'skill'
-            ? ([['private', '本地自建', 'Private']] as const)
-            : []),
-        ] as const;
-        for (const [val, zhLabel, enLabel] of filterOptions) {
-          const btn = element(
-            'button',
-            this.text(zhLabel, enLabel),
-            'market-kind-filter',
-          ) as HTMLButtonElement;
-          btn.type = 'button';
-          btn.setAttribute(
-            'aria-pressed',
-            String(this.#mineStatusFilter === val),
+        if (this.marketCountEl)
+          this.marketCountEl.textContent = this.text(
+            '共 ' + myResources.length + ' 个资源',
+            myResources.length + ' resources',
           );
-          btn.onclick = () => {
-            this.#mineStatusFilter = val;
-            this.render();
-          };
-          statusFilters.append(btn);
-        }
-        mineBar.append(statusFilters, input);
-        this.syncTagFilter(mineBar);
-        if (this.kind === 'skill' && this.desktop) {
-          const createBtn = this.button(
-            this.text('新建私有技能', 'New private skill'),
-            () => {
-              this.privateSubmit = undefined;
-              this.privateEditor = {
-                mode: 'create',
-                name: '',
-                enabled: true,
-                source:
-                  '---\nname: my-skill\ndescription: 简短描述该技能用途\n---\n\n# 技能说明\n',
-              };
-              this.render();
-            },
-          );
-          createBtn.className = 'secondary';
-          mineBar.append(createBtn);
-        }
-        this.root.append(mineBar);
         if (this.privateEditor)
           this.root.append(this.#renderPrivateSkillEditor());
         if (this.privateSubmit)
