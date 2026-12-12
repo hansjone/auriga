@@ -19,6 +19,7 @@ export function checkDurable(state) {
     d.producerEpoch === '0' ||
     !isUint64String(d.resumeCursor) ||
     !map(d.submissions) ||
+    (d.routes !== undefined && !map(d.routes)) ||
     !map(d.receive) ||
     !map(d.inbound) ||
     (d.terminal !== undefined && !map(d.terminal))
@@ -34,6 +35,14 @@ export function checkDurable(state) {
       typeof saved.bindingId !== 'string' ||
       !saved.bindingId ||
       !Number.isSafeInteger(saved.expiresAt) ||
+      (saved.recovery !== undefined &&
+        !['lookup', 'retry', 'cancelled', 'manual'].includes(saved.recovery)) ||
+      (saved.recovery === 'cancelled' &&
+        (saved.result !== null || saved.failure !== undefined)) ||
+      ((saved.operation !== undefined || saved.inputDigest !== undefined) &&
+        ![saved.operation, saved.inputDigest].every(
+          (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v),
+        )) ||
       !(saved.result === null || typeof saved.result === 'string') ||
       (saved.failure !== undefined &&
         (saved.result !== null || !/^network\.[a-z_]+$/.test(saved.failure))) ||
@@ -43,6 +52,16 @@ export function checkDurable(state) {
           saved.request.idempotency.producer_epoch,
           saved.request.idempotency.key,
         ])
+    )
+      invalid();
+  }
+  for (const [op, route] of Object.entries(d.routes ?? {})) {
+    if (
+      !/^[0-9a-f]{64}$/.test(op) ||
+      typeof route?.inputDigest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(route.inputDigest) ||
+      typeof route.key !== 'string' ||
+      d.submissions[route.key]?.request?.kind !== 'first_contact'
     )
       invalid();
   }
@@ -99,6 +118,20 @@ export function fenceDurable(before, draft) {
       BigInt(b.resumeCursor) < BigInt(a.resumeCursor)
     )
       invalid();
+    for (const [op, route] of Object.entries(a.routes ?? {})) {
+      const next = b.routes?.[op];
+      if (
+        next
+          ? next.key !== route.key || next.inputDigest !== route.inputDigest
+          : !Object.values(b.submissions).some(
+              (entry) =>
+                entry.operation === op &&
+                entry.inputDigest === route.inputDigest &&
+                entry.bindingId === a.submissions[route.key].bindingId,
+            )
+      )
+        invalid();
+    }
     for (const [seq, item] of Object.entries(a.terminal ?? {}))
       if (
         !b.terminal?.[seq] ||
@@ -113,6 +146,9 @@ export function fenceDurable(before, draft) {
         canonicalize(value.sourceSnapshot) !==
           canonicalize(next.sourceSnapshot) ||
         value.bindingId !== next.bindingId ||
+        value.operation !== next.operation ||
+        value.inputDigest !== next.inputDigest ||
+        (value.recovery === 'cancelled' && next.recovery !== 'cancelled') ||
         value.expiresAt !== next.expiresAt ||
         (value.result !== null && value.result !== next.result) ||
         (value.failure !== undefined && value.failure !== next.failure)

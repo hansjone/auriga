@@ -1,3 +1,7 @@
+import {
+  BeforeNetworkDispatch,
+  createBrokerNetworkPort,
+} from '../../src/network/broker-port.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openLedger } from '../../src/network/host/ledger.js';
@@ -122,4 +126,248 @@ test('持久保存失败禁止联网，不能称已提交', async (t) => {
   });
   await assert.rejects(outbox.send(request(), 'binding-1'));
   assert.equal(called, false);
+});
+
+test('cancellation during persistence never replays the unsent text', async (t) => {
+  const execution = new AbortController();
+  const store = createMemoryLedgerStore({
+    beforeCommit(state) {
+      if (Object.keys(state.durable?.submissions ?? {}).length)
+        execution.abort();
+    },
+  });
+  const ledger = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  await saveProducerEpoch(ledger, '42');
+  const options = {
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      assert.fail('cancelled submission');
+    },
+  };
+  await assert.rejects(
+    createDurableOutbox(options).send(request(), 'b', execution.signal),
+    { name: 'AbortError' },
+  );
+  await ledger.close();
+  const restarted = await openLedger({ store, identity: IDENTITY });
+  t.after(() => restarted.close());
+  let calls = 0;
+  await createDurableOutbox({
+    ...options,
+    ledger: restarted,
+    async submit() {
+      calls++;
+    },
+  }).recover();
+  assert.equal(calls, 0);
+  assert.equal(
+    Object.values(restarted.peek().durable.submissions)[0].recovery,
+    'cancelled',
+  );
+});
+
+test('concurrent producers share the last available slot', async (t) => {
+  const { ledger } = await fixture(t);
+  await ledger.update((d) => {
+    for (let i = 0; i < 127; i++) {
+      const r = request();
+      r.idempotency.key = 'old' + i;
+      d.durable.submissions[
+        canonicalize(['source-1', '42', r.idempotency.key])
+      ] = {
+        request: r,
+        bindingId: 'b',
+        sourceSnapshot: null,
+        result: null,
+        expiresAt: Date.now() + 60000,
+      };
+    }
+  });
+  let attempts = 0;
+  const box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      attempts++;
+      throw new Error('lost');
+    },
+  });
+  const results = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, i) => {
+      const r = request();
+      r.idempotency.key = 'new' + i;
+      return box.send(r, 'b');
+    }),
+  );
+  assert.equal(attempts, 1);
+  assert.equal(
+    results.filter((v) => v.reason?.code === 'network.overloaded').length,
+    7,
+  );
+  assert.equal(Object.keys(ledger.peek().durable.submissions).length, 128);
+});
+test('expired and interrupted requests only query their original result', async (t) => {
+  const { ledger } = await fixture(t);
+  let time = 0;
+  const seen = [];
+  const execution = new AbortController();
+  const box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    now: () => time,
+    async submit(r) {
+      seen.push(r);
+      if (r.idempotency.key === 'cancel' && !r.lookup_only) execution.abort();
+      if (!r.lookup_only) throw new Error('lost');
+      return Buffer.from('{"status":"platform_stored","message_id":"saved"}');
+    },
+  });
+  await assert.rejects(box.send(request(), 'b'), /lost/);
+  time = 60001;
+  assert.equal((await box.send(request(), 'b')).message_id, 'saved');
+  const cancelled = request();
+  cancelled.idempotency.key = 'cancel';
+  await assert.rejects(box.send(cancelled, 'b', execution.signal));
+  await box.recover();
+  assert.deepEqual(seen, [
+    request(),
+    { ...request(), lookup_only: true },
+    cancelled,
+    { ...cancelled, lookup_only: true },
+  ]);
+});
+
+for (const denial of [false, true])
+  test(
+    'no background resubmission after ' +
+      (denial ? 'denial' : 'cancellable transport failure'),
+    async (t) => {
+      const { ledger } = await fixture(t);
+      const execution = new AbortController(),
+        sent = [];
+      const box = createDurableOutbox({
+        ledger,
+        assertCurrent() {},
+        async submit(r) {
+          sent.push(r);
+          if (denial)
+            throw Object.assign(new Error('denied'), {
+              code: 'network.unauthorized',
+              retryable: false,
+            });
+          throw new Error('transport');
+        },
+      });
+      await assert.rejects(box.send(request(), 'b', execution.signal));
+      execution.abort();
+      await box.recover();
+      assert.deepEqual(
+        sent,
+        denial ? [request()] : [request(), { ...request(), lookup_only: true }],
+      );
+    },
+  );
+
+for (const phase of ['session', 'authentication', 'dispatched'])
+  test('temporary broker failure during ' + phase, async (t) => {
+    const { ledger } = await fixture(t);
+    let transient = true,
+      dispatched = 0;
+    const check = (where) => {
+      if (transient && phase === where)
+        throw Object.assign(new Error('common.unavailable'), {
+          code: 'common.unavailable',
+        });
+    };
+    const port = createBrokerNetworkPort({
+      contexts: {
+        session() {
+          check('session');
+          return { executionContextId: 'id' };
+        },
+        validSession: () => true,
+      },
+      broker: {
+        state: { subscribeInvalidation: () => () => {}, fence: () => () => {} },
+        async call(_op, _request, { onDispatch }) {
+          check('authentication');
+          onDispatch();
+          dispatched++;
+          check('dispatched');
+          return {
+            body: Buffer.from(
+              '{"status":"platform_stored","message_id":"sent"}',
+            ),
+          };
+        },
+      },
+    });
+    t.after(() => port.close());
+    const submitted = [];
+    const box = createDurableOutbox({
+      ledger,
+      assertCurrent() {},
+      async submit(r, signal) {
+        submitted.push(r);
+        return port.submit('native', Buffer.from(JSON.stringify(r)), signal);
+      },
+    });
+    const signal = new AbortController().signal;
+    await assert.rejects(
+      box.send(request(), 'b', signal),
+      /common.unavailable/,
+    );
+    transient = false;
+    if (phase === 'dispatched') {
+      await box.recover();
+      assert.equal(submitted[1].lookup_only, true);
+    } else {
+      await box.recover();
+      assert.equal(submitted.length, 1);
+      assert.equal((await box.send(request(), 'b', signal)).message_id, 'sent');
+      assert.deepEqual(submitted, [request(), request()]);
+      assert.equal(dispatched, 1);
+    }
+  });
+
+test('reconnect queued during manual transition never re-admits the operation', async (t) => {
+  let queued,
+    box,
+    attempts = 0;
+  const store = createMemoryLedgerStore({
+    beforeCommit(state) {
+      if (
+        Object.values(state.durable?.submissions ?? {})[0]?.recovery ===
+        'manual'
+      )
+        queued = box.recover();
+    },
+  });
+  const ledger = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  t.after(() => ledger.close());
+  await saveProducerEpoch(ledger, '42');
+  box = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    async submit() {
+      if (++attempts === 1) throw new BeforeNetworkDispatch();
+      return Buffer.from('{"status":"platform_stored","message_id":"sent"}');
+    },
+  });
+  const signal = new AbortController().signal;
+  await assert.rejects(box.send(request(), 'b', signal), BeforeNetworkDispatch);
+  assert.ok(queued);
+  await queued;
+  assert.equal(attempts, 1);
+  assert.equal((await box.send(request(), 'b', signal)).message_id, 'sent');
+  assert.equal(attempts, 2);
 });
