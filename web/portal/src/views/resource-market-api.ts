@@ -60,10 +60,18 @@ export function createResourceMarketApi(client: ApiClient) {
         Omit<Schemas['UnifiedPackagePage'], 'items'> & {
           items: ResourcePackage[];
         }
-      >(base + '/packages' + page(cursor) + '&kind=' + kind, {
-        signal,
-        cache: 'no-store',
-      }),
+      >(
+        base +
+          '/packages' +
+          page(cursor) +
+          '&kind=' +
+          kind +
+          '&includeDownloadCount=true',
+        {
+          signal,
+          cache: 'no-store',
+        },
+      ),
     star: async (id: string, starred: boolean, signal: AbortSignal) =>
       validateStar(
         await client.post<unknown>(

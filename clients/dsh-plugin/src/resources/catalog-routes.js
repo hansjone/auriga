@@ -373,11 +373,27 @@ export function catalogRoutes(options) {
           !params.has('cursor')
         )
           params.set('page', '1');
-        const { value } = await api.request(
-          '/api/resource/v1/catalog/' +
-            pathname +
-            (params.size ? '?' + params : ''),
-        );
+        if (
+          pathname === 'packages' ||
+          /^packages\/[a-f0-9-]{36}$/.test(pathname)
+        )
+          params.set('includeDownloadCount', 'true');
+        const read = () =>
+          api.request(
+            '/api/resource/v1/catalog/' +
+              pathname +
+              (params.size ? '?' + params : ''),
+          );
+        const { value } = await read().catch((error) => {
+          if (
+            error?.code !== 'common.validation_failed' ||
+            !params.has('includeDownloadCount')
+          )
+            throw error;
+          // A pre-upgrade local broker can reject the new query field.
+          params.delete('includeDownloadCount');
+          return read();
+        });
         if (
           value.items &&
           value.items.some(

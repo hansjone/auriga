@@ -6706,6 +6706,16 @@
             }
           },
           {
+            "name": "includeDownloadCount",
+            "in": "query",
+            "required": false,
+            "description": "Opt in to downloadCount in market summaries. Omit for clients that validate the older response shape.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
             "name": "includeArchived",
             "in": "query",
             "required": false,
@@ -7042,6 +7052,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "includeDownloadCount",
+            "in": "query",
+            "required": false,
+            "description": "Opt in to downloadCount in the market summary.",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],

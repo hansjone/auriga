@@ -2049,7 +2049,7 @@ class CatalogWorkflowTest {
           assertEquals(
               0,
               catalog
-                  .packageDetail(reader, downloaded.pkg)
+                  .packageDetail(reader, downloaded.pkg, true)
                   .path("market")
                   .path("downloadCount")
                   .asLong(-1));
@@ -2065,9 +2065,11 @@ class CatalogWorkflowTest {
               delivery.select(
                   reader, memberSelection(downloaded, client, "remove"), key(), "\"1\"");
           delivery.report(reader, memberReport(removal, "removed"), key(), "\"2\"");
-          var market = catalog.packageDetail(reader, downloaded.pkg).path("market");
+          var market = catalog.packageDetail(reader, downloaded.pkg, true).path("market");
           assertEquals(0, market.path("installationCount").asLong(-1));
           assertEquals(1, market.path("downloadCount").asLong(-1));
+          assertFalse(
+              catalog.packageDetail(reader, downloaded.pkg).path("market").has("downloadCount"));
 
           var star = JSON.createObjectNode().put("starred", true);
           assertEquals(1, catalog.star(reader, liked.pkg, star, key()).path("starCount").asLong());
@@ -2075,6 +2077,7 @@ class CatalogWorkflowTest {
               catalog.packageDetail(reader, liked.pkg).path("market").path("starred").asBoolean());
           var defaultOrder = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
           assertEquals(liked.pkg, uuid(defaultOrder.path("items").get(0), "id"));
+          assertFalse(defaultOrder.path("items").get(0).path("market").has("downloadCount"));
           assertEquals(
               downloaded.pkg,
               uuid(
@@ -2094,6 +2097,11 @@ class CatalogWorkflowTest {
                       .path("items")
                       .get(0),
                   "id"));
+          var countedPage =
+              catalog.list(
+                  reader, null, "skill", 1, null, null, 1, null, null, false, null, null, true);
+          assertEquals(
+              1, countedPage.path("items").get(0).path("market").path("downloadCount").asLong(-1));
           assertEquals(
               0,
               catalog
@@ -2410,6 +2418,34 @@ class CatalogWorkflowTest {
             assertNotEquals(empty, visible);
             assertEquals(
                 visible, marketRequest(mvc, search, "\"unrelated\", " + visible.substring(2), 304));
+            for (String pageMode : List.of("", "1")) {
+              var request =
+                  get("/api/resource/v1/catalog/packages")
+                      .param("kind", "plugin")
+                      .param("includeDownloadCount", "true");
+              if (!pageMode.isEmpty()) request.param("page", pageMode);
+              var counted = mvc.perform(request).andReturn().getResponse();
+              assertEquals(200, counted.getStatus());
+              assertTrue(
+                  JSON.readTree(counted.getContentAsByteArray())
+                      .path("items")
+                      .get(0)
+                      .path("market")
+                      .has("downloadCount"));
+            }
+            var countedDetail =
+                mvc.perform(
+                        get("/api/resource/v1/catalog/packages/" + u.pkg)
+                            .param("includeDownloadCount", "true"))
+                    .andReturn()
+                    .getResponse();
+            assertEquals(200, countedDetail.getStatus());
+            assertEquals(
+                0,
+                JSON.readTree(countedDetail.getContentAsByteArray())
+                    .path("market")
+                    .path("downloadCount")
+                    .asLong(-1));
 
             catalog.star(
                 actor(GENERAL), u.pkg, JSON.createObjectNode().put("starred", true), key());

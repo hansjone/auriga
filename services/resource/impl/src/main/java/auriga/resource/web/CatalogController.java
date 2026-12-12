@@ -49,6 +49,7 @@ public class CatalogController {
       @RequestParam(required = false) String tag,
       @RequestParam(required = false) String tagLocale,
       @RequestParam(defaultValue = "false") boolean includeArchived,
+      @RequestParam(defaultValue = "false") boolean includeDownloadCount,
       HttpServletRequest request) {
     var current = actor();
     var body =
@@ -64,7 +65,8 @@ public class CatalogController {
             sort,
             includeArchived,
             tag,
-            tagLocale);
+            tagLocale,
+            includeDownloadCount);
     var validators = request.getHeaders(HttpHeaders.IF_NONE_MATCH);
     // Spring MVC handles the ordinary weak tag comparison. A lone wildcard matches any
     // authorized representation, including an empty list.
@@ -112,8 +114,9 @@ public class CatalogController {
 
   @GetMapping("/catalog/packages/{p}")
   @AuthenticatedOnly
-  public ResponseEntity<JsonNode> detail(@PathVariable UUID p) {
-    return response(workflow.packageDetail(actor(), p), 200);
+  public ResponseEntity<JsonNode> detail(
+      @PathVariable UUID p, @RequestParam(defaultValue = "false") boolean includeDownloadCount) {
+    return response(workflow.packageDetail(actor(), p, includeDownloadCount), 200);
   }
 
   @PatchMapping("/catalog/packages/{p}")

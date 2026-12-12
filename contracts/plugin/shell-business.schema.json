@@ -2398,6 +2398,10 @@
             "name"
           ]
         },
+        "includeDownloadCount": {
+          "type": "boolean",
+          "default": false
+        },
         "includeArchived": {
           "type": "boolean",
           "default": false
@@ -2975,6 +2979,10 @@
         "packageId": {
           "type": "string",
           "format": "uuid"
+        },
+        "includeDownloadCount": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [

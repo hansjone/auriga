@@ -81,6 +81,16 @@ export async function resourceRequest(runtime, path, options = {}) {
   const input = /** @type {Record<string,any>} */ ({ ...params });
   for (const [key, value] of url.searchParams) {
     if (Object.hasOwn(input, key)) fail();
+    if (
+      key === 'includeDownloadCount' &&
+      ['UnifiedListResourcePackages', 'UnifiedGetResourcePackage'].includes(
+        operation.operation,
+      )
+    ) {
+      if (value !== 'true' && value !== 'false') fail();
+      input[key] = value === 'true';
+      continue;
+    }
     // Query strings are text; the broker contract takes a numeric market page.
     const numericPage =
       operation.operation === 'UnifiedListResourcePackages' &&

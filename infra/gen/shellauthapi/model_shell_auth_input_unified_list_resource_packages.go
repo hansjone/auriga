@@ -19,15 +19,16 @@ var _ MappedNullable = &ShellAuthInputUnifiedListResourcePackages{}
 
 // ShellAuthInputUnifiedListResourcePackages struct for ShellAuthInputUnifiedListResourcePackages
 type ShellAuthInputUnifiedListResourcePackages struct {
-	Limit           *int32  `json:"limit,omitempty"`
-	Cursor          *string `json:"cursor,omitempty"`
-	Kind            *string `json:"kind,omitempty"`
-	Page            *int32  `json:"page,omitempty"`
-	Search          *string `json:"search,omitempty"`
-	Tag             *string `json:"tag,omitempty"`
-	TagLocale       *string `json:"tagLocale,omitempty"`
-	Sort            *string `json:"sort,omitempty"`
-	IncludeArchived *bool   `json:"includeArchived,omitempty"`
+	Limit                *int32  `json:"limit,omitempty"`
+	Cursor               *string `json:"cursor,omitempty"`
+	Kind                 *string `json:"kind,omitempty"`
+	Page                 *int32  `json:"page,omitempty"`
+	Search               *string `json:"search,omitempty"`
+	Tag                  *string `json:"tag,omitempty"`
+	TagLocale            *string `json:"tagLocale,omitempty"`
+	Sort                 *string `json:"sort,omitempty"`
+	IncludeDownloadCount *bool   `json:"includeDownloadCount,omitempty"`
+	IncludeArchived      *bool   `json:"includeArchived,omitempty"`
 }
 
 // NewShellAuthInputUnifiedListResourcePackages instantiates a new ShellAuthInputUnifiedListResourcePackages object
@@ -38,6 +39,8 @@ func NewShellAuthInputUnifiedListResourcePackages() *ShellAuthInputUnifiedListRe
 	this := ShellAuthInputUnifiedListResourcePackages{}
 	var limit int32 = 50
 	this.Limit = &limit
+	var includeDownloadCount bool = false
+	this.IncludeDownloadCount = &includeDownloadCount
 	var includeArchived bool = false
 	this.IncludeArchived = &includeArchived
 	return &this
@@ -50,6 +53,8 @@ func NewShellAuthInputUnifiedListResourcePackagesWithDefaults() *ShellAuthInputU
 	this := ShellAuthInputUnifiedListResourcePackages{}
 	var limit int32 = 50
 	this.Limit = &limit
+	var includeDownloadCount bool = false
+	this.IncludeDownloadCount = &includeDownloadCount
 	var includeArchived bool = false
 	this.IncludeArchived = &includeArchived
 	return &this
@@ -311,6 +316,38 @@ func (o *ShellAuthInputUnifiedListResourcePackages) SetSort(v string) {
 	o.Sort = &v
 }
 
+// GetIncludeDownloadCount returns the IncludeDownloadCount field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeDownloadCount() bool {
+	if o == nil || IsNil(o.IncludeDownloadCount) {
+		var ret bool
+		return ret
+	}
+	return *o.IncludeDownloadCount
+}
+
+// GetIncludeDownloadCountOk returns a tuple with the IncludeDownloadCount field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeDownloadCountOk() (*bool, bool) {
+	if o == nil || IsNil(o.IncludeDownloadCount) {
+		return nil, false
+	}
+	return o.IncludeDownloadCount, true
+}
+
+// HasIncludeDownloadCount returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) HasIncludeDownloadCount() bool {
+	if o != nil && !IsNil(o.IncludeDownloadCount) {
+		return true
+	}
+
+	return false
+}
+
+// SetIncludeDownloadCount gets a reference to the given bool and assigns it to the IncludeDownloadCount field.
+func (o *ShellAuthInputUnifiedListResourcePackages) SetIncludeDownloadCount(v bool) {
+	o.IncludeDownloadCount = &v
+}
+
 // GetIncludeArchived returns the IncludeArchived field value if set, zero value otherwise.
 func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeArchived() bool {
 	if o == nil || IsNil(o.IncludeArchived) {
@@ -376,6 +413,9 @@ func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface
 	}
 	if !IsNil(o.Sort) {
 		toSerialize["sort"] = o.Sort
+	}
+	if !IsNil(o.IncludeDownloadCount) {
+		toSerialize["includeDownloadCount"] = o.IncludeDownloadCount
 	}
 	if !IsNil(o.IncludeArchived) {
 		toSerialize["includeArchived"] = o.IncludeArchived

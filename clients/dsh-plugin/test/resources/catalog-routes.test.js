@@ -363,10 +363,13 @@ test('a live desktop runtime creates installation services for each owner and na
 test('market query parameters default to page=1 and cannot be combined with a cursor', async (t) => {
   const f = catalogFixture(t);
   const seen = [];
+  let legacyBroker = false;
   const route = catalogRoutes({
     ...f,
     fetchImpl: async (url) => {
       seen.push(String(url));
+      if (legacyBroker && url.searchParams.has('includeDownloadCount'))
+        return Response.json({}, { status: 400 });
       return Response.json({ items: [] });
     },
   });
@@ -387,20 +390,29 @@ test('market query parameters default to page=1 and cannot be combined with a cu
       .status,
     200,
   );
-  assert.match(seen.at(-1), /limit=5&sort=publishedAt&page=1$/);
+  assert.match(
+    seen.at(-1),
+    /limit=5&sort=publishedAt&page=1&includeDownloadCount=true$/,
+  );
 
   assert.equal(
     (await get('/auriga/resources/catalog/packages?search=netx&limit=5'))
       .status,
     200,
   );
-  assert.match(seen.at(-1), /search=netx&limit=5&page=1$/);
+  assert.match(
+    seen.at(-1),
+    /search=netx&limit=5&page=1&includeDownloadCount=true$/,
+  );
   assert.equal(
     (await get('/auriga/resources/catalog/packages?tag=automation&search=netx'))
       .status,
     200,
   );
-  assert.match(seen.at(-1), /tag=automation&search=netx&page=1$/);
+  assert.match(
+    seen.at(-1),
+    /tag=automation&search=netx&page=1&includeDownloadCount=true$/,
+  );
 
   assert.equal(
     (await get('/auriga/resources/catalog/packages?cursor=abc&sort=name'))
@@ -413,4 +425,11 @@ test('market query parameters default to page=1 and cannot be combined with a cu
       400,
     );
   }
+  legacyBroker = true;
+  assert.equal(
+    (await get('/auriga/resources/catalog/packages?page=1')).status,
+    200,
+  );
+  assert.match(seen.at(-2), /page=1&includeDownloadCount=true$/);
+  assert.match(seen.at(-1), /packages\?page=1$/);
 });

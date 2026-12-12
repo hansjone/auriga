@@ -297,7 +297,10 @@ public final class CatalogWorkflow {
   }
 
   private ObjectNode marketPackage(
-      ResourceAccess.Reader reader, Map<String, Object> pack, Map<String, Object> data) {
+      ResourceAccess.Reader reader,
+      Map<String, Object> pack,
+      Map<String, Object> data,
+      boolean includeDownloadCount) {
     var result = packageJson(pack);
     if (data.get("latest_id") != null) {
       var manifest = json(data, "latest_manifest");
@@ -334,9 +337,9 @@ public final class CatalogWorkflow {
             .put("version", data.get("published_version").toString())
             .put("dshVersionRange", range)
             .put("installationCount", number(data, "installation_count"))
-            .put("downloadCount", number(data, "download_count"))
             .put("starCount", number(data, "star_count"))
             .put("starred", Boolean.TRUE.equals(data.get("starred")));
+    if (includeDownloadCount) market.put("downloadCount", number(data, "download_count"));
     String os = manifest.path("artifacts").path(0).path("os").asString();
     if (os.equals("windows") || os.equals("linux")) market.put("os", os);
     putBilingual(
@@ -526,6 +529,10 @@ public final class CatalogWorkflow {
   }
 
   public JsonNode packageDetail(AurigaPrincipal actor, UUID id) {
+    return packageDetail(actor, id, false);
+  }
+
+  public JsonNode packageDetail(AurigaPrincipal actor, UUID id, boolean includeDownloadCount) {
     if (actor.type() == PrincipalType.DEVICE) {
       ResourceAccess.Reader reader;
       try {
@@ -535,21 +542,26 @@ public final class CatalogWorkflow {
         var contributor = access.desktopContributor(actor);
         return tx.write(() -> packageJson(ownedSubmissionPackage(contributor, id)));
       }
-      return tx.write(() -> visibleMarketPackage(reader, id));
+      return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
     }
-    return detail(actor, id, null, false);
+    var reader = access.member(actor);
+    return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
   }
 
   public JsonNode detail(AurigaPrincipal actor, UUID p, UUID v, boolean admin) {
     var r = admin ? access.administrator(actor, "resource.versions.review") : access.member(actor);
     return tx.write(
-        () -> v == null ? visibleMarketPackage(r, p) : versionJson(r, ver(r, p, v, admin), true));
+        () ->
+            v == null
+                ? visibleMarketPackage(r, p, false)
+                : versionJson(r, ver(r, p, v, admin), true));
   }
 
-  private ObjectNode visibleMarketPackage(ResourceAccess.Reader reader, UUID id) {
+  private ObjectNode visibleMarketPackage(
+      ResourceAccess.Reader reader, UUID id, boolean includeDownloadCount) {
     var pack = discoverablePackage(reader, id, true);
     var release = marketReleases(reader, List.of(pack), true).get(id);
-    var result = marketPackage(reader, pack, release);
+    var result = marketPackage(reader, pack, release, includeDownloadCount);
     var manifest = json(release, "shown_manifest");
     if (manifest.has("usage")) result.set("usage", manifest.path("usage"));
     return result;
@@ -627,6 +639,36 @@ public final class CatalogWorkflow {
       boolean includeArchived,
       String tag,
       String tagLocale) {
+    return list(
+        actor,
+        p,
+        kind,
+        limit,
+        cursor,
+        phase,
+        page,
+        search,
+        sort,
+        includeArchived,
+        tag,
+        tagLocale,
+        false);
+  }
+
+  public JsonNode list(
+      AurigaPrincipal actor,
+      UUID p,
+      String kind,
+      int limit,
+      String cursor,
+      String phase,
+      Integer page,
+      String search,
+      String sort,
+      boolean includeArchived,
+      String tag,
+      String tagLocale,
+      boolean includeDownloadCount) {
     if (tagLocale != null && (tag == null || !Set.of("en", "zh-CN").contains(tagLocale)))
       throw invalid();
     if (limit < 1
@@ -658,7 +700,16 @@ public final class CatalogWorkflow {
       return tx.read(
           () ->
               listPage(
-                  r, kind, limit, effectivePage, search, sort, includeArchived, tag, tagLocale));
+                  r,
+                  kind,
+                  limit,
+                  effectivePage,
+                  search,
+                  sort,
+                  includeArchived,
+                  tag,
+                  tagLocale,
+                  includeDownloadCount));
     Supplier<JsonNode> keyset =
         () -> {
           if (p != null) pkg(r, p, false);
@@ -731,7 +782,7 @@ public final class CatalogWorkflow {
               packagePage ? marketReleases(r, window, true) : Map.of();
           for (var row : window) {
             if (packagePage) {
-              items.add(marketPackage(r, row, releases.get(row.get("id"))));
+              items.add(marketPackage(r, row, releases.get(row.get("id")), includeDownloadCount));
             } else if ("review".equals(phase)) {
               items.add(reviewJson(r, (UUID) row.get("review_id"), true));
             } else {
@@ -761,7 +812,8 @@ public final class CatalogWorkflow {
       String sort,
       boolean includeArchived,
       String tag,
-      String tagLocale) {
+      String tagLocale,
+      boolean includeDownloadCount) {
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
     String from = "resource.catalog_package p";
     String versionJoin =
@@ -913,7 +965,8 @@ public final class CatalogWorkflow {
       return result.put("total", total);
     }
     var releases = marketReleases(r, rows, true);
-    for (var row : rows) items.add(marketPackage(r, row, releases.get(row.get("id"))));
+    for (var row : rows)
+      items.add(marketPackage(r, row, releases.get(row.get("id")), includeDownloadCount));
     result.put("total", number(rows.getFirst(), "total"));
     return result;
   }

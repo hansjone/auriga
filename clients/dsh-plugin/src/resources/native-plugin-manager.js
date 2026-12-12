@@ -3,11 +3,28 @@
  * nativePluginManager. Host methods use positional arguments.
  */
 
+/** @type {Record<string, string>} */
+const managementErrorZh = {
+  'management-required': '插件管理所需，无法停用或卸载。',
+  unaddressable: '该组件没有可管理的配置项。',
+  'unknown-plugin': '找不到该插件。',
+  'invalid-spec': '插件名称或版本格式无效。',
+  'ambiguous-install': '安装请求匹配了多个插件。',
+  'not-bundle': '此包未声明为插件组合包。',
+  'not-removable': '此插件无法卸载。',
+  'stop-profile': '请先关闭当前运行环境。',
+  'bundle-in-use': '此插件仍在使用中。',
+  'stale-approval': '确认已过期，请重新操作。',
+  'incompatible-version': '此插件与当前 DSH 版本不兼容。',
+  'operation-error': 'DSH 报告了插件操作错误。',
+};
+
 /**
  * @param {unknown} error
+ * @param {string} [locale]
  * @returns {string|undefined}
  */
-export function formatNativeError(error) {
+export function formatNativeError(error, locale = 'en') {
   if (error == null || error === '') return undefined;
   if (typeof error === 'string') return error;
   if (typeof error === 'object') {
@@ -21,6 +38,10 @@ export function formatNativeError(error) {
       typeof (/** @type {{code?: unknown}} */ (error).code) === 'string'
         ? /** @type {{code: string}} */ (error).code.trim()
         : '';
+    if (!locale.startsWith('en') && Object.hasOwn(managementErrorZh, code)) {
+      const status = managementErrorZh[code];
+      return message && message !== code ? `${status} ${message}` : status;
+    }
     if (message && code && message !== code) return `${message} (${code})`;
     if (message) return message;
     if (code) return code;
@@ -34,18 +55,22 @@ export function formatNativeError(error) {
 
 /**
  * @param {() => any} getPluginManager
+ * @param {() => string} [getLocale]
  */
-export function createNativePluginManager(getPluginManager) {
+export function createNativePluginManager(
+  getPluginManager,
+  getLocale = () => 'en',
+) {
+  const format = (/** @type {unknown} */ error) =>
+    formatNativeError(error, getLocale());
   /**
    * @param {RpcResult} res
    */
   const unwrap = (res) => {
     if (res?.ok !== true)
-      throw new Error(formatNativeError(res?.error) || 'plugin_rpc_failed');
+      throw new Error(format(res?.error) || 'plugin_rpc_failed');
     if (res.value?.error)
-      throw new Error(
-        formatNativeError(res.value.error) || 'plugin_rpc_failed',
-      );
+      throw new Error(format(res.value.error) || 'plugin_rpc_failed');
     return res.value;
   };
   /**
@@ -54,7 +79,7 @@ export function createNativePluginManager(getPluginManager) {
    */
   const unwrapList = (res, label) => {
     if (res?.ok !== true)
-      throw new Error(formatNativeError(res?.error) || `${label}_failed`);
+      throw new Error(format(res?.error) || `${label}_failed`);
     if (!Array.isArray(res.value)) throw new Error(`${label}_invalid`);
     return res.value;
   };
@@ -104,7 +129,7 @@ export function createNativePluginManager(getPluginManager) {
           meta: member?.meta ?? live?.meta,
           enabled: Boolean(live?.enabled ?? member?.enabled),
           fiberPhase: live?.fiberPhase ?? member?.fiberPhase,
-          error: formatNativeError(live?.error ?? member?.error),
+          error: format(live?.error ?? member?.error),
         });
       }
       return {
@@ -116,7 +141,7 @@ export function createNativePluginManager(getPluginManager) {
         installed: Boolean(row.installed),
         removable: row.removable !== false,
         source: typeof row.source === 'string' ? row.source : undefined,
-        error: formatNativeError(row.error),
+        error: format(row.error),
         components,
       };
     },

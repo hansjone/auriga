@@ -7625,6 +7625,8 @@ export interface operations {
           | 'downloadCount'
           | 'starCount'
           | 'name';
+        /** @description Opt in to downloadCount in market summaries. Omit for clients that validate the older response shape. */
+        includeDownloadCount?: boolean;
         /** @description When true, include archived packages in catalog results. Defaults to false. */
         includeArchived?: boolean;
       };
@@ -7860,7 +7862,10 @@ export interface operations {
   };
   UnifiedGetResourcePackage: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Opt in to downloadCount in the market summary. */
+        includeDownloadCount?: boolean;
+      };
       header?: never;
       path: {
         packageId: string;

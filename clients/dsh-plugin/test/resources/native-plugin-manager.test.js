@@ -29,6 +29,17 @@ test('formatNativeError keeps structured ManagementError text', () => {
     'too old (incompatible-version)',
   );
   assert.equal(formatNativeError('plain'), 'plain');
+  assert.equal(
+    formatNativeError({ code: 'not-bundle' }, 'zh-CN'),
+    '此包未声明为插件组合包。',
+  );
+  assert.equal(
+    formatNativeError(
+      { code: 'incompatible-version', diagnostic: '需使用 DSH 0.2.1' },
+      'zh-CN',
+    ),
+    '此插件与当前 DSH 版本不兼容。 需使用 DSH 0.2.1',
+  );
 });
 
 test('inspect throws when listBundles RPC fails (R1 #4)', async () => {

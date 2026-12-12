@@ -1764,6 +1764,20 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           throw failure();
         };
         const createNativePluginManager = () => {
+          const managementErrorZh = {
+            'management-required': '插件管理所需，无法停用或卸载。',
+            unaddressable: '该组件没有可管理的配置项。',
+            'unknown-plugin': '找不到该插件。',
+            'invalid-spec': '插件名称或版本格式无效。',
+            'ambiguous-install': '安装请求匹配了多个插件。',
+            'not-bundle': '此包未声明为插件组合包。',
+            'not-removable': '此插件无法卸载。',
+            'stop-profile': '请先关闭当前运行环境。',
+            'bundle-in-use': '此插件仍在使用中。',
+            'stale-approval': '确认已过期，请重新操作。',
+            'incompatible-version': '此插件与当前 DSH 版本不兼容。',
+            'operation-error': 'DSH 报告了插件操作错误。',
+          };
           const formatNativeError = (error) => {
             if (error == null || error === '') return undefined;
             if (typeof error === 'string') return error;
@@ -1775,6 +1789,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 '';
               const code =
                 typeof error.code === 'string' ? error.code.trim() : '';
+              if (
+                !ctx.locale.getLocale().active.startsWith('en') &&
+                Object.hasOwn(managementErrorZh, code)
+              ) {
+                const status = managementErrorZh[code];
+                return message && message !== code
+                  ? `${status} ${message}`
+                  : status;
+              }
               if (message && code && message !== code)
                 return `${message} (${code})`;
               if (message) return message;
