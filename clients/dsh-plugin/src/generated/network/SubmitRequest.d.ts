@@ -278,6 +278,10 @@ export type SubmitRequest = {
      */
     human_intent_id?: string;
   };
+  /**
+   * 仅用于普通正文的原键对账。只返回完全匹配的既有结果，不新建或推进任何提交。
+   */
+  lookup_only?: true;
   idempotency: {
     /**
      * ≥1 的 uint64 十进制字符串。

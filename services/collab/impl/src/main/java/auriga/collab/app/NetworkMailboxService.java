@@ -1393,7 +1393,7 @@ public class NetworkMailboxService {
     return iam.check(new Check(realm, node, node, "1", Sender.AGENT, Operation.CONNECT, 0, 0, 0));
   }
 
-  void reserveAutomaticContact(
+  NetworkContactBudget.Reservation reserveAutomaticContact(
       UUID tenant,
       NetworkSourceAuthority.Source source,
       String target,
@@ -1402,10 +1402,8 @@ public class NetworkMailboxService {
       String fingerprint,
       Instant expires,
       Decision ceilings) {
-    var reservation =
-        budget.reserve(
-            tenant, source, target, epoch, key, fingerprint, clock.instant(), expires, ceilings);
-    if (reservation.error() != null) throw new AurigaException(reservation.error());
+    return budget.reserve(
+        tenant, source, target, epoch, key, fingerprint, clock.instant(), expires, ceilings);
   }
 
   private void preflight(

@@ -11,6 +11,10 @@ export interface Submission {
   expiresAt: number;
   result: string | null;
   failure?: string;
+  /** Before the transport boundary, recovery may only query the original key. */
+  recovery?: 'lookup' | 'retry' | 'cancelled' | 'manual';
+  operation?: string;
+  inputDigest?: string;
 }
 export interface Intake {
   delivery: any;
@@ -35,6 +39,8 @@ export interface Intake {
 export interface DurableState {
   producerEpoch: string;
   submissions: Record<string, Submission>;
+  /** Native continuation waiting for its first durable submission. */
+  routes?: Record<string, { key: string; inputDigest: string }>;
   receive: Record<string, { enabled: boolean; version: string; pending: any }>;
   inbound: Record<string, Intake>;
   /** Full verified terminal envelopes, keyed by mail_seq; never host receipts. */

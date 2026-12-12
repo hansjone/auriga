@@ -266,3 +266,45 @@ test('sign out closes the client connection', async (t) => {
   });
   assert.equal(f.commands.filter((c) => c.action === 'cancel').length, 1);
 });
+
+for (const stage of ['session', 'authentication'])
+  test('cancel before submit during ' + stage, async (t) => {
+    const f = await fixture(t),
+      abort = new AbortController();
+    const target = stage === 'session' ? f.contexts : f.broker,
+      name = stage === 'session' ? 'session' : 'call',
+      original = target[name].bind(target);
+    const port = createBrokerNetworkPort({
+      broker:
+        stage === 'session'
+          ? f.broker
+          : {
+              ...f.broker,
+              call(...args) {
+                const result = original(...args);
+                abort.abort();
+                return result;
+              },
+            },
+      contexts:
+        stage === 'authentication'
+          ? f.contexts
+          : {
+              ...f.contexts,
+              async session(...args) {
+                const result = await original(...args);
+                abort.abort();
+                return result;
+              },
+            },
+    });
+    t.after(() => port.close());
+    await assert.rejects(
+      port.submit(f.session.id, Buffer.from('{}'), abort.signal),
+      { name: 'AbortError' },
+    );
+    assert.equal(
+      f.calls.filter((c) => c.operation === 'network_submit').length,
+      0,
+    );
+  });
