@@ -5,7 +5,9 @@ import {
 } from '../host/native/host-port.js';
 import { createAgentSendTool, mapSendReceipt } from '../tools/send.js';
 import { registerDirectoryTool } from '../tools/directory.js';
-import { createDurableOutbox } from './outbox.js';
+import { createHash } from 'node:crypto';
+import { createKeyedMutex } from '../host/keyed-mutex.js';
+import { activeSubmission, createDurableOutbox } from './outbox.js';
 import { createDurableInbox } from './inbox.js';
 import { createMailboxClient } from './client.js';
 import { createContactReceiver, createContactRoutes } from './contact.js';
@@ -47,6 +49,7 @@ export function createDeviceMessaging(options) {
   /** @type {ReturnType<typeof setInterval>|undefined} */ let timer;
   /** @type {ReturnType<typeof createDurableInbox>|undefined} */ let inbox;
   /** @type {Set<Promise<unknown>>} */ const work = new Set();
+  const attempts = createKeyedMutex();
   let pulling = false,
     pendingPull = false,
     failedPulls = 0;
@@ -260,6 +263,7 @@ export function createDeviceMessaging(options) {
                 canReceive,
                 bootId: ready.bootId,
                 current,
+                now,
               })
             : undefined,
         assertCurrent: current,
@@ -418,123 +422,181 @@ export function createDeviceMessaging(options) {
           ) => [{ type: 'text', text: JSON.stringify(value) }],
         },
         execute(/** @type {unknown} */ input, /** @type {any} */ execution) {
-          return observeTool(async () => {
-            let outboxStarted = false;
-            let preparingContact = false;
-            try {
-              sourceStage('execution_generation');
-              current();
-              sourceStage('execution_native_registration');
-              const n = registrationSession(ctx, execution);
-              const { newConversation, ...message } = /** @type {any} */ (
-                input ?? {}
-              );
-              if (
-                newConversation !== undefined &&
-                typeof newConversation !== 'boolean'
-              )
-                return { status: 'error', code: 'network.protocol_error' };
-              if (contactRoutes) await ensureSource?.(execution);
-              let request = await tool.prepare(message, execution);
-              sourceStage('execution_fence');
-              current();
-              n.check();
-              execution.signal?.throwIfAborted();
-              const b = Object.values(ledger.peek().bindings).find(
-                (v) => v.hostSessionId === n.id,
-              );
-              if (!b) throw new Error('network.local_registration_required');
-              const checkSource = () => {
+          const call =
+            typeof execution?.callId === 'string' && execution.callId.length > 0
+              ? execution.callId
+              : undefined;
+          return attempts.run(call ?? 'anonymous', () =>
+            observeTool(async () => {
+              let outboxStarted = false;
+              let preparingContact = false;
+              try {
+                sourceStage('execution_generation');
+                current();
+                sourceStage('execution_native_registration');
+                const n = registrationSession(ctx, execution);
+                const { newConversation, ...message } = /** @type {any} */ (
+                  input ?? {}
+                );
+                if (
+                  newConversation !== undefined &&
+                  typeof newConversation !== 'boolean'
+                )
+                  return { status: 'error', code: 'network.protocol_error' };
+                if (contactRoutes) await ensureSource?.(execution);
+                let request = await tool.prepare(message, execution);
+                sourceStage('execution_fence');
                 current();
                 n.check();
-                const latest = ledger.peek();
+                execution.signal?.throwIfAborted();
+                const b = Object.values(ledger.peek().bindings).find(
+                  (v) => v.hostSessionId === n.id,
+                );
+                if (!b) throw new Error('network.local_registration_required');
+                const checkSource = () => {
+                  current();
+                  n.check();
+                  const latest = ledger.peek();
+                  if (
+                    latest.bindings[b.local]?.bindingId !== b.bindingId ||
+                    latest.sourceControl?.entries[b.local]?.stopped
+                  )
+                    throw new Error('network.unauthorized');
+                };
+                // Only the native invocation supplies the operation identity. A
+                // retry must not resolve a newer system route or change its body.
+                const intent = call
+                  ? {
+                      operation: createHash('sha256')
+                        .update(canonicalize([b.bindingId, call]))
+                        .digest('hex'),
+                      inputDigest: createHash('sha256')
+                        .update(
+                          canonicalize([
+                            request.to,
+                            request.body,
+                            request.thread_id ?? null,
+                            newConversation === true,
+                          ]),
+                        )
+                        .digest('hex'),
+                    }
+                  : undefined;
+                const prior = intent
+                  ? Object.values(
+                      ledger.peek().durable?.submissions ?? {},
+                    ).filter(
+                      (entry) =>
+                        entry.bindingId === b.bindingId &&
+                        entry.operation === intent.operation,
+                    )
+                  : [];
                 if (
-                  latest.bindings[b.local]?.bindingId !== b.bindingId ||
-                  latest.sourceControl?.entries[b.local]?.stopped
+                  (intent &&
+                    ledger.peek().durable?.routes?.[intent.operation] &&
+                    ledger.peek().durable?.routes?.[intent.operation]
+                      .inputDigest !== intent.inputDigest) ||
+                  prior.some(
+                    (entry) => entry.inputDigest !== intent?.inputDigest,
+                  )
                 )
-                  throw new Error('network.unauthorized');
-              };
-              if (request.kind === 'first_contact' && contactRoutes) {
-                if (message.thread !== undefined)
-                  return { status: 'error', code: 'network.protocol_error' };
-                preparingContact = true;
-                const route = await contactRoutes.resolve(
-                  request,
+                  return { status: 'error', code: 'network.conflict' };
+                const original = prior.find(
+                  (entry) => entry.request.kind === 'message',
+                );
+                if (original) request = original.request;
+                if (request.kind === 'first_contact' && contactRoutes) {
+                  if (message.thread !== undefined)
+                    return { status: 'error', code: 'network.protocol_error' };
+                  preparingContact = true;
+                  const route = await contactRoutes.resolve(
+                    request,
+                    b.bindingId,
+                    newConversation === true,
+                    execution.signal,
+                    (contact) =>
+                      outbox.send(
+                        { ...contact, dispatch_mode: 'atomic' },
+                        b.bindingId,
+                        execution.signal,
+                        checkSource,
+                        contact.idempotency.key === request.idempotency.key
+                          ? intent
+                          : undefined,
+                      ),
+                    intent?.operation,
+                    intent?.inputDigest,
+                  );
+                  request = await tool.prepare(
+                    { ...message, ...route },
+                    execution,
+                  );
+                }
+                if (request.kind !== 'message' || request.to.type !== 'session')
+                  throw new Error('network.protocol_error');
+                const semantic = (
+                  /** @type {import('../../generated/network/SubmitRequest.js').SubmitRequest} */ value,
+                ) =>
+                  canonicalize({
+                    kind: value.kind,
+                    to: value.to,
+                    body: value.body,
+                    thread: value.thread_id ?? null,
+                    intent: value.intent,
+                    durability: value.durability,
+                  });
+                const pending = intent
+                  ? []
+                  : Object.values(
+                      ledger.peek().durable?.submissions ?? {},
+                    ).filter(
+                      (value) =>
+                        activeSubmission(value, now()) &&
+                        value.bindingId === b.bindingId &&
+                        semantic(value.request) === semantic(request),
+                    );
+                if (pending.length > 1) throw new Error('network.conflict');
+                sourceStage('outbox');
+                outboxStarted = true;
+                preparingContact = false;
+                const result = await outbox.send(
+                  pending[0]?.request ?? {
+                    ...request,
+                    dispatch_mode: 'atomic',
+                  },
                   b.bindingId,
-                  newConversation === true,
                   execution.signal,
-                  (contact) =>
-                    outbox.send(
-                      { ...contact, dispatch_mode: 'atomic' },
-                      b.bindingId,
-                      execution.signal,
-                      checkSource,
-                    ),
+                  checkSource,
+                  intent,
                 );
-                request = await tool.prepare(
-                  { ...message, ...route },
-                  execution,
+                current();
+                n.check();
+                return mapSendReceipt(result);
+              } catch (error) {
+                sourceEvent(
+                  'tool attempt failed',
+                  { outbox: outboxStarted ? 'started' : 'not_started' },
+                  error,
                 );
+                const detail =
+                  /** @type {{code?:string,retryable?:boolean}|null} */ (error);
+                const code =
+                  detail?.code ??
+                  (preparingContact
+                    ? 'network.contact_pending'
+                    : 'network.outcome_unknown');
+                return {
+                  status: 'error',
+                  code,
+                  ...(detail?.retryable === true ||
+                  (code === 'network.contact_pending' &&
+                    !execution.signal?.aborted)
+                    ? { retryable: true }
+                    : {}),
+                };
               }
-              if (request.kind !== 'message' || request.to.type !== 'session')
-                throw new Error('network.protocol_error');
-              const semantic = (
-                /** @type {import('../../generated/network/SubmitRequest.js').SubmitRequest} */ value,
-              ) =>
-                canonicalize({
-                  kind: value.kind,
-                  to: value.to,
-                  body: value.body,
-                  thread: value.thread_id ?? null,
-                  intent: value.intent,
-                  durability: value.durability,
-                });
-              const pending = Object.values(
-                ledger.peek().durable?.submissions ?? {},
-              ).filter(
-                (value) =>
-                  !value.result &&
-                  !value.failure &&
-                  value.bindingId === b.bindingId &&
-                  semantic(value.request) === semantic(request),
-              );
-              if (pending.length > 1) throw new Error('network.conflict');
-              sourceStage('outbox');
-              outboxStarted = true;
-              preparingContact = false;
-              const result = await outbox.send(
-                pending[0]?.request ?? { ...request, dispatch_mode: 'atomic' },
-                b.bindingId,
-                execution.signal,
-                checkSource,
-              );
-              current();
-              n.check();
-              return mapSendReceipt(result);
-            } catch (error) {
-              sourceEvent(
-                'tool attempt failed',
-                { outbox: outboxStarted ? 'started' : 'not_started' },
-                error,
-              );
-              const detail =
-                /** @type {{code?:string,retryable?:boolean}|null} */ (error);
-              const code =
-                detail?.code ??
-                (preparingContact
-                  ? 'network.contact_pending'
-                  : 'network.outcome_unknown');
-              return {
-                status: 'error',
-                code,
-                ...(detail?.retryable === true ||
-                (code === 'network.contact_pending' &&
-                  !execution.signal?.aborted)
-                  ? { retryable: true }
-                  : {}),
-              };
-            }
-          });
+            }),
+          );
         },
       });
       off = transport.onMessage((bytes) => {
