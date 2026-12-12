@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createAurigaI18n, ApiError } from '@auriga/shared';
+import { taxonomyApi } from '../src/admin/resourceTaxonomy';
 import { adminApi } from '../src/admin/api';
 import {
   resourceCatalogApi as api,
@@ -71,6 +72,7 @@ const v: CatalogVersion = {
 };
 const r: CatalogReview = {
   reviewId: 'review-1',
+  categoryIds: ['office'],
   authorId: 'author',
   version: v,
   revision: 4,
@@ -142,6 +144,37 @@ async function confirmDecision(
   await flushPromises();
 }
 function member(id = 'reviewer') {
+  vi.spyOn(taxonomyApi, 'read').mockResolvedValue({
+    revision: 1,
+    categories: [
+      {
+        id: 'office',
+        zh: '文档办公',
+        en: 'Office',
+        enabled: true,
+        icon: '',
+        sort: 10,
+      },
+      {
+        id: 'design',
+        zh: '设计',
+        en: 'Design',
+        enabled: true,
+        icon: '',
+        sort: 20,
+      },
+    ],
+    tags: [],
+    packages: [
+      {
+        id: 'p1',
+        name: 'Sample skill',
+        kind: 'skill',
+        categoryIds: ['design'],
+        localizedTags: { en: [], 'zh-CN': [] },
+      },
+    ],
+  });
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id },
     tenant: { id: 'tenant' },
@@ -238,6 +271,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('requires a primary category for approval and sends distinct choices in order', async () => {
+  const view = setupWorkbench('en', 'reviewer', { ...r, categoryIds: [] });
+  const decide = vi.spyOn(api, 'decide').mockResolvedValue(r);
+  await flushPromises();
+  await openDecision(view, 'approve');
+  await confirmDecision(view, 'Checked');
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+  const primary = view.get('[data-testid="primary-category"]');
+  const secondary = view.get('[data-testid="secondary-category"]');
+  await primary.setValue('design');
+  await secondary.setValue('office');
+  await primary.setValue('office');
+  expect((secondary.element as HTMLSelectElement).value).toBe('');
+  await secondary.setValue('design');
+  await confirmDecision(view, 'Checked');
+  await view.get('[data-testid="confirm"]').trigger('click');
+  await flushPromises();
+  expect(decide.mock.calls[0]?.[1]).toMatchObject({
+    categoryIds: ['office', 'design'],
+  });
+});
+
 it('loads reviewId detail, exact preconditions and command risk floor; text stays inert', async () => {
   const view = setupWorkbench();
   vi.spyOn(api, 'artifact').mockResolvedValue({} as Response);
@@ -261,6 +316,7 @@ it('loads reviewId detail, exact preconditions and command risk floor; text stay
     'review-1',
     {
       decision: 'approve',
+      categoryIds: ['office'],
       reason: 'Checked',
       role: 'general',
       riskLevel: 'r2',

@@ -63,6 +63,7 @@ const existing = new Set([
   '/resources',
   '/resources/plugins',
   '/resources/skills',
+  '/resources/taxonomy',
   '/members',
   '/nodes',
   '/instances',
@@ -107,6 +108,10 @@ export const router = createRouter({
         { path: 'ops/alerts', component: AlertsView },
         { path: 'ops/notifications', component: NotificationsView },
         { path: 'resources', redirect: '/resources/plugins' },
+        {
+          path: 'resources/taxonomy',
+          component: () => import('./views/resources/ResourceTaxonomyView.vue'),
+        },
         // Old phase-first links (`/resources/review?kind=skill`) keep working.
         ...(['review', 'published', 'distribution'] as const).map(
           (phase): RouteRecordRaw => ({

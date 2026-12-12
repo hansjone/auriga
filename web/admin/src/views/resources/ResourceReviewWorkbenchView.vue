@@ -30,6 +30,7 @@ import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
 import { requestStepUp } from '../../admin/stepUp';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
+import ReviewCategorySelector from './ReviewCategorySelector.vue';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import AdminStatus from '../../admin/ui/AdminStatus.vue';
 import AdminEmptyState from '../../admin/ui/AdminEmptyState.vue';
@@ -62,6 +63,7 @@ const verifyNeeded = ref(false);
 const reason = ref('');
 const role = ref<'general' | 'security'>('general');
 const risk = ref<'r1' | 'r2' | 'r3'>('r1');
+const categoryIds = ref<string[]>([]);
 const decisionDialog = ref<
   'approve' | 'reject' | 'publish' | 'withdraw' | 'revoke' | null
 >(null);
@@ -411,6 +413,7 @@ function openDecisionDialog(
     if (options.length && !options.includes(risk.value))
       risk.value = options[0];
   }
+  categoryIds.value = [];
   decisionDialog.value = kind;
 }
 function closeDecisionDialog() {
@@ -419,7 +422,7 @@ function closeDecisionDialog() {
 }
 function confirmDecisionDialog() {
   const kind = decisionDialog.value;
-  if (!kind) return;
+  if (!kind || (kind === 'approve' && !categoryIds.value.length)) return;
   decisionDialog.value = null;
   if (kind === 'approve' || kind === 'reject') decide(kind);
   else if (kind === 'publish') versionAction('publish');
@@ -445,6 +448,7 @@ function decide(decision: 'approve' | 'reject') {
     reason: why,
     role: role.value,
     riskLevel: risk.value,
+    ...(decision === 'approve' ? { categoryIds: [...categoryIds.value] } : {}),
     versionRevision: r.version.revision,
     digest: r.version.digest,
   };
@@ -489,6 +493,11 @@ watch(
   () => [props.reviewId, props.kind] as const,
   async () => {
     ++epoch;
+    decisionDialog.value = null;
+    categoryIds.value = [];
+    confirming.value = false;
+    pending.value = undefined;
+    reason.value = '';
     review.value = undefined;
     selected.value = undefined;
     files.value = [];
@@ -900,6 +909,13 @@ onBeforeUnmount(() => {
           {{ t('reason') }}
           <input v-model="reason" data-testid="catalog-reason" required />
         </label>
+        <ReviewCategorySelector
+          v-if="decisionDialog === 'approve' && review"
+          :key="review.reviewId"
+          v-model="categoryIds"
+          :package-id="review.version.packageId"
+          :inherited="review.categoryIds"
+        />
         <template
           v-if="
             (decisionDialog === 'approve' || decisionDialog === 'reject') &&
@@ -924,9 +940,12 @@ onBeforeUnmount(() => {
         </template>
         <div class="resource-workbench__actions">
           <ElButton @click="closeDecisionDialog">{{ t('cancel') }}</ElButton>
-          <ElButton type="primary" native-type="submit">{{
-            t('confirm')
-          }}</ElButton>
+          <ElButton
+            type="primary"
+            native-type="submit"
+            :disabled="decisionDialog === 'approve' && !categoryIds.length"
+            >{{ t('confirm') }}</ElButton
+          >
         </div>
       </form>
     </AdminDialog>
