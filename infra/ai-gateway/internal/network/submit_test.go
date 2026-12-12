@@ -38,6 +38,13 @@ func TestSubmitHTTPSIdentityBoundary(t *testing.T) {
 		return &iam.VerifyDeviceAccessResponse{Active: token == "valid", TenantId: testTenant, DeviceId: testDevice, AccountId: testTenant, ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 	}
 	h := newSubmitHandler(r, client, auth)
+	wakes := 0
+	h.wake = func(source liveBinding, result []byte) {
+		if source.Ingress != b.Ingress || string(result) != string(f.response) {
+			t.Fatal("wake must use authenticated binding and original result")
+		}
+		wakes++
+	}
 	srv := httptest.NewTLSServer(h)
 	defer srv.Close()
 	post := func(token, body string, headers map[string]string) (int, string) {
@@ -105,7 +112,7 @@ func TestSubmitHTTPSIdentityBoundary(t *testing.T) {
 	if c, _ := post("valid", submitTestJSON, nil); c != 409 {
 		t.Fatal("ambiguous device connection accepted")
 	}
-	if len(f.calls) != 1 {
+	if len(f.calls) != 1 || wakes != 1 {
 		t.Fatalf("rejected request reached collab: %v", f.calls)
 	}
 }

@@ -51,13 +51,27 @@ func dialMailboxRPC(c team.RPCConfig) (*grpc.ClientConn, error) {
 		if err != nil || strings.TrimSpace(string(content)) == "" {
 			return status.Error(codes.Unavailable, "common.unavailable")
 		}
-		q, ok := req.(interface {
+		var tenant string
+		switch q := req.(type) {
+		case *collab.NetworkMailboxServicePendingHeadsRequest:
+			if method != collab.NetworkMailboxService_PendingHeads_FullMethodName || len(q.GetConnections()) == 0 || len(q.GetConnections()) > 256 {
+				return status.Error(codes.Unauthenticated, "network.unauthorized")
+			}
+			tenant = q.Connections[0].GetTenantId()
+			for _, b := range q.Connections {
+				if b.GetTenantId() != tenant {
+					return status.Error(codes.Unauthenticated, "network.unauthorized")
+				}
+			}
+		case interface {
 			GetConnection() *collab.NetworkMailboxConnection
-		})
-		if !ok || q.GetConnection() == nil {
+		}:
+			tenant = q.GetConnection().GetTenantId()
+		}
+		if tenant == "" {
 			return status.Error(codes.Unauthenticated, "network.unauthorized")
 		}
-		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+strings.TrimSpace(string(content)), "auriga-tenant-id", q.GetConnection().GetTenantId())
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+strings.TrimSpace(string(content)), "auriga-tenant-id", tenant)
 		timeout := 10 * time.Second
 		switch method {
 		case collab.NetworkMailboxService_SourceRegister_FullMethodName, collab.NetworkMailboxService_SourceGet_FullMethodName, collab.NetworkMailboxService_SourceRevoke_FullMethodName:

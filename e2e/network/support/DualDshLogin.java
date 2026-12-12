@@ -202,6 +202,13 @@ public class DualDshLogin {
   }
 
   @Bean
+  UacNavigation teamLoginNavigation(NetworkSourceJavaHost h, LoginManager login) {
+    // The team login controller uses navigation for portal logout suppression.
+    // This assembly exposes no company SSO routes or provider.
+    return new UacNavigation(h.store, null, null, null, login, h.clock, "false");
+  }
+
+  @Bean
   IamLoginController loginController(
       NetworkSourceJavaHost h, LoginManager login, RequestIdentity requests, Secrets s) {
     return new IamLoginController(

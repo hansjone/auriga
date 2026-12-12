@@ -104,9 +104,19 @@ func startMailboxRPC(t *testing.T, f collab.NetworkMailboxServiceServer) team.RP
 	}
 	srv := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		md, _ := metadata.FromIncomingContext(ctx)
-		connection := req.(interface {
-			GetConnection() *collab.NetworkMailboxConnection
-		}).GetConnection()
+		var connection *collab.NetworkMailboxConnection
+		if p, ok := req.(*collab.NetworkMailboxServicePendingHeadsRequest); ok {
+			connection = p.Connections[0]
+			for _, c := range p.Connections {
+				if c.TenantId != connection.TenantId {
+					t.Error("mixed repair tenant")
+				}
+			}
+		} else {
+			connection = req.(interface {
+				GetConnection() *collab.NetworkMailboxConnection
+			}).GetConnection()
+		}
 		if got := md.Get("authorization"); len(got) != 1 || got[0] != "Bearer "+token {
 			t.Error("missing service JWT")
 		}

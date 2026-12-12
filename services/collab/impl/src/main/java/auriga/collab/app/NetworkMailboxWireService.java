@@ -689,6 +689,10 @@ public class NetworkMailboxWireService {
   }
 
   public String ready(NetworkAuthorityConnection c, byte[] frame) {
+    return ready(c, frame, false);
+  }
+
+  public String ready(NetworkAuthorityConnection c, byte[] frame, boolean headRepair) {
     JsonNode request = frame(frame, "Ready");
     var requiredFeatures = NetworkWireCapabilities.verify(request, broadcast);
     NetworkAuthorityClient.binding(c);
@@ -810,6 +814,10 @@ public class NetworkMailboxWireService {
                               result.putNull("seen_checkpoint");
                               var features = result.putArray("required_features");
                               requiredFeatures.forEach(features::add);
+                              if (headRepair
+                                  && supportsRepair(request.path("features"))
+                                  && supportsRepair(request.path("adapter_capabilities")))
+                                features.add("mailbox_head_repair_v1");
                               // Lock waits must not extend the original scoped decision or source
                               // lifetime.
                               String signed =
@@ -894,6 +902,36 @@ public class NetworkMailboxWireService {
 
   private static String counter(Map<String, Object> row, String field) {
     return new java.math.BigDecimal(row.get(field).toString()).toBigIntegerExact().toString();
+  }
+
+  private static boolean supportsRepair(JsonNode features) {
+    for (var feature : features)
+      if ("mailbox_head_repair_v1".equals(feature.asString())) return true;
+    return false;
+  }
+
+  // Routing candidates only. Never return a message, cursor or address from this query.
+  // The gateway still needs a fresh, authorized and signed HEAD before waking the client.
+  public List<Integer> pendingHeads(List<NetworkAuthorityConnection> connections) {
+    require(!connections.isEmpty() && connections.size() <= 256, NetworkErrors.PROTOCOL_ERROR);
+    var args = new ArrayList<Object>();
+    for (var c : connections) {
+      NetworkAuthorityClient.binding(c);
+      require(c.getSharedContextId().isEmpty(), NetworkErrors.UNAUTHORIZED);
+      args.add(args.size() / 4);
+      args.add(c.getRealm());
+      args.add(c.getNode());
+      args.add(bindingJson(c));
+    }
+    args.add(TenantContext.require());
+    String sql =
+        "SELECT v.idx FROM (VALUES "
+            + String.join(
+                ",", Collections.nCopies(connections.size(), "(?::int,?::text,?::text,?::text)"))
+            + ") AS v(idx, realm, node, binding) JOIN collab.network_node n "
+            + "ON n.realm=v.realm AND n.node_id=v.node AND n.wire_binding_json=v.binding "
+            + "WHERE n.tenant_id=? AND n.wire_status='ready' AND n.head_seq>n.committed_cursor";
+    return tx.execute(s -> jdbc.queryForList(sql, Integer.class, args.toArray()));
   }
 
   public String head(NetworkAuthorityConnection c) {

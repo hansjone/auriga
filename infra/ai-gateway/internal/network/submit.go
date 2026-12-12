@@ -55,6 +55,7 @@ func submitDeviceVerifier(client iam.DeviceAccessServiceClient) verifySubmitDevi
 }
 
 type submitHandler struct {
+	wake     func(liveBinding, []byte)
 	redeemer *IAMRedeemer
 	client   *MailboxClient
 	verify   verifySubmitDevice
@@ -71,7 +72,9 @@ func newSubmitHandler(r *IAMRedeemer, c *MailboxClient, v verifySubmitDevice) *s
 // SubmitHandler shares the callout runtime's current READY bindings. It cannot
 // be mounted in a separate process with a separately guessed connection tuple.
 func (r *Runtime) SubmitHandler() http.Handler {
-	return newSubmitHandler(r.redeemer, r.mailbox.client, submitDeviceVerifier(iam.NewDeviceAccessServiceClient(r.iam)))
+	h := newSubmitHandler(r.redeemer, r.mailbox.client, submitDeviceVerifier(iam.NewDeviceAccessServiceClient(r.iam)))
+	h.wake = r.mailbox.submitted
+	return h
 }
 
 func (h *submitHandler) ServeHTTP(w http.ResponseWriter, q *http.Request) {
@@ -152,6 +155,9 @@ func (h *submitHandler) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	}
 	// A completed RPC may have committed even if the connection was lost. Return
 	// only its original result; on transport failure the caller retains the key.
+	if h.wake != nil {
+		h.wake(b, result)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(result)

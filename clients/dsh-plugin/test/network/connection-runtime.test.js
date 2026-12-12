@@ -312,6 +312,20 @@ async function fixture(t, extra = {}) {
           );
           extra.message?.(connection, request);
         },
+        head(seq) {
+          connection.message(
+            envelope(
+              {
+                app_version: '1.0',
+                type: 'head',
+                epoch: String(connection.id),
+                head_seq: String(seq),
+              },
+              { request_id: null, channel_nonce: connection.nonce },
+              connection,
+            ),
+          );
+        },
         message(bytes) {
           options.onMessage(bytes, connection.epoch);
         },
@@ -460,6 +474,9 @@ for (const count of [1, 129])
       result(_id, request) {
         return {
           producer_epoch: '42',
+          required_features: request.features.includes('mailbox_head_repair_v1')
+            ? ['mailbox_head_repair_v1']
+            : [],
           head_seq: expired ? cursor : '0',
           committed_cursor: expired ? cursor : '0',
           local_high_water: request.local_high_water,
@@ -538,6 +555,7 @@ for (const count of [1, 129])
       .execute({}, { agent: host.agent });
     await waitFor(() => sources.length > 0, 'pending source recorded');
     expired = true;
+    f.connections.at(-1).head(cursor);
     await waitFor(
       () => f.ledger.snapshot().durable.terminal?.[cursor],
       'signed terminal evidence committed',
@@ -580,7 +598,8 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
   );
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, 'send-receive-reconnect-'));
-  let firstIntakeRenameDenied = false;
+  let firstIntakeRenameDenied = false,
+    terminalWritten = false;
   const store = createFileLedgerStore({
     dir,
     platform: 'win32',
@@ -611,6 +630,7 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
       async commit(value) {
         try {
           await handle.commit(value);
+          if (value.durable?.terminal?.['2']) terminalWritten = true;
         } catch (error) {
           commitFailures.push({
             name: error.name,
@@ -638,6 +658,9 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
     result(_id, request) {
       return {
         producer_epoch: '42',
+        required_features: request.features.includes('mailbox_head_repair_v1')
+          ? ['mailbox_head_repair_v1']
+          : [],
         head_seq: String(stage),
         committed_cursor: serverCursor,
         local_high_water: request.local_high_water,
@@ -821,6 +844,7 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
   assert.equal(priorUI.isCurrent(), true);
   await priorUI.setReceive({ local: '1', enabled: true });
   stage = 1;
+  f.connections.at(-1).head(stage);
   await waitFor(
     async () =>
       (await saved()).durable.inbound['recipient-1']?.stage === 'committed',
@@ -839,8 +863,9 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
   assert.equal((await saved()).durable.resumeCursor, '1');
   assert.equal(firstIntakeRenameDenied, true);
   stage = 2;
+  f.connections.at(-1).head(stage);
   await waitFor(
-    async () => (await saved()).durable.terminal?.['2'],
+    async () => terminalWritten && (await saved()).durable.terminal?.['2'],
     'terminal retained',
   ).catch(async (error) => {
     throw new Error(
@@ -875,6 +900,7 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
     before.sourceControl.operations,
   );
   stage = 3;
+  f.connections.at(-1).head(stage);
   await waitFor(
     async () =>
       (await saved()).durable.inbound['recipient-3']?.stage === 'committed',
