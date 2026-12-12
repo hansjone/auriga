@@ -708,7 +708,10 @@ export class Broker extends EventEmitter {
       await this.logout({ allowAutomaticProof: false });
       this.transition('reauth_required', 'account_changed');
     }
-    if (credential) this.track(this.check());
+    // Local proof renewals extend an IPC lease, not a platform credential.
+    // A resident grant has one background scheduler (pollHealth), including
+    // its outage backoff. Admission without a grant keeps the proof gates.
+    if (credential && !this.record.tokens) this.track(this.check());
   }
   clearLocalUac(owner) {
     if (this.localSource?.owner === owner) return this.localUac(null, owner);
@@ -1328,7 +1331,11 @@ export class Broker extends EventEmitter {
       // A resume may precede interface and route restoration. Revalidate
       // normally after a brief settle, retaining the existing network grace.
       try {
-        await this.wait(WAKE_SETTLE_MS, undefined, { ref: false, signal });
+        await this.wait(
+          WAKE_SETTLE_MS + Math.floor(Math.random() * 3000),
+          undefined,
+          { ref: false, signal },
+        );
       } catch (error) {
         if (!signal.aborted) throw error;
         return;
@@ -1337,17 +1344,23 @@ export class Broker extends EventEmitter {
       return this.check();
     }
     const nowMono = this.mono();
+    if (this.localSource?.until <= nowMono)
+      await this.clearLocalUac(this.localSource.owner);
     const link = this.linkHealth;
     const tokenRemaining = Math.min(
       this.tokenUntil - this.now(),
       this.tokenMonoUntil - nowMono,
     );
-    const localSourceExpired = this.localSource?.until <= nowMono;
+    if (
+      link.state === 'unreachable' &&
+      this.record.tokens &&
+      nowMono < link.retryAt
+    )
+      return;
     if (
       link.state === 'degraded' &&
       nowMono < link.retryAt &&
-      tokenRemaining > 5000 &&
-      !localSourceExpired
+      tokenRemaining > 5000
     )
       return;
     const margin = Math.max(KEEPALIVE_TOKEN_MARGIN_MS, this.refreshMargin());
@@ -1356,7 +1369,6 @@ export class Broker extends EventEmitter {
       this.authState === 'authenticated' &&
       nowMono - this.lastHealthSuccessMono < KEEPALIVE_MS &&
       tokenRemaining > margin &&
-      !localSourceExpired &&
       !this.persistencePending &&
       !this.uncommittedRotation &&
       !this.record.revocations.length
@@ -1766,7 +1778,21 @@ export class Broker extends EventEmitter {
               this.degradeLink())
           )
             return { rotated: false, generation };
+          const failures =
+            this.linkHealth.state === 'unreachable'
+              ? (this.linkHealth.failures ?? 0) + 1
+              : 1;
           this.transition('unreachable', 'offline');
+          // Retain the grant for recovery, but avoid rotating credentials at
+          // every polling tick throughout a prolonged platform outage.
+          this.linkHealth.failures = failures;
+          this.linkHealth.retryAt =
+            this.mono() +
+            Math.floor(
+              DEGRADED_RETRY_MS *
+                2 ** Math.min(failures - 1, 3) *
+                (0.5 + Math.random() / 2),
+            );
         }
         return { rotated: false, generation };
       }

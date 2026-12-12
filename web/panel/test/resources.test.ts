@@ -1709,14 +1709,10 @@ it.each([
       w.find('.resource-detail-actions .resource-update-help').exists(),
     ).toBe(newer);
     await click(w, 'Versions');
-    expect(w.find('.resource-version-install').exists()).toBe(
-      label === 'Install',
-    );
-    const versionActions = w.get('.resource-version-row-actions');
-    expect(versionActions.text()).toContain(label);
+    expect(w.find('.resource-detail-actions').exists()).toBe(false);
     expect(
-      w.find('.resource-version-row-actions .resource-update-help').exists(),
-    ).toBe(newer);
+      w.findAll('.resource-version-row button').map((b) => b.text()),
+    ).toEqual(['Details']);
     expect(
       fetch.mock.calls.every(
         ([path, init]) =>
@@ -2312,9 +2308,10 @@ it('keeps the managed detail open when refreshing its versions fails', async () 
     { mode: 'managed' },
   );
   await click(w, 'Details');
-  await click(w, 'Versions');
   fail = true;
   await click(w, 'Like');
+  await click(w, 'Versions');
+  expect(w.find('.resource-detail-hero button').exists()).toBe(false);
   expect(w.find('.resource-detail').exists()).toBe(true);
   expect(w.find('.resource-read-notice').exists()).toBe(false);
   expect(w.get('.resource-version-read-error [role="alert"]').text()).toBe(
@@ -2995,7 +2992,7 @@ function pluginUpgradeFixture() {
   return { pack, version, previous, row };
 }
 
-it.each(['list', 'detail', 'history'] as const)(
+it.each(['list', 'detail', 'after viewing history'] as const)(
   'uses a single native upgrade transaction and progress from %s',
   async (surface) => {
     const { pack, version, previous, row } = pluginUpgradeFixture();
@@ -3026,13 +3023,19 @@ it.each(['list', 'detail', 'history'] as const)(
       await w.get('.resource-card').trigger('click');
       await flushPromises();
     }
-    if (surface === 'history') await click(w, 'Versions');
+    if (surface === 'after viewing history') {
+      await click(w, 'Versions');
+      expect(w.find('.resource-detail-actions').exists()).toBe(false);
+      expect(
+        w.findAll('.resource-version-row button').map((b) => b.text()),
+      ).toEqual(['Details', 'Details']);
+      await w.get('.resource-version-toggle').trigger('click');
+      expect(w.find('.resource-version-row-body').exists()).toBe(true);
+      expect(select).not.toHaveBeenCalled();
+      await click(w, 'Overview');
+    }
     const selector =
-      surface === 'list'
-        ? '.resource-card-action'
-        : surface === 'detail'
-          ? '.resource-detail-action'
-          : '.resource-version-install';
+      surface === 'list' ? '.resource-card-action' : '.resource-detail-action';
     const button = w.get(selector);
     expect(button.text()).toBe('Update');
     expect(button.element.title).toBe('1.0.0 → 2.0.0');
@@ -3052,9 +3055,11 @@ it.each(['list', 'detail', 'history'] as const)(
     expect(w.get('.resource-install-progress:not([hidden])').text()).toContain(
       'Confirming installation result',
     );
-    if (surface === 'history') {
-      expect(w.get('.resource-detail-action').element.disabled).toBe(true);
-      expect(w.findAll('.resource-version-install')).toHaveLength(1);
+    if (surface === 'after viewing history') {
+      await click(w, 'Versions');
+      expect(w.find('.resource-detail-actions').exists()).toBe(false);
+      expect(w.find('.resource-version-install').exists()).toBe(false);
+      await click(w, 'Overview');
     }
     installation = {
       ...row,
@@ -4177,16 +4182,18 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
       w
         .findAll('button')
         .some((b) => b.text() === 'Install this exact version'),
-    ).toBe(state !== 'installed');
+    ).toBe(false);
+    expect(w.find('.resource-detail-actions').exists()).toBe(false);
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
     await click(w, 'My resources');
-    expect(w.text()).toContain(
-      state === 'installed'
-        ? 'Installed'
-        : state === 'not_installed'
-          ? 'Not installed'
-          : 'Status unconfirmed',
-    );
+    if (state === 'installed') {
+      expect(w.findAll('.resource-card')).toHaveLength(1);
+      expect(w.find('.resource-card-status').exists()).toBe(false);
+    } else {
+      expect(w.get('.resource-card-status').text()).toBe(
+        state === 'not_installed' ? 'Not installed' : 'Status unconfirmed',
+      );
+    }
     expect(
       w
         .findAll('button')
@@ -4241,6 +4248,9 @@ it.each([
       expect(
         w.get('.resource-kind-version .resource-card-version').text(),
       ).toBe(observation?.version ?? '—');
+      expect(w.get('.resource-card-status').text()).toBe(
+        state === 'pending_restart' ? 'Restart DSH required' : 'Disabled',
+      );
     }
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
   },
@@ -4515,3 +4525,228 @@ it('falls back to Install for skills when local skill inventory is unknown', asy
   expect(action.text()).toBe('Install');
   expect((action.element as HTMLButtonElement).disabled).toBe(false);
 });
+
+it('shares search and type controls while filtering my resources locally', async () => {
+  const f = fixture('plugin');
+  const inventory = {
+    localInventory: availableInventory,
+    localResources: [
+      {
+        id: 'plugin:alpha',
+        kind: 'plugin',
+        name: 'alpha',
+        state: 'installed',
+        enabled: true,
+      },
+      {
+        id: 'plugin:beta',
+        kind: 'plugin',
+        name: 'beta',
+        state: 'installed',
+        enabled: false,
+      },
+      {
+        id: 'skill:gamma',
+        kind: 'skill',
+        name: 'gamma',
+        state: 'installed',
+        enabled: true,
+        provider: 'private',
+      },
+      {
+        id: 'skill:delta',
+        kind: 'skill',
+        name: 'delta',
+        state: 'installed',
+        enabled: true,
+      },
+    ],
+  };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === 'catalog/local-inventory') return json(inventory);
+    if (path === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [],
+        sharedAvailable: true,
+        ...inventory,
+      });
+    return f.fetch(path, init);
+  });
+  const w = mountPanel();
+  wrappers.push(w);
+  w.element.setAttribute('tabs', 'host');
+  w.element.context = {
+    mode: 'connect',
+    protocol: 1,
+    locale: 'zh-CN',
+    fetch,
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  };
+  w.element.showTab('mine');
+  const titles = () => w.findAll('.resource-card h3').map((n) => n.text());
+  await vi.waitFor(() => expect(titles()).toEqual(['alpha', 'beta']));
+  expect(w.find('.resource-kind-tab').exists()).toBe(false);
+  expect(w.findAll('.resource-card-status').map((n) => n.text())).toEqual([
+    '已停用',
+  ]);
+  expect(
+    w.findAll('.market-toolbar .market-kind-filter').map((n) => n.text()),
+  ).toEqual(['插件', '技能']);
+  const search = w.get('.market-search input');
+  expect(search.element.getAttribute('aria-label')).toBe('搜索我的资源…');
+  search.element.focus();
+  search.element.value = 'beta';
+  search.element.dispatchEvent(new InputEvent('input', { isComposing: true }));
+  expect(titles()).toHaveLength(2);
+  await search.trigger('compositionend');
+  expect(titles()).toEqual(['beta']);
+  expect(w.element.shadowRoot!.activeElement).toBe(search.element);
+  search.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(titles()).toHaveLength(2);
+  const status = '[data-menu="status"] > button';
+  const filter = async (label: string) => {
+    await w.get(status).trigger('click');
+    await w
+      .findAll('[role="option"]')
+      .find((option) => option.text() === label)!
+      .trigger('click');
+    expect(w.get(status).text()).toBe(label);
+  };
+  await filter('已停用');
+  expect(titles()).toEqual(['beta']);
+  expect(w.get('.market-count').text()).toBe('共 1 个资源');
+  await filter('已启用');
+  expect(titles()).toEqual(['alpha']);
+  await w.get('[data-kind="skill"].market-kind-filter').trigger('click');
+  await vi.waitFor(() => expect(titles()).toEqual(['delta', 'gamma']));
+  expect(w.text()).not.toContain('新建私有技能');
+  expect(w.findAll('button').some((button) => button.text() === '编辑')).toBe(
+    true,
+  );
+  expect(w.find('.resource-doctor-btn').exists()).toBe(true);
+  await filter('本地自建');
+  expect(titles()).toEqual(['gamma']);
+  expect(
+    fetch.mock.calls.some(([path]) => path.startsWith('catalog/packages?')),
+  ).toBe(false);
+  w.element.showTab('market');
+  await vi.waitFor(() =>
+    expect(w.find('.market-chrome .market-search input').exists()).toBe(true),
+  );
+  expect(w.findAll('.market-kind-filter').map((n) => n.text())).toEqual([
+    '全部',
+    '插件',
+    '技能',
+  ]);
+  expect(w.find('.resource-doctor-btn').exists()).toBe(false);
+});
+
+it.each(['skill', 'plugin'] as const)(
+  'keeps ordinary %s installation labels only in the market',
+  async (kind) => {
+    const f = fixture(kind, { identity: desktopOwner });
+    if (kind === 'plugin')
+      Object.assign(f.row, {
+        pluginObservation: {
+          state: 'installed',
+          version: '1.0.0',
+          enabled: true,
+        },
+      });
+    f.row.state = 'applied';
+    const w = await render(kind, f.fetch, {
+      locale: 'zh-CN',
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.get('.resource-card-action').text()).toBe('已安装');
+    w.element.showTab('mine');
+    await vi.waitFor(() => expect(w.findAll('.resource-card')).toHaveLength(1));
+    expect(w.get('.resource-card-version').text()).toBe('1.0.0');
+    expect(w.find('.resource-card-status').exists()).toBe(false);
+    expect(w.get('.resource-card').text()).not.toContain('已安装');
+    await w.get('.resource-card-detail-btn').trigger('click');
+    await vi.waitFor(() =>
+      expect(w.find('.resource-detail-hero').exists()).toBe(true),
+    );
+    expect(w.get('.resource-detail-hero').text()).not.toContain('已安装');
+    await click(w, '版本记录');
+    expect(w.get('.resource-version-row').text()).not.toContain('已安装');
+    expect(w.get('.resource-version-row').text()).toContain('当前版本');
+    expect(w.find('.resource-version-install').exists()).toBe(false);
+  },
+);
+
+it('distinguishes installed plugin builds with equal version precedence', async () => {
+  const f = fixture('plugin', { identity: desktopOwner });
+  const local = '1.0.0+build.2';
+  f.row.state = 'applied';
+  f.row.resource.identity.version = local;
+  f.version.version = local;
+  f.version.manifest.version = local;
+  Object.assign(f.row, {
+    pluginObservation: { state: 'installed', version: local, enabled: true },
+  });
+  const other = {
+    ...f.version,
+    id: id(91),
+    version: '1.0.0+build.1',
+    manifest: { ...f.version.manifest, version: '1.0.0+build.1' },
+  };
+  const fetch = async (path: string, init?: RequestInit) =>
+    path.includes('/versions?')
+      ? json({ items: [other, f.version] })
+      : f.fetch(path, init);
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  w.element.showTab('mine');
+  await vi.waitFor(() =>
+    expect(w.find('.resource-card-detail-btn').exists()).toBe(true),
+  );
+  await w.get('.resource-card-detail-btn').trigger('click');
+  await flushPromises();
+  await click(w, 'Versions');
+  const rows = w.findAll('.resource-version-row');
+  expect(rows).toHaveLength(2);
+  const current = rows.filter((row) => row.text().includes('Current version'));
+  expect(current).toHaveLength(1);
+  expect(current[0]?.element?.querySelector('strong')?.textContent).toBe(local);
+  expect(w.find('.resource-version-install').exists()).toBe(false);
+});
+
+it.each([
+  ['plugin', 'plugin_install_disk_full', 'Clean orphan cache'],
+  ['skill', 'apply_failed', 'Clear stale failures'],
+] as const)(
+  'keeps %s repair controls in the overview and out of history',
+  async (kind, reason, repair) => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn() } });
+    const f = fixture(kind, { identity: desktopOwner });
+    f.row.state = 'failed';
+    Object.assign(f.row, {
+      [kind + 'Failure']: { reason, trace_id: 'a'.repeat(32) },
+    });
+    const w = await render(kind, f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(w.get('.resource-detail-main').text()).toContain(repair);
+    await click(w, 'Versions');
+    expect(
+      w.findAll('.resource-version-row button').map((b) => b.text()),
+    ).toEqual(['Details']);
+    await w.get('.resource-version-toggle').trigger('click');
+    expect(
+      w.findAll('.resource-version-row button').map((b) => b.text()),
+    ).toEqual(['Hide']);
+    expect(
+      f.requests.some(
+        ({ path }) => path === 'catalog/repair' || path === 'catalog/actions',
+      ),
+    ).toBe(false);
+    await click(w, 'Overview');
+    expect(w.get('.resource-detail-main').text()).toContain(repair);
+  },
+);

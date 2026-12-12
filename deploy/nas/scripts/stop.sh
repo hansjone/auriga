@@ -23,7 +23,7 @@ require_cmd docker
 [ "$COMPOSE_PROJECT_NAME" = "$AURIGA_NAS_PROJECT" ] \
   || die "refusing stop: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME != $AURIGA_NAS_PROJECT"
 
-if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
+if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ] && ! collab_is_v2; then
   sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || printf '%s\n' 'scheduler pause failed; inspect renewal controller' >&2
 fi
 

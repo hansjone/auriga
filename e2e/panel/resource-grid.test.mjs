@@ -31,10 +31,19 @@ const html =
   '#content{display:flex;flex:1;min-width:0}' +
   '</style><aside id="sidebar"></aside><main id="content"></main>';
 
-async function openPanel(page, count, tab = 'market') {
+async function openPanel(page, count, tab = 'market', privateSkill = false) {
   await page.goto(origin + '/');
   await page.evaluate(
-    async ({ count, tab, longName, longVersion, tags, author, department }) => {
+    async ({
+      count,
+      tab,
+      privateSkill,
+      longName,
+      longVersion,
+      tags,
+      author,
+      department,
+    }) => {
       const { registerPanel } = await import('/panel.js');
       registerPanel();
       const id = (n) =>
@@ -50,7 +59,12 @@ async function openPanel(page, count, tab = 'market') {
         defaultVersionId: id(300 + i),
         revision: 1,
         market: {
-          version: i === 0 ? longVersion : '1.2.3',
+          version:
+            i === 0
+              ? longVersion
+              : privateSkill && i === 2
+                ? '1.0.0-beta.10'
+                : '1.2.3',
           authorName: i === 0 ? author : 'Auriga',
           authorDepartment: i === 0 ? department : 'Resource team',
           description: 'Catalog information for this resource. '.repeat(
@@ -82,6 +96,16 @@ async function openPanel(page, count, tab = 'market') {
         localResources.length > 0
           ? packs.filter((_, index) => index !== 1)
           : packs;
+      if (privateSkill)
+        localResources.push({
+          id: 'skill:local-example',
+          kind: 'skill',
+          provider: 'private',
+          name: 'local-example',
+          state: 'installed',
+          enabled: true,
+          version: '1.2.3',
+        });
       const allTags = [...tags, 'Tools', 'Last page only'];
       const digest = 'sha256:' + 'a'.repeat(64);
       const requests = [];
@@ -154,11 +178,13 @@ async function openPanel(page, count, tab = 'market') {
               tagOptions: { en: allTags, 'zh-CN': allTags },
             });
           }
-          const pack = packs.find((pack) =>
-            path.endsWith('/versions/' + pack.defaultVersionId),
+          const pack = packs.find(
+            (pack) =>
+              path.endsWith('/versions/' + pack.defaultVersionId) ||
+              path.startsWith('catalog/packages/' + pack.id + '/versions?'),
           );
-          if (pack)
-            return Response.json({
+          if (pack) {
+            const version = {
               id: pack.defaultVersionId,
               packageId: pack.id,
               kind: 'plugin',
@@ -171,20 +197,38 @@ async function openPanel(page, count, tab = 'market') {
                 name: pack.name,
                 version: pack.market.version,
                 description: pack.market.description,
+                usage: {
+                  en:
+                    '1. Open the panel\n2. Run the following command\n\n  example --input=' +
+                    'x'.repeat(120),
+                },
                 author: { displayName: pack.market.authorName },
                 plugin: {
                   packageName: '@fixture/plugin',
                   tags: pack.market.tags,
                 },
               },
-            });
+            };
+            return Response.json(
+              path.includes('/versions?') ? { items: [version] } : version,
+            );
+          }
           throw new Error('Unexpected fixture request ' + path);
         },
       };
       document.querySelector('#content').append(panel);
       panel.showTab(tab);
     },
-    { count, tab, longName, longVersion, tags, author, department },
+    {
+      count,
+      tab,
+      privateSkill,
+      longName,
+      longVersion,
+      tags,
+      author,
+      department,
+    },
   );
   await waitForCards(page, tab === 'mine' ? count : Math.min(48, count));
   if (tab === 'mine')
@@ -465,6 +509,10 @@ test(
         );
         assert.equal(
           await card.locator('.resource-department').textContent(),
+          '技术研发中心 / 平台基础设施',
+        );
+        assert.equal(
+          await card.locator('.resource-department').getAttribute('title'),
           department,
         );
         assert.equal(await card.locator('.resource-tag').count(), 5);
@@ -650,3 +698,170 @@ test(
     }
   },
 );
+
+test('narrow resource panels keep menus readable and private skill actions reachable', async () => {
+  const browser = await chromium.launch({
+    channel: process.env.AURIGA_GRID_BROWSER || 'chromium',
+  });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1060, height: 780 },
+    });
+    await page.route(origin + '/', (route) =>
+      route.fulfill({ contentType: 'text/html', body: html }),
+    );
+    await page.route(origin + '/panel.js', (route) =>
+      route.fulfill({ contentType: 'application/javascript', path: bundle }),
+    );
+    await page.route(origin + '/auriga/settings/skills', (route) => {
+      assert.equal(route.request().postDataJSON().action, 'read');
+      return route.fulfill({
+        json: { revision: 'r1', source: '# local-example' },
+      });
+    });
+    await openPanel(page, 3, 'market', true);
+    const panel = page.locator('auriga-team-panel');
+    const resize = (width, height) =>
+      page.locator('#content').evaluate(
+        (el, [w, h]) => {
+          el.style.flex = 'none';
+          el.style.width = w + 'px';
+          el.style.height = h + 'px';
+        },
+        [width, height],
+      );
+    const headers = page.locator('.resource-card-top');
+    assert.equal(await headers.count(), 3);
+    for (const version of await headers.all())
+      assert.ok(
+        await version.evaluate((header) => {
+          const name = header.querySelector('h3').getBoundingClientRect();
+          const number = header
+            .querySelector('.resource-card-version')
+            .getBoundingClientRect();
+          return (
+            number.left >= name.right - 1 &&
+            Math.abs(number.top - name.top) < 2 &&
+            number.right >= header.getBoundingClientRect().right - 1
+          );
+        }),
+      );
+    for (const width of [300, 420]) {
+      await resize(width, 470);
+      await page.locator('[data-menu=tag] > button').click();
+      const menu = page.getByRole('listbox');
+      assert.ok(
+        await menu.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+          const last = el.lastElementChild;
+          const target = last.getBoundingClientRect();
+          const parent = el.closest('section').getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return (
+            target.bottom <= parent.bottom + 1 &&
+            last.contains(
+              el
+                .getRootNode()
+                .elementFromPoint(
+                  target.x + target.width / 2,
+                  target.y + target.height / 2,
+                ),
+            ) &&
+            box.left >= parent.left - 1 &&
+            box.right <= parent.right + 1 &&
+            el.scrollWidth <= el.clientWidth + 1
+          );
+        }),
+      );
+      await page.keyboard.press('Escape');
+    }
+    await page.locator('.resource-card-detail-btn').first().click();
+    const detail = page.locator('.resource-detail');
+    await page.getByRole('tab', { name: 'Overview' }).click({ timeout: 5000 });
+    await page.locator('.resource-usage-text').waitFor({ timeout: 5000 });
+    for (const width of [185, 300, 560, 920]) {
+      await resize(width, 740);
+      const metrics = await detail.evaluate((el) => {
+        const bounds = (selector) =>
+          el.querySelector(selector).getBoundingClientRect();
+        const usage = el.querySelector('.resource-usage-text');
+        const style = getComputedStyle(usage);
+        return {
+          overflow: el.scrollWidth - el.clientWidth,
+          stacked:
+            bounds('.resource-detail-side').top >=
+            bounds('.resource-detail-main').bottom,
+          gap:
+            bounds('.resource-detail-usage h3').top -
+            bounds('.resource-detail-tags').bottom,
+          leading: parseFloat(style.lineHeight) / parseFloat(style.fontSize),
+        };
+      });
+      assert.ok(
+        metrics.overflow <= 1,
+        'detail width ' + width + ': ' + JSON.stringify(metrics),
+      );
+      assert.equal(metrics.stacked, width < 920);
+      assert.ok(metrics.gap >= 24 && metrics.leading >= 1.65);
+    }
+    await resize(300, 740);
+    await page.getByRole('tab', { name: 'Versions' }).click();
+    assert.equal(await detail.locator('.resource-detail-actions').count(), 0);
+    assert.deepEqual(
+      await detail.locator('.resource-version-row button').allTextContents(),
+      ['Details'],
+    );
+    await page.locator('.resource-version-toggle').first().click();
+    assert.ok(
+      await detail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    await page.locator('.resource-detail-back').click();
+    await panel.evaluate((el) => {
+      el.context = { ...el.context, locale: 'zh-CN' };
+      el.showTab('mine');
+    });
+    await page.locator('.market-kind-filter[data-kind=skill]').click();
+    const edit = page.getByRole('button', { name: '编辑', exact: true });
+    await edit.waitFor();
+    assert.equal(
+      await page
+        .getByRole('button', { name: '新建私有技能', exact: true })
+        .count(),
+      0,
+    );
+    for (const [width, height] of [
+      [420, 400],
+      [800, 360],
+    ]) {
+      await resize(width, height);
+      await edit.click();
+      const editor = page.locator('.resource-private-editor');
+      await editor.waitFor();
+      const visible = await editor.evaluate((el) => {
+        const pane = el.parentElement;
+        if (!['auto', 'scroll'].includes(getComputedStyle(pane).overflowY))
+          return false;
+        pane.scrollTop = el.offsetTop;
+        const rect = pane.getBoundingClientRect();
+        return [...el.querySelectorAll('button')].every((b) => {
+          const r = b.getBoundingClientRect();
+          return (
+            r.top >= rect.top &&
+            r.bottom <= rect.bottom &&
+            el
+              .getRootNode()
+              .elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b
+          );
+        });
+      });
+      assert.ok(visible, 'editor actions at ' + width + 'x' + height);
+      await editor
+        .getByRole('button', { name: '保存', exact: true })
+        .click({ trial: true });
+      await editor.getByRole('button', { name: '取消', exact: true }).click();
+      assert.equal(await editor.count(), 0);
+    }
+  } finally {
+    await browser.close();
+  }
+});
