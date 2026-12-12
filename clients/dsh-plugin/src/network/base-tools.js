@@ -234,6 +234,7 @@ export function registerBaseTools({ ctx, getState, readLocal, probe }) {
                         s.result === null &&
                         !s.failure &&
                         s.recovery !== 'cancelled' &&
+                        s.recovery !== 'manual' &&
                         (s.expiresAt === undefined || s.expiresAt > Date.now()),
                     ).length
                   : 0;
