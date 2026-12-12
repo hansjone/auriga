@@ -11,7 +11,7 @@
 #pragma warning(pop)
 #include "policy.h"
 
-#define AG_TAG '1gUA'
+#define AG_TAG '2gUA'
 #define AG_QUERY CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define AG_BUCKETS 127
 #define AG_LEASE_MAX 256
@@ -24,6 +24,8 @@ typedef struct _LEASE {
     PEPROCESS owner;
     AG_TICKET ticket;
     BOOLEAN used;
+    PEPROCESS root;
+    UINT64 listener;
 } LEASE;
 
 typedef struct _MEMBER {
@@ -43,11 +45,13 @@ static const GUID DeviceClass =
     {0xf154918d,0x3017,0x469a,{0x80,0x39,0x08,0x3b,0xc2,0xf4,0xfa,0x16}};
 static const GUID SubLayer =
     {0x9a2e477d,0x732f,0x4223,{0xb6,0x74,0x83,0x80,0x9b,0xa7,0xe2,0x44}};
-#define AG_LAYER(key,n) {&FWPM_LAYER_ALE_AUTH_##key, \
+#define AG_LAYER(key,n) {&FWPM_LAYER_ALE_##key, \
     {0xf0ab6d8a,0x4aea,0x44dd,{0x88,0x6b,0xf2,0x95,0x99,0xb0,0x24,n}},0}
 static LAYER Layers[] = {
-    AG_LAYER(CONNECT_V4,1), AG_LAYER(CONNECT_V6,2),
-    AG_LAYER(RECV_ACCEPT_V4,3), AG_LAYER(RECV_ACCEPT_V6,4)
+    AG_LAYER(AUTH_CONNECT_V4,1), AG_LAYER(AUTH_CONNECT_V6,2),
+    AG_LAYER(AUTH_RECV_ACCEPT_V4,3), AG_LAYER(AUTH_RECV_ACCEPT_V6,4),
+    AG_LAYER(AUTH_LISTEN_V4,5), AG_LAYER(AUTH_LISTEN_V6,6),
+    AG_LAYER(ENDPOINT_CLOSURE_V4,7), AG_LAYER(ENDPOINT_CLOSURE_V6,8)
 };
 static HANDLE Engine;
 static HANDLE Subscription;
@@ -139,7 +143,7 @@ static void Revoke(PFILE_OBJECT file)
 
 static BOOLEAN SameTicket(const AG_TICKET *a, const AG_TICKET *b)
 {
-    return a->port == b->port &&
+    return a->port == b->port && a->dsh == b->dsh &&
         RtlCompareMemory(a->nonce,b->nonce,sizeof(a->nonce)) == sizeof(a->nonce);
 }
 
@@ -192,7 +196,7 @@ static NTSTATUS AgDispatch(PDEVICE_OBJECT device, PIRP irp)
         if (s->Parameters.DeviceIoControl.IoControlCode == AG_QUERY &&
             s->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(ULONG) &&
             irp->AssociatedIrp.SystemBuffer && Ready()) {
-            *(ULONG *)irp->AssociatedIrp.SystemBuffer = 1;
+            *(ULONG *)irp->AssociatedIrp.SystemBuffer = 2;
             irp->IoStatus.Information = sizeof(ULONG);
             status = STATUS_SUCCESS;
         }
@@ -217,7 +221,13 @@ static VOID NTAPI OnProcess(PEPROCESS instance,HANDLE pid,PPS_CREATE_NOTIFY_INFO
     if (!info) {
         KeAcquireSpinLock(&Lock,&irql);
         item = FindMember(pid);
-        if (item && item->instance == instance) RemoveEntryList(&item->link);
+        if (item && item->instance == instance) {
+            if (item->lease && item->lease->root == instance) {
+                item->lease->root = NULL;
+                item->lease->listener = 0;
+            }
+            RemoveEntryList(&item->link);
+        }
         else item = NULL;
         KeReleaseSpinLock(&Lock,irql);
         if (item) ExFreePoolWithTag(item,AG_TAG);
@@ -261,6 +271,7 @@ static VOID NTAPI OnProcess(PEPROCESS instance,HANDLE pid,PPS_CREATE_NOTIFY_INFO
         l = creator ? creator->lease : NULL;
     }
     if (l && Active && !FindMember(pid)) {
+        if (root) l->root = instance;
         l->used = TRUE;
         item->pid = pid;
         item->instance = instance;
@@ -275,17 +286,69 @@ static VOID NTAPI OnProcess(PEPROCESS instance,HANDLE pid,PPS_CREATE_NOTIFY_INFO
     }
 }
 
+// A port number alone is insufficient. A child may reach DSH_TEAM_BASE
+// only while its own existing DSH root owns the matching listening endpoint.
+// Matching the transport handle also accounts for a close before process exit.
+static VOID ObserveListener(const FWPS_INCOMING_VALUES0 *in,
+                            const FWPS_INCOMING_METADATA_VALUES0 *meta)
+{
+    KIRQL irql;
+    UINT64 endpoint;
+    UINT32 port, local;
+    MEMBER *member;
+    const FWP_VALUE0 *addr;
+    if (!FWPS_IS_METADATA_FIELD_PRESENT(meta,FWPS_METADATA_FIELD_TRANSPORT_ENDPOINT_HANDLE))
+        return;
+    endpoint = meta->transportEndpointHandle;
+    if (!endpoint) return;
+    if (in->layerId == FWPS_LAYER_ALE_ENDPOINT_CLOSURE_V4 ||
+        in->layerId == FWPS_LAYER_ALE_ENDPOINT_CLOSURE_V6) {
+        LIST_ENTRY *e;
+        KeAcquireSpinLock(&Lock,&irql);
+        for (e = Leases.Flink; e != &Leases; e = e->Flink) {
+            LEASE *l = CONTAINING_RECORD(e, LEASE, link);
+            if (l->listener == endpoint) l->listener = 0;
+        }
+        KeReleaseSpinLock(&Lock,irql);
+        return;
+    }
+    if (!FWPS_IS_METADATA_FIELD_PRESENT(meta,FWPS_METADATA_FIELD_PROCESS_ID)) return;
+    if (in->layerId == FWPS_LAYER_ALE_AUTH_LISTEN_V4) {
+        port = FWPS_FIELD_ALE_AUTH_LISTEN_V4_IP_LOCAL_PORT;
+        local = FWPS_FIELD_ALE_AUTH_LISTEN_V4_IP_LOCAL_ADDRESS;
+    } else {
+        port = FWPS_FIELD_ALE_AUTH_LISTEN_V6_IP_LOCAL_PORT;
+        local = FWPS_FIELD_ALE_AUTH_LISTEN_V6_IP_LOCAL_ADDRESS;
+    }
+    if (!in->incomingValue || port >= in->valueCount || local >= in->valueCount ||
+        in->incomingValue[port].value.type != FWP_UINT16) return;
+    addr = &in->incomingValue[local].value;
+    if (addr->type == FWP_UINT32) {
+        if (addr->uint32 != 0x7f000001) return;
+    } else if (addr->type != FWP_BYTE_ARRAY16_TYPE || !addr->byteArray16 ||
+               AgV6Local(addr->byteArray16->byteArray16) != 1) return;
+    KeAcquireSpinLock(&Lock,&irql);
+    member = FindMember((HANDLE)(ULONG_PTR)meta->processId);
+    if (member && member->lease && member->instance == member->lease->root &&
+        member->lease->ticket.dsh == in->incomingValue[port].value.uint16)
+        member->lease->listener = endpoint;
+    KeReleaseSpinLock(&Lock,irql);
+}
+
 #define AG_FIELDS(layer) \
     case FWPS_LAYER_ALE_AUTH_##layer: \
         proto = FWPS_FIELD_ALE_AUTH_##layer##_IP_PROTOCOL; \
         remote = FWPS_FIELD_ALE_AUTH_##layer##_IP_REMOTE_ADDRESS; \
-        port = FWPS_FIELD_ALE_AUTH_##layer##_IP_REMOTE_PORT; break
+        port = inbound ? FWPS_FIELD_ALE_AUTH_##layer##_IP_LOCAL_PORT : \
+                         FWPS_FIELD_ALE_AUTH_##layer##_IP_REMOTE_PORT; break
 
-static BOOLEAN Allowed(const FWPS_INCOMING_VALUES0 *in, USHORT proxy)
+static BOOLEAN Allowed(const FWPS_INCOMING_VALUES0 *in, USHORT proxy, USHORT dsh, BOOLEAN root)
 {
     UINT32 proto, remote, port;
     const FWP_VALUE0 *addr;
-    BOOLEAN local, inbound;
+    BOOLEAN local;
+    BOOLEAN inbound = in->layerId == FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4 ||
+                      in->layerId == FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
     switch (in->layerId) {
         AG_FIELDS(CONNECT_V4);
         AG_FIELDS(CONNECT_V6);
@@ -302,9 +365,8 @@ static BOOLEAN Allowed(const FWPS_INCOMING_VALUES0 *in, USHORT proxy)
     else if (addr->type == FWP_BYTE_ARRAY16_TYPE && addr->byteArray16)
         local = (BOOLEAN)AgV6Local(addr->byteArray16->byteArray16);
     else return FALSE;
-    inbound = in->layerId == FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4 ||
-              in->layerId == FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
-    return (BOOLEAN)AgAllow(proxy,in->incomingValue[proto].value.uint8,local,
+    if (inbound && !root) return FALSE;
+    return (BOOLEAN)AgAllow(proxy,dsh,in->incomingValue[proto].value.uint8,local,
                             in->incomingValue[port].value.uint16,inbound);
 }
 
@@ -315,23 +377,36 @@ static VOID NTAPI Classify(const FWPS_INCOMING_VALUES0 *in,
     const FWPS_FILTER0 *filter, UINT64 flowContext, FWPS_CLASSIFY_OUT0 *out)
 {
     KIRQL irql;
-    USHORT port = 0;
-    BOOLEAN scoped = FALSE;
+    USHORT port = 0, dsh = 0;
+    BOOLEAN scoped = FALSE, root = FALSE;
     MEMBER *member;
     UNREFERENCED_PARAMETER(data);
     UNREFERENCED_PARAMETER(filter);
     UNREFERENCED_PARAMETER(flowContext);
+    if (in->layerId == FWPS_LAYER_ALE_AUTH_LISTEN_V4 ||
+        in->layerId == FWPS_LAYER_ALE_AUTH_LISTEN_V6 ||
+        in->layerId == FWPS_LAYER_ALE_ENDPOINT_CLOSURE_V4 ||
+        in->layerId == FWPS_LAYER_ALE_ENDPOINT_CLOSURE_V6) {
+        ObserveListener(in,meta);
+        if ((out->rights & FWPS_RIGHT_ACTION_WRITE) && out->actionType != FWP_ACTION_BLOCK)
+            out->actionType = FWP_ACTION_CONTINUE;
+        return;
+    }
     if (out->actionType == FWP_ACTION_BLOCK) return;
     if (FWPS_IS_METADATA_FIELD_PRESENT(meta,FWPS_METADATA_FIELD_PROCESS_ID)) {
         KeAcquireSpinLock(&Lock,&irql);
         member = FindMember((HANDLE)(ULONG_PTR)meta->processId);
         if (member) {
             scoped = TRUE;
-            if (member->lease && Active) port = member->lease->ticket.port;
+            if (member->lease && Active) {
+                port = member->lease->ticket.port;
+                if (member->lease->listener) dsh = member->lease->ticket.dsh;
+                root = member->lease->root == member->instance;
+            }
         }
         KeReleaseSpinLock(&Lock,irql);
     }
-    if (scoped && !Allowed(in,port)) {
+    if (scoped && !Allowed(in,port,dsh,root)) {
         if ((out->rights & FWPS_RIGHT_ACTION_WRITE) || out->actionType == FWP_ACTION_PERMIT) {
             out->actionType = FWP_ACTION_BLOCK;
             out->rights &= ~FWPS_RIGHT_ACTION_WRITE;
@@ -375,7 +450,11 @@ static NTSTATUS InstallLayer(PDEVICE_OBJECT device,LAYER *layer)
     rule.displayData.name = callout.displayData.name;
     rule.layerKey = *layer->layer;
     rule.subLayerKey = SubLayer;
-    rule.action.type = FWP_ACTION_CALLOUT_UNKNOWN;
+    rule.action.type = (layer->layer == &FWPM_LAYER_ALE_AUTH_LISTEN_V4 ||
+                        layer->layer == &FWPM_LAYER_ALE_AUTH_LISTEN_V6 ||
+                        layer->layer == &FWPM_LAYER_ALE_ENDPOINT_CLOSURE_V4 ||
+                        layer->layer == &FWPM_LAYER_ALE_ENDPOINT_CLOSURE_V6) ?
+                        FWP_ACTION_CALLOUT_INSPECTION : FWP_ACTION_CALLOUT_UNKNOWN;
     rule.action.calloutKey = layer->key;
     rule.weight.type = FWP_EMPTY;
     return FwpmFilterAdd0(Engine,&rule,NULL,NULL);
@@ -407,7 +486,7 @@ static NTSTATUS StartFiltering(PDEVICE_OBJECT device)
 _Use_decl_annotations_
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver,PUNICODE_STRING registry)
 {
-    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\AurigaStrictProxyV1");
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\AurigaStrictProxyV2");
     PDEVICE_OBJECT device = NULL;
     NTSTATUS status;
     ULONG i;

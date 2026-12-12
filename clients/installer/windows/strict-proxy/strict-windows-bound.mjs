@@ -4,7 +4,10 @@ import { closeSync, openSync } from 'node:fs';
 import { device, unavailable } from './strict-windows-launch.mjs';
 
 const ticket = new URL(import.meta.url).searchParams.get('auriga');
-if (process.platform !== 'win32' || !/^[a-f0-9]{4}-[a-f0-9]{32}$/.test(ticket))
+if (
+  process.platform !== 'win32' ||
+  !/^[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{32}$/.test(ticket)
+)
   throw unavailable();
 const path = device + 'bound-' + ticket;
 function confirm() {
