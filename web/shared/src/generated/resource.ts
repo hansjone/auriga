@@ -1,4 +1,22 @@
 export interface paths {
+  '/api/resource/v1/admin/catalog/packages/{packageId}/purge': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Preview permanent deletion of one visible plugin or skill, including archived packages and every version. A non-empty reasons list prevents deletion. Counts and storage estimates are package-wide. */
+    get: operations['UnifiedPreviewPackagePurge'];
+    put?: never;
+    /** @description Permanently remove the package, all versions and inactive references, freeing its name. Requires the exact current name, snapshot and recent verification. Independent audit and revocation records survive. Unreferenced objects are reclaimed after commit with persistent retries. */
+    post: operations['UnifiedExecutePackagePurge'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/resource/v1/admin/catalog/packages/{packageId}/cleanup': {
     parameters: {
       query?: never;
@@ -1148,6 +1166,37 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    ResourcePurgePreview: {
+      name: string;
+      /** @description Snapshot digest for concurrency control, never an authorization credential. */
+      token: string;
+      /** Format: int64 */
+      versionCount: number;
+      /** Format: int64 */
+      totalBytes: number;
+      /** Format: int64 */
+      reclaimableBytes: number;
+      /** Format: int64 */
+      installationCount: number;
+      /** Format: int64 */
+      assignmentCount: number;
+      /** @description Blockers include published, review, installation, assignment, ticket, grant and cleanup. Unknown reasons must also block confirmation. */
+      reasons: string[];
+    };
+    ResourcePurgeRequest: {
+      name: string;
+      /** @description Snapshot digest for concurrency control, never an authorization credential. */
+      token: string;
+    };
+    ResourcePurgeResult: {
+      /** Format: uuid */
+      packageId: string;
+      /**
+       * Format: int64
+       * @description Number of objects awaiting a retry after the package was removed.
+       */
+      pendingFiles: number;
+    };
     ResourceCleanupRequest: {
       ids: string[];
       /** @description Snapshot digest for concurrency control, never an authorization credential. */
@@ -2862,6 +2911,243 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  UnifiedPreviewPackagePurge: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        packageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Permanent deletion impact. */
+      200: {
+        headers: {
+          /** @description Quoted snapshot digest. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ResourcePurgePreview'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description resource.state_conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.rate_limited */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.internal */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 未知失败使用脱敏common.internal；具体错误与HTTP/gRPC映射见catalog/m3.json。 */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  UnifiedExecutePackagePurge: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Required idempotency key bound to the complete request fingerprint. */
+        'Idempotency-Key': string;
+        /** @description Current resource ETag. Stale or absent preconditions reject the mutation. */
+        'If-Match': string;
+      };
+      path: {
+        packageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ResourcePurgeRequest'];
+      };
+    };
+    responses: {
+      /** @description Package removed. ETag echoes the accepted snapshot. */
+      200: {
+        headers: {
+          /** @description Quoted digest of the accepted snapshot. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ResourcePurgeResult'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description resource.state_conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.rate_limited */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.internal */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 未知失败使用脱敏common.internal；具体错误与HTTP/gRPC映射见catalog/m3.json。 */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   UnifiedPreviewCatalogCleanup: {
     parameters: {
       query?: never;
