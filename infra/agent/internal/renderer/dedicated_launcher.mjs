@@ -16,6 +16,22 @@ const fail = () => {
   throw new Error('Dedicated prepared profile rejected');
 };
 
+// EnvHttpProxyAgent treats a NO_PROXY DNS entry as a suffix as well as an
+// exact host. The installation only approved Edge's own aliases. Choose a pool
+// by the exact URL hostname and never inherit broader proxy bypasses.
+export function dedicatedDispatcher({ Agent, Pool, EnvHttpProxyAgent }, env) {
+  const direct = new Set((env.NO_PROXY ?? '').split(','));
+  if (direct.has('::1')) direct.add('[::1]');
+  const httpProxy = env.HTTP_PROXY;
+  const httpsProxy = env.HTTPS_PROXY;
+  return new Agent({
+    factory(origin) {
+      if (direct.has(new URL(origin).hostname)) return new Pool(origin);
+      return new EnvHttpProxyAgent({ httpProxy, httpsProxy, noProxy: '' });
+    },
+  });
+}
+
 const clientOnboardingSettings = new Set([
   'ui-settings-account',
   'ui-settings-models',
@@ -340,14 +356,8 @@ export function createDedicatedPoolLauncher({
     delete env.DSH_BUNDLED_SKILL_DIR;
     // The locked Node runtime does not read proxy environment variables for fetch.
     if (env.HTTPS_PROXY) {
-      const { EnvHttpProxyAgent, setGlobalDispatcher } = requireFrom(
-        '/opt/auriga-dsh/package.json',
-      )('undici');
-      setGlobalDispatcher(new EnvHttpProxyAgent({
-        httpProxy: env.HTTP_PROXY,
-        httpsProxy: env.HTTPS_PROXY,
-        noProxy: env.NO_PROXY,
-      }));
+      const undici = requireFrom('/opt/auriga-dsh/package.json')('undici');
+      undici.setGlobalDispatcher(dedicatedDispatcher(undici, env));
     }
     const clientEntries = composeLinuxDedicatedClient(
       sdk,
