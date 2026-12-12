@@ -116,7 +116,16 @@ function windowsReparsePoint(path) {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH; if (-not $p) { throw 'missing path' }; try { $a=(Get-Item -LiteralPath $p -Force).Attributes } catch [System.Management.Automation.ItemNotFoundException] { 'missing'; exit 0 }; if ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' } else { 'ok' }",
+      [
+        "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH;",
+        "if (-not $p) { throw 'missing path' };",
+        'try { $a=(Get-Item -LiteralPath $p -Force).Attributes }',
+        'catch [System.Management.Automation.ItemNotFoundException] { $a=$null };',
+        // A missing item can also yield no output under a bracketed alias.
+        "if ($null -eq $a) { 'missing' }",
+        "elseif ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' }",
+        "else { 'ok' }",
+      ].join(' '),
     ],
     {
       encoding: 'utf8',
