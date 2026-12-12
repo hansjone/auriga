@@ -99,7 +99,7 @@ def stage():
         ref = spec[key]
         if ref["path"] != name or set(ref) != {"path", "sha256"}:
             raise ValueError("installation leaf")
-        data = read(src / name, limit)
+        data = read(src / name, limit, protected=key in ("runtimePrivate", "kek"))
         if sha(data) != ref["sha256"]:
             raise ValueError("installation leaf checksum")
         files[name] = data
