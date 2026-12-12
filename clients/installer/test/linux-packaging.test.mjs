@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cpSync,
   existsSync,
   readFileSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { materializeSymlinks } from '../scripts/lib/materialize-links.mjs';
 import { slim } from '../scripts/build.mjs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { clientPlatform } from '../../../scripts/client-release/platform.mjs';
 import { packagedPythonBin } from '../scripts/python-runtime.mjs';
 
@@ -78,6 +79,32 @@ test(
     assert.equal(paths.config.endsWith('pip.conf'), true);
   },
 );
+
+for (const target of ['win-x64', 'linux-x64']) {
+  test(
+    'package slimming retains the importable message ledger on ' + target,
+    async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), 'desktop-slim-network-'));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const network = join(dir, 'src/network');
+      cpSync(join(here, '../../dsh-plugin/src'), join(dir, 'src'), {
+        recursive: true,
+      });
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({ type: 'module' }),
+      );
+      const docs = ['README', 'CHANGELOG.md', 'History.txt', 'history.zh.md'];
+      for (const name of docs) writeFileSync(join(dir, name), 'notes');
+      slim(dir, { files: 0 }, clientPlatform(target));
+      for (const name of docs) assert.ok(!existsSync(join(dir, name)), name);
+      const ledger = await import(
+        pathToFileURL(join(network, 'host/ledger.js')).href
+      );
+      assert.equal(typeof ledger.openLedger, 'function');
+    },
+  );
+}
 
 test('package slimming retains native prebuilds for the requested operating system', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-slim-'));
