@@ -305,7 +305,7 @@ record CatalogCleanup(
                   "DELETE FROM resource.catalog_artifact WHERE tenant_id=:tenant AND version_id=:id AND digest=:digest",
                   file);
               if (ResourceGarbageCollector.unreferenced(db, digest))
-                remove(store, new ObjectStore.GarbageCandidate(tenant, digest));
+                remove(db, store, new ObjectStore.GarbageCandidate(tenant, digest));
             }
             return db.update(
                     "UPDATE resource.catalog_version SET cleanup_state='cleaned',cleanup_due=NULL WHERE tenant_id=:tenant AND id=:id",
@@ -327,7 +327,8 @@ record CatalogCleanup(
   }
 
   // A crash after unlink but before commit leaves a retryable DB reference to an absent file.
-  static void remove(ObjectStore store, ObjectStore.GarbageCandidate file) {
+  static void remove(
+      ResourceWorkflowStore db, ObjectStore store, ObjectStore.GarbageCandidate file) {
     if (store.deleteExpired(
         file, Instant.MAX, () -> ResourceGarbageCollector.unreferenced(db, file.digest()))) return;
     try {

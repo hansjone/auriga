@@ -244,7 +244,7 @@ record CatalogPurge(
             db.lock("object/" + digest);
             if (ResourceGarbageCollector.unreferenced(db, digest))
               CatalogCleanup.remove(
-                  objects.get(), new ObjectStore.GarbageCandidate(tenant, digest));
+                  db, objects.get(), new ObjectStore.GarbageCandidate(tenant, digest));
             return db.update(
                     "DELETE FROM resource.catalog_purge_file WHERE tenant_id=:tenant AND package_id=:p AND digest=:digest",
                     args)
