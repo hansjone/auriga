@@ -150,6 +150,7 @@ export function createBrokerNetworkProvider({
           const result = await bridge.submit(
             hostSessionId,
             Buffer.from(JSON.stringify(request)),
+            active,
           );
           active.throwIfAborted();
           check();

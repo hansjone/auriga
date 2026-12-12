@@ -936,6 +936,7 @@ class NetworkSourceControlPostgresTest {
         () -> call(() -> wire.submit(from.c(), bytes(late))), "network.contact_denied");
     assertEquals(0, sentCount(from, "network_message"));
     var submitted = NetworkJson.parse(call(() -> wire.submit(from.c(), bytes(first))));
+    assertEquals(1, sentCount(from, "network_contact_submission"));
     var found = NetworkJson.parse(call(() -> wire.receiveSet(from.c(), bytes(lookup))));
     assertEquals(submitted.path("message_id").asString(), found.path("contact_id").asString());
     assertEquals(submitted.path("thread_id").asString(), found.path("thread_id").asString());
@@ -1008,6 +1009,78 @@ class NetworkSourceControlPostgresTest {
         release.countDown();
       }
     }
+  }
+
+  @Test
+  void automaticContactCooldownSurvivesRejectionAndAllowsOriginalReplay() {
+    var from = fresh();
+    var to = fresh();
+    var first =
+        sendRequest(from, to)
+            .put("kind", "first_contact")
+            .put("intent", "request")
+            .put("contact_scope", "conversation")
+            .put("ttl", 120)
+            .put("response_deadline", now().plusSeconds(100).toString());
+    ((ObjectNode) first.path("to")).put("local", "0").put("type", "system");
+    ((ObjectNode) first.path("body")).put("text", "");
+    var policy = receive(to, true, "1").put("scope", "node").put("preference_revision", "on");
+    policy.remove("registration");
+    call(() -> wire.receiveSet(to.c(), bytes(policy)));
+    String original = call(() -> wire.submit(from.c(), bytes(first)));
+    var second = first.deepCopy();
+    ((ObjectNode) second.path("idempotency")).put("key", "new-" + UuidV7.next());
+    db(
+        () ->
+            jdbc.update(
+                """
+        UPDATE collab.network_contact_budget SET tokens=0,refilled_at=now()+interval '1 minute'
+        WHERE tenant_id=? AND scope='node' AND subject=?
+        """,
+                TENANT,
+                from.c().getNode()));
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(second))), "network.quota_exceeded");
+    assertEquals(
+        1,
+        db(
+            () ->
+                jdbc.update(
+                    """
+        UPDATE collab.network_contact_budget SET tokens=1
+        WHERE tenant_id=? AND scope='node' AND subject=? AND cooldown_until>now()+interval '9 minutes'
+        """,
+                    TENANT,
+                    from.c().getNode())));
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(second))), "network.quota_exceeded");
+    assertEquals(original, call(() -> wire.submit(from.c(), bytes(first))));
+    assertEquals(1, sentCount(from, "network_message"));
+  }
+
+  @Test
+  void lookupOnlyNeverCreatesANewMessageOrReservation() {
+    var from = fresh();
+    var to = fresh();
+    var request = sendRequest(from, to);
+    var query = request.deepCopy().put("lookup_only", true);
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(query))), "network.conflict");
+    assertEquals(
+        0,
+        db(
+            () ->
+                jdbc.queryForObject(
+                    "SELECT count(*) FROM collab.network_submit WHERE tenant_id=? AND producer_key=?",
+                    Integer.class,
+                    TENANT,
+                    request.path("idempotency").path("key").asString())));
+    String result = call(() -> wire.submit(from.c(), bytes(request)));
+    assertEquals(result, call(() -> wire.submit(from.c(), bytes(query))));
+    ((ObjectNode) query.path("body")).put("text", "changed");
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(query))), "network.conflict");
+    assertEquals(1, sentCount(from, "network_message"));
   }
 
   @Test
