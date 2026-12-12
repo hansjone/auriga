@@ -1,4 +1,7 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { formatErrorChain } from '../runtime/update.mjs';
 import assert from 'node:assert/strict';
 import {
   chmodSync,
@@ -1402,4 +1405,54 @@ test('classifyLaunchError separates vault ACL failures from generic broker_start
     ),
     { reason: 'broker_start_failed' },
   );
+});
+
+test('a locked versions directory preserves the first install failure through rollback and cleanup', (t) => {
+  const f = fixture(t);
+  const original = Object.assign(new Error('fixture smoke failed'), {
+    code: 'desktop.smoke_failed',
+  });
+  const remove = fs.rmSync;
+  let locked = false;
+  const mocked = t.mock.method(fs, 'rmSync', (target, opts) => {
+    if (
+      locked &&
+      (target === join(f.root, 'versions') ||
+        dirname(target) === join(f.root, 'versions'))
+    )
+      throw Object.assign(new Error('fixture directory busy'), {
+        code: 'EPERM',
+      });
+    return remove(target, opts);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(
+      () =>
+        put(
+          f,
+          { name: 'a' },
+          {
+            smoke() {
+              locked = true;
+              throw original;
+            },
+          },
+        ),
+      (error) => {
+        assert.equal(error.code, 'EPERM');
+        assert.equal(error.cause.cause, original);
+        const message = formatErrorChain(error);
+        assert.match(message, /first installation cleanup failed/);
+        assert.match(message, /installation rollback failed/);
+        assert.match(message, /desktop.smoke_failed.*fixture smoke failed/);
+        return true;
+      },
+    );
+    assert.equal(existsSync(join(f.root, 'install.json')), false);
+    assert.equal(existsSync(join(f.root, 'current.txt')), false);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
