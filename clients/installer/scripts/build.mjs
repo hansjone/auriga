@@ -802,6 +802,11 @@ export async function build(args, expectedTools) {
       resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
     );
     compileHelper(join(payload, 'auriga', 'runtime', 'auriga-win-helper.exe'));
+    const { compileWindowsGuard } =
+      await import('../windows/strict-proxy/build.mjs');
+    compileWindowsGuard(
+      join(payload, 'auriga/runtime/auriga-strict-guard.exe'),
+    );
     for (const f of ['install.ps1', 'install.cmd', 'README.txt'])
       cpSync(join(installerDir, 'windows', f), join(stage, f));
   } else {
@@ -832,6 +837,10 @@ export async function build(args, expectedTools) {
       const file = join(payload, 'auriga', 'tray', name);
       if (existsSync(file)) chmodSync(file, 0o755);
     }
+    cpSync(
+      join(installerDir, 'linux/strict-proxy/guard.py'),
+      join(payload, 'auriga/runtime/strict-linux-guard.py'),
+    );
     const png = resolve(installerDir, '../../assets/brand/auriga-dsh.png');
     if (existsSync(png)) {
       cpSync(png, join(payload, 'auriga', 'launcher', 'auriga.png'));

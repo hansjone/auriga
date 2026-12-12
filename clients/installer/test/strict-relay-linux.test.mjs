@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  guardedCommand,
+  prepareStrictGuard,
+} from '../runtime/strict-guard.mjs';
+import {
+  createProxyConfigStore,
+  sessionProxyConfig,
+  startLocalProxyServer,
+} from '../runtime/network-proxy.mjs';
+
+// The isolated process sees only the loopback endpoint, never the upstream
+// address. Native fetch exercises Node's actual CONNECT and TCP plumbing.
+const client = `
+const run = async () => {
+  const response = await fetch('http://guard.example.test/hello',
+    { signal: AbortSignal.timeout(4000) });
+  return [response.status, await response.text()];
+};
+process.on('message', async msg => {
+  if (msg === 'stop') process.exit(0);
+  try { process.send(await run()); }
+  catch { process.send('blocked'); }
+});
+process.send(process.env.AURIGA_DESKTOP_STRICT_PROXY);
+`;
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+test(
+  'Linux isolated Node fetch reaches the real Auriga relay and fails closed when the upstream stops',
+  { skip: process.platform !== 'linux', timeout: 25000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'auriga-relay-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, 'auriga/runtime'), { recursive: true });
+    mkdirSync(join(dir, 'runtime/python/bin'), { recursive: true });
+    symlinkSync('/usr/bin/python3', join(dir, 'runtime/python/bin/python3'));
+    copyFileSync(
+      new URL('../linux/strict-proxy/guard.py', import.meta.url),
+      join(dir, 'auriga/runtime/strict-linux-guard.py'),
+    );
+    const { probeLinuxGuard } = await import('../runtime/strict-linux.mjs');
+    if (!probeLinuxGuard({ dir })) {
+      if (process.env.AURIGA_REQUIRE_LINUX_GUARD_TEST === '1')
+        assert.fail('isolation unavailable');
+      return t.skip('requires unprivileged network namespaces');
+    }
+    let hits = 0;
+    const upstream = http.createServer((req, res) => {
+      hits++;
+      assert.equal(req.url, 'http://guard.example.test/hello');
+      res.setHeader('connection', 'close');
+      res.end('forwarded');
+    });
+    // Node releases differ in whether HTTP is forwarded or tunneled.
+    upstream.on('connect', (req, socket) => {
+      hits++;
+      assert.equal(req.url, 'guard.example.test:80');
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      socket.once('data', () =>
+        socket.end(
+          'HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nforwarded',
+        ),
+      );
+    });
+    const port = await listen(upstream);
+    const store = createProxyConfigStore({ dataHome: dir });
+    store.save({ mode: 'strict', globalProxy: 'http://127.0.0.1:' + port });
+    const localProxy = await startLocalProxyServer({
+      getConfig: sessionProxyConfig(store),
+    });
+    let guard, child;
+    try {
+      const browser = net.createServer();
+      const browserPort = await listen(browser);
+      await new Promise((resolve) => browser.close(resolve));
+      guard = await prepareStrictGuard({
+        dir,
+        localProxy,
+        args: ['--port', String(browserPort)],
+      });
+      const item = guardedCommand(
+        guard,
+        localProxy,
+        process.execPath,
+        ['-e', client],
+        {
+          env: { ...localProxy.env() },
+          stdio: ['ignore', 'ignore', 'inherit', 'ignore', 'ipc'],
+        },
+      );
+      child = spawn(item.command, item.args, item.options);
+      const outcome = () =>
+        Promise.race([
+          once(child, 'message').then(([result]) => result),
+          once(child, 'exit').then(([code]) => {
+            throw new Error('unexpected child exit ' + code);
+          }),
+        ]);
+      assert.equal(await outcome(), localProxy.url);
+      child.send('fetch');
+      assert.deepEqual(await outcome(), [200, 'forwarded']);
+      assert.equal(hits, 1);
+      upstream.close();
+      child.send('fetch');
+      const offline = await outcome();
+      assert.ok(offline === 'blocked' || offline[0] === 502);
+      assert.equal(hits, 1);
+      child.send('stop');
+      assert.equal((await once(child, 'exit'))[0], 0);
+    } finally {
+      if (child && child.exitCode === null) child.kill();
+      await guard?.close();
+      await localProxy.close();
+      if (upstream.listening) upstream.close();
+    }
+  },
+);
