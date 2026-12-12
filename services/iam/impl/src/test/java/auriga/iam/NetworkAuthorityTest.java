@@ -114,8 +114,28 @@ class NetworkAuthorityTest {
                 throw new AssertionError(e);
               }
             }
-            if (sql.contains("AND n.node IN ("))
-              return (List<T>) List.of(new NodeReference("1", "1"));
+            if (sql.contains("AND n.node IN (")) {
+              // The first three parameters are tenant and two session deadlines.
+              // Feed the real mapper the ordinary desktop columns, never the system row.
+              var matched = new ArrayList<T>();
+              for (int i = 3; i < args.length; i++) {
+                var node = nodes.get(key("node", args[i].toString()));
+                if (node == null || node.revoked()) continue;
+                var rs = mock(java.sql.ResultSet.class);
+                try {
+                  when(rs.getString(1)).thenReturn(node.realm());
+                  when(rs.getString(2)).thenReturn(node.node());
+                  when(rs.getString(3)).thenReturn(node.account());
+                  when(rs.getString(4)).thenReturn(node.device());
+                  when(rs.getString(5)).thenReturn("desktop");
+                  when(rs.getString(6)).thenReturn(null);
+                  matched.add(mapper.mapRow(rs, matched.size()));
+                } catch (java.sql.SQLException e) {
+                  throw new AssertionError(e);
+                }
+              }
+              return matched;
+            }
             if (sql.contains("SET next_node")) {
               String value = next.toString();
               next = next.add(BigInteger.ONE);
