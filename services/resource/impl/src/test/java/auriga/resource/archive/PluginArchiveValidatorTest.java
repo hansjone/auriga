@@ -4,6 +4,7 @@ import static auriga.resource.web.ResourceBody.JSON;
 import static org.junit.jupiter.api.Assertions.*;
 
 import auriga.common.error.AurigaException;
+import auriga.common.error.CommonErrors;
 import auriga.resource.objectstore.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -131,6 +132,24 @@ class PluginArchiveValidatorTest {
           default -> null;
         };
     assertEquals(expectedRule, failure.params().get("rule"), scenario);
+  }
+
+  @Test
+  void acceptsNestedPluginEntriesUpToThePathDepthLimit() throws Exception {
+    var files = new LinkedHashMap<String, String>();
+    files.put("package/package.json", pkg().toString());
+    files.put("package/patch.js", "export default {};");
+    files.put("package/" + "d/".repeat(17) + "file.js", "");
+    files.put("package/" + "d/".repeat(22) + "file.js", "");
+    assertEquals("r1", validate(files));
+
+    String tooDeep = "package/" + "d/".repeat(23) + "file.js";
+    files.put(tooDeep, "");
+    var error = assertThrows(AurigaException.class, () -> validate(files));
+    assertEquals(CommonErrors.VALIDATION_FAILED, error.errorCode());
+    assertEquals(
+        Map.of("rule", "plugin_archive_path_depth", "path", tooDeep, "maxDepth", 24),
+        error.params());
   }
 
   @Test

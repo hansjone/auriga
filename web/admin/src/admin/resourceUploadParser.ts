@@ -62,6 +62,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 // Kept in step with clients/installer/locks/dsh-0.2.1-rc.3.package-lock.json.
 export const defaultDshRange = '^0.2.1-rc.3';
+export const pluginArchivePathDepth = 24;
 const semver =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -275,6 +276,8 @@ async function archive(file: File, kind: CatalogKind): Promise<Entry[]> {
     safePath(path);
     if (kind === 'plugin' && path !== 'package' && !path.startsWith('package/'))
       fail('pathUnsafe', path);
+    if (kind === 'plugin' && path.split('/').length > pluginArchivePathDepth)
+      fail('pluginArchivePathDepth', path);
     if (
       kind === 'skill' &&
       (path === 'scripts' || path.startsWith('scripts/')) &&

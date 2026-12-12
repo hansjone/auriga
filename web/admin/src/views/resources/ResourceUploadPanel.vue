@@ -22,6 +22,7 @@ import { strongEtag } from '../../admin/etag';
 import {
   parseResourceSource,
   finalizeResourceUpload,
+  pluginArchivePathDepth,
   UploadParseError,
   type ResourceSource,
 } from '../../admin/resourceUploadParser';
@@ -128,8 +129,22 @@ watch(
 );
 function message(e: unknown) {
   if (e instanceof UploadParseError)
-    return t('parse_' + e.code, { path: e.path });
+    return t('parse_' + e.code, {
+      path: e.path,
+      maxDepth: pluginArchivePathDepth,
+    });
   if (isApiError(e)) {
+    const params = e.problem.params;
+    if (
+      e.problem.code === 'common.validation_failed' &&
+      params?.rule === 'plugin_archive_path_depth' &&
+      typeof params.path === 'string' &&
+      typeof params.maxDepth === 'number'
+    )
+      return t('parse_pluginArchivePathDepth', {
+        path: params.path,
+        maxDepth: params.maxDepth,
+      });
     if (e.problem.code === 'iam.step_up_required') {
       stepup.value = true;
       return t('stepup');

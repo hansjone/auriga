@@ -354,6 +354,25 @@ it('allows correcting a definite upload rejection with a fresh operation', async
     w.get('[data-testid="upload-name"]').attributes('disabled'),
   ).toBeUndefined();
 });
+
+it('shows the server path and limit when plugin archive validation rejects the depth', async () => {
+  const w = setup();
+  const path = 'package/node_modules/a/too-deep.js';
+  vi.mocked(api.upload).mockRejectedValueOnce(
+    new ApiError({
+      status: 400,
+      code: 'common.validation_failed',
+      title: 'Invalid',
+      params: { rule: 'plugin_archive_path_depth', path, maxDepth: 16 },
+    }),
+  );
+  await select(w);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="catalog-upload"]').trigger('submit');
+  await flushPromises();
+  expect(w.text()).toContain('超过 16 段');
+  expect(w.text()).toContain(path);
+});
 it.each([400, 403, 409, 412])(
   'opens the saved draft after definite submission rejection %s instead of uploading the version again',
   async (status) => {
