@@ -432,6 +432,68 @@ test('local UAC silent SSO projects employee profile and injects DSH_AURIGA_ID/T
   }
 });
 
+for (const changedEmployee of [false, true])
+  test(
+    'SSO startup retries a temporary failure only for the original account: changed=' +
+      changedEmployee,
+    async (t) => {
+      const directory = await mkdtemp(join(tmpdir(), 'auriga-uac-retry-'));
+      let account = '00123',
+        checks = 0,
+        tick,
+        time = 0;
+      const identity = createLocalUacIdentity({
+        directory,
+        loadConfig: async () => ({
+          adapter: syntheticAdapter(),
+          provider: {
+            baseUrl: 'https://identity.example.com',
+            systemCode: 'EXAMPLE',
+          },
+          revalidation: {
+            strategy: 'token-verify',
+            intervalSeconds: 7200,
+            retryIntervalSeconds: 5,
+          },
+        }),
+        readBrowserCookies: async () =>
+          new Map([
+            ['PORTAL_USER', account],
+            ['PORTAL_TOKEN', 'synthetic-sso'],
+          ]),
+        createAdapter: (settings, provider) => ({
+          ...createUacAdapter(settings, provider),
+          async verify({ empNo, token }) {
+            if (++checks === 1)
+              return { success: false, failureClass: 'upstream_fault' };
+            return { success: true, empNo, token };
+          },
+          department: async () => ({ available: false }),
+        }),
+        now: () => time,
+        setTimer: (fn) => {
+          tick = fn;
+        },
+      });
+      t.after(async () => {
+        await identity.close();
+        await rm(directory, { recursive: true, force: true });
+      });
+      await identity.ready;
+      await nextTurn();
+      assert.equal(identity.proofCredentials(), null);
+      if (changedEmployee) account = '123';
+      time += 5000;
+      await tick();
+      assert.equal(checks, changedEmployee ? 1 : 2);
+      assert.equal(
+        identity.credentials()?.empNo,
+        changedEmployee ? undefined : '00123',
+      );
+      assert.equal(identity.status().ownerBound, !changedEmployee);
+    },
+  );
+
 for (const winner of [
   'qr',
   'qr then revalidation rejects',

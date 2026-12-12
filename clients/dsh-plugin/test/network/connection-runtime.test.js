@@ -1141,6 +1141,79 @@ test('registration rejects invalid signature without binding', async (t) => {
   assert.deepEqual(f.ledger.snapshot().bindings, {});
 });
 
+for (const failTool of ['auriga_network_join', 'auriga_send_message']) {
+  test(
+    'transient host registration failure recovers ' +
+      failTool +
+      ' without another socket',
+    async (t) => {
+      const host = registrationHost();
+      const register = host.ctx.tools.register;
+      let attempts = 0;
+      host.ctx.tools.register = (def) => {
+        if (def.name === failTool && ++attempts === 1)
+          throw new Error('temporary registration failure');
+        return register(def);
+      };
+      const f = await fixture(t, {
+        ctx: host.ctx,
+        result: () => ({ producer_epoch: '42' }),
+        mailbox(request, connection) {
+          const context = { ...request, channel_nonce: connection.nonce };
+          return {
+            app_version: '1.0',
+            type: 'fetch_result',
+            items: [],
+            page: decodeJson(
+              f.envelope(
+                {
+                  app_version: '1.0',
+                  type: 'fetch_page',
+                  epoch: String(connection.id),
+                  request_id: request.request_id,
+                  head_seq: '0',
+                  snapshot_head: '0',
+                  scan_after: '0',
+                  committed_cursor: '0',
+                  next_continuation: null,
+                  manifest: [],
+                },
+                context,
+                connection,
+              ),
+            ),
+          };
+        },
+      });
+      f.prepared.submit = async () => {
+        throw new Error('unused');
+      };
+      await f.runtime.start();
+      await waitFor(
+        () => f.runtime.status.messagingState === 'recovering',
+        'failed host startup',
+      );
+      assert.equal(f.runtime.status.connected, true);
+      const sockets = f.connections.length;
+      await waitFor(
+        () =>
+          f.runtime.status.messagingState === 'ready' &&
+          f.sent.some(({ request }) => request.type === 'fetch'),
+        'host startup retry',
+        3000,
+      );
+      assert.equal(attempts, 2);
+      assert.equal(f.connections.length, sockets);
+      assert.equal(f.runtime.diagnostics.messaging.available, true);
+      assert.equal(f.runtime.diagnostics.registration.available, true);
+      host.unload();
+      assert.equal(f.runtime.status.connected, true);
+      assert.equal(f.runtime.status.messagingState, 'unavailable');
+      assert.equal(host.tools.size, 0);
+    },
+  );
+}
+
 test('missing Host durability leaves strict base READY independent and does not install join', async (t) => {
   const host = registrationHost();
   delete host.ctx.sessions.flush;

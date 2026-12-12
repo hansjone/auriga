@@ -272,6 +272,203 @@ class CatalogWorkflowTest {
     return next;
   }
 
+  private JsonNode purge(AurigaPrincipal admin, UUID p, JsonNode preview, String request) {
+    String token = preview.path("token").asString();
+    var body =
+        JSON.createObjectNode().put("name", preview.path("name").asString()).put("token", token);
+    return catalog.purge(admin, p, body, request, "\"" + token + "\"");
+  }
+
+  @Test
+  void purgeHonorsPrivateDraftVisibilityPendingReviewAndActorBinding() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false);
+          var owner = actor(AUTHOR);
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.purgePreview(actor(PUBLISHER), u.pkg));
+          var before = catalog.purgePreview(owner, u.pkg);
+          assertEquals(1, before.path("versionCount").asInt());
+          assertError(CommonErrors.NOT_FOUND, () -> purge(actor(PUBLISHER), u.pkg, before, key()));
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> catalog.purgePreview(actor(AUTHOR, UUID.randomUUID()), u.pkg));
+          submit(u);
+          assertError(CommonErrors.PRECONDITION_FAILED, () -> purge(owner, u.pkg, before, key()));
+          var pending = catalog.purgePreview(owner, u.pkg);
+          assertEquals("[\"review\"]", pending.path("reasons").toString());
+          assertError(
+              CatalogStatePolicy.conflict().errorCode(), () -> purge(owner, u.pkg, pending, key()));
+          return null;
+        });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"skill", "plugin"})
+  void purgeRetainsAuditAndRevocationsAndRetriesFilesAfterRecreation(String kind) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, kind);
+          approvePublish(u);
+          var admin = actor(PUBLISHER);
+          if (kind.equals("skill")) nextSkillVersion(u, "1.1.0");
+          var live = catalog.purgePreview(admin, u.pkg);
+          assertEquals("[\"published\"]", live.path("reasons").toString());
+          assertError(
+              CatalogStatePolicy.conflict().errorCode(), () -> purge(admin, u.pkg, live, key()));
+          catalog.withdraw(
+              admin,
+              u.pkg,
+              u.version,
+              reason().put("mode", "malicious"),
+              key(),
+              etag(catalog.detail(admin, u.pkg, u.version, false)));
+          var revoked = tx.read(() -> db.revocations());
+          var preview = catalog.purgePreview(admin, u.pkg);
+          assertEquals(kind.equals("skill") ? 2 : 1, preview.path("versionCount").asInt());
+          assertEquals(u.payload.length, preview.path("reclaimableBytes").asLong());
+          assertTrue(preview.path("reasons").isEmpty());
+          assertError(
+              CommonErrors.PRECONDITION_FAILED, () -> purge(actor(AUTHOR), u.pkg, preview, key()));
+          var wrong = (ObjectNode) preview.deepCopy();
+          wrong.put("name", "incorrect");
+          assertError(CommonErrors.VALIDATION_FAILED, () -> purge(admin, u.pkg, wrong, key()));
+          advance(601);
+          assertError(CommonErrors.STEP_UP_REQUIRED, () -> purge(admin, u.pkg, preview, key()));
+          var request = key();
+          var fresh = actor(PUBLISHER);
+          var real = store;
+          try {
+            store = null;
+            assertEquals(1, purge(fresh, u.pkg, preview, request).path("pendingFiles").asInt());
+          } finally {
+            store = real;
+          }
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.detail(fresh, u.pkg, null, false));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(fresh, u.pkg, u.version, "payload", false));
+          var newPack =
+              catalog.create(
+                  actor(AUTHOR),
+                  JSON.createObjectNode()
+                      .put("kind", kind)
+                      .put("name", preview.path("name").asString())
+                      .put("visibility", "tenant"),
+                  key(),
+                  "\"0\"");
+          assertNotEquals(u.pkg, uuid(newPack, "id"));
+          assertEquals(u.pkg, uuid(purge(fresh, u.pkg, preview, request), "packageId"));
+          assertEquals(
+              newPack.path("id"),
+              catalog.detail(actor(AUTHOR), uuid(newPack, "id"), null, false).path("id"));
+          assertEquals(revoked, tx.read(() -> db.revocations()));
+          assertEquals(
+              1,
+              tx.read(
+                      () ->
+                          db.rows(
+                              """
+                              SELECT id FROM resource.outbox_event
+                               WHERE tenant_id=:tenant AND event_type='audit.recorded'
+                                 AND subject_key=:p
+                                 AND CAST(envelope AS jsonb)#>>'{data,action}'='resource.package.purge'
+                              """,
+                              db.args("p", u.pkg.toString())))
+                  .size());
+          assertFalse(
+              tx.read(
+                      () ->
+                          db.rows(
+                              "SELECT digest FROM resource.resource_revoked_artifact WHERE tenant_id=:tenant AND package_id=:p",
+                              db.args("p", u.pkg)))
+                  .isEmpty());
+          assertFalse(
+              tx.read(
+                      () ->
+                          db.rows(
+                              "SELECT id FROM resource.outbox_event WHERE tenant_id=:tenant AND event_type='resource.catalog_version_published' AND subject_key=:p",
+                              db.args("p", u.pkg.toString())))
+                  .isEmpty());
+          String digest = CatalogManifest.digest(u.payload);
+          assertEquals(u.payload.length, store.stat(TENANT, digest).sizeBytes());
+          advance(61);
+          delivery(null).retryCleanup();
+          assertError(CommonErrors.NOT_FOUND, () -> store.stat(TENANT, digest));
+          return null;
+        });
+  }
+
+  @Test
+  void purgeDropsInactiveHistoryButPreservesOtherPackagesFiles() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false);
+          approvePublish(u);
+          var d = delivery(null);
+          var client = UUID.randomUUID();
+          d.select(actor(GENERAL), choose(client, u, "install"), key(), "\"0\"");
+          var ticket =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("installationRevision", 1);
+          ticket.set("identity", identity(u));
+          d.ticket(actor(GENERAL), ticket, key(), "\"1\"");
+          assign(d, u, "member", GENERAL, "required");
+          var admin = actor(PUBLISHER);
+          var before = catalog.purgePreview(admin, u.pkg);
+          assertEquals(
+              "[\"published\",\"assignment\",\"installation\",\"ticket\"]",
+              before.path("reasons").toString());
+          assertEquals(1, before.path("installationCount").asInt());
+          assertEquals(1, before.path("assignmentCount").asInt());
+          catalog.archivePackage(
+              admin,
+              u.pkg,
+              reason().put("cascade", true),
+              key(),
+              etag(catalog.detail(admin, u.pkg, null, false)));
+          var blocked = catalog.purgePreview(admin, u.pkg);
+          assertEquals("[\"installation\",\"ticket\"]", blocked.path("reasons").toString());
+          assertError(
+              CatalogStatePolicy.conflict().errorCode(), () -> purge(admin, u.pkg, blocked, key()));
+          var other = upload(actor(GENERAL), false, "skill");
+          String digest = CatalogManifest.digest(u.payload);
+          tx.write(
+              () -> {
+                db.update(
+                    "UPDATE resource.catalog_installation SET document='{\"state\":\"removed\"}', market_installed=false WHERE tenant_id=:tenant AND package_id=:p",
+                    db.args("p", u.pkg));
+                return db.update(
+                    """
+          INSERT INTO resource.catalog_artifact(id,tenant_id,package_id,version_id,artifact_id,digest,size_bytes,role)
+          VALUES (:id,:tenant,:p,:v,'shared',:digest,:bytes,'source_snapshot')
+          """,
+                    db.args(
+                        "id",
+                        UUID.randomUUID(),
+                        "p",
+                        other.pkg,
+                        "v",
+                        other.version,
+                        "digest",
+                        digest,
+                        "bytes",
+                        u.payload.length));
+              });
+          advance(86401);
+          var fresh = actor(PUBLISHER);
+          var ready = catalog.purgePreview(fresh, u.pkg);
+          assertTrue(ready.path("reasons").isEmpty());
+          assertEquals(0, ready.path("reclaimableBytes").asLong());
+          assertEquals(0, purge(fresh, u.pkg, ready, key()).path("pendingFiles").asInt());
+          assertEquals(u.payload.length, store.stat(TENANT, digest).sizeBytes());
+          return null;
+        });
+  }
+
   private JsonNode clean(JsonNode preview, String request, Upload... uploads) {
     var token = preview.path("token").asString();
     var body = JSON.createObjectNode().put("token", token);

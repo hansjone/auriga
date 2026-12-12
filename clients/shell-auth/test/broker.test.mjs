@@ -217,7 +217,11 @@ test('wake health probe waits briefly, backs off after timeout and recovers with
   };
   f.jumpWall(45000);
   await f.broker.pollHealth(true);
-  assert.deepEqual(waits, [2000]);
+  assert.equal(waits.length, 1);
+  assert.ok(
+    waits[0] >= 2000 && waits[0] < 5000,
+    'allow routes to settle and stagger wake probes',
+  );
   assert.equal(f.broker.linkHealth.state, 'degraded');
   assert.equal(f.broker.snapshot().state, 'authenticated');
   f.advance(15000);
