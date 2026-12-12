@@ -45,10 +45,84 @@ export type MarketSort =
   | 'starCount'
   | 'name';
 
+export type MarketCategory = {
+  id: string;
+  zh: string;
+  en: string;
+  icon: string;
+};
+export type CategoryOption = MarketCategory & { count: number };
+
+function isCategory(value: unknown): value is MarketCategory {
+  const item = value as Partial<MarketCategory> | null;
+  return (
+    typeof item?.id === 'string' &&
+    /^[a-z0-9-]{1,64}$/.test(item.id) &&
+    typeof item.zh === 'string' &&
+    !!item.zh.trim() &&
+    typeof item.en === 'string' &&
+    !!item.en.trim() &&
+    typeof item.icon === 'string'
+  );
+}
+
+export function readCategoryOptions(
+  value: unknown,
+): CategoryOption[] | undefined {
+  if (!Array.isArray(value) || !value.length) return;
+  if (
+    !value.every(
+      (item: CategoryOption) =>
+        isCategory(item) && Number.isSafeInteger(item.count) && item.count >= 0,
+    ) ||
+    new Set(value.map((item) => item.id)).size !== value.length
+  )
+    throw new Error('invalid');
+  return value;
+}
+
+export function marketCategories(pack: object): MarketCategory[] {
+  return 'categories' in pack && Array.isArray(pack.categories)
+    ? pack.categories.filter(isCategory).slice(0, 2)
+    : [];
+}
+
+export function categoryLabel(item: MarketCategory, locale: string) {
+  return locale.toLowerCase().startsWith('zh') ? item.zh : item.en;
+}
+
+export function categoryCounts(packages: MarketPackage[]): CategoryOption[] {
+  const options = new Map<
+    string,
+    CategoryOption & { downloads: number; stars: number }
+  >();
+  for (const pack of packages) {
+    for (const category of marketCategories(pack)) {
+      const found = options.get(category.id) ?? {
+        ...category,
+        count: 0,
+        downloads: 0,
+        stars: 0,
+      };
+      found.count++;
+      found.downloads += pack.market?.downloadCount ?? 0;
+      found.stars += pack.market?.starCount ?? 0;
+      options.set(category.id, found);
+    }
+  }
+  return [...options.values()].sort(
+    (a, b) =>
+      b.downloads - a.downloads ||
+      b.stars - a.stars ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 interface MarketPackage {
   id: string;
   name: string;
   market?: PluginMarket | null;
+  tagAliases?: string[];
   localizedTags?: components['schemas']['BilingualTags'];
 }
 
@@ -113,7 +187,11 @@ export function marketTags(pack: MarketPackage, locale: string) {
   );
 }
 
-export function marketOptions(packages: MarketPackage[], locale: string) {
+export function marketOptions(
+  packages: MarketPackage[],
+  locale: string,
+  category = '',
+) {
   const authors = new Map<string, string | undefined>();
   const departments = new Set<string>();
   const tags = new Set<string>();
@@ -125,7 +203,11 @@ export function marketOptions(packages: MarketPackage[], locale: string) {
       authors.set(market.authorId, author);
     const department = marketDepartment(market);
     if (department) departments.add(department);
-    marketTags(pack, locale).forEach((tag) => tags.add(tag));
+    if (
+      !category ||
+      marketCategories(pack).some((item) => item.id === category)
+    )
+      marketTags(pack, locale).forEach((tag) => tags.add(tag));
   }
   const alphabetic = (a: string, b: string) => a.localeCompare(b, locale);
   return {
@@ -142,6 +224,7 @@ export function filterPlugins<T extends MarketPackage>(
     author: string;
     department: string;
     tag: string;
+    category?: string;
     locale?: string;
     sort: MarketSort;
   },
@@ -168,9 +251,12 @@ export function filterPlugins<T extends MarketPackage>(
           pickResourceText(description, 'en', legacyDescription(pack)),
           pickResourceText(description, 'zh-CN'),
           ...tags,
+          ...(pack.tagAliases ?? []),
           market ? marketAuthor(market) : undefined,
           market ? marketDepartment(market) : undefined,
         ].some((text) => text?.toLowerCase().includes(query))) &&
+      (!filters.category ||
+        marketCategories(pack).some((item) => item.id === filters.category)) &&
       (!author || market?.authorId === author) &&
       (!department || (market && marketDepartment(market) === department)) &&
       (!tag ||
@@ -183,8 +269,8 @@ export function filterPlugins<T extends MarketPackage>(
   if (!sort)
     return result.sort(
       (a, b) =>
-        (b.market?.starCount ?? 0) - (a.market?.starCount ?? 0) ||
         (b.market?.downloadCount ?? 0) - (a.market?.downloadCount ?? 0) ||
+        (b.market?.starCount ?? 0) - (a.market?.starCount ?? 0) ||
         b.id.localeCompare(a.id),
     );
   if (sort === 'name')

@@ -392,7 +392,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /limit=5&sort=publishedAt&page=1&includeDownloadCount=true$/,
+    /limit=5&sort=publishedAt&page=1&includeDownloadCount=true&includeCategories=true$/,
   );
 
   assert.equal(
@@ -402,7 +402,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /search=netx&limit=5&page=1&includeDownloadCount=true$/,
+    /search=netx&limit=5&page=1&includeDownloadCount=true&includeCategories=true$/,
   );
   assert.equal(
     (await get('/auriga/resources/catalog/packages?tag=automation&search=netx'))
@@ -411,7 +411,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /tag=automation&search=netx&page=1&includeDownloadCount=true$/,
+    /tag=automation&search=netx&page=1&includeDownloadCount=true&includeCategories=true$/,
   );
 
   assert.equal(
@@ -419,7 +419,28 @@ test('market query parameters default to page=1 and cannot be combined with a cu
       .status,
     400,
   );
-  for (const query of ['cursor=abc&tag=automation', 'tag=', 'tag=a&tag=b']) {
+  assert.equal(
+    (
+      await get(
+        '/auriga/resources/catalog/packages?category=data-analysis&tag=sql',
+      )
+    ).status,
+    200,
+  );
+  assert.match(
+    seen.at(-1),
+    /category=data-analysis&tag=sql&page=1&includeDownloadCount=true&includeCategories=true$/,
+  );
+  for (const query of [
+    'cursor=abc&tag=automation',
+    'tag=',
+    'tag=a&tag=b',
+    'category=',
+    'category=bad%20id',
+    'category=a&category=b',
+    'category=ops&cursor=abc',
+    'category=' + 'a'.repeat(65),
+  ]) {
     assert.equal(
       (await get('/auriga/resources/catalog/packages?' + query)).status,
       400,

@@ -5,6 +5,8 @@ import {
 } from '../../shared/src/resource-metadata';
 import {
   allPluginPackages,
+  readCategoryOptions,
+  type CategoryOption,
   validateStar,
   type MarketSort,
 } from '../../shared/src/plugin-market';
@@ -367,6 +369,7 @@ export type MarketListQuery = {
   pageSize: number;
   kind?: Kind;
   search: string;
+  category?: string;
   tag?: string;
   tagLocale?: keyof ResourceTags;
   sort: MarketSort;
@@ -377,6 +380,7 @@ export type MarketPage = {
   total: number;
   query: MarketListQuery;
   requestedPage: number;
+  categoryOptions?: CategoryOption[];
   tagOptions?: ResourceTagOptions;
 };
 
@@ -426,17 +430,61 @@ export function needsNativeIdentity(
   );
 }
 
-export function marketQueryKey(query: MarketListQuery) {
-  return JSON.stringify([
-    query.page,
-    query.pageSize,
-    query.kind ?? '',
-    query.search.trim(),
-    query.tag ?? '',
-    query.tagLocale ?? '',
-    query.sort,
-  ]);
+export function marketPath(query: MarketListQuery) {
+  const params = new URLSearchParams({
+    limit: String(query.pageSize),
+    page: String(query.page),
+  });
+  for (const key of [
+    'kind',
+    'search',
+    'category',
+    'tag',
+    'tagLocale',
+    'sort',
+  ] as const) {
+    const value = key === 'search' ? query.search.trim() : query[key];
+    if (value) params.set(key, value);
+  }
+  return 'packages?' + params;
 }
+
+export function readMarketPage(
+  query: MarketListQuery,
+  value: {
+    items?: unknown;
+    total?: unknown;
+    tagOptions?: unknown;
+    categoryOptions?: unknown;
+  },
+) {
+  if (
+    !Array.isArray(value.items) ||
+    value.items.length > query.pageSize ||
+    value.items.some(
+      (pack: SkillPackage) =>
+        !pack ||
+        !['plugin', 'skill'].includes(pack.kind) ||
+        (query.kind && pack.kind !== query.kind),
+    ) ||
+    typeof value.total !== 'number' ||
+    !Number.isSafeInteger(value.total) ||
+    value.total < 0
+  )
+    throw new Error('invalid');
+  const packages = value.items as SkillPackage[];
+  if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
+    throw new Error('invalid');
+  return {
+    packages,
+    total: value.total,
+    tagOptions: readResourceTagOptions(value.tagOptions),
+    categoryOptions: readCategoryOptions(value.categoryOptions),
+  };
+}
+
+// Every filter encoded in the request also participates in the cache key.
+export const marketQueryKey = marketPath;
 
 export function marketVersionId(pack: SkillPackage) {
   if (!pack.enabled && pack.latestVersion) return pack.latestVersion.versionId;
@@ -588,6 +636,7 @@ export class DesktopCatalog {
       if (
         allEntry &&
         !allEntry.page.tagOptions &&
+        !allEntry.page.categoryOptions &&
         (allowExpired || now - allEntry.at < marketCacheMaxAge) &&
         allEntry.page.total <= allEntry.page.packages.length
       ) {
@@ -647,6 +696,7 @@ export class DesktopCatalog {
       marketQueryKey({ ...query, kind: undefined }) ===
         marketQueryKey(base.query) &&
       !base.tagOptions &&
+      !base.categoryOptions &&
       base.total === base.packages.length
     ) {
       const packages = base.packages.filter((pack) => pack.kind === query.kind);
@@ -1500,38 +1550,16 @@ export class DesktopCatalog {
     query: MarketListQuery,
     signal: AbortSignal,
   ): Promise<MarketPage> {
-    const params = new URLSearchParams({
-      limit: String(query.pageSize),
-      page: String(query.page),
-    });
-    if (query.kind) params.set('kind', query.kind);
-    if (query.search.trim()) params.set('search', query.search.trim());
-    if (query.tag) params.set('tag', query.tag);
-    if (query.tagLocale) params.set('tagLocale', query.tagLocale);
-    if (query.sort) params.set('sort', query.sort);
     const value = await catalogRequest(
       this.fetch,
-      'packages?' + params,
+      marketPath(query),
       signal,
       undefined,
       this.scope,
       true,
     );
-    if (
-      !Array.isArray(value.items) ||
-      value.items.length > query.pageSize ||
-      value.items.some(
-        (pack: SkillPackage) =>
-          !pack ||
-          !['plugin', 'skill'].includes(pack.kind) ||
-          (query.kind && pack.kind !== query.kind),
-      ) ||
-      typeof value.total !== 'number' ||
-      !Number.isSafeInteger(value.total) ||
-      value.total < 0
-    )
-      throw new Error('invalid');
-    const total = value.total as number;
+    const page = readMarketPage(query, value);
+    const { total } = page;
     const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
     if (query.page > totalPages) {
       const result = await this.#packagesPage(
@@ -1540,14 +1568,11 @@ export class DesktopCatalog {
       );
       return { ...result, requestedPage: query.page };
     }
-    const packages = value.items as SkillPackage[];
     return {
-      packages,
+      ...page,
       summaries: new Map<string, SkillVersion>(),
-      total,
       query,
       requestedPage: query.page,
-      tagOptions: readResourceTagOptions(value.tagOptions),
     } satisfies MarketPage;
   }
 

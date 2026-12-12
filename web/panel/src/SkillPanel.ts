@@ -1,11 +1,13 @@
+import { CategoryStrip } from '../../shared/src/category-strip';
 import { pickResourceText } from '../../shared/src/locale';
-import {
-  readResourceTagOptions,
-  type ResourceTagOptions,
-} from '../../shared/src/resource-metadata';
+import { type ResourceTagOptions } from '../../shared/src/resource-metadata';
 import type { NativePluginBundle } from './resources';
 import {
   marketAuthor,
+  marketCategories,
+  categoryLabel,
+  type CategoryOption,
+  type MarketCategory,
   marketDepartment,
   marketSummary,
   marketTitle,
@@ -39,6 +41,8 @@ import {
   defaultMarketPageSize,
   isCatalogAccessError,
   marketQueryKey,
+  marketPath,
+  readMarketPage,
   marketVersionId,
   needsNativeIdentity,
   nativeIndex,
@@ -126,6 +130,8 @@ export class SkillPanel {
   #hostBusy = false;
   #search = '';
   #activeTag = '';
+  #activeCategory = '';
+  #categoryOptions?: CategoryOption[];
   #tagOptions?: ResourceTagOptions;
   #gridResize?: ResizeObserver;
   #kindFilter: 'all' | 'plugin' | 'skill' = 'all';
@@ -261,6 +267,7 @@ export class SkillPanel {
   }
   pause() {
     this.#paused = true;
+    this.#categories?.close();
     this.#mineVersionRead?.abort();
     if (!this.#confirmation) this.#dismissNotice();
     this.#detailRequest++;
@@ -282,6 +289,7 @@ export class SkillPanel {
     else void this.desktop?.refresh(undefined, this.#marketQuery(), false);
   }
   dispose() {
+    this.#categories?.dispose();
     this.#gridResize?.disconnect();
     this.#mineVersionRead?.abort();
     this.root.removeEventListener('scroll', this.#trackScroll, true);
@@ -333,6 +341,7 @@ export class SkillPanel {
       pageSize: this.#pageSize,
       kind: this.#kindFilter === 'all' ? undefined : this.#kindFilter,
       search: this.#search,
+      category: this.#activeCategory || undefined,
       tag: this.#activeTag || undefined,
       tagLocale: this.#activeTag ? (this.#zh ? 'zh-CN' : 'en') : undefined,
       sort: this.#sort,
@@ -400,6 +409,8 @@ export class SkillPanel {
     this.#desktopView = view;
     const page = this.mine ? undefined : desktop.pageFor(this.#marketQuery());
     this.#tagOptions = page?.tagOptions;
+    if (page || !snapshot || desktop.stale)
+      this.#categoryOptions = page?.categoryOptions;
     if (this.mine) {
       const listing = snapshot?.market[this.kind];
       this.#packages = listing?.packages ?? [];
@@ -1276,37 +1287,13 @@ export class SkillPanel {
         this.#installationSnapshot(value);
       } else {
         const query = this.#marketQuery();
-        const params = new URLSearchParams({
-          limit: String(query.pageSize),
-          page: String(query.page),
-        });
-        if (query.kind) params.set('kind', query.kind);
-        if (query.search.trim()) params.set('search', query.search.trim());
-        if (query.tag) params.set('tag', query.tag);
-        if (query.tagLocale) params.set('tagLocale', query.tagLocale);
-        if (query.sort) params.set('sort', query.sort);
-        const value = await this.#request('packages?' + params);
-        if (
-          !Array.isArray(value.items) ||
-          value.items.length > query.pageSize ||
-          value.items.some(
-            (p: Package) =>
-              !p ||
-              !['plugin', 'skill'].includes(p.kind) ||
-              (query.kind && p.kind !== query.kind),
-          ) ||
-          typeof value.total !== 'number' ||
-          !Number.isSafeInteger(value.total) ||
-          value.total < 0
-        )
-          throw new Error('invalid');
+        const value = await this.#request(marketPath(query));
         if (epoch !== this.#epoch) return;
-        const packages = value.items as Package[];
-        if (new Set(packages.map((p) => p.id)).size !== packages.length)
-          throw new Error('invalid');
-        this.#packages = packages;
-        this.#total = value.total;
-        this.#tagOptions = readResourceTagOptions(value.tagOptions);
+        const page = readMarketPage(query, value);
+        this.#packages = page.packages;
+        this.#total = page.total;
+        this.#tagOptions = page.tagOptions;
+        this.#categoryOptions = page.categoryOptions;
         const totalPages = Math.max(1, Math.ceil(this.#total / this.#pageSize));
         if (this.#page > totalPages) {
           this.#page = totalPages;
@@ -1808,7 +1795,7 @@ export class SkillPanel {
 
   #sortOptions(): [MarketSort, string][] {
     const options: [MarketSort, string][] = [
-      ['', this.#text('热门（点赞、下载）', 'Popular (likes, downloads)')],
+      ['', this.#text('热门（下载、点赞）', 'Popular (downloads, likes)')],
       ['publishedAt', this.#text('最新发布', 'Newest')],
       ['installationCount', this.#text('安装最多', 'Most installed')],
       ['starCount', this.#text('点赞最多', 'Most liked')],
@@ -2076,6 +2063,7 @@ export class SkillPanel {
         this.#total + ' resources',
       );
     this.#syncMarketMenus();
+    this.#syncCategories(this.#chromeEl);
     this.#syncTagFilter(this.#chromeEl.querySelector('.market-summary')!);
     this.#chromeEl.querySelector('.market-update-all')?.remove();
     const refresh = this.#chromeEl.querySelector<HTMLButtonElement>(
@@ -2123,6 +2111,7 @@ export class SkillPanel {
         }
         if (this.#kindFilter === value) return;
         this.#kindFilter = value;
+        this.#categoryOptions = undefined;
         this.#tagOptions = undefined;
         this.#page = 1;
         if (value !== 'all') this.kind = value;
@@ -2157,9 +2146,32 @@ export class SkillPanel {
     summary.append(count);
     this.#syncTagFilter(summary);
     chrome.append(this.#searchControl(), toolbar, summary);
+    this.#syncCategories(chrome);
     this.#chromeEl = chrome;
     this.#marketCountEl = count;
     this.root.append(chrome);
+  }
+
+  #changeCategory(id: string) {
+    if (this.#activeCategory === id || this.#kindNavigationBlocked) return;
+    this.#activeCategory = id;
+    this.#tagOptions = undefined;
+    this.#changeTag('', false);
+  }
+
+  #categories?: CategoryStrip;
+  #syncCategories(chrome: HTMLElement) {
+    if (this.mine) return;
+    if (!this.#categories) {
+      this.#categories = new CategoryStrip((id) => this.#changeCategory(id));
+      chrome.querySelector('.market-summary')!.before(this.#categories.root);
+    }
+    this.#categories.update(
+      this.#categoryOptions ?? [],
+      this.#activeCategory,
+      this.#zh ? 'zh-CN' : 'en',
+      this.#kindNavigationBlocked,
+    );
   }
 
   #pageSizeControl() {
@@ -2851,6 +2863,7 @@ export class SkillPanel {
     icon: ResourceIconOptions,
     description: string,
     tags: string[],
+    categories: MarketCategory[] = [],
   ) {
     card.append(
       resourceHeading(
@@ -2864,8 +2877,25 @@ export class SkillPanel {
     );
     if (description)
       card.append(element('p', description, 'resource-description'));
-    if (tags.length) {
+    if (tags.length || categories.length) {
       const chips = element('div', undefined, 'resource-tags');
+      for (const item of categories) {
+        const name = categoryLabel(item, this.#zh ? 'zh-CN' : 'en');
+        const button = element(
+          'button',
+          name,
+          'resource-tag resource-category',
+        );
+        button.type = 'button';
+        button.title = this.#text('分类 · ', 'Category · ') + name;
+        button.onclick = () =>
+          this.#changeCategory(this.#activeCategory === item.id ? '' : item.id);
+        button.setAttribute(
+          'aria-pressed',
+          String(item.id === this.#activeCategory),
+        );
+        chips.append(button);
+      }
       for (const tag of tags.slice(0, 5)) {
         const button = element('button', tag, 'resource-tag');
         button.type = 'button';
@@ -3795,6 +3825,19 @@ export class SkillPanel {
         ),
         element('p', summary, 'resource-detail-summary'),
       );
+    const categories = marketCategories(pack);
+    if (categories.length) {
+      const names = categories.map((item) =>
+        categoryLabel(item, this.#zh ? 'zh-CN' : 'en'),
+      );
+      main.append(
+        element(
+          'p',
+          this.#text('功能分类 · ', 'Categories · ') + names.join(' · '),
+          'resource-detail-summary',
+        ),
+      );
+    }
     const labels = this.#resourceTags(pack, defaultVersion);
     if (labels.length) {
       const tags = element('div', undefined, 'resource-detail-tags');
@@ -5119,6 +5162,8 @@ export class SkillPanel {
       while (this.#chromeEl!.nextSibling) this.#chromeEl!.nextSibling.remove();
       this.#syncResourceChrome();
     } else {
+      this.#categories?.dispose();
+      this.#categories = undefined;
       this.root.replaceChildren();
       this.#chromeEl = undefined;
       this.#marketCountEl = undefined;
@@ -5602,6 +5647,7 @@ export class SkillPanel {
               locale,
             ),
             tags,
+            marketCategories(pack),
           );
           this.#pluginFailure(feedback, row, pack.id, pack);
           if (
@@ -5669,7 +5715,8 @@ export class SkillPanel {
         this.root.append(
           element(
             'p',
-            this.#activeTag ||
+            this.#activeCategory ||
+              this.#activeTag ||
               queryLower ||
               (this.mine && this.#mineStatusFilter !== 'all')
               ? this.#text('没有符合条件的资源。', 'No matching resources.')

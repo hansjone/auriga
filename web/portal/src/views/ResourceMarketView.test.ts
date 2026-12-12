@@ -192,3 +192,67 @@ it('shows the selected published plugin version permissions, including empty dec
   expect(detail.text()).not.toContain('draft_only');
   view.unmount();
 });
+
+it('uses server category order over cursor pages, narrows tag options and searches non-display aliases', async () => {
+  const previous = api.get.getMockImplementation()!;
+  const office = { id: 'office', zh: '办公', en: 'Office', icon: '' };
+  const dev = { id: 'dev', zh: '研发', en: 'Development', icon: '' };
+  const item = {
+    id: 'a',
+    name: 'Writer',
+    kind: 'skill',
+    market: {
+      tags: ['文稿'],
+      authorId: 'author',
+      starCount: 4,
+      downloadCount: 3,
+    },
+    categories: [office],
+    tagAliases: ['PPT'],
+  };
+  api.get.mockImplementation(async (path: string) => {
+    if (!path.includes('kind=skill')) return previous(path);
+    expect(path).toContain('includeCategories=true');
+    return path.includes('cursor=next')
+      ? {
+          items: [
+            {
+              ...item,
+              id: 'b',
+              name: 'Editor',
+              categories: [dev, office],
+              market: { ...item.market, tags: ['代码'], downloadCount: 4 },
+              tagAliases: [],
+            },
+          ],
+        }
+      : {
+          items: [item],
+          nextCursor: 'next',
+          categoryOptions: [
+            { ...office, count: 2 },
+            { ...dev, count: 1 },
+          ],
+        };
+  });
+  const view = setup();
+  await flushPromises();
+  expect(
+    view.findAll('.market-category-filter').map((item) => item.text()),
+  ).toEqual(['全部分类', '办公 2', '研发 1']);
+  expect(
+    view
+      .findAll('.resource-list strong')
+      .map((item) => item.text())
+      .slice(-2),
+  ).toEqual(['Editor', 'Writer']);
+  await view.get('.market-category-filter[value="dev"]').trigger('click');
+  expect(view.text()).not.toContain('Writer');
+  expect(view.text()).not.toContain('文稿');
+  await view.get('.market-category-filter[value="office"]').trigger('click');
+  await view.get('.market-filters input').setValue('PPT');
+  expect(view.text()).toContain('Writer');
+  expect(view.text()).not.toContain('Editor');
+  expect(view.text()).not.toContain('PPT');
+  view.unmount();
+});

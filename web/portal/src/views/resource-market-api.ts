@@ -66,7 +66,7 @@ export function createResourceMarketApi(client: ApiClient) {
           page(cursor) +
           '&kind=' +
           kind +
-          '&includeDownloadCount=true',
+          '&includeDownloadCount=true&includeCategories=true',
         {
           signal,
           cache: 'no-store',

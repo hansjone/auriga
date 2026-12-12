@@ -1,3 +1,4 @@
+@import '../../shared/src/category-strip.css';
 :host {
   display: flex;
   flex-direction: column;
@@ -89,6 +90,7 @@
   overflow: hidden;
 }
 /* Expanded tools must remain reachable even when the toolbar wraps. */
+.resources > section:has(.market-category-menu:not([hidden])),
 .resources > section:has(.market-dropdown-menu),
 .resources
   > section:has(
@@ -755,6 +757,11 @@ button.resource-tag {
   line-height: 14px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.card button.resource-tag.resource-category {
+  background: var(--resource-tint);
+  color: var(--resource-accent-ink);
+  font-weight: 600;
 }
 button.resource-tag:hover {
   border-color: var(--resource-line, currentColor);
