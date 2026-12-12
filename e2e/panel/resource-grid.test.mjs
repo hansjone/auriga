@@ -173,11 +173,13 @@ async function openPanel(page, count, tab = 'market', privateSkill = false) {
               tagOptions: { en: allTags, 'zh-CN': allTags },
             });
           }
-          const pack = packs.find((pack) =>
-            path.endsWith('/versions/' + pack.defaultVersionId),
+          const pack = packs.find(
+            (pack) =>
+              path.endsWith('/versions/' + pack.defaultVersionId) ||
+              path.startsWith('catalog/packages/' + pack.id + '/versions?'),
           );
-          if (pack)
-            return Response.json({
+          if (pack) {
+            const version = {
               id: pack.defaultVersionId,
               packageId: pack.id,
               kind: 'plugin',
@@ -190,13 +192,22 @@ async function openPanel(page, count, tab = 'market', privateSkill = false) {
                 name: pack.name,
                 version: pack.market.version,
                 description: pack.market.description,
+                usage: {
+                  en:
+                    '1. Open the panel\n2. Run the following command\n\n  example --input=' +
+                    'x'.repeat(120),
+                },
                 author: { displayName: pack.market.authorName },
                 plugin: {
                   packageName: '@fixture/plugin',
                   tags: pack.market.tags,
                 },
               },
-            });
+            };
+            return Response.json(
+              path.includes('/versions?') ? { items: [version] } : version,
+            );
+          }
           throw new Error('Unexpected fixture request ' + path);
         },
       };
@@ -739,6 +750,42 @@ test('narrow resource panels keep menus readable and private skill actions reach
       }),
     );
     await page.keyboard.press('Escape');
+    await page.locator('.resource-card-detail-btn').first().click();
+    const detail = page.locator('.resource-detail');
+    await page.getByRole('tab', { name: 'Overview' }).click({ timeout: 5000 });
+    await page.locator('.resource-usage-text').waitFor({ timeout: 5000 });
+    for (const width of [185, 300, 560, 920]) {
+      await resize(width, 740);
+      const metrics = await detail.evaluate((el) => {
+        const bounds = (selector) =>
+          el.querySelector(selector).getBoundingClientRect();
+        const usage = el.querySelector('.resource-usage-text');
+        const style = getComputedStyle(usage);
+        return {
+          overflow: el.scrollWidth - el.clientWidth,
+          stacked:
+            bounds('.resource-detail-side').top >=
+            bounds('.resource-detail-main').bottom,
+          gap:
+            bounds('.resource-detail-usage h3').top -
+            bounds('.resource-detail-tags').bottom,
+          leading: parseFloat(style.lineHeight) / parseFloat(style.fontSize),
+        };
+      });
+      assert.ok(
+        metrics.overflow <= 1,
+        'detail width ' + width + ': ' + JSON.stringify(metrics),
+      );
+      assert.equal(metrics.stacked, width < 920);
+      assert.ok(metrics.gap >= 24 && metrics.leading >= 1.65);
+    }
+    await resize(300, 740);
+    await page.getByRole('tab', { name: 'Versions' }).click();
+    await page.locator('.resource-version-toggle').first().click();
+    assert.ok(
+      await detail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    await page.locator('.resource-detail-back').click();
     await panel.evaluate((el) => {
       el.context = { ...el.context, locale: 'zh-CN' };
       el.showTab('mine');

@@ -22,6 +22,7 @@ import {
   refreshCwIcon,
   resourceHeading,
   resourceIcon,
+  resourceUsage,
   type ResourceIconOptions,
 } from './market-ui';
 import {
@@ -2719,6 +2720,22 @@ export class SkillPanel {
       : this.text('技能', 'Skill');
   }
 
+  private marketIcon(
+    pack: Package,
+    version: Version | undefined,
+    tags: string[],
+  ): ResourceIconOptions {
+    type Artwork = Pick<ResourceIconOptions, 'category' | 'icon'>;
+    const market = pack.market as Artwork | undefined;
+    const manifest = version?.manifest as Artwork | undefined;
+    return {
+      id: pack.id,
+      category: market?.category ?? manifest?.category,
+      icon: market?.icon ?? manifest?.icon,
+      tags,
+    };
+  }
+
   private resourceTags(pack?: Package, version?: Version) {
     const manifest = version?.manifest;
     const metadata =
@@ -3149,43 +3166,49 @@ export class SkillPanel {
     const main = element('div', undefined, 'resource-detail-hero-main');
     const copy = element('div', undefined, 'resource-detail-hero-copy');
     const meta = element('div', undefined, 'resource-detail-hero-meta');
-    meta.append(
-      element('span', this.packLabel(pack), 'resource-kind'),
+    const heading = element('div', undefined, 'resource-detail-heading');
+    heading.append(
+      element('h2', title, 'resource-detail-title'),
       element(
         'span',
         defaultVersion?.version ?? pack.market?.version ?? '—',
         'resource-detail-version',
       ),
     );
-    copy.append(element('h2', title, 'resource-detail-title'), meta);
+    copy.append(heading, meta);
+    meta.append(element('span', this.packLabel(pack), 'resource-kind'));
     if (pack.market) {
-      const stats = element('div', undefined, 'resource-detail-stats');
       const installs = element('span', undefined, 'resource-stat');
       installs.title = this.text('安装数', 'Installations');
       installs.append(
         lucideIcon('download', 14),
         document.createTextNode(String(pack.market.installationCount)),
       );
-      const likes = element('span', undefined, 'resource-stat');
-      likes.title = this.text('点赞数', 'Likes');
-      likes.append(
-        lucideIcon('heart', 14, { filled: pack.market.starred }),
-        document.createTextNode(String(pack.market.starCount)),
-      );
-      stats.append(installs, likes);
-      copy.append(stats);
+      meta.append(installs, this.starButton(pack));
     }
-    main.append(resourceIcon(kind, 'resource-icon resource-detail-icon'), copy);
-    const actions = element('div', undefined, 'resource-detail-actions');
+    main.append(
+      resourceIcon(kind, 'resource-icon resource-detail-icon', {
+        ...this.marketIcon(
+          pack,
+          defaultVersion,
+          this.resourceTags(pack, defaultVersion),
+        ),
+        name: title,
+      }),
+      copy,
+    );
     const primary = this.#marketPrimaryButton(
       pack,
       installed,
       defaultVersion ?? this.summaries.get(pack.id),
       { emphasize: true },
     );
-    if (primary) actions.append(primary);
-    if (pack.market) actions.append(this.starButton(pack));
-    hero.append(main, actions);
+    hero.append(main);
+    if (primary) {
+      const actions = element('div', undefined, 'resource-detail-actions');
+      actions.append(primary);
+      hero.append(actions);
+    }
     const progress =
       kind === 'plugin'
         ? this.progressSlot(pack.id)
@@ -3673,25 +3696,17 @@ export class SkillPanel {
   ) {
     const tabs = element('div', undefined, 'resource-detail-tabs');
     tabs.setAttribute('role', 'tablist');
-    const items: ReadonlyArray<
-      readonly ['status' | 'overview' | 'versions', string, string]
-    > = showStatusTab
-      ? [
-          ['status', '状态', 'Status'],
-          ['overview', '概览', 'Overview'],
-          ['versions', '版本记录', 'Versions'],
-        ]
-      : [
-          ['overview', '概览', 'Overview'],
-          ['versions', '版本记录', 'Versions'],
-        ];
+    const items = [
+      ['status', '状态', 'Status'],
+      ['overview', '概览', 'Overview'],
+      ['versions', '版本记录', 'Versions'],
+    ] as const;
     for (const [id, zh, en] of items) {
-      const tab = document.createElement('button');
+      if (id === 'status' && !showStatusTab) continue;
+      const tab = element('button', this.text(zh, en), 'resource-detail-tab');
       tab.type = 'button';
-      tab.className = 'resource-detail-tab';
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(this.detailTab === id));
-      tab.textContent = this.text(zh, en);
       tab.onclick = () => {
         if (this.detailTab === id) return;
         this.dismissNotice();
@@ -3717,7 +3732,22 @@ export class SkillPanel {
     main.setAttribute('aria-label', this.text('资源介绍', 'Resource overview'));
     const installedRow = this.installation(pack.id);
     this.pluginFailure(main, installedRow, pack.id);
-    if (summary) main.append(element('p', summary, 'resource-detail-summary'));
+    if (summary)
+      main.append(
+        element(
+          'h3',
+          this.text('资源介绍', 'Description'),
+          'resource-detail-section-title',
+        ),
+        element('p', summary, 'resource-detail-summary'),
+      );
+    const labels = this.resourceTags(pack, defaultVersion);
+    if (labels.length) {
+      const tags = element('div', undefined, 'resource-detail-tags');
+      for (const tag of labels)
+        tags.append(element('span', tag, 'resource-tag'));
+      main.append(tags);
+    }
     if (
       defaultVersion &&
       installedRow &&
@@ -3789,13 +3819,6 @@ export class SkillPanel {
       }
       main.append(upgradeBox);
     }
-    const labels = this.resourceTags(pack, defaultVersion);
-    if (labels.length) {
-      const tags = element('div', undefined, 'resource-detail-tags');
-      for (const tag of labels)
-        tags.append(element('span', tag, 'resource-tag'));
-      main.append(tags);
-    }
     const manifest =
       this.versions.find((v) => v.id === defaultVersion?.id)?.manifest ??
       defaultVersion?.manifest;
@@ -3813,7 +3836,7 @@ export class SkillPanel {
           this.text('使用说明', 'Usage instructions'),
           'resource-detail-section-title',
         ),
-        element('p', usage, 'resource-usage-text'),
+        resourceUsage(usage),
       );
       main.append(section);
     }
@@ -3834,11 +3857,14 @@ export class SkillPanel {
       main.append(capabilities);
     }
     const side = element('aside', undefined, 'resource-detail-side');
-    side.setAttribute(
-      'aria-label',
-      this.text('资源信息', 'Resource information'),
-    );
-    side.append(this.detailInfo(pack, defaultVersion));
+    const infoTitle = this.text('资源信息', 'Resource information');
+    side.setAttribute('aria-label', infoTitle);
+    const info = this.detailInfo(pack, defaultVersion);
+    if (info.childElementCount)
+      side.append(
+        element('h3', infoTitle, 'resource-detail-section-title'),
+        info,
+      );
     const identity = element('details', undefined, 'resource-origin');
     identity.append(
       element(
@@ -3870,8 +3896,7 @@ export class SkillPanel {
       if (value == null || value === '') return;
       list.append(element('dt', label));
       const dd = element('dd');
-      if (typeof value === 'string') dd.textContent = value;
-      else dd.append(value);
+      dd.append(value);
       list.append(dd);
     };
     const author =
@@ -3879,20 +3904,11 @@ export class SkillPanel {
       defaultVersion?.authorName ||
       defaultVersion?.manifest.author?.displayName;
     add(this.text('作者', 'Author'), author);
-    if (pack.market?.authorId)
-      add(
-        this.text('作者账号', 'Author account'),
-        element('span', pack.market.authorId, 'resource-mono'),
-      );
     const department =
       (pack.market && marketDepartment(pack.market)) ||
       defaultVersion?.authorDepartment;
-    if (department) {
-      list.append(element('dt', this.text('部门', 'Department')));
-      const dd = element('dd');
-      dd.append(this.departmentNode(department));
-      list.append(dd);
-    }
+    if (department)
+      add(this.text('部门', 'Department'), this.departmentNode(department));
     add(
       this.text('发布时间', 'Published'),
       this.formatTime(pack.market?.publishedAt) ||
@@ -3954,8 +3970,11 @@ export class SkillPanel {
       const head = element('div', undefined, 'resource-version-row-head');
       const identity = element('div', undefined, 'resource-version-row-id');
       identity.append(element('strong', version.version));
-      if (latest && version.version === latest)
-        identity.append(this.badge(this.text('最新', 'Latest')));
+      if (latest && version.version === latest) {
+        const latestBadge = this.badge(this.text('最新', 'Latest'));
+        latestBadge.classList.add('resource-version-latest');
+        identity.append(latestBadge);
+      }
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
       if (installed?.resource.identity.versionId === version.id)
@@ -3972,6 +3991,7 @@ export class SkillPanel {
         },
       );
       toggle.className = 'resource-version-toggle';
+      toggle.setAttribute('aria-expanded', String(expanded));
       // Plugin lifecycle follows native observation: not_installed can reinstall
       // even if a stale selection row still points at this versionId.
       const retry =
@@ -5519,18 +5539,6 @@ export class SkillPanel {
             event.preventDefault();
             openDetails();
           };
-          const packMarket = pack.market as
-            | (typeof pack.market & {
-                icon?: string;
-                category?: string;
-              })
-            | undefined;
-          const versionManifest = version?.manifest as
-            | (Record<string, unknown> & {
-                icon?: string;
-                category?: string;
-              })
-            | undefined;
           const lifecycle =
             pack.enabled && pack.defaultVersionId
               ? 'published'
@@ -5561,12 +5569,7 @@ export class SkillPanel {
             this.packLabel(pack),
             shownVersion,
             statuses,
-            {
-              id: pack.id,
-              category: packMarket?.category ?? versionManifest?.category,
-              icon: packMarket?.icon ?? versionManifest?.icon,
-              tags,
-            },
+            this.marketIcon(pack, version, tags),
             marketSummary(
               {
                 market: pack.market,

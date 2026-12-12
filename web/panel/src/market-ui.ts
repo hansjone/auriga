@@ -271,6 +271,26 @@ export function resourceIcon(
   return icon;
 }
 
+// Keep the original plain text, including line endings, when aligning steps.
+export function resourceUsage(text: string) {
+  const body = element('div', undefined, 'resource-usage-text');
+  for (const line of text.split(/(?<=\n)/)) {
+    const prefix = line.match(
+      /^(?:\d{1,3}(?:[.)][ \t]+|[、）])|[-*•][ \t]+)(?=\S)/,
+    )?.[0];
+    if (!prefix) body.append(line);
+    else {
+      const step = element('div');
+      step.append(
+        element('span', prefix),
+        element('span', line.slice(prefix.length)),
+      );
+      body.append(step);
+    }
+  }
+  return body;
+}
+
 export function resourceHeading(
   name: string,
   kind: 'plugin' | 'skill',
