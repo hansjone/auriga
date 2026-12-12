@@ -79,6 +79,11 @@ class NetworkAuthorityTest {
   void setup() {
     JdbcTemplate jdbc =
         new JdbcTemplate(dataSource) {
+          @Override
+          public void execute(String sql) {
+            assertTrue(sql.startsWith("SET LOCAL statement_timeout="));
+          }
+
           @SuppressWarnings("unchecked")
           @Override
           public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
@@ -109,6 +114,8 @@ class NetworkAuthorityTest {
                 throw new AssertionError(e);
               }
             }
+            if (sql.contains("AND n.node IN ("))
+              return (List<T>) List.of(new NodeReference("1", "1"));
             if (sql.contains("SET next_node")) {
               String value = next.toString();
               next = next.add(BigInteger.ONE);
@@ -408,6 +415,59 @@ class NetworkAuthorityTest {
         });
   }
 
+  @Test
+  @SuppressWarnings("unchecked")
+  void revokedPlacementDoesNotPoisonDeviceBatch() {
+    business(
+        () -> {
+          register();
+          var host = UUID.randomUUID();
+          var lease =
+              new SystemNetwork.Lease(
+                  new Node(
+                      "1",
+                      "42",
+                      UUID.randomUUID().toString(),
+                      UUID.randomUUID().toString(),
+                      false,
+                      true),
+                  UUID.randomUUID(),
+                  UUID.randomUUID(),
+                  UUID.randomUUID(),
+                  1,
+                  1,
+                  clock.instant().plusSeconds(300),
+                  true,
+                  host,
+                  "");
+          var workspace = mock(auriga.workspace.api.SharedDshAuthority.class);
+          var provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+          when(provider.getIfAvailable()).thenReturn(workspace);
+          var systems = spy(new SystemNetwork(store, null, provider, clock));
+          doReturn(lease).when(systems).find(null);
+          doReturn(lease).when(systems).find("42");
+          org.springframework.test.util.ReflectionTestUtils.setField(network, "systems", systems);
+          var revoked =
+              new AurigaException(
+                  auriga.common.error.ErrorCode.of(
+                      "shared.revoked", 403, io.grpc.Status.Code.PERMISSION_DENIED));
+          doThrow(revoked).when(workspace).resolveNetwork(any(), any(), any(), eq(host));
+          service("svc:ai-gateway");
+          var healthy = new NodeReference("1", "1");
+          var retired = new NodeReference("1", "42");
+          for (int i = 0; i < 4; i++) {
+            assertEquals(
+                Map.of(healthy, true, retired, false),
+                network.activeBatch(List.of(healthy, retired)));
+            clock.advance(45);
+          }
+          doThrow(new AurigaException(auriga.common.error.CommonErrors.UNAVAILABLE))
+              .when(workspace)
+              .resolveNetwork(any(), any(), any(), eq(host));
+          assertThrows(AurigaException.class, () -> network.activeBatch(List.of(healthy, retired)));
+        });
+  }
+
   private SystemNetwork.Lease systemLease;
 
   @Test
@@ -427,7 +487,9 @@ class NetworkAuthorityTest {
                   1,
                   1,
                   clock.instant().plusSeconds(300),
-                  false);
+                  false,
+                  device,
+                  "");
           when(systems.access(eq("service"), anyBoolean())).thenAnswer(i -> systemLease);
           when(systems.find("42")).thenAnswer(i -> systemLease);
           when(systems.usable(any()))
@@ -443,7 +505,9 @@ class NetworkAuthorityTest {
                   1,
                   1,
                   systemLease.until(),
-                  true);
+                  true,
+                  device,
+                  "");
           var ticket = network.prepare("service", "42", "server-a");
           var old = network.prepare("service", "42", "server-a").ticket();
           assertEquals(systemLease.until(), ticket.connectionExpiresAt());
@@ -464,7 +528,9 @@ class NetworkAuthorityTest {
                   2,
                   1,
                   systemLease.until(),
-                  true);
+                  true,
+                  device,
+                  "");
           forbidden(() -> network.redeem(old, "42", endpoint, "server-a", binding(old)));
           verify(devices, never()).credential(anyString(), anyString(), eq(endpoint));
         });

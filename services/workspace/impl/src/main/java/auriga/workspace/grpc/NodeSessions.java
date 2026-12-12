@@ -144,7 +144,8 @@ public final class NodeSessions implements AutoCloseable {
                             sharedRuntime.acquireSystemNetworkLease(
                                 session.node,
                                 request.getBinding(),
-                                request.getDirectoryProfileMap()))
+                                request.getDirectoryProfileMap(),
+                                request.getConfirmBootstrap()))
                     .get();
             output.onNext(
                 ReserveSystemNetworkAddressResponse.newBuilder()
@@ -156,6 +157,7 @@ public final class NodeSessions implements AutoCloseable {
                     .setRuntimeSession(lease.session().toString())
                     .setPlatformOrigin(lease.origin())
                     .setExpiresAt(lease.expiresAt())
+                    .setBootstrapId(lease.bootstrapId())
                     .build());
             output.onCompleted();
             return;

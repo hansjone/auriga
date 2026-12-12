@@ -433,10 +433,19 @@ public final class TokenService
   }
 
   String systemNetwork(
-      UUID tenant, UUID subject, UUID endpoint, long epoch, long revision, Instant until) {
+      UUID tenant,
+      UUID subject,
+      UUID endpoint,
+      UUID host,
+      String bootstrap,
+      long epoch,
+      long revision,
+      Instant until) {
     var claims = base(tenant, subject.toString(), "auriga", "service_account", "service");
     claims.put("scope", "auriga.system.network");
     claims.put("systemEndpoint", endpoint.toString());
+    claims.put("systemHost", host.toString());
+    if (!bootstrap.isEmpty()) claims.put("systemBootstrap", bootstrap);
     claims.put("placementEpoch", epoch);
     claims.put("placementRevision", revision);
     claims.put("exp", until.getEpochSecond());

@@ -1,3 +1,4 @@
+import { pendingSystemInitialization } from '../system-initialization.js';
 /* global structuredClone */
 import { randomBytes, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -322,7 +323,10 @@ export async function loadConnectionLedger(handle, registration) {
       throw invalid();
     state = checkState(value, value.identity);
     if (state.identityConflict) throw invalid();
-  } else if (registration.created !== true)
+  } else if (
+    registration.created !== true &&
+    !pendingSystemInitialization(registration)
+  )
     throw diagnosticReason(invalid(), 'ledger_missing');
   return {
     get state() {
@@ -343,7 +347,8 @@ export async function loadConnectionLedger(handle, registration) {
         consumed ||
         state ||
         loaded !== undefined ||
-        registration.created !== true ||
+        (registration.created !== true &&
+          !pendingSystemInitialization(registration)) ||
         !identityValid(identity)
       )
         throw invalid();

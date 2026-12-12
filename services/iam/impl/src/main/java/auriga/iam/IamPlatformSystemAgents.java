@@ -177,7 +177,7 @@ final class IamPlatformSystemAgents implements PlatformSystemAgents {
 
   @Override
   public java.util.function.Supplier<NetworkLease> acquireNetworkLease(
-      SharedDshBinding binding, java.util.Map<String, String> profile) {
+      UUID host, SharedDshBinding binding, java.util.Map<String, String> profile, String confirm) {
     if (tokens == null
         || networkInstallation == null
         || binding.getEpoch() <= 0
@@ -190,18 +190,44 @@ final class IamPlatformSystemAgents implements PlatformSystemAgents {
           var agent = findInside(subject);
           var until =
               clock.instant().plusSeconds(300).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+          // A pending initialization may be replaced only before first durable commit.
+          // Its one-shot challenge is not reissued after confirmation, even on host changes.
+          if (!confirm.isEmpty()) {
+            int accepted =
+                store
+                    .networkJdbc()
+                    .update(
+                        """
+                UPDATE iam.platform_system_network_address SET bootstrap_id=NULL
+                WHERE tenant_id=? AND agent_id=? AND registered AND NOT revoked
+                    AND placement_epoch=? AND placement_revision=? AND host_node=?
+                    AND expires_at>? AND bootstrap_id::text=?
+                """,
+                        TenantContext.require(),
+                        subject,
+                        binding.getEpoch(),
+                        binding.getRevision(),
+                        host,
+                        Timestamp.from(clock.instant()),
+                        confirm);
+            if (accepted != 1) denied();
+          }
           var endpoints =
               store
                   .networkJdbc()
-                  .queryForList(
+                  .query(
                       """
         UPDATE iam.platform_system_network_address
-        SET endpoint_id=COALESCE(endpoint_id,?),placement_epoch=?,placement_revision=?,expires_at=?
+        SET endpoint_id=COALESCE(endpoint_id,?),host_node=?,
+            bootstrap_id=CASE WHEN endpoint_id IS NULL OR bootstrap_id IS NOT NULL THEN ? ELSE NULL END,
+            placement_epoch=?,placement_revision=?,expires_at=?
         WHERE tenant_id=? AND agent_id=? AND NOT revoked
           AND (placement_epoch IS NULL OR (placement_epoch,placement_revision)<=(?,?))
-        RETURNING endpoint_id
+        RETURNING endpoint_id,COALESCE(bootstrap_id::text,'')
         """,
-                      UUID.class,
+                      (rs, i) -> java.util.Map.entry(rs.getObject(1, UUID.class), rs.getString(2)),
+                      UuidV7.next(),
+                      host,
                       UuidV7.next(),
                       binding.getEpoch(),
                       binding.getRevision(),
@@ -211,7 +237,8 @@ final class IamPlatformSystemAgents implements PlatformSystemAgents {
                       binding.getEpoch(),
                       binding.getRevision());
           if (endpoints.size() != 1) denied();
-          var endpoint = endpoints.getFirst();
+          var endpoint = endpoints.getFirst().getKey();
+          var bootstrap = endpoints.getFirst().getValue();
           if (!card.isEmpty())
             store
                 .networkJdbc()
@@ -236,9 +263,22 @@ final class IamPlatformSystemAgents implements PlatformSystemAgents {
           return () -> {
             String token =
                 tokens.systemNetwork(
-                    tenant, subject, endpoint, binding.getEpoch(), binding.getRevision(), until);
+                    tenant,
+                    subject,
+                    endpoint,
+                    host,
+                    bootstrap,
+                    binding.getEpoch(),
+                    binding.getRevision(),
+                    until);
             return new NetworkLease(
-                address, endpoint, agent.runtimeSession(), origin, token, until.getEpochSecond());
+                address,
+                endpoint,
+                agent.runtimeSession(),
+                origin,
+                token,
+                until.getEpochSecond(),
+                bootstrap);
           };
         });
   }

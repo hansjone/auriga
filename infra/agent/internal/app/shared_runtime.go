@@ -202,7 +202,7 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 					}
 					return control.ReserveSystemNetworkAddress(call, requested)
 				}
-				relay.AcquireSystemNetworkLease = func(call context.Context, requested *nodev1.SharedDshBinding, profile map[string]string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+				relay.AcquireSystemNetworkLease = func(call context.Context, requested *nodev1.SharedDshBinding, profile map[string]string, confirm string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
 					hostMu.Lock()
 					matches := proto.Equal(requested, startedBindings[pool])
 					hostMu.Unlock()
@@ -213,7 +213,7 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 					if !ok {
 						return nil, fmt.Errorf("common.unavailable")
 					}
-					return control.AcquireSystemNetworkLease(call, requested, profile)
+					return control.AcquireSystemNetworkLease(call, requested, profile, confirm)
 				}
 			}
 			relay.VerifyPeer = func(call context.Context, pid int, start string) (string, error) {

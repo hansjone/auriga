@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bindSystemInitialization } from '../network/system-initialization.js';
 import { join } from 'node:path';
 import { implementation } from '../managed/file-connection.js';
 import { openConnectionRuntime } from '../network/connection-runtime.js';
@@ -98,7 +99,7 @@ export function systemNetwork(
     if (!lease || lease.expiresAt * 1000 <= Date.now()) fail('shared.expired');
     return lease;
   }
-  async function refresh() {
+  async function refresh(confirmBootstrap = '') {
     const pending = revision;
     const { preferences: card } = await preferences.load();
     // Local execution settings (workspace, model, preset and receive policy) never enter the directory.
@@ -113,7 +114,11 @@ export function systemNetwork(
     );
     const next = await bridge.call(
       'acquireSystemNetworkLease',
-      { binding, directoryProfile },
+      {
+        binding,
+        directoryProfile,
+        ...(confirmBootstrap ? { confirmBootstrap } : {}),
+      },
       signal,
     );
     signal.throwIfAborted();
@@ -134,6 +139,9 @@ export function systemNetwork(
           BigInt(next.node).toString(16) +
           '.0' ||
       !next.accessToken ||
+      (confirmBootstrap
+        ? next.bootstrapId !== ''
+        : next.bootstrapId !== '' && !uuid.test(next.bootstrapId)) ||
       !Number.isSafeInteger(next.expiresAt) ||
       next.expiresAt * 1000 <= Date.now() + 180000 ||
       !next.platformOrigin?.startsWith('https://') ||
@@ -207,6 +215,15 @@ export function systemNetwork(
       const result = await register(active);
       if (result.systemAddress !== address.systemAddress)
         fail('shared.binding_mismatch');
+      bindSystemInitialization(
+        result,
+        check(),
+        binding.tenantId,
+        async (id) => {
+          if (id !== check().bootstrapId) fail('shared.revoked');
+          await refresh(id);
+        },
+      );
       return result;
     };
     connection = await openConnectionRuntime({
@@ -254,6 +271,8 @@ export function systemNetwork(
         .catch(async () => {
           await connection?.close('unavailable');
           connection = undefined;
+          // A confirmation response may have been lost. Re-read authority, never reuse a challenge.
+          lease = undefined;
           if (!signal.aborted)
             ctx.logger?.warn?.(
               'Auriga headquarters system network unavailable',

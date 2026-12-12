@@ -1,3 +1,4 @@
+import { dedicatedNetworkPreferences } from '../../src/dedicated/host.js';
 import { registerDirectoryTool } from '../../src/network/tools/directory.js';
 import { createSystemProvider } from '../../../shell-auth/device-provider.mjs';
 import { testRoots } from '../network/trust/keyset-fixtures.js';
@@ -105,6 +106,7 @@ test('system network refuses a changed endpoint address or role, does not log cr
     endpointId: randomUUID(),
     runtimeSession,
     accessToken: 'test-credential',
+    bootstrapId: '',
     expiresAt: Math.floor(Date.now() / 1000) + 300,
     platformOrigin: 'https://platform.test',
   };
@@ -247,4 +249,33 @@ test('dedicated executor registers without device claims and checks the endpoint
   credential = { ...credential, endpoint: randomUUID() };
   await assert.rejects(prepared.submit({}, signal));
   assert.deepEqual(calls, ['/api/iam/v1/network/register']);
+});
+
+test('dedicated operator cannot save a different workspace or model; legacy values do not block supported edits', async () => {
+  const saved = {
+    revision: 'old',
+    preferences: {
+      workspace: 'foreign',
+      model: 'unsupported',
+      preset: 'original',
+    },
+  };
+  const store = { load: async () => saved, save: async (input) => input };
+  for (const key of ['workspace', 'model']) {
+    await assert.rejects(
+      dedicatedNetworkPreferences(store, {
+        revision: 'old',
+        preferences: { workspace: '', model: '', [key]: 'foreign' },
+      }),
+      { code: 'common.validation_failed' },
+    );
+  }
+  const view = await dedicatedNetworkPreferences(store, {});
+  assert.deepEqual(view.preferences, {
+    workspace: '',
+    model: '',
+    preset: 'original',
+  });
+  view.preferences.preset = 'new';
+  assert.deepEqual(await dedicatedNetworkPreferences(store, view), view);
 });

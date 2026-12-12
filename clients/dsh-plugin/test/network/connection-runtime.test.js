@@ -4,8 +4,9 @@ import {
   logDirectory,
 } from '../../src/observability/index.js';
 import { test } from 'node:test';
+import { bindSystemInitialization } from '../../src/network/system-initialization.js';
 import assert from 'node:assert/strict';
-import { sign, generateKeyPairSync, createHash } from 'node:crypto';
+import { randomUUID, sign, generateKeyPairSync, createHash } from 'node:crypto';
 import tls from 'node:tls';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -111,6 +112,19 @@ async function fixture(t, extra = {}) {
       signal.throwIfAborted();
       events.push('register');
       await extra.register?.();
+      if (extra.systemBootstrap)
+        bindSystemInitialization(
+          Object.freeze(registration),
+          {
+            role: 'headquarters',
+            realm: registration.realm,
+            node: registration.node,
+            endpointId: registration.device,
+            bootstrapId: extra.systemBootstrap.id,
+          },
+          registration.tenant,
+          extra.systemBootstrap.confirm,
+        );
       return registration;
     },
     async refresh(trust, signal) {
@@ -1844,6 +1858,98 @@ test('C1 response delivered to live C2 cannot complete its new nonce/request han
   await starting;
   assert.equal(f.runtime.status.connected, true);
 });
+test('dedicated pending registration recovers after lost response and first commit failure, confirms only after C1 stops', async (t) => {
+  const lost = await fixture(t, {
+    register() {
+      throw Error('register response lost');
+    },
+  });
+  await assert.rejects(lost.runtime.start(), /response lost/);
+  await lost.runtime.close();
+  let confirmations = 0;
+  let full = true;
+  const failure = await fixture(t, {
+    registration: { created: false },
+    systemBootstrap: {
+      id: randomUUID(),
+      confirm: async () => {
+        confirmations++;
+      },
+    },
+    commit: async () => {
+      if (full) throw Error('disk full');
+    },
+  });
+  await assert.rejects(failure.runtime.start());
+  assert.equal(failure.ledger.snapshot(), undefined);
+  assert.equal(confirmations, 0);
+  await failure.runtime.close();
+  full = false;
+  const id = randomUUID();
+  const next = await fixture(t, {
+    ledger: failure.ledger,
+    registration: { created: false },
+    systemBootstrap: {
+      id,
+      confirm: async (challenge) => {
+        assert.equal(challenge, id);
+        assert.equal(next.runtime.status.connected, false);
+        assert.equal(next.ledger.snapshot().identity.nodeIncarnation, 'inc-1');
+        assert.equal(next.events.at(-1), 'stop-1');
+        confirmations++;
+      },
+    },
+  });
+  await next.runtime.start();
+  assert.equal(confirmations, 1);
+  assert.equal(next.runtime.status.connected, true);
+  assert.equal(next.connections.length, 2);
+});
+test('dedicated stale challenge cannot open business or reset a complete ledger, confirmed systems cannot recreate missing state', async (t) => {
+  const failed = await fixture(t, {
+    registration: { created: false },
+    systemBootstrap: {
+      id: randomUUID(),
+      confirm: async () => {
+        throw Error('stale challenge');
+      },
+    },
+  });
+  await assert.rejects(failed.runtime.start(), /stale challenge/);
+  assert.equal(failed.runtime.status.connected, false);
+  assert.equal(failed.connections.length, 1);
+  await failed.runtime.close();
+  const before = failed.ledger.snapshot();
+  let confirmed = false;
+  const next = await fixture(t, {
+    registration: { created: false },
+    ledger: failed.ledger,
+    systemBootstrap: {
+      id: randomUUID(),
+      confirm: async () => {
+        assert.deepEqual(failed.ledger.snapshot(), before);
+        confirmed = true;
+      },
+    },
+  });
+  await next.runtime.start();
+  assert.equal(confirmed, true);
+  assert.equal(next.connections.length, 1);
+  await next.runtime.close();
+  for (const systemBootstrap of [
+    undefined,
+    { id: '', confirm: async () => assert.fail() },
+  ]) {
+    const untrusted = await fixture(t, {
+      registration: { created: false, bootstrapId: randomUUID() },
+      systemBootstrap,
+    });
+    await assert.rejects(untrusted.runtime.start(), /ledger/);
+    assert.equal(untrusted.connections.length, 0);
+    assert.equal(untrusted.ledger.snapshot(), undefined);
+  }
+});
+
 test('uncertain register response never reuses created and missing ledger is denied on retry', async (t) => {
   const first = await fixture(t, {
     register: () => {

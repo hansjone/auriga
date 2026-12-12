@@ -129,6 +129,8 @@ message ReserveSystemNetworkAddressRequest {
   bool acquire_lease = 2;
   // Display fields only, validated by IAM. No routing or identity input.
   map<string,string> directory_profile = 3;
+  // Acknowledge only after verified READY and durable first ledger. Single-use, host-bound.
+  string confirm_bootstrap = 4;
 }
 
 message ReserveSystemNetworkAddressResponse {
@@ -141,4 +143,6 @@ message ReserveSystemNetworkAddressResponse {
   string runtime_session = 6;
   string platform_origin = 7;
   int64 expires_at = 8;
+  // Present until the host confirms its first durable ledger. Never log.
+  string bootstrap_id = 9;
 }

@@ -41,7 +41,9 @@ final class SystemNetwork {
       long epoch,
       long revision,
       Instant until,
-      boolean registered) {
+      boolean registered,
+      UUID host,
+      String bootstrap) {
     DeviceAccessAuthority.Identity transport() {
       return new DeviceAccessAuthority.Identity(
           TenantContext.require().toString(), node.account(), node.device(), until);
@@ -52,7 +54,9 @@ final class SystemNetwork {
     }
 
     boolean matches(ObjectNode evidence) {
-      return evidence.path("placementEpoch").asLong() == epoch
+      return host.toString().equals(evidence.path("systemHost").asString(""))
+          && bootstrap.equals(evidence.path("systemBootstrap").asString(""))
+          && evidence.path("placementEpoch").asLong() == epoch
           && evidence.path("placementRevision").asLong() == revision;
     }
 
@@ -76,7 +80,7 @@ final class SystemNetwork {
             .query(
                 """
        SELECT r.realm::text,n.node::text,a.id::text,n.endpoint_id::text,n.revoked,
-              a.runtime_session,a.placement_id,a.instance_id,n.placement_epoch,n.placement_revision,n.expires_at,n.registered
+              a.runtime_session,a.placement_id,a.instance_id,n.placement_epoch,n.placement_revision,n.expires_at,n.registered,n.host_node,COALESCE(n.bootstrap_id::text,'')
        """
                     + SYSTEM
                     + (node == null ? "" : " AND n.node=?"),
@@ -95,7 +99,9 @@ final class SystemNetwork {
                         rs.getLong(9),
                         rs.getLong(10),
                         rs.getTimestamp(11).toInstant(),
-                        rs.getBoolean(12)),
+                        rs.getBoolean(12),
+                        rs.getObject(13, UUID.class),
+                        rs.getString(14)),
                 node == null
                     ? new Object[] {TenantContext.require()}
                     : new Object[] {TenantContext.require(), new BigDecimal(node)});
@@ -156,9 +162,20 @@ final class SystemNetwork {
     if (lease == null || !lease.current(clock)) return false;
     var authority = workspace.getIfAvailable();
     if (authority == null) return false;
-    var state =
-        authority.resolve(
-            UUID.fromString(lease.node().account()), lease.placement(), lease.runtime());
+    SharedDshAuthority.Placement state;
+    try {
+      state =
+          authority.resolveNetwork(
+              UUID.fromString(lease.node().account()),
+              lease.placement(),
+              lease.runtime(),
+              lease.host());
+    } catch (auriga.common.error.AurigaException error) {
+      if (java.util.Set.of(
+              "shared.revoked", "shared.binding_mismatch", "common.not_found", "common.forbidden")
+          .contains(error.errorCode().code())) return false;
+      throw error;
+    }
     if (state == null || !"ready".equals(state.state())) return false;
     var b = state.binding();
     return b.getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED

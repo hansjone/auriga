@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Session) ReserveSystemNetworkAddress(ctx context.Context, b *nodev1.SharedDshBinding) (string, string, error) {
-	out, err := s.systemNetwork(ctx, b, false, nil)
+	out, err := s.systemNetwork(ctx, b, false, nil, "")
 	if err != nil {
 		return "", "", err
 	}
@@ -23,11 +23,11 @@ func (s *Session) ReserveSystemNetworkAddress(ctx context.Context, b *nodev1.Sha
 	return fmt.Sprintf("aur1:%x.%x.0", realm, node), out.Role, nil
 }
 
-func (s *Session) AcquireSystemNetworkLease(ctx context.Context, b *nodev1.SharedDshBinding, profile map[string]string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
-	return s.systemNetwork(ctx, b, true, profile)
+func (s *Session) AcquireSystemNetworkLease(ctx context.Context, b *nodev1.SharedDshBinding, profile map[string]string, confirm string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+	return s.systemNetwork(ctx, b, true, profile, confirm)
 }
 
-func (s *Session) systemNetwork(ctx context.Context, b *nodev1.SharedDshBinding, acquire bool, profile map[string]string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+func (s *Session) systemNetwork(ctx context.Context, b *nodev1.SharedDshBinding, acquire bool, profile map[string]string, confirm string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
 	conn, live, epoch, err := s.taskConnection()
 	if err != nil {
 		return nil, err
@@ -37,7 +37,7 @@ func (s *Session) systemNetwork(ctx context.Context, b *nodev1.SharedDshBinding,
 	stop := context.AfterFunc(live, cancel)
 	defer stop()
 	out, err := workspacev1.NewSharedDshServiceClient(conn).ReserveSystemNetworkAddress(
-		metadata.NewOutgoingContext(ctx, nil), &workspacev1.ReserveSystemNetworkAddressRequest{Binding: b, AcquireLease: acquire, DirectoryProfile: profile})
+		metadata.NewOutgoingContext(ctx, nil), &workspacev1.ReserveSystemNetworkAddressRequest{Binding: b, AcquireLease: acquire, DirectoryProfile: profile, ConfirmBootstrap: confirm})
 	if err != nil {
 		return nil, err
 	}

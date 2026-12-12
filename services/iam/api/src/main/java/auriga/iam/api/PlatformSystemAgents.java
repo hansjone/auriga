@@ -15,7 +15,8 @@ public interface PlatformSystemAgents {
       UUID session,
       String origin,
       String token,
-      long expiresAt) {
+      long expiresAt,
+      String bootstrapId) {
     @Override
     public String toString() {
       return "SystemNetworkLease[redacted]";
@@ -23,7 +24,7 @@ public interface PlatformSystemAgents {
   }
 
   java.util.function.Supplier<NetworkLease> acquireNetworkLease(
-      SharedDshBinding binding, java.util.Map<String, String> profile);
+      UUID host, SharedDshBinding binding, java.util.Map<String, String> profile, String confirm);
 
   Agent ensureHeadquarters();
 

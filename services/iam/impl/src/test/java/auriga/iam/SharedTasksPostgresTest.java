@@ -278,6 +278,52 @@ class SharedTasksPostgresTest {
           var address = directory.reserveNetworkAddress(placement);
           assertEquals("headquarters", address.role());
           assertEquals(address, directory.reserveNetworkAddress(placement));
+          var installation = mock(IamDeviceNetworkInstallation.class);
+          when(installation.read(any()))
+              .thenReturn(Json.object("platformOrigin", "https://system.test"));
+          directory.withNetwork(mock(TokenService.class), installation);
+          var host = UUID.randomUUID();
+          var initial = directory.acquireNetworkLease(host, placement, Map.of(), "").get();
+          assertEquals(address, initial.address());
+          assertFalse(initial.bootstrapId().isEmpty());
+          // No authority to confirm an endpoint which has not registered.
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  directory.acquireNetworkLease(host, placement, Map.of(), initial.bootstrapId()));
+          // Register committed, then the response was lost before the first READY reached disk.
+          store.tx(
+              () ->
+                  jdbc.update(
+                      "UPDATE iam.platform_system_network_address SET registered=true WHERE tenant_id=? AND agent_id=? AND endpoint_id=?",
+                      f.tenant,
+                      bound.subject(),
+                      initial.endpoint()));
+          var retry = directory.acquireNetworkLease(host, placement, Map.of(), "").get();
+          assertEquals(initial.endpoint(), retry.endpoint());
+          assertNotEquals(initial.bootstrapId(), retry.bootstrapId());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  directory.acquireNetworkLease(host, placement, Map.of(), initial.bootstrapId()));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  directory.acquireNetworkLease(
+                      UUID.randomUUID(), placement, Map.of(), retry.bootstrapId()));
+          var confirmed =
+              directory.acquireNetworkLease(host, placement, Map.of(), retry.bootstrapId()).get();
+          assertEquals(retry.endpoint(), confirmed.endpoint());
+          assertEquals("", confirmed.bootstrapId());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> directory.acquireNetworkLease(host, placement, Map.of(), retry.bootstrapId()));
+          // Neither losing the confirmation response nor replacing the host reopens initialization.
+          for (var currentHost : List.of(host, UUID.randomUUID())) {
+            var next = directory.acquireNetworkLease(currentHost, placement, Map.of(), "").get();
+            assertEquals(confirmed.endpoint(), next.endpoint());
+            assertEquals("", next.bootstrapId());
+          }
           // Workspace checks generations before asking IAM. The new current placement still
           // uses the same identity even after it restarts with a newer generation.
           assertEquals(

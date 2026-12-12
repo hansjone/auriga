@@ -162,6 +162,7 @@ public final class IamNetworkDirectory implements NetworkDirectory {
           var lease = systems == null ? null : systems.find(null);
           if (lease != null
               && systems.usable(lease)
+              && lease.bootstrap().isEmpty()
               && new BigInteger(lease.node().node()).compareTo(new BigInteger(after)) > 0) {
             var system = lease.node();
             var pairArgs = new ArrayList<Object>();
@@ -201,7 +202,7 @@ public final class IamNetworkDirectory implements NetworkDirectory {
                       (rs, i) -> {
                         var card = Json.read(rs.getString(1));
                         String display = Json.string(card, "displayName");
-                        if (!display.isBlank()) entry.setDisplayName(truncate(display, 64));
+                        if (!display.isBlank()) entry.setDisplayName(truncate(display, 120));
                         return entry
                             .setPublicId(Json.string(card, "publicId"))
                             .setDepartment(Json.string(card, "department"))
@@ -255,7 +256,10 @@ public final class IamNetworkDirectory implements NetworkDirectory {
                   new BigDecimal(node));
           var lease = systems == null ? null : systems.find(node);
           return count != null && count == 1
-                  || lease != null && systems.usable(lease) && realm.equals(lease.node().realm())
+                  || lease != null
+                      && systems.usable(lease)
+                      && lease.bootstrap().isEmpty()
+                      && realm.equals(lease.node().realm())
               ? ResolveNetworkNodeResponse.newBuilder()
                   .setExists(true)
                   .setType(NetworkDirectoryNodeType.NETWORK_DIRECTORY_NODE_TYPE_DSH)

@@ -7403,7 +7403,7 @@
               },
               "displayName": {
                 "type": "string",
-                "maxLength": 64
+                "maxLength": 120
               },
               "ownerUserId": {
                 "type": "string",

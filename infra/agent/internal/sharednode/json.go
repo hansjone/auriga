@@ -72,7 +72,7 @@ func validRequest(raw []byte, op string) bool {
 	fields := map[string][]string{
 		"enterpriseOutbound":          {"capability", "url", "method", "headers", "bodyBase64", "timeoutMs"},
 		"reserveSystemNetworkAddress": {"binding"},
-		"acquireSystemNetworkLease":   {"binding", "directoryProfile"},
+		"acquireSystemNetworkLease":   {"binding", "directoryProfile", "confirmBootstrap"},
 		"health":                      {}, "resolve": {"binding", "platformSessionId"}, "register": {"binding", "parentSessionId"}, "lookup": {"tenantId", "physicalInstanceId", "sessionId"}, "resourceSnapshot": {"binding"},
 		"beginTask": {"binding", "taskId", "scopes", "audience", "parentCapability"}, "issueCapability": {"binding", "taskId", "scopes", "audience"}, "finishTask": {"binding", "taskId"}, "authorizeCapability": {"capability"}, "readCredentials": {"capability"},
 		"model":          {"tenantId", "sessionId", "taskId", "callId", "capability", "body"},

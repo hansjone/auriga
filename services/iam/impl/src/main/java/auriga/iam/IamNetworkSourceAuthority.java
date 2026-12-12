@@ -452,7 +452,10 @@ final class IamNetworkSourceAuthority {
     store.requireTransactionReleased();
     var node = before.target().node();
     if (before.target().system() != null) {
-      require(network.online(before.target().system()), FORBIDDEN);
+      require(
+          before.target().system().bootstrap().isEmpty()
+              && network.online(before.target().system()),
+          FORBIDDEN);
       return before.target().system().snapshot();
     }
     var credential =

@@ -503,9 +503,9 @@ public final class SharedDshNodeRuntime {
   }
 
   public java.util.function.Supplier<PlatformSystemAgents.NetworkLease> acquireSystemNetworkLease(
-      UUID node, SharedDshBinding binding, java.util.Map<String, String> profile) {
+      UUID node, SharedDshBinding binding, java.util.Map<String, String> profile, String confirm) {
     requireSystemOwner(node, binding);
-    return placements.acquireSystemNetworkLease(binding, profile);
+    return placements.acquireSystemNetworkLease(node, binding, profile, confirm);
   }
 
   /** Read-only authority check before a cold connection waits; Admit rechecks it atomically. */

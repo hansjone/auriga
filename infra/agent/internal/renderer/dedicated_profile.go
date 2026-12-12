@@ -69,14 +69,22 @@ func RenderDedicatedPool(profile []byte, pool, meta string, port uint32, input D
 	if err != nil {
 		return "", err
 	}
-	files := []struct {
+	type inputFile struct {
 		name  string
 		bytes []byte
-	}{
+	}
+	files := []inputFile{
 		{"dedicated-profile.json", logical}, {"dedicated-input.json", raw}, {"dedicated-intent.json", intent},
 		{"dedicated-prepare.mjs", dedicatedPrepare}, {"dedicated-launcher.mjs", dedicatedLauncher},
 		{"dedicated-entry.json", []byte("[]\n")},
 		{"resource-supervisor.mjs", resourceSupervisor}, {"resource_plugins.mjs", resourcePlugins},
+	}
+	ca, err := managedCA()
+	if err != nil {
+		return "", err
+	}
+	if len(ca) != 0 {
+		files = append(files, inputFile{dedicatedCAFile, ca})
 	}
 	if err := os.MkdirAll(meta, 0755); err != nil {
 		return "", err
@@ -109,6 +117,36 @@ func RenderDedicatedPool(profile []byte, pool, meta string, port uint32, input D
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+const dedicatedCAFile = "managed-ca.pem"
+
+// DedicatedCA checks the immutable read-only projection against the operator-selected root.
+// A changed (including removed) CA requires a fresh launch before Node reads the new trust.
+func DedicatedCA(meta string) (path string, current bool, err error) {
+	desired, err := managedCA()
+	if err != nil {
+		return "", false, err
+	}
+	file := filepath.Join(meta, dedicatedCAFile)
+	info, err := os.Lstat(file)
+	if os.IsNotExist(err) {
+		return "", len(desired) == 0, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 65536 || info.Mode().Perm()&0044 != 0044 {
+		return "", false, fmt.Errorf("invalid dedicated TLS projection")
+	}
+	contents, err := os.ReadFile(file)
+	if err != nil {
+		return "", false, err
+	}
+	if len(desired) == 0 || !bytes.Equal(desired, contents) {
+		return "", false, nil
+	}
+	return ContainerMetaRoot + "/" + dedicatedCAFile, true, nil
 }
 
 var dedicatedHostConfig = regexp.MustCompile(`^/var/lib/auriga/pools/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/control/dedicated-host\.json$`)

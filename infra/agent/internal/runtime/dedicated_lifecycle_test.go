@@ -3,9 +3,11 @@ package runtime_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -263,6 +265,13 @@ func syntheticDedicatedPrepared(body map[string]any) error {
 }
 
 func TestDedicatedActualCallerPrepareReadOnlyMountAndControlledRestart(t *testing.T) {
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	root := filepath.Join(t.TempDir(), "test-ca.pem")
+	if err := os.WriteFile(root, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AURIGA_AGENT_MANAGED_CA_FILE", root)
 	m, engine, a, command := dedicatedLifecycleFixture(t)
 	published := 0
 	m.Publish = func(string, agentruntime.Endpoint) { published++ }
@@ -319,6 +328,15 @@ func TestDedicatedActualCallerPrepareReadOnlyMountAndControlledRestart(t *testin
 		t.Fatal("helper was left behind or a second budget was created", engine.creates, len(engine.containers))
 	}
 	body := engine.containers[after.ContainerID]
+	caEnv := 0
+	for _, value := range body["Env"].([]any) {
+		if value == "NODE_EXTRA_CA_CERTS=/run/auriga/managed-ca.pem" {
+			caEnv++
+		}
+	}
+	if caEnv != 1 {
+		t.Fatal("dedicated host did not receive its TLS root path", caEnv)
+	}
 	host := body["HostConfig"].(map[string]any)
 	prepared, cache := 0, 0
 	for _, value := range host["Mounts"].([]any) {

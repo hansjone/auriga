@@ -153,6 +153,9 @@ const messages = {
     networkDefaultsHint:
       '首联自动新建会话时使用下方的预设和工作区。留空使用客户端默认值。',
     networkPreset: '预设 ID',
+    networkPinned: '首联使用下方预设。工作区和模型由独享宿主固定。',
+    pinnedWorkspace: '当前独享工作区',
+    pinnedModel: '宿主默认模型',
     networkWorkspace: '工作区 ID',
     networkModel: '模型 ID',
     networkSave: '保存消息网络设置',
@@ -395,6 +398,10 @@ const messages = {
     networkDefaultsHint:
       'New first-contact conversations use the preset and workspace below. Leave them blank to use client defaults.',
     networkPreset: 'Preset ID',
+    networkPinned:
+      'First contact uses the preset below. The dedicated host selects the workspace and model.',
+    pinnedWorkspace: 'Current dedicated workspace',
+    pinnedModel: 'Host default model',
     networkWorkspace: 'Workspace ID',
     networkModel: 'Model ID',
     networkSave: 'Save network settings',
@@ -689,7 +696,9 @@ export function createSettingsView(
         {
           icon: 'Settings',
           title: t.networkDefaults,
-          description: t.networkDefaultsHint,
+          description: dedicatedClient
+            ? t.networkPinned
+            : t.networkDefaultsHint,
           notice:
             message &&
             h(
@@ -718,8 +727,15 @@ export function createSettingsView(
           ),
         },
         field('preset', t.networkPreset, 160, 'standard'),
-        field('workspace', t.networkWorkspace, 160),
-        field('model', t.networkModel, 240, 'auriga'),
+        dedicatedClient
+          ? h(SettingReadonly, {
+              label: t.networkWorkspace,
+              value: t.pinnedWorkspace,
+            })
+          : field('workspace', t.networkWorkspace, 160),
+        dedicatedClient
+          ? h(SettingReadonly, { label: t.networkModel, value: t.pinnedModel })
+          : field('model', t.networkModel, 240, 'auriga'),
       ),
     );
   }

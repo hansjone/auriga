@@ -19,6 +19,11 @@
     "ptyp": { "description": "主体类型。`internal_service` 是平台内置服务（sub 为 `svc:<服务名>`，tid 为平台租户），只出现在 aud=`auriga.internal` 的服务间令牌里。", "enum": ["user", "service_account", "device", "internal_service"] },
     "ctx": { "description": "portal/admin/device/service/instance；instance 是主人为 sub 的专用托管 AI 主体，仅经受认证节点实例通道及 edge 内部入口使用。普通业务服务和公网入口拒收 instance。管理操作只接受 admin。", "enum": ["portal", "admin", "device", "service", "instance"] },
     "instanceId": { "description": "ctx=instance 的权威实例 id；必须与受信通道及 workspace 在线绑定一致，不能由 HTTP 参数覆盖。", "type": "string", "format": "uuid" },
+    "systemEndpoint": { "description": "专享系统消息端点，仅受信 NodeControl 签发的短期服务账号。", "type": "string", "format": "uuid" },
+    "systemHost": { "description": "签租时的真实节点，在线核对池归属和撤销状态。", "type": "string", "format": "uuid" },
+    "systemBootstrap": { "description": "仅首份账本尚未确认时存在，不能用于提交消息。", "type": "string", "format": "uuid" },
+    "placementEpoch": { "type": "integer", "minimum": 1 },
+    "placementRevision": { "type": "integer", "minimum": 1 },
     "credentialVersion": { "description": "workspace 单调递增的实例 AI 凭据代次；正整数且不大于 JCS/JavaScript 安全整数。紧急吊销无重叠，正常轮换重叠最多 60 秒且不超过旧 token 到期。", "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "sid": { "description": "浏览器会话 id（ctx=portal / admin 时）。", "type": "string", "format": "uuid" },
     "did": { "description": "设备 id（ctx=device 时）。", "type": "string", "format": "uuid" },
@@ -35,6 +40,23 @@
   "required": ["iss", "sub", "aud", "exp", "iat", "jti", "tid", "ptyp", "ctx"],
   "additionalProperties": true,
   "allOf": [
+    {
+      "if": { "anyOf": [
+        { "properties": { "systemEndpoint": true }, "required": ["systemEndpoint"] }, { "properties": { "systemHost": true }, "required": ["systemHost"] },
+        { "properties": { "systemBootstrap": true }, "required": ["systemBootstrap"] }, { "properties": { "placementEpoch": true }, "required": ["placementEpoch"] }, { "properties": { "placementRevision": true }, "required": ["placementRevision"] },
+        { "required": ["scope"], "properties": { "scope": { "const": "auriga.system.network" } } }
+      ] },
+      "then": {
+        "required": ["systemEndpoint", "systemHost", "placementEpoch", "placementRevision", "scope", "perms"],
+        "properties": {
+          "systemEndpoint": true, "systemHost": true, "placementEpoch": true, "placementRevision": true,
+          "ptyp": { "const": "service_account" }, "ctx": { "const": "service" }, "aud": { "const": "auriga" },
+          "scope": { "const": "auriga.system.network" }, "sub": { "type": "string", "format": "uuid" },
+          "perms": { "const": ["collab.msgnet.read"] }, "roles": false,
+          "sid": false, "did": false, "uacSessionBinding": false, "mtyp": false
+        }
+      }
+    },
     {
       "if": { "properties": { "ctx": { "const": "instance" } }, "required": ["ctx"] },
       "then": {

@@ -1,3 +1,4 @@
+import { pendingSystemInitialization } from '../system-initialization.js';
 import { networkTiming } from '../timing.js';
 import { randomBytes } from 'node:crypto';
 import {
@@ -26,7 +27,7 @@ function freeze(value) {
  * real device's freshly ticketed transport and root-approved trust. No token,
  * ledger, host or business port belongs here. Output is NOT initialize authority.
  * @param {{
- * registration: {tenant:string,realm:string,node:string,device:string,created:true},
+ * registration: {tenant:string,realm:string,node:string,device:string,created:boolean},
  * transport: import('./memory-pipe.js').TransportLike,
  * trust: Awaited<ReturnType<import('../trust/store.js').openTrustStore>>,
  * signal: AbortSignal, timeoutMs?:number, now?:()=>number
@@ -46,7 +47,8 @@ export async function bootstrapReady({
     /^[1-9][0-9]{0,19}$/.test(v) &&
     BigInt(v) <= 18446744073709551615n;
   if (
-    candidateRegistration.created !== true ||
+    (candidateRegistration.created !== true &&
+      !pendingSystemInitialization(registration)) ||
     !positive(candidateRegistration.realm) ||
     !positive(candidateRegistration.node) ||
     ![candidateRegistration.tenant, candidateRegistration.device].every(

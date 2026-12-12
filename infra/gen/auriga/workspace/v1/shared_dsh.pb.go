@@ -1090,6 +1090,8 @@ type ReserveSystemNetworkAddressRequest struct {
 	AcquireLease bool                 `protobuf:"varint,2,opt,name=acquire_lease,json=acquireLease,proto3" json:"acquire_lease,omitempty"`
 	// Display fields only, validated by IAM. No routing or identity input.
 	DirectoryProfile map[string]string `protobuf:"bytes,3,rep,name=directory_profile,json=directoryProfile,proto3" json:"directory_profile,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Acknowledge only after verified READY and durable first ledger. Single-use, host-bound.
+	ConfirmBootstrap string `protobuf:"bytes,4,opt,name=confirm_bootstrap,json=confirmBootstrap,proto3" json:"confirm_bootstrap,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1145,6 +1147,13 @@ func (x *ReserveSystemNetworkAddressRequest) GetDirectoryProfile() map[string]st
 	return nil
 }
 
+func (x *ReserveSystemNetworkAddressRequest) GetConfirmBootstrap() string {
+	if x != nil {
+		return x.ConfirmBootstrap
+	}
+	return ""
+}
+
 type ReserveSystemNetworkAddressResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Realm string                 `protobuf:"bytes,1,opt,name=realm,proto3" json:"realm,omitempty"`
@@ -1156,8 +1165,10 @@ type ReserveSystemNetworkAddressResponse struct {
 	RuntimeSession string `protobuf:"bytes,6,opt,name=runtime_session,json=runtimeSession,proto3" json:"runtime_session,omitempty"`
 	PlatformOrigin string `protobuf:"bytes,7,opt,name=platform_origin,json=platformOrigin,proto3" json:"platform_origin,omitempty"`
 	ExpiresAt      int64  `protobuf:"varint,8,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Present until the host confirms its first durable ledger. Never log.
+	BootstrapId   string `protobuf:"bytes,9,opt,name=bootstrap_id,json=bootstrapId,proto3" json:"bootstrap_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReserveSystemNetworkAddressResponse) Reset() {
@@ -1246,6 +1257,13 @@ func (x *ReserveSystemNetworkAddressResponse) GetExpiresAt() int64 {
 	return 0
 }
 
+func (x *ReserveSystemNetworkAddressResponse) GetBootstrapId() string {
+	if x != nil {
+		return x.BootstrapId
+	}
+	return ""
+}
+
 var File_auriga_workspace_v1_shared_dsh_proto protoreflect.FileDescriptor
 
 const file_auriga_workspace_v1_shared_dsh_proto_rawDesc = "" +
@@ -1317,14 +1335,15 @@ const file_auriga_workspace_v1_shared_dsh_proto_rawDesc = "" +
 	"\x1cReleaseSharedDshTaskResponse\x12\x16\n" +
 	"\x06fenced\x18\x01 \x01(\bR\x06fenced\x12A\n" +
 	"\abinding\x18\x02 \x01(\v2'.auriga.node.v1.SharedDshSessionBindingR\abinding\x12\x17\n" +
-	"\atask_id\x18\x03 \x01(\tR\x06taskId\"\xc6\x02\n" +
+	"\atask_id\x18\x03 \x01(\tR\x06taskId\"\xf3\x02\n" +
 	"\"ReserveSystemNetworkAddressRequest\x12:\n" +
 	"\abinding\x18\x01 \x01(\v2 .auriga.node.v1.SharedDshBindingR\abinding\x12#\n" +
 	"\racquire_lease\x18\x02 \x01(\bR\facquireLease\x12z\n" +
-	"\x11directory_profile\x18\x03 \x03(\v2M.auriga.workspace.v1.ReserveSystemNetworkAddressRequest.DirectoryProfileEntryR\x10directoryProfile\x1aC\n" +
+	"\x11directory_profile\x18\x03 \x03(\v2M.auriga.workspace.v1.ReserveSystemNetworkAddressRequest.DirectoryProfileEntryR\x10directoryProfile\x12+\n" +
+	"\x11confirm_bootstrap\x18\x04 \x01(\tR\x10confirmBootstrap\x1aC\n" +
 	"\x15DirectoryProfileEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x98\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbb\x02\n" +
 	"#ReserveSystemNetworkAddressResponse\x12\x14\n" +
 	"\x05realm\x18\x01 \x01(\tR\x05realm\x12\x12\n" +
 	"\x04node\x18\x02 \x01(\tR\x04node\x12\x12\n" +
@@ -1335,7 +1354,8 @@ const file_auriga_workspace_v1_shared_dsh_proto_rawDesc = "" +
 	"\x0fruntime_session\x18\x06 \x01(\tR\x0eruntimeSession\x12'\n" +
 	"\x0fplatform_origin\x18\a \x01(\tR\x0eplatformOrigin\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\b \x01(\x03R\texpiresAt2\x9e\v\n" +
+	"expires_at\x18\b \x01(\x03R\texpiresAt\x12!\n" +
+	"\fbootstrap_id\x18\t \x01(\tR\vbootstrapId2\x9e\v\n" +
 	"\x10SharedDshService\x12o\n" +
 	"\x10GetSharedDshPool\x12,.auriga.workspace.v1.GetSharedDshPoolRequest\x1a-.auriga.workspace.v1.GetSharedDshPoolResponse\x12\x81\x01\n" +
 	"\x16LookupSharedDshSession\x122.auriga.workspace.v1.LookupSharedDshSessionRequest\x1a3.auriga.workspace.v1.LookupSharedDshSessionResponse\x12o\n" +

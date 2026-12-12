@@ -369,11 +369,14 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   }
 
   java.util.function.Supplier<PlatformSystemAgents.NetworkLease> acquireSystemNetworkLease(
-      SharedDshBinding requested, java.util.Map<String, String> profile) {
+      UUID host,
+      SharedDshBinding requested,
+      java.util.Map<String, String> profile,
+      String confirm) {
     return locked(
         () -> {
           requireSystemPlacement(requested);
-          return systemAgents.acquireNetworkLease(requested, profile);
+          return systemAgents.acquireNetworkLease(host, requested, profile, confirm);
         });
   }
 
@@ -390,6 +393,28 @@ public final class SharedDshPlacements implements SharedDshAuthority {
     if (agent == null) return new Entry(resolve(member, placement, browserSession), browserSession);
     var runtime = systemAgents.resolveHeadquartersOperator(member, browserSession);
     return new Entry(resolve(member, placement, runtime), runtime);
+  }
+
+  @Override
+  public Placement resolveNetwork(UUID member, UUID placement, UUID session, UUID host) {
+    return locked(
+        () -> {
+          var row = member(member);
+          if (!row.get("id").equals(placement)
+              || !Boolean.TRUE.equals(
+                  store.jdbc.queryForObject(
+                      """
+         SELECT EXISTS(SELECT 1 FROM shared_dsh_pool_node pn
+           JOIN node n ON n.tenant_id=pn.tenant_id AND n.id=pn.node_id
+           WHERE pn.tenant_id=? AND pn.pool_id=? AND n.id=? AND NOT n.revoked)
+         """,
+                      Boolean.class,
+                      tenant(),
+                      row.get("pool_id"),
+                      host))) return null;
+          requireAuthority(row, session);
+          return new Placement(binding(row), "ready", number(row, "auth_generation"));
+        });
   }
 
   @Override

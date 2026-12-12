@@ -26,6 +26,21 @@ const forbidden = new Set([
   'credentialVersion',
 ]);
 
+/** Dedicated session creation is confined to memberWorkspace and the host model.
+ * Suppress obsolete local values on read; never acknowledge an unsupported write. */
+export async function dedicatedNetworkPreferences(store, args) {
+  if (Object.keys(args).length) {
+    if (args.preferences?.workspace !== '' || args.preferences?.model !== '')
+      fail('common.validation_failed');
+    return store.save(args);
+  }
+  const saved = await store.load();
+  return {
+    ...saved,
+    preferences: { ...saved.preferences, workspace: '', model: '' },
+  };
+}
+
 /** The ONLY owner mapping is a fresh-E/W-admitted unique dedicated binding.
  * It mints no owner cookie or reusable owner ticket. The retained native Peer
  * exists solely so rc.3 matches interaction answers to their real event stream. */
@@ -370,9 +385,10 @@ export function createDedicatedHost(ctx, options) {
     } else if (input.endpoint === messagePreferencesEndpoint) {
       const args = input.payload.args;
       try {
-        const value = Object.keys(args).length
-          ? await networkPreferences.save(args)
-          : await networkPreferences.load();
+        const value = await dedicatedNetworkPreferences(
+          networkPreferences,
+          args,
+        );
         if (Object.keys(args).length) system?.settingsChanged();
         result = { ok: true, value };
       } catch (error) {

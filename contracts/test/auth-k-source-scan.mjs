@@ -467,7 +467,7 @@ function checkDedicatedBrowserCarrier(files) {
     createHash('sha256').update(browser).digest('hex') !==
       '32dfe5b75152384b6851048f7a9ae92004c6147fa297226896c0efdee94a4185' ||
     createHash('sha256').update(host).digest('hex') !==
-      '6406caa7424aff6dfc9a65d8cae5c90d6c50d97f93c351e6424917bd1c536761'
+      'cae0ffc724b649deaab532e544bee747752efdec9ef5798f8a92baf597f0490b'
   )
     reject();
   return true;

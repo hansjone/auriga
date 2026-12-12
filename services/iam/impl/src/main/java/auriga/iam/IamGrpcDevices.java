@@ -82,7 +82,7 @@ public class IamGrpcDevices extends DeviceAccessServiceGrpc.DeviceAccessServiceI
       var identity = authority.access(request.getAccessToken());
       if (identity == null && request.getNetworkSubmit() && systems != null) {
         var lease = systems.access(request.getAccessToken(), true);
-        if (lease != null) identity = lease.transport();
+        if (lease != null && lease.bootstrap().isEmpty()) identity = lease.transport();
       }
       var response = VerifyDeviceAccessResponse.newBuilder();
       if (identity != null)

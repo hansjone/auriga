@@ -19,12 +19,22 @@ class SystemNetworkTest {
       endpoint = UUID.randomUUID(),
       runtime = UUID.randomUUID(),
       placement = UUID.randomUUID(),
+      host = UUID.randomUUID(),
       instance = UUID.randomUUID();
   final Clock clock = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
   final Node node = new Node("2", "42", subject.toString(), endpoint.toString(), false, true);
   final SystemNetwork.Lease current =
       new SystemNetwork.Lease(
-          node, runtime, placement, instance, 2, 5, clock.instant().plusSeconds(300), true);
+          node,
+          runtime,
+          placement,
+          instance,
+          2,
+          5,
+          clock.instant().plusSeconds(300),
+          true,
+          host,
+          "");
 
   @Test
   @SuppressWarnings("unchecked")
@@ -51,6 +61,8 @@ class SystemNetworkTest {
             subject.toString(),
             "tid",
             tenant.toString(),
+            "systemHost",
+            host.toString(),
             "systemEndpoint",
             endpoint.toString(),
             "placementEpoch",
@@ -72,32 +84,96 @@ class SystemNetworkTest {
         tenant,
         () -> {
           assertNull(systems.access("system", true));
-          when(workspace.resolve(subject, placement, runtime))
+          when(workspace.resolveNetwork(subject, placement, runtime, host))
               .thenReturn(new SharedDshAuthority.Placement(binding, "ready", 1));
           assertEquals(current, systems.access("system", true));
           assertEquals(runtime.toString(), current.snapshot().session());
+          claims.put("systemHost", UUID.randomUUID().toString());
+          assertNull(systems.access("system", true));
+          claims.put("systemHost", host.toString());
+          claims.put("systemBootstrap", UUID.randomUUID().toString());
+          assertNull(systems.access("system", false));
+          claims.remove("systemBootstrap");
           claims.put("did", endpoint.toString());
           assertNull(systems.access("system", false));
           claims.remove("did");
           claims.put("placementRevision", 4);
           assertNull(systems.access("system", true));
           claims.put("placementRevision", 5);
-          when(workspace.resolve(subject, placement, runtime))
+          when(workspace.resolveNetwork(subject, placement, runtime, host))
               .thenReturn(
                   new SharedDshAuthority.Placement(
                       binding.toBuilder().setEpoch(3).build(), "ready", 1));
           assertNull(systems.access("system", true));
-          when(workspace.resolve(subject, placement, runtime))
+          when(workspace.resolveNetwork(subject, placement, runtime, host))
               .thenReturn(new SharedDshAuthority.Placement(binding, "ready", 1));
           var reserved =
               new SystemNetwork.Lease(
-                  node, runtime, placement, instance, 2, 5, current.until(), false);
+                  node, runtime, placement, instance, 2, 5, current.until(), false, host, "");
           doReturn(reserved).when(systems).find(null);
           assertEquals(reserved, systems.access("system", false));
           assertNull(systems.access("system", true));
           doReturn(current, reserved).when(systems).find(null);
           assertNull(systems.access("system", true));
         });
+  }
+
+  @Test
+  void systemAccessContractRequiresExclusiveIdentity() {
+    var schemas = new ContractSchemas();
+    var c =
+        Json.object(
+            "iss",
+            "https://iam.test",
+            "sub",
+            subject.toString(),
+            "tid",
+            tenant.toString(),
+            "aud",
+            "auriga",
+            "ptyp",
+            "service_account",
+            "ctx",
+            "service",
+            "exp",
+            1800000000,
+            "iat",
+            1799999700,
+            "jti",
+            "test",
+            "scope",
+            "auriga.system.network",
+            "systemEndpoint",
+            endpoint.toString(),
+            "systemHost",
+            host.toString(),
+            "placementEpoch",
+            1,
+            "placementRevision",
+            2,
+            "perms",
+            List.of("collab.msgnet.read"));
+    String path = "auth/access-token.schema.json";
+    schemas.validate(path, c);
+    c.put("systemBootstrap", UUID.randomUUID().toString());
+    schemas.validate(path, c);
+    for (String key :
+        List.of(
+            "systemEndpoint",
+            "systemHost",
+            "placementEpoch",
+            "placementRevision",
+            "scope",
+            "perms")) {
+      var bad = c.deepCopy();
+      bad.remove(key);
+      assertThrows(auriga.common.error.AurigaException.class, () -> schemas.validate(path, bad));
+    }
+    for (String key : List.of("did", "sid", "scope", "ctx", "ptyp")) {
+      var bad = c.deepCopy();
+      bad.put(key, subject.toString());
+      assertThrows(auriga.common.error.AurigaException.class, () -> schemas.validate(path, bad));
+    }
   }
 
   @Test
@@ -116,9 +192,18 @@ class SystemNetworkTest {
 
   @Test
   void leaseExpiryAndTicketGenerationAreIndependent() {
-    assertTrue(current.matches(Json.object("placementEpoch", 2, "placementRevision", 5)));
-    assertFalse(current.matches(Json.object("placementEpoch", 1, "placementRevision", 5)));
-    assertFalse(current.matches(Json.object("placementEpoch", 2, "placementRevision", 4)));
+    assertTrue(
+        current.matches(
+            Json.object(
+                "systemHost", host.toString(), "placementEpoch", 2, "placementRevision", 5)));
+    assertFalse(
+        current.matches(
+            Json.object(
+                "systemHost", host.toString(), "placementEpoch", 1, "placementRevision", 5)));
+    assertFalse(
+        current.matches(
+            Json.object(
+                "systemHost", host.toString(), "placementEpoch", 2, "placementRevision", 4)));
     assertFalse(current.matches(Json.object()));
     assertFalse(current.current(Clock.fixed(current.until(), ZoneOffset.UTC)));
     assertFalse(
@@ -130,7 +215,9 @@ class SystemNetworkTest {
                 2,
                 5,
                 current.until(),
-                true)
+                true,
+                host,
+                "")
             .current(clock));
   }
 }
