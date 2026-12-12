@@ -1,3 +1,5 @@
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as nodeFs from 'node:fs/promises';
@@ -526,4 +528,122 @@ test('rolled-back ledger snapshot collides with the platform high-water → reco
   assert.equal(receipts[0].status, 'retry');
   assert.equal(receipts[0].code, CODES.recoveryConflict);
   assert.equal(world.host.counts.prompt, 0);
+});
+
+test('only one simultaneous ledger opener owns the directory, including stale recovery', async (t) => {
+  const dir = await tempDir(t);
+  for (const stale of [false, true]) {
+    if (stale)
+      await writeFile(
+        join(dir, 'ledger.lock'),
+        JSON.stringify({ pid: 98765, token: 'old' }),
+      );
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () =>
+        openLedger({
+          store: createFileLedgerStore({
+            dir,
+            isAlive: (pid) => pid === process.pid,
+          }),
+          identity: IDENTITY,
+          initialize: true,
+        }),
+      ),
+    );
+    const owners = results.filter((item) => item.status === 'fulfilled');
+    assert.equal(owners.length, 1);
+    const ledger = owners[0].value;
+    await ledger.update(() => {});
+    await ledger.close();
+    assert.deepEqual(await readdir(dir), ['ledger.json']);
+  }
+});
+test('unreadable and live same-pid locks are never stolen', async (t) => {
+  const dir = await tempDir(t),
+    path = join(dir, 'ledger.lock');
+  for (const raw of [
+    '',
+    JSON.stringify({ pid: process.pid, token: 'worker' }),
+  ]) {
+    await writeFile(path, raw);
+    await assert.rejects(
+      createFileLedgerStore({ dir }).open(),
+      code(CODES.ledgerUnavailable),
+    );
+    assert.equal(await readFile(path, 'utf8'), raw);
+  }
+});
+
+test('recovery survives repeated reclaimer crashes and admits exactly one competing process', async (t) => {
+  const dir = await tempDir(t);
+  const script = join(dir, 'worker.mjs');
+  const storeUrl = new URL(
+    '../../../src/network/host/store.js',
+    import.meta.url,
+  );
+  await writeFile(
+    script,
+    `import { createFileLedgerStore } from ${JSON.stringify(storeUrl.href)};
+    import * as fs from 'node:fs/promises';
+    const [dir, mode] = process.argv.slice(2);
+    process.once('message', async () => {
+      try {
+        const h = await createFileLedgerStore({dir,fs:{...fs,async link(source,dest){
+          await fs.link(source,dest);
+          if(mode === 'crash' && dest.includes('.reclaim.')) process.exit(71);
+        }}}).open();
+        process.once('message', async()=>{ await h.close();process.exit(0); });
+        process.send('owner');
+      } catch (e) { process.send(e.code,()=>process.exit(0)); }
+    });
+    process.send('ready');`,
+  );
+  const worker = (mode) => {
+    const child = fork(script, [dir, mode], {
+      execArgv: [],
+      windowsHide: true,
+    });
+    t.after(() => {
+      if (child.exitCode === null) child.kill();
+    });
+    return { child, ready: once(child, 'message'), done: once(child, 'exit') };
+  };
+  await writeFile(
+    join(dir, 'ledger.lock'),
+    JSON.stringify({ pid: 2147483647, token: 'dead' }),
+  );
+  for (let i = 0; i < 2; i++) {
+    const w = worker('crash');
+    await w.ready;
+    w.child.send('start');
+    assert.equal((await w.done)[0], 71);
+  }
+  const workers = Array.from({ length: 4 }, () => worker('race'));
+  await Promise.all(workers.map((w) => w.ready));
+  const results = await Promise.all(
+    workers.map(async ({ child }) => {
+      const answer = once(child, 'message');
+      child.send('start');
+      return (await answer)[0];
+    }),
+  );
+  workers.forEach(({ child }, i) => {
+    if (results[i] === 'owner') child.send('release');
+  });
+  await Promise.all(workers.map((w) => w.done));
+  assert.deepEqual(
+    results.sort(),
+    [
+      CODES.ledgerUnavailable,
+      CODES.ledgerUnavailable,
+      CODES.ledgerUnavailable,
+      'owner',
+    ].sort(),
+  );
+  const next = await createFileLedgerStore({ dir }).open();
+  await next.close();
+  assert.equal(
+    (await readdir(dir)).some((name) => name.includes('.reclaim.')),
+    false,
+  );
 });

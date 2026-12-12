@@ -575,7 +575,11 @@ export async function openConnectionRuntime(options) {
     };
     return {
       load: () => h.load(),
-      async commit(/** @type {unknown} */ value) {
+      loadHistory: h.loadHistory?.bind(h),
+      async commit(
+        /** @type {unknown} */ value,
+        /** @type {import('./host/history.js').Archive|undefined} */ archive = undefined,
+      ) {
         writable(value);
         const failure = diagnostics.scope(
           kind === 'trust'
@@ -586,7 +590,7 @@ export async function openConnectionRuntime(options) {
           0,
           () => !closed && !signal.aborted,
         );
-        const writing = h.commit(value);
+        const writing = h.commit(value, archive);
         writes.add(writing);
         try {
           await writing;

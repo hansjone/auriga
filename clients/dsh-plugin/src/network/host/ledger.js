@@ -7,6 +7,7 @@ import { diagnosticReason } from '../diagnostics.js';
 import { isUint64String } from './address.js';
 import { createKeyedMutex } from './keyed-mutex.js';
 import { checkSources, fenceSourceChanges } from '../source-control/state.js';
+import { readHistory } from './history.js';
 import { checkDurable, fenceDurable } from '../durable/state.js';
 
 /** @type {WeakMap<Ledger, ReturnType<typeof createKeyedMutex>>} */
@@ -281,7 +282,8 @@ function checkAllocationState(s) {
  * @param {import('./store.js').LedgerStoreHandle} handle
  * @param {{tenant:string,realm:string,node:string,created:boolean}} registration */
 export async function loadConnectionLedger(handle, registration) {
-  const loaded = await handle.load();
+  const history = await readHistory(handle);
+  const loaded = history.state;
   /** @type {LedgerState|undefined} */
   let state;
   let consumed = false;
@@ -337,7 +339,7 @@ export async function loadConnectionLedger(handle, registration) {
     adopt() {
       if (!state || consumed) throw invalid();
       consumed = true;
-      return ledgerFromHandle(handle, state);
+      return ledgerFromHandle(handle, state, history);
     },
     async initialize(
       /** @type {LedgerIdentity} */ identity,
@@ -398,8 +400,10 @@ export async function openLedger({
   const handle = await store.open();
   /** @type {LedgerState} */
   let state;
+  let history;
   try {
-    const loaded = await handle.load();
+    history = await readHistory(handle);
+    const loaded = history.state;
     if (loaded === undefined) {
       // A missing ledger is never silently recreated: only an explicit
       // first-install initialization may start from local=1.
@@ -414,13 +418,13 @@ export async function openLedger({
     await handle.close();
     throw error;
   }
-  return ledgerFromHandle(handle, state, now);
+  return ledgerFromHandle(handle, state, history, now);
 }
 
 /** Same writer and same snapshot for bootstrap and all later capabilities.
  * @param {import('./store.js').LedgerStoreHandle} handle
- * @param {LedgerState} state @param {()=>Date} [now] */
-function ledgerFromHandle(handle, state, now = () => new Date()) {
+ * @param {LedgerState} state @param {Awaited<ReturnType<typeof readHistory>>} history @param {()=>Date} [now] */
+function ledgerFromHandle(handle, state, history, now = () => new Date()) {
   const identity = state.identity;
   let tail = Promise.resolve();
   let closed = false;
@@ -483,8 +487,9 @@ function ledgerFromHandle(handle, state, now = () => new Date()) {
       draft.revision = state.revision + 1;
       try {
         fence();
-        await handle.commit(draft);
+        const publish = await history.commit(draft);
         fence();
+        publish?.();
       } catch (error) {
         // Rename/fsync may have committed even when the call failed. Never
         // overwrite an uncertain durable snapshot with our old memory view.
@@ -505,9 +510,11 @@ function ledgerFromHandle(handle, state, now = () => new Date()) {
     identity: { ...identity },
     /** Deep copy of the committed view. */
     read() {
-      return structuredClone(state);
+      return history.expand(structuredClone(state));
     },
-    /** Synchronous peek at committed state; callers must not mutate it. */
+    archivedSubmission: history.byKey,
+    archivedOperation: history.byCall,
+    /** Synchronous peek at committed working set (excludes archived results); callers must not mutate it. */
     peek() {
       return state;
     },

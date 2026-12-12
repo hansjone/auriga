@@ -425,6 +425,9 @@ export function createDeviceMessaging(options) {
                         entry.operation === intent.operation,
                     )
                   : [];
+                const archived =
+                  intent && ledger.archivedOperation?.(intent.operation);
+                if (archived) prior.push(archived);
                 if (
                   (intent &&
                     ledger.peek().durable?.routes?.[intent.operation] &&

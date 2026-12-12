@@ -72,7 +72,8 @@ export function createDurableOutbox({
       const state = ledger.peek().durable;
       if (!state || original.idempotency.producer_epoch !== state.producerEpoch)
         throw new Error('producer epoch unavailable');
-      const existing = state.submissions[key];
+      const existing =
+        state.submissions[key] ?? ledger.archivedSubmission?.(key);
       // A queued recovery may have observed an earlier, in-flight snapshot.
       // Re-admission of a manual retry must only happen on an explicit call.
       if (background && (!existing || !activeSubmission(existing, now())))
