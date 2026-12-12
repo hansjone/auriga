@@ -193,7 +193,7 @@ const messages = {
     retry: '重试',
     proxyTitle: '网络代理',
     proxyHint:
-      '默认忽略操作系统代理，所有网络请求、自动升级与工具子进程均受此处控制。',
+      '配置客户端和更新服务的网络出口。普通代理仅适用于支持代理的工具，系统浏览器沿用自己的网络设置。',
     proxySourceBundled: '当前使用安装包内置默认配置',
     proxySourceUser: '当前使用自定义配置',
     proxySourceBuiltin: '当前使用默认直连配置',
@@ -201,6 +201,18 @@ const messages = {
     proxyMode: '代理模式',
     proxyModeDirect: '直连（不使用系统代理）',
     proxyModeCustom: '自定义代理',
+    proxyModeStrict: '强制代理',
+    proxyStrictHint:
+      '仅使用一个 HTTP 或 HTTPS 代理。请填写 IP 地址和端口，目标域名交给代理解析。无法代理的连接将被阻止。',
+    proxyStrictScope:
+      '保存时会检查系统隔离能力。退出并重新打开客户端后，DSH 和它启动的工具将受限。需要本机解析地址的企业服务可能无法使用。',
+    proxyStrictOn: '已启用系统隔离。代理不可用时禁止直连。',
+    strictProxyRestart:
+      '代理设置已更改，请完全退出并重新打开客户端后再测试。新设置尚未生效。',
+    strictProxyUnavailable:
+      '系统隔离组件不可用，未保存更改。请检查客户端组件和系统权限。',
+    strictProxyAddress:
+      '请用 IP 地址填写全局代理，例如 http://127.0.0.1:7890。',
     proxyGlobal: '全局代理地址',
     proxyGlobalPlaceholder: 'http://127.0.0.1:7890',
     proxyGlobalHint: '留空则仅按域名规则代理',
@@ -436,7 +448,7 @@ const messages = {
     retry: 'Retry',
     proxyTitle: 'Network proxy',
     proxyHint:
-      'System proxy is ignored by default. All requests, auto-updates, and tool subprocesses follow this configuration.',
+      'Configure network access for the client and updates. In custom mode, tools must support proxies. Your browser keeps its own settings.',
     proxySourceBundled: 'Using installer bundled default',
     proxySourceUser: 'Using custom configuration',
     proxySourceBuiltin: 'Using built-in direct mode',
@@ -445,6 +457,19 @@ const messages = {
     proxyMode: 'Mode',
     proxyModeDirect: 'Direct (ignore system proxy)',
     proxyModeCustom: 'Custom proxy',
+    proxyModeStrict: 'Enforced proxy',
+    proxyStrictHint:
+      'Enter one HTTP or HTTPS proxy using an IP address and port. The proxy resolves destination names. Unsupported connections are blocked.',
+    proxyStrictScope:
+      'Saving checks system support. Restart the desktop app to isolate DSH and the tools it starts. Enterprise services that require local DNS may be unavailable.',
+    proxyStrictOn:
+      'Network isolation is active. Direct access is blocked if the proxy fails.',
+    strictProxyRestart:
+      'Changes are pending. Quit and reopen the desktop app before testing.',
+    strictProxyUnavailable:
+      'Network isolation is unavailable. No changes were saved. Check the desktop components and permissions.',
+    strictProxyAddress:
+      'Use a proxy IP address, for example http://127.0.0.1:7890.',
     proxyGlobal: 'Global proxy URL',
     proxyGlobalPlaceholder: 'http://127.0.0.1:7890',
     proxyGlobalHint: 'Leave empty to use domain rules only',
@@ -872,17 +897,23 @@ export function createSettingsView(
       schemaVersion: 1,
       mode,
       globalProxy: globalProxy.trim(),
-      noProxy: noProxyText
-        .split(/[\n,]/)
-        .map((/** @type {string} */ s) => s.trim())
-        .filter(Boolean),
-      rules: rules.map((/** @type {any} */ r, /** @type {number} */ idx) => ({
-        id: r.id || `rule-${idx + 1}`,
-        enabled: r.enabled !== false,
-        pattern: String(r.pattern ?? '').trim(),
-        action: r.action === 'direct' ? 'direct' : 'proxy',
-        proxy: r.action === 'direct' ? '' : String(r.proxy ?? '').trim(),
-      })),
+      noProxy:
+        mode === 'strict'
+          ? []
+          : noProxyText
+              .split(/[\n,]/)
+              .map((/** @type {string} */ s) => s.trim())
+              .filter(Boolean),
+      rules:
+        mode === 'strict'
+          ? []
+          : rules.map((/** @type {any} */ r, /** @type {number} */ idx) => ({
+              id: r.id || `rule-${idx + 1}`,
+              enabled: r.enabled !== false,
+              pattern: String(r.pattern ?? '').trim(),
+              action: r.action === 'direct' ? 'direct' : 'proxy',
+              proxy: r.action === 'direct' ? '' : String(r.proxy ?? '').trim(),
+            })),
     });
 
     const sourceLabel =
@@ -953,14 +984,16 @@ export function createSettingsView(
           icon: 'Globe',
           title: t.proxyTitle,
           description: t.proxyHint,
-          status: h(StatusIndicator, {
-            tone: proxy.degraded ? 'warn' : 'idle',
-            label: sourceLabel,
-          }),
-          notice: proxy.degraded
-            ? h(SettingStatus, { tone: 'warn' }, t.proxyDegraded)
-            : null,
-          footer: dirty ? h('span', { role: 'status' }, t.proxyUnsaved) : null,
+          notice: proxy.restartRequired
+            ? h(SettingStatus, { tone: 'warn' }, t.strictProxyRestart)
+            : proxy.strictActive
+              ? h(SettingStatus, { tone: 'default' }, t.proxyStrictOn)
+              : proxy.degraded
+                ? h(SettingStatus, { tone: 'warn' }, t.proxyDegraded)
+                : null,
+          footer: dirty
+            ? h('span', { role: 'status' }, t.proxyUnsaved)
+            : h('span', null, sourceLabel),
           actions: [
             canReset
               ? h(
@@ -984,7 +1017,8 @@ export function createSettingsView(
               {
                 key: 'save',
                 primary: true,
-                disabled: busy || !dirty,
+                disabled:
+                  busy || !dirty || (mode === 'strict' && !globalProxy.trim()),
                 onClick: async () => {
                   const saved = await onSave(buildPayload());
                   if (saved) {
@@ -1006,14 +1040,20 @@ export function createSettingsView(
             options: [
               { value: 'direct', label: t.proxyModeDirect },
               { value: 'proxy', label: t.proxyModeCustom },
+              { value: 'strict', label: t.proxyModeStrict },
             ],
             onChange: (/** @type {string} */ next) => {
               setDirty(true);
+              setTestResult(null);
               setMode(next);
             },
           }),
         }),
-        mode === 'proxy' &&
+        mode === 'strict' &&
+          !proxy.restartRequired &&
+          !proxy.strictActive &&
+          h(SettingStatus, { tone: 'warn' }, t.proxyStrictScope),
+        (mode === 'proxy' || mode === 'strict') &&
           h(
             React.Fragment,
             null,
@@ -1038,9 +1078,14 @@ export function createSettingsView(
               h(
                 'div',
                 { className: 'auriga-settings-card-group-hint' },
-                t.proxyGlobalHint,
+                mode === 'strict' ? t.proxyStrictHint : t.proxyGlobalHint,
               ),
             ),
+          ),
+        mode === 'proxy' &&
+          h(
+            React.Fragment,
+            null,
             h(
               'div',
               { className: 'auriga-settings-card-group' },
@@ -1203,7 +1248,8 @@ export function createSettingsView(
             SettingAction,
             {
               primary: true,
-              disabled: busy || testing || !testUrl.trim(),
+              disabled:
+                busy || testing || proxy.restartRequired || !testUrl.trim(),
               onClick: async () => {
                 setTesting(true);
                 setTestResult(null);
@@ -2471,7 +2517,7 @@ export function createSettingsView(
                   const next = await call('auriga/settings/proxy', payload);
                   stateSeqRef.current += 1;
                   setState(next);
-                  setNotice(t.saved);
+                  setNotice(next.proxy?.restartRequired ? '' : t.saved);
                   ok = true;
                 });
               } finally {
@@ -2487,7 +2533,9 @@ export function createSettingsView(
                   const next = await call('auriga/settings/proxy/reset', {});
                   stateSeqRef.current += 1;
                   setState(next);
-                  setNotice(t.proxyResetDone);
+                  setNotice(
+                    next.proxy?.restartRequired ? '' : t.proxyResetDone,
+                  );
                   ok = true;
                 });
               } finally {

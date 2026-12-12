@@ -48,9 +48,11 @@ import {
   createControlledFetch,
   createProxyConfigStore,
   resolveWsProxyAgent,
+  sessionProxyConfig,
   startLocalProxyServer,
   stripSystemProxyEnv,
 } from './network-proxy.mjs';
+import { guardedCommand, prepareStrictGuard } from './strict-guard.mjs';
 /**
  * Installer core: pure Node (no dependencies) so it runs under the bundled
  * Node runtime on any platform and under plain `node --test`.
@@ -2314,7 +2316,7 @@ async function launchLocked({
   });
   let supervisor = owner;
   const releaseSingleton = await track('singleton', () => tree.singleton());
-  let session, shellOwner, statusTimer, desktopReporter, localProxy;
+  let session, shellOwner, statusTimer, desktopReporter, localProxy, guard;
   const hasShell = existsSync(
     join(versionDir(root, initial.current), 'auriga/shell-auth/desktop.mjs'),
   );
@@ -2454,18 +2456,48 @@ async function launchLocked({
       dataHome: state.dataHome,
       defaultsFile: bundledDefaultsPath(dir),
     });
+    const getProxyConfig = sessionProxyConfig(proxyStore);
+    const strict = getProxyConfig().mode === 'strict';
+    const launchArgs = desktopLaunchArgs(args);
     localProxy = await track('shell_auth_start', () =>
       startLocalProxyServer({
-        getConfig: () => proxyStore.get().config,
+        getConfig: getProxyConfig,
       }),
     );
+    if (strict) {
+      if (process.platform === 'linux' && !launchArgs.includes('--no-open'))
+        launchArgs.push('--no-open');
+      guard = await track('guardian_prepare', () =>
+        prepareStrictGuard({ dir, localProxy, args: launchArgs }),
+      );
+    }
+    const spawnWorker = (command, workerArgs, options) => {
+      if (!strict) {
+        // A live change requires a full desktop restart, including when only
+        // the DSH process would otherwise respawn for a plugin upgrade.
+        if (getProxyConfig().mode === 'strict')
+          throw Object.assign(new Error('强制代理需要重启桌面客户端'), {
+            code: 'desktop.strict_proxy_restart',
+          });
+        return spawn(command, workerArgs, options);
+      }
+      getProxyConfig();
+      const wrapped = guardedCommand(
+        guard,
+        localProxy,
+        command,
+        workerArgs,
+        options,
+      );
+      return spawn(wrapped.command, wrapped.args, wrapped.options);
+    };
     const controlledFetch = createControlledFetch(
-      () => proxyStore.get().config,
+      getProxyConfig,
       {},
       boundSiteTrust(root, dir),
     );
     const resolveWsAgent = (url, tlsOpts) =>
-      resolveWsProxyAgent(url, () => proxyStore.get().config, tlsOpts);
+      resolveWsProxyAgent(url, getProxyConfig, tlsOpts);
     if (existsSync(join(dir, 'auriga/shell-auth/desktop.mjs'))) {
       supervisor.shellSnapshot = () => shellOwner?.auth?.snapshot();
       shellOwner = createShellAuthOwner({
@@ -2553,7 +2585,7 @@ async function launchLocked({
         await shellOwner?.attach(child);
       },
       start: () =>
-        spawn(
+        spawnWorker(
           nodeBin(dir),
           [
             ...(process.allowedNodeEnvironmentFlags?.has('--use-system-ca')
@@ -2565,7 +2597,7 @@ async function launchLocked({
                   new URL('./dsh-shutdown.mjs', import.meta.url).href,
                 ]
               : []),
-            ...dshArgs(dir, desktopLaunchArgs(args)),
+            ...dshArgs(dir, launchArgs),
           ],
           {
             // In tray mode stdin is the tray's control pipe; DSH must not own it.
@@ -2638,7 +2670,11 @@ async function launchLocked({
         try {
           await localProxy?.close();
         } finally {
-          await tree.stopTree();
+          try {
+            await tree.stopTree();
+          } finally {
+            await guard?.close();
+          }
         }
       }
     } finally {

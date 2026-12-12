@@ -66,6 +66,7 @@ const STRIPPED_PROXY_ENV_KEYS = new Set([
   'npm_config_https_proxy',
   'npm_config_http_proxy',
   'node_use_env_proxy',
+  'auriga_desktop_strict_proxy',
 ]);
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -514,10 +515,10 @@ export function validateProxyConfig(
   if (schemaVersion !== PROXY_SCHEMA_VERSION) {
     throw proxyError('invalidSettings', '不支持的代理配置版本');
   }
-  if (obj.mode !== 'direct' && obj.mode !== 'proxy' && obj.mode !== 'system') {
+  if (!['direct', 'proxy', 'system', 'strict'].includes(obj.mode)) {
     throw proxyError(
       'invalidSettings',
-      '代理模式必须为 direct、proxy 或 system',
+      '代理模式必须为 direct、proxy、system 或 strict',
     );
   }
 
@@ -578,6 +579,15 @@ export function validateProxyConfig(
       });
     }
     rules.push({ id, enabled, pattern, action: item.action, proxy });
+  }
+
+  if (obj.mode === 'strict') {
+    // No implicit DNS, direct exception or alternative egress in this mode.
+    // Proxy credentials stay in the shell. The isolated worker uses a relay.
+    if (!globalProxy || !isIP(bareHost(new URL(globalProxy).hostname)))
+      throw proxyError('strictProxyAddress', '强制代理需要使用 IP 地址');
+    if (noProxySet.size || rules.length)
+      throw proxyError('invalidSettings', '强制代理不能同时使用分流规则');
   }
 
   return {
@@ -899,7 +909,8 @@ function getCachedSystemProxy() {
 
 /**
  * Deterministic proxy resolution:
- *  1) Built-in loopback -> direct (cannot be overridden)
+ *  1) Strict sessions use a single upstream and reject relay-to-host traffic.
+ *     Other modes keep built-in loopback direct.
  *  2) mode === 'direct' -> direct
  *  3) rules (ordered, enabled only, first match wins)
  *  4) noProxy -> direct
@@ -924,6 +935,26 @@ export function resolveProxy(
     throw proxyError('proxy_loop', '目标地址不能指向客户端本地分流端口');
   }
 
+  if (config?.mode === 'strict') {
+    // A request sent *through* the router must never use it as a bridge to
+    // arbitrary host services. Local UI traffic stays in its own namespace.
+    if (isLoopbackHost(host)) {
+      if (selfPort || (!isIP(host) && host !== 'localhost'))
+        throw proxyError('strictProxyBlocked', '禁止代理转发到本机');
+      return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
+    }
+    const endpoint = normalizeProxyUrl(config.globalProxy);
+    const upstream = new URL(endpoint);
+    if (
+      !isIP(bareHost(upstream.hostname)) ||
+      (selfPort &&
+        isLoopbackHost(upstream.hostname) &&
+        Number(upstream.port || (upstream.protocol === 'https:' ? 443 : 80)) ===
+          selfPort)
+    )
+      throw proxyError('strictProxyBlocked', '强制代理地址无效');
+    return { action: 'proxy', proxy: endpoint, matchedBy: 'globalProxy' };
+  }
   if (isLoopbackHost(host)) {
     return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
   }
@@ -1041,15 +1072,24 @@ function fileStamp(path) {
 
 function readBundledProxyDefault(defaultsFile) {
   if (!defaultsFile || !existsSync(defaultsFile)) return null;
+  let parsed;
   try {
-    const parsed = JSON.parse(readFileSync(defaultsFile, 'utf8'));
+    parsed = JSON.parse(readFileSync(defaultsFile, 'utf8'));
     if (!parsed?.networkProxy) return null;
     return validateProxyConfig(parsed.networkProxy, null, {
       allowCredentials: false,
     });
   } catch {
+    if (parsed?.networkProxy?.mode === 'strict') throw strictProxyFailure();
     return null;
   }
+}
+
+function strictProxyFailure() {
+  return proxyError(
+    'desktop.strict_proxy_invalid',
+    '强制代理配置缺失或无效，已停止联网',
+  );
 }
 
 function writeJsonAtomic(file, data) {
@@ -1078,12 +1118,27 @@ export function createProxyConfigStore({
   onChange,
 } = {}) {
   const userFile = userProxyConfigPath(dataHome);
+  // Write this intent before enabling strict mode and remove it last when
+  // explicitly disabling. Interrupted writes and corrupt JSON fail closed.
+  const intentFile = userFile + '.strict';
   let cache = null;
 
   function loadFresh() {
+    let required = false;
+    try {
+      lstatSync(intentFile);
+      required = true;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw strictProxyFailure();
+    }
     const userStamp = fileStamp(userFile);
     const defStamp = fileStamp(defaultsFile);
-    if (cache && cache.userStamp === userStamp && cache.defStamp === defStamp) {
+    if (
+      !required &&
+      cache &&
+      cache.userStamp === userStamp &&
+      cache.defStamp === defStamp
+    ) {
       return cache.value;
     }
 
@@ -1102,12 +1157,13 @@ export function createProxyConfigStore({
     let degraded = false;
 
     if (userStamp !== 'missing') {
+      let input;
       try {
-        config = validateProxyConfig(
-          JSON.parse(readFileSync(userFile, 'utf8')),
-        );
+        input = JSON.parse(readFileSync(userFile, 'utf8'));
+        config = validateProxyConfig(input);
         source = 'user';
       } catch {
+        if (required || input?.mode === 'strict') throw strictProxyFailure();
         // Corrupt user override safely falls back without blocking launch or reverting to OS proxy.
         config = fallbackConfig;
         source = fallbackSource;
@@ -1115,13 +1171,15 @@ export function createProxyConfigStore({
       }
     }
 
+    if (required && (source !== 'user' || config.mode !== 'strict'))
+      throw strictProxyFailure();
     const value = {
       config,
       source,
       hasBundledDefault: Boolean(bundled),
       degraded,
     };
-    cache = { userStamp, defStamp, value };
+    cache = required ? null : { userStamp, defStamp, value };
     return value;
   }
 
@@ -1144,7 +1202,10 @@ export function createProxyConfigStore({
     save(input) {
       const previous = loadFresh().config;
       const validated = validateProxyConfig(input, previous);
+      if (validated.mode === 'strict')
+        writeJsonAtomic(intentFile, { required: true });
       writeJsonAtomic(userFile, validated);
+      if (validated.mode !== 'strict') rmSync(intentFile, { force: true });
       cache = null;
       const next = loadFresh();
       onChange?.(next);
@@ -1152,6 +1213,7 @@ export function createProxyConfigStore({
     },
     reset() {
       rmSync(userFile, { force: true });
+      rmSync(intentFile, { force: true });
       cache = null;
       const next = loadFresh();
       onChange?.(next);
@@ -1514,9 +1576,11 @@ export async function startLocalProxyServer({
     }
   });
 
+  server.on('connection', (socket) => {
+    activeSockets.add(socket);
+    socket.once('close', () => activeSockets.delete(socket));
+  });
   server.on('connect', (req, clientSocket, head) => {
-    activeSockets.add(clientSocket);
-    clientSocket.once('close', () => activeSockets.delete(clientSocket));
     clientSocket.setTimeout(idleTimeoutMs, () => clientSocket.destroy());
 
     try {
@@ -1660,6 +1724,10 @@ export async function startLocalProxyServer({
   return {
     port: selfPort,
     url,
+    acceptSocket(socket) {
+      if (!server.listening) socket.destroy();
+      else server.emit('connection', socket);
+    },
     env() {
       const noProxy = BUILTIN_LOOPBACK_NO_PROXY.join(',');
       return {
@@ -2166,6 +2234,32 @@ export async function testProxyTarget(
   }
 }
 
+/** Pin a strict session's egress until the isolated worker and its tunnels
+ * have exited. An edited configuration can never turn this relay into a
+ * direct connector. Ordinary proxy edits continue to apply immediately. */
+export function sessionProxyConfig(store, relay) {
+  const initial = store.get().config;
+  if (relay !== undefined) {
+    if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(relay))
+      throw strictProxyFailure();
+    const viaRelay = validateProxyConfig({
+      mode: 'strict',
+      globalProxy: relay,
+    });
+    return () => viaRelay;
+  }
+  if (initial.mode !== 'strict') return () => store.get().config;
+  return () => {
+    const current = store.get().config;
+    if (
+      current.mode !== 'strict' ||
+      current.globalProxy !== initial.globalProxy
+    )
+      throw strictProxyFailure();
+    return initial;
+  };
+}
+
 /**
  * Shell-owned proxy runtime factory loaded by DSH plugin (analogous to update.mjs).
  * @param {{ dataHome: string, defaultsFile?: string | null }} options
@@ -2176,14 +2270,50 @@ export function createProxyRuntime({ dataHome, defaultsFile = null, root }) {
     root && defaultsFile
       ? boundSiteTrust(root, dirname(dirname(defaultsFile)))
       : undefined;
-  const getConfig = () => store.get().config;
+  const relay = root ? process.env.AURIGA_DESKTOP_STRICT_PROXY : undefined;
+  const active = relay !== undefined;
+  const getConfig = sessionProxyConfig(store, relay);
+  const initial = store.get().config;
+  const snapshot = () => {
+    const state = store.snapshot();
+    return {
+      ...state,
+      strictActive: active,
+      restartRequired:
+        (state.mode === 'strict') !== active ||
+        (active && store.get().config.globalProxy !== initial.globalProxy),
+    };
+  };
   const createFetch = () => createControlledFetch(getConfig, {}, siteTrust);
   return {
-    snapshot: () => store.snapshot(),
-    save: (input) => store.save(input),
-    reset: () => store.reset(),
-    test: (targetUrl) =>
-      testProxyTarget(targetUrl, getConfig, { fetchImpl: createFetch() }),
+    snapshot,
+    save(input) {
+      if (input?.mode === 'strict' && !active) {
+        validateProxyConfig(input, store.get().config);
+        if (!root || !defaultsFile)
+          throw proxyError('strictProxyUnavailable', '系统隔离不可用');
+        return import('./strict-guard.mjs').then(
+          async ({ checkStrictSupport }) => {
+            await checkStrictSupport(dirname(dirname(defaultsFile)));
+            store.save(input);
+            return snapshot();
+          },
+        );
+      }
+      store.save(input);
+      return snapshot();
+    },
+    reset() {
+      store.reset();
+      return snapshot();
+    },
+    test(targetUrl) {
+      if (snapshot().restartRequired)
+        throw proxyError('strictProxyRestart', '请重启后测试');
+      return testProxyTarget(targetUrl, () => store.get().config, {
+        fetchImpl: createFetch(),
+      });
+    },
     getConfig,
     createFetch,
   };

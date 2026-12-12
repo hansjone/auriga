@@ -12,6 +12,7 @@ import { boundSiteTrust } from './platform-site-trust.mjs';
 import {
   bundledDefaultsPath,
   createProxyConfigStore,
+  sessionProxyConfig,
 } from './network-proxy.mjs';
 import { createDesktopSiteFetch } from './desktop-site-fetch.mjs';
 
@@ -31,6 +32,11 @@ const home = resolve(process.env.DSH_HOME);
 const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
 const [mode, ...args] = process.argv.slice(2);
 if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
+  // Capture the launcher's relay before loading any profile plugins.
+  if (process.env.AURIGA_DESKTOP_STRICT_PROXY !== undefined)
+    await import(
+      pathToFileURL(join(core, 'src/local/enterprise-proxy.js')).href
+    );
   const trust = boundSiteTrust(desktopRoot, dir);
   if (trust) {
     const proxy = createProxyConfigStore({
@@ -39,7 +45,10 @@ if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
     });
     globalThis.fetch = createDesktopSiteFetch({
       trust,
-      getProxyConfig: () => proxy.get().config,
+      getProxyConfig: sessionProxyConfig(
+        proxy,
+        process.env.AURIGA_DESKTOP_STRICT_PROXY,
+      ),
       undici: createRequire(entry)('undici'),
     });
   }

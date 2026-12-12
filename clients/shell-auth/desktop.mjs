@@ -110,6 +110,7 @@ export async function startDesktopAuth({
           bundledDefaultsPath,
           createControlledFetch,
           createProxyConfigStore,
+          sessionProxyConfig,
           resolveWsProxyAgent,
         } = await import(
           new URL('../runtime/network-proxy.mjs', import.meta.url).href
@@ -118,7 +119,7 @@ export async function startDesktopAuth({
           dataHome: effectiveDataHome,
           defaultsFile: bundledDefaultsPath(dir),
         });
-        const getProxyConfig = () => proxy.get().config;
+        const getProxyConfig = sessionProxyConfig(proxy);
         fetcher = createControlledFetch(getProxyConfig, {}, siteTrust);
         resolveWsAgent = (url, options) =>
           resolveWsProxyAgent(url, getProxyConfig, {
