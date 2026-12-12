@@ -278,52 +278,9 @@ class SharedTasksPostgresTest {
           var address = directory.reserveNetworkAddress(placement);
           assertEquals("headquarters", address.role());
           assertEquals(address, directory.reserveNetworkAddress(placement));
-          var installation = mock(IamDeviceNetworkInstallation.class);
-          when(installation.read(any()))
-              .thenReturn(Json.object("platformOrigin", "https://system.test"));
-          directory.withNetwork(mock(TokenService.class), installation);
+          // Reservation alone still permits the pre-migration per-session route.
           var host = UUID.randomUUID();
-          var initial = directory.acquireNetworkLease(host, placement, Map.of(), "").get();
-          assertEquals(address, initial.address());
-          assertFalse(initial.bootstrapId().isEmpty());
-          // No authority to confirm an endpoint which has not registered.
-          assertThrows(
-              auriga.common.error.AurigaException.class,
-              () ->
-                  directory.acquireNetworkLease(host, placement, Map.of(), initial.bootstrapId()));
-          // Register committed, then the response was lost before the first READY reached disk.
-          store.tx(
-              () ->
-                  jdbc.update(
-                      "UPDATE iam.platform_system_network_address SET registered=true WHERE tenant_id=? AND agent_id=? AND endpoint_id=?",
-                      f.tenant,
-                      bound.subject(),
-                      initial.endpoint()));
-          var retry = directory.acquireNetworkLease(host, placement, Map.of(), "").get();
-          assertEquals(initial.endpoint(), retry.endpoint());
-          assertNotEquals(initial.bootstrapId(), retry.bootstrapId());
-          assertThrows(
-              auriga.common.error.AurigaException.class,
-              () ->
-                  directory.acquireNetworkLease(host, placement, Map.of(), initial.bootstrapId()));
-          assertThrows(
-              auriga.common.error.AurigaException.class,
-              () ->
-                  directory.acquireNetworkLease(
-                      UUID.randomUUID(), placement, Map.of(), retry.bootstrapId()));
-          var confirmed =
-              directory.acquireNetworkLease(host, placement, Map.of(), retry.bootstrapId()).get();
-          assertEquals(retry.endpoint(), confirmed.endpoint());
-          assertEquals("", confirmed.bootstrapId());
-          assertThrows(
-              auriga.common.error.AurigaException.class,
-              () -> directory.acquireNetworkLease(host, placement, Map.of(), retry.bootstrapId()));
-          // Neither losing the confirmation response nor replacing the host reopens initialization.
-          for (var currentHost : List.of(host, UUID.randomUUID())) {
-            var next = directory.acquireNetworkLease(currentHost, placement, Map.of(), "").get();
-            assertEquals(confirmed.endpoint(), next.endpoint());
-            assertEquals("", next.bootstrapId());
-          }
+          var otherHost = UUID.randomUUID();
           // Workspace checks generations before asking IAM. The new current placement still
           // uses the same identity even after it restarts with a newer generation.
           assertEquals(
@@ -389,7 +346,7 @@ class SharedTasksPostgresTest {
               OpenSharedMessageContextRequest.newBuilder()
                   .setCapability(cap)
                   .setOperationId(UUID.randomUUID().toString())
-                  .setAuthenticatedNodeId(UUID.randomUUID().toString())
+                  .setAuthenticatedNodeId(host.toString())
                   .setBootId(UUID.randomUUID().toString())
                   .setNativeBindingId(UUID.randomUUID().toString())
                   .setNativeBindingRevision("1")
@@ -415,9 +372,7 @@ class SharedTasksPostgresTest {
               auriga.common.error.AurigaException.class,
               () ->
                   authority.open(
-                      restart.toBuilder()
-                          .setAuthenticatedNodeId(UUID.randomUUID().toString())
-                          .build()));
+                      restart.toBuilder().setAuthenticatedNodeId(otherHost.toString()).build()));
 
           var anotherSession =
               binding.toBuilder().setSessionId(UUID.randomUUID().toString()).build();
@@ -482,6 +437,118 @@ class SharedTasksPostgresTest {
                       ReadSharedMessageContextRequest.newBuilder()
                           .setContextId(joined.getContextId())
                           .build()));
+
+          var oldContext =
+              ReadSharedMessageContextRequest.newBuilder()
+                  .setContextId(replaced.getContextId())
+                  .build();
+          assertEquals(replaced, authority.read(oldContext));
+          var active =
+              placement.toBuilder()
+                  .setEpoch(next.getEpoch())
+                  .setRevision(next.getRevision())
+                  .build();
+          var installation = mock(IamDeviceNetworkInstallation.class);
+          when(installation.read(any()))
+              .thenReturn(Json.object("platformOrigin", "https://system.test"));
+          var signer = mock(TokenService.class);
+          directory.withNetwork(signer, installation);
+          var initial = directory.acquireNetworkLease(host, active, Map.of(), "").get();
+          assertEquals(address, initial.address());
+          assertFalse(initial.bootstrapId().isEmpty());
+          // No authority to confirm an endpoint which has not registered.
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> directory.acquireNetworkLease(host, active, Map.of(), initial.bootstrapId()));
+          // The old session cannot reopen even while system registration is pending.
+          assertThrows(auriga.common.error.AurigaException.class, () -> authority.open(freshJoin));
+          var claims =
+              Json.object(
+                  "aud",
+                  "auriga",
+                  "ptyp",
+                  "service_account",
+                  "ctx",
+                  "service",
+                  "scope",
+                  "auriga.system.network",
+                  "sub",
+                  bound.subject().toString(),
+                  "tid",
+                  f.tenant.toString(),
+                  "systemHost",
+                  host.toString(),
+                  "systemEndpoint",
+                  initial.endpoint().toString(),
+                  "placementEpoch",
+                  active.getEpoch(),
+                  "placementRevision",
+                  active.getRevision(),
+                  "systemBootstrap",
+                  initial.bootstrapId());
+          when(signer.verify("initial")).thenReturn(claims);
+          var workspace = mock(auriga.workspace.api.SharedDshAuthority.class);
+          when(workspace.resolveNetwork(
+                  bound.subject(), bound.placement(), bound.runtimeSession(), host))
+              .thenReturn(
+                  new auriga.workspace.api.SharedDshAuthority.Placement(
+                      active, "ready", next.getAuthGeneration()));
+          var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+          beans.addBean("workspace", workspace);
+          var systems =
+              new SystemNetwork(
+                  store,
+                  signer,
+                  beans.getBeanProvider(auriga.workspace.api.SharedDshAuthority.class),
+                  CLOCK);
+          var network =
+              new IamNetworkAuthority(
+                  store,
+                  mock(DeviceAccessAuthority.class),
+                  mock(auriga.common.audit.AuditLogger.class),
+                  CLOCK,
+                  Set.of("server-a"));
+          org.springframework.test.util.ReflectionTestUtils.setField(network, "systems", systems);
+          // Commit through IAM, then lose the response before the first READY reaches disk.
+          var registered = network.registerWithOutcome("initial");
+          assertTrue(registered.created());
+          assertEquals(address.node(), registered.identity().node());
+          assertEquals(initial.endpoint().toString(), registered.identity().device());
+          assertThrows(auriga.common.error.AurigaException.class, () -> authority.read(oldContext));
+          var retry = directory.acquireNetworkLease(host, active, Map.of(), "").get();
+          assertEquals(initial.endpoint(), retry.endpoint());
+          assertNotEquals(initial.bootstrapId(), retry.bootstrapId());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> network.registerWithOutcome("initial"));
+          when(signer.verify("retry"))
+              .thenReturn(claims.deepCopy().put("systemBootstrap", retry.bootstrapId()));
+          var repeated = network.registerWithOutcome("retry");
+          assertFalse(repeated.created());
+          assertEquals(registered.identity(), repeated.identity());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> directory.acquireNetworkLease(host, active, Map.of(), initial.bootstrapId()));
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () ->
+                  directory.acquireNetworkLease(otherHost, active, Map.of(), retry.bootstrapId()));
+          var confirmed =
+              directory.acquireNetworkLease(host, active, Map.of(), retry.bootstrapId()).get();
+          assertEquals(retry.endpoint(), confirmed.endpoint());
+          assertEquals("", confirmed.bootstrapId());
+          assertThrows(
+              auriga.common.error.AurigaException.class,
+              () -> directory.acquireNetworkLease(host, active, Map.of(), retry.bootstrapId()));
+          // Neither losing the confirmation response nor replacing the host reopens initialization.
+          for (var currentHost : List.of(host, otherHost)) {
+            var renewed = directory.acquireNetworkLease(currentHost, active, Map.of(), "").get();
+            assertEquals(confirmed.endpoint(), renewed.endpoint());
+            assertEquals("", renewed.bootstrapId());
+          }
+
+          assertThrows(auriga.common.error.AurigaException.class, () -> authority.open(freshJoin));
+          assertThrows(auriga.common.error.AurigaException.class, () -> authority.read(oldContext));
           verifyNoInteractions(permissions, f.uac);
           verify(f.sessions, never()).activeById(bound.runtimeSession().toString());
           assertNull(store.tx(() -> store.byId("account", bound.subject().toString(), false)));
