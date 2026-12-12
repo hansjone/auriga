@@ -26,6 +26,7 @@ import {
   type PreviewFile,
 } from '../../admin/resourceSkillPreview';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
 import { requestStepUp } from '../../admin/stepUp';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
@@ -254,22 +255,11 @@ async function downloadArchive() {
   }
 }
 function failure(e: unknown) {
-  if (isApiError(e)) {
-    if (e.problem.code === 'iam.step_up_required') {
-      verifyNeeded.value = true;
-      return t('stepup');
-    }
-    return t(
-      e.status === 409 || e.status === 412
-        ? 'conflict'
-        : e.status === 403
-          ? 'forbidden'
-          : e.status === 503
-            ? 'unavailable'
-            : 'failed',
-    );
+  if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+    verifyNeeded.value = true;
+    return resourceOperationError(e, t, t('stepup'));
   }
-  return t('failed');
+  return resourceOperationError(e, t);
 }
 function stateTone(state?: string): 'ok' | 'warn' | 'bad' | 'neutral' {
   switch (state) {

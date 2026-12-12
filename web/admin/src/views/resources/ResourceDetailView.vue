@@ -42,6 +42,7 @@ import {
   effectiveReviewQuorum,
 } from '../../admin/resourceCatalogPolicy';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import ResourcePermissionView from '../../admin/ui/ResourcePermissionView.vue';
 import AdminStatus from '../../admin/ui/AdminStatus.vue';
 import AdminCopyableId from '../../admin/ui/AdminCopyableId.vue';
@@ -260,22 +261,11 @@ const pendingSubmit = ref<{
 }>();
 
 function failure(e: unknown) {
-  if (isApiError(e)) {
-    if (e.problem.code === 'iam.step_up_required') {
-      verifyNeeded.value = true;
-      return t('stepup');
-    }
-    return t(
-      e.status === 409 || e.status === 412
-        ? 'conflict'
-        : e.status === 403
-          ? 'forbidden'
-          : e.status === 503
-            ? 'unavailable'
-            : 'failed',
-    );
+  if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+    verifyNeeded.value = true;
+    return resourceOperationError(e, t, t('stepup'));
   }
-  return t('failed');
+  return resourceOperationError(e, t);
 }
 
 function can(permission: string) {

@@ -31,6 +31,7 @@ import type {
   PreparedUpload,
 } from '../../admin/resourceCatalogUpload';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import { requestStepUp } from '../../admin/stepUp';
 const props = defineProps<{
   kind: CatalogKind;
@@ -141,18 +142,26 @@ function message(e: unknown) {
       typeof params.path === 'string' &&
       typeof params.maxDepth === 'number'
     )
-      return t('parse_pluginArchivePathDepth', {
-        path: params.path,
-        maxDepth: params.maxDepth,
-      });
+      return resourceOperationError(
+        e,
+        t,
+        t('parse_pluginArchivePathDepth', {
+          path: params.path,
+          maxDepth: params.maxDepth,
+        }),
+      );
     if (e.problem.code === 'iam.step_up_required') {
       stepup.value = true;
-      return t('stepup');
+      return resourceOperationError(e, t, t('stepup'));
     }
-    if (e.status === 409 || e.status === 412) return t('uploadConflict');
-    if (e.status === 403) return t('forbidden');
+    if (e.status === 409 || e.status === 412)
+      return resourceOperationError(e, t, t('uploadConflict'));
+    if (e.problem.code === 'resource.digest_mismatch')
+      return resourceOperationError(e, t, t('parse_artifactMismatch'));
+    if (e.problem.code === 'common.validation_failed' && !e.problem.detail)
+      return resourceOperationError(e, t, t('uploadInvalid'));
   }
-  return t('failed');
+  return resourceOperationError(e, t);
 }
 async function choose(files: File[]) {
   if (locked.value || props.disabled || !files.length) return;
@@ -441,7 +450,11 @@ async function run() {
           try {
             const visible = await findPackage(i.draft.manifest.name);
             if (alive)
-              error.value = t(visible ? 'uploadConflict' : 'nameUnavailable');
+              error.value = resourceOperationError(
+                e,
+                t,
+                t(visible ? 'uploadConflict' : 'nameUnavailable'),
+              );
           } catch {
             /* Keep the original conflict if this read cannot complete. */
           }

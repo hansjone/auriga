@@ -23,6 +23,7 @@ import {
 } from '../../admin/resourceCatalogApi';
 import type { CatalogKind } from '../../admin/resourceCatalogUpload';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import { requestStepUp } from '../../admin/stepUp';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import AdminFormDialog from '../../admin/ui/AdminFormDialog.vue';
@@ -145,22 +146,16 @@ watch(
 );
 
 function fail(e: unknown) {
-  if (isApiError(e)) {
-    if (e.problem.code === 'iam.step_up_required') {
-      verifyNeeded.value = true;
-      return t('stepup');
-    }
-    if (e.problem.code === 'resource.platform_assignment_unsupported')
-      return t('pluginPlatformManualInstall');
-    return t(
-      e.status === 409 || e.status === 412
-        ? 'conflict'
-        : e.status === 403
-          ? 'forbidden'
-          : 'failed',
-    );
+  if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+    verifyNeeded.value = true;
+    return resourceOperationError(e, t, t('stepup'));
   }
-  return t('failed');
+  if (
+    isApiError(e) &&
+    e.problem.code === 'resource.platform_assignment_unsupported'
+  )
+    return resourceOperationError(e, t, t('pluginPlatformManualInstall'));
+  return resourceOperationError(e, t);
 }
 
 function packageLabel(rule: CatalogAssignment) {

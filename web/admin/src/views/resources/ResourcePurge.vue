@@ -3,7 +3,6 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 import { ElButton, ElInput, ElMessage } from 'element-plus';
 import { useI18n } from 'vue-i18n';
-import { isApiError } from '@auriga/shared';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import {
   catalogKey,
@@ -11,6 +10,7 @@ import {
   type CatalogPackage,
 } from '../../admin/resourceCatalogApi';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import { fileSize } from '../../admin/versionCleanup';
 
 const props = defineProps<{ pack: CatalogPackage; disabled: boolean }>();
@@ -64,13 +64,12 @@ async function refresh() {
       data.name !== props.pack.name ||
       !Array.isArray(data.reasons)
     ) {
-      error.value = 'conflict';
+      error.value = t('conflict');
       return;
     }
     preview.value = data;
   } catch (e) {
-    if (!signal.aborted)
-      error.value = isApiError(e) && e.status === 403 ? 'forbidden' : 'failed';
+    if (!signal.aborted) error.value = resourceOperationError(e, t);
   } finally {
     if (!signal.aborted) loading.value = false;
   }
@@ -100,12 +99,7 @@ async function confirm() {
     if (signal.aborted) return;
     preview.value = undefined;
     name.value = '';
-    error.value =
-      isApiError(e) && [409, 412].includes(e.status)
-        ? 'conflict'
-        : isApiError(e) && e.status === 403
-          ? 'forbidden'
-          : 'failed';
+    error.value = resourceOperationError(e, t);
   } finally {
     busy.value = false;
   }
@@ -132,7 +126,7 @@ async function confirm() {
       <strong>{{ pack.name }}</strong>
       <p class="org-error">{{ t('purgeWarning') }}</p>
       <p v-if="loading" role="status">{{ t('impactLoading') }}</p>
-      <p v-if="error" class="org-error" role="alert">{{ t(error) }}</p>
+      <p v-if="error" class="org-error" role="alert">{{ error }}</p>
       <template v-if="preview">
         <p>
           {{
